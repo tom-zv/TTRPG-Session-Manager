@@ -522,7 +522,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
 
   // What was taken at this level, and anything else taken there by hand.
   const level = stop.level;
-  const acquired = sheet.build.features.filter(feature => feature.acquiredAtLevel === level);
+  const acquired = sheet.build.features.filter(feature => (status.awardLevels.get(feature.id) ?? feature.acquiredAtLevel) === level);
   const hole = status.holes.includes(key);
   const placing = useMemo(() => placingAt(adapter, level), [adapter, level]);
   const addMenu = context.capabilities.editBuild && (
@@ -608,8 +608,8 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     || (entry !== undefined && ref === `class:${entry.id}` && classLevel === 1 && origin.catalogId !== undefined)));
 
   const heading = `Level ${stop.level}`;
-  const headingNote = entry && classLevel !== undefined ? `${entry.origin.name} ${classLevel} · finished` : "Finished";
   const hasOpen = decisions.length > 0;
+  const headingNote = entry && classLevel !== undefined ? `${entry.origin.name} ${classLevel}${hasOpen ? "" : " · finished"}` : hasOpen ? undefined : "Finished";
   // A refused line drawn in its own row says so there; the others are listed with a way to leave them out (L4).
   const inRows = new Set(decisions.flatMap(decision => decision.kind === "line" ? nodeOf(decision.item)?.lines.filter(view => view.line.key === decision.line.key).map(view => view.id) ?? [] : []));
   const refusedElsewhere = Object.fromEntries(Object.entries(refused.lines).filter(([lineId]) => !inRows.has(lineId)));

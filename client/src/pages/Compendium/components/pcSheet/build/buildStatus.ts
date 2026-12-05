@@ -2,7 +2,7 @@ import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalo
 import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcLevelRecord, PcOrigin, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { isPcOriginKind, pcAcquireOwner, pcFeatureChoiceAnswered, pcManualClassPool, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { asiFeatId, pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
 import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
@@ -67,6 +67,7 @@ export type OpenFound = {
   /** The choices answered, each on its stop: what a reopened finished stop shows. */
   answered: AnsweredChoice[];
   /** Recorded levels whose class plan has nothing at that class level and no feature was taken there (J4 case 2). */
+  awardLevels: Map<PcFeature["id"], number | undefined>;
   holes: StopKey[];
   /** The class level each held class's subclass arrives at, when the class says so. */
   subclassAt: Partial<Record<PcClassId, number>>;
@@ -101,6 +102,7 @@ export type BuildStatus = {
   decisions: OpenDecision[];
   /** The choices answered, each on its stop. Empty until the catalog is read. */
   answered: AnsweredChoice[];
+  awardLevels: Map<PcFeature["id"], number | undefined>;
   holes: StopKey[];
   subclassAt: Partial<Record<PcClassId, number>>;
   detached: DetachedCounter[];
@@ -155,6 +157,7 @@ export function buildStatus(build: PcBuild, play: PcPlayState, found?: OpenFound
     origin, stops, total, available, ...(nextLevel !== undefined ? { nextLevel } : {}),
     open: counted?.decisions.length ?? 0, custom: marks.length, marks,
     decisions: counted?.decisions ?? [], answered: counted?.answered ?? [], holes: counted?.holes ?? [], subclassAt: counted?.subclassAt ?? {}, classLevels,
+    awardLevels: counted?.awardLevels ?? new Map(),
     detached: counted?.detached ?? [], setAside: counted?.setAside ?? [],
   };
 }
@@ -250,11 +253,9 @@ function recordOf(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build:
     case "variant":
     case "catalog":
       return counted(linkedPicks(build, choice).map(feature => feature.name), choice.count);
-    case "optionalFeature": {
-      const fixed = new Set(givenReferences(option).map(reference => reference.option.id));
-      return counted(build.features.filter(feature => feature.source.catalogId !== undefined && !fixed.has(feature.source.catalogId) && !isOutsideFeature(feature)
-        && feature.category === "class" && (entry === undefined || feature.classId === undefined || feature.classId === entry.id)).map(feature => feature.name), choice.count);
-    }
+    case "optionalFeature":
+      return counted(build.features.filter(feature => owner && feature.from?.ref === owner && feature.from.choice === choice.key)
+        .map(feature => feature.name), choice.count);
     case "spell":
       return counted(build.spellSources.filter(source => entry ? source.classId === entry.id : source.origin.catalogId === option.id).flatMap(source => source.spells)
         .filter(spell => !choice.filter.levels?.length || choice.filter.levels.includes(spell.level)).map(spell => spell.name), choice.count);
@@ -573,12 +574,13 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     decisions.push({ kind: "hp", key: `${stop}:hp`, stop, label: "Hit points", record });
   }
 
+  const awardLevels = new Map(build.features.map(feature => [feature.id, pcFeatureAwardLevel(build, feature, catalog.options)]));
   const holes = loading ? [] : records.flatMap((record): StopKey[] => {
     const stop: StopKey = `level:${record.level}`;
-    const taken = build.features.some(feature => feature.acquiredAtLevel === record.level);
+    const taken = build.features.some(feature => awardLevels.get(feature.id) === record.level);
     return !taken && !linesAt.has(stop) && record.level <= total ? [stop] : [];
   });
-  return { decisions, answered, holes, subclassAt, detached, setAside, classLevels, loading, needed: [...needed] };
+  return { decisions, answered, awardLevels, holes, subclassAt, detached, setAside, classLevels, loading, needed: [...needed] };
 }
 
 /** The open decisions of one stop, in the order they were found. */

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -116,6 +116,19 @@ export function PcSheetHost(props: PcSheetHostProps) {
   const catalog = useCompendiumPcCatalog(scope);
   const outer = useRef<HTMLDivElement>(null);
   const layout = usePcSheetLayout(outer);
+  const chip = useRef<HTMLButtonElement>(null);
+  const setup = useRef<HTMLButtonElement>(null);
+  const opener = useRef<"chip" | "setup" | "menu">("menu");
+  const building = Boolean(onBuildClose);
+  const wasBuilding = useRef(building);
+  useLayoutEffect(() => {
+    if (wasBuilding.current && !building && outer.current?.closest('[role="dialog"]')) {
+      const trigger = opener.current === "chip" ? chip.current : opener.current === "setup" ? setup.current : null;
+      (trigger ?? outer.current?.querySelector<HTMLButtonElement>('header button[aria-haspopup="menu"]'))?.focus();
+      opener.current = "menu";
+    }
+    wasBuilding.current = building;
+  }, [building]);
   const [spellFocus, setSpellFocus] = useState<{ spellKey: string }>();
   // The Build view's Details offers its own Retry, which also clears its failure: then the read error has no second one.
   const [detailsRetry, setDetailsRetry] = useState(false);
@@ -148,7 +161,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
   // Build fills the reader's height beside a phone's layout, so its columns scroll and the page does not.
   const fills = isFlush || (onBuildClose !== undefined && layout !== "compact");
   return (
-    <div ref={outer} className={fills ? styles.hostFlush : undefined}>
+    <div ref={outer} data-pc-sheet="" className={fills ? styles.hostFlush : undefined}>
       {query.data === null ? <PcSheetUnavailable /> : query.isError ? (
         <div className={browserStyles.status} role="alert">
           <p>{query.error.message}</p>
@@ -177,10 +190,14 @@ export function PcSheetHost(props: PcSheetHostProps) {
                       setSpellFocus(next === "spells" && focus && "spellKey" in focus ? focus : undefined);
                       onTabChange(next, focus);
                     }}
-                    headerAction={<>{inParty && <Badge tone="success">Party</Badge>}<BuildChip onOpen={onBuildOpen} />{headerAction}</>}
+                    headerAction={<>
+                      {inParty && <Badge tone="success">Party</Badge>}
+                      <BuildChip ref={chip} onOpen={onBuildOpen && (() => { opener.current = "chip"; onBuildOpen(); })} />
+                      {headerAction}
+                    </>}
                     notice={<>
                       {notice}
-                      {onBuildSetup && <Button size="sm" disabled={!adapter.context.capabilities.editBuild} onClick={onBuildSetup}>Set up class, species and background</Button>}
+                      {onBuildSetup && <Button ref={setup} size="sm" disabled={!adapter.context.capabilities.editBuild} onClick={() => { opener.current = "setup"; onBuildSetup(); }}>Set up class, species and background</Button>}
                       {watchNotice}
                     </>}
                     liveEncounterName={adapter.context.authority.kind === "live" ? adapter.context.authority.encounterName : undefined}

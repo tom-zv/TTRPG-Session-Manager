@@ -761,6 +761,22 @@ describe("the way back from a species' feat choice answered outside its list (09
     expect(standard.build.features.some(feature => feature.source.catalogId === GRAPPLER)).toBe(false);
   });
 
+  test("picking outside a second time replaces the saved Origin feat in one save", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild(holdsVersa(), versaOptions);
+    await pickOutside(user);
+    const stop = await backToPath(user);
+    await user.click(await stop.findByRole("button", { name: "Pick outside this list for Choose a feat" }));
+    const picker = within(await screen.findByRole("dialog", { name: /^Pick outside this list/ }));
+    await user.click(await picker.findByRole("option", { name: /^Lucky\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Lucky" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    const saved = recorder.saves[1].build;
+    expect(saved.features.filter(row => row.id === outsideFeatureId(decision))).toMatchObject([{ name: "Lucky" }]);
+    expect(saved.customNotes).toMatchObject([{ decision, label: expect.stringContaining("Lucky") }]);
+  });
+
   test("cancelling the reopened chooser sends nothing and keeps the mark", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(holdsVersa(), versaOptions);
@@ -895,19 +911,39 @@ describe("the way back from a class's own feat choice answered outside its list 
       ...build, classes: [...build.classes, { id: bard, origin: { name: "Bard", book: "IRONVALE" }, level: 1, hitDie: 8 as const }],
       levels: [RUNE_IDS.classId, RUNE_IDS.classId, bard, RUNE_IDS.classId].map((classId, i) => ({ classId, level: i + 1, spells: [] })),
       features: [{ ...build.features[0], classId: RUNE_IDS.classId }, { ...build.features[1], classId: RUNE_IDS.classId }, pick],
+      playChoices: { actions: { [pick.id]: false } },
+      featurePlacements: [{ key: pick.id, hidden: true, level: 1 }],
       customNotes: [{ decision, kind: "outsideList" as const, label: "Class talent: Lucky (outside the list)" }],
     };
-    const moved = resolveChangePlan({ ...sheet, build: before }, { kind: "class", level: 2, toClassId: bard }, catalog.options);
+    const original = renderBuild(reprojectSheet(sheet, { build: before }), options);
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await user.click(screen.getByRole("button", { name: "Level 2" }));
+    await user.click(screen.getByRole("button", { name: "Change class…" }));
+    await user.click(screen.getByRole("button", { name: "Bard" }));
+    expect(await screen.findByText("Lucky · Level 4")).toBeVisible();
+    expect(screen.getByText("Max HP before saving")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Confirm change" }));
+    await waitFor(() => expect(original.recorder.saves).toHaveLength(1));
+    const [moved] = original.recorder.saves;
+    original.unmount();
+    const movedId = outsideFeatureId(decision.replace("level:2", "level:4"));
+    expect(moved.build.playChoices?.actions).toEqual({ [movedId]: false });
+    expect(moved.build.featurePlacements).toEqual([{ key: movedId, hidden: true, level: 1 }]);
     const found = openDecisions(moved.build, sheet.entity, catalog);
     expect(found.decisions.some(row => row.label === "Class talent")).toBe(false);
     expect(found.setAside).toMatchObject([{ stop: "level:4", label: "Class talent" }]);
     const { recorder } = renderBuild(reprojectSheet(sheet, { build: moved.build }), options);
     await user.click(screen.getByRole("button", { name: /1 custom/ }));
     const finished = await backToPath(user);
+    expect(finished.getByRole("heading", { level: 3 })).not.toHaveTextContent(/finished/i);
+    await user.click(finished.getByText(/^What this level added/));
+    expect(finished.getByText("Lucky")).toBeVisible();
     await user.click(await finished.findByRole("checkbox", { name: "Rune Knack" }));
     await user.click(finished.getByRole("button", { name: "Save answers" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const [standard] = recorder.saves;
+    expect(standard.build.playChoices?.actions?.[movedId]).toBeUndefined();
+    expect(standard.build.featurePlacements?.some(row => row.key === movedId)).toBeFalsy();
     expect(standard.acquire?.[0].selections).toMatchObject([{ key: "talent", selections: [{ catalogId: KNACK }] }]);
     expect(standard.build.customNotes).toBeUndefined();
     expect(standard.build.features.some(row => row.source.catalogId === LUCKY)).toBe(false);

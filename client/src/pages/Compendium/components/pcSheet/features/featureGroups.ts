@@ -1,4 +1,6 @@
 import type { PcBuild, PcFeatureCatalogEntry, PcFeature, PcFeatureId, PcSheet, PcSpecialFeatureFamily } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import { pcFeatureAwardLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { acquiredFeatures } from "../play/AcquiredNames.js";
 
@@ -69,7 +71,7 @@ function ruleLevel(feature: PcFeature, build: PcBuild, catalog?: PcFeatureCatalo
   return undefined;
 }
 
-export function featureEntries(sheet: PcSheet): FeatureEntry[] {
+export function featureEntries(sheet: PcSheet, options: ReadonlyMap<number, PcCatalogOptionDetail> = new Map()): FeatureEntry[] {
   const { build, featureCatalog } = sheet;
   const catalog = (id?: number) => id === undefined ? undefined : featureCatalog?.[id];
   const pools = sheet.calculated.pools;
@@ -86,7 +88,7 @@ export function featureEntries(sheet: PcSheet): FeatureEntry[] {
     const sharesDice = !isResource && feature.poolIds?.some(id => superiorityDice.has(id));
     const maneuver = feature.combatManeuver ?? (option?.family === "maneuver" || option?.family === undefined && sharesDice);
     const family = maneuver ? "maneuver" : option?.family === "maneuver" ? undefined : option?.family;
-    const timelineLevel = feature.acquiredAtLevel ?? ruleLevel(feature, build, option);
+    const timelineLevel = pcFeatureAwardLevel(build, feature, options) ?? ruleLevel(feature, build, option);
     entries.push({
       feature, family, timelineLevel, reference: isBuildReference(feature, build),
     });

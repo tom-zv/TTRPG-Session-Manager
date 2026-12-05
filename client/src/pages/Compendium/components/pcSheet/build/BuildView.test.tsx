@@ -332,7 +332,11 @@ describe("who may take a level, and when", () => {
     // Neris: Wizard 4 / Warlock 2 by XP, with level 7 granted.
     const { recorder } = renderBuild({ sheet: own(withGrantedLevel(boundNeris, 7)) }, null);
     const stop = await openStop(user, 7);
+    expect(stop.getByRole("button", { name: "Confirm Level 7" })).toBeDisabled();
+    expect(stop.getByText("Choose a class to confirm this level.")).toBeVisible();
+    expect(stop.queryByRole("button", { name: "Change class…" })).toBeNull();
     await user.click(stop.getByRole("radio", { name: /Wizard 4 → 5/ }));
+    expect(stop.getByRole("button", { name: "Change class…" })).toBeEnabled();
     await focusOn(user, stop, "Hit points");
     expect(within(stop.getByRole("region", { name: "Hit points" })).getByText(/The encounter controls hit points/)).toBeVisible();
     await user.click(stop.getByRole("button", { name: "Confirm Level 7" }));
@@ -838,6 +842,20 @@ describe("cleanup from earlier steps", () => {
     expect(await stop.findByRole("button", { name: "Level 1 · Runeguard · Skill proficiencies (2)" })).toBeVisible();
   });
 
+  test("the earlier group includes unfinished Origin languages and scores, outside the level footer", async () => {
+    const user = userEvent.setup();
+    const sheet = ready();
+    const scores = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
+    renderBuild({ sheet: reprojectSheet(sheet, {
+      entity: { ...sheet.entity, abilityScores: scores },
+      build: { ...sheet.build, originScores: undefined, training: { ...sheet.build.training, languages: [] } },
+    }) });
+    const stop = await openStop(user);
+    expect(stop.getByRole("heading", { name: "From earlier levels" })).toBeVisible();
+    for (const label of ["Languages", "Ability scores"]) expect(stop.getByRole("button", { name: `Origin · ${label}` })).toBeVisible();
+    expect(stop.queryByText(/left blank/)).toBeNull();
+  });
+
   test("more than three open choices from earlier levels wait behind one row that opens them", async () => {
     const user = userEvent.setup();
     const pick = (key: string, label: string, values: string[]) =>
@@ -850,6 +868,7 @@ describe("cleanup from earlier steps", () => {
     const base = ready();
     renderBuild({ sheet: reprojectSheet(base, { build: { ...base.build, levels } }) }, [{ ...runeguard, choices }, runeSight, runeWard, runicSurge]);
     const stop = await openStop(user);
+    expect(stop.getByRole("heading", { name: "From earlier levels" })).toBeVisible();
     const row = await stop.findByRole("listitem", { name: "4 open from earlier levels" });
     expect(stop.queryByRole("button", { name: "Level 1 · First knack" })).not.toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Show" }));

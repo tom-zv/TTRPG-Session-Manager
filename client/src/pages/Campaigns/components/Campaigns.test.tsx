@@ -275,6 +275,22 @@ describe("level party up", () => {
     expect(grants).toHaveLength(1);
   });
 
+  test("a refused party grant names the server's reasons and keeps the offer", async () => {
+    const user = userEvent.setup();
+    answerGrant = () => json({ message: "Invalid party level grant.", details: [
+      { path: "grants.0", message: "Bram is no longer in the party." },
+      { path: "grants.1", message: "Cora is already level 20." },
+    ] }, 400);
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+    const dialog = await openDialog(user);
+    const before = await rowsOf(dialog);
+    await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+    const error = await dialog.findByRole("alert");
+    expect(error).toHaveTextContent("Bram is no longer in the party.");
+    expect(error).toHaveTextContent("Cora is already level 20.");
+    expect(await rowsOf(dialog)).toEqual(before);
+  });
+
   test("a failed grant keeps the dialog open with the message and its rows, and sends nothing else", async () => {
     const user = userEvent.setup();
     answerGrant = () => apiError(500, "The party could not be levelled.");

@@ -187,6 +187,23 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
     }
   };
 
+  useEffect(() => {
+    const back = backRef.current;
+    const dialog = back?.closest<HTMLElement>('[role="dialog"]');
+    if (!dialog || !back) return;
+    back.focus();
+    // Listen within the sheet. Escape in a portal still belongs to the nested dialog.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      if (!(event.target instanceof Element) || event.target.closest('[role="dialog"]') !== dialog) return;
+      event.preventDefault();
+      event.stopPropagation();
+      back.click();
+    };
+    dialog.addEventListener("keydown", escape);
+    return () => dialog.removeEventListener("keydown", escape);
+  }, []);
+
   const canGrant = hasClass && nextLevel === undefined && canRun(context, "grantLevel") && status.total < PC_LIMITS.level;
   const grantLevel = status.total + 1;
   // The next level when nobody can take it yet: the GM's grant, or the XP it comes at.
@@ -217,7 +234,9 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   let stop;
   if (open === "level" && nextLevel !== undefined) {
     stop = canEdit
-      ? <LevelStop key={sheet.entity.templateId} level={nextLevel} blocked={blocked} onPendingChange={onStopPending} />
+      ? <LevelStop key={sheet.entity.templateId} level={nextLevel}
+          earlierOrigin={status.decisions.filter(row => row.kind === "origin" && (row.row === "languages" || row.row === "scores")).map(row => row.label)}
+          onOrigin={() => showStopOf("origin")} blocked={blocked} onPendingChange={onStopPending} />
       : <p className={styles.note}>Level {nextLevel} is available. Only someone who can edit this build can take it.</p>;
   } else if (finished) {
     stop = <FinishedStop changes={changes} key={`${sheet.entity.templateId}:${open}`} stop={finished} status={status} blocked={canEdit ? blocked : "Only someone who can edit this build can answer here."} onPendingChange={onStopPending}

@@ -32,6 +32,8 @@ export function openOnClassPicker(entityId: number) {
 type LevelStopProps = {
   /** The level the stop takes; its form is named after it. */
   level: number;
+  earlierOrigin: string[];
+  onOrigin: () => void;
   /** Why Confirm waits (Details holds unsaved changes). */
   blocked?: string;
   onPendingChange?: (pending: boolean) => void;
@@ -41,7 +43,7 @@ type LevelStopProps = {
  * The open Level stop: the level-up decisions, confirmed with one build save that records the level. On a
  * build without a class it is Level 1 (creation, design §9): the class first, and the maximum set, not added.
  */
-export function LevelStop({ blocked, onPendingChange }: LevelStopProps) {
+export function LevelStop({ blocked, onPendingChange, earlierOrigin, onOrigin }: LevelStopProps) {
   const { sheet, latest } = usePcSheetAdapter();
   const entityId = sheet.entity.templateId;
   // The level the answers started from stays with them, so a save whose answer was lost is caught.
@@ -61,6 +63,6 @@ export function LevelStop({ blocked, onPendingChange }: LevelStopProps) {
     setState(initialLevelUp(current.build, current.entity.hp));
   };
   return (
-    <LevelUpBody state={state} onState={update} onDone={drop} onCancel={drop} blocked={blocked} onPendingChange={onPendingChange} startWithClassPicker={startWithClassPicker} />
+    <LevelUpBody earlierOrigin={earlierOrigin} onOrigin={onOrigin} state={state} onState={update} onDone={drop} onCancel={drop} blocked={blocked} onPendingChange={onPendingChange} startWithClassPicker={startWithClassPicker} />
   );
 }

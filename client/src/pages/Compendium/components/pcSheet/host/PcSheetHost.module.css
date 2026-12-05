@@ -1,3 +1,10 @@
+@media (any-pointer: coarse) {
+  :global(.dialog-container):has([data-pc-sheet]) > :global(.dialog-header) > :global(.close-button) {
+    min-width: var(--control-h-lg);
+    min-height: var(--control-h-lg);
+  }
+}
+
 .hostFlush {
   display: flex;
   flex-direction: column;

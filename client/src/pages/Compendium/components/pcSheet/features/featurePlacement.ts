@@ -1,3 +1,4 @@
+import { isOutsideFeature } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import type { PcBuild, PcFeature } from "shared/DTO/pcSheets/types.js";
 
 export type PlacementChange = { hidden?: boolean; level?: number | null };
@@ -12,13 +13,15 @@ export function readerPlacement(build: PcBuild, feature: PcFeature) {
   return build.featurePlacements?.find(entry => entry.key === key);
 }
 
+export const hasAward = (feature: PcFeature) => Boolean(feature.classId || feature.from || isOutsideFeature(feature));
+
 export function placeFeature(build: PcBuild, feature: PcFeature, change: PlacementChange): PcBuild {
   const key = placementKey(build, feature);
   const placement = { ...readerPlacement(build, feature), key };
   if (change.hidden !== undefined) placement.hidden = change.hidden;
   let features = build.features;
   if (change.level !== undefined) {
-    if (build.features.some(row => row.id === feature.id)) {
+    if (!hasAward(feature) && build.features.some(row => row.id === feature.id)) {
       features = features.map(row => row.id === feature.id ? { ...row, acquiredAtLevel: change.level ?? undefined } : row);
     } else if (change.level === null) delete placement.level;
     else placement.level = change.level;

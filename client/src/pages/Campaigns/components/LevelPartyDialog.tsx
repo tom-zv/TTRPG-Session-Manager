@@ -1,6 +1,7 @@
 import React, { useMemo, useRef } from "react";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import type { PcPartyLevelRow } from "shared/DTO/pcSheets/types.js";
+import { WriteValidationError } from "src/api/writeFailure.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -28,7 +29,9 @@ const offerText = (row: PcPartyLevelRow): string => {
   return `${row.level} → ${offer}${unwalked}`;
 };
 
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong");
+const errorMessage = (error: unknown) => error instanceof WriteValidationError
+  ? error.issues.map(issue => issue.message).join(" ")
+  : error instanceof Error ? error.message : "Something went wrong";
 
 /**
  * "Level party up" (D11): lists the campaign's party with the level each would be granted, read

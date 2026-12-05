@@ -210,7 +210,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     return build;
   })();
   const outsideFeatures = Object.values(state.outside ?? {});
-  const withOutside = outsideFeatures.reduce((build, entry) => addFeature(build, entry.feature), withFeat);
+  const withOutside = outsideFeatures.reduce((build, entry) => addFeature(removeFeature(build, entry.feature.id), entry.feature), withFeat);
   // A held background or species with something open is read again, so it can be answered here: its
   // choices as rows, and each line it gives outright but the build lacks as a row with a tick (08-R2).
   type HeldOpen = { kind: "background" | "species" | "feature"; origin: PcOrigin; optionId: number; item: AcquireItem; id: string; lines: Extract<OpenDecision, { kind: "line" | "manual" }>[] };
@@ -329,7 +329,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   useStopEffects([
     ...(previous.classes.length > 0 ? [{ label: "Level", now: String(level) }] : []),
     !bound && level > 0 && hp !== sheet.entity.hp ? { label: "Max HP", was: String(sheet.entity.hp), now: String(hp) } : { label: "Max HP", now: String(sheet.entity.hp) },
-  ]);
+  ], !changing);
 
   // A switched-on part that is not complete is not saved: the foot says so before Confirm, and the note after it (R8).
   const leftOut = background && !typedBackground ? leftOutNote(customDraft, pcBackgroundGrantCounts(backgroundOption)) : undefined;

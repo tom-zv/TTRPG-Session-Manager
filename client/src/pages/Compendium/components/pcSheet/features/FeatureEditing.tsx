@@ -82,7 +82,7 @@ function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => 
       aria-label={`Edit choices for ${feature.name}`}
       onSubmit={async event => {
         event.preventDefault();
-        const result = choicesFromDrafts(definitions, value, feature.choices);
+        const result = choicesFromDrafts(definitions, value, feature.choices, catalog?.canAuthor);
         setErrors(result.errors);
         if (Object.keys(result.errors).length > 0) return;
         setUnavailable(false);

@@ -135,6 +135,8 @@ export function levelledBuild(build: PcBuild, state: LevelUpState): PcBuild {
 
 type LevelUpBodyProps = {
   state: LevelUpState;
+  earlierOrigin: string[];
+  onOrigin: () => void;
   onState: (state: LevelUpState) => void;
   onDone: () => void;
   /** Drops the answers; the stop starts again. */
@@ -152,7 +154,7 @@ type LevelUpBodyProps = {
  * its entry level, what the class, its subclass and the character's other options add at the new level
  * with their choices, and the hit points. Confirming sends one build save with the level's record.
  */
-export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendingChange, startWithClassPicker }: LevelUpBodyProps) {
+export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, onCancel, blocked, onPendingChange, startWithClassPicker }: LevelUpBodyProps) {
   const adapter = usePcSheetAdapter();
   const { sheet, context } = adapter;
   const catalog = usePcCatalogAdapter();
@@ -451,7 +453,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   let classAction: ReactNode;
   if (firstLevel && !state.newClass && catalog) {
     classAction = <Button size="sm" variant="primary" onClick={() => openPicker("class")}>Choose a class…</Button>;
-  } else if (!firstLevel && (catalog || previous.classes.length > 1)) {
+  } else if (ready && !firstLevel && (catalog || previous.classes.length > 1)) {
     // With one class and no Compendium to take another from, the panel has nothing to change.
     classAction = <Button size="sm" variant="secondary" onClick={changeClass}>Change class…</Button>;
   }
@@ -522,7 +524,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   const heldOptions = new Map(held.nodes.map(node => [node.option.id, node.option]));
   const originFeatureNodes = new Set(previous.features.flatMap(feature => feature.source.catalogId !== undefined && isOriginFeature(previous, feature, heldOptions)
     ? [acquireItemId({ optionId: feature.source.catalogId, featureId: feature.id })] : []));
-  const earlierRows = !ready ? [] : packaged(choiceDecisions({
+  const earlierRows: StopDecision[] = !ready ? [] : packaged(choiceDecisions({
     preview, answers: state.answers, onAnswers: answers => set({ answers }), scores, disabled: command.locked,
     keep: (choice, node, earlier) => earlier && (!isPcOriginKind(node.option.kind) || answered(node.drafts[choice.key]) || !answeredOrigin(node.option, choice)),
   })).map(row => {
@@ -799,6 +801,13 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
   });
 
   // What is still open from earlier levels comes last; more than a few wait behind one row.
+  for (const label of earlierOrigin) {
+    earlierRows.push({
+      key: `origin:${label.replaceAll(" ", "-")}`, label: `Origin · ${label}`, state: "open", answer: "Not chosen",
+      workspace: <Button size="sm" onClick={onOrigin}>Choose at Origin</Button>,
+    });
+  }
+  const earlierStart = decisions.length;
   if (earlierRows.length > EARLIER_SHOWN && !earlierOpen) {
     const show = () => {
       setEarlierOpen(true);
@@ -812,6 +821,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
       workspace: <Button size="sm" variant="secondary" onClick={show}>{`Show the ${earlierRows.length} choices`}</Button>,
     });
   } else decisions.push(...earlierRows);
+  if (earlierRows.length) decisions[earlierStart].heading = "From earlier levels";
 
   // The summary under the rows: what the save adds, each once, read-only.
   const summaryExtra = [
@@ -865,7 +875,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
           <CommandNote command={command} />
         </>
       )}
-      hint={blocked ?? blankHint(blank) ?? "Confirm saves this level."}
+      hint={blocked ?? (!ready ? "Choose a class to confirm this level." : blank ? <>This level · <span>{blankHint(blank)}</span></> : "Confirm saves this level.")}
       hintId={blockedId}
       actions={(
         <>
@@ -875,7 +885,7 @@ export function LevelUpBody({ state, onState, onDone, onCancel, blocked, onPendi
             variant="primary"
             disabled={!ready || movedOn || command.locked || preview.loading || spellData.reading || blocked !== undefined}
             loading={command.pending}
-            aria-describedby={blocked ? blockedId : undefined}
+            aria-describedby={blocked || !ready ? blockedId : undefined}
           >
             {`Confirm Level ${newLevel}`}
           </Button>

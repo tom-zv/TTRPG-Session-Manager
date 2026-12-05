@@ -56,8 +56,8 @@ export function LevelTrack({ stops, layout, open, originDone = false, locked, op
   const baseId = useId();
   const current = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    if (layout === "compact") current.current?.scrollIntoView({ block: "nearest", inline: "center" });
-  }, [layout, open]);
+    current.current?.scrollIntoView({ block: "nearest", inline: layout === "compact" ? "center" : "nearest" });
+  }, [layout, open, stops.length]);
 
   if (stops.length === 0) return null;
   return (

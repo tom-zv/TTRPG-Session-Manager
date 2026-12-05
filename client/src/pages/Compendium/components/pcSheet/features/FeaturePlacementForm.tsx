@@ -5,7 +5,7 @@ import { usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { replaceFeature, useBuildSave } from "./buildChanges.js";
 import { featureEntries, type FeatureEntry } from "./featureGroups.js";
-import { placeFeature, readerPlacement } from "./featurePlacement.js";
+import { hasAward, placeFeature, readerPlacement } from "./featurePlacement.js";
 import styles from "./FeaturesTab.module.css";
 
 export function FeaturePlacementForm({ entry, defaultLevel, onClose }: {
@@ -19,7 +19,7 @@ export function FeaturePlacementForm({ entry, defaultLevel, onClose }: {
   const levelRef = useRef<HTMLSelectElement>(null);
   const structured = sheet.build.features.some(other => other.id === feature.id);
   const placement = readerPlacement(sheet.build, feature);
-  const automaticLevel = feature.acquiredAtLevel === undefined
+  const automaticLevel = hasAward(feature) || feature.acquiredAtLevel === undefined
     ? defaultLevel
     : featureEntries({
       ...sheet,
@@ -31,7 +31,7 @@ export function FeaturePlacementForm({ entry, defaultLevel, onClose }: {
       },
     }).find(other => other.feature.id === feature.id)?.timelineLevel;
   const [opening] = useState({
-    level: (placement?.level ?? feature.acquiredAtLevel)?.toString() ?? "",
+    level: (placement?.level ?? (hasAward(feature) ? undefined : feature.acquiredAtLevel))?.toString() ?? "",
     group: feature.combatManeuver?.toString() ?? "",
   });
   const [level, setLevel] = useState(opening.level);

@@ -345,6 +345,29 @@ function atClassLevel(build: PcBuild, classId: PcClassId, level: number) {
   return build.levels?.filter(record => record.classId === classId)[level - 1]?.level;
 }
 
+/** Where a retained award belongs now. Its acquisition stamp stays intact for history and independent entries. */
+export function pcFeatureAwardLevel(build: PcBuild, feature: PcFeature, options: ReadonlyMap<number, PcCatalogOptionDetail>): number | undefined {
+  if (isOutsideFeature(feature)) {
+    const note = build.customNotes?.find(row => row.kind === "outsideList" && outsideFeatureId(row.decision) === feature.id);
+    const level = note && /^level:(\d+):/.exec(note.decision)?.[1];
+    if (level) return Number(level);
+  }
+  const ref = feature.from?.ref;
+  const entry = build.classes.find(row => ref ? ref === `class:${row.id}` || ref === `subclass:${row.id}` : row.id === feature.classId);
+  if (!entry) return feature.acquiredAtLevel;
+  const detail = (origin?: PcOrigin) => origin?.catalogId === undefined ? undefined : options.get(origin.catalogId);
+  let rank: number | undefined;
+  if (feature.from) {
+    const owner = detail(ref === `class:${entry.id}` ? entry.origin : entry.subclass);
+    rank = owner?.choices.find(choice => choice.key === feature.from?.choice)?.level;
+  } else {
+    const grants = [entry.origin, entry.subclass].flatMap(origin => detail(origin)?.references ?? [])
+      .filter(grant => grant.relation === "progression" && grant.option.id === feature.source.catalogId);
+    rank = grants.find(grant => grant.level === feature.level)?.level ?? grants[0]?.level;
+  }
+  return (rank && atClassLevel(build, entry.id, rank)) ?? feature.acquiredAtLevel;
+}
+
 /** The stop of a feature's own decision, shared with the finished stop. An explicit line level
  * takes precedence. Otherwise use the historical placement while it exists, then the owning
  * class's progression (a shared option can have a different default level). */
@@ -433,12 +456,44 @@ function settleNotes(draft: Draft): Map<PcFeatureId, PcFeatureId> {
     const decision = resultingDecision(draft, after, note.decision);
     if (decision === undefined) return [];
     if (decision === note.decision) return [note];
-    if (note.kind === "outsideList") moves.set(outsideFeatureId(note.decision), outsideFeatureId(decision));
+    if (note.kind === "outsideList") {
+      const id = outsideFeatureId(note.decision);
+      const pick = after.features.find(row => row.id === id && !draft.goneFeatures.has(id));
+      if (pick) {
+        const next = outsideFeatureId(decision);
+        moves.set(id, next);
+        const level = /^level:(\d+):/.exec(decision)?.[1];
+        draft.keeps.push({ what: "feature", id: next, label: `${pick.name} · ${level ? `Level ${level}` : "Origin"}` });
+      }
+    }
     return [{ ...note, decision }];
   });
   draft.build = { ...draft.build, customNotes };
   if (!customNotes.length) delete draft.build.customNotes;
   return moves;
+}
+
+/** Apply moves in one pass over the original keys. A stale destination never wins over a moved preference. */
+export function relinkFeaturePreferences(build: PcBuild, removed: ReadonlySet<string>, moves: ReadonlyMap<PcFeatureId, PcFeatureId> = new Map()): PcBuild {
+  if (!removed.size && !moves.size) return build;
+  const destinations = new Set<string>(moves.values());
+  const rename = (key: string) => moves.get(key as PcFeatureId) ?? (removed.has(key) || destinations.has(key) ? undefined : key);
+  const next = { ...build };
+  if (build.playChoices) {
+    next.playChoices = Object.fromEntries(Object.entries(build.playChoices).map(([module, choices]) => [
+      module, Object.fromEntries(Object.entries(choices).flatMap(([key, value]) => {
+        const id = rename(key);
+        return id === undefined ? [] : [[id, value]];
+      })),
+    ]));
+  }
+  if (build.featurePlacements) {
+    next.featurePlacements = build.featurePlacements.flatMap(row => {
+      const key = rename(row.key);
+      return key === undefined ? [] : [{ ...row, key }];
+    });
+  }
+  return next;
 }
 
 /** Rename simultaneously, after previewing removals under the original ids. Never overwrite a held copy. */
@@ -911,7 +966,8 @@ function settle(draft: Draft): PcChangePlan {
   };
   const moved = moveOutsidePicks(build, moves);
   if (!moved) return refused(input, "Two custom choices would overlap. Reset one to standard before changing levels.");
-  return { build: moved, entity, removes, keeps: draft.keeps, touchedLevels: [...draft.touched].sort((a, b) => a - b), drops };
+  const displayed = relinkFeaturePreferences(moved, draft.goneFeatures, moves);
+  return { build: displayed, entity, removes, keeps: draft.keeps, touchedLevels: [...draft.touched].sort((a, b) => a - b), drops };
 }
 
 /**

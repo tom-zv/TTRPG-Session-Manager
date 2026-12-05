@@ -52,6 +52,20 @@ async function chooseFeatureView(user: ReturnType<typeof userEvent.setup>, view:
 }
 
 describe("Acquired reader", () => {
+  test("after Undo the reader puts a retained grant at its current class level and respects a placement", async () => {
+    const user = userEvent.setup();
+    const { build } = runeguardTamsin;
+    const ward = { ...build.features[1], classId: RUNE_IDS.classId, acquiredAtLevel: 4 };
+    renderFeatures({}, reprojectSheet(runeguardTamsin, { build: { ...build, features: [ward] } }), { options: runeguardCatalog() });
+    await chooseFeatureView(user, "By level");
+    expect(rowNames(featureGroup("Level 3"))).toContain("Rune Ward");
+    await user.click(screen.getByRole("button", { name: "Organize" }));
+    await user.click(screen.getByRole("button", { name: "Placement for Rune Ward" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Acquired at character level" }), "1");
+    await user.click(screen.getByRole("button", { name: "Save placement" }));
+    expect(rowNames(featureGroup("Level 1"))).toContain("Rune Ward");
+  });
+
   test("searching 'cunning' narrows the list to Magical Cunning", async () => {
     const user = userEvent.setup();
     renderFeatures();

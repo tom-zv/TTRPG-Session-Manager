@@ -38,7 +38,7 @@ export type ChoiceResult = { choices: PcFeatureChoice[]; errors: Record<string, 
  * picks). Unanswered choices are left out. Untouched answers from `original` are kept verbatim,
  * including selections whose link the viewer cannot see (step 05 keeps the stored pick).
  */
-export function choicesFromDrafts(definitions: PcCatalogChoice[], drafts: ChoiceDrafts, original: PcFeatureChoice[] = []): ChoiceResult {
+export function choicesFromDrafts(definitions: PcCatalogChoice[], drafts: ChoiceDrafts, original: PcFeatureChoice[] = [], canAuthor = false): ChoiceResult {
   const answered = new Map<string, PcFeatureChoice | null>();
   const errors: Record<string, string> = {};
   for (const definition of definitions) {
@@ -71,6 +71,13 @@ export function choicesFromDrafts(definitions: PcCatalogChoice[], drafts: Choice
         break;
       }
       default: {
+        if (canAuthor && draft.picks.length > 0 && "options" in definition) {
+          const hidden = definition.options.filter(option => option.hidden);
+          if (hidden.length && definition.options.length - hidden.length < definition.count) {
+            errors[definition.key] = `${hidden.map(option => option.name).join(", ")} ${hidden.length === 1 ? "is" : "are"} hidden from players. Show enough options to choose ${definition.count} or clear this answer.`;
+            break;
+          }
+        }
         if (draft.picks.length > definition.count) errors[definition.key] = `Choose at most ${definition.count}.`;
         else answer(draft.picks.length > 0 ? { key: definition.key, ...(definition.kind === "expertise" ? { rank: "expertise" as const } : {}), selections: draft.picks } : null);
       }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
+import { relinkFeaturePreferences } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -152,7 +153,7 @@ export function removeFeature(build: PcBuild, id: PcFeatureId): PcBuild {
   ]);
   const owned = new Set<string>(feature.poolIds ?? []);
   const pools = build.pools.filter(pool => !owned.has(pool.id) || stillUsed.has(pool.id));
-  return { ...build, features, spellSources, attacks, pools };
+  return relinkFeaturePreferences({ ...build, features, spellSources, attacks, pools }, new Set([id]));
 }
 
 const toWriteIssues = (issues: { field: string; message: string }[]): WriteIssue[] =>

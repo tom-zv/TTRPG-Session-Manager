@@ -347,6 +347,11 @@ describe("custom choices of a replaced answer", () => {
       ...state.build, classes: [...state.build.classes, otherClass],
       levels: [RG, RG, bard, RG].map((classId, i) => ({ classId, level: i + 1, spells: [] })),
       customNotes: [kept.note, lost.note, nested.note, unrelated],
+      playChoices: {
+        actions: { [kept.pick.id]: false, [outsideFeatureId(decision(4, 2))]: true, [lost.pick.id]: true, other: true },
+        limitedUses: { [outsideFeatureId(decision(4, 2))]: false },
+      },
+      featurePlacements: [{ key: kept.pick.id, hidden: true, level: 1 }, { key: outsideFeatureId(decision(4, 2)), level: 3 }, { key: nested.pick.id, hidden: false }],
       features: [...state.build.features.map(row => row.level === 3 ? { ...row, acquiredAtLevel: 4 } : row), kept.pick, lost.pick, nested.pick],
       attacks: [{ id: "attack-style" as PcAttackId, name: "Strike", timing: "action", roll: { kind: "manual", text: "Strike" }, damage: [], featureId: kept.pick.id }],
       spellSources: [{ id: "source-style" as PcSpellSourceId, origin: kept.pick.source, featureId: kept.pick.id, spells: [] }],
@@ -356,6 +361,9 @@ describe("custom choices of a replaced answer", () => {
     expect(result.build.customNotes).toEqual([{ ...kept.note, decision: moved }, unrelated]);
     expect(labels(result.removes, "feature")).toEqual(["Rune Ward", "Stone Charge", "Dueling", "Lucky"]);
     expect(result.build.features.find(row => row.name === "Defense")?.id).toBe(outsideFeatureId(moved));
+    expect(result.build.playChoices).toEqual({ actions: { [outsideFeatureId(moved)]: false, other: true }, limitedUses: {} });
+    expect(result.build.featurePlacements).toEqual([{ key: outsideFeatureId(moved), hidden: true, level: 1 }]);
+    expect(labels(result.keeps, "feature")).toContain("Defense · Level 4");
     expect(result.build.attacks[0].featureId).toBe(outsideFeatureId(moved));
     expect(result.build.spellSources[0].featureId).toBe(outsideFeatureId(moved));
     expect(validatePcBuild(result.build)).toEqual([]);

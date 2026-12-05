@@ -229,6 +229,28 @@ test("10-R1: Back or a link that leaves a dirty build asks first; declining keep
   confirm.mockRestore();
 });
 
+test.each(["Back", "Escape"])("the narrow sheet returns focus to its chip on %s, leaving the sheet open", async exit => {
+  installMatchMedia(390, { pointer: "coarse" });
+  const user = userEvent.setup();
+  serveCharacters(() => withGrantedLevel(nerisVoss, 7));
+  server.use(http.get("/api/dnd5e/pc-options", () => json({ rows: [], total: 0, offset: 0, limit: 25 })));
+  renderCompendium(`${url}&view=mine`, false);
+  const reader = within(await screen.findByRole("dialog", { name: nerisVoss.entity.name }));
+  const chip = { name: /^Level up/ };
+  await user.click(await reader.findByRole("button", chip));
+  const back = await reader.findByRole("button", { name: "Back to sheet" });
+  expect(back).toHaveFocus();
+  await user.click(reader.getByRole("button", { name: "Take this level in another class…" }));
+  expect(await screen.findByRole("dialog", { name: "Take this level in another class" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Take this level in another class" })).toBeNull();
+  expect(back).toBeVisible();
+  if (exit === "Back") await user.click(back);
+  else await user.keyboard("{Escape}");
+  expect(await reader.findByRole("button", chip)).toHaveFocus();
+  expect(screen.getByRole("dialog", { name: nerisVoss.entity.name })).toBeVisible();
+});
+
 test("A-1: finishing a rest inside the narrow reader sends the rest command and keeps the reader open", async () => {
   installMatchMedia(390, { pointer: "coarse" });
   const user = userEvent.setup();

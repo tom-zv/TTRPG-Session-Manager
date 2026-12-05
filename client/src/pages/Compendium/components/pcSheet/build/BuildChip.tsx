@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import { FiTrendingUp } from "react-icons/fi";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -10,7 +11,7 @@ import { useBuildStatus } from "./useBuildStatus.js";
  * decisions, else the marks; the other counts are in its name. It opens Build, which opens on the stop
  * it names. Hidden without a Build mode (`onOpen`), without `editBuild`, or with nothing to say.
  */
-export function BuildChip({ onOpen }: { onOpen?: () => void }) {
+export function BuildChip({ onOpen, ref }: { onOpen?: () => void; ref?: Ref<HTMLButtonElement> }) {
   const { sheet, context } = usePcSheetAdapter();
   const status = useBuildStatus();
   // A character without a class has Level 1 available: the chip asks for the class and opens Build on it. A new
@@ -26,7 +27,7 @@ export function BuildChip({ onOpen }: { onOpen?: () => void }) {
   if (parts.length === 0) return null;
   const label = levelUp ? levelLabel : status.open > 0 ? `${status.open} open` : `${status.custom} custom`;
   return (
-    <Button size="sm" variant="secondary" className={styles.chip} icon={<FiTrendingUp aria-hidden="true" />} aria-label={parts.join(", ")} onClick={onOpen}>
+    <Button ref={ref} size="sm" variant="secondary" className={styles.chip} icon={<FiTrendingUp aria-hidden="true" />} aria-label={parts.join(", ")} onClick={onOpen}>
       {label}
     </Button>
   );

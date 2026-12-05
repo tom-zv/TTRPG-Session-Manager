@@ -129,6 +129,23 @@ describe("Choosing a PC catalog option", () => {
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
+  test("a failed parent read offers Retry and keeps the option unavailable until it succeeds", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createFakeCatalog({ gm: true, options: catalogOptions().filter(row => [Number(CATALOG_IDS.fighter), CATALOG_IDS.champion].includes(row.id)) });
+    const useDetails = adapter.useDetails;
+    renderPicker({ kind: "subclass" }, { adapter: { ...adapter, useDetails(ids) {
+      const [failed, setFailed] = useState(true);
+      const details = useDetails(ids);
+      return failed && ids.length ? { ...details, failed: new Set(ids), options: new Map(), refresh: () => setFailed(false) } : details;
+    } } });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    expect(await palette().findByRole("alert")).toHaveTextContent(/could not load/i);
+    expect(palette().queryByText("No options match.")).toBeNull();
+    expect(palette().queryByRole("option", { name: /^Champion/ })).toBeNull();
+    await user.click(palette().getByRole("button", { name: "Retry" }));
+    expect(await palette().findByRole("option", { name: /^Champion/ })).toBeVisible();
+  });
+
   test("a GM cannot choose Silent Path under hidden Cloud Sage, but can choose a visible class's subclass", async () => {
     const user = userEvent.setup();
     const options = catalogOptions().map(row => row.id === CATALOG_IDS.fighter

@@ -147,6 +147,36 @@ async function openBuild(user: User) {
 const row = (stop: HTMLElement, name: string) => within(stop).getByRole("button", { name });
 
 describe("a finished stop reads its level back", () => {
+  test("Maneuvers lists only its chosen maneuvers, never unrelated class grants", async () => {
+    const user = userEvent.setup();
+    const sheet = tracked();
+    const choice: PcCatalogChoice = { key: "moves", label: "Maneuvers", kind: "optionalFeature", level: 3, count: 2, filter: { families: ["MV"] } };
+    const options = catalogOptions().map(row => row.id === stonebound.id ? { ...row, choices: [choice] } : row);
+    const catalog = createFakeCatalog({ options }).adapter;
+    const first = renderTrack(sheet, catalog);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: /^Level 3/ }));
+    expect(screen.queryByRole("button", { name: "Maneuvers", description: /Done/ })).toBeNull();
+    first.unmount();
+    const subclass = { ...stoneOrigin, choices: [{ key: "moves", selections: [{ key: "a", label: "Trip" }, { key: "b", label: "Parry" }] }] };
+    renderTrack(reprojectSheet(sheet, { build: { ...sheet.build, classes: [{ ...sheet.build.classes[0], subclass }] } }), catalog);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: /^Level 3/ }));
+    expect(screen.getByRole("button", { name: "Maneuvers" })).toHaveAccessibleDescription("Done Trip, Parry");
+  });
+
+  test("a retained grant is listed on the level that earns it after Undo", async () => {
+    const user = userEvent.setup();
+    const sheet = tracked();
+    sheet.build.features[1].acquiredAtLevel = 4;
+    renderTrack(sheet);
+    await openBuild(user);
+    await user.click(screen.getByRole("button", { name: /^Level 3/ }));
+    const stop = within(screen.getByRole("form", { name: "Finished Level 3" }));
+    await user.click(stop.getByText(/^What this level added/));
+    expect(stop.getByText("Rune Ward")).toBeVisible();
+  });
+
   test.each(["typed", "changed"])("a %s Open Hand mark opens Monk 3 with its subclass row on a level 6 Monk", async kind => {
     const user = userEvent.setup();
     const base = tracked();

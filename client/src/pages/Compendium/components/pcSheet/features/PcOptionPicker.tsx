@@ -174,13 +174,18 @@ function usePickerRows(catalog: PcCatalogAdapter, matches: PcCatalogOptionSummar
   const details = catalog.useDetails([...new Set([...parents, ...ancestors])]);
   const needed = new Set<number>();
   let loading = false;
+  let failed = false;
   const rows = matches.filter(row => {
     if (!catalog.canAuthor) return true;
     const seen = new Set([row.id]);
     let parent = row.parent;
     while (parent) {
       if (!parents.includes(parent.id)) needed.add(parent.id);
-      if (seen.has(parent.id) || details.failed.has(parent.id)) return false;
+      if (seen.has(parent.id)) return false;
+      if (details.failed.has(parent.id)) {
+        failed = true;
+        return false;
+      }
       seen.add(parent.id);
       const detail = details.options.get(parent.id);
       if (!detail) {
@@ -196,7 +201,7 @@ function usePickerRows(catalog: PcCatalogAdapter, matches: PcCatalogOptionSummar
   useEffect(() => {
     if (next !== ancestors.join()) setAncestors(next ? next.split(",").map(Number) : []);
   }, [ancestors, next]);
-  return { rows, loading };
+  return { rows, loading, failed, retry: details.refresh };
 }
 
 /**
@@ -259,7 +264,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   }
   const page = catalog.useSearch(query);
   const matches = (page.status === "ready" ? page.data?.rows ?? [] : []).filter(row => !excludeIds?.has(row.id));
-  const { rows, loading } = usePickerRows(catalog, matches);
+  const { rows, loading, failed, retry } = usePickerRows(catalog, matches);
   const activeIndex = rows.findIndex(row => row.id === activeId);
   const active = rows[activeIndex];
   const linked = trail.at(-1);
@@ -443,7 +448,13 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
               <Button size="sm" onClick={page.retry}>Retry</Button>
             </div>
           )}
-          {page.status === "ready" && !loading && rows.length === 0 && <p className={styles.status} role="status">No options match.</p>}
+          {failed && (
+            <div role="alert">
+              <p>Could not load the parent of one or more options.</p>
+              <Button size="sm" onClick={retry}>Retry</Button>
+            </div>
+          )}
+          {page.status === "ready" && !failed && !loading && rows.length === 0 && <p className={styles.status} role="status">No options match.</p>}
           {rows.length > 0 && (
             <ul id={listId} role="listbox" aria-label="Options" className={styles.list}>
               {rows.map(row => (

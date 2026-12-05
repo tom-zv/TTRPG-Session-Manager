@@ -92,6 +92,16 @@
   scrollbar-width: thin;
 }
 
+/* Local covers hide the scroll shadows at each end of the rail. */
+.view:not([data-layout="compact"]) .rail {
+  background:
+    linear-gradient(var(--bg-secondary) 35%, transparent) top / 100% 2rem local,
+    linear-gradient(transparent, var(--bg-secondary) 65%) bottom / 100% 2rem local,
+    linear-gradient(var(--border-color-light), transparent) top / 100% 0.75rem scroll,
+    linear-gradient(transparent, var(--border-color-light)) bottom / 100% 0.75rem scroll;
+  background-repeat: no-repeat;
+}
+
 .railTrack {
   flex: 1 0 auto;
 }

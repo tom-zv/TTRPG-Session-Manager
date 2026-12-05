@@ -11,6 +11,7 @@ import { Button } from "src/components/Button/Button.js";
 import { ActionMenu, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
 import { useTextLinks } from "../../RichText/useTextLinks.js";
 import { RichText } from "../../RichText/RichText.js";
+import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { FeatureDetail, featureSourceLine } from "../play/FeaturePreview.js";
@@ -228,7 +229,10 @@ export function AcquiredReader({ layout, focusFeatureId, onSelect, toolbarAction
   const returnTo = useRef<PcFeatureId | undefined>(undefined);
   const groupId = useId();
 
-  const sourceEntries = featureEntries(sheet);
+  const catalog = usePcCatalogAdapter();
+  const owners = sheet.build.classes.flatMap(row => [row.origin.catalogId, row.subclass?.catalogId].filter(id => id !== undefined));
+  const details = (catalog?.useDetails ?? (() => undefined))(owners);
+  const sourceEntries = featureEntries(sheet, details?.options);
   const entries = sourceEntries.map(entry => {
     const placement = readerPlacement(sheet.build, entry.feature);
     return placement ? { ...entry, reference: placement.hidden ?? entry.reference, timelineLevel: placement.level ?? entry.timelineLevel } : entry;

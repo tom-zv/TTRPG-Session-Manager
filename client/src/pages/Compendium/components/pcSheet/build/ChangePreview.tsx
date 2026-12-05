@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { PcChange, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type { PcClassId, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -8,7 +9,7 @@ import { CommandNote } from "../CommandNote.js";
 import { refusedLines } from "../features/acquireDraft.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import type { CommandState } from "../useCommand.js";
-import { BuildLayoutContext, type ChangeHost, StopShell, type DecisionFocus, type StopDecision } from "./BuildShell.js";
+import { BuildLayoutContext, useStopEffects, type ChangeHost, StopShell, type DecisionFocus, type StopDecision } from "./BuildShell.js";
 import { droppedNames, useChangePlan } from "./useChangePlan.js";
 import styles from "./ChangePreview.module.css";
 
@@ -52,6 +53,10 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
   const adapter = usePcSheetAdapter();
   const { sheet } = adapter;
   const { build } = sheet;
+  useStopEffects([
+    ...(build.classes.length ? [{ label: "Level", now: String(pcTotalLevel(build)) }] : []),
+    { label: "Max HP before saving", now: String(sheet.vitals.maxHp) },
+  ]);
   const inPlace = useContext(BuildLayoutContext) === "wide";
   const { touch, report } = host;
   const undo = target.kind === "removeLevels";

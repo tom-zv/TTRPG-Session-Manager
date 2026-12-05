@@ -8,7 +8,8 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { PcCatalogAdapterContext } from "../../catalogAdapter.js";
 import { catalogOption, catalogOptions, createFakeCatalog } from "../../testSupport/catalogFixtures.js";
-import { nerisVoss } from "../../testSupport/fixtures.js";
+import { AcquireOptionForm } from "../AcquireOptionForm.js";
+import { nerisVoss, reprojectSheet } from "../../testSupport/fixtures.js";
 import { renderSheet } from "../../testSupport/renderSheet.js";
 import { draftsFromChoices, type ChoiceDrafts } from "../ChoiceFields.js";
 import { FeaturesTab } from "../FeaturesTab.js";
@@ -78,6 +79,34 @@ describe("a linked choice offers only what a character in the campaign can take"
     expect(added?.choices).toEqual([{ key: "path", selections: [expect.objectContaining({ catalogId: IDS.open })] }]);
     const granted = recorder.saves[0].build.features.flatMap(feature => feature.source.catalogId ?? []);
     expect(granted).not.toContain(IDS.curse);
+  });
+
+  test.each(["add", "edit"])("only the GM sees why a hidden target prevents a complete answer on %s", async mode => {
+    const user = userEvent.setup();
+    const option = { ...twinPaths, kind: "species" as const };
+    const feature = { ...nerisVoss.build.features[0], name: option.name, source: { name: option.name, catalogId: option.id }, choices: [] };
+    const sheet = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, features: [feature, ...nerisVoss.build.features.slice(1)] } });
+    const show = (gm: boolean) => {
+      const { adapter } = createFakeCatalog({ gm, options: [option, open, sealed] });
+      function Form() {
+        const detail = adapter.useDetail(option.id).data;
+        return mode === "edit" ? <FeaturesTab layout="wide" focus={{ featureId: feature.id }} />
+          : detail && <AcquireOptionForm detail={detail} onDone={() => {}} onCancel={() => {}} />;
+      }
+      return renderSheet(<PcCatalogAdapterContext.Provider value={adapter}><Form /></PcCatalogAdapterContext.Provider>, { sheet });
+    };
+    const player = show(false);
+    if (mode === "edit") await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    expect(await screen.findByRole("button", { name: "Open Path" })).toBeVisible();
+    expect(screen.queryByText(/Sealed Path/)).toBeNull();
+    expect(screen.queryByRole("list", { name: "Both paths" })).toBeNull();
+    player.unmount();
+    show(true);
+    if (mode === "edit") await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    const both = await screen.findByRole("list", { name: "Both paths" });
+    await user.click(within(both).getByRole("button", { name: "Open Path" }));
+    await user.click(screen.getByRole("button", { name: mode === "edit" ? "Save choices" : "Add to character" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Sealed Path.*hidden/i);
   });
 
   test("the GM's library preview still names the hidden target beside the visible one", async () => {

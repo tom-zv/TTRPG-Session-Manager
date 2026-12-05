@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { FiCheck, FiChevronRight, FiEdit2, FiSliders, FiZap } from "react-icons/fi";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import styles from "./BuildShell.module.css";
@@ -19,12 +19,12 @@ export type ChangeHost = { touch: (levels: number[]) => void; report: (message: 
 export const StopEffectsContext = createContext<((effects: StopEffect[] | undefined) => void) | null>(null);
 
 /** Tells the view what Confirm of this stop changes, while the stop is mounted. */
-export function useStopEffects(effects: StopEffect[]) {
+export function useStopEffects(effects: StopEffect[], active = true) {
   const report = useContext(StopEffectsContext);
   const key = JSON.stringify(effects);
   useEffect(() => {
-    report?.(JSON.parse(key) as StopEffect[]);
-  }, [report, key]);
+    if (active) report?.(JSON.parse(key) as StopEffect[]);
+  }, [report, key, active]);
   useEffect(() => () => report?.(undefined), [report]);
 }
 
@@ -55,6 +55,7 @@ export type StopDecision = {
   key: string;
   label: string;
   state: DecisionState;
+  heading?: string;
   answer?: ReactNode;
   note?: ReactNode;
   /** The row's buttons (Choose…, Change…). */
@@ -143,6 +144,16 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
   const workspaceId = `${focus.prefix}-workspace`;
   const beside = layout === "wide";
   const { returning, returned } = focus;
+  const foot = useRef<HTMLDivElement>(null);
+  const activeRow = focused && rowId(focus, focused.key);
+  useEffect(() => {
+    if (layout !== "compact" || !activeRow) return;
+    const row = document.getElementById(activeRow)?.closest("li");
+    const bottom = foot.current?.getBoundingClientRect().top ?? window.innerHeight;
+    if (row && (focus.key || row.getBoundingClientRect().bottom + row.offsetHeight > bottom)) {
+      row.scrollIntoView({ block: "start" });
+    }
+  }, [layout, activeRow, focus.key]);
   useEffect(() => {
     if (returning === null) return;
     document.getElementById(rowId(focus, returning))?.focus();
@@ -190,6 +201,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
             const answerId = `${rowId(focus, decision.key)}-answer`;
             const stateId = `${rowId(focus, decision.key)}-state`;
             return [
+              decision.heading && <li key={`${decision.key}:heading`}><h4 className={styles.sectionHeading}>{decision.heading}</h4></li>,
               <li key={decision.key} className={styles.decision} data-state={decision.state} data-focus={isFocused || undefined} aria-labelledby={labelId}>
                 <span className={styles.decisionState} aria-hidden="true">{STATES[decision.state].icon}</span>
                 <button
@@ -228,7 +240,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
         {footnote}
       </div>
       {beside && <div className={styles.workspaceColumn}>{workspace}</div>}
-      <div className={styles.foot}>
+      <div ref={foot} className={styles.foot}>
         {hint !== undefined && <p id={hintId} className={styles.hint}>{hint}</p>}
         <span className={styles.footActions}>{actions}</span>
       </div>

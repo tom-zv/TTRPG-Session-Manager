@@ -173,13 +173,14 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
 
 /** A class, subclass, species or background kept as a feature's text, or any option where the host has no catalog. */
 function TextOnlyAcquireForm({ detail, onDone, onCancel }: AcquireOptionFormProps) {
+  const catalog = usePcCatalogAdapter();
   const { command, localIssues, save } = useBuildSave();
   const [drafts, setDrafts] = useState<ChoiceDrafts>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [unavailable, setUnavailable] = useState(false);
 
   const submit = async () => {
-    const { choices, errors: choiceErrors } = choicesFromDrafts(detail.choices, drafts);
+    const { choices, errors: choiceErrors } = choicesFromDrafts(detail.choices, drafts, [], catalog?.canAuthor);
     setErrors(choiceErrors);
     if (Object.keys(choiceErrors).length > 0) return;
     const feature: PcFeature = {
