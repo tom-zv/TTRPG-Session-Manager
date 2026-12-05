@@ -1,0 +1,161 @@
+import { useState } from "react";
+import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcFeatureGrant, PcGrantId, PcManualPoolId, PcOrigin, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import type { WriteIssue } from "shared/domain/writeValidation.js";
+import { usePcSheetAdapter, type PcCommandOutcome } from "../adapter.js";
+import { useCommand, type CommandState, type SubmitOptions } from "../useCommand.js";
+
+/** A new character-local ID. Never in the reserved `legacy:` or generated pool namespaces. */
+export function newLocalId(prefix: "grant" | "pool" | "source" | "spell"): string {
+  const random = typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return `${prefix}-${random}`;
+}
+
+/** The grant category a catalog kind is filed under on the sheet. Optional features are class options. */
+export const CATALOG_KIND_CATEGORY: Record<PcCatalogKind, PcFeatureGrant["category"]> = {
+  class: "class",
+  subclass: "subclass",
+  classFeature: "class",
+  subclassFeature: "subclass",
+  species: "species",
+  lineage: "species",
+  background: "background",
+  feat: "feat",
+  optionalFeature: "class",
+};
+
+export const CATALOG_KIND_LABELS: Record<PcCatalogKind, string> = {
+  class: "Class",
+  subclass: "Subclass",
+  classFeature: "Class feature",
+  subclassFeature: "Subclass feature",
+  species: "Species",
+  lineage: "Lineage",
+  background: "Background",
+  feat: "Feat",
+  optionalFeature: "Optional feature",
+};
+
+/** Readable paragraphs of a catalog option: "Title. text" per titled section. */
+export function catalogParagraphs(detail: Pick<PcCatalogOptionDetail, "sections">): string[] {
+  return detail.sections.map(section => (section.title ? `${section.title}. ${section.text}` : section.text));
+}
+
+/** The origin a catalog grant records: the server re-resolves it from `catalogId` on save. */
+export function catalogOrigin(detail: PcCatalogOptionDetail): PcOrigin {
+  return { name: detail.name, book: detail.source, ...(detail.page !== undefined ? { page: detail.page } : {}), catalogId: detail.id };
+}
+
+/**
+ * Whether a grant came from the catalog but the viewer can no longer see its live entry: the server
+ * keeps the book/page and drops `catalogId` when the link is out of scope (step 05).
+ */
+export const isRedactedCatalogGrant = (grant: PcFeatureGrant) => grant.source.book !== undefined && grant.source.catalogId === undefined;
+
+/** Uses configured for a new or edited grant (ResourceConfigFields). */
+export type ResourceConfig = {
+  capacity: number;
+  recovery: "short" | "long" | "dawn" | "manual";
+  /** Show the counter on Play. */
+  pinned: boolean;
+};
+
+export const recoveryRules = (config: ResourceConfig): PcPoolDefinition["recovery"] =>
+  config.recovery === "short" || config.recovery === "long"
+    ? [{ on: config.recovery, kind: "all" }]
+    : [{ on: config.recovery, kind: "manual" }];
+
+export function poolFromConfig(id: PcManualPoolId, label: string, source: PcOrigin, config: ResourceConfig): PcPoolDefinition {
+  return { id, label, capacity: config.capacity, source, recovery: recoveryRules(config), ...(config.pinned ? { pinned: true } : {}) };
+}
+
+/** The config a pool's form starts from. Fixed/choice recoveries read as their rest kind. */
+export function configFromPool(pool: PcPoolDefinition): ResourceConfig {
+  const rule = pool.recovery[0];
+  return { capacity: pool.capacity, recovery: rule?.on ?? "manual", pinned: pool.pinned === true };
+}
+
+/** Adds a grant, and its new pool when it tracks uses. */
+export function addGrant(build: PcBuild, grant: PcFeatureGrant, resource?: ResourceConfig): PcBuild {
+  if (!resource) return { ...build, features: [...build.features, grant] };
+  const poolId = newLocalId("pool") as PcManualPoolId;
+  return {
+    ...build,
+    features: [...build.features, { ...grant, poolIds: [...(grant.poolIds ?? []), poolId] }],
+    pools: [...build.pools, poolFromConfig(poolId, grant.name, grant.source, resource)],
+  };
+}
+
+export function replaceGrant(build: PcBuild, id: PcGrantId, update: (grant: PcFeatureGrant) => PcFeatureGrant): PcBuild {
+  return { ...build, features: build.features.map(grant => (grant.id === id ? update(grant) : grant)) };
+}
+
+/**
+ * Removes a grant with what only it owns: the spell sources it grants (and attacks that cast them)
+ * and manual pools nothing else refers to.
+ */
+export function removeGrant(build: PcBuild, id: PcGrantId): PcBuild {
+  const grant = build.features.find(entry => entry.id === id);
+  if (!grant) return build;
+  const features = build.features.filter(entry => entry.id !== id);
+  const spellSources = build.spellSources.filter(source => source.grantId !== id);
+  const removedSources = new Set(build.spellSources.filter(source => source.grantId === id).map(source => source.id));
+  const attacks = build.attacks.filter(attack => attack.roll.kind !== "spell" || !removedSources.has(attack.roll.sourceId));
+  const stillUsed = new Set<string>([
+    ...features.flatMap(entry => entry.poolIds ?? []),
+    ...spellSources.flatMap(source => source.spells.flatMap(spell => (spell.freeUsePoolId ? [spell.freeUsePoolId] : []))),
+  ]);
+  const owned = new Set<string>(grant.poolIds ?? []);
+  const pools = build.pools.filter(pool => !owned.has(pool.id) || stillUsed.has(pool.id));
+  return { ...build, features, spellSources, attacks, pools };
+}
+
+const toWriteIssues = (issues: { field: string; message: string }[]): WriteIssue[] =>
+  issues.map(issue => ({ path: issue.field, message: issue.message }));
+
+export type BuildSave = {
+  command: CommandState;
+  /** Issues found before sending (step 01's validators); nothing was sent. */
+  localIssues: WriteIssue[];
+  /**
+   * Validates the edited build with step 01's validators and, when valid, sends one revisioned
+   * build save. Returns undefined when nothing was sent.
+   */
+  save: (edit: (build: PcBuild) => PcBuild, options?: SubmitOptions) => Promise<PcCommandOutcome | undefined>;
+  clear: () => void;
+};
+
+/** One build change at a time, through the sheet's shared command gate. */
+export function useBuildSave(): BuildSave {
+  const adapter = usePcSheetAdapter();
+  const command = useCommand();
+  const [localIssues, setLocalIssues] = useState<WriteIssue[]>([]);
+
+  const save: BuildSave["save"] = async (edit, options) => {
+    const { sheet } = adapter;
+    const build = edit(sheet.build);
+    const change = { expectedRevision: sheet.revisions.build, build };
+    const decoded = validatePcBuildSave(change);
+    const issues = decoded.ok ? toWriteIssues(validatePcBuild(build)) : decoded.issues;
+    setLocalIssues(issues);
+    if (issues.length > 0) return undefined;
+    return command.submit(() => adapter.saveBuild(change), options);
+  };
+
+  return {
+    command,
+    localIssues,
+    save,
+    clear: () => {
+      setLocalIssues([]);
+      command.dismiss();
+    },
+  };
+}
+
+/** Whether a rejected save named a catalog or spell link (hidden or removed since the preview). */
+export const namesUnavailableLink = (issues: WriteIssue[]) => issues.some(issue => /\.(catalogId|spellId)$/.test(issue.path));

@@ -1,0 +1,201 @@
+import { useId, useState } from "react";
+import type { PcFeatureGrant, PcManualPoolId } from "shared/DTO/pcSheets/types.js";
+import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { Button } from "src/components/Button/Button.js";
+import { usePcSheetAdapter } from "../adapter.js";
+import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { CommandNote } from "../CommandNote.js";
+import {
+  configFromPool, namesUnavailableLink, newLocalId, poolFromConfig, removeGrant, replaceGrant, useBuildSave, type BuildSave,
+} from "./buildChanges.js";
+import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
+import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
+import styles from "./FeaturesTab.module.css";
+
+type Editing = "rename" | "choices" | "uses" | "remove" | null;
+
+function SaveFeedback({ save }: { save: BuildSave }) {
+  return (
+    <>
+      <CommandNote command={save.command} />
+      {save.localIssues.length > 0 && (
+        <ul className={styles.error} role="alert">{save.localIssues.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>
+      )}
+    </>
+  );
+}
+
+function RenameForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => void }) {
+  const save = useBuildSave();
+  const inputId = useId();
+  const [name, setName] = useState(grant.name);
+  return (
+    <form
+      noValidate
+      className={styles.inlineForm}
+      onSubmit={async event => {
+        event.preventDefault();
+        if (!name.trim()) return;
+        const outcome = await save.save(build => replaceGrant(build, grant.id, current => ({ ...current, name: name.trim() })), {
+          describe: () => `Renamed to ${name.trim()}.`,
+          current: next => next.build.features.find(entry => entry.id === grant.id)?.name,
+        });
+        if (outcome?.kind === "ok") onClose();
+      }}
+    >
+      <label htmlFor={inputId}>New name</label>
+      <input id={inputId} value={name} onChange={event => setName(event.target.value)} />
+      <Button size="sm" type="submit" variant="primary" disabled={!name.trim() || save.command.locked} loading={save.command.pending}>Save name</Button>
+      <Button size="sm" onClick={onClose}>Cancel</Button>
+      <SaveFeedback save={save} />
+    </form>
+  );
+}
+
+function ChoicesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => void }) {
+  const catalog = usePcCatalogAdapter();
+  const load = catalog?.useDetail(grant.source.catalogId ?? null);
+  const save = useBuildSave();
+  const definitions = load?.data?.choices ?? [];
+  const [drafts, setDrafts] = useState<ChoiceDrafts | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [unavailable, setUnavailable] = useState(false);
+  if (!load || load.status === "error") return <p className={styles.muted}>The catalog entry is not available, so its choices cannot be changed here.</p>;
+  if (load.status === "loading" || !load.data) return <p className={styles.muted} role="status">Loading choices…</p>;
+  if (definitions.length === 0) return <p className={styles.muted}>This option has no choices.</p>;
+  const value = drafts ?? draftsFromChoices(definitions, grant.choices);
+  return (
+    <form
+      noValidate
+      className={styles.form}
+      aria-label={`Edit choices for ${grant.name}`}
+      onSubmit={async event => {
+        event.preventDefault();
+        const result = choicesFromDrafts(definitions, value, grant.choices);
+        setErrors(result.errors);
+        if (Object.keys(result.errors).length > 0) return;
+        setUnavailable(false);
+        const outcome = await save.save(build => replaceGrant(build, grant.id, current => ({ ...current, choices: result.choices })), {
+          describe: () => `Choices for ${grant.name} saved.`,
+        });
+        if (outcome?.kind === "ok") onClose();
+        else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
+      }}
+    >
+      <ChoiceFields definitions={definitions} value={value} onChange={setDrafts} errors={errors} />
+      {unavailable && <p className={styles.error} role="alert">No longer available. A chosen option was hidden or removed; nothing was saved.</p>}
+      <SaveFeedback save={save} />
+      <div className={styles.actions}>
+        <Button size="sm" type="submit" variant="primary" disabled={save.command.locked} loading={save.command.pending}>Save choices</Button>
+        <Button size="sm" onClick={onClose}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
+function UsesForm({ grant, onClose }: { grant: PcFeatureGrant; onClose: () => void }) {
+  const { sheet } = usePcSheetAdapter();
+  const save = useBuildSave();
+  const pool = sheet.build.pools.find(entry => grant.poolIds?.includes(entry.id));
+  const [draft, setDraft] = useState<ResourceDraft>(draftFromConfig(pool ? configFromPool(pool) : undefined));
+  const [error, setError] = useState<string>();
+  return (
+    <form
+      noValidate
+      className={styles.form}
+      aria-label={`Configure uses for ${grant.name}`}
+      onSubmit={async event => {
+        event.preventDefault();
+        const config = resourceFromDraft(draft);
+        if (config && "error" in config) {
+          setError(config.error);
+          return;
+        }
+        setError(undefined);
+        const outcome = await save.save(build => {
+          if (pool && config) {
+            return { ...build, pools: build.pools.map(entry => (entry.id === pool.id ? { ...poolFromConfig(pool.id, pool.label, pool.source, config) } : entry)) };
+          }
+          if (pool && !config) {
+            // Stop tracking: drop the link; the pool goes only if nothing else refers to it.
+            const features = build.features.map(entry => (entry.id === grant.id ? { ...entry, poolIds: entry.poolIds?.filter(id => id !== pool.id) } : entry));
+            const used = features.some(entry => entry.poolIds?.includes(pool.id))
+              || build.spellSources.some(source => source.spells.some(spell => spell.freeUsePoolId === pool.id));
+            return { ...build, features, pools: used ? build.pools : build.pools.filter(entry => entry.id !== pool.id) };
+          }
+          if (!config) return build;
+          const poolId = newLocalId("pool") as PcManualPoolId;
+          return {
+            ...replaceGrant(build, grant.id, current => ({ ...current, poolIds: [...(current.poolIds ?? []), poolId] })),
+            pools: [...build.pools, poolFromConfig(poolId, grant.name, grant.source, config)],
+          };
+        }, { describe: () => `Uses for ${grant.name} saved.` });
+        if (outcome?.kind === "ok") onClose();
+      }}
+    >
+      <ResourceConfigFields value={draft} onChange={setDraft} error={error} />
+      <SaveFeedback save={save} />
+      <div className={styles.actions}>
+        <Button size="sm" type="submit" variant="primary" disabled={save.command.locked} loading={save.command.pending}>Save uses</Button>
+        <Button size="sm" onClick={onClose}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
+function RemoveConfirm({ grant, onClose, onRemoved }: { grant: PcFeatureGrant; onClose: () => void; onRemoved?: () => void }) {
+  const save = useBuildSave();
+  return (
+    <div className={styles.confirm} role="group" aria-label={`Remove ${grant.name}`}>
+      <p>Remove {grant.name} from this character? Its uses and any spells it grants go with it.</p>
+      <SaveFeedback save={save} />
+      <div className={styles.actions}>
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={save.command.locked}
+          loading={save.command.pending}
+          onClick={async () => {
+            const outcome = await save.save(build => removeGrant(build, grant.id), { describe: () => `${grant.name} removed.` });
+            if (outcome?.kind === "ok") onRemoved?.();
+          }}
+        >
+          Remove {grant.name}
+        </Button>
+        <Button size="sm" onClick={onClose}>Keep it</Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Editor actions for one structured grant (surfaces U9): Rename, Edit choices, Configure uses and
+ * Remove. Each is one build change carrying only that grant's edit.
+ */
+export function GrantEditor({ grant, onRemoved }: { grant: PcFeatureGrant; onRemoved?: () => void }) {
+  const { sheet, context } = usePcSheetAdapter();
+  const [editing, setEditing] = useState<Editing>(null);
+  const isStructured = sheet.build.features.some(entry => entry.id === grant.id);
+  if (!context.capabilities.editBuild || !isStructured) return null;
+  const close = () => setEditing(null);
+  // Generated pools (slots, Hit Dice) are configured by the class, not here.
+  const ownsManualPool = !grant.poolIds?.length || grant.poolIds.some(id => isPcManualPoolId(id as PcManualPoolId));
+  return (
+    <div className={styles.editor}>
+      <div className={styles.actions} role="group" aria-label={`Edit ${grant.name}`}>
+        <Button size="sm" aria-pressed={editing === "rename"} onClick={() => setEditing(editing === "rename" ? null : "rename")}>Rename</Button>
+        {grant.source.catalogId !== undefined && (
+          <Button size="sm" aria-pressed={editing === "choices"} onClick={() => setEditing(editing === "choices" ? null : "choices")}>Edit choices</Button>
+        )}
+        {ownsManualPool && (
+          <Button size="sm" aria-pressed={editing === "uses"} onClick={() => setEditing(editing === "uses" ? null : "uses")}>Configure uses</Button>
+        )}
+        <Button size="sm" variant="danger-ghost" aria-pressed={editing === "remove"} onClick={() => setEditing(editing === "remove" ? null : "remove")}>Remove</Button>
+      </div>
+      {editing === "rename" && <RenameForm grant={grant} onClose={close} />}
+      {editing === "choices" && <ChoicesForm grant={grant} onClose={close} />}
+      {editing === "uses" && <UsesForm grant={grant} onClose={close} />}
+      {editing === "remove" && <RemoveConfirm grant={grant} onClose={close} onRemoved={onRemoved} />}
+    </div>
+  );
+}

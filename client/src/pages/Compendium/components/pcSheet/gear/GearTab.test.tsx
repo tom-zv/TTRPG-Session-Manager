@@ -1,0 +1,129 @@
+import { screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { attunementFullNeris, GEAR_IDS, gearHeavyNeris, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
+import { renderSheet } from "../testSupport/renderSheet.js";
+import { GearTab, type GearTabProps } from "./GearTab.js";
+
+beforeEach(() => {
+  installMatchMedia(1280);
+  installLayoutApis();
+});
+
+function renderGear(sheet: PcSheet = gearHeavyNeris, props: Partial<GearTabProps> = {}) {
+  return renderSheet(<GearTab layout="wide" {...props} />, { sheet });
+}
+
+const purse = () => screen.getByRole("region", { name: "Purse" });
+const row = (name: string) => screen.getByText(name, { selector: "span" }).closest("li") as HTMLElement;
+
+async function openCoin(user: ReturnType<typeof userEvent.setup>, name: RegExp, amount: string) {
+  await user.click(within(purse()).getByRole("button", { name }));
+  const input = screen.getByRole("spinbutton", { name: /amount/ });
+  await user.clear(input);
+  await user.type(input, amount);
+}
+
+describe("Purse", () => {
+  test("totals five denominations from integer copper", () => {
+    renderGear();
+    expect(purse()).toHaveTextContent("94.92 GP equivalent");
+    expect(within(purse()).getByRole("button", { name: /Electrum: 0 EP/ })).toBeInTheDocument();
+  });
+
+  test("spending more than the balance says how much there is and sends nothing", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderGear();
+    await openCoin(user, /Silver: 8 SP/, "13");
+    await user.click(screen.getByRole("button", { name: "Spend SP" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Only 8 SP available.");
+    expect(recorder.runs).toHaveLength(0);
+  });
+
+  test.each([["1.5", "Coins are whole numbers."], ["0", "Enter at least 1 coin."]])("an amount of %s is rejected before sending", async (amount, message) => {
+    const user = userEvent.setup();
+    const { recorder } = renderGear();
+    await openCoin(user, /Gold: 74 GP/, amount);
+    await user.click(screen.getByRole("button", { name: "Add GP" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    await user.click(screen.getByRole("button", { name: "Spend GP" }));
+    expect(recorder.runs).toHaveLength(0);
+  });
+
+  test("a valid spend sends one command for that denomination with the play revision", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderGear();
+    await openCoin(user, /Silver: 8 SP/, "8");
+    await user.click(screen.getByRole("button", { name: "Spend SP" }));
+    expect(recorder.runs).toEqual([{ kind: "spendCoin", coin: "sp", amount: 8, expected: { play: gearHeavyNeris.revisions.play } }]);
+    expect(await within(purse()).findByRole("button", { name: /Silver: 0 SP/ })).toBeInTheDocument();
+  });
+});
+
+describe("Carried rows", () => {
+  test("only a row carrying the server's coin marker offers Transfer to purse, never one named like money", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderGear();
+    expect(within(row("Gold idol")).queryByRole("button", { name: /Transfer/ })).not.toBeInTheDocument();
+    await user.click(within(row("Pouch of gold coins")).getByRole("button", { name: "Transfer Pouch of gold coins to purse" }));
+    const form = screen.getByRole("form", { name: "Transfer Pouch of gold coins to purse" });
+    expect(within(form).getByRole("combobox", { name: "Denomination" })).toBeDisabled();
+    const amount = within(form).getByRole("spinbutton", { name: "Coins to move" });
+    await user.clear(amount);
+    await user.type(amount, "5");
+    await user.click(within(form).getByRole("button", { name: "Move to purse" }));
+    expect(recorder.runs).toEqual([{
+      kind: "transferCoin", rowId: GEAR_IDS.goldPouch, coin: "gp", amount: 5,
+      expected: { play: gearHeavyNeris.revisions.play, inventory: gearHeavyNeris.inventory.revision },
+    }]);
+    expect(await within(purse()).findByRole("button", { name: /Gold: 79 GP/ })).toBeInTheDocument();
+  });
+
+  test("Consume sends one command naming the row and the inventory revision", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderGear();
+    await user.click(screen.getByRole("button", { name: "Consume one Potion of Healing" }));
+    expect(recorder.runs).toEqual([{ kind: "consumeItem", rowId: GEAR_IDS.potion, amount: 1, expected: { inventory: gearHeavyNeris.inventory.revision } }]);
+    expect(await within(row("Potion of Healing")).findByText("×2")).toBeInTheDocument();
+  });
+
+  test("a fourth attunement is refused with the reason from the command outcome", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderGear(attunementFullNeris);
+    expect(screen.getByRole("region", { name: "Attunement" })).toHaveTextContent("3 / 3 slots");
+    await user.click(screen.getByRole("button", { name: "Attune Bracers of Archery" }));
+    await user.click(screen.getByRole("button", { name: "Confirm attunement" }));
+    expect(recorder.runs).toEqual([{
+      kind: "attune", rowId: GEAR_IDS.bracers, completedRest: true,
+      expected: { build: attunementFullNeris.revisions.build, inventory: attunementFullNeris.inventory.revision },
+    }]);
+    const bracers = row("Bracers of Archery");
+    expect(await within(bracers).findByText(/attunement limit/)).toBeInTheDocument();
+    expect(within(bracers).getByText(/3 of 3 attunement slots used/)).toBeInTheDocument();
+    expect(within(bracers).queryByText("Attuned")).not.toBeInTheDocument();
+  });
+
+  test("charges use the shared counter for the carried copy", () => {
+    renderGear();
+    expect(screen.getByRole("status", { name: "Wand of Magic Missiles charges remaining" })).toHaveTextContent("5 / 7");
+  });
+
+  test("Edit inventory appears only when the host supplies an editor", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderGear();
+    expect(screen.queryByRole("button", { name: "Edit inventory" })).not.toBeInTheDocument();
+    unmount();
+    renderGear(gearHeavyNeris, { inventoryEditor: <p>Host inventory editor</p> });
+    await user.click(screen.getByRole("button", { name: "Edit inventory" }));
+    expect(screen.getByText("Host inventory editor")).toBeInTheDocument();
+  });
+
+  test("a viewer without commands sees the gear without any actions", () => {
+    renderGear(reprojectSheet(gearHeavyNeris, { context: readOnlyContext() }));
+    expect(purse()).toHaveTextContent("94.92 GP equivalent");
+    expect(within(purse()).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Consume|Equip|Attune|Transfer/ })).not.toBeInTheDocument();
+  });
+});

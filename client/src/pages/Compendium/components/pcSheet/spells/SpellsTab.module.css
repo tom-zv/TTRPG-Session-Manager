@@ -1,0 +1,191 @@
+/* Spells tab: slots, one block per spellcasting source, and the spell list editor. */
+
+.spells,
+.sources,
+.editor,
+.editorForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.spells[data-layout="wide"] .sources {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+
+.slots,
+.source,
+.editor {
+  min-width: 0;
+  padding: var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.slotList,
+.plainList,
+.lookupResults {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sourceHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--spacing-xs) var(--spacing-md);
+}
+
+.sourceName {
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.casting {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-md);
+  margin: 0;
+}
+
+.casting div {
+  display: flex;
+  gap: var(--spacing-xs);
+}
+
+.casting dt {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.casting dd {
+  margin: 0;
+  font-weight: var(--fw-semibold);
+}
+
+.group {
+  margin-top: var(--spacing-sm);
+}
+
+.subheading {
+  margin: 0 0 var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.spellRow {
+  padding: var(--spacing-xs) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.spellLine,
+.toolbar,
+.actions,
+.checks,
+.fieldRow,
+.prepare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.spellName {
+  min-height: var(--control-h-sm);
+  color: var(--accent-text);
+  font-weight: var(--fw-semibold);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.spellName:hover {
+  text-decoration: underline;
+}
+
+.muted {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.checkRow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h-sm);
+}
+
+.editorSource {
+  min-width: 0;
+}
+
+.editorRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.fieldRow {
+  align-items: flex-end;
+}
+
+.field,
+.lookup {
+  display: flex;
+  flex: 1 1 9rem;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.field label,
+.lookup label {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  margin: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.error {
+  margin: 0;
+  padding: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+  list-style: none;
+}
+
+.linkButton {
+  color: var(--accent-text);
+  text-align: left;
+  text-decoration: underline;
+}
+
+@media (pointer: coarse) {
+  .spellName,
+  .checkRow {
+    min-height: var(--control-h-lg);
+  }
+}

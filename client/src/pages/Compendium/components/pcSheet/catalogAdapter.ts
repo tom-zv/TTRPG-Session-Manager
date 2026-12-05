@@ -1,0 +1,68 @@
+import { createContext, useContext } from "react";
+import type {
+  PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogOptionInput, PcCatalogPage, PcCatalogQuery,
+} from "shared/DTO/pcCatalog/types.js";
+import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
+import type { WriteIssue } from "shared/domain/writeValidation.js";
+
+/** One read through the catalog seam. `retry` re-runs a failed read; it never writes. */
+export type PcCatalogLoad<T> = {
+  data: T | undefined;
+  status: "loading" | "ready" | "error";
+  error?: string;
+  retry: () => void;
+};
+
+/** A GM catalog write's result. `ok` carries the refreshed detail when the host has it. */
+export type PcCatalogWriteOutcome =
+  | { kind: "ok"; detail?: PcCatalogOptionDetail }
+  | { kind: "invalid"; issues: WriteIssue[] }
+  | { kind: "unavailable" }
+  | { kind: "failed"; message: string };
+
+/** A lookup over the visible spell index (existing spell catalog; no separate spell list). */
+export type PcSpellSearch = {
+  /** Name text, case-insensitive. Empty lists the first matches. */
+  q: string;
+  /** Exact spell levels (0 = cantrip). */
+  levels?: number[];
+  /** Class tags, case-insensitive. */
+  classes?: string[];
+  /** Source books. */
+  sources?: string[];
+  /** At most this many results (default 25). */
+  limit?: number;
+};
+
+/**
+ * Catalog seam for the Features lookup, option authoring and spell pickers (surfaces U9). Step 08
+ * implements it over React Query; hosts (10, 11) provide it. Components never import query modules.
+ *
+ * The `use*` members are React hooks: call them unconditionally, and keep the adapter object stable
+ * for the life of the component tree.
+ */
+export type PcCatalogAdapter = {
+  /** The campaign in scope, or null for a GM's global library. */
+  campaignId: number | null;
+  /** GM: may create, copy, edit and hide/show catalog options. Players: false. */
+  canAuthor: boolean;
+  /** One page of visible options. `offset`/`limit` follow step 04 (1–100, default 25). */
+  useSearch: (query: Omit<PcCatalogQuery, "campaignId">, options?: { enabled?: boolean }) => PcCatalogLoad<PcCatalogPage>;
+  /** One option's detail; `null` reads nothing. */
+  useDetail: (id: number | null) => PcCatalogLoad<PcCatalogOptionDetail>;
+  useSpellSearch: (query: PcSpellSearch, options?: { enabled?: boolean }) => PcCatalogLoad<SpellSummary[]>;
+  useSpellDetail: (id: number | null) => PcCatalogLoad<Spell>;
+  /** GM: `POST /pc-options`. New rows start visible. */
+  create: (input: PcCatalogCreateInput) => Promise<PcCatalogWriteOutcome>;
+  /** GM, homebrew only: `PUT /pc-options/:id`, a whole replacement (start from `detail.authoring`). */
+  update: (id: number, input: PcCatalogOptionInput) => Promise<PcCatalogWriteOutcome>;
+  /** GM: hide or show any row. Hosts refresh every catalog read for the campaign afterwards. */
+  setVisibility: (id: number, hidden: boolean) => Promise<PcCatalogWriteOutcome>;
+};
+
+export const PcCatalogAdapterContext = createContext<PcCatalogAdapter | null>(null);
+
+/** The host's catalog adapter, or null where the host offers no lookup. */
+export function usePcCatalogAdapter(): PcCatalogAdapter | null {
+  return useContext(PcCatalogAdapterContext);
+}
