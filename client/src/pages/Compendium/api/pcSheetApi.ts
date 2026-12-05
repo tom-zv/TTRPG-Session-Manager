@@ -32,8 +32,12 @@ async function write(
     });
     if ([401, 403, 404].includes(response.status)) return { kind: "unavailable" };
     if (response.status === 409) {
-      const conflict = await response.json() as PcSheetConflict;
-      return { kind: "conflict", sheet: conflict.sheet, reason: conflict.message };
+      const conflict = await response.json().catch(() => null) as Partial<PcSheetConflict> | null;
+      if (conflict?.sheet) {
+        return { kind: "conflict", sheet: conflict.sheet, reason: conflict.message ?? "The character sheet changed." };
+      }
+      const message = conflict?.message ?? "The character sheet could not be saved.";
+      return { kind: "failed", message: `${message} Refresh the character sheet before making changes.`, retryable: true };
     }
     if (!response.ok) {
       const error = await writeFailure(response, "Failed to save the character sheet");

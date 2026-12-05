@@ -8,6 +8,7 @@ import { useMediaQuery } from "src/hooks/useMediaQuery.js";
 import { MY_CHARACTER_KEYS } from "../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../api/query/inventoryKeys.js";
 import { forgetOtherViewers } from "../api/query/itemCache.js";
+import { forgetOtherPcCatalogScopes } from "../api/query/usePcCatalog.js";
 import { forgetOtherSpellScopes } from "../api/query/spellCache.js";
 import { forgetOtherEntityCatalogs } from "../api/query/useEntityCatalogQueries.js";
 import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
@@ -230,6 +231,7 @@ function useViewerScope(viewer: ItemViewer | null, clearSelection: () => void) {
         || INVENTORY_KEYS.campaignOf(query.queryKey) !== campaignId,
     });
     forgetOtherViewers(queryClient, { userId, isGm, campaignId });
+    forgetOtherPcCatalogScopes(queryClient, { userId, isGm, campaignId });
     forgetOtherSpellScopes(queryClient, { userId, isGm, campaignId });
     forgetOtherEntityCatalogs(queryClient, { userId, isGm, campaignId });
     // A GM's entity lists are per campaign; only another account's are dropped.

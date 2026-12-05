@@ -92,6 +92,9 @@ function unavailable(client: QueryClient, scope: SheetScope) {
 
 /** Refresh after a sheet signal or reconnect. Cancellation precedes the authorized read. */
 export async function refreshPcSheet(client: QueryClient, viewer: SheetViewer, entityId: number): Promise<void> {
+  const key = PC_SHEET_KEYS.detail(viewer, entityId);
+  if (!client.getQueryState(key)) return;
+
   const scope = { viewer, entityId };
   const pending = refreshing.get(client) ?? new Map<string, { count: number; failed: boolean }>();
   refreshing.set(client, pending);
@@ -100,10 +103,11 @@ export async function refreshPcSheet(client: QueryClient, viewer: SheetViewer, e
   barrier.count += 1;
   pending.set(id, barrier);
   advance(client, scope);
-  const key = PC_SHEET_KEYS.detail(viewer, entityId);
   try {
     await client.cancelQueries({ queryKey: key, exact: true });
+    if (pending.get(id) !== barrier) return;
     await client.invalidateQueries({ queryKey: key, exact: true }, { throwOnError: true });
+    if (pending.get(id) !== barrier) return;
     if (client.getQueryState(key)?.isInvalidated) throw new Error("The character sheet is not active.");
     if (barrier.count === 1) barrier.failed = false;
   } catch (error) {
@@ -111,7 +115,7 @@ export async function refreshPcSheet(client: QueryClient, viewer: SheetViewer, e
     throw error;
   } finally {
     barrier.count -= 1;
-    if (barrier.count === 0 && !barrier.failed) pending.delete(id);
+    if (barrier.count === 0 && !barrier.failed && pending.get(id) === barrier) pending.delete(id);
   }
 }
 
@@ -181,6 +185,7 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
         const observers = client.getQueryCache().find({ queryKey: key, exact: true })?.getObserversCount() ?? 0;
         if (observers !== 0) return;
         advance(client, scope);
+        refreshing.get(client)?.delete(scopeId(scope));
         void client.cancelQueries({ queryKey: key, exact: true });
         client.removeQueries({ queryKey: key, exact: true });
         const inventoryKey = INVENTORY_KEYS.projection(scope.viewer, scope.entityId);

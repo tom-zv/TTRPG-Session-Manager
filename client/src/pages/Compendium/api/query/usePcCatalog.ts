@@ -4,7 +4,7 @@ import type {
 } from "shared/DTO/pcCatalog/types.js";
 import { PcCatalogApi } from "../pcCatalogApi.js";
 import type { ItemMutationScope } from "./itemCache.js";
-import { canReadItems, type ItemViewer } from "./itemKeys.js";
+import { canReadItems, ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
 
 type CatalogFilters = Omit<PcCatalogQuery, "campaignId">;
@@ -30,6 +30,14 @@ export function usePcCatalogDetail(viewer: ItemViewer | null, id: number | null,
   });
 }
 
+export function forgetOtherPcCatalogScopes(queryClient: QueryClient, viewer: ItemViewer): void {
+  const segment = ITEM_KEYS.scopeSegment(viewer);
+  queryClient.removeQueries({
+    queryKey: PC_CATALOG_KEYS.all,
+    predicate: query => query.queryKey[PC_CATALOG_KEYS.all.length] !== segment,
+  });
+}
+
 async function refreshCatalog(queryClient: QueryClient, scope: ItemMutationScope) {
   if (!scope.isCurrent()) return;
   await Promise.all([
@@ -38,8 +46,8 @@ async function refreshCatalog(queryClient: QueryClient, scope: ItemMutationScope
   ]);
   if (!scope.isCurrent()) return;
   await Promise.all([
-    queryClient.resetQueries({ queryKey: PC_CATALOG_KEYS.all }),
-    queryClient.resetQueries({ queryKey: PC_SHEET_KEYS.all }),
+    queryClient.invalidateQueries({ queryKey: PC_CATALOG_KEYS.all }),
+    queryClient.invalidateQueries({ queryKey: PC_SHEET_KEYS.all }),
   ]);
 }
 

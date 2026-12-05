@@ -8,7 +8,7 @@ import { renderHookWithProviders, testUser } from "src/test/render.js";
 import { nerisVoss, reprojectSheet } from "../../components/pcSheet/testSupport/fixtures.js";
 import { SPELL_KEYS } from "./keys.js";
 import { PC_CATALOG_KEYS } from "./pcSheetKeys.js";
-import { usePcCatalogDetail, usePcCatalogList, useSetPcCatalogVisibility } from "./usePcCatalog.js";
+import { useCreatePcCatalogOption, usePcCatalogDetail, usePcCatalogList, useSetPcCatalogVisibility } from "./usePcCatalog.js";
 import { useSpellIndex } from "./useSpellQueries.js";
 import { usePcSheet } from "./usePcSheet.js";
 
@@ -26,6 +26,8 @@ const child: PcCatalogOptionDetail = {
 describe("PC catalog scoped data", () => {
   test("hiding a parent refreshes displayed descendants and list totals in the campaign", async () => {
     let hidden = false;
+    let releaseRefetch = () => {};
+    const heldRefetch = new Promise<void>(resolve => { releaseRefetch = resolve; });
     const build = structuredClone(nerisVoss.build);
     build.features[0].source.catalogId = 2;
     const assigned = reprojectSheet(nerisVoss, { build });
@@ -33,15 +35,19 @@ describe("PC catalog scoped data", () => {
     delete redactedBuild.features[0].source.catalogId;
     const redacted = reprojectSheet(nerisVoss, { build: redactedBuild });
     server.use(
-      http.get("/api/dnd5e/pc-options", ({ request }) => {
+      http.get("/api/dnd5e/pc-options", async ({ request }) => {
         const url = new URL(request.url);
         expect(url.searchParams.get("campaignId")).toBe("1");
         expect(url.searchParams.get("q")).toBe("Fine");
         expect(url.searchParams.get("offset")).toBe("25");
+        if (hidden) await heldRefetch;
         return json({ rows: hidden ? [] : [child], total: hidden ? 0 : 1, offset: 25, limit: 25 });
       }),
       http.get("/api/dnd5e/pc-options/:id", () => hidden ? apiError(404, "Not found") : json(child)),
-      http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(hidden ? redacted : assigned)),
+      http.get("/api/dnd5e/entities/:id/pc-sheet", async () => {
+        if (hidden) await heldRefetch;
+        return json(hidden ? redacted : assigned);
+      }),
       http.put("/api/dnd5e/pc-options/:id/visibility", async ({ request }) => {
         expect(await request.json()).toEqual({ hidden: true });
         hidden = true;
@@ -57,7 +63,23 @@ describe("PC catalog scoped data", () => {
     await waitFor(() => expect(result.current.detail.data?.name).toBe("Fine Aim"));
     await waitFor(() => expect(result.current.list.data?.total).toBe(1));
     await waitFor(() => expect(result.current.sheet.data?.build.features[0].source.catalogId).toBe(2));
-    await act(async () => { await result.current.hide.mutateAsync({ scope, id: 1, input: { hidden: true } }); });
+    const hide = () => result.current.hide.mutateAsync({ scope, id: 1, input: { hidden: true } });
+    let mutation: ReturnType<typeof hide> | undefined;
+    act(() => { mutation = hide(); });
+    try {
+      await waitFor(() => {
+        expect(hidden).toBe(true);
+        expect(result.current.list.isFetching).toBe(true);
+        expect(result.current.sheet.isFetching).toBe(true);
+      });
+      expect(result.current.list.data?.rows).toEqual([child]);
+      expect(result.current.sheet.data?.build.features[0].source.catalogId).toBe(2);
+    } finally {
+      await act(async () => {
+        releaseRefetch();
+        await mutation;
+      });
+    }
     await waitFor(() => expect(result.current.detail.data).toBeNull());
     expect(result.current.list.data?.rows).toEqual([]);
     expect(result.current.list.data?.total).toBe(0);
@@ -66,6 +88,23 @@ describe("PC catalog scoped data", () => {
       expect(result.current.sheet.data?.build.features[0].source.catalogId).toBeUndefined();
     });
     expect(queryClient.getQueryData(PC_CATALOG_KEYS.detail(gm, 2))).toBeUndefined();
+  });
+
+  test.each([
+    { status: 401, message: "Session expired" },
+    { status: 403, message: "GM access required" },
+    { status: 404, message: "Campaign unavailable" },
+    { status: 400, message: "Name required" },
+    { status: 400, message: "Invalid option", issues: [{ path: "name", message: "Name required" }] },
+    { status: 503, message: "Try again later" },
+  ])("catalog writes expose HTTP $status for $message", async ({ status, message, issues }) => {
+    server.use(http.post("/api/dnd5e/pc-options", () =>
+      json({ message, ...(issues && { details: issues }) }, status)));
+    const { result } = renderHookWithProviders(() => useCreatePcCatalogOption());
+    await act(async () => {
+      await expect(result.current.mutateAsync({ scope, input: { kind: "class", name: "Ward" } }))
+        .rejects.toMatchObject({ status, message, ...(issues && { issues }) });
+    });
   });
 
   test("a player without a campaign cannot query private catalog options", async () => {

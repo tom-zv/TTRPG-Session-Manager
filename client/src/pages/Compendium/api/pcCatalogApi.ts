@@ -3,7 +3,15 @@ import type {
   PcCatalogVisibilityInput,
 } from "shared/DTO/pcCatalog/types.js";
 import { authenticatedJsonHeaders } from "src/api/requestHeaders.js";
-import { writeFailure } from "src/api/writeFailure.js";
+import type { WriteIssue } from "shared/domain/writeValidation.js";
+import { WriteValidationError, writeFailure } from "src/api/writeFailure.js";
+
+export class PcCatalogHttpError extends Error {
+  constructor(message: string, readonly status: number, readonly issues?: WriteIssue[]) {
+    super(message);
+    this.name = "PcCatalogHttpError";
+  }
+}
 
 const root = "/api/dnd5e/pc-options";
 
@@ -29,7 +37,12 @@ async function request<T>(path: string, query: PcCatalogQuery, options: {
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
   });
   if ([401, 403, 404].includes(response.status) && (options.method ?? "GET") === "GET") return null;
-  if (!response.ok) throw await writeFailure(response, "Failed to access PC options");
+  if (!response.ok) {
+    const error = await writeFailure(response, "Failed to access PC options");
+    throw new PcCatalogHttpError(
+      error.message, response.status, error instanceof WriteValidationError ? error.issues : undefined,
+    );
+  }
   return await response.json() as T;
 }
 

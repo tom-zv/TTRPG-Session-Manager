@@ -3,11 +3,14 @@ import { http } from "msw";
 import { describe, expect, test } from "vitest";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { boundNeris, nerisVoss, NERIS_IDS, reprojectSheet } from "../../components/pcSheet/testSupport/fixtures.js";
+import { useUpdateDnD5eEntity } from "src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, renderWithProviders } from "src/test/render.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
+import { useSaveInventory } from "./useInventoryQueries.js";
+import { useUpdateMyCharacter } from "./useMyCharacterQueries.js";
 import { refreshPcSheet, usePcSheet } from "./usePcSheet.js";
 
 const viewer = { userId: 2, isGm: false, campaignId: 1 };
@@ -240,6 +243,110 @@ describe("PC sheet scoped data", () => {
     await act(async () => { await result.current.refresh(); });
     await act(async () => { await result.current.run(command); });
     expect(writes).toBe(1);
+  });
+
+  test.each([
+    { write: "legacy player save", path: "/api/dnd5e/entities/mine/:id", revisions: { build: 4, play: 13, inventory: 2 } },
+    { write: "inventory save", path: "/api/dnd5e/entities/:id/inventory", revisions: { build: 3, play: 12, inventory: 3 } },
+    { write: "GM editor save", path: "/api/dnd5e/entities/:id", revisions: { build: 4, play: 13, inventory: 2 } },
+  ])("$write refreshes the edited character's open sheet only", async ({ write, path, revisions }) => {
+    const isInventory = write === "inventory save";
+    const scopedViewer = { ...viewer, isGm: write !== "legacy player save" };
+    const otherId = entityId + 1;
+    const other = reprojectSheet(nerisVoss, { entity: { ...nerisVoss.entity, templateId: otherId } });
+    const edited = isInventory
+      ? reprojectSheet(nerisVoss, { revisions, inventory: [{ rowId: "rope", name: "Rope", quantity: 1 }] })
+      : reprojectSheet(nerisVoss, {
+        revisions, entity: { ...nerisVoss.entity, hp: 42 }, currentHp: 30,
+      });
+    let saved = false;
+    server.use(
+      http.get("/api/dnd5e/entities/:id/pc-sheet", ({ params }) => {
+        if (Number(params.id) === otherId) {
+          return json(saved ? { ...other, revisions: { ...other.revisions, build: 5 } } : other);
+        }
+        return json(saved ? edited : nerisVoss);
+      }),
+      http.put(path, async ({ params, request }) => {
+        expect(Number(params.id)).toBe(entityId);
+        expect(new URL(request.url).searchParams.get("campaignId")).toBe(String(viewer.campaignId));
+        expect(await request.json()).toMatchObject(isInventory ? { expectedRevision: 2 } : { data: { hp: 42 } });
+        saved = true;
+        return json(isInventory ? edited.inventory : { entity: edited.entity });
+      }),
+    );
+    const { result } = renderHookWithProviders(() => ({
+      sheet: usePcSheet(scopedViewer, entityId),
+      other: usePcSheet(scopedViewer, otherId),
+      legacySave: useUpdateMyCharacter(viewer.userId, viewer.campaignId),
+      inventorySave: useSaveInventory(entityId),
+      gmSave: useUpdateDnD5eEntity(),
+    }));
+    await waitFor(() => expect(result.current.sheet.data?.revisions).toEqual(nerisVoss.revisions));
+    await waitFor(() => expect(result.current.other.data?.revisions).toEqual(other.revisions));
+    await act(async () => {
+      if (isInventory) {
+        await result.current.inventorySave.mutateAsync({
+          scope: { viewer: scopedViewer, isCurrent: () => true },
+          replacement: { expectedRevision: 2, items: edited.inventory.items },
+        });
+      } else if (scopedViewer.isGm) {
+        await result.current.gmSave.mutateAsync({ id: entityId, campaignId: viewer.campaignId, data: { hp: 42 } });
+      } else {
+        await result.current.legacySave.mutateAsync({ id: entityId, data: { hp: 42 } });
+      }
+    });
+    await waitFor(() => expect(result.current.sheet.data?.revisions).toEqual(revisions));
+    expect(result.current.sheet.data?.vitals).toEqual(edited.vitals);
+    expect(result.current.sheet.data?.inventory).toEqual(edited.inventory);
+    expect(result.current.other.data?.revisions).toEqual(other.revisions);
+    expect(result.current.other.isFetching).toBe(false);
+  });
+
+  test("a 409 without a sheet asks the caller to refresh without resending the write", async () => {
+    const api = serverSheet();
+    let writes = 0;
+    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", () => {
+      writes += 1;
+      return apiError(409, "Revision limit reached");
+    }));
+    const { result } = renderHookWithProviders(() => usePcSheet(viewer, entityId));
+    await waitFor(() => expect(result.current.data?.revisions).toEqual(nerisVoss.revisions));
+
+    await act(async () => {
+      await expect(result.current.run(command)).resolves.toMatchObject({ kind: "failed", retryable: true });
+    });
+    await act(async () => { await result.current.refresh(); });
+    expect(api.reads).toBe(2);
+    expect(writes).toBe(1);
+    expect(result.current.data?.revisions).toEqual(nerisVoss.revisions);
+  });
+
+  test("reopening a sheet clears the old failed refresh barrier", async () => {
+    const api = serverSheet();
+    let offline = false;
+    server.use(http.get("/api/dnd5e/entities/:id/pc-sheet", () =>
+      offline ? apiError(503, "Offline") : json(nerisVoss)));
+    const { result, rerender, queryClient } = renderHookWithProviders(
+      ({ open }) => usePcSheet(viewer, open ? entityId : null),
+      { initialProps: { open: true } },
+    );
+    await waitFor(() => expect(result.current.data?.revisions).toEqual(nerisVoss.revisions));
+    offline = true;
+    await act(async () => { await expect(result.current.refresh()).rejects.toThrow("Offline"); });
+    rerender({ open: false });
+    await waitFor(() => expect(queryClient.getQueryData(key)).toBeUndefined());
+    offline = false;
+    rerender({ open: true });
+    await waitFor(() => expect(result.current.data?.revisions).toEqual(nerisVoss.revisions));
+    await act(async () => {
+      await expect(result.current.run(command)).resolves.toMatchObject({ kind: "ok" });
+    });
+    expect(api.writes).toBe(1);
+    await waitFor(() => expect(result.current.data?.revisions.play).toBe(nerisVoss.revisions.play + 1));
+    rerender({ open: false });
+    await waitFor(() => expect(queryClient.getQueryData(key)).toBeUndefined());
+    await expect(refreshPcSheet(queryClient, viewer, entityId)).resolves.toBeUndefined();
   });
 
   test("a compound coin transfer updates the shared inventory without dropping other rows", async () => {
