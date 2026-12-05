@@ -208,7 +208,10 @@ describe("PcSheetFrame after an unconfirmed command (06-R1)", () => {
 describe("PcSheetFrame vitals editor drafts (06-R5)", () => {
   test("untouched fields follow the canonical sheet; an explicit edit is kept", async () => {
     const user = userEvent.setup();
-    renderFrame();
+    renderFrame({}, { sheet: reprojectSheet(nerisVoss, { context: {
+      ...nerisVoss.context,
+      capabilities: { ...nerisVoss.context.capabilities, commands: [...nerisVoss.context.capabilities.commands, "damage"] },
+    } }) });
     await user.click(screen.getByRole("button", { name: /edit vitals/i }));
     const vitals = screen.getByRole("region", { name: "Edit vitals" });
     const temp = within(vitals).getByLabelText("Temporary HP");
