@@ -40,6 +40,7 @@ import { useMyCharacterSummaries } from "src/pages/Compendium/api/query/useMyCha
 import { quickSheetEligibility } from "./QuickSheet/quickSheetEligibility.js";
 import { useQuickSheetRoute } from "./QuickSheet/useQuickSheetRoute.js";
 import { QuickSheetPanel } from "./QuickSheet/QuickSheetPanel.js";
+import { useQuickSheetDock } from "./QuickSheet/useQuickSheetDock.js";
 
 type LiveEncounterProps = {
   system: SystemType;
@@ -233,6 +234,9 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
     if (heldQuickSheet) setHeldQuickSheet(undefined);
   }
   const quickSheetShown = openQuickSheetPanel !== undefined && currentUser !== undefined && currentUser !== null;
+  const [boardAreaElement, setBoardAreaElement] = useState<HTMLDivElement | null>(null);
+  const [sidePanelElement, setSidePanelElement] = useState<HTMLDivElement | null>(null);
+  const quickSheetDock = useQuickSheetDock(boardAreaElement, sidePanelElement, quickSheetShown);
   const quickSheetWasShown = useRef(false);
   // Focus returns to the opening trigger, else My sheet, else the encounter heading; only when the
   // panel took focus with it (Back, Escape, Close or a loss), never while another section shows.
@@ -512,7 +516,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
         <p role="status" aria-live="polite" className={styles.srOnly}>{deathAnnouncement}</p>
 
         {isHistory && phase !== undefined && phase !== "ended" ? null : (
-          <div className={styles.boardArea}>
+          <div ref={setBoardAreaElement} className={styles.boardArea}>
             {hasDataError ? (
               <div className={layoutStyles.encounterLoading}>
                 <p>Failed to load encounter data.</p>
@@ -586,6 +590,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
                 <Separator className={layoutStyles.panelResizeHandle} />
 
                 <Panel
+                  elementRef={setSidePanelElement}
                   defaultSize={28}
                   minSize={28}
                   className={
@@ -659,6 +664,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
                 isGm={isGm}
                 campaignId={campaignId}
                 encounterId={encounterId}
+                dock={quickSheetDock}
                 onSwitch={sheetRoute.switchTo}
                 onClose={sheetRoute.close}
               />

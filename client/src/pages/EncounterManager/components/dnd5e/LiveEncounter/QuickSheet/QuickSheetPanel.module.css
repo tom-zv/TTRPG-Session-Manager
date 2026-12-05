@@ -1,7 +1,7 @@
 /*
- * Non-modal: no backdrop, no inert, no scroll lock. Narrow boards get a bottom sheet in the board's
- * own column, so the board shrinks and keeps scrolling above it; wide boards dock it over the side
- * card (surfaces U7).
+ * Non-modal: no backdrop, no inert, no scroll lock. The bottom sheet sits in the board's own column,
+ * so the board shrinks and keeps scrolling above it. On a wide board with a side panel of at least
+ * 320px it docks over exactly that panel's measured box (surfaces U7, A11-3; useQuickSheetDock).
  */
 .panel {
   display: flex;
@@ -20,17 +20,15 @@
   z-index: var(--z-raised);
 }
 
-@media (min-width: 900px) {
-  .panel {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-end: 0;
-    width: min(420px, 45vw);
-    max-height: none;
-    margin-top: 0;
-    border-bottom: 1px solid var(--border-color);
-    border-radius: var(--radius-lg);
-  }
+.panel[data-placement="dock"] {
+  position: absolute;
+  inset-block: 0;
+  left: var(--quick-dock-left);
+  width: var(--quick-dock-width);
+  max-height: none;
+  margin-top: 0;
+  border-bottom: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
 }
 
 .toolbar {

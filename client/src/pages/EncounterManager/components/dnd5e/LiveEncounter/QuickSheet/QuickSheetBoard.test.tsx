@@ -1,3 +1,4 @@
+import type { ReactElement } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
@@ -13,8 +14,10 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
-import { installLayoutApis } from "src/test/fakes/matchMedia.js";
+import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { AppRoutes } from "src/app/router.js";
+import { usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
+import { PC_SHEET_KEYS } from "src/pages/Compendium/api/query/pcSheetKeys.js";
 import { ALL_PC_COMMANDS, NERIS_IDS, nerisVoss, reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -138,11 +141,12 @@ const operation = (version: number, appliedEvents: EncounterOperation["appliedEv
 const deliver = (op: EncounterOperation) => act(() => socket().serverEmit("encounter:operation", op));
 const sheetSignal = (reason: "sheet" | "live-vitals") => act(() => socket().serverEmit("pc-sheet:changed", { reason }));
 
-async function openPlayerBoard(route = `/encounter-manager/${ashes.id}`) {
-  renderWithProviders(<><AppRoutes /><RouterProbe /></>, { route, user: player, sessionToken: "player-token" });
+async function openPlayerBoard(route = `/encounter-manager/${ashes.id}`, beside?: ReactElement) {
+  const rendered = renderWithProviders(<><AppRoutes /><RouterProbe />{beside}</>, { route, user: player, sessionToken: "player-token" });
   await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
   expect(await page().findByRole("heading", { name: ambush.name })).toBeInTheDocument();
   expect(await page().findByText("Current turn: Goblin")).toBeInTheDocument();
+  return rendered;
 }
 /** The panel's Limited uses section (Actions repeats a pinned counter). */
 const limitedUses = () => within(within(panel()).getByRole("region", { name: "Limited uses" }));
@@ -365,5 +369,142 @@ describe("encounter quick sheet", () => {
     await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
     expect(page().getByRole("heading", { level: 1 })).toHaveFocus();
     await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}/${AMBUSH}`));
+  });
+});
+
+const playerViewer = { userId: player.id, isGm: false, campaignId: ashes.id };
+/** Another mounted reader of the panel's sheet key, as a Compendium sheet host is (pages stay mounted). */
+function OtherSheetReader() {
+  const sheet = usePcSheet(playerViewer, NERIS);
+  return <p>{sheet.data ? "Other reader has the sheet" : "Other reader is loading"}</p>;
+}
+const spendButton = () => limitedUses().getByRole("button", { name: "Spend one Magical Cunning use" });
+
+describe("encounter quick sheet: review fixes", () => {
+  test("11-R1: a sheet another reader already holds still opens in the panel", async () => {
+    const user = userEvent.setup();
+    await openPlayerBoard(undefined, <OtherSheetReader />);
+    expect(await screen.findByText("Other reader has the sheet")).toBeInTheDocument();
+
+    await user.click(await page().findByRole("button", { name: "My sheet" }));
+    expect(await within(panel()).findByRole("button", { name: "Fire Bolt" })).toBeInTheDocument();
+    await waitFor(() => expect(spendButton()).toBeEnabled());
+    expect(within(panel()).queryByText("Loading the character sheet…")).not.toBeInTheDocument();
+  });
+
+  test("11-R1: a cached sheet with no reader opens without a 'not active' failure", async () => {
+    const user = userEvent.setup();
+    const { queryClient } = await openPlayerBoard();
+    queryClient.setQueryData(PC_SHEET_KEYS.detail(playerViewer, NERIS), liveNeris);
+
+    await user.click(await page().findByRole("button", { name: "My sheet" }));
+    expect(await within(panel()).findByRole("button", { name: "Fire Bolt" })).toBeInTheDocument();
+    await waitFor(() => expect(spendButton()).toBeEnabled());
+    expect(within(panel()).queryByRole("alert")).not.toBeInTheDocument();
+    expect(sheetReads).toHaveLength(1);
+  });
+
+  test("11-R2: a spend tapped while a sheet refresh is in flight is sent once after it, with no failure", async () => {
+    const user = userEvent.setup();
+    let gate: Promise<void> | undefined;
+    let release = () => {};
+    server.use(
+      http.get("/api/dnd5e/entities/:id/pc-sheet", async ({ request, params }) => {
+        sheetReads.push(`${params.id}?${new URL(request.url).searchParams.toString()}`);
+        if (gate) await gate;
+        return json(liveNeris);
+      }),
+      http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+        commands.push(await request.json() as PcSheetCommand);
+        return json(spentNeris);
+      }),
+    );
+    await openPlayerBoard();
+    await user.click(await page().findByRole("button", { name: "My sheet" }));
+    await within(panel()).findByRole("button", { name: "Fire Bolt" });
+    await waitFor(() => expect(spendButton()).toBeEnabled());
+
+    gate = new Promise(resolve => { release = resolve; });
+    await sheetSignal("sheet");
+    await waitFor(() => expect(sheetReads).toHaveLength(2));
+    await user.click(spendButton());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(commands).toEqual([]);
+
+    await act(async () => { release(); });
+    gate = undefined;
+    await waitFor(() => expect(limitedUses().getByLabelText("Magical Cunning remaining")).toHaveTextContent("0 / 1"));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(commands).toEqual([expect.objectContaining({ kind: "spendPool", poolId: NERIS_IDS.magicalCunningPool, amount: 1 })]);
+    expect(within(panel()).queryByText(/Refresh the character sheet before making changes/)).not.toBeInTheDocument();
+    expect(within(panel()).queryByText(/could not be confirmed/)).not.toBeInTheDocument();
+  });
+
+  describe("11-R3: the docked panel takes the side panel's box", () => {
+    const observers = new Set<FakeResizeObserver>();
+    class FakeResizeObserver {
+      readonly targets = new Set<Element>();
+      constructor(private readonly callback: ResizeObserverCallback) { observers.add(this); }
+      observe(target: Element) { this.targets.add(target); }
+      unobserve(target: Element) { this.targets.delete(target); }
+      disconnect() { this.targets.clear(); observers.delete(this); }
+      fire() { this.callback([], this as unknown as ResizeObserver); }
+    }
+    const box = (left: number, width: number) => ({
+      left, width, x: left, right: left + width, top: 150, y: 150, height: 700, bottom: 850, toJSON: () => ({}),
+    }) as DOMRect;
+    beforeEach(() => {
+      observers.clear();
+      vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    async function openAt(width: number, side: { left: number; width: number }) {
+      installMatchMedia(width);
+      const user = userEvent.setup();
+      await openPlayerBoard();
+      const group = document.querySelector("[data-group]")!;
+      const area = group.parentElement!;
+      const sidePanel = group.querySelectorAll("[data-panel]")[1];
+      vi.spyOn(area, "getBoundingClientRect").mockReturnValue(box(16, width - 32));
+      const sideRect = vi.spyOn(sidePanel, "getBoundingClientRect").mockReturnValue(box(side.left, side.width));
+      await user.click(await page().findByRole("button", { name: "My sheet" }));
+      await within(panel()).findByRole("button", { name: "Fire Bolt" });
+      /** A separator drag or window resize: the side panel's box changes and the observers report it. */
+      const resize = (next: { left: number; width: number }) => act(() => {
+        sideRect.mockReturnValue(box(next.left, next.width));
+        [...observers].filter(observer => observer.targets.has(area)).forEach(observer => observer.fire());
+      });
+      return { resize };
+    }
+    const dock = () => ({
+      placement: panel().getAttribute("data-placement"),
+      left: panel().style.getPropertyValue("--quick-dock-left"),
+      width: panel().style.getPropertyValue("--quick-dock-width"),
+    });
+
+    test("at 1440 it covers exactly the side card and follows a separator drag", async () => {
+      const { resize } = await openAt(1440, { left: 1034, width: 374 });
+      expect(dock()).toEqual({ placement: "dock", left: "1018px", width: "374px" });
+      resize({ left: 900, width: 508 });
+      expect(dock()).toEqual({ placement: "dock", left: "884px", width: "508px" });
+      // Dragged narrower than 320px: the bottom sheet instead.
+      resize({ left: 1120, width: 288 });
+      expect(dock().placement).toBe("sheet");
+    });
+
+    test("at 1280 it docks over the side card only", async () => {
+      await openAt(1280, { left: 919, width: 329 });
+      expect(dock()).toEqual({ placement: "dock", left: "903px", width: "329px" });
+    });
+
+    test("at 1024 the side card is under 320px, so it is a bottom sheet until the side panel is dragged wider", async () => {
+      const { resize } = await openAt(1024, { left: 735, width: 257 });
+      expect(dock().placement).toBe("sheet");
+      resize({ left: 600, width: 392 });
+      expect(dock()).toEqual({ placement: "dock", left: "584px", width: "392px" });
+      setViewportWidth(880);
+      expect(dock().placement).toBe("sheet");
+    });
   });
 });

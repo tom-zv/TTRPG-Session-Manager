@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { FiX } from "react-icons/fi";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -8,6 +8,7 @@ import { PcSheetFrame } from "src/pages/Compendium/components/pcSheet/PcSheetFra
 import { CatalogSpellPreviews } from "src/pages/Compendium/components/pcSheet/play/SpellActionPreview.js";
 import { useEscapeWithin } from "src/pages/EncounterManager/hooks/useEscapeWithin.js";
 import { boardQuickVitals, useQuickSheetBinding } from "./quickSheetBindings.js";
+import type { QuickSheetDock } from "./useQuickSheetDock.js";
 import styles from "./QuickSheetPanel.module.css";
 
 export type QuickSheetPanelProps = {
@@ -19,6 +20,8 @@ export type QuickSheetPanelProps = {
   isGm: boolean;
   campaignId: number;
   encounterId: number;
+  /** Docked over the side panel's measured box, or a bottom sheet (A11-3). */
+  dock: QuickSheetDock;
   onSwitch: (instanceId: number) => void;
   onClose: () => void;
 };
@@ -48,7 +51,7 @@ export const fullSheetUrl = (templateId: number, isGm: boolean) =>
  * combat essentials. It holds no board state; closing it leaves selection, turn, action source and
  * typed amounts as they were. Mounted only while open.
  */
-export function QuickSheetPanel({ entity, openable, userId, isGm, campaignId, encounterId, onSwitch, onClose }: QuickSheetPanelProps) {
+export function QuickSheetPanel({ entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, onClose }: QuickSheetPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const switcherId = useId();
   const name = entityName(entity);
@@ -123,7 +126,17 @@ export function QuickSheetPanel({ entity, openable, userId, isGm, campaignId, en
 
   const labels = switcherLabels(openable);
   return (
-    <section ref={panelRef} className={styles.panel} role="dialog" aria-modal="false" aria-label={name}>
+    <section
+      ref={panelRef}
+      className={styles.panel}
+      role="dialog"
+      aria-modal="false"
+      aria-label={name}
+      data-placement={dock.placement}
+      style={dock.placement === "dock"
+        ? { "--quick-dock-left": `${dock.left}px`, "--quick-dock-width": `${dock.width}px` } as CSSProperties
+        : undefined}
+    >
       <div className={styles.toolbar}>
         {openable.length > 1 ? (
           <span className={styles.switcher}>

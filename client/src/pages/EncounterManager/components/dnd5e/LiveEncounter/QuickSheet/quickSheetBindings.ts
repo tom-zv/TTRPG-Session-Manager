@@ -7,7 +7,7 @@ import type { PcQuickVitals } from "src/pages/Compendium/components/pcSheet/PcSh
 import { refreshMyCharacters, refreshPcSheet, usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
 import { PC_SHEET_KEYS } from "src/pages/Compendium/api/query/pcSheetKeys.js";
 import type { ItemViewer } from "src/pages/Compendium/api/query/itemKeys.js";
-import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
+import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services/SocketService/pcSheetUpdates.js";
 
 /**
  * The sheet commands the quick panel offers: limited uses, item charges, spell slots and casting,
@@ -58,6 +58,19 @@ function nextRead(client: QueryClient, key: QueryKey): Promise<void> {
   });
 }
 
+/** Resolves once the query has a mounted reader (so a refresh refetches it), or when `stop` turns true. */
+function observed(client: QueryClient, key: QueryKey, stop: () => boolean): Promise<void> {
+  const ready = () => stop() || (client.getQueryCache().find({ queryKey: key, exact: true })?.getObserversCount() ?? 0) > 0;
+  if (ready()) return Promise.resolve();
+  return new Promise(resolve => {
+    const unsubscribe = client.getQueryCache().subscribe(() => {
+      if (!ready()) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 /** Waits for a read in flight to settle, so a command is not refused by a refresh it overlapped. */
 function idle(client: QueryClient, key: QueryKey): Promise<void> {
   if (client.getQueryState(key)?.fetchStatus !== "fetching") return Promise.resolve();
@@ -89,7 +102,7 @@ export type QuickSheetBinding = {
  * sheet nor watches it.
  *
  * The read waits for the watch's acknowledgement, so no change can fall between the read and the
- * watch. `sheet` and reconnect signals reread the sheet (and a player's My Characters list);
+ * watch; a sheet another reader already cached is reread once the panel's reader is mounted. `sheet` and reconnect signals reread the sheet (and a player's My Characters list);
  * `live-vitals` is skipped while the sheet's live authority is this board, whose own stream already
  * drives the quick header.
  */
@@ -110,6 +123,9 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
   useEffect(() => {
     boardRef.current = boardEncounterId;
   });
+  // Refreshes this watch has started and not yet settled. 08 refuses a command while a refresh of the
+  // scope runs, so a command waits for them rather than being refused (review 11-R2).
+  const refreshes = useRef(new Set<Promise<void>>());
 
   const sheet = usePcSheet(viewer, templateId, { enabled: current.admitted });
   const key = PC_SHEET_KEYS.detail(viewer, templateId);
@@ -120,25 +136,37 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
       if (!disposed) setWatch(previous => ({ ...(previous.scope === scope ? previous : { scope, admitted: false, ready: false, unavailable: false }), ...patch }));
     };
     const sheetKey = PC_SHEET_KEYS.detail(viewer, templateId);
+    const reread = async (reason: PcSheetRefreshReason) => {
+      if (reason === "live-vitals") {
+        const authority = client.getQueryData<PcSheet | null>(sheetKey)?.context.authority;
+        if (authority?.kind === "live" && authority.encounterId === boardRef.current) return;
+      }
+      const eligibility = !isGm && reason !== "live-vitals"
+        ? refreshMyCharacters(client, userId, campaignId).catch(() => undefined)
+        : undefined;
+      if (client.getQueryData(sheetKey) === undefined) {
+        // The first authorized read: enabling the query (or retrying a failed first read) reads once.
+        const read = nextRead(client, sheetKey);
+        if (client.getQueryState(sheetKey)?.status === "error") void client.refetchQueries({ queryKey: sheetKey, exact: true });
+        update({ admitted: true, error: undefined });
+        await read;
+      } else {
+        // Already cached (another reader of this key, or an earlier read): that read may predate the
+        // watch. Admit the panel's reader, then reread through a mounted reader (review 11-R1).
+        update({ admitted: true });
+        await observed(client, sheetKey, () => disposed);
+        if (disposed) return;
+        await refreshPcSheet(client, viewer, templateId);
+      }
+      await eligibility;
+    };
     const dispose = subscribePcSheetUpdates({ campaignId, entityId: templateId }, {
-      refresh: async reason => {
-        if (reason === "live-vitals") {
-          const authority = client.getQueryData<PcSheet | null>(sheetKey)?.context.authority;
-          if (authority?.kind === "live" && authority.encounterId === boardRef.current) return;
-        }
-        const eligibility = !isGm && reason !== "live-vitals"
-          ? refreshMyCharacters(client, userId, campaignId).catch(() => undefined)
-          : undefined;
-        if (client.getQueryData(sheetKey) === undefined) {
-          // The first authorized read: enabling the query (or retrying a failed first read) reads once.
-          const read = nextRead(client, sheetKey);
-          if (client.getQueryState(sheetKey)?.status === "error") void client.refetchQueries({ queryKey: sheetKey, exact: true });
-          update({ admitted: true, error: undefined });
-          await read;
-        } else {
-          await refreshPcSheet(client, viewer, templateId);
-        }
-        await eligibility;
+      refresh: reason => {
+        const pending = reread(reason);
+        const settled = pending.catch(() => undefined);
+        refreshes.current.add(settled);
+        void settled.then(() => refreshes.current.delete(settled));
+        return pending;
       },
       onReadyChange: ready => update(ready ? { ready, error: undefined } : { ready }),
       onUnavailable: () => {
@@ -169,6 +197,8 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
         if (!QUICK_SHEET_COMMANDS.includes(command.kind)) {
           return { kind: "failed", message: "Use the full sheet for this change.", retryable: false };
         }
+        // Sent once, after any refresh in flight (a refresh can start another one behind it).
+        while (refreshes.current.size > 0) await Promise.all(refreshes.current);
         await idle(client, key);
         return runSheet(command);
       },
