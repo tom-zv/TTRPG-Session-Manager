@@ -330,9 +330,9 @@ async function updateEntity<T extends SystemType>(
 
   // Start transaction
   const connection = await corePool.getConnection();
-  await connection.beginTransaction();
-
   try {
+    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    await connection.beginTransaction();
     // A GM edits only the entities in the campaign they read in. Locks the core row first, as the
     // template claim below does.
     const locked = await lockEntityScope(connection, id);
@@ -417,8 +417,9 @@ async function updatePartyCharacter<T extends SystemType>(
   data: DnD5eEntityUpdateDB
 ): Promise<boolean> {
   const connection = await corePool.getConnection();
-  await connection.beginTransaction();
   try {
+    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    await connection.beginTransaction();
     const [locked] = await connection.execute<RowDataPacket[]>("SELECT id FROM core.entities WHERE id = ? FOR UPDATE", [entityId]);
     let updated = false;
     switch (system) {

@@ -1,5 +1,5 @@
 import { PartialEntityHandlerMap } from "../types.js";
-import { DnD5eEntityState } from "../../entity.js";
+import { applyDamage, DnD5eEntityState } from "../../entity.js";
 
 /**
  * Assign current HP. Recovering from 0 HP clears the death-save counters.
@@ -15,15 +15,7 @@ function assignCurrentHp(entity: DnD5eEntityState, hp: number): void {
 // TODO add stat logging
 export const hpHandlers = {
   damage(_s, entity, event){
-    let damage = event.values.amount;
-
-    if (entity.tempHp > 0) {
-      const tempDamage = Math.min(damage, entity.tempHp);
-      entity.tempHp -= tempDamage;
-      damage -= tempDamage;
-    }
-    entity.currentHp = Math.max(0, entity.currentHp - damage);
-    // Check overkill - negative entity.hp reached
+    Object.assign(entity, applyDamage(entity, event.values.amount));
   },
 
   /**

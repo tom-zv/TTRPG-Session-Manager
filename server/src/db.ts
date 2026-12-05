@@ -13,9 +13,12 @@ export type SqlExecutor = Pick<Pool | PoolConnection, 'execute'>;
  * back when it throws. Every schema is on the same server, so qualified names of other schemas
  * join the same transaction.
  */
-export async function withTransaction<T>(pool: Pool, task: (connection: PoolConnection) => Promise<T>): Promise<T> {
+export async function withTransaction<T>(
+  pool: Pool, task: (connection: PoolConnection) => Promise<T>, isolation?: "READ COMMITTED",
+): Promise<T> {
   const connection = await pool.getConnection();
   try {
+    if (isolation) await connection.query(`SET TRANSACTION ISOLATION LEVEL ${isolation}`);
     await connection.beginTransaction();
     const result = await task(connection);
     await connection.commit();

@@ -1,3 +1,5 @@
+import { notifyPcSheetCampaignChanged } from "src/socket/namespaces/encounters/pcSheetUpdates.js";
+import { notifyPcSheetChanged } from "src/api/encounter/entities/dnd5e/pcSheetService.js";
 import campaignModel from "./campaignModel.js";
 import userModel from "../users/userModel.js";
 import type { UserDB } from "../users/types.js";
@@ -81,6 +83,7 @@ async function updateCampaign(id: number, data: CampaignUpdateDB): Promise<Campa
  */
 async function archiveCampaign(id: number): Promise<CampaignDB> {
   if (!(await campaignModel.archiveCampaign(id))) throw new NotFoundError(CAMPAIGN_NOT_FOUND);
+  notifyPcSheetCampaignChanged(id);
   return requireCampaign(id);
 }
 
@@ -108,6 +111,7 @@ async function addMember(campaignId: number, userId: number): Promise<CampaignMe
 async function removeMember(campaignId: number, userId: number): Promise<void> {
   await requireActiveCampaign(campaignId);
   if (!(await campaignModel.removeMember(campaignId, userId))) throw new NotFoundError("Member not found");
+  notifyPcSheetCampaignChanged(campaignId, userId);
 }
 
 async function listParty(campaignId: number): Promise<CampaignPartyMemberDB[]> {
@@ -131,6 +135,7 @@ async function addPartyMember(campaignId: number, entityId: number): Promise<Cam
 async function removePartyMember(campaignId: number, entityId: number): Promise<void> {
   await requireActiveCampaign(campaignId);
   if (!(await campaignModel.removePartyMember(campaignId, entityId))) throw new NotFoundError("Character not in the party");
+  notifyPcSheetChanged(entityId);
 }
 
 export default {

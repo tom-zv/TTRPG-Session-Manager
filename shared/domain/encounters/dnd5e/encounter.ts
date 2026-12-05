@@ -30,6 +30,8 @@ export interface DnD5eEncounterState extends BaseEncounterState {
   /** Instance ID for the next added entity. Only ever grows, so a removed entity's ID is never reused. */
   nextInstanceId: number;
   entityStates: DnD5eEntityState[];
+  /** PCs that started this fight with authority in another encounter. */
+  secondaryPcIds?: number[];
 }
 
 /**

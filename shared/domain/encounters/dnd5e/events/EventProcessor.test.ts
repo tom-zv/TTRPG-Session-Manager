@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import fc from 'fast-check';
+import type { PcConditionId } from "shared/DTO/pcSheets/types.js";
 import { DnD5eEventProcessor } from './EventProcessor.js';
 import type { DnD5eEncounterEvent, EntityEvent } from './types.js';
 import { state, entity, damage, bury, add } from '../testSupport.js';
@@ -241,6 +242,25 @@ test("Reset from every phase returns everyone at full HP to setup and clears com
   }
 });
 
+test("Replay carries explicit lasting effects while assigning the current round to timed effects.", () => {
+  const s = state(1, { currentRound: 5 });
+  const carry = { id: "poison" as PcConditionId, name: "Poisoned", expiresOn: "long" } as const;
+  apply(s, { type: "setConditions", values: { targetId: 0, exhaustion: 2, conditions: [
+    { name: "Stunned", duration: 2, startedOnRound: null },
+    { name: "Poisoned", duration: null, startedOnRound: null, carry },
+  ] } });
+  expect(s.entityStates[0]).toMatchObject({ exhaustion: 2, conditions: [
+    { name: "Stunned", duration: 2, startedOnRound: 5 },
+    { name: "Poisoned", duration: null, startedOnRound: null, carry },
+  ] });
+  Object.assign(s.entityStates[0], { deathSaveSuccesses: 2, deathSaveFailures: 3 });
+  apply(s, { type: "seedPcVitals", values: { targetId: 0, carryRevision: 4 } });
+  expect(s.entityStates[0]).toMatchObject({ pcCarryRevision: 4, deathSaveSuccesses: 0, deathSaveFailures: 0 });
+  apply(s, { type: "resetEncounter", values: {} });
+  expect(s.entityStates[0]).not.toHaveProperty("pcCarryRevision");
+  expect(s.entityStates[0]).not.toHaveProperty("exhaustion");
+});
+
 test("An event targeting a missing entity throws before changing the encounter.", () => {
   const events: { [K in EntityEvent['type']]: Extract<EntityEvent, { type: K }> } = {
     damage: { type: 'damage', values: { targetId: 99, amount: 1 } },
@@ -249,6 +269,8 @@ test("An event targeting a missing entity throws before changing the encounter."
     setCurrentHp: { type: 'setCurrentHp', values: { targetId: 99, hp: 1 } },
     setTempHp: { type: 'setTempHp', values: { targetId: 99, tempHp: 1 } },
     setInitiative: { type: 'setInitiative', values: { targetId: 99, initiative: 1 } },
+    setConditions: { type: 'setConditions', values: { targetId: 99, conditions: [] } },
+    seedPcVitals: { type: 'seedPcVitals', values: { targetId: 99, carryRevision: 0 } },
     setHidden: { type: 'setHidden', values: { targetId: 99, hidden: true } },
     setDeathSaves: { type: 'setDeathSaves', values: { targetId: 99, successes: 1, failures: 1 } },
     moveToGrave: { type: 'moveToGrave', values: { targetId: 99 } },

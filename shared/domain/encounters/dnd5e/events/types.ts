@@ -1,5 +1,5 @@
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
-import { DnD5eEntityState } from "../entity.js";
+import { DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterState } from "../encounter.js";
 import type { EncounterSettingsPatch } from "../settings.js";
 
@@ -16,7 +16,14 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'setDeathSaves', { successes: number; failures: number }>
   | GlobalEventBase<'addEntity', { templateId: number, name: string, hp: number, currentHp?: number, hidden?: boolean }>
   // Request only. The server expands it into ordinary addEntity events for replay.
+  | GlobalEventBase<'markSecondaryPc', { templateId: number }>
   | GlobalEventBase<'addParty', Record<string, never>>
+  | TargetedEventBase<'setConditions', { conditions: DnD5eCombatCondition[]; exhaustion?: number }>
+  // Replay only. The server derives this from locked carry.
+  | TargetedEventBase<'seedPcVitals', {
+      carryRevision: number;
+      vitals?: Pick<DnD5eEntityState, "maxHp" | "currentHp" | "tempHp" | "conditions" | "exhaustion">;
+    }>
   | TargetedEventBase<'setHidden', { hidden: boolean }>
   | GlobalEventBase<'removeEntity', { instanceId: number }>
   | GlobalEventBase<'startCombat', Record<string, never>>

@@ -50,6 +50,10 @@ export const globalHandler = {
       state.initiativeOrder.push(instanceId);
     },
 
+    markSecondaryPc(state, event) {
+      (state.secondaryPcIds ??= []).push(event.values.templateId);
+    },
+
     removeEntity(state, event){
         state.entityStates = state.entityStates.filter((entity) => entity.instanceId !== event.values.instanceId);
         setInitiativeOrder(state, state.initiativeOrder.filter((id) => id !== event.values.instanceId));
@@ -93,6 +97,7 @@ export const globalHandler = {
     resetEncounter(state) {
       state.phase = "setup";
       state.currentRound = 0;
+      delete state.secondaryPcIds;
       state.currentTurn = 0;
       state.entityStates = state.entityStates.map((entity) => ({
         ...entity,
@@ -106,6 +111,10 @@ export const globalHandler = {
         isConcentrating: false,
         conditions: [],
       }));
+      for (const entity of state.entityStates) {
+        delete entity.pcCarryRevision;
+        delete entity.exhaustion;
+      }
       rebuildInitiativeOrder(state);
     },
     updateEncounterSettings(state, event) {

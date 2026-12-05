@@ -6,13 +6,14 @@ import { BaseEncounterEngine } from "../encounterEngine.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { type CombatProfileLoader, DnD5eRequestHandler, isCombatRecordingEvent } from "./dnd5eRequestHandler.js";
-import { getCombatProfiles, saveCarriedHp } from "src/api/encounter/entities/dnd5e/dnd5eEntityModel.js";
+import { getCombatProfiles } from "src/api/encounter/entities/dnd5e/dnd5eEntityModel.js";
 import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounter/stats/combatEventsModel.js";
 import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
 
-/** A player character's HP as it leaves an encounter. */
-export type CarriedHp = { templateId: number; maxHp: number; currentHp: number };
+import { PcEncounterAuthority } from "./pcEncounterAuthority.js";
+import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
+import { publishPcSheetChanges } from "src/api/encounter/entities/dnd5e/pcSheetService.js";
 
 export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterState, DnD5eRequestHandler> {
     protected readonly combatEventStore: Pick<typeof combatEventsModel, "insertEvents" | "deleteByEncounterId"> =
@@ -21,7 +22,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
     constructor(
         initialState: DnD5eEncounterState,
         private readonly campaignId: number,
-        private readonly loadProfiles: CombatProfileLoader = getCombatProfiles,
+        loadProfiles: CombatProfileLoader = getCombatProfiles,
     ) {
         super(
             normalizeDnD5eEncounterState(initialState),
@@ -74,30 +75,28 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
         return copies;
     }
 
-    /**
-     * When combat ends, player characters keep their current and maximum HP for the next
-     * encounter. Conditions, death saves and temporary HP are left behind.
-     */
-    protected async afterCommit(previous: DnD5eEncounterState, next: DnD5eEncounterState): Promise<void> {
-        if (previous.phase === "ended" || next.phase !== "ended") return;
-        const templateIds = [...new Set(next.entityStates.map((entity) => entity.templateId))];
-        if (!templateIds.length) return;
-        const playerCharacters = new Set(
-            (await this.loadProfiles(templateIds)).filter((profile) => profile.role === "pc").map((profile) => profile.id)
-        );
-        const carried: CarriedHp[] = [];
-        for (const entity of next.entityStates) {
-            // A character normally appears once; if it was added twice, the first copy counts.
-            if (!playerCharacters.delete(entity.templateId)) continue;
-            carried.push({ templateId: entity.templateId, maxHp: entity.maxHp, currentHp: entity.currentHp });
-        }
-        if (carried.length) await this.persistCarriedHp(carried);
+    protected override async prepareReplay(transaction: SqlExecutor, handler: DnD5eRequestHandler): Promise<void> {
+        handler.transaction = transaction;
+        const campaign = await lockEncounterSelection(transaction, this.campaignId);
+        handler.preparePcAuthority = (ids, mayStart) =>
+            PcEncounterAuthority.open(transaction, this.state.id, campaign, this.state, ids, mayStart);
     }
 
-    protected async persistCarriedHp(carried: CarriedHp[]): Promise<void> {
-        for (const { templateId, maxHp, currentHp } of carried) {
-            await saveCarriedHp(templateId, maxHp, currentHp);
-        }
+    protected override async persistReplaySelection(
+        db: SqlExecutor, previous: DnD5eEncounterState, draft: DnD5eEncounterState, handler: DnD5eRequestHandler,
+    ) {
+        const authority = handler.pcAuthority;
+        if (!authority) return super.persistReplaySelection(db, previous, draft, handler);
+        if (authority.selection === authority.originalSelection) return null;
+        if (authority.selection === draft.id) return this.persistSelection("select", draft.id, db);
+        return this.persistSelection("clearIfCurrent", authority.originalSelection ?? draft.id, db);
+    }
+
+    protected override async finishReplay(
+        transaction: SqlExecutor, draft: DnD5eEncounterState, handler: DnD5eRequestHandler,
+    ) {
+        const changes = await handler.pcAuthority?.persist(transaction, draft);
+        return changes?.length ? () => publishPcSheetChanges(changes) : undefined;
     }
 }
 

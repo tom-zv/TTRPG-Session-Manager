@@ -1,6 +1,9 @@
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { validPcConditions } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const nonNegative = (value: unknown): value is number => finite(value) && value >= 0;
 const id = (value: unknown): value is number => nonNegative(value) && Number.isInteger(value);
@@ -17,6 +20,25 @@ function validSource({ source }: Record<string, unknown>): boolean {
   return fieldCount === 1 && (kind === "environment" || kind === "unknown");
 }
 
+function validConditions(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > PC_LIMITS.entries) return false;
+  const carry: unknown[] = [];
+  for (const entry of value as unknown[]) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    const condition = entry as Record<string, unknown>;
+    const { name, duration, startedOnRound } = condition;
+    if (typeof name !== "string" || !name.trim() || name.length > PC_LIMITS.label ||
+        (duration !== null && (!hpAmount(duration) || duration < 1)) ||
+        (startedOnRound !== null && !hpAmount(startedOnRound))) return false;
+    if (condition.carry !== undefined) {
+      if (duration !== null || !condition.carry || typeof condition.carry !== "object" ||
+          (condition.carry as { name?: unknown }).name !== name) return false;
+      carry.push(condition.carry);
+    }
+  }
+  return validPcConditions(carry);
+}
+
 export function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
   if (!event || typeof event !== "object") return false;
   const e = event as Record<string, unknown>;
@@ -27,6 +49,9 @@ export function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       return id(values.templateId) && typeof values.name === "string" && values.name.trim().length > 0 &&
         nonNegative(values.hp) && values.hp > 0 && (values.hidden === undefined || typeof values.hidden === "boolean") &&
         (values.currentHp === undefined || nonNegative(values.currentHp));
+    case "setConditions":
+      return id(values.targetId) && validConditions(values.conditions) &&
+        (values.exhaustion === undefined || (id(values.exhaustion) && values.exhaustion <= PC_LIMITS.exhaustion));
     case "setHidden": return id(values.targetId) && typeof values.hidden === "boolean";
     case "removeEntity": return id(values.instanceId);
     case "addParty": return Object.keys(values).length === 0;

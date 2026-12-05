@@ -50,7 +50,7 @@ export async function getCampaignEncountersBySystem(campaignId: number, systemNa
   return rows;
 }
 export async function getEncounterDetailsById(
-  id: number
+  id: number, db: SqlExecutor = corePool
 ): Promise<EncounterDB | null> {
   const query = `SELECT e.id, s.name as \`system\`, e.campaign_id, e.name, e.description, e.status, e.location,
                     e.difficulty, e.gm_notes, e.created_at
@@ -58,7 +58,7 @@ export async function getEncounterDetailsById(
                  JOIN core.systems s ON s.id = e.system_id
                  WHERE e.id = ?`;
                  
-  const [rows] = await corePool.execute<EncounterDB[] & RowDataPacket[]>(query, [id]);
+  const [rows] = await db.execute<EncounterDB[] & RowDataPacket[]>(query, [id]);
 
   return rows[0] ?? null;
 }
@@ -96,9 +96,9 @@ export async function updateEncounter(
   return result.affectedRows > 0;
 }
 
-export async function deleteEncounter(id: number): Promise<boolean> {
+export async function deleteEncounter(id: number, db: SqlExecutor = corePool): Promise<boolean> {
   const query = "DELETE FROM core.encounters WHERE id = ?";
-  const [result] = await corePool.execute<ResultSetHeader>(query, [id]);
+  const [result] = await db.execute<ResultSetHeader>(query, [id]);
 
   return result.affectedRows > 0;
 }

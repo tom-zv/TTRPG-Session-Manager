@@ -1,4 +1,4 @@
-import { dnd5ePool } from "src/db.js";
+import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import {
   DnD5eEntitySummaryDB,
   DnD5eEntityDB,
@@ -690,9 +690,9 @@ export type EntityCombatProfile = {
   controllerUserIds: number[];
 };
 
-export async function getCombatProfiles(ids: number[]): Promise<EntityCombatProfile[]> {
+export async function getCombatProfiles(ids: number[], db: SqlExecutor = dnd5ePool): Promise<EntityCombatProfile[]> {
   if (!ids.length) return [];
-  const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
+  const [rows] = await db.execute<RowDataPacket[]>(
     `SELECT e.id, c.name, e.hp, e.current_hp, e.role, e.settings, ${CONTROLLER_IDS_SELECT} AS controller_user_ids
      FROM dnd5e.entities e
      JOIN core.entities c ON c.id = e.id
@@ -710,8 +710,8 @@ export async function getCombatProfiles(ids: number[]): Promise<EntityCombatProf
 }
 
 /** Store the HP a player character leaves an encounter with. */
-export async function saveCarriedHp(entityId: number, maxHp: number, currentHp: number): Promise<void> {
-  await dnd5ePool.execute(
+export async function saveCarriedHp(entityId: number, maxHp: number, currentHp: number | null, transaction: SqlExecutor): Promise<void> {
+  await transaction.execute(
     "UPDATE dnd5e.entities SET hp = ?, current_hp = ? WHERE id = ?",
     [maxHp, currentHp, entityId]
   );

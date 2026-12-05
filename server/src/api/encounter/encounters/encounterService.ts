@@ -1,3 +1,7 @@
+import { corePool, withTransaction } from "src/db.js";
+import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
+import { notifyPcSheetCampaignChanged } from "src/socket/namespaces/encounters/pcSheetUpdates.js";
+import { publishPcSheetChanges } from "../entities/dnd5e/pcSheetService.js";
 import encounterModel from "./encounterModel.js";
 import userModel from "src/api/users/userModel.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
@@ -13,7 +17,7 @@ import type { UserDB } from "src/api/users/types.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { currentEncounterToDto } from "src/utils/format-transformers/campaign-transformer.js";
-import { listEndedEncounterIds } from "src/services/encounters/encounterSystems.js";
+import { finalizeEncounterSelection, listEndedEncounterIds } from "src/services/encounters/encounterSystems.js";
 
 export const ENCOUNTER_NOT_FOUND = "Encounter not found";
 
@@ -90,6 +94,7 @@ async function updateEncounter(
     throw new Error(`Encounter with ID ${id} not found after update`);
   }
 
+  if (data.name !== undefined) notifyPcSheetCampaignChanged(updatedEncounterDb.campaign_id);
   return updatedEncounterDb;
 }
 
@@ -101,11 +106,16 @@ async function deleteEncounter(id: number): Promise<{ campaignId: number }> {
   // Queued behind any request in progress, so a running engine cannot store state for a deleted row.
   return encounterRequestQueue.enqueue(id, async () => {
     const encounter = await encounterModel.getEncounterDetailsById(id);
-    if (!encounter || !(await encounterModel.deleteEncounter(id))) {
-      throw new NotFoundError(`Encounter with ID ${id} not found`);
-    }
+    if (!encounter) throw new NotFoundError(`Encounter with ID ${id} not found`);
+    const changes = await withTransaction(corePool, async db => {
+      const { selected } = await lockEncounterSelection(db, encounter.campaign_id);
+      const changes = selected === id ? await finalizeEncounterSelection(db, id) : [];
+      if (!(await encounterModel.deleteEncounter(id, db))) throw new NotFoundError(`Encounter with ID ${id} not found`);
+      return changes;
+    }, "READ COMMITTED");
 
     encounterEngineManager.discardEngine(id);
+    publishPcSheetChanges(changes);
     return { campaignId: encounter.campaign_id };
   });
 }

@@ -1,5 +1,8 @@
+import { finalizeEncounterSelection } from "src/services/encounters/encounterSystems.js";
+import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
+import { publishPcSheetChanges } from "src/api/encounter/entities/dnd5e/pcSheetService.js";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
-import { corePool, withTransaction } from "src/db.js";
+import { corePool, withTransaction, type SqlExecutor } from "src/db.js";
 import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
 
 type CampaignRow = CampaignDB & RowDataPacket;
@@ -88,22 +91,21 @@ export async function updateCampaign(id: number, data: CampaignUpdateDB): Promis
   return result.affectedRows > 0;
 }
 
-/**
- * Archive the campaign and clear its current encounter in one transaction. Nothing else changes.
- * The row lock orders it against a Start (`setCurrentEncounter` reads the row FOR SHARE), so a Start
- * either commits first and is cleared here, or waits and selects nothing. Archiving again keeps the
- * first date. False when the campaign does not exist.
- */
+/** Finalize the selected board and archive under the same campaign and selection locks. */
 export async function archiveCampaign(id: number): Promise<boolean> {
-  return withTransaction(corePool, async (connection) => {
+  const { found, changes } = await withTransaction(corePool, async connection => {
+    const { selected } = await lockEncounterSelection(connection, id);
+    const changes = selected === null ? [] : await finalizeEncounterSelection(connection, selected);
     const [result] = await connection.execute<ResultSetHeader>(
       "UPDATE core.campaigns SET archived_at = COALESCE(archived_at, CURRENT_TIMESTAMP) WHERE id = ?",
       [id],
     );
-    if (result.affectedRows === 0) return false;
+    if (result.affectedRows === 0) return { found: false, changes };
     await connection.execute<ResultSetHeader>("DELETE FROM core.campaign_current_encounters WHERE campaign_id = ?", [id]);
-    return true;
-  });
+    return { found: true, changes };
+  }, "READ COMMITTED");
+  publishPcSheetChanges(changes);
+  return found;
 }
 
 /** False when the campaign does not exist. Its current encounter stays empty until the next Start. */
@@ -179,8 +181,8 @@ export async function getEntityRole(entityId: number): Promise<string | null> {
 }
 
 /** Resolve the party from the encounter's stored campaign. */
-export async function getEncounterPartyIds(encounterId: number): Promise<number[]> {
-  const [rows] = await corePool.execute<(RowDataPacket & { entity_id: number })[]>(
+export async function getEncounterPartyIds(encounterId: number, db: SqlExecutor = corePool): Promise<number[]> {
+  const [rows] = await db.execute<(RowDataPacket & { entity_id: number })[]>(
     `SELECT p.entity_id
      FROM core.encounters e
      JOIN core.campaign_party p ON p.campaign_id = e.campaign_id

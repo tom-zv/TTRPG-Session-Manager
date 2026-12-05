@@ -1,0 +1,434 @@
+import { expect, test, vi } from "vitest";
+import type { RowDataPacket } from "mysql2";
+import type { Socket } from "socket.io-client";
+import type { PcClassId, PcCondition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
+import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import type { SocketAck } from "shared/sockets/types.js";
+import campaignService from "src/api/campaigns/campaignService.js";
+import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
+import snapshotModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterService from "src/api/encounter/encounters/encounterService.js";
+import { setPcSheetRuntime } from "src/api/encounter/entities/dnd5e/pcSheetService.js";
+import { projectPcAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
+import { readPcSheetRow } from "src/api/encounter/entities/dnd5e/pcSheetModel.js";
+import combatEventsModel from "src/api/encounter/stats/combatEventsModel.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
+import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
+import { addEntity, damage, encounterEntity, encounterRequest, encounterState, removeEntity } from "../../fixtures/encounters.js";
+import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
+import { asToken, createHttpAgent } from "../../support/http.js";
+import { emitWithAck, startSocketServer, waitForEvent } from "../../support/socket.js";
+
+const start: DnD5eEncounterEvent = { type: "startCombat", values: {} };
+const end: DnD5eEncounterEvent = { type: "endCombat", values: {} };
+const reset: DnD5eEncounterEvent = { type: "resetEncounter", values: {} };
+const hp = (value: number, targetId = 0): DnD5eEncounterEvent => ({ type: "setCurrentHp", values: { targetId, hp: value } });
+const temporary = (tempHp: number): DnD5eEncounterEvent => ({ type: "setTempHp", values: { targetId: 0, tempHp } });
+const poison: PcCondition = { id: "poison" as PcCondition["id"], name: "Poisoned", expiresOn: "long" };
+const conditions: DnD5eEncounterEvent = {
+  type: "setConditions", values: {
+    targetId: 0, exhaustion: 2,
+    conditions: [
+      { name: poison.name, duration: null, startedOnRound: null, carry: poison },
+      { name: "Stunned", duration: 2, startedOnRound: null },
+    ],
+  },
+};
+
+async function fixture() {
+  const http = createHttpAgent();
+  const gm = await createGm();
+  const owner = await createPlayer();
+  const outsider = await createPlayer();
+  const home = await createCampaign(gm.user, { members: [owner.user] });
+  const away = await createCampaign(gm.user, { members: [owner.user] });
+  const created = await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${home.id}`), owner.token)
+    .send({
+      name: "Lin", size: "medium", hp: 20, ac: 12, speed: 30, imageUrl: null,
+      abilityScores: { str: 8, dex: 14, con: 12, int: 16, wis: 10, cha: 10 },
+    }).expect(201);
+  const entityId = (created.body as { entity: DnD5eEntityDetails }).entity.templateId;
+  await campaignService.addPartyMember(away.id, entityId);
+  const sockets = await startSocketServer();
+  const ownerSocket = await sockets.connect("/encounter", owner.token);
+  const path = (campaignId: number, suffix = "") => `/api/dnd5e/entities/${entityId}/pc-sheet${suffix}?campaignId=${campaignId}`;
+  const read = async (campaignId = home.id, token = owner.token) =>
+    (await asToken(http.get(path(campaignId)), token).expect(200)).body as PcSheet;
+  const command = (body: PcSheetCommand, campaignId = home.id) =>
+    asToken(http.post(path(campaignId, "/commands")), owner.token).send(body);
+  async function board(name: string, campaignId = home.id, connect = true) {
+    const id = await encounterService.insertEncounter("dnd5e", {
+      system_id: await encounterService.getSystemId("dnd5e"), campaign_id: campaignId, name, gm_notes: [],
+    }, gm.user);
+    const socket = await sockets.connect("/encounter", gm.token);
+    if (connect) expect(await emitWithAck(socket, "encounter:join", { encounterId: id })).toMatchObject({ success: true });
+    const request = (events: DnD5eEncounterEvent[]) => encounterRequest(events, { encounterId: id });
+    const send = (payload: ReturnType<typeof request>) => emitWithAck(socket, "encounter:request", payload) as Promise<SocketAck>;
+    const apply = async (...events: DnD5eEncounterEvent[]) => expect(await send(request(events))).toEqual({ success: true });
+    const stored = async () => (await snapshotModel.getSnapshot(id))!;
+    return { id, socket, apply, request, send, stored };
+  }
+  const watch = (socket: Socket, campaignId = home.id) =>
+    emitWithAck(socket, PcSheetSocketEvents.WATCH, { watchId: "lin", campaignId, entityId });
+  const persistent = () => readPcSheetRow(dnd5ePool, entityId);
+  return { http, gm, owner, outsider, home, away, entityId, sockets, ownerSocket, read, command, board, watch, path, persistent };
+}
+
+async function waitOnRow(schema: string, table: string) {
+  await vi.waitFor(async () => {
+    const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
+      `SELECT 1 FROM performance_schema.data_lock_waits w
+       JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+       WHERE l.OBJECT_SCHEMA = ? AND l.OBJECT_NAME = ?`, [schema, table],
+    );
+    expect(rows.length).toBeGreaterThan(0);
+  });
+}
+
+function replay(previous: DnD5eEncounterState, operation: EncounterOperation): DnD5eEncounterState {
+  const next = structuredClone(previous);
+  for (const event of operation.appliedEvents) DnD5eEventProcessor.applyEvent(next, event);
+  next.version = operation.version;
+  return next;
+}
+
+test("legacy authority reads and recovers the earliest current running copy and redacts hidden or other-campaign bindings", async () => {
+  const f = await fixture();
+  const first = await f.board("Ambush", f.home.id, false);
+  const other = await f.board("Across the sea", f.away.id, false);
+  const ended = await f.board("History", f.home.id, false);
+  const copy = (id: number, currentHp: number) => encounterEntity(id, { templateId: f.entityId, currentHp, maxHp: 20 });
+  await snapshotModel.saveSnapshot(first.id, encounterState([copy(8, 1), copy(3, 12)], { id: first.id, version: 4 }));
+  await snapshotModel.saveSnapshot(other.id, encounterState([copy(0, 3)], { id: other.id, version: 9 }));
+  await snapshotModel.saveSnapshot(ended.id, encounterState([copy(0, 2)], { id: ended.id, version: 10, phase: "ended" }));
+  await withTransaction(dnd5ePool, async db => {
+    await currentEncounterModel.setCurrentEncounter(db, first.id);
+    await currentEncounterModel.setCurrentEncounter(db, other.id);
+    await db.execute("UPDATE core.campaign_current_encounters SET started_at = '2025-01-01 00:00:00' WHERE encounter_id IN (?, ?)", [first.id, other.id]);
+  });
+
+  const before = await f.read();
+  expect(before.context.authority).toMatchObject({ kind: "live", encounterName: "Ambush", encounterId: first.id, instanceId: 3, operationVersion: 4 });
+  expect(before.vitals.currentHp).toBe(12);
+  expect((await f.read(f.away.id)).context.authority).toEqual({ kind: "other-scope" });
+  expect(await f.persistent()).toMatchObject({ binding: null, authorityInitializedAt: null });
+  await f.command({ kind: "rest", rest: { kind: "long", completed: true }, expected: before.revisions }).expect(409);
+
+  expect(await emitWithAck(ended.socket, "encounter:join", { encounterId: ended.id })).toMatchObject({ success: true });
+  await ended.apply(hp(19));
+  expect((await f.persistent()).binding).toBeNull();
+  expect(await emitWithAck(first.socket, "encounter:join", { encounterId: first.id })).toMatchObject({ success: true });
+  await first.apply(damage(3, 2));
+  expect(await f.persistent()).toMatchObject({ binding: { encounterId: first.id, instanceId: 3 }, authorityInitializedAt: expect.any(Date) });
+  expect((await f.read()).vitals.currentHp).toBe(10);
+
+  await first.apply({ type: "setHidden", values: { targetId: 3, hidden: true } });
+  expect((await f.read()).context.authority).toEqual({ kind: "other-scope" });
+  expect((await f.read(f.home.id, f.gm.token)).vitals.currentHp).toBe(10);
+  await first.apply(end);
+  expect((await f.read()).vitals.currentHp).toBe(10);
+  expect((await f.read(f.away.id)).context.authority).toEqual({ kind: "persistent" });
+  expect(await emitWithAck(other.socket, "encounter:join", { encounterId: other.id })).toMatchObject({ success: true });
+  await other.apply(hp(1), end);
+  expect((await f.read()).vitals.currentHp).toBe(10);
+});
+
+test("rest refreshes staged carry in the applied events, then damage and slot spending commit on independent versions", async () => {
+  const f = await fixture();
+  const initial = await f.read();
+  const wizard = "wizard" as PcClassId;
+  await asToken(f.http.put(f.path(f.home.id, "/build")), f.owner.token)
+    .send({ expectedRevision: 0, build: { ...initial.build, startingClassId: wizard,
+      classes: [{ id: wizard, origin: { name: "Wizard" }, level: 3, hitDie: 6 }] } }).expect(200);
+  await f.command({ kind: "setHp", hp: 12, expected: (await f.read()).revisions }).expect(200);
+  await f.command({ kind: "setTempHp", hp: 4, expected: (await f.read()).revisions }).expect(200);
+  await f.command({ kind: "setConditions", conditions: [poison], expected: (await f.read()).revisions }).expect(200);
+  const board = await f.board("Bridge");
+  await board.apply(addEntity(f.entityId), hp(5));
+  const staged = await board.stored();
+  expect(staged.entityStates[0]).toMatchObject({ currentHp: 5, tempHp: 4 });
+  await f.command({ kind: "rest", rest: { kind: "long", completed: true }, expected: (await f.read()).revisions }).expect(200);
+  const operation = waitForEvent(board.socket, "encounter:operation");
+  await board.apply(start);
+  const running = await board.stored();
+  expect(replay(staged, (await operation)[0] as EncounterOperation)).toEqual(running);
+  expect(running.entityStates[0]).toMatchObject({ currentHp: 20, tempHp: 0, conditions: [] });
+
+  expect(await emitWithAck(f.ownerSocket, "encounter:join", { encounterId: board.id })).toMatchObject({ success: true });
+  const active = await f.read();
+  const [hit] = await Promise.all([
+    emitWithAck(f.ownerSocket, "encounter:request", board.request([damage(0, 6)])),
+    f.command({ kind: "spendPool", poolId: "slot:1", amount: 1, expected: active.revisions }).expect(200),
+  ]);
+  expect(hit).toEqual({ success: true });
+  const after = await f.read();
+  expect(after).toMatchObject({ vitals: { currentHp: 14 }, play: { spent: { "slot:1": 1 } }, revisions: { play: active.revisions.play + 1 } });
+  expect(after.context.authority).toMatchObject({ operationVersion: running.version + 1 });
+  for (const command of [
+    { kind: "setHp", hp: 2, expected: active.revisions },
+    { kind: "damage", amount: 2, expected: active.revisions },
+    { kind: "rest", rest: { kind: "long", completed: true }, expected: active.revisions },
+  ] satisfies PcSheetCommand[]) {
+    expect((await f.command(command).expect(409)).body).toMatchObject({ reason: "liveAuthority", sheet: after });
+  }
+  await asToken(f.http.put(f.path(f.home.id, "/build")), f.owner.token)
+    .send({ expectedRevision: after.revisions.build, build: after.build, entity: { hp: 30 } }).expect(409);
+  await asToken(f.http.put(`/api/dnd5e/entities/mine/${f.entityId}?campaignId=${f.home.id}`), f.owner.token)
+    .send({ data: { hp: 30 } }).expect(409);
+  await board.apply(reset);
+  const resetSheet = await f.read();
+  expect(resetSheet).toMatchObject({ vitals: { currentHp: 20 }, play: { spent: { "slot:1": 1 } } });
+  await f.command({ kind: "setTempHp", hp: 4, expected: resetSheet.revisions }).expect(200);
+  const beforeDamage = await f.read();
+  const applied = (await f.command({ kind: "damage", amount: 9, expected: beforeDamage.revisions }).expect(200)).body as PcSheet;
+  expect(applied).toMatchObject({ vitals: { currentHp: 15, tempHp: 0 }, revisions: { play: beforeDamage.revisions.play + 1 } });
+  await f.command({ kind: "damage", amount: 9, expected: beforeDamage.revisions }).expect(409);
+  expect((await f.read()).vitals).toEqual(applied.vitals);
+});
+
+test("replacement, removal, deletion and archive finalize only the bound instance and reset discards live vitals", async () => {
+  const f = await fixture();
+  const primary = await f.board("First");
+  const secondary = await f.board("Elsewhere", f.away.id);
+  const replacement = await f.board("Replacement");
+  await primary.apply(addEntity(f.entityId), addEntity(f.entityId), start);
+  await secondary.apply(addEntity(f.entityId), start, hp(2));
+  await replacement.apply(addEntity(f.entityId));
+  expect((await f.read()).context.authority).toMatchObject({ encounterId: primary.id, instanceId: 0 });
+
+  await primary.apply(hp(0), hp(1, 1), temporary(5), conditions,
+    { type: "setDeathSaves", values: { targetId: 0, successes: 2, failures: 1 } });
+  expect(await f.read()).toMatchObject({
+    vitals: { conditions: [poison], exhaustion: 2 },
+    context: { authority: { combat: { conditions: [{ name: "Stunned", duration: 2, startedOnRound: 1 }] } } },
+  });
+  await replacement.apply(start);
+  expect((await replacement.stored()).entityStates[0]).toMatchObject({
+    currentHp: 0, tempHp: 5, exhaustion: 2, deathSaveSuccesses: 0, deathSaveFailures: 0,
+    conditions: [{ name: poison.name, carry: poison }],
+  });
+  await primary.apply(hp(8), end);
+  await replacement.apply(hp(11), removeEntity(0));
+  expect((await f.read()).vitals).toMatchObject({ currentHp: 11, tempHp: 5, exhaustion: 2, conditions: [poison] });
+  await secondary.apply(removeEntity(0), addEntity(f.entityId), hp(1, 1));
+  expect((await f.read(f.away.id)).context.authority).toEqual({ kind: "persistent" });
+
+  await replacement.apply(addEntity(f.entityId), hp(9, 1));
+  await encounterService.deleteEncounter(replacement.id);
+  expect((await f.read()).vitals.currentHp).toBe(9);
+  expect((await f.persistent()).binding).toBeNull();
+
+  await secondary.apply(reset, start, hp(6, 1));
+  await campaignService.archiveCampaign(f.away.id);
+  expect((await f.read()).vitals.currentHp).toBe(6);
+  expect(await currentEncounterModel.getCurrentEncounterId(f.away.id)).toBeNull();
+  expect((await f.persistent()).binding).toBeNull();
+  await secondary.apply(hp(1, 1), end);
+  expect((await f.read()).vitals.currentHp).toBe(6);
+
+  const last = await f.board("Last");
+  await last.apply(addEntity(f.entityId), hp(3), start);
+  expect((await f.read()).vitals.currentHp).toBe(3); // no carry change since staging
+  await last.apply(reset);
+  expect((await f.read()).vitals.currentHp).toBe(6);
+
+  const resized = await f.board("Resize");
+  await resized.apply(addEntity(f.entityId), start);
+  const beforeResize = await f.read();
+  const carryBeforeResize = (await f.persistent()).carryRevision;
+  await resized.apply({ type: "setHp", values: { targetId: 0, hp: 8 } }, end);
+  expect(await f.read()).toMatchObject({
+    vitals: { maxHp: 8, currentHp: 8 },
+    revisions: { build: beforeResize.revisions.build + 1, play: beforeResize.revisions.play + 1 },
+  });
+  expect((await f.persistent()).carryRevision).toBe(carryBeforeResize + 1);
+});
+
+test("simultaneous starts with shared PCs in opposite instance order choose one board for both", async () => {
+  const f = await fixture();
+  const second = (await asToken(f.http.post("/api/dnd5e/entities"), f.gm.token)
+    .send({ data: { name: "Azra", role: "pc", hp: 18 }, placement: { campaignIds: null, hidden: false } }).expect(201))
+    .body as { entity: DnD5eEntityDetails };
+  const secondId = second.entity.templateId;
+  const left = await f.board("Left");
+  const right = await f.board("Right", f.away.id);
+  await left.apply(addEntity(f.entityId), addEntity(secondId));
+  await right.apply(addEntity(secondId), addEntity(f.entityId));
+  await Promise.all([left.apply(start), right.apply(start)]);
+
+  const lin = (await f.persistent()).binding;
+  const azra = (await readPcSheetRow(dnd5ePool, secondId)).binding;
+  expect(lin?.encounterId).toBe(azra?.encounterId);
+  expect([left.id, right.id]).toContain(lin?.encounterId);
+  expect(lin?.instanceId).toBe(lin?.encounterId === left.id ? 0 : 1);
+  expect(azra?.instanceId).toBe(lin?.encounterId === left.id ? 1 : 0);
+  const loser = lin?.encounterId === left.id ? right : left;
+  await loser.apply(hp(1), hp(2, 1), end);
+  expect((await f.persistent()).binding).toEqual(lin);
+  expect((await readPcSheetRow(dnd5ePool, secondId)).binding).toEqual(azra);
+});
+
+test("a running add blocks a racing sheet rest until the binding has committed", async () => {
+  const f = await fixture();
+  const board = await f.board("Already running");
+  const creature = (await asToken(f.http.post("/api/dnd5e/entities"), f.gm.token)
+    .send({ data: { name: "Wolf", role: "creature", hp: 9 }, placement: { campaignIds: null, hidden: false } }).expect(201))
+    .body as { entity: DnD5eEntityDetails };
+  await board.apply(addEntity(creature.entity.templateId), start);
+  const before = await f.read();
+  const waiting = await withTransaction(dnd5ePool, async db => {
+    await db.execute("SELECT encounter_id FROM dnd5e.encounter_snapshots WHERE encounter_id = ? FOR UPDATE", [board.id]);
+    const add = board.send(board.request([addEntity(f.entityId)]));
+    void add.catch(() => {});
+    await waitOnRow("dnd5e", "encounter_snapshots");
+    const rest = f.command({ kind: "rest", expected: before.revisions, rest: { kind: "long", completed: true } })
+      .then(result => result);
+    void rest.catch(() => {});
+    await waitOnRow("core", "entities");
+    return { add, rest };
+  });
+  expect(await waiting.add).toEqual({ success: true });
+  expect(await waiting.rest).toMatchObject({ status: 409, body: { reason: "liveAuthority" } });
+  expect((await f.read()).context.authority).toMatchObject({ encounterId: board.id, instanceId: 1 });
+  expect((await f.persistent()).play).toBeNull();
+});
+
+test("a start waiting behind a rest hydrates from the newly committed carry", async () => {
+  const f = await fixture();
+  await f.command({ kind: "setHp", hp: 9, expected: (await f.read()).revisions }).expect(200);
+  const board = await f.board("Camp");
+  await board.apply(addEntity(f.entityId));
+  const before = await f.read();
+  let reached!: () => void;
+  let release!: () => void;
+  const locked = new Promise<void>(resolve => { reached = resolve; });
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const restore = setPcSheetRuntime({ authority: async input => {
+    reached();
+    await hold;
+    return projectPcAuthority(input);
+  } });
+  const rest = f.command({ kind: "rest", expected: before.revisions, rest: { kind: "long", completed: true } })
+    .expect(200).then(response => response.body as PcSheet);
+  void rest.catch(() => {});
+  try {
+    await Promise.race([locked, rest]);
+    const starting = board.send(board.request([start]));
+    void starting.catch(() => {});
+    await waitOnRow("core", "entities");
+    release();
+    expect((await rest).vitals.currentHp).toBe(20);
+    expect(await starting).toEqual({ success: true });
+    expect((await f.read()).vitals.currentHp).toBe(20);
+    expect((await board.stored()).entityStates[0].currentHp).toBe(20);
+  } finally {
+    release();
+    restore();
+  }
+});
+
+test("a failed carry write rolls back the snapshot, membership, combat rows and signals, then a retry commits once", async () => {
+  const f = await fixture();
+  const board = await f.board("Broken stair");
+  await board.apply(addEntity(f.entityId), start);
+  expect(await f.watch(f.ownerSocket)).toEqual({ success: true });
+  const seen: unknown[] = [];
+  f.ownerSocket.on(PcSheetSocketEvents.CHANGED, payload => seen.push(payload));
+  const before = await board.stored();
+  const storedPc = await f.persistent();
+  const membership = async () => (await dnd5ePool.execute<RowDataPacket[]>(
+    "SELECT entity_id, copies FROM core.encounter_entities WHERE encounter_id = ?", [board.id],
+  ))[0];
+  const beforeMembership = await membership();
+  const request = board.request([damage(0, 7), removeEntity(0)]);
+  await dnd5ePool.query(`CREATE TRIGGER fail_pc_authority_carry BEFORE UPDATE ON dnd5e.entities FOR EACH ROW
+    BEGIN IF NEW.current_hp = 13 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Test carry failure'; END IF; END`);
+  try {
+    expect(await board.send(request)).toEqual({ success: false, error: "Test carry failure" });
+  } finally {
+    await dnd5ePool.query("DROP TRIGGER IF EXISTS dnd5e.fail_pc_authority_carry");
+  }
+  expect(await board.stored()).toEqual(before);
+  expect(encounterEngineManager.getEngine(board.id)?.snapshot()).toEqual(before);
+  expect(await membership()).toEqual(beforeMembership);
+  expect(await combatEventsModel.listByEncounterId(board.id)).toEqual([]);
+  expect(await currentEncounterModel.getCurrentEncounterId(f.home.id)).toBe(board.id);
+  expect(await f.persistent()).toEqual(storedPc);
+  expect(seen).toEqual([]);
+
+  const invalidation = waitForEvent(f.ownerSocket, PcSheetSocketEvents.CHANGED);
+  expect(await board.send(request)).toEqual({ success: true });
+  expect(await invalidation).toEqual([{ reason: "sheet" }]);
+  expect(await board.send(request)).toEqual({ success: true });
+  expect(await membership()).toEqual([]);
+  expect(await combatEventsModel.listByEncounterId(board.id)).toHaveLength(1);
+  expect((await board.stored()).version).toBe(before.version + 1);
+  expect((await f.read()).vitals.currentHp).toBe(13);
+  expect(seen).toEqual([{ reason: "sheet" }]);
+});
+
+test("authorized watchers outside the board receive data-free signals and reauthorize after reconnect and revocation", async () => {
+  const f = await fixture();
+  const outsider = await f.sockets.connect("/encounter", f.outsider.token);
+  const gmWatch = await f.sockets.connect("/encounter", f.gm.token);
+  const awayWatch = await f.sockets.connect("/encounter", f.owner.token);
+  const unrelated: unknown[] = [];
+  outsider.on(PcSheetSocketEvents.CHANGED, payload => unrelated.push(payload));
+  awayWatch.on(PcSheetSocketEvents.CHANGED, payload => {
+    if (payload.reason === "live-vitals") unrelated.push(payload);
+  });
+  expect(await f.watch(outsider)).toMatchObject({ success: false });
+  expect(await f.watch(f.ownerSocket)).toEqual({ success: true });
+  expect(await f.watch(gmWatch)).toEqual({ success: true });
+  expect(await f.watch(awayWatch, f.away.id)).toEqual({ success: true });
+
+  const watchSignals = () => Promise.all([f.ownerSocket, gmWatch, awayWatch]
+    .map(socket => waitForEvent(socket, PcSheetSocketEvents.CHANGED)));
+  const changed = watchSignals();
+  await f.command({ kind: "setInspiration", inspired: true, expected: (await f.read()).revisions }).expect(200);
+  expect(await changed).toEqual(Array.from({ length: 3 }, () => [{ reason: "sheet" }]));
+
+  const board = await f.board("Visible");
+  const bound = watchSignals();
+  await board.apply(addEntity(f.entityId), start);
+  expect(await bound).toEqual(Array.from({ length: 3 }, () => [{ reason: "sheet" }]));
+  const watchers = [f.ownerSocket, gmWatch].map(socket => waitForEvent(socket, PcSheetSocketEvents.CHANGED));
+  await board.apply(damage(0, 3));
+  expect(await Promise.all(watchers)).toEqual([[{ reason: "live-vitals" }], [{ reason: "live-vitals" }]]);
+  expect(unrelated).toEqual([]);
+  expect((await f.read()).vitals.currentHp).toBe(17);
+
+  const playerBoard = await f.sockets.connect("/encounter", f.owner.token);
+  expect(await emitWithAck(playerBoard, "encounter:join", { encounterId: board.id })).toMatchObject({ success: true });
+  expect(await emitWithAck(playerBoard, "encounter:request", board.request([conditions])))
+    .toEqual({ success: false, error: "Not authorized to perform event: setConditions" });
+  expect(await board.send(board.request([{ type: "seedPcVitals", values: { targetId: 0, carryRevision: 92 } }])))
+    .toMatchObject({ success: false });
+  expect(await board.send(board.request([{ ...conditions, values: { targetId: 0, exhaustion: 7, conditions: [] } }])))
+    .toMatchObject({ success: false });
+
+  f.ownerSocket.disconnect();
+  await board.apply(damage(0, 2));
+  const connected = waitForEvent(f.ownerSocket, "connect");
+  f.ownerSocket.connect();
+  await connected;
+  expect(await f.watch(f.ownerSocket)).toEqual({ success: true });
+  expect((await f.read()).vitals.currentHp).toBe(15);
+
+  const revoked = waitForEvent(f.ownerSocket, PcSheetSocketEvents.CHANGED);
+  await campaignService.removePartyMember(f.home.id, f.entityId);
+  expect(await revoked).toEqual([{ reason: "sheet" }]);
+  await asToken(f.http.get(f.path(f.home.id)), f.owner.token).expect(404);
+  expect(await f.watch(f.ownerSocket)).toMatchObject({ success: false });
+  const afterRevocation: unknown[] = [];
+  f.ownerSocket.on(PcSheetSocketEvents.CHANGED, payload => afterRevocation.push(payload));
+  const gmSignal = waitForEvent(gmWatch, PcSheetSocketEvents.CHANGED);
+  await board.apply(damage(0, 1));
+  expect(await gmSignal).toEqual([{ reason: "live-vitals" }]);
+  expect(afterRevocation).toEqual([]);
+});

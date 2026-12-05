@@ -1,3 +1,5 @@
+import type { SqlExecutor } from "src/db.js";
+import { PcEncounterAuthority, type PcSheetChange } from "./dnd5e/pcEncounterAuthority.js";
 import type { EncounterPhase, SystemType } from "shared/domain/encounters/coreEncounter.js";
 import encounterModel from "src/api/encounter/encounters/encounterModel.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounter/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
@@ -19,6 +21,8 @@ type EncounterSystem = {
   readPhase(encounterId: number): Promise<EncounterPhase | null>;
   /** A campaign's encounters of this system whose combat has ended, most recently changed first. */
   listEndedEncounterIds(campaignId: number): Promise<number[]>;
+  /** Finalize system state before the selected encounter loses authority. */
+  finalizeSelection(db: SqlExecutor, encounterId: number): Promise<PcSheetChange[]>;
 };
 
 const ENCOUNTER_SYSTEMS: Record<SystemType, EncounterSystem> = {
@@ -27,6 +31,7 @@ const ENCOUNTER_SYSTEMS: Record<SystemType, EncounterSystem> = {
       const state = await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId);
       return state ? new DnD5eEncounterEngine(state, campaignId) : null;
     },
+    finalizeSelection: (db, encounterId) => PcEncounterAuthority.finalizeSelection(db, encounterId),
     readPhase: (encounterId) => dnd5eEncounterSnapshotsModel.getPhase(encounterId),
     listEndedEncounterIds: (campaignId) => dnd5eEncounterSnapshotsModel.getEndedEncounterIds(campaignId),
   },
@@ -49,4 +54,9 @@ export async function readEncounterPhase(encounterId: number, system: SystemType
 export async function listEndedEncounterIds(campaignId: number): Promise<number[]> {
   const perSystem = await Promise.all(Object.values(ENCOUNTER_SYSTEMS).map((system) => system.listEndedEncounterIds(campaignId)));
   return perSystem.flat();
+}
+
+export async function finalizeEncounterSelection(db: SqlExecutor, encounterId: number): Promise<PcSheetChange[]> {
+  const details = await encounterModel.getEncounterDetailsById(encounterId, db);
+  return details ? ENCOUNTER_SYSTEMS[details.system].finalizeSelection(db, encounterId) : [];
 }

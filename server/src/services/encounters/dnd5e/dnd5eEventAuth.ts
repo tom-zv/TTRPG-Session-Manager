@@ -88,6 +88,9 @@ const DND5E_EVENT_AUTH_RULES = {
   restoreFromGrave: gmOnly,
   setHp: gmOnly,
   setHidden: gmOnly,
+  setConditions: gmOnly,
+  seedPcVitals: () => false,
+  markSecondaryPc: () => false,
   nextTurn: gmOnly,
 
   damage: adjustsHp,
