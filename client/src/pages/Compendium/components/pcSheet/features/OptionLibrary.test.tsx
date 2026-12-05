@@ -401,6 +401,54 @@ describe("GM authoring and visibility", () => {
     expect(catalog.calls.creates).toHaveLength(0);
   });
 
+  test("a global copy cannot keep the original's campaign-only parent; the GM picks a global one", async () => {
+    const user = userEvent.setup();
+    const hearthguard = {
+      id: 95, kind: "class" as const, name: "Hearthguard", source: "homebrew", origin: "homebrew" as const, placement: { campaignId: 1, hidden: false },
+      metadata: {}, choices: [], references: [], sections: [{ text: "Hearthguard class." }],
+    };
+    const authoring = {
+      kind: "subclass" as const, name: "Roadwarden", source: "homebrew", metadata: {}, parentId: 95,
+      sections: [{ text: "Guards the roads." }], choices: [], references: [],
+    };
+    const roadwarden = {
+      id: 97, kind: "subclass" as const, name: "Roadwarden", source: "homebrew", origin: "homebrew" as const, placement: { campaignId: 1, hidden: false },
+      parent: { id: 95, kind: "class" as const, name: "Hearthguard", source: "homebrew", origin: "homebrew" as const }, metadata: {}, choices: [], references: [], sections: [{ text: "Guards the roads." }], authoring,
+    };
+    const { catalog } = renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), hearthguard, roadwarden] } });
+    await user.click(optionRow(/Roadwarden/));
+    await user.click(screen.getByRole("button", { name: "Copy Roadwarden" }));
+    const form = screen.getByRole("form", { name: "Copy Roadwarden" });
+    await user.click(within(form).getByRole("radio", { name: "Every campaign (global)" }));
+    await user.click(within(form).getByRole("button", { name: "Create option" }));
+    expect(within(form).getByRole("alert")).toHaveTextContent("Hearthguard exists only in this campaign");
+    expect(catalog.calls.creates).toHaveLength(0);
+
+    await user.click(within(form).getByRole("button", { name: "Clear parent" }));
+    await user.click(within(form).getByRole("button", { name: "Parent: Wizard" }));
+    await user.click(within(form).getByRole("button", { name: "Create option" }));
+    expect(catalog.calls.creates).toHaveLength(1);
+    expect(catalog.calls.creates[0]).toMatchObject({ name: "Roadwarden (copy)", parentId: CATALOG_IDS.wizard, placement: "global" });
+  });
+
+  test("Show more never asks for more than 100 rows and pages on to later global matches", async () => {
+    const user = userEvent.setup();
+    const campaignClass = (index: number) => ({
+      id: 1000 + index, kind: "class" as const, name: `Camp ${String(index).padStart(3, "0")}`, source: "homebrew", origin: "homebrew" as const,
+      placement: { campaignId: 1, hidden: false }, metadata: {}, choices: [], references: [], sections: [{ text: "A campaign class." }],
+    });
+    const { catalog } = renderLibrary({ catalog: { gm: true, options: [...catalogOptions(), ...Array.from({ length: 101 }, (_, index) => campaignClass(index))] } });
+    await user.click(screen.getByRole("button", { name: "New option" }));
+    const form = screen.getByRole("form", { name: "New option" });
+    await user.selectOptions(within(form).getByRole("combobox", { name: "Kind" }), "Subclass");
+    await user.click(within(form).getByRole("radio", { name: "Every campaign (global)" }));
+    for (let click = 0; click < 15 && !within(form).queryByRole("button", { name: "Parent: Fighter" }); click += 1) {
+      await user.click(within(form).getByRole("button", { name: "Show more parent matches" }));
+    }
+    expect(within(form).getByRole("button", { name: "Parent: Fighter" })).toBeInTheDocument();
+    expect(catalog.calls.searches.filter(query => query.kind === "class").every(query => (query.limit ?? 25) <= 100)).toBe(true);
+  });
+
   test("an untouched edit keeps a stored parent that this view cannot show", async () => {
     const user = userEvent.setup();
     const authoring = {

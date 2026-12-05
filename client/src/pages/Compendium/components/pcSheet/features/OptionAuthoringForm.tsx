@@ -3,7 +3,7 @@ import {
   PC_CATALOG_KINDS, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogKind, type PcCatalogOptionDetail,
   type PcCatalogOptionIdentity, type PcCatalogOptionInput, type PcCatalogOptionSummary, type PcCatalogReferenceInput, type PcCatalogSectionInput,
 } from "shared/DTO/pcCatalog/types.js";
-import { validatePcCatalogCreate, validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
+import { PC_CATALOG_LIMITS, validatePcCatalogCreate, validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
@@ -148,7 +148,8 @@ export const isGlobalRow = (row: PcCatalogOptionSummary) => (row.placement?.camp
  * Chooses one visible catalog option of the given kinds by name, through the catalog seam. Used for
  * a parent, a progression feature and the Browse parent filter. `globalOnly` limits the matches to
  * options in every campaign, the only links a global option can keep (step 04 checks the destination's
- * scope); the search runs in the viewing scope, so the matches are filtered here and paged by limit.
+ * scope); the search runs in the viewing scope, so the matches are filtered here. "Show more" raises
+ * the limit up to the API's page size, then moves on by offset so later matches stay reachable.
  */
 export function OptionPicker({ label, kinds, value, onChange, globalOnly = false }: {
   label: string; kinds: readonly PcCatalogKind[]; value: PcCatalogOptionIdentity | undefined;
@@ -159,9 +160,15 @@ export function OptionPicker({ label, kinds, value, onChange, globalOnly = false
   const [kind, setKind] = useState<PcCatalogKind>(kinds[0]);
   const [q, setQ] = useState("");
   const [limit, setLimit] = useState(PICKER_PAGE);
+  const [offset, setOffset] = useState(0);
+  const reset = () => { setLimit(PICKER_PAGE); setOffset(0); };
   const ids = { kind: useId(), search: useId() };
   const searchKind = kinds.includes(kind) ? kind : kinds[0];
-  const page = catalog?.useSearch({ q: q.trim() || undefined, kind: searchKind, limit }, { enabled: !!catalog && !value });
+  const page = catalog?.useSearch({ q: q.trim() || undefined, kind: searchKind, limit, offset }, { enabled: !!catalog && !value });
+  const showMore = () => {
+    if (limit < PC_CATALOG_LIMITS.pageSize) setLimit(Math.min(limit + PICKER_PAGE, PC_CATALOG_LIMITS.pageSize));
+    else setOffset(offset + limit);
+  };
   if (value) {
     return (
       <div className={styles.inlineRow}>
@@ -177,14 +184,14 @@ export function OptionPicker({ label, kinds, value, onChange, globalOnly = false
         {kinds.length > 1 && (
           <div className={styles.field}>
             <label htmlFor={ids.kind}>{label} kind</label>
-            <select id={ids.kind} value={searchKind} onChange={event => { setKind(event.target.value as PcCatalogKind); setLimit(PICKER_PAGE); }}>
+            <select id={ids.kind} value={searchKind} onChange={event => { setKind(event.target.value as PcCatalogKind); reset(); }}>
               {kinds.map(entry => <option key={entry} value={entry}>{CATALOG_KIND_LABELS[entry]}</option>)}
             </select>
           </div>
         )}
         <div className={styles.field}>
           <label htmlFor={ids.search}>Find {label.toLowerCase()}</label>
-          <input id={ids.search} type="search" value={q} onChange={event => { setQ(event.target.value); setLimit(PICKER_PAGE); }} />
+          <input id={ids.search} type="search" value={q} onChange={event => { setQ(event.target.value); reset(); }} />
         </div>
       </div>
       {globalOnly && <p className={styles.muted}>Only options in every campaign can be linked from a global option.</p>}
@@ -196,16 +203,19 @@ export function OptionPicker({ label, kinds, value, onChange, globalOnly = false
             <ul className={styles.inlineList} aria-label={`${label} matches`}>
               {rows.map(row => (
                 <li key={row.id}>
-                  <button type="button" className={styles.linkButton} onClick={() => { onChange(row); setQ(""); setLimit(PICKER_PAGE); }}>
+                  <button type="button" className={styles.linkButton} onClick={() => { onChange(row); setQ(""); reset(); }}>
                     {label}: {row.name}
                   </button>
                 </li>
               ))}
               {rows.length === 0 && <li className={styles.muted}>No visible match.</li>}
             </ul>
-            {page.data.total > page.data.offset + page.data.rows.length && (
-              <Button size="sm" onClick={() => setLimit(limit + PICKER_PAGE)}>Show more {label.toLowerCase()} matches</Button>
-            )}
+            <div className={styles.inlineRow}>
+              {offset > 0 && <Button size="sm" onClick={() => setOffset(Math.max(0, offset - limit))}>Earlier {label.toLowerCase()} matches</Button>}
+              {page.data.total > page.data.offset + page.data.rows.length && (
+                <Button size="sm" onClick={showMore}>Show more {label.toLowerCase()} matches</Button>
+              )}
+            </div>
           </>
         );
       })()}
@@ -398,8 +408,15 @@ function AuthoringForm({ mode, onDone, onCancel, start }: OptionAuthoringFormPro
   const targetGlobal = mode.kind === "edit"
     ? (mode.detail.placement ? mode.detail.placement.campaignId === null : catalog.campaignId === null)
     : placement === "global";
+  // A copy starts with the original's parent, whose placement the copied detail does not carry. Look
+  // it up so a global copy cannot keep a campaign-only parent: until it is known to be in every
+  // campaign it counts as campaign-only, and the GM clears it and picks a global one.
+  const inheritedParent = catalog.useDetail(mode.kind === "copy" && start.parentId !== undefined ? start.parentId : null);
+  const inheritedCampaignOnly = mode.kind === "copy" && draft.parentId !== undefined && draft.parentId === start.parentId
+    && !(inheritedParent.status === "ready" && inheritedParent.data && isGlobalRow(inheritedParent.data));
   const unplaceable = targetGlobal
-    ? [draft.parentId, ...draft.references.map(reference => reference.optionId)].filter((id): id is number => id !== undefined && draft.campaignOnly.includes(id))
+    ? [draft.parentId, ...draft.references.map(reference => reference.optionId)].filter((id): id is number =>
+      id !== undefined && (draft.campaignOnly.includes(id) || (id === draft.parentId && inheritedCampaignOnly)))
     : [];
 
   const submit = async () => {

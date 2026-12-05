@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcBuild, PcGrantId, PcSheet, PcSpellGrant, PcSpellGrantId } from "shared/DTO/pcSheets/types.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { testCampaign, testUser } from "src/test/render.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
@@ -360,8 +361,15 @@ describe("Editing the spell list", () => {
     const orb = CATALOG_SPELLS.find(spell => spell.name === "Chromatic Orb")!;
     const base = catalogSpell({ ...orb, components: { v: true, s: true, m: true } });
     expect(detailsFromCatalogSpell({ ...base, materialCostCp: 30000, materialConsumed: true }).materialCost).toBe("worth 300 GP, consumed");
-    expect(detailsFromCatalogSpell({ ...base, material: "a diamond", materialCostCp: 5000 }).materialCost).toBe("a diamond, worth 50 GP");
+    expect(detailsFromCatalogSpell({ ...base, material: "a diamond", materialCostCp: 5000 }).materialCost).toBe("worth 50 GP — a diamond");
     expect(detailsFromCatalogSpell({ ...base, material: "a feather" }).materialCost).toBeUndefined();
+  });
+
+  test("a long material description is shortened so the price and consumed notice always survive", () => {
+    const orb = CATALOG_SPELLS.find(spell => spell.name === "Chromatic Orb")!;
+    const cost = detailsFromCatalogSpell({ ...catalogSpell(orb), material: "d".repeat(PC_LIMITS.label), materialCostCp: 30000, materialConsumed: true }).materialCost;
+    expect(cost?.startsWith("worth 300 GP, consumed — d")).toBe(true);
+    expect(cost).toHaveLength(PC_LIMITS.label);
   });
 
   test("a catalog spell keeps its casting details, and editing a spell keeps the details the form does not show", async () => {

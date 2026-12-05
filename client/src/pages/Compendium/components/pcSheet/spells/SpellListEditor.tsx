@@ -57,17 +57,22 @@ const coinPrice = (copper: number) =>
   copper % 100 === 0 ? `${copper / 100} GP` : copper % 10 === 0 ? `${copper / 10} SP` : `${copper} CP`;
 
 /**
- * The material cost a sheet entry shows when casting: the description, the structured price (kept
- * even when the description is blank or names no amount) and whether it is consumed.
+ * The material cost a sheet entry shows when casting: the structured price (kept even when the
+ * description is blank or names no amount) and whether it is consumed come first, then the
+ * description, which alone is shortened so the whole text fits the field.
  */
 function materialCostOf(spell: Spell): string | undefined {
   const costly = spell.materialCostCp !== undefined || (!!spell.material && spell.materialConsumed);
   if (!costly) return undefined;
-  return [
-    spell.material?.trim() || undefined,
+  const notice = [
     spell.materialCostCp !== undefined ? `worth ${coinPrice(spell.materialCostCp)}` : undefined,
     spell.materialConsumed ? "consumed" : undefined,
   ].filter(Boolean).join(", ");
+  const description = spell.material?.trim() ?? "";
+  if (!description) return notice;
+  if (!notice) return clip(description);
+  const prefix = `${notice} — `;
+  return prefix + description.slice(0, Math.max(0, PC_LIMITS.label - prefix.length));
 }
 
 /**
@@ -85,7 +90,7 @@ export function detailsFromCatalogSpell(spell: Spell): SpellDetails {
     duration: clip(spell.duration),
     ...(spell.concentration ? { concentration: true } : {}),
     components: clip(components),
-    ...(materialCost ? { materialCost: clip(materialCost) } : {}),
+    ...(materialCost ? { materialCost } : {}),
     paragraphs: richParagraphs(spell.description),
     ...(spell.higherLevels ? { higherLevels: richParagraphs(spell.higherLevels) } : {}),
   };
