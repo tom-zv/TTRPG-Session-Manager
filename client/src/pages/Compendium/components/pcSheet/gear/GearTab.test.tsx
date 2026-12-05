@@ -143,3 +143,36 @@ describe("Carried rows", () => {
     expect(screen.queryByRole("button", { name: /Consume|Equip|Attune|Transfer/ })).not.toBeInTheDocument();
   });
 });
+
+test("a visible charge capacity supports a first spend and subsequent correction on the carried copy", async () => {
+  const user = userEvent.setup();
+  const wand = { rowId: "uncharged-wand", itemId: 791, name: "Wand of Sparks", quantity: 1, chargeCapacity: 3 };
+  const sheet = reprojectSheet(gearHeavyNeris, { inventory: [wand] });
+  // The command planner's item rules are supplied by the real server. Return the canonical answers
+  // a visible linked wand gets, including the first tracked copy.
+  const { recorder } = renderSheet(<GearTab layout="compact" />, {
+    sheet,
+    run: (command, current) => {
+      const remaining = command.kind === "setCharges" ? command.current : 2;
+      return { kind: "ok", sheet: reprojectSheet(current, {
+        inventory: [{ ...wand, copy: { charges: { current: remaining, max: 3 } } }],
+        revisions: { ...current.revisions, inventory: current.revisions.inventory + 1 },
+      }) };
+    },
+  });
+  const counter = { name: "Wand of Sparks charges remaining" };
+  expect(screen.getByRole("status", counter)).toHaveTextContent("3 / 3");
+  await user.click(screen.getByRole("button", { name: "Spend one Wand of Sparks charges use" }));
+  expect(await screen.findByText("2 / 3")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Set charges for Wand of Sparks" }));
+  const form = within(screen.getByRole("form", { name: "Set charges for Wand of Sparks" }));
+  const input = form.getByRole("spinbutton", { name: "Current charges" });
+  await user.clear(input);
+  await user.type(input, "1");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  expect(await screen.findByText("1 / 3")).toBeVisible();
+  expect(recorder.runs).toEqual([
+    { kind: "spendCharge", rowId: wand.rowId, amount: 1, expected: { inventory: sheet.revisions.inventory } },
+    { kind: "setCharges", rowId: wand.rowId, current: 1, expected: { inventory: sheet.revisions.inventory + 1 } },
+  ]);
+});

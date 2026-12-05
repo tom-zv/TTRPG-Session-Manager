@@ -229,12 +229,20 @@ async function project(
   connection: PoolConnection, viewer: PcSheetViewer,
   entity: DnD5eEntityDB, row: PcSheetRow, currentHp: number | null, inventory: DnD5eIdentifiedInventory, context: PcSheetContext,
 ): Promise<PcSheet> {
+  // The projected inventory already removed links this viewer cannot read. Only those
+  // remaining in scope can supply item metadata for a previously untracked copy.
+  const visibleItemIds = inventory.items.flatMap(row => row.item && row.itemId !== undefined ? [row.itemId] : []);
+  const rules = await readPcItemRules(connection, visibleItemIds);
+  const items = inventory.items.map(row => {
+    const chargeCapacity = row.item && row.itemId !== undefined ? rules.get(row.itemId)?.chargeCapacity : undefined;
+    return chargeCapacity === undefined ? row : { ...row, chargeCapacity };
+  });
   return projectPcSheet({
     entity: dnd5eEntityDbToDomain(entity),
     build: row.build && redactBuild(row.build, await linkScope(connection, row.build, viewer)),
     play: row.play,
     currentHp,
-    inventory: inventory.items as PcInventoryRow[],
+    inventory: items,
     revisions: { build: row.buildRevision, play: row.playRevision, inventory: inventory.revision },
     context,
     asOf: Date.now(),
