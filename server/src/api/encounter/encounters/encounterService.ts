@@ -1,7 +1,6 @@
 import { corePool, withTransaction } from "src/db.js";
 import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
 import { notifyPcSheetCampaignChanged } from "src/socket/namespaces/encounters/pcSheetUpdates.js";
-import { publishPcSheetChanges } from "../entities/dnd5e/pcSheetService.js";
 import encounterModel from "./encounterModel.js";
 import userModel from "src/api/users/userModel.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
@@ -107,15 +106,15 @@ async function deleteEncounter(id: number): Promise<{ campaignId: number }> {
   return encounterRequestQueue.enqueue(id, async () => {
     const encounter = await encounterModel.getEncounterDetailsById(id);
     if (!encounter) throw new NotFoundError(`Encounter with ID ${id} not found`);
-    const changes = await withTransaction(corePool, async db => {
+    const afterCommit = await withTransaction(corePool, async db => {
       const { selected } = await lockEncounterSelection(db, encounter.campaign_id);
-      const changes = selected === id ? await finalizeEncounterSelection(db, id) : [];
+      const afterCommit = selected === id ? await finalizeEncounterSelection(db, id) : undefined;
       if (!(await encounterModel.deleteEncounter(id, db))) throw new NotFoundError(`Encounter with ID ${id} not found`);
-      return changes;
+      return afterCommit;
     }, "READ COMMITTED");
 
     encounterEngineManager.discardEngine(id);
-    publishPcSheetChanges(changes);
+    afterCommit?.();
     return { campaignId: encounter.campaign_id };
   });
 }

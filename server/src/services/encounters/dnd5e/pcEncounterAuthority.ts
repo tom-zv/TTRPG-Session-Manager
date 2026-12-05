@@ -250,6 +250,12 @@ export class PcEncounterAuthority {
       if (this.campaignActive) this.selection = state.id;
       return state.entityStates.flatMap(instance => this.claim(state, instance));
     }
+    if (event.type === "resetEncounter") {
+      return state.entityStates.flatMap(instance => {
+        const pc = this.pcs.get(instance.templateId);
+        return pc ? [this.seed(pc, instance, true)] : [];
+      });
+    }
     if (event.type !== "addEntity") return [];
     const instance = state.entityStates.at(-1);
     const pc = instance && this.pcs.get(instance.templateId);

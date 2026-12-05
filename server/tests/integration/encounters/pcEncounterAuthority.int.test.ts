@@ -191,6 +191,34 @@ test("rest refreshes staged carry in the applied events, then damage and slot sp
   expect((await f.read()).vitals).toEqual(applied.vitals);
 });
 
+test("reset restores stored PC vitals on the setup board and Start keeps a subsequent GM edit", async () => {
+  const f = await fixture();
+  await f.command({ kind: "setHp", hp: 12, expected: (await f.read()).revisions }).expect(200);
+  await f.command({ kind: "setTempHp", hp: 4, expected: (await f.read()).revisions }).expect(200);
+  await f.command({ kind: "setConditions", conditions: [poison], expected: (await f.read()).revisions }).expect(200);
+  await f.command({ kind: "setExhaustion", level: 1, expected: (await f.read()).revisions }).expect(200);
+  const board = await f.board("Reset");
+  await board.apply(addEntity(f.entityId), addEntity(f.entityId), start, hp(3), temporary(0), conditions);
+
+  const beforeReset = await board.stored();
+  const operation = waitForEvent(board.socket, "encounter:operation");
+  await board.apply(reset);
+  const setup = await board.stored();
+  expect(replay(beforeReset, (await operation)[0] as EncounterOperation)).toEqual(setup);
+  expect(setup.phase).toBe("setup");
+  expect(setup.entityStates).toHaveLength(2);
+  for (const instance of setup.entityStates) {
+    expect(instance).toMatchObject({
+      currentHp: 12, tempHp: 4, exhaustion: 1, conditions: [{ name: poison.name, carry: poison }],
+    });
+  }
+  expect((await f.read()).vitals.currentHp).toBe(12);
+
+  await board.apply(hp(7));
+  await board.apply(start);
+  expect((await f.read()).vitals.currentHp).toBe(7);
+});
+
 test("replacement, removal, deletion and archive finalize only the bound instance and reset discards live vitals", async () => {
   const f = await fixture();
   const primary = await f.board("First");

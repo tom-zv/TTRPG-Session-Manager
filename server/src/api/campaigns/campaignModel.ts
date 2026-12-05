@@ -1,8 +1,5 @@
-import { finalizeEncounterSelection } from "src/services/encounters/encounterSystems.js";
-import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.js";
-import { publishPcSheetChanges } from "src/api/encounter/entities/dnd5e/pcSheetService.js";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
-import { corePool, withTransaction, type SqlExecutor } from "src/db.js";
+import { corePool, type SqlExecutor } from "src/db.js";
 import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
 
 type CampaignRow = CampaignDB & RowDataPacket;
@@ -91,21 +88,15 @@ export async function updateCampaign(id: number, data: CampaignUpdateDB): Promis
   return result.affectedRows > 0;
 }
 
-/** Finalize the selected board and archive under the same campaign and selection locks. */
-export async function archiveCampaign(id: number): Promise<boolean> {
-  const { found, changes } = await withTransaction(corePool, async connection => {
-    const { selected } = await lockEncounterSelection(connection, id);
-    const changes = selected === null ? [] : await finalizeEncounterSelection(connection, selected);
-    const [result] = await connection.execute<ResultSetHeader>(
-      "UPDATE core.campaigns SET archived_at = COALESCE(archived_at, CURRENT_TIMESTAMP) WHERE id = ?",
-      [id],
-    );
-    if (result.affectedRows === 0) return { found: false, changes };
-    await connection.execute<ResultSetHeader>("DELETE FROM core.campaign_current_encounters WHERE campaign_id = ?", [id]);
-    return { found: true, changes };
-  }, "READ COMMITTED");
-  publishPcSheetChanges(changes);
-  return found;
+/** Archive the campaign and clear its selection in the caller's transaction. */
+export async function archiveCampaign(id: number, db: SqlExecutor): Promise<boolean> {
+  const [result] = await db.execute<ResultSetHeader>(
+    "UPDATE core.campaigns SET archived_at = COALESCE(archived_at, CURRENT_TIMESTAMP) WHERE id = ?",
+    [id],
+  );
+  if (result.affectedRows === 0) return false;
+  await db.execute<ResultSetHeader>("DELETE FROM core.campaign_current_encounters WHERE campaign_id = ?", [id]);
+  return true;
 }
 
 /** False when the campaign does not exist. Its current encounter stays empty until the next Start. */

@@ -16,6 +16,11 @@ import { lockEncounterSelection } from "src/api/campaigns/currentEncounterModel.
 import { publishPcSheetChanges } from "src/api/encounter/entities/dnd5e/pcSheetService.js";
 
 export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterState, DnD5eRequestHandler> {
+    static async finalizeSelection(db: SqlExecutor, encounterId: number) {
+        const changes = await PcEncounterAuthority.finalizeSelection(db, encounterId);
+        return changes.length ? () => publishPcSheetChanges(changes) : undefined;
+    }
+
     protected readonly combatEventStore: Pick<typeof combatEventsModel, "insertEvents" | "deleteByEncounterId"> =
         combatEventsModel;
 
