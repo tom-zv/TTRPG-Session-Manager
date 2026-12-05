@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GiWarlockEye } from "react-icons/gi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { SystemType } from "shared/domain/encounters/coreEncounter.js";
@@ -35,6 +35,11 @@ import { DnD5eEntityCard } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EntityPicker } from "../Shared/EntityPicker/EntityPicker.js";
+import { parseEncounterPath } from "src/app/campaignSelection.js";
+import { useMyCharacterSummaries } from "src/pages/Compendium/api/query/useMyCharacterQueries.js";
+import { quickSheetEligibility } from "./QuickSheet/quickSheetEligibility.js";
+import { useQuickSheetRoute } from "./QuickSheet/useQuickSheetRoute.js";
+import { QuickSheetPanel } from "./QuickSheet/QuickSheetPanel.js";
 
 type LiveEncounterProps = {
   system: SystemType;
@@ -175,6 +180,77 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
       : "Unattributed"
     : selectedSource?.label;
 
+  // Quick sheet (surfaces U7). A player's openable PCs need their authorized My Characters list; the
+  // private sheet is read only while the panel is open.
+  const controlsVisiblePc = !isGm && visibleEntities.some((entity) => entity.role === "pc" && controlsEntity(viewer, entity));
+  const myCharacters = useMyCharacterSummaries(currentUser?.id ?? 0, campaignId, {
+    enabled: currentUser !== undefined && currentUser !== null && controlsVisiblePc && !isHistory,
+  });
+  const authorizedTemplateIds = useMemo(
+    () => (myCharacters.data ? new Set(myCharacters.data.map((summary) => summary.templateId)) : undefined),
+    [myCharacters.data]
+  );
+  // A past, ended or deleted board offers no sheet; the URL is dropped without waiting for the board.
+  const boardClosed = isHistory || encounterEnded || phase === "ended";
+  const quickSheet = quickSheetEligibility({
+    viewer,
+    isGm,
+    visibleEntities,
+    actionSource,
+    authorizedTemplateIds,
+    isHistory: boardClosed,
+  });
+  const isBoardPath = useCallback((pathname: string) => {
+    const route = parseEncounterPath(pathname);
+    return route?.campaignId === campaignId && route.encounterId === (isPlayerBoard && !isHistory ? null : encounterId);
+  }, [campaignId, encounterId, isPlayerBoard, isHistory]);
+  const sheetRoute = useQuickSheetRoute(encounterId, isBoardPath);
+  const eligibilityResolved = boardClosed || (!!encounter && !isBootstrapping
+    && (isGm || !controlsVisiblePc || authorizedTemplateIds !== undefined));
+  const quickSheetEntity = sheetRoute.requestedId === undefined
+    ? undefined
+    : quickSheet.openable.find((entity) => entity.instanceId === sheetRoute.requestedId);
+  const { foreign: foreignSheet, requestedId: requestedSheetId, close: closeSheet, discard: discardSheet } = sheetRoute;
+  // Close on loss (removed, hidden, control or eligibility lost, ended, history) and drop a value this
+  // viewer may not open, once the board and eligibility are known. Neither reads the private sheet.
+  useEffect(() => {
+    if (foreignSheet) discardSheet();
+    else if (requestedSheetId !== undefined && !quickSheetEntity && eligibilityResolved) closeSheet();
+  }, [foreignSheet, requestedSheetId, quickSheetEntity, eligibilityResolved, closeSheet, discardSheet]);
+
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const mySheetRef = useRef<HTMLButtonElement>(null);
+  const sheetTriggerRef = useRef<HTMLElement | null>(null);
+  // While the board reloads (a template change, a reconnect) the open panel keeps its last instance
+  // instead of closing and reopening; it closes once the board is known again without it.
+  const [heldQuickSheet, setHeldQuickSheet] = useState<{ entity: DnD5eEntity; openable: DnD5eEntity[] }>();
+  let openQuickSheetPanel = heldQuickSheet;
+  if (quickSheetEntity) {
+    openQuickSheetPanel = { entity: quickSheetEntity, openable: quickSheet.openable };
+    if (heldQuickSheet?.entity !== quickSheetEntity) setHeldQuickSheet(openQuickSheetPanel);
+  } else if (eligibilityResolved || hasDataError || heldQuickSheet?.entity.instanceId !== requestedSheetId) {
+    openQuickSheetPanel = undefined;
+    if (heldQuickSheet) setHeldQuickSheet(undefined);
+  }
+  const quickSheetShown = openQuickSheetPanel !== undefined && currentUser !== undefined && currentUser !== null;
+  const quickSheetWasShown = useRef(false);
+  // Focus returns to the opening trigger, else My sheet, else the encounter heading; only when the
+  // panel took focus with it (Back, Escape, Close or a loss), never while another section shows.
+  useEffect(() => {
+    const wasShown = quickSheetWasShown.current;
+    quickSheetWasShown.current = quickSheetShown;
+    if (!wasShown || quickSheetShown || !sheetRoute.boardActive) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    [sheetTriggerRef.current, mySheetRef.current, headingRef.current].find((element) => element?.isConnected)?.focus();
+  });
+  const openQuickSheet = (instanceId: number | undefined, trigger: HTMLElement) => {
+    if (instanceId === undefined) return;
+    sheetTriggerRef.current = trigger;
+    if (quickSheetShown) sheetRoute.switchTo(instanceId);
+    else sheetRoute.open(instanceId);
+  };
+
   const canViewStats = !encounterEnded && (phase === "ended" || (isGm && isRunning));
   const [statsEncounterId, setStatsEncounterId] = useState<number | null>(null);
   if (statsEncounterId !== null && (!canViewStats || statsEncounterId !== encounterId)) {
@@ -209,6 +285,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
   );
 
   const selectedEntity = selectableEntities.find((entity) => entity.instanceId === selectedEntityId);
+  const sideCardSheetable = isGm && selectedEntity !== undefined && quickSheet.openable.includes(selectedEntity);
   const activeEntityName = !activeEntity
     ? "No active entity"
     : isVisibleTo(viewer, activeEntity)
@@ -299,7 +376,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
       <div className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>
           <div className={layoutStyles.encounterTitle}>
-            <h1>
+            <h1 ref={headingRef} tabIndex={-1}>
               {encounter?.name ||
                 (hasDataError
                   ? "Error Loading Encounter"
@@ -307,6 +384,20 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
             </h1>
           </div>
           <div className={layoutStyles.encounterHeaderActions}>
+            {!isGm && quickSheet.openable.length > 0 && (
+              <button
+                ref={mySheetRef}
+                type="button"
+                className="btn btn-secondary"
+                aria-haspopup="dialog"
+                aria-expanded={quickSheetShown}
+                onClick={(event) => quickSheetShown
+                  ? sheetRoute.close()
+                  : openQuickSheet(quickSheet.defaultInstanceId, event.currentTarget)}
+              >
+                My sheet
+              </button>
+            )}
             {canViewStats && (
               <button type="button" className="btn btn-secondary" onClick={openStats}>Stats &amp; Log</button>
             )}
@@ -420,132 +511,159 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = ({
         {/* Kept mounted so screen readers pick up each change; the grave itself is the visual cue. */}
         <p role="status" aria-live="polite" className={styles.srOnly}>{deathAnnouncement}</p>
 
-        {isHistory && phase !== undefined && phase !== "ended" ? null : hasDataError ? (
-          <div className={layoutStyles.encounterLoading}>
-            <p>Failed to load encounter data.</p>
-          </div>
-        ) : isBootstrapping ? (
-          <div className={layoutStyles.encounterLoading}>
-            <p>Connecting to encounter...</p>
-          </div>
-        ) : (
-          <Group
-            orientation="horizontal"
-            className={`${layoutStyles.encounterPanels} ${styles.panelsLocked}`}
-          >
-            <Panel
-              defaultSize={72}
-              minSize={20}
-              className={`${layoutStyles.panelMinHeight} ${styles.entityListPanel}`}
-            >
-              {/* <EncounterDetails encounter={encounter!} /> */}
-              <DnD5eEntityList
-                entities={visibleEntities}
-                initiativeOrder={encounter!.initiativeOrder}
-                currentTurn={isRunning ? encounter!.currentTurn : undefined}
-                mode={phase === "setup" && !isPlayerBoard ? "edit" : "live"}
-                actions={actions}
-                canMutate={canMutate}
-                canControlEntity={canControlEntity}
-                canAdjustHpOf={canAdjustHpOf}
-                hpDisplayFor={hpDisplayForEntity}
-                readOnly={hideHpActions}
-                actionSource={actionSource}
-                guardedDamageTargetId={canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined}
-                selectedEntityId={selectedEntityId}
-                onSelectEntity={handleSelectEntity}
-                isPinned={effectiveIsPinned}
-                onTogglePin={handleTogglePin}
-                topAdornment={isRunning &&
-                  <TurnDock
-                    currentRound={encounter!.currentRound}
-                    activeEntityName={activeEntityName}
-                    onNextTurn={isPlayerBoard ? undefined : handleNextTurn}
-                    disabled={nextTurnDisabled}
-                    canMutate={canEndTurn}
-                    sourceSelector={canMutate || (isWritable && sourceCombatants.length > 1)
-                      ? {
-                        scope: sourceScope,
-                        label: actingAs ?? "Unattributed",
-                        options: sourceOptions,
-                        selectedKey: sourceKey,
-                        onSelect: (key) => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
-                      }
-                      : undefined}
-                  />
-                }
-                bottomAdornment={
-                  <GraveSection
-                    encounterId={encounterId}
-                    entities={graveEntities}
+        {isHistory && phase !== undefined && phase !== "ended" ? null : (
+          <div className={styles.boardArea}>
+            {hasDataError ? (
+              <div className={layoutStyles.encounterLoading}>
+                <p>Failed to load encounter data.</p>
+              </div>
+            ) : isBootstrapping ? (
+              <div className={layoutStyles.encounterLoading}>
+                <p>Connecting to encounter...</p>
+              </div>
+            ) : (
+              <Group
+                orientation="horizontal"
+                className={`${layoutStyles.encounterPanels} ${styles.panelsLocked}`}
+              >
+                <Panel
+                  defaultSize={72}
+                  minSize={20}
+                  className={`${layoutStyles.panelMinHeight} ${styles.entityListPanel}`}
+                >
+                  {/* <EncounterDetails encounter={encounter!} /> */}
+                  <DnD5eEntityList
+                    entities={visibleEntities}
+                    initiativeOrder={encounter!.initiativeOrder}
+                    currentTurn={isRunning ? encounter!.currentTurn : undefined}
+                    mode={phase === "setup" && !isPlayerBoard ? "edit" : "live"}
                     actions={actions}
                     canMutate={canMutate}
+                    canControlEntity={canControlEntity}
+                    canAdjustHpOf={canAdjustHpOf}
                     hpDisplayFor={hpDisplayForEntity}
+                    readOnly={hideHpActions}
+                    actionSource={actionSource}
+                    guardedDamageTargetId={canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined}
                     selectedEntityId={selectedEntityId}
+                    onSelectEntity={handleSelectEntity}
                     isPinned={effectiveIsPinned}
                     onTogglePin={handleTogglePin}
-                    onSelectEntity={handleSelectEntity}
+                    topAdornment={isRunning &&
+                      <TurnDock
+                        currentRound={encounter!.currentRound}
+                        activeEntityName={activeEntityName}
+                        onNextTurn={isPlayerBoard ? undefined : handleNextTurn}
+                        disabled={nextTurnDisabled}
+                        canMutate={canEndTurn}
+                        sourceSelector={canMutate || (isWritable && sourceCombatants.length > 1)
+                          ? {
+                            scope: sourceScope,
+                            label: actingAs ?? "Unattributed",
+                            options: sourceOptions,
+                            selectedKey: sourceKey,
+                            onSelect: (key) => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
+                          }
+                          : undefined}
+                      />
+                    }
+                    bottomAdornment={
+                      <GraveSection
+                        encounterId={encounterId}
+                        entities={graveEntities}
+                        actions={actions}
+                        canMutate={canMutate}
+                        hpDisplayFor={hpDisplayForEntity}
+                        selectedEntityId={selectedEntityId}
+                        isPinned={effectiveIsPinned}
+                        onTogglePin={handleTogglePin}
+                        onSelectEntity={handleSelectEntity}
+                      />
+                    }
                   />
-                }
-              />
-            </Panel>
+                </Panel>
 
-            <Separator className={layoutStyles.panelResizeHandle} />
+                <Separator className={layoutStyles.panelResizeHandle} />
 
-            <Panel
-              defaultSize={28}
-              minSize={28}
-              className={
-                selectedEntity
-                  ? layoutStyles.sidePanel
-                  : layoutStyles.panelMinHeight
-              }
-            >
-              <aside className={layoutStyles.sidePanelContent}>
-                <div className={linkStyles.sidepanelSelectionAnchor}>
-                  {selectedEntity && (
-                    <div
-                      className={`${linkStyles.selectionMarker} ${linkStyles.sidepanelSelectionMarker}`}
-                      aria-hidden="true"
-                    >
-                      <GiWarlockEye />
+                <Panel
+                  defaultSize={28}
+                  minSize={28}
+                  className={
+                    selectedEntity
+                      ? layoutStyles.sidePanel
+                      : layoutStyles.panelMinHeight
+                  }
+                >
+                  <aside className={layoutStyles.sidePanelContent}>
+                    <div className={linkStyles.sidepanelSelectionAnchor}>
+                      {selectedEntity && (
+                        <div
+                          className={`${linkStyles.selectionMarker} ${linkStyles.sidepanelSelectionMarker}`}
+                          aria-hidden="true"
+                        >
+                          <GiWarlockEye />
+                        </div>
+                      )}
+                      <div className={styles.sidePanelCardContainer}>
+                        {selectedEntity && (
+                          <button
+                            className={`${styles.pinButton}${effectiveIsPinned ? " " + styles.pinButtonActive : ""}`}
+                            onClick={handleTogglePin}
+                            title={
+                              effectiveIsPinned
+                                ? "Pinned — click to follow active turn"
+                                : "Following active turn — click to pin"
+                            }
+                            aria-label={
+                              effectiveIsPinned
+                                ? "Unpin entity: return to following active turn"
+                                : "Pin entity: keep in sidebar across turns"
+                            }
+                          >
+                            {effectiveIsPinned ? <BsPinAngleFill /> : <BsPinAngle />}
+                          </button>
+                        )}
+                        {sideCardSheetable && (
+                          <button
+                            type="button"
+                            className={styles.sheetButton}
+                            aria-haspopup="dialog"
+                            aria-label={`Open ${selectedEntity.displayName ?? selectedEntity.name}'s quick sheet`}
+                            onClick={(event) => openQuickSheet(selectedEntity.instanceId, event.currentTarget)}
+                          >
+                            Sheet
+                          </button>
+                        )}
+                        <DnD5eEntityCard
+                          entity={selectedEntity}
+                          redactedName={
+                            selectedEntity && selectedEntityIsRedacted
+                              ? selectedEntity.displayName ?? selectedEntity.name
+                              : undefined
+                          }
+                          className={
+                            selectedEntity ? linkStyles.linkedEntityCard : undefined
+                          }
+                        />
+                      </div>
                     </div>
-                  )}
-                  <div className={styles.sidePanelCardContainer}>
-                    {selectedEntity && (
-                      <button
-                        className={`${styles.pinButton}${effectiveIsPinned ? " " + styles.pinButtonActive : ""}`}
-                        onClick={handleTogglePin}
-                        title={
-                          effectiveIsPinned
-                            ? "Pinned — click to follow active turn"
-                            : "Following active turn — click to pin"
-                        }
-                        aria-label={
-                          effectiveIsPinned
-                            ? "Unpin entity: return to following active turn"
-                            : "Pin entity: keep in sidebar across turns"
-                        }
-                      >
-                        {effectiveIsPinned ? <BsPinAngleFill /> : <BsPinAngle />}
-                      </button>
-                    )}
-                    <DnD5eEntityCard
-                      entity={selectedEntity}
-                      redactedName={
-                        selectedEntity && selectedEntityIsRedacted
-                          ? selectedEntity.displayName ?? selectedEntity.name
-                          : undefined
-                      }
-                      className={
-                        selectedEntity ? linkStyles.linkedEntityCard : undefined
-                      }
-                    />
-                  </div>
-                </div>
-              </aside>
-            </Panel>
-          </Group>
+                  </aside>
+                </Panel>
+              </Group>
+            )}
+            {openQuickSheetPanel && currentUser && (
+              <QuickSheetPanel
+                entity={openQuickSheetPanel.entity}
+                openable={openQuickSheetPanel.openable}
+                userId={currentUser.id}
+                isGm={isGm}
+                campaignId={campaignId}
+                encounterId={encounterId}
+                onSwitch={sheetRoute.switchTo}
+                onClose={sheetRoute.close}
+              />
+            )}
+          </div>
         )}
 
         {canViewStats && statsEncounterId === encounterId && (

@@ -1,0 +1,369 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import type { PcSheet, PcSheetCommand, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
+import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testUser } from "src/test/render.js";
+import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { installLayoutApis } from "src/test/fakes/matchMedia.js";
+import { AppRoutes } from "src/app/router.js";
+import { ALL_PC_COMMANDS, NERIS_IDS, nerisVoss, reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+vi.mock("src/pages/SoundManager/components/SoundManager.js", () => ({ default: () => null }));
+vi.mock("src/pages/Compendium/components/Compendium.js", () => ({ Compendium: () => null }));
+
+const player = testUser({ id: 2, username: "table-player", isGm: false });
+const gm = testUser({ id: 1, username: "table-gm", isGm: true });
+const ashes: CampaignDTO = { id: 11, name: "Ashes", description: "", driveUrl: null, archived: false };
+const AMBUSH = 101;
+const ambush: CurrentEncounterDTO = {
+  id: AMBUSH, system: "dnd5e", campaignId: ashes.id, name: "Ambush at the ford", description: "", location: "",
+  difficulty: "", status: "active", createdAt: "2026-11-01T00:00:00.000Z",
+};
+const ambushSummary: DnD5eEncounterSummary = { ...ambush, status: "active", entityCount: 4 } as DnD5eEncounterSummary;
+
+const template = (templateId: number, name: string, role: DnD5eEntityDetails["role"], controllerUserIds: number[] = []): DnD5eEntityDetails => ({
+  templateId, name, role, controllerUserIds, createdAt: "2026-01-01T00:00:00.000Z", source: "homebrew", imported: false,
+  locallyEdited: false, ac: 15, hp: 40, speeds: { walk: 30 }, size: "medium", alignment: "neutral",
+  abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+});
+const NERIS = nerisVoss.entity.templateId;
+const neris = template(NERIS, "Neris Voss", "pc", [player.id]);
+const goblin = template(200, "Goblin", "creature");
+const ember = template(201, "Ember", "npc", [player.id]);
+const bram = template(202, "Bram", "pc", [player.id]);
+const cora = template(203, "Cora", "pc", [7]);
+const TEMPLATES = [neris, goblin, ember, bram, cora];
+const summary = (details: DnD5eEntityDetails): DnD5eEntitySummary => ({
+  templateId: details.templateId, name: details.name, role: details.role, hp: details.hp, size: details.size,
+  featuredNpc: false, source: details.source, imported: false, locallyEdited: false,
+});
+
+/** The goblin holds the turn; Neris is concentrating and has used her reaction. */
+const fight = (extra: DnD5eEncounterState["entityStates"] = []): DnD5eEncounterState => state(3, {
+  id: AMBUSH,
+  version: 4,
+  currentTurn: 1,
+  entityStates: [
+    entity({ instanceId: 0, templateId: NERIS, maxHp: 40, currentHp: 33, isConcentrating: true, reactionUsed: true }),
+    entity({ instanceId: 1, templateId: goblin.templateId, maxHp: 7, currentHp: 7 }),
+    entity({ instanceId: 2, templateId: ember.templateId, maxHp: 10, currentHp: 10 }),
+    ...extra,
+  ],
+  initiativeOrder: [0, 1, 2, ...extra.map(added => added.instanceId)],
+  nextInstanceId: 3 + extra.length,
+});
+
+const COMMANDS = ALL_PC_COMMANDS.filter(kind => !["setHp", "setTempHp", "setConditions", "setExhaustion", "rest"].includes(kind));
+const liveContext = (campaignId = ashes.id): PcSheetContext => ({
+  campaignId,
+  authority: {
+    kind: "live", encounterId: AMBUSH, instanceId: 0, operationVersion: 4,
+    // Deliberately unlike the board: the quick header must show the board's numbers.
+    vitals: { currentHp: 12, maxHp: 99, tempHp: 0, exhaustion: 0, conditions: [] },
+    combat: { conditions: [], deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false },
+  },
+  capabilities: { editBuild: true, commands: COMMANDS, liveActions: true },
+});
+const unspentPlay = { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [NERIS_IDS.magicalCunningPool]: 0 } };
+const liveNeris: PcSheet = reprojectSheet(nerisVoss, { play: unspentPlay, context: liveContext() });
+const spentNeris: PcSheet = reprojectSheet(liveNeris, {
+  play: { ...unspentPlay, spent: { ...unspentPlay.spent, [NERIS_IDS.magicalCunningPool]: 1 } },
+  revisions: { ...liveNeris.revisions, play: liveNeris.revisions.play + 1 },
+});
+
+let sheetReads: string[];
+let commands: PcSheetCommand[];
+let myCharacters: DnD5eEntityDetails[];
+let joinState: DnD5eEncounterState;
+
+beforeEach(() => {
+  installLayoutApis();
+  localStorage.setItem(`ttrpg.lastCampaign.${player.id}`, String(ashes.id));
+  localStorage.setItem(`ttrpg.lastCampaign.${gm.id}`, String(ashes.id));
+  sheetReads = [];
+  commands = [];
+  myCharacters = [neris];
+  joinState = fight();
+  server.use(
+    http.get("/api/campaigns", () => json({ campaigns: [ashes] })),
+    http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: ambush })),
+    http.get("/api/campaigns/:id/encounter-history", () => json({ encounters: [] })),
+    http.get("/api/campaigns/:id/party", () => json({ party: [] })),
+    http.get("/api/campaigns/:id/members", () => json({ members: [] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: TEMPLATES })),
+    http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: myCharacters.map(summary) })),
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [ambushSummary] })),
+    http.get("/api/dnd5e/encounters/:id/details", () => json({ encounterDetails: ambushSummary })),
+    http.get("/api/users", () => json({ users: [] })),
+    http.get("/api/dnd5e/entities/:id/pc-sheet", ({ request, params }) => {
+      sheetReads.push(`${params.id}?${new URL(request.url).searchParams.toString()}`);
+      return json(liveNeris);
+    }),
+  );
+  const socket = fakeSocket("/encounter");
+  socket.autoAck("campaign:watch", () => ({ success: true }));
+  socket.autoAck("encounter:leave", () => ({ success: true }));
+  socket.autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(joinState) }));
+  socket.autoAck("pc-sheet:watch", () => ({ success: true }));
+});
+
+afterEach(() => resetFakeSockets());
+
+const socket = () => fakeSocket("/encounter");
+const page = () => within(document.getElementById("encounter-manager-page")!);
+const row = (name: string) => {
+  const rows = page().getAllByRole("button", { name: new RegExp(name) }).filter(element => element.hasAttribute("aria-pressed")
+    && element.closest("[role=dialog]") === null);
+  expect(rows).toHaveLength(1);
+  return rows[0];
+};
+const panel = () => screen.getByRole("dialog", { name: "Neris Voss" });
+const queryPanel = () => screen.queryByRole("dialog", { name: "Neris Voss" });
+const mySheet = () => page().getByRole("button", { name: "My sheet" });
+const operation = (version: number, appliedEvents: EncounterOperation["appliedEvents"]): EncounterOperation => ({
+  encounterId: AMBUSH, operationId: `op-${version}`, version, createdAt: "2026-12-05T00:00:00.000Z", appliedEvents,
+});
+const deliver = (op: EncounterOperation) => act(() => socket().serverEmit("encounter:operation", op));
+const sheetSignal = (reason: "sheet" | "live-vitals") => act(() => socket().serverEmit("pc-sheet:changed", { reason }));
+
+async function openPlayerBoard(route = `/encounter-manager/${ashes.id}`) {
+  renderWithProviders(<><AppRoutes /><RouterProbe /></>, { route, user: player, sessionToken: "player-token" });
+  await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
+  expect(await page().findByRole("heading", { name: ambush.name })).toBeInTheDocument();
+  expect(await page().findByText("Current turn: Goblin")).toBeInTheDocument();
+}
+/** The panel's Limited uses section (Actions repeats a pinned counter). */
+const limitedUses = () => within(within(panel()).getByRole("region", { name: "Limited uses" }));
+
+describe("encounter quick sheet", () => {
+  test("one tap opens the player's sheet over the board, and Escape leaves the board exactly as it was", async () => {
+    const user = userEvent.setup();
+    await openPlayerBoard();
+    // Board state that the panel must not touch: a selected row, a typed amount, a chosen source.
+    await user.click(row("Goblin"));
+    expect(row("Goblin")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(within(row("Goblin")).getByLabelText("HP amount"), { target: { value: "7" } });
+    await user.click(page().getByRole("button", { name: "Acting as: Neris Voss" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Choose acting combatant" })).getByRole("button", { name: "Ember" }));
+    expect(page().getByRole("button", { name: "Acting as: Ember" })).toBeInTheDocument();
+    const joins = socket().emitsOf("encounter:join").length;
+    const leaves = socket().emitsOf("encounter:leave").length;
+
+    await user.click(await page().findByRole("button", { name: "My sheet" }));
+    const sheet = within(panel());
+    expect(panel()).toHaveAttribute("aria-modal", "false");
+    expect(await sheet.findByRole("button", { name: "Fire Bolt" })).toBeInTheDocument();
+    expect(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use" })).toBeInTheDocument();
+    await waitFor(() => expect(sheet.getByRole("heading", { name: "Neris Voss", level: 2 })).toHaveFocus());
+    // The board stays mounted underneath.
+    expect(within(row("Goblin")).getByLabelText("HP amount")).toHaveValue(7);
+    expect(page().getByText("Current turn: Goblin")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
+    expect(mySheet()).toHaveFocus();
+    expect(within(row("Goblin")).getByLabelText("HP amount")).toHaveValue(7);
+    expect(page().getByRole("button", { name: "Acting as: Ember" })).toBeInTheDocument();
+    expect(row("Goblin")).toHaveAttribute("aria-pressed", "true");
+    expect(socket().emitsOf("encounter:join")).toHaveLength(joins);
+    expect(socket().emitsOf("encounter:leave")).toHaveLength(leaves);
+    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
+  });
+
+  test("live vitals come from the board stream without rereading the sheet, and the panel offers no HP, death-save or rest controls", async () => {
+    const user = userEvent.setup();
+    await openPlayerBoard();
+    await user.click(await page().findByRole("button", { name: "My sheet" }));
+    const sheet = within(panel());
+    await sheet.findByRole("button", { name: "Fire Bolt" });
+    expect(sheet.getByText("33 / 40")).toBeInTheDocument();
+    const status = () => within(sheet.getByRole("list", { name: "Status" }));
+    expect(status().getByText("Concentrating")).toBeInTheDocument();
+    expect(status().getByText("Reaction used")).toBeInTheDocument();
+    const reads = sheetReads.length;
+
+    deliver(operation(5, [{ type: "damage", values: { targetId: 0, amount: 33 } }]));
+    await sheetSignal("live-vitals");
+    expect(await sheet.findByText("0 / 40")).toBeInTheDocument();
+    deliver(operation(6, [
+      { type: "setConditions", values: { targetId: 0, conditions: [{ name: "Prone", duration: null, startedOnRound: null }] } },
+      { type: "setDeathSaves", values: { targetId: 0, successes: 1, failures: 2 } },
+    ]));
+    expect(await status().findByText("Prone")).toBeInTheDocument();
+    expect(status().getByText(/Death saves 1✓ 2✗/)).toBeInTheDocument();
+    expect(sheetReads).toHaveLength(reads);
+
+    for (const name of [/hit points/i, /damage/i, /heal/i, /death save/i, /short rest/i, /long rest/i, /temporary/i]) {
+      expect(sheet.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(sheet.queryByRole("spinbutton")).not.toBeInTheDocument();
+    expect(sheet.getByText("Change HP on the board.")).toBeInTheDocument();
+  });
+
+  test("the private sheet is read and watched only while the panel is open", async () => {
+    const user = userEvent.setup();
+    await openPlayerBoard();
+    await page().findByRole("button", { name: "My sheet" });
+    expect(sheetReads).toEqual([]);
+    expect(socket().emitsOf("pc-sheet:watch")).toEqual([]);
+
+    await user.click(mySheet());
+    await within(panel()).findByRole("button", { name: "Fire Bolt" });
+    expect(sheetReads).toEqual([`${NERIS}?campaignId=${ashes.id}`]);
+    expect(socket().emitsOf("pc-sheet:watch")).toEqual([[expect.objectContaining({ campaignId: ashes.id, entityId: NERIS })]]);
+
+    await sheetSignal("sheet");
+    await waitFor(() => expect(sheetReads).toHaveLength(2));
+
+    await user.click(within(panel()).getByRole("button", { name: "Close Neris Voss quick sheet" }));
+    await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
+    expect(socket().emitsOf("pc-sheet:unwatch")).toHaveLength(1);
+    await sheetSignal("sheet");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(sheetReads).toHaveLength(2);
+  });
+
+  test("a spend sends one command; a conflict shows the current count and keeps the panel and board", async () => {
+    const user = userEvent.setup();
+    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+      commands.push(await request.json() as PcSheetCommand);
+      return json({ message: "Already spent elsewhere.", reason: "resource", sheet: spentNeris } satisfies PcSheetConflict, 409);
+    }));
+    await openPlayerBoard();
+    await user.click(await page().findByRole("button", { name: "My sheet" }));
+    const sheet = within(panel());
+    await sheet.findByRole("button", { name: "Fire Bolt" });
+    expect(limitedUses().getByLabelText("Magical Cunning remaining")).toHaveTextContent("1 / 1");
+    await waitFor(() => expect(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use" })).toBeEnabled());
+
+    await user.click(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use" }));
+    await waitFor(() => expect(limitedUses().getByLabelText("Magical Cunning remaining")).toHaveTextContent("0 / 1"));
+    expect(limitedUses().getByText(/Changed elsewhere/)).toBeInTheDocument();
+    expect(commands).toEqual([expect.objectContaining({ kind: "spendPool", poolId: NERIS_IDS.magicalCunningPool, amount: 1 })]);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(commands).toHaveLength(1);
+    expect(queryPanel()).toBeInTheDocument();
+    expect(within(row("Neris Voss")).getByText("33")).toBeInTheDocument();
+  });
+
+  test("Back closes the panel; switching copies replaces the entry; ineligible deep links are dropped without a read", async () => {
+    const user = userEvent.setup();
+    joinState = fight([
+      { ...entity({ instanceId: 3, templateId: NERIS, maxHp: 40, currentHp: 18 }), displayName: "Neris Voss" },
+      entity({ instanceId: 4, templateId: cora.templateId, maxHp: 30, currentHp: 30 }),
+      entity({ instanceId: 5, templateId: bram.templateId, maxHp: 30, currentHp: 30 }),
+    ]);
+    await openPlayerBoard();
+    await user.click(await page().findByRole("button", { name: "My sheet" }));
+    await within(panel()).findByRole("button", { name: "Fire Bolt" });
+    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}?sheet=0`);
+    expect(within(panel()).getByText("33 / 40")).toBeInTheDocument();
+    expect(within(panel()).getByRole("link", { name: /Open full sheet/ }))
+      .toHaveAttribute("href", `/compendium?entity=${NERIS}&tab=play&view=mine`);
+
+    // Bram is controlled but not in My Characters; Cora is another player's: neither is offered.
+    const switcher = within(panel()).getByRole("combobox", { name: "Character" });
+    expect(within(switcher).getAllByRole("option").map(option => option.textContent)).toEqual(["Neris Voss (copy 1)", "Neris Voss (copy 2)"]);
+    await user.selectOptions(switcher, "3");
+    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}?sheet=3`);
+    expect(await within(panel()).findByText("18 / 40")).toBeInTheDocument();
+    expect(new Set(sheetReads)).toEqual(new Set([`${NERIS}?campaignId=${ashes.id}`]));
+
+    await go(-1);
+    await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
+    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
+    expect(mySheet()).toHaveFocus();
+  });
+
+  test.each([
+    { who: "another player's PC", instance: 4 },
+    { who: "a controlled PC outside My Characters", instance: 5 },
+    { who: "an instance that is not on the board", instance: 9 },
+  ])("a deep link to $who is removed in place with no panel and no sheet read", async ({ instance }) => {
+    joinState = fight([
+      entity({ instanceId: 4, templateId: cora.templateId, maxHp: 30, currentHp: 30 }),
+      entity({ instanceId: 5, templateId: bram.templateId, maxHp: 30, currentHp: 30 }),
+    ]);
+    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=${instance}`);
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`));
+    expect(queryPanel()).not.toBeInTheDocument();
+    await go(-1);
+    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
+    expect(document.activeElement).toBe(document.body);
+    expect(sheetReads).toEqual([]);
+  });
+
+  test("an eligible deep link opens the panel once the board and My Characters are known", async () => {
+    await openPlayerBoard(`/encounter-manager/${ashes.id}?sheet=0`);
+    await within(await screen.findByRole("dialog", { name: "Neris Voss" })).findByRole("button", { name: "Fire Bolt" });
+    expect(sheetReads).toHaveLength(1);
+    // Not opened by this board: Close drops the param in place.
+    await userEvent.setup().click(within(panel()).getByRole("button", { name: "Close Neris Voss quick sheet" }));
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`));
+    expect(mySheet()).toHaveFocus();
+  });
+
+  test("removing the PC or deleting the encounter closes the panel and returns focus to the board", async () => {
+    const user = userEvent.setup();
+    await openPlayerBoard();
+    await user.click(await page().findByRole("button", { name: "My sheet" }));
+    await within(panel()).findByRole("button", { name: "Fire Bolt" });
+    deliver(operation(5, [{ type: "removeEntity", values: { instanceId: 0 } }]));
+    await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
+    expect(page().queryByRole("button", { name: "My sheet" })).not.toBeInTheDocument();
+    expect(page().getByRole("heading", { level: 1 })).toHaveFocus();
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`));
+  });
+
+  test("a deleted encounter closes an open panel and drops its URL", async () => {
+    const user = userEvent.setup();
+    await openPlayerBoard();
+    await user.click(await page().findByRole("button", { name: "My sheet" }));
+    await within(panel()).findByRole("button", { name: "Fire Bolt" });
+    act(() => socket().serverEmit("encounter:end", { encounterId: AMBUSH }));
+    await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`));
+    expect(page().getByRole("heading", { level: 1 })).toHaveFocus();
+  });
+
+  test("a GM opens a PC from its side card; the full sheet link is the GM reader, and the panel closes when the PC is removed", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<><AppRoutes /><RouterProbe /></>, { route: `/encounter-manager/${ashes.id}/${AMBUSH}`, user: gm, sessionToken: "gm-token" });
+    await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
+    expect(await page().findByRole("heading", { name: ambush.name })).toBeInTheDocument();
+    await waitFor(() => expect(row("Neris Voss")).toBeInTheDocument());
+    expect(page().queryByRole("button", { name: "My sheet" })).not.toBeInTheDocument();
+
+    await user.click(row("Goblin"));
+    expect(page().queryByRole("button", { name: /quick sheet/ })).not.toBeInTheDocument();
+    await user.click(row("Neris Voss"));
+    const trigger = page().getByRole("button", { name: "Open Neris Voss's quick sheet" });
+    await user.click(trigger);
+    await within(panel()).findByRole("button", { name: "Fire Bolt" });
+    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}/${AMBUSH}?sheet=0`);
+    expect(within(panel()).getByRole("link", { name: /Open full sheet/ })).toHaveAttribute("href", `/compendium?entity=${NERIS}&tab=play`);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
+    expect(page().getByRole("button", { name: "Open Neris Voss's quick sheet" })).toHaveFocus();
+
+    await user.click(page().getByRole("button", { name: "Open Neris Voss's quick sheet" }));
+    await within(panel()).findByRole("button", { name: "Fire Bolt" });
+    deliver(operation(5, [{ type: "removeEntity", values: { instanceId: 0 } }]));
+    await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
+    expect(page().getByRole("heading", { level: 1 })).toHaveFocus();
+    await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}/${AMBUSH}`));
+  });
+});
