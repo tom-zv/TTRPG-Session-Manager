@@ -124,6 +124,10 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const partyIds = useMemo(() => new Set(party?.map(member => member.entityId)), [party]);
 
   const campaignId = viewer.campaignId;
+  const [setupId, setSetupId] = useState<number>();
+  const [building, setBuilding] = useState<string>();
+  const buildOpen = building === `${campaignId}:${selectedId}`;
+  const mayLeaveBuild = () => sheetNavigation.leaveGuard?.current?.() !== false;
   const campaign = useSelectedCampaign();
   const campaignList = useCampaignList();
   const campaignName = (id: number) => campaignList.find(item => item.id === id)?.name ?? `campaign ${id}`;
@@ -151,7 +155,7 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   // row's edit URL or a resize from the desktop layout. Closing the reader ends edit mode first.
   const detailState = useBrowserDetail({
     selectedId: showingNew ? `new:${editing.from ?? ""}` : selectedId,
-    keepOpen: slotShown,
+    keepOpen: slotShown || buildOpen,
   });
   const slotScope = { campaignId, campaignName: campaign?.name ?? "the shared library", placement: defaultPlacement(campaignId) };
   if (!slotShown) {
@@ -209,7 +213,9 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
     setSlot(current => current?.serial === serial ? null : current);
     // The URL names the saved template, unless the GM has since switched campaigns.
     if (editingRef.current && sameEdit(origin.edit, editingRef.current)) {
-      onEditEnd(campaignRef.current === origin.campaignId ? saved.templateId : undefined);
+      const inOrigin = campaignRef.current === origin.campaignId;
+      if (inOrigin && createsEntity(origin) && saved.role === "pc") setSetupId(saved.templateId);
+      onEditEnd(inOrigin ? saved.templateId : undefined);
     }
   }, [onEditEnd]);
 
@@ -248,7 +254,11 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
     : undefined;
 
   const newEntityButton = (
-    <CreateButton onClick={() => onEdit({ target: "new", from: null })}>
+    <CreateButton onClick={() => {
+      if (!mayLeaveBuild()) return;
+      setBuilding(undefined);
+      onEdit({ target: "new", from: null });
+    }}>
       New entity
     </CreateButton>
   );
@@ -272,6 +282,12 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const detailProps = {
     selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName,
     canAuthor: !switching, isActive, sheetNavigation,
+    onBuildOpen: selectedId === null ? undefined : () => {
+      setSetupId(undefined);
+      setBuilding(`${campaignId}:${selectedId}`);
+    },
+    onBuildSetup: setupId !== undefined && setupId === selectedId,
+    onBuildClose: buildOpen ? () => setBuilding(undefined) : undefined,
   };
 
   let detail: React.ReactNode;
@@ -352,7 +368,8 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
         detailState={{
           ...detailState,
           close: () => {
-            if (slotShown && editorRef.current?.settle() === false) return;
+            if (!mayLeaveBuild() || (slotShown && editorRef.current?.settle() === false)) return;
+            setBuilding(undefined);
             if (editing) onEditEnd(showingNew ? null : undefined);
             detailState.close();
           },
@@ -393,7 +410,9 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
                 partyIds={partyIds}
                 selectedId={selectedId}
                 onSelect={(id, via) => {
+                  if (id !== selectedId && !mayLeaveBuild()) return;
                   if (slotShown && editorRef.current?.settle() === false) return;
+                  if (id !== selectedId) setBuilding(undefined);
                   onSelect(id);
                   detailState.onRowSelected(id, via);
                 }}
@@ -468,10 +487,14 @@ type EntityDetailProps = {
   canAuthor: boolean;
   isActive: boolean;
   sheetNavigation: PcSheetNavigation;
+  onBuildOpen?: () => void;
+  onBuildSetup: boolean;
+  onBuildClose?: () => void;
 };
 
 const EntityDetail: React.FC<EntityDetailProps> = ({
-  summary, selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, canAuthor, isActive, sheetNavigation,
+  summary, selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, canAuthor, isActive,
+  sheetNavigation, onBuildOpen, onBuildSetup, onBuildClose,
 }) => {
   // Only a template in the index is loaded; an unknown ID shows a message instead of a failed request.
   const { data: entity, error, isLoading } = useDnD5eEntity(summary?.templateId ?? 0);
@@ -485,6 +508,8 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
     <ActionMenu
       label={`Actions for ${entity.name}`}
       items={[
+        ...(isPc && scope.viewer.campaignId !== null && onBuildOpen
+          ? [{ label: "Edit build", icon: <MdEdit />, onSelect: onBuildOpen }] : []),
         { label: isPc ? "Edit stat block" : "Edit", icon: <MdEdit />, onSelect: () => onEdit({ target: entity.templateId, from: null }) },
         { label: "Duplicate", icon: <MdContentCopy />, onSelect: () => onEdit({ target: "new", from: entity.templateId }) },
         ...visibilityActions(summary),
@@ -500,13 +525,16 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
     </>
   );
   if (isPc && scope.viewer.campaignId !== null) {
-    if (!isActive || !canAuthor) return null;
+    if (!isActive) return null;
     return (
       <PcSheetHost
-        key={`${scope.viewer.campaignId}:${entity.templateId}`}
+        key={entity.templateId}
         scope={scope}
         entityId={entity.templateId}
         viewerRole="gm"
+        eligible={canAuthor}
+        onBuildClose={onBuildClose}
+        onBuildSetup={onBuildSetup ? onBuildOpen : undefined}
         {...sheetNavigation}
         headerAction={headerAction}
         notice={notice}

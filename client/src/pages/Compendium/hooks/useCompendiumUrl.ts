@@ -77,9 +77,11 @@ function readLocation(params: URLSearchParams): CompendiumLocation | null {
   if (item) return item;
   const option = readRecord(params, "options");
   if (option) return option;
-  if (view) return { section: "entities", id: null, view };
   const section = params.get(SECTION_PARAM);
-  if (section !== null && SECTIONS.includes(section)) return { section: section as CompendiumSection, id: null };
+  if (section !== null && SECTIONS.includes(section)) {
+    return { section: section as CompendiumSection, id: null, view: section === "entities" ? view : undefined };
+  }
+  if (view) return { section: "entities", id: null, view };
   return null;
 }
 
@@ -255,6 +257,6 @@ export function useCompendiumUrl(isActive: boolean) {
   return {
     section: state.section, selection: state.selection, edits: state.edits, showSection, select, editRecord, endEdit,
     playerView: state.playerView, changeEntityView,
-    sheetTab: state.sheet.tab ?? "play" as const, sheetGrant: state.sheet.grant, changeSheetTab,
+    sheetTab: state.sheet.tab ?? ("play" as const), sheetGrant: state.sheet.grant, changeSheetTab,
   };
 }

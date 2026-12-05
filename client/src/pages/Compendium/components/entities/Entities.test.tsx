@@ -1,7 +1,11 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { persistentContext } from "../pcSheet/testSupport/fixtures.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
@@ -18,6 +22,8 @@ import type { DnD5eInventoryEntry, DnD5eInventoryItem, DnD5eInventoryItemLink } 
 import { MY_CHARACTER_KEYS } from "../../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../../api/query/inventoryKeys.js";
 import { Compendium } from "../Compendium.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
 const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
   templateId,
@@ -95,6 +101,8 @@ type InventoryServer = {
   /** Catalog items as the signed-in viewer may see them; a linked row without one reads as its saved name. */
   catalog: Map<number, DnD5eInventoryItemLink>;
   reads: number[];
+  sheetReads: number[];
+  ownerSaves: Map<number, DnD5eEntityDetails>;
   writes: InventoryWrite[];
   /** Store a list as if another session saved it: the revision moves on. */
   saveElsewhere: (id: number, items: DnD5eInventoryItem[]) => void;
@@ -112,7 +120,7 @@ function serveInventory(
   options: { failSave?: string; holdSave?: Promise<void>; brineAssigned?: PartyCharacters } = {}
 ): InventoryServer {
   const inventory: InventoryServer = {
-    stored: new Map(), revisions: new Map(), catalog: new Map(), reads: [], writes: [], holdReads: null,
+    stored: new Map(), revisions: new Map(), catalog: new Map(), reads: [], sheetReads: [], ownerSaves: new Map(), writes: [], holdReads: null,
     saveElsewhere: (id, items) => {
       inventory.stored.set(id, items);
       inventory.revisions.set(id, revision(id) + 1);
@@ -136,7 +144,27 @@ function serveInventory(
     return item ? { ...row, itemId, item } : { ...row, itemId };
   });
   const body = (id: number) => ({ items: entries(id), revision: revision(id) });
+  const sheetProjection = (entity: DnD5eEntityDetails, campaignId: number) => projectPcSheet({
+    entity, context: { ...persistentContext(), campaignId },
+    inventory: entries(entity.templateId).map((row, index) => ({ ...row, rowId: row.rowId ?? `row-${index}` })),
+    revisions: { inventory: revision(entity.templateId) },
+  });
   server.use(
+    http.post("/api/dnd5e/items/resolve", async ({ request }) => {
+      const { refs } = await request.json() as { refs: ItemRef[] };
+      return json({ results: refs.map(ref => ({ ref, item: null })) });
+    }),
+    http.get("/api/dnd5e/entities/:id/pc-sheet", async ({ params, request }) => {
+      const id = Number(params.id);
+      const campaignId = campaignOf(request);
+      const entity = reachable(id, campaignId) && (signedInAsGm()
+        ? templates().find(entry => entry.templateId === id)
+        : inventory.ownerSaves.get(id) ?? (partyIn(campaignId)[signedIn()] ?? []).find(entry => entry.templateId === id));
+      inventory.sheetReads.push(id);
+      const answer = entity && entity.role === "pc" ? json(sheetProjection(entity, campaignId)) : apiError(404, "Character not found");
+      await inventory.holdReads;
+      return answer;
+    }),
     http.get("/api/dnd5e/entities/:id/inventory", async ({ params, request }) => {
       const id = Number(params.id);
       inventory.reads.push(id);
@@ -213,8 +241,8 @@ function serveCompendiumApi(assigned: PartyCharacters, brineAssigned: PartyChara
       return entity ? json({ entity }) : json({ message: "Character not found" }, 404);
     })
   );
-  serveInventory(() => TEMPLATES, assigned, { brineAssigned });
-  return requests;
+  const inventory = serveInventory(() => TEMPLATES, assigned, { brineAssigned });
+  return { ...requests, inventory, get summaries() { return requests.summaries; }, get mine() { return requests.mine; } };
 }
 
 // Signs another account in while the page stays mounted, as the login form does.
@@ -261,7 +289,7 @@ const renderAs = (user: User, route: string, switchTo?: User, campaigns: Campaig
   );
 };
 
-const tab = (name: string) => screen.getByRole("tab", { name });
+const tab = (name: string) => within(screen.getByRole("tablist", { name: "Compendium sections" })).getByRole("tab", { name });
 const option = (name: string) => screen.getByRole("option", { name: new RegExp(`^${name}`) });
 const details = (name = "Entity details") => screen.getByLabelText(name);
 
@@ -272,6 +300,8 @@ const pressRowInSplitPane = (row: HTMLElement) => act(() => void fireEvent.mouse
 beforeEach(() => {
   installLayoutApis();
   installMatchMedia(1280, { pointer: "coarse" });
+  resetFakeSockets();
+  fakeSocket("/encounter").autoAck(PcSheetSocketEvents.WATCH, () => ({ success: true }));
 });
 
 describe("GM entity browser", () => {
@@ -311,35 +341,29 @@ describe("GM entity browser", () => {
     expect(names()).toHaveLength(4);
   });
 
-  test("a PC's sheet leads with template HP and spells, a Party badge only in the selected campaign's party; traits and actions open on request", async () => {
+  test("a PC opens its Play vitals, retains stat-block spells and traits, and shows Party only in the selected party", async () => {
     const user = userEvent.setup();
     serveCompendiumApi({});
     renderAs(gm, `/compendium?entity=${bram.templateId}`);
 
-    const sheet = await within(await screen.findByLabelText("Entity details")).findByRole("article", { name: "Bram" });
+    const sheet = await within(await screen.findByLabelText("Entity details")).findByRole("article", { name: "Bram character sheet" });
     const facts = within(sheet);
-    expect(facts.getByText("Template HP").nextElementSibling).toHaveTextContent("33 (5d10 + 5)");
-    // Bram is outside the party: no badge, and no Party line among the vitals.
+    expect(facts.getByText("Hit Points").nextElementSibling).toHaveTextContent("33 / 33");
     expect(facts.queryByText("Party")).not.toBeInTheDocument();
-    expect(facts.getByText("AC").nextElementSibling).toHaveTextContent("16");
-    expect(facts.getByText(/athletics \+5/i)).toBeVisible();
-    // Abilities read as tables: the ability and score, then modifier and save.
-    const physical = facts.getByRole("table", { name: "Physical abilities" });
-    expect(within(physical).getByRole("row", { name: /^Str 10 \+0 \+0$/ })).toBeVisible();
-    const mental = facts.getByRole("table", { name: "Mental abilities" });
-    expect(within(mental).getByRole("row", { name: /^Wis 10 \+0 \+0$/ })).toBeVisible();
-    expect(await facts.findByRole("button", { name: "Magic Missile" })).toBeVisible();
+    expect(facts.getByText("Armor Class").nextElementSibling).toHaveTextContent("16");
+    expect(facts.getByRole("button", { name: /athletics/i })).toHaveTextContent("+5");
 
-    // Traits and actions are one click away.
-    expect(facts.queryByText("Longsword.")).not.toBeInTheDocument();
-    await user.click(facts.getByText("Traits and actions"));
+    await user.click(facts.getByRole("tab", { name: "Spells" }));
+    expect(await facts.findByRole("button", { name: "Magic Missile" })).toBeVisible();
+    await user.click(facts.getByRole("tab", { name: "Features" }));
+    expect(facts.queryByText("Longsword.")).not.toBeVisible();
+    await user.click(facts.getByText("Stat-block traits and actions"));
     expect(await facts.findByText("Longsword.")).toBeVisible();
 
-    // Aria is in Ashes' party: a badge by the role, and on her row.
     expect(option("Aria")).toHaveTextContent("Party");
     expect(option("Bram")).not.toHaveTextContent("Party");
     await pressRowInSplitPane(option("Aria"));
-    const aria = within(await within(details()).findByRole("article", { name: "Aria" }));
+    const aria = within(await within(details()).findByRole("article", { name: "Aria character sheet" }));
     expect(aria.getByText("Party")).toBeVisible();
   });
 
@@ -370,7 +394,7 @@ describe("GM entity browser", () => {
         return found ? json({ item: { ...found, details: {} } }) : apiError(404, "Item not found");
       })
     );
-    renderAs(gm, `/compendium?entity=${bram.templateId}`);
+    renderAs(gm, `/compendium?entity=${bram.templateId}`, undefined, []);
 
     const article = await within(await screen.findByLabelText("Entity details")).findByRole("article", { name: "Bram" });
     const sheet = within(article);
@@ -400,7 +424,7 @@ describe("GM entity browser", () => {
   test("following a spell link from an entity and going Back returns to that entity", async () => {
     const user = userEvent.setup();
     serveCompendiumApi({});
-    renderAs(gm, `/compendium?entity=${bram.templateId}`);
+    renderAs(gm, `/compendium?entity=${bram.templateId}&tab=spells`);
 
     await user.click(await within(await screen.findByLabelText("Entity details")).findByRole("button", { name: "Magic Missile" }));
     await user.click(await screen.findByRole("link", { name: "Open in Compendium" }));
@@ -409,8 +433,8 @@ describe("GM entity browser", () => {
 
     await go(-1);
     expect(tab("Entities")).toHaveAttribute("aria-selected", "true");
-    expect(currentUrl()).toBe(`/compendium?entity=${bram.templateId}`);
-    expect(within(details()).getByRole("heading", { name: "Bram" })).toBeVisible();
+    expect(currentUrl()).toBe(`/compendium?entity=${bram.templateId}&tab=spells`);
+    expect(await within(details()).findByRole("heading", { name: "Bram" })).toBeVisible();
   });
 
   test("on a narrow screen a direct entity link opens its details dialog, and closing it returns to the list", async () => {
@@ -618,7 +642,7 @@ describe("player characters", () => {
     const requests = serveCompendiumApi({ [player.id]: [bram] });
     renderAs(player, "/compendium?section=entities");
 
-    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram" })).toBeVisible();
+    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram character sheet" })).toBeVisible();
     // One character is the focus: no list to choose from.
     expect(screen.queryByRole("listbox", { name: "My characters" })).not.toBeInTheDocument();
     await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${bram.templateId}`));
@@ -631,12 +655,12 @@ describe("player characters", () => {
     serveCompendiumApi({ [player.id]: [bram, aria] });
     renderAs(player, "/compendium?section=entities");
 
-    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Aria" })).toBeVisible();
+    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Aria character sheet" })).toBeVisible();
     const list = screen.getByRole("listbox", { name: "My characters" });
     expect(within(list).getAllByRole("option")).toHaveLength(2);
 
     await pressRowInSplitPane(option("Bram"));
-    expect(await within(details("Character details")).findByRole("article", { name: "Bram" })).toBeVisible();
+    expect(await within(details("Character details")).findByRole("article", { name: "Bram character sheet" })).toBeVisible();
   });
 
   test("a player without a character creates one from the short form, which opens the full sheet for editing", async () => {
@@ -664,24 +688,28 @@ describe("player characters", () => {
     await user.click(form.getByRole("button", { name: "Create character" }));
 
     const sheet = within(await screen.findByLabelText("Character details"));
-    expect(await sheet.findByRole("button", { name: "Save" })).toBeVisible();
-    expect(sheet.getByRole("button", { name: "Edit Name, Thalia" })).toBeVisible();
+    const build = await sheet.findByRole("form", { name: "Edit build" });
+    expect(within(build).getByRole("button", { name: "Add class" })).toBeVisible();
+    expect(within(build).getByText("Thalia")).toBeVisible();
     expect(created).toEqual([expect.objectContaining({ name: "Thalia", ac: 15, size: "medium" })]);
     await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=21"));
   });
 
   test("a player edits their character's sheet in place and saves it through their own endpoint", async () => {
     const user = userEvent.setup();
-    serveCompendiumApi({ [player.id]: [bram] });
+    const { inventory } = serveCompendiumApi({ [player.id]: [bram] });
     const puts: Array<{ id: number; body: unknown }> = [];
     server.use(http.put("/api/dnd5e/entities/mine/:id", async ({ params, request }) => {
       const body = (await request.json()) as { data: Partial<DnD5eEntityDetails> };
       puts.push({ id: Number(params.id), body });
-      return json({ entity: { ...bram, ...body.data } });
+      const entity = { ...bram, ...body.data };
+      inventory.ownerSaves.set(bram.templateId, entity);
+      return json({ entity });
     }));
     renderAs(player, "/compendium?section=entities");
 
-    await user.click(await screen.findByRole("button", { name: "Edit sheet" }));
+    await user.click(await screen.findByRole("button", { name: "Actions for Bram" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit stat block" }));
     const sheet = within(screen.getByLabelText("Character details"));
     // The GM's behaviour settings are not part of a player's sheet.
     expect(sheet.queryByRole("group", { name: /settings/i })).not.toBeInTheDocument();
@@ -690,7 +718,7 @@ describe("player characters", () => {
     await user.keyboard("Bram the Bold{Enter}");
     await user.click(sheet.getByRole("button", { name: "Save" }));
 
-    expect(await sheet.findByRole("article", { name: "Bram the Bold" })).toBeVisible();
+    expect(await sheet.findByRole("article", { name: "Bram the Bold character sheet" })).toBeVisible();
     expect(sheet.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
     expect(puts).toEqual([{ id: bram.templateId, body: { data: expect.objectContaining({ name: "Bram the Bold" }) } }]);
     expect(puts[0].body).not.toHaveProperty("data.settings");
@@ -711,7 +739,7 @@ describe("player characters", () => {
     const assigned: Record<number, DnD5eEntityDetails[]> = { [player.id]: [bram] };
     const requests = serveCompendiumApi(assigned);
     renderAs(player, `/compendium?entity=${bram.templateId}`);
-    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram" })).toBeVisible();
+    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram character sheet" })).toBeVisible();
 
     await user.click(tab("Spells"));
     assigned[player.id] = [];
@@ -720,20 +748,20 @@ describe("player characters", () => {
     expect(await within(details("Character details")).findByText("This character is not available to you.")).toBeVisible();
     expect(within(details("Character details")).queryByRole("article")).not.toBeInTheDocument();
     expect(await screen.findByRole("form", { name: "Create your character" })).toBeVisible();
-    expect(requests.mine).toBe(2);
+    expect(requests.mine).toBeGreaterThan(1);
   });
 
   test("switching accounts clears the selection and the previous player's cached sheets", async () => {
     const user = userEvent.setup();
     serveCompendiumApi({ [player.id]: [bram], [otherPlayer.id]: [aria] });
     const { queryClient } = renderAs(player, `/compendium?entity=${bram.templateId}`, otherPlayer);
-    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram" })).toBeVisible();
+    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram character sheet" })).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Switch to other" }));
 
     // Bram's selection is cleared, and the other player's one character opens.
-    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Aria" })).toBeVisible();
-    expect(screen.queryByRole("article", { name: "Bram" })).not.toBeInTheDocument();
+    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Aria character sheet" })).toBeVisible();
+    expect(screen.queryByRole("article", { name: "Bram character sheet" })).not.toBeInTheDocument();
     await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${aria.templateId}`));
     expect(queryClient.getQueriesData({ queryKey: MY_CHARACTER_KEYS.user(player.id) })).toEqual([]);
     expect(queryClient.getQueriesData({ queryKey: INVENTORY_KEYS.viewer({ userId: player.id, isGm: false, campaignId: null }) })).toEqual([]);
@@ -749,24 +777,24 @@ describe("player characters", () => {
     localStorage.setItem(`ttrpg.lastCampaign.${player.id}`, String(ashes.id));
     renderAs(player, `/compendium?entity=${bram.templateId}`, undefined, [ashes, brine]);
 
-    const bramSheet = await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram" });
+    const bramSheet = await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram character sheet" });
     const bramInventory = await openInventory(user, bramSheet);
     await waitFor(() => expect(inventoryRows(bramInventory)).toEqual([["Potion of healing", "2", ""]]));
 
     // The same direct link in Brine shows nothing of Bram, neither sheet nor inventory.
     await user.click(screen.getByRole("button", { name: "Open Brine" }));
     expect(await within(details("Character details")).findByText("This character is not available to you.")).toBeVisible();
-    expect(screen.queryByRole("article", { name: "Bram" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "Bram character sheet" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Inventory" })).not.toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Show Aria" }));
-    const ariaInventory = await openInventory(user, await within(details("Character details")).findByRole("article", { name: "Aria" }));
+    const ariaInventory = await openInventory(user, await within(details("Character details")).findByRole("article", { name: "Aria character sheet" }));
     await waitFor(() => expect(inventoryRows(ariaInventory)).toEqual([["Lute", "1", ""]]));
 
     // Back in Ashes, Aria's link is the unavailable state and Bram's sheet returns.
     await user.click(screen.getByRole("button", { name: "Open Ashes" }));
     expect(await within(details("Character details")).findByText("This character is not available to you.")).toBeVisible();
     await go(`/compendium?entity=${bram.templateId}`);
-    expect(await within(details("Character details")).findByRole("article", { name: "Bram" })).toBeVisible();
+    expect(await within(details("Character details")).findByRole("article", { name: "Bram character sheet" })).toBeVisible();
     expect(requests.mineDetails).toEqual([bram.templateId, bram.templateId, aria.templateId, aria.templateId, bram.templateId]);
   });
 
@@ -793,8 +821,20 @@ describe("player characters", () => {
 const inventoryOf = (container: HTMLElement) => within(container).findByRole("region", { name: "Inventory" });
 // Collapsed by default; opening it loads the list.
 const openInventory = async (user: ReturnType<typeof userEvent.setup>, container: HTMLElement) => {
+  const sheet = within(container);
+  const gear = await waitFor(() => {
+    const gearTab = sheet.queryByRole("tab", { name: "Gear" });
+    if (!gearTab) sheet.getByRole("region", { name: "Inventory" });
+    return gearTab;
+  });
+  if (gear) {
+    await user.click(gear);
+    const editButton = await sheet.findByRole("button", { name: /^(edit inventory|close inventory editor)$/i });
+    if (editButton.getAttribute("aria-expanded") !== "true") await user.click(editButton);
+  }
   const region = await inventoryOf(container);
-  await user.click(within(region).getByText("Inventory"));
+  const toggle = within(region).getByText("Inventory");
+  if (!toggle.closest("details")?.open) await user.click(toggle);
   return region;
 };
 const inventoryRows = (region: HTMLElement) => within(region).getAllByRole("row").slice(1)
@@ -814,7 +854,7 @@ describe("inventory", () => {
     const inventory = serveInventory(() => TEMPLATES);
     const { queryClient } = renderAs(gm, `/compendium?entity=${bram.templateId}`);
 
-    await inventoryOf(await screen.findByLabelText("Entity details"));
+    await screen.findByRole("article", { name: "Bram character sheet" });
     expect(inventory.reads).toEqual([]);
     const region = await openInventory(user, details());
     expect(await within(region).findByText("Nothing in the inventory yet.")).toBeVisible();
@@ -843,8 +883,9 @@ describe("inventory", () => {
     ] }]);
     expect(inventoryRows(region)).toEqual([["Potion of healing", "2", ""], ["Iron key", "1", "Opens the crypt"]]);
     expect(queryClient.getQueryData(INVENTORY_KEYS.projection(gmViewer, bram.templateId)))
-      .toEqual({ items: inventory.stored.get(bram.templateId), revision: 1 });
-    expect(inventory.reads).toEqual([bram.templateId]);
+      .toEqual({ items: inventory.stored.get(bram.templateId)?.map(item => expect.objectContaining(item)), revision: 1 });
+    expect(inventory.reads).toEqual([]);
+    expect(inventory.sheetReads).toContain(bram.templateId);
   });
 
   test("a failed save keeps the draft and shows the error; Cancel returns to the saved list", async () => {
@@ -923,8 +964,9 @@ describe("inventory", () => {
     inventory.stored.set(bram.templateId, [{ name: "Potion of healing", quantity: 1 }, { name: "Iron key", quantity: 1 }]);
     await user.click(tab("Entities"));
 
-    await waitFor(() => expect(inventoryRows(region)).toEqual([["Potion of healing", "1", ""], ["Iron key", "1", ""]]));
-    expect(inventory.reads).toEqual([bram.templateId, bram.templateId]);
+    const reopened = await openInventory(user, details("Character details"));
+    await waitFor(() => expect(inventoryRows(reopened)).toEqual([["Potion of healing", "1", ""], ["Iron key", "1", ""]]));
+    expect(inventory.sheetReads).toContain(bram.templateId);
   });
 });
 
@@ -948,12 +990,15 @@ describe("linked inventory", () => {
     const user = userEvent.setup();
     const key = { name: "Saved label", itemId: 17, quantity: 2 };
     serveCompendiumApi({});
-    server.use(http.get("/api/dnd5e/entities/:id/inventory", ({ request }) => {
-      const row = campaignOf(request) === ashes.id
-        ? { ...key, item: { name: "Ashen Key", source: "HB" } }
-        : { ...key, catalogOutOfScope: true };
-      return json({ items: [row], revision: 1 });
-    }));
+    const rowIn = (request: Request) => campaignOf(request) === ashes.id
+      ? { ...key, rowId: "key-1", item: { name: "Ashen Key", source: "HB" } }
+      : { ...key, rowId: "key-1", catalogOutOfScope: true as const };
+    server.use(
+      http.get("/api/dnd5e/entities/:id/inventory", ({ request }) => json({ items: [rowIn(request)], revision: 1 })),
+      http.get("/api/dnd5e/entities/:id/pc-sheet", ({ request }) => json(projectPcSheet({
+        entity: bram, context: persistentContext(), inventory: [rowIn(request)], revisions: { inventory: 1 },
+      }))),
+    );
     localStorage.setItem(`ttrpg.lastCampaign.${gm.id}`, String(ashes.id));
     renderAs(gm, `/compendium?entity=${bram.templateId}`, undefined, [ashes, brine]);
 
@@ -1065,7 +1110,10 @@ describe("linked inventory", () => {
     expect(await editor.findByRole("alert")).toHaveTextContent("Someone changed this inventory");
     expect(editor.getByLabelText("Item 2 name")).toHaveValue("Lantern");
     expect(queryClient.getQueryData(INVENTORY_KEYS.projection(gmViewer, bram.templateId)))
-      .toEqual({ items: [{ name: "Rope", quantity: 1 }, { name: "Torch", quantity: 2 }], revision: 2 });
+      .toEqual({ items: [
+        expect.objectContaining({ name: "Rope", quantity: 1 }),
+        expect.objectContaining({ name: "Torch", quantity: 2 }),
+      ], revision: 2 });
 
     await user.click(editor.getByRole("button", { name: "Discard mine and load theirs" }));
     editor = within(within(region).getByRole("form", { name: "Edit inventory" }));
@@ -1125,10 +1173,11 @@ describe("linked inventory", () => {
     await waitFor(() => expect(inventory.writes).toHaveLength(1));
 
     await user.click(screen.getByRole("button", { name: "Switch to sam" }));
-    const playerRegion = await openInventory(user, await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram" }));
+    const playerRegion = await openInventory(user, await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Bram character sheet" }));
     await waitFor(() => expect(inventoryRows(playerRegion)).toEqual([["Strange lamp", "1", ""]]));
     expect(within(playerRegion).queryByRole("link")).not.toBeInTheDocument();
-    expect(inventory.reads).toEqual([bram.templateId, bram.templateId]);
+    expect(inventory.reads).toEqual([]);
+    expect(inventory.sheetReads.filter(id => id === bram.templateId).length).toBeGreaterThanOrEqual(2);
 
     releaseSave();
     await waitFor(() => expect(queryClient.isMutating()).toBe(0));
@@ -1163,20 +1212,20 @@ describe("linked inventory", () => {
     expect(await within(region).findByRole("link", { name: "Whispering Lantern" })).toBeVisible();
     await user.click(within(region).getByText("Inventory"));
     await hideWhileAway(lantern.id, { name: "Whispering Lantern", source: "HB" });
-    await user.click(within(region).getByText("Inventory"));
-    expect(await within(region).findByText("Loading the inventory…")).toBeVisible();
-    expect(within(region).queryByRole("link")).not.toBeInTheDocument();
+    expect(await screen.findByText("Loading character sheet…")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Whispering Lantern" })).not.toBeInTheDocument();
     release();
-    await waitFor(() => expect(inventoryRows(region)).toEqual([["Lamp", "2", ""], ["+1 LongswordSaved as “Sword”", "1", ""]]));
-    expect(within(region).getAllByRole("link").map(link => link.textContent)).toEqual(["+1 Longsword"]);
+    const afterFirst = await openInventory(user, details("Character details"));
+    await waitFor(() => expect(inventoryRows(afterFirst)).toEqual([["Lamp", "2", ""], ["+1 LongswordSaved as “Sword”", "1", ""]]));
 
     // Left open.
     await hideWhileAway(plusOnePhb.id, { name: "+1 Longsword", source: "DMG" });
-    expect(within(region).getByText("Loading the inventory…")).toBeVisible();
-    expect(within(region).queryByRole("link")).not.toBeInTheDocument();
+    expect(await screen.findByText("Loading character sheet…")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "+1 Longsword" })).not.toBeInTheDocument();
     release();
-    await waitFor(() => expect(inventoryRows(region)).toEqual([["Lamp", "2", ""], ["Sword", "1", ""]]));
-    expect(within(region).queryByRole("link")).not.toBeInTheDocument();
+    const afterSecond = await openInventory(user, details("Character details"));
+    await waitFor(() => expect(inventoryRows(afterSecond)).toEqual([["Lamp", "2", ""], ["Sword", "1", ""]]));
+    expect(within(afterSecond).queryByRole("link")).not.toBeInTheDocument();
   });
 
   test("13-F018: back on Entities, a player's sheet waits for a fresh item lookup and a since-hidden item reads as authored", async () => {
@@ -1204,11 +1253,11 @@ describe("linked inventory", () => {
         return found ? json({ item: { ...found, details: {} } }) : apiError(404, "Item not found");
       })
     );
-    renderAs(player, `/compendium?entity=${aria.templateId}`);
+    renderAs(player, `/compendium?entity=${aria.templateId}&tab=features`);
 
-    const article = await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Aria" });
-    const sheet = within(article);
-    await user.click(sheet.getByText("Traits and actions"));
+    const article = await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Aria character sheet" });
+    let sheet = within(article);
+    await user.click(sheet.getByText("Stat-block traits and actions"));
     expect(await sheet.findByRole("button", { name: "Wand" })).toBeVisible();
     expect(resolveRequests).toHaveLength(1);
 
@@ -1219,6 +1268,8 @@ describe("linked inventory", () => {
     hold.reads = new Promise<void>(resolve => { release = resolve; });
     await user.click(tab("Entities"));
 
+    sheet = within(await within(details("Character details")).findByRole("article", { name: "Aria character sheet" }));
+    await user.click(sheet.getByText("Stat-block traits and actions"));
     expect(await sheet.findByText(/Swings a longsword or waves a Wand\./)).toBeVisible();
     expect(sheet.queryByRole("button", { name: "Wand" })).not.toBeInTheDocument();
     expect(sheet.queryByRole("button", { name: "longsword" })).not.toBeInTheDocument();

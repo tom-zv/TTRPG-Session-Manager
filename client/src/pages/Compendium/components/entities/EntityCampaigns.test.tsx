@@ -1,7 +1,11 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { persistentContext } from "../pcSheet/testSupport/fixtures.js";
 import type { CompendiumGmState, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import type { ItemListResult } from "shared/domain/dnd5e/item.js";
@@ -17,6 +21,8 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
 import { PC_CATALOG_KEYS } from "../../api/query/pcSheetKeys.js";
 import { Compendium } from "../Compendium.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
 const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
   templateId,
@@ -116,6 +122,13 @@ function serveEntities() {
     }),
     http.get("/api/dnd5e/entities/mine", ({ request }) =>
       json({ entities: campaignOf(request) === ashes.id ? [summary(wren, ashes.id)] : [] })),
+    http.get("/api/dnd5e/entities/:id/pc-sheet", ({ params, request }) =>
+      campaignOf(request) === ashes.id && Number(params.id) === wren.templateId
+        ? json(projectPcSheet({
+          entity: wren, context: persistentContext(), revisions: { inventory: 1 },
+          inventory: [{ rowId: "rope-1", name: "Rope", quantity: 1 }],
+        }))
+        : json({ message: "Character not found" }, 404)),
     http.get("/api/dnd5e/entities/mine/:id", ({ params, request }) =>
       campaignOf(request) === ashes.id && Number(params.id) === wren.templateId
         ? json({ entity: wren })
@@ -220,6 +233,8 @@ const chooseAction = async (user: ReturnType<typeof userEvent.setup>, name: stri
 beforeEach(() => {
   installLayoutApis();
   installMatchMedia(1280, { pointer: "coarse" });
+  resetFakeSockets();
+  fakeSocket("/encounter").autoAck(PcSheetSocketEvents.WATCH, () => ({ success: true }));
 });
 
 describe("GM campaign scope", () => {
@@ -357,7 +372,7 @@ describe("player browsing", () => {
     serveEntities();
     renderAs(ann, "/compendium?section=entities");
 
-    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Wren" })).toBeVisible();
+    expect(await within(await screen.findByLabelText("Character details")).findByRole("article", { name: "Wren character sheet" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Browse" }));
     await waitFor(async () => expect(await names()).toEqual(["Goblin"]));
     await pressRow("Goblin");
@@ -367,7 +382,10 @@ describe("player browsing", () => {
 
     await user.click(screen.getByRole("button", { name: "My characters" }));
     const character = within(screen.getByLabelText("Character details"));
-    const region = await within(await character.findByRole("article", { name: "Wren" })).findByRole("region", { name: "Inventory" });
+    const pcSheet = within(await character.findByRole("article", { name: "Wren character sheet" }));
+    await user.click(pcSheet.getByRole("tab", { name: "Gear" }));
+    await user.click(pcSheet.getByRole("button", { name: "Edit inventory" }));
+    const region = await pcSheet.findByRole("region", { name: "Inventory" });
     await user.click(within(region).getByText("Inventory"));
     expect(await within(region).findByRole("rowheader", { name: "Rope" })).toBeVisible();
   });

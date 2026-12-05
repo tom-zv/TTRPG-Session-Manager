@@ -85,13 +85,16 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const create = useCreateMyCharacter(userId, campaignId);
   const update = useUpdateMyCharacter(userId, campaignId);
   const [creatingAnother, setCreatingAnother] = useState(false);
+  const [buildId, setBuildId] = useState<number>();
+  const buildOpen = buildId !== undefined && selectedId === buildId;
+  const mayLeaveBuild = () => sheetNavigation.leaveGuard?.current?.() !== false;
   const [slot, setSlot] = useState<EditSlot | null>(null);
   const slotRef = useRef(slot);
   useEffect(() => {
     slotRef.current = slot;
   }, [slot]);
   useUnloadWarning(slot !== null, () => slotRef.current !== null && isWorthKeeping(slotRef.current));
-  const detailState = useBrowserDetail({ selectedId, keepOpen: slot !== null });
+  const detailState = useBrowserDetail({ selectedId, keepOpen: slot !== null || buildOpen });
 
   // Assignments, the party and inventories change on the GM's side: each time the player comes back to
   // Entities, refresh the list and the open sheet, and reset their inventories. Inventory rows show
@@ -140,6 +143,8 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
     onSelect(id);
   };
   const startCreating = (value: boolean) => {
+    if (!mayLeaveBuild()) return;
+    setBuildId(undefined);
     create.reset();
     setCreatingAnother(value);
   };
@@ -149,7 +154,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
       onSuccess: entity => {
         setCreatingAnother(false);
         choose(entity.templateId);
-        setSlot(editSlotFor(entity));
+        setBuildId(entity.templateId);
       },
     });
   };
@@ -182,6 +187,8 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
             label="My characters"
             selectedId={selectedId}
             onSelect={(id, via) => {
+              if (id !== selectedId && !mayLeaveBuild()) return;
+              if (id !== selectedId) setBuildId(undefined);
               onSelect(id);
               detailState.onRowSelected(id, via);
             }}
@@ -199,8 +206,8 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
           viewer={viewer}
           id={selectedId}
           isActive={isActive}
-          editing={editing !== null}
-          onEdit={entity => setSlot(editSlotFor(entity))}
+          editing={editing !== null || buildOpen}
+          onEdit={() => setBuildId(selectedId)}
           onOpenSheet={detailState.isNarrow ? detailState.open : undefined}
         />
       )}
@@ -245,20 +252,29 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
       scope={scope} campaignId={campaignId} selectedId={selectedId} isActive={isActive}
       eligible={sorted.some(character => character.templateId === selectedId)}
       sheetNavigation={sheetNavigation} onEdit={entity => setSlot(editSlotFor(entity))}
+      onBuildClose={buildOpen ? () => setBuildId(undefined) : undefined}
     />;
   }
 
   const selectedName = sorted.find(character => character.templateId === selectedId)?.name;
   return (
     <BrowserLayout
-      detailState={detailState}
+      detailState={{
+        ...detailState,
+        close: () => {
+          if (!mayLeaveBuild()) return;
+          setBuildId(undefined);
+          setSlot(null);
+          detailState.close();
+        },
+      }}
       list={<div className={styles.column}>{column}</div>}
       detail={detail}
       detailLabel="Character details"
       dialogTitle={selectedName ?? "Character"}
       // A direct link to a character not in the list still opens, to show that it is unavailable.
       // Only while shown: following an inventory link to an item must not leave this dialog over Items.
-      hasSelection={isActive && selectedId !== null && (editing !== null || !creating)}
+      hasSelection={isActive && selectedId !== null}
     />
   );
 };
@@ -269,7 +285,7 @@ type CharacterProps = { viewer: ItemViewer; id: number; isActive: boolean };
 const CharacterCard: React.FC<CharacterProps & {
   /** Its sheet is open for editing in the reader. */
   editing: boolean;
-  onEdit: (character: DnD5eEntityDetails) => void;
+  onEdit: () => void;
   onOpenSheet?: () => void;
 }> = ({ viewer, id, isActive, editing, onEdit, onOpenSheet }) => {
   const { data: character, isLoading } = useMyCharacter(viewer.userId, viewer.campaignId ?? 0, id);
@@ -312,7 +328,7 @@ const CharacterCard: React.FC<CharacterProps & {
       ) : (
         <div className={styles.cardActions}>
           {onOpenSheet && <Button onClick={onOpenSheet}>View sheet</Button>}
-          <Button variant="primary" onClick={() => onEdit(character)}>Edit sheet</Button>
+          <Button variant="primary" onClick={onEdit}>Edit sheet</Button>
         </div>
       )}
     </section>
@@ -327,7 +343,8 @@ const MyCharacterDetail: React.FC<{
   eligible: boolean;
   sheetNavigation: PcSheetNavigation;
   onEdit: (character: DnD5eEntityDetails) => void;
-}> = ({ scope, campaignId, selectedId, isActive, eligible, sheetNavigation, onEdit }) => {
+  onBuildClose?: () => void;
+}> = ({ scope, campaignId, selectedId, isActive, eligible, sheetNavigation, onEdit, onBuildClose }) => {
   const { data: character, error, isLoading } = useMyCharacter(scope.viewer.userId, campaignId, selectedId);
 
   if (selectedId === null) return <p className={`${browserStyles.status} ${browserStyles.selectPrompt}`}>Select a character to see their sheet.</p>;
@@ -341,6 +358,7 @@ const MyCharacterDetail: React.FC<{
       scope={scope}
       entityId={selectedId}
       viewerRole="owner"
+      onBuildClose={onBuildClose}
       {...sheetNavigation}
       headerAction={<ActionMenu label={`Actions for ${character.name}`} items={[
         { label: "Edit stat block", icon: <MdEdit />, onSelect: () => onEdit(character) },

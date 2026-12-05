@@ -130,3 +130,42 @@ test("a first sheet read denied by the server shows the unavailable view", async
   expect(await screen.findByText("This character is not available to you.")).toBeVisible();
   expect(screen.queryByRole("article", { name: /character sheet/ })).not.toBeInTheDocument();
 });
+
+test.each([true, false])("an option deep link opens the Options reader with authoring only for the GM (isGm=%s)", async isGm => {
+  const { arcaneStudies: option } = await import("../pcSheet/testSupport/catalogFixtures.js");
+  server.use(
+    http.get("/api/dnd5e/pc-options", () => json({ rows: [option], total: 1, offset: 0, limit: 25 })),
+    http.get(`/api/dnd5e/pc-options/${option.id}`, () => json(option)),
+  );
+  renderCompendium(`/compendium?option=${option.id}`, isGm);
+  expect(await screen.findByText("Study two traditions and two spells.")).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Options" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("button", { name: /Arcane Studies.*Feat/i })).toHaveAttribute("aria-current", "true");
+  expect(Boolean(screen.queryByRole("button", { name: "New option" }))).toBe(isGm);
+});
+
+test("the GM saves a legacy stat block through its existing PUT and the PC reader reloads the result", async () => {
+  const user = userEvent.setup();
+  let canonical = legacyPc;
+  const reads = serveCharacters(id => id === legacyPc.entity.templateId ? canonical : undefined);
+  const puts: unknown[] = [];
+  server.use(http.put(`/api/dnd5e/entities/${legacyPc.entity.templateId}`, async ({ request }) => {
+    const body = await request.json() as { data: Partial<DnD5eEntityDetails> };
+    puts.push(body);
+    canonical = { ...legacyPc, entity: { ...legacyPc.entity, ...body.data }, revisions: { ...legacyPc.revisions, build: 1 } };
+    return json({ entity: canonical.entity });
+  }));
+  renderCompendium(`/compendium?entity=${legacyPc.entity.templateId}`, true);
+  expect(await sheet(legacyPc.entity.name)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Actions for Old Bram" }));
+  expect(screen.getByRole("menuitem", { name: "Edit build" })).toBeVisible();
+  await user.click(screen.getByRole("menuitem", { name: "Edit stat block" }));
+  const editor = within(screen.getByLabelText("Entity details"));
+  await user.click(editor.getByRole("button", { name: "Edit Name, Old Bram" }));
+  await user.keyboard("Bram at the Ford{Enter}");
+  const beforeSave = reads.length;
+  await user.click(editor.getByRole("button", { name: "Save" }));
+  expect(await sheet("Bram at the Ford")).toBeVisible();
+  expect(puts).toEqual([{ data: expect.objectContaining({ name: "Bram at the Ford" }) }]);
+  expect(reads.length).toBeGreaterThan(beforeSave);
+});

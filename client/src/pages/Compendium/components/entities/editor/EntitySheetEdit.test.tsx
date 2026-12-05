@@ -6,9 +6,13 @@ import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encou
 import { validateDnD5eEntityWrite, type UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
+import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { persistentContext } from "../../pcSheet/testSupport/fixtures.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { Compendium } from "../../Compendium.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
 const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
   templateId,
@@ -288,8 +292,12 @@ describe("sheet edit mode", () => {
     view.unmount();
 
     // A PC has no behaviour settings: its party is chosen per campaign, on the Campaigns page.
+    server.use(http.get(`/api/dnd5e/entities/${bram.templateId}/pc-sheet`, () =>
+      json(projectPcSheet({ entity: bram, context: persistentContext() }))));
     renderSheet(bram.templateId);
-    const pcScope = await startEditing(user, "Bram");
+    await user.click(await within(await screen.findByLabelText("Entity details")).findByRole("button", { name: "Actions for Bram" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit stat block" }));
+    const pcScope = details;
     expect(within(pcScope()).queryByRole("group", { name: "Behaviour settings" })).not.toBeInTheDocument();
     expect(within(pcScope()).queryByRole("checkbox", { name: /Featured NPC/ })).not.toBeInTheDocument();
     expect(within(pcScope()).queryByText("CR")).not.toBeInTheDocument();
