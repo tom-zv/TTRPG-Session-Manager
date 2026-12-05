@@ -18,6 +18,7 @@ import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { EntityFilters } from "./EntityFilters.js";
 import { EntityList } from "./EntityList.js";
 import { EntitySheet } from "./EntitySheet.js";
+import { PcSheetHost, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
 import {
   EntityEditor,
   type EntityEditorHandle,
@@ -49,6 +50,7 @@ import { useCampaignParty } from "src/api/query/useCampaignQueries.js";
 type EntityBrowserProps = {
   /** The signed-in GM; viewer-scoped caches such as inventories are keyed by them. */
   viewer: ItemViewer;
+  sheetNavigation: PcSheetNavigation;
   /** The campaign selected in the shell; its party's PCs carry a Party badge. */
   partyCampaignId: number | null;
   /** The page and tab stay mounted while hidden; load the index the first time this is shown. */
@@ -114,7 +116,7 @@ const isWorthKeepingEntity = (slot: DraftSlot) => isWorthKeeping(slot)
  * loader and shares its cache. Create, edit and duplicate open an edit mode on the sheet; see
  * `EntityEditor`. A draft belongs to the campaign it was started in.
  */
-export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampaignId, isActive, selectedId, onSelect, editing, onEdit, onEditEnd }) => {
+export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavigation, partyCampaignId, isActive, selectedId, onSelect, editing, onEdit, onEditEnd }) => {
   const scope = useMountedViewerScope(viewer);
   const [hasBeenActive, setHasBeenActive] = useState(isActive);
   if (isActive && !hasBeenActive) setHasBeenActive(true);
@@ -267,7 +269,10 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, partyCampa
       }}
     />
   );
-  const detailProps = { selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, canAuthor: !switching };
+  const detailProps = {
+    selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName,
+    canAuthor: !switching, isActive, sheetNavigation,
+  };
 
   let detail: React.ReactNode;
   if (slotShown) {
@@ -461,10 +466,12 @@ type EntityDetailProps = {
   visibilityNotice: (id: number) => React.ReactNode;
   campaignName: (id: number) => string;
   canAuthor: boolean;
+  isActive: boolean;
+  sheetNavigation: PcSheetNavigation;
 };
 
 const EntityDetail: React.FC<EntityDetailProps> = ({
-  summary, selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, canAuthor,
+  summary, selectedId, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, canAuthor, isActive, sheetNavigation,
 }) => {
   // Only a template in the index is loaded; an unknown ID shows a message instead of a failed request.
   const { data: entity, error, isLoading } = useDnD5eEntity(summary?.templateId ?? 0);
@@ -473,11 +480,12 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
   if (!summary) return <p className={browserStyles.status}>That entity is not in the compendium.</p>;
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
   if (isLoading || !entity) return <p className={browserStyles.status}>Loading {summary.name}…</p>;
+  const isPc = entity.role === "pc";
   const headerAction = canAuthor && (
     <ActionMenu
       label={`Actions for ${entity.name}`}
       items={[
-        { label: "Edit", icon: <MdEdit />, onSelect: () => onEdit({ target: entity.templateId, from: null }) },
+        { label: isPc ? "Edit stat block" : "Edit", icon: <MdEdit />, onSelect: () => onEdit({ target: entity.templateId, from: null }) },
         { label: "Duplicate", icon: <MdContentCopy />, onSelect: () => onEdit({ target: "new", from: entity.templateId }) },
         ...visibilityActions(summary),
       ]}
@@ -491,6 +499,22 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
       {visibilityNotice(summary.templateId)}
     </>
   );
+  if (isPc && scope.viewer.campaignId !== null) {
+    if (!isActive || !canAuthor) return null;
+    return (
+      <PcSheetHost
+        key={`${scope.viewer.campaignId}:${entity.templateId}`}
+        scope={scope}
+        entityId={entity.templateId}
+        viewerRole="gm"
+        {...sheetNavigation}
+        headerAction={headerAction}
+        notice={notice}
+        inParty={partyIds.has(entity.templateId)}
+      />
+    );
+  }
+
   // Shown only while the template is eligible; stored items return when it is again.
   const inventory = hasInventory(entity) && <InventorySection entityId={entity.templateId} scope={scope} canEdit />;
   return (

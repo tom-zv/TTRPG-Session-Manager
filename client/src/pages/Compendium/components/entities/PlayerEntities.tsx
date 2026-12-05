@@ -1,4 +1,6 @@
-import React, { useState } from "react";
+import React from "react";
+import type { PlayerEntitiesView } from "../../hooks/useCompendiumUrl.js";
+import type { PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { EntityCatalogBrowser } from "./EntityCatalogBrowser.js";
 import { MyCharactersBrowser } from "./MyCharactersBrowser.js";
@@ -9,11 +11,12 @@ type PlayerEntitiesProps = {
   /** The signed-in player in the selected campaign. */
   viewer: ItemViewer & { campaignId: number };
   isActive: boolean;
+  view: PlayerEntitiesView;
+  onViewChange: (view: PlayerEntitiesView) => void;
+  sheetNavigation: PcSheetNavigation;
   selectedId: number | null;
   onSelect: (id: number | null) => void;
 };
-
-type PlayerEntitiesView = "mine" | "browse";
 
 const VIEWS: ReadonlyArray<{ value: PlayerEntitiesView; label: string }> = [
   { value: "mine", label: "My characters" },
@@ -26,8 +29,7 @@ const VIEWS: ReadonlyArray<{ value: PlayerEntitiesView; label: string }> = [
  * sheets (Browse). The two keep separate reads, so a character the GM hides from browsing stays in
  * My characters. Choosing the other view clears the selection; each browser starts fresh per campaign.
  */
-export const PlayerEntities: React.FC<PlayerEntitiesProps> = ({ viewer, isActive, selectedId, onSelect }) => {
-  const [view, setView] = useState<PlayerEntitiesView>("mine");
+export const PlayerEntities: React.FC<PlayerEntitiesProps> = ({ viewer, isActive, selectedId, onSelect, view, onViewChange, sheetNavigation }) => {
   const campaignKey = `${viewer.userId}:${viewer.campaignId}`;
   return (
     <div className={styles.playerEntities}>
@@ -38,11 +40,7 @@ export const PlayerEntities: React.FC<PlayerEntitiesProps> = ({ viewer, isActive
             type="button"
             className={`${browserStyles.segment} ${view === option.value ? browserStyles.segmentActive : ""}`}
             aria-pressed={view === option.value}
-            onClick={() => {
-              if (option.value === view) return;
-              setView(option.value);
-              onSelect(null);
-            }}
+            onClick={() => onViewChange(option.value)}
           >
             {option.label}
           </button>
@@ -54,6 +52,7 @@ export const PlayerEntities: React.FC<PlayerEntitiesProps> = ({ viewer, isActive
           viewer={viewer}
           campaignId={viewer.campaignId}
           isActive={isActive}
+          sheetNavigation={sheetNavigation}
           selectedId={selectedId}
           onSelect={onSelect}
         />

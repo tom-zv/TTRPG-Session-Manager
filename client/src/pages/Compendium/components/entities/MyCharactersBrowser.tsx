@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { useQueryClient } from "@tanstack/react-query";
 import { FiPlus } from "react-icons/fi";
+import { MdEdit } from "react-icons/md";
 import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, type PlayerCharacterInput } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
@@ -12,6 +13,7 @@ import {
   useMyCharacterSummaries,
   useUpdateMyCharacter,
 } from "../../api/query/useMyCharacterQueries.js";
+import { usePcSheet } from "../../api/query/usePcSheet.js";
 import { MY_CHARACTER_KEYS } from "../../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../../api/query/inventoryKeys.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
@@ -20,7 +22,8 @@ import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { InventorySection } from "./InventorySection.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { EntityList } from "./EntityList.js";
-import { EntitySheet } from "./EntitySheet.js";
+import { ActionMenu } from "../ActionMenu/ActionMenu.js";
+import { PcSheetHost, PcSheetUnavailable, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
 import { PlayerCharacterForm } from "./PlayerCharacterForm.js";
 import { EntityEditor, type EntitySaveProgress } from "./editor/EntityEditor.js";
 import { createEntityDraftState, type EntityDraftState } from "./editor/hooks/useEntityDraft.js";
@@ -36,6 +39,7 @@ type MyCharactersBrowserProps = {
   /** The selected campaign. The Compendium keys this browser by it, so a switch starts fresh. */
   campaignId: number;
   isActive: boolean;
+  sheetNavigation: PcSheetNavigation;
   selectedId: number | null;
   onSelect: (id: number | null) => void;
 };
@@ -70,7 +74,7 @@ const editSlotFor = (entity: DnD5eEntityDetails): EditSlot => ({
  * link to anything else, including their character in another campaign's party, shows the
  * unavailable state. A character hidden from public browsing stays here.
  */
-export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer, campaignId, isActive, selectedId, onSelect }) => {
+export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer, campaignId, isActive, selectedId, onSelect, sheetNavigation }) => {
   const queryClient = useQueryClient();
   const { userId } = viewer;
   const scope = useMountedViewerScope(viewer);
@@ -192,9 +196,9 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
         </div>
       ) : selectedId !== null && (
         <CharacterCard
-          userId={userId}
-          campaignId={campaignId}
+          viewer={viewer}
           id={selectedId}
+          isActive={isActive}
           editing={editing !== null}
           onEdit={entity => setSlot(editSlotFor(entity))}
           onOpenSheet={detailState.isNarrow ? detailState.open : undefined}
@@ -237,7 +241,11 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
       </EmptyState>
     );
   } else {
-    detail = <MyCharacterDetail scope={scope} campaignId={campaignId} selectedId={selectedId} />;
+    detail = <MyCharacterDetail
+      scope={scope} campaignId={campaignId} selectedId={selectedId} isActive={isActive}
+      eligible={sorted.some(character => character.templateId === selectedId)}
+      sheetNavigation={sheetNavigation} onEdit={entity => setSlot(editSlotFor(entity))}
+    />;
   }
 
   const selectedName = sorted.find(character => character.templateId === selectedId)?.name;
@@ -255,7 +263,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   );
 };
 
-type CharacterProps = { userId: number; campaignId: number; id: number };
+type CharacterProps = { viewer: ItemViewer; id: number; isActive: boolean };
 
 /** The focused character at a glance, with the player's actions on it. */
 const CharacterCard: React.FC<CharacterProps & {
@@ -263,10 +271,11 @@ const CharacterCard: React.FC<CharacterProps & {
   editing: boolean;
   onEdit: (character: DnD5eEntityDetails) => void;
   onOpenSheet?: () => void;
-}> = ({ userId, campaignId, id, editing, onEdit, onOpenSheet }) => {
-  const { data: character, isLoading } = useMyCharacter(userId, campaignId, id);
+}> = ({ viewer, id, isActive, editing, onEdit, onOpenSheet }) => {
+  const { data: character, isLoading } = useMyCharacter(viewer.userId, viewer.campaignId ?? 0, id);
+  const { data: sheet } = usePcSheet(viewer, id, { enabled: isActive });
   if (isLoading) return <p className={browserStyles.status}>Loading the character…</p>;
-  if (!character) return null;
+  if (!character || sheet === null) return null;
 
   const walk = character.speeds.walk;
   return (
@@ -283,8 +292,8 @@ const CharacterCard: React.FC<CharacterProps & {
         </div>
       </div>
       <dl className={styles.stats}>
-        <div><dt>AC</dt><dd>{character.ac}</dd></div>
-        <div><dt>Max HP</dt><dd>{character.hp}</dd></div>
+        <div><dt>AC</dt><dd>{sheet?.calculated.ac.total ?? "—"}</dd></div>
+        <div><dt>HP</dt><dd>{sheet ? `${sheet.vitals.currentHp} / ${sheet.vitals.maxHp}` : "—"}</dd></div>
         <div><dt>Speed</dt><dd>{walk === undefined ? "—" : `${walk} ft`}</dd></div>
       </dl>
       <dl className={styles.abilities}>
@@ -310,18 +319,32 @@ const CharacterCard: React.FC<CharacterProps & {
   );
 };
 
-const MyCharacterDetail: React.FC<{ scope: ItemMutationScope; campaignId: number; selectedId: number | null }> = ({ scope, campaignId, selectedId }) => {
+const MyCharacterDetail: React.FC<{
+  scope: ItemMutationScope;
+  campaignId: number;
+  selectedId: number | null;
+  isActive: boolean;
+  eligible: boolean;
+  sheetNavigation: PcSheetNavigation;
+  onEdit: (character: DnD5eEntityDetails) => void;
+}> = ({ scope, campaignId, selectedId, isActive, eligible, sheetNavigation, onEdit }) => {
   const { data: character, error, isLoading } = useMyCharacter(scope.viewer.userId, campaignId, selectedId);
 
   if (selectedId === null) return <p className={`${browserStyles.status} ${browserStyles.selectPrompt}`}>Select a character to see their sheet.</p>;
+  if (!eligible) return <PcSheetUnavailable />;
   if (isLoading) return <p className={browserStyles.status}>Loading the character…</p>;
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
-  // null: missing, not a PC, not (or no longer) run by this player, or not in this campaign's party.
-  // The refreshed response replaces any sheet cached before access was revoked.
-  if (!character) return <p className={browserStyles.status}>This character is not available to you.</p>;
-  return (
-    <EntitySheet entity={character}>
-      <InventorySection entityId={character.templateId} scope={scope} canEdit />
-    </EntitySheet>
+  if (!character) return <PcSheetUnavailable />;
+  return isActive && (
+    <PcSheetHost
+      key={selectedId}
+      scope={scope}
+      entityId={selectedId}
+      viewerRole="owner"
+      {...sheetNavigation}
+      headerAction={<ActionMenu label={`Actions for ${character.name}`} items={[
+        { label: "Edit stat block", icon: <MdEdit />, onSelect: () => onEdit(character) },
+      ]} />}
+    />
   );
 };
