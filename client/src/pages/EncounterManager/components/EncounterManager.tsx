@@ -94,6 +94,21 @@ function useRefreshOnReturn(isShown: boolean, campaignId: number, encounterId: n
   }, [isShown, campaignId, encounterId, queryClient, userId]);
 }
 
+/**
+ * The list's entity counts come from the server, and board operations that add or remove copies
+ * without changing the phase do not refresh them. Leaving a board for the list (Exit, Back or a
+ * link) reads the list again.
+ */
+function useRefreshAfterBoard(encounterId: number | null) {
+  const queryClient = useQueryClient();
+  const previous = useRef(encounterId);
+  useEffect(() => {
+    const left = previous.current !== null && encounterId === null;
+    previous.current = encounterId;
+    if (left) void queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.summaries() });
+  }, [encounterId, queryClient]);
+}
+
 const CampaignPrep: React.FC<{
   campaign: CampaignDTO;
   encounterId: number | null;
@@ -107,6 +122,7 @@ const CampaignPrep: React.FC<{
   const isGm = Boolean(useAuth().currentUser?.isGm);
   const { encounterSummaries } = useDataSummaries(system, campaign.id);
   useRefreshOnReturn(isShown, campaign.id, encounterId);
+  useRefreshAfterBoard(encounterId);
 
   if (encounterId !== null) {
     return (

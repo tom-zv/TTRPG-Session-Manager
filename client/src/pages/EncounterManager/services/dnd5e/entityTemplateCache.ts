@@ -1,6 +1,7 @@
 import type { QueryClient, QueryFilters } from "@tanstack/react-query";
-import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDetails, DnD5eEntityState, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { isFeaturedNpc, type EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
 import { invalidatePcSheetsForEntity } from "src/pages/Compendium/api/query/usePcSheet.js";
@@ -151,24 +152,72 @@ export function removeTemplateCache(queryClient: QueryClient, id: number): void 
 
 // Serialize explicit refreshes so a notification during a join refresh is never lost.
 const refreshes = new WeakMap<QueryClient, Promise<void>>();
+function queueRefresh(queryClient: QueryClient, work: () => Promise<void>): Promise<void> {
+  const refresh = (refreshes.get(queryClient) ?? Promise.resolve()).catch(() => {}).then(work);
+  refreshes.set(queryClient, refresh);
+  return refresh;
+}
+
+/** Details first, then the summaries that already list them, then the maps composed from them. */
+async function refreshTemplateIds(queryClient: QueryClient, ids: number[]): Promise<void> {
+  if (!ids.length) return;
+  for (const id of ids) {
+    void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.template(id) });
+    void queryClient.invalidateQueries({ queryKey: ENTITY_KEYS.template(id), refetchType: "none" });
+  }
+  const templates = await loadEntityTemplates(queryClient, ids);
+  updateSummaries(queryClient, Object.values(templates));
+  // The join publishes its state only after this completes. Do not patch/cancel maps here.
+  await queryClient.invalidateQueries({ queryKey: templateQueries });
+}
+
 export function refreshDnD5eEncounterTemplates(
   queryClient: QueryClient,
   encounterState: DnD5eEncounterState,
   templateId?: number
 ): Promise<void> {
-  const refresh = (refreshes.get(queryClient) ?? Promise.resolve()).catch(() => {}).then(async () => {
-    const ids = templateId !== undefined ? [templateId]
-      : [...new Set(encounterState.entityStates.map(entity => entity.templateId))];
-    if (!ids.length) return;
-    for (const id of ids) {
-      void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.template(id) });
-      void queryClient.invalidateQueries({ queryKey: ENTITY_KEYS.template(id), refetchType: "none" });
+  return queueRefresh(queryClient, () => refreshTemplateIds(queryClient, templateId !== undefined ? [templateId]
+    : [...new Set(encounterState.entityStates.map(entity => entity.templateId))]));
+}
+
+/**
+ * Every cached template, summary list and encounter map reads again, in that order, for a write
+ * whose templates are unknown here: one that released another board's PCs. Older reads in flight
+ * are canceled, so none of them can land after the write and count as current.
+ */
+export function refreshAllEntityTemplates(queryClient: QueryClient): Promise<void> {
+  return queueRefresh(queryClient, async () => {
+    for (const queryKey of [[...ENTITY_KEYS.all, "template"], ENTITY_KEYS.summaryLists(), templateQueries]) {
+      await queryClient.cancelQueries({ queryKey });
+      await queryClient.invalidateQueries({ queryKey });
     }
-    const templates = await loadEntityTemplates(queryClient, ids);
-    updateSummaries(queryClient, Object.values(templates));
-    // The join publishes its state only after this completes. Do not patch/cancel maps here.
-    await queryClient.invalidateQueries({ queryKey: templateQueries });
   });
-  refreshes.set(queryClient, refresh);
-  return refresh;
+}
+
+/** Unless its cached template says otherwise, a removed copy may be a PC's. */
+const mayBePc = (queryClient: QueryClient, entity: DnD5eEntityState) =>
+  entity.pcCarryRevision !== undefined || (cachedTemplate(queryClient, entity.templateId)?.role ?? "pc") === "pc";
+
+/**
+ * Releasing a PC from a board writes the HP it carried to the character, and no template signal
+ * follows (see "Entities, party and carried HP" in the live-sync note). An accepted operation
+ * releases on End (every PC on the board), on removal of a running PC copy (which the new state no
+ * longer holds) and on Start, which replaces the campaign's selected board, whose PCs are unknown
+ * here. Those templates read again. Other operations, damage included, release nothing.
+ */
+export function refreshReleasedPcTemplates(
+  queryClient: QueryClient,
+  before: DnD5eEncounterState,
+  after: DnD5eEncounterState,
+  events: readonly DnD5eEncounterEvent[]
+): Promise<void> | undefined {
+  if (before.phase === "setup" && after.phase === "running") return refreshAllEntityTemplates(queryClient);
+  if (before.phase !== "running") return undefined;
+  const released = after.phase === "ended"
+    ? before.entityStates
+    : events.flatMap(event => event.type === "removeEntity"
+      ? before.entityStates.filter(entity => entity.instanceId === event.values.instanceId)
+      : []);
+  const ids = [...new Set(released.filter(entity => mayBePc(queryClient, entity)).map(entity => entity.templateId))];
+  return ids.length ? queueRefresh(queryClient, () => refreshTemplateIds(queryClient, ids)) : undefined;
 }

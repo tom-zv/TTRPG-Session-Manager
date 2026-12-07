@@ -8,6 +8,7 @@ import type { DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.j
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
+import { PC_SHEET_KEYS } from "src/pages/Compendium/api/query/pcSheetKeys.js";
 import { Campaigns } from "./Campaigns.js";
 
 const gm = testUser({ id: 1, username: "table-gm", isGm: true });
@@ -288,10 +289,12 @@ describe("level party up", () => {
     const error = await dialog.findByRole("alert");
     expect(error).toHaveTextContent("Bram is no longer in the party.");
     expect(error).toHaveTextContent("Cora is already level 20.");
+    // The levels were read again and came back unchanged.
+    expect(reads).toBe(2);
     expect(await rowsOf(dialog)).toEqual(before);
   });
 
-  test("a failed grant keeps the dialog open with the message and its rows, and sends nothing else", async () => {
+  test("a failed grant keeps the dialog open with the message and its rows, reads the levels again and sends nothing else", async () => {
     const user = userEvent.setup();
     answerGrant = () => apiError(500, "The party could not be levelled.");
     renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
@@ -303,7 +306,78 @@ describe("level party up", () => {
     expect(screen.getByRole("dialog", { name: "Level up the Ashes party" })).toBeInTheDocument();
     expect(await rowsOf(dialog)).toEqual(before);
     expect(grants).toHaveLength(1);
-    expect(reads).toBe(1);
+    // The reconciliation read, since a failure can follow committed grants.
+    expect(reads).toBe(2);
+  });
+
+  test("a grant that fails after granting Bram offers only what is still missing, and reads the requested sheets again", async () => {
+    const user = userEvent.setup();
+    // The server grants one character at a time: Bram's commits, then Cora's hits a revision conflict.
+    // The levels are read again after that, held until released.
+    let releaseRead = () => {};
+    answerGrant = grant => {
+      void applyGrant({ grants: grant.grants.slice(0, 1) });
+      const held = new Promise<void>(resolve => { releaseRead = resolve; });
+      server.use(http.get("/api/dnd5e/party-levels", async () => {
+        reads += 1;
+        await held;
+        return json({ party: levels });
+      }));
+      return apiError(409, "Cora's sheet changed meanwhile.");
+    };
+    const { queryClient } = renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+    const viewer = { userId: gm.id, isGm: true, campaignId: ashes.id };
+    queryClient.setQueryData(PC_SHEET_KEYS.detail(viewer, 100), { entityId: 100 });
+    queryClient.setQueryData(PC_SHEET_KEYS.detail(viewer, 102), { entityId: 102 });
+
+    const dialog = await openDialog(user);
+    await rowsOf(dialog);
+    await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+    await waitFor(() => expect(reads).toBe(2));
+    // Until that read answers, the earlier offer (Bram to level 3) cannot be sent again.
+    await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+    expect(grants).toHaveLength(1);
+    releaseRead();
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Cora's sheet changed meanwhile.");
+    expect(await rowsOf(dialog)).toEqual([
+      ["Bram", "bram-player", "2 → 4, 1 level not walked yet"],
+      ["Cora", "cora-player", "2 → 4, 1 level not walked yet"],
+      ["Dax", "dax-player", "20 (maximum)"],
+    ]);
+    expect(grants).toHaveLength(1);
+    expect([100, 102].map(id => queryClient.getQueryState(PC_SHEET_KEYS.detail(viewer, id))?.isInvalidated)).toEqual([true, true]);
+
+    // A retry sends Bram's next level, never the level 3 already granted.
+    answerGrant = applyGrant;
+    await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+    expect(await dialog.findByRole("status")).toHaveTextContent("Levels granted");
+    expect(grants[1]).toEqual({ grants: [{ entityId: 100, toLevel: 4 }, { entityId: 102, toLevel: 4 }] });
+  });
+
+  test("when the read after a failed grant also fails, no earlier offer can be sent again", async () => {
+    const user = userEvent.setup();
+    // Both grants commit, then the server's final read fails; so does the next read of the levels.
+    answerGrant = grant => {
+      void applyGrant(grant);
+      server.use(http.get("/api/dnd5e/party-levels", () => {
+        reads += 1;
+        return apiError(500, "The levels could not be read.");
+      }));
+      return apiError(500, "The party could not be levelled.");
+    };
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+
+    const dialog = await openDialog(user);
+    await rowsOf(dialog);
+    await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+    await waitFor(() => expect(dialog.getAllByRole("alert").map(alert => alert.textContent)).toEqual([
+      "The levels could not be read.", "The party could not be levelled.",
+    ]));
+    expect(dialog.queryByRole("table", { name: "Party levels" })).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Grant levels" })).toBeDisabled();
+    await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+    expect(grants).toHaveLength(1);
+    expect(reads).toBe(2);
   });
 
   test("a party all at level 20 cannot be granted, and an empty party says why the button is disabled", async () => {

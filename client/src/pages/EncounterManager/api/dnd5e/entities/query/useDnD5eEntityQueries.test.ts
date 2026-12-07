@@ -1,15 +1,18 @@
 import { act, waitFor } from "@testing-library/react";
 import { http } from "msw";
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import type { QueryClient } from "@tanstack/react-query";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
+import { useArchiveCampaign } from "src/api/query/useCampaignQueries.js";
 import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderHookWithProviders } from "src/test/render.js";
+import { renderHookWithProviders, testUser } from "src/test/render.js";
+import { useEncounterEntityTemplates } from "../../encounters/query/useDnD5eEncounterQueries.js";
+import { useDeleteDnD5eEncounter } from "../../encounters/query/useDnD5eEncounterMutations.js";
 import { ENTITY_KEYS } from "./keys.js";
-import { useDeleteDnD5eEntity, useUpdateDnD5eEntity } from "./useDnD5eEntityQueries.js";
+import { useDeleteDnD5eEntity, useDnD5eEntity, useDnD5eEntitySummaries, useUpdateDnD5eEntity } from "./useDnD5eEntityQueries.js";
 
 const bram: DnD5eEntityDetails = {
   templateId: 11,
@@ -65,5 +68,60 @@ describe("entity mutations and assigned-PC caches", () => {
     await act(() => result.current.mutateAsync({ id: bram.templateId, campaignId: CAMPAIGN_ID }));
 
     await waitFor(() => expect(isMarkedForRefresh(queryClient)).toEqual([true, true, true]));
+  });
+});
+
+describe("writes that release a selected board's PCs", () => {
+  const gm = testUser({ id: 1, isGm: true });
+  // A board map other than the released one: this client cannot know which PCs the write released.
+  const OTHER_BOARD = 302;
+  let storedHp: number;
+
+  beforeEach(() => {
+    storedHp = 30;
+    // The release commits the 40 max HP the board carried before answering.
+    const released = () => { storedHp = 40; };
+    server.use(
+      http.get("/api/dnd5e/entities/summary", () => json({ entities: [{
+        templateId: bram.templateId, name: bram.name, role: bram.role, hp: storedHp, size: bram.size,
+        featuredNpc: false, source: bram.source, imported: false, locallyEdited: false,
+      }] })),
+      http.post("/api/dnd5e/entities/batch", () => json({ entities: [{ ...bram, hp: storedHp }] })),
+      http.delete("/api/dnd5e/encounters/:id", () => {
+        released();
+        return json({ success: true });
+      }),
+      http.post("/api/campaigns/:id/archive", () => {
+        released();
+        return json({ campaign: { id: CAMPAIGN_ID, name: "Ashes", description: "", driveUrl: null, archived: true } });
+      }),
+      http.get("/api/campaigns", () => json({ campaigns: [] })),
+    );
+  });
+
+  /** Bram's list entry, detail and place on a board, as the screens read them, beside the write. */
+  async function renderViews<T>(useRelease: () => T) {
+    const rendered = renderHookWithProviders(() => ({
+      release: useRelease(),
+      summaries: useDnD5eEntitySummaries(CAMPAIGN_ID),
+      detail: useDnD5eEntity(bram.templateId),
+      map: useEncounterEntityTemplates(OTHER_BOARD, [bram.templateId]),
+    }), { user: gm, sessionToken: "gm-token" });
+    const views = () => [rendered.result.current.summaries.data?.[0]?.hp, rendered.result.current.detail.data?.hp,
+      rendered.result.current.map.data?.[bram.templateId]?.hp];
+    await waitFor(() => expect(views()).toEqual([30, 30, 30]));
+    return { result: rendered.result, views };
+  }
+
+  test("deleting the selected encounter brings Bram's list entry, detail and board map to the HP the board carried", async () => {
+    const { result, views } = await renderViews(useDeleteDnD5eEncounter);
+    await act(() => result.current.release.mutateAsync({ id: 301, campaignId: CAMPAIGN_ID }));
+    await waitFor(() => expect(views()).toEqual([40, 40, 40]));
+  });
+
+  test("archiving the campaign brings Bram's list entry, detail and board map to the HP the board carried", async () => {
+    const { result, views } = await renderViews(() => useArchiveCampaign(CAMPAIGN_ID));
+    await act(() => result.current.release.mutateAsync());
+    await waitFor(() => expect(views()).toEqual([40, 40, 40]));
   });
 });

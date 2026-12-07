@@ -19,15 +19,24 @@ export function usePartyLevels(viewer: CampaignViewer, options: { enabled?: bool
 
 /**
  * Grants the levels sent. The answer replaces the party's levels, and the granted characters'
- * sheets read again, so an open sheet offers the level up.
+ * sheets read again, so an open sheet offers the level up. The server grants one character at a
+ * time, so a failure can follow committed grants: the party's levels and every requested sheet then
+ * read again before the error settles, and a retry offers only what is still missing. The write
+ * itself is never retried.
  */
 export function useGrantPartyLevels(viewer: CampaignViewer) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (grant: PcPartyLevelGrant) => PcSheetApi.grantPartyLevels(viewer.campaignId, grant),
+    retry: false,
     onSuccess: (answer: PcPartyLevels, grant) => {
       queryClient.setQueryData(PC_SHEET_KEYS.partyLevels(viewer), answer);
       for (const { entityId } of grant.grants) invalidatePcSheetsForEntity(queryClient, entityId);
+    },
+    onError: async (_error, grant) => {
+      for (const { entityId } of grant.grants) invalidatePcSheetsForEntity(queryClient, entityId);
+      // Cancels a read started before the write; a failed read leaves no offer to send again.
+      await queryClient.invalidateQueries({ queryKey: PC_SHEET_KEYS.partyLevels(viewer), exact: true });
     },
   });
 }

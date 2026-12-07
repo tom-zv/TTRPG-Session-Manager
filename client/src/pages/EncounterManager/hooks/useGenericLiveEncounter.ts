@@ -32,6 +32,11 @@ export interface LiveEncounterConfig<
   system: T;
   /** Bring the cached entity templates of this state up to date; all of them, or just one. */
   refreshTemplates?: (queryClient: QueryClient, encounterState: TState, templateId?: number) => Promise<void>;
+  /**
+   * After an accepted operation changed the state: refresh what the operation changed outside it,
+   * which only the system can tell (a DnD5e End writes carried HP to the characters).
+   */
+  afterOperation?: (queryClient: QueryClient, before: TState, after: TState, events: readonly TEvent[]) => Promise<void> | undefined;
   queryKeys: QueryKeyProvider & { stats?: (encounterId: number) => readonly unknown[] };
   /**
    * `details`: the encounter's metadata when the caller already has it (the player board gets it
@@ -74,6 +79,7 @@ export function useGenericLiveEncounter<
     queryKeys,
     useComposedEncounter,
     refreshTemplates,
+    afterOperation,
   } = config;
 
   const { encounter, isLoading } = useComposedEncounter(encounterId, campaignId, details);
@@ -202,11 +208,18 @@ export function useGenericLiveEncounter<
       getVersion: () => getState()?.version,
       isReady: () => isCurrentSession() && isLifecycleReadyRef.current,
       apply: (operation) => {
-        const phaseBefore = getState()?.phase;
+        const before = getState();
+        const phaseBefore = before?.phase;
         actionsRef.current?.applyOperation(operation.appliedEvents, operation.version);
         setLastOperation(operation);
+        const after = getState();
+        if (before && after && after !== before) {
+          void afterOperation?.(queryClient, before, after, operation.appliedEvents)?.catch((error: unknown) => {
+            if (isCurrentSession()) setLifecycleError(error instanceof Error ? error.message : "Failed to refresh entity templates");
+          });
+        }
         // The encounter list shows a status derived from the phase.
-        const phaseAfter = getState()?.phase;
+        const phaseAfter = after?.phase;
         if (phaseAfter !== phaseBefore) {
           void queryClient.invalidateQueries({ queryKey: queryKeys.summaries() });
           // An End adds the fight to the campaign's history, a reset takes it out.
@@ -323,7 +336,7 @@ export function useGenericLiveEncounter<
       // Without a session nothing keeps the cached state current, so it must not be shown again.
       queryClient.removeQueries({ queryKey: stateKey, exact: true });
     };
-  }, [encounterId, campaignId, isGm, queryClient, queryKeys, refreshTemplates]);
+  }, [encounterId, campaignId, isGm, queryClient, queryKeys, refreshTemplates, afterOperation]);
 
   return {
     encounter,

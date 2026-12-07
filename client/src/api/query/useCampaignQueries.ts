@@ -19,6 +19,7 @@ import {
   restoreCampaign,
   updateCampaign,
 } from "../campaignsApi.js";
+import { refreshAllEntityTemplates } from "src/pages/EncounterManager/services/dnd5e/entityTemplateCache.js";
 import { CAMPAIGN_KEYS } from "./keys.js";
 
 /** The campaigns this account can open. Read again on each mount: a GM may change a roster elsewhere. */
@@ -137,8 +138,13 @@ export function useUpdateCampaign(campaignId: number) {
 }
 
 export function useArchiveCampaign(campaignId: number) {
+  const queryClient = useQueryClient();
   const invalidate = useInvalidateCampaigns();
-  return useMutation({ mutationFn: () => archiveCampaign(campaignId), onSuccess: invalidate });
+  return useMutation({
+    mutationFn: () => archiveCampaign(campaignId),
+    // Archiving finalizes the selected board, which writes the HP its PCs carried to their characters.
+    onSuccess: () => Promise.all([invalidate(), refreshAllEntityTemplates(queryClient)]),
+  });
 }
 
 export function useRestoreCampaign(campaignId: number) {

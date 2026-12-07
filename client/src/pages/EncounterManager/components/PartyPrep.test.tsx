@@ -13,6 +13,7 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { AppRoutes } from "src/app/router.js";
+import { useNavigate } from "react-router-dom";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 vi.mock("src/pages/SoundManager/components/SoundManager.js", () => ({ default: () => null }));
@@ -198,5 +199,56 @@ describe("Add party in GM prep", () => {
     await waitFor(() => expect(addPartyButton()).toHaveAttribute("title", expect.stringContaining("Campaigns page")));
     expect(addPartyButton()).toBeDisabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("encounter list counts after prep", () => {
+  /** The browser's Back button. */
+  const HistoryBack = () => {
+    const navigate = useNavigate();
+    return <button type="button" onClick={() => void navigate(-1)}>History back</button>;
+  };
+  const entityCount = () => {
+    const table = within(encounterPage().getByRole("table"));
+    const column = table.getAllByRole("columnheader").findIndex(header => header.textContent === "Entities");
+    const row = table.getByRole("row", { name: /Ambush at the ford/ });
+    return within(row).getAllByRole("cell")[column].textContent;
+  };
+  const operation = (version: number, appliedEvents: EncounterOperation["appliedEvents"]): EncounterOperation => ({
+    encounterId: ambush.id, operationId: `op-${version}`, version, createdAt: "2026-11-29T00:00:00.000Z", appliedEvents,
+  });
+
+  test("copies added and removed without a phase change show in the count after Exit and after Back", async () => {
+    const user = userEvent.setup();
+    // The server's count of copies on the board.
+    let copies = 2;
+    server.use(http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{ ...ambush, entityCount: copies }] })));
+    renderWithProviders(<><AppRoutes /><HistoryBack /></>, { route: `/encounter-manager/${ashes.id}`, user: gm, sessionToken: "gm-token" });
+    await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
+    await waitFor(() => expect(entityCount()).toBe("2"));
+
+    await user.click(encounterPage().getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(addPartyButton()).toBeEnabled());
+    await user.click(addPartyButton());
+    copies = 3;
+    await act(async () => {
+      const socket = fakeSocket("/encounter");
+      socket.serverEmit("encounter:operation", operation(4, [{ type: "addEntity", values: { templateId: aria.templateId, name: "Aria", hp: 40 } }]));
+      socket.ack("encounter:request", { success: true });
+    });
+    expect(await encounterPage().findByRole("button", { name: /Initiative value Aria/ })).toBeInTheDocument();
+    await user.click(encounterPage().getByRole("button", { name: "Exit encounter" }));
+    await waitFor(() => expect(entityCount()).toBe("3"));
+
+    await user.click(encounterPage().getByRole("button", { name: "Open" }));
+    expect(await encounterPage().findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
+    expect(await encounterPage().findByRole("button", { name: /Initiative value Goblin/ })).toBeInTheDocument();
+    copies = 1;
+    await act(async () => {
+      fakeSocket("/encounter").serverEmit("encounter:operation", operation(4, [{ type: "removeEntity", values: { instanceId: 1 } }]));
+    });
+    await waitFor(() => expect(encounterPage().queryByRole("button", { name: /Initiative value Goblin/ })).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "History back" }));
+    await waitFor(() => expect(entityCount()).toBe("1"));
   });
 });
