@@ -7,7 +7,7 @@ import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, testUser } from "src/test/render.js";
 import { nerisVoss, reprojectSheet } from "../../components/pcSheet/testSupport/fixtures.js";
 import { SPELL_KEYS } from "./keys.js";
-import { PC_CATALOG_KEYS } from "./pcSheetKeys.js";
+import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
 import {
   useCreatePcCatalogOption, useDeletePcCatalogOption, usePcCatalogDetail, usePcCatalogList, usePcCatalogUsage, useSetPcCatalogVisibility,
 } from "./usePcCatalog.js";
@@ -109,7 +109,7 @@ describe("PC catalog scoped data", () => {
     });
   });
 
-  test("deleting an open option refreshes the list without reading the deleted option again", async () => {
+  test.each([true, false])("deleting an option refreshes the list without rereading the deleted option (editor open: %s)", async open => {
     let deleted = false;
     const reads: string[] = [];
     server.use(
@@ -134,27 +134,87 @@ describe("PC catalog scoped data", () => {
     await waitFor(() => expect(result.current.detail.data?.name).toBe("Ward"));
     await waitFor(() => expect(result.current.usage.isSuccess && result.current.otherUsage.isSuccess).toBe(true));
     const before = reads.length;
-    await act(() => result.current.remove.mutateAsync({ scope, id: 1, cascade: false }));
+    await act(() => result.current.remove.mutateAsync({ scope: { viewer: gm, isCurrent: () => open }, id: 1, cascade: false }));
     rerender();
     await waitFor(() => expect(result.current.list.data?.total).toBe(0));
     expect(result.current.detail.fetchStatus).toBe("idle");
     await waitFor(() => expect(reads.slice(before)).toEqual(["usage of 2"]));
   });
 
-  test("a write answered after its section closed leaves the list stale for the next visit", async () => {
-    let names = ["Old"];
+  test("after the editor closes, active readers refresh and inactive lists and sheets wait for the next visit", async () => {
+    let created = false;
     server.use(
-      http.get("/api/dnd5e/pc-options", () => json({ rows: names.map(name => ({ ...parent, name })), total: names.length, offset: 0, limit: 25 })),
+      http.get("/api/dnd5e/pc-options", () => json({ rows: created ? [parent] : [], total: Number(created) })),
       http.post("/api/dnd5e/pc-options", () => {
-        names = ["New"];
+        created = true;
         return json(parent);
       }),
     );
     const { result, queryClient } = renderHookWithProviders(() => ({ list: usePcCatalogList(gm), create: useCreatePcCatalogOption() }));
-    await waitFor(() => expect(result.current.list.data?.rows[0].name).toBe("Old"));
+    await waitFor(() => expect(result.current.list.data?.rows).toEqual([]));
+    const inactive = PC_CATALOG_KEYS.list(gm, { q: "Ward" });
+    const sheet = PC_SHEET_KEYS.detail(gm, nerisVoss.entity.templateId);
+    queryClient.setQueryData(inactive, { rows: [], total: 0 });
+    queryClient.setQueryData(sheet, nerisVoss);
     await act(() => result.current.create.mutateAsync({ scope: { ...scope, isCurrent: () => false }, input: { kind: "class", name: "Ward" } }));
-    expect(result.current.list.data?.rows[0].name).toBe("Old");
-    expect(queryClient.getQueryState(PC_CATALOG_KEYS.list(gm, {}))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(inactive)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(sheet)?.isInvalidated).toBe(true);
+    await waitFor(() => expect(result.current.list.data?.rows).toEqual([parent]));
+  });
+
+  test("closing during cancellation of an old catalog read still refreshes the sheet and the list", async () => {
+    let open = true;
+    let created = false;
+    let reading = false;
+    server.use(
+      http.get("/api/dnd5e/pc-options", async ({ request }) => {
+        if (created) return json({ rows: [parent], total: 1 });
+        reading = true;
+        await new Promise<void>(resolve => request.signal.addEventListener("abort", () => {
+          open = false;
+          resolve();
+        }));
+        return json({ rows: [], total: 0 });
+      }),
+      http.post("/api/dnd5e/pc-options", () => {
+        created = true;
+        return json(parent);
+      }),
+    );
+    const { result, queryClient } = renderHookWithProviders(() => ({ list: usePcCatalogList(gm), create: useCreatePcCatalogOption() }));
+    const sheet = PC_SHEET_KEYS.detail(gm, nerisVoss.entity.templateId);
+    queryClient.setQueryData(sheet, nerisVoss);
+    await waitFor(() => expect(reading).toBe(true));
+    await act(() => result.current.create.mutateAsync({ scope: { viewer: gm, isCurrent: () => open }, input: { kind: "class", name: "Ward" } }));
+    expect(open).toBe(false);
+    expect(queryClient.getQueryState(sheet)?.isInvalidated).toBe(true);
+    await waitFor(() => expect(result.current.list.data?.rows).toEqual([parent]));
+  });
+
+  test("two visibility replies in reverse order leave the server's latest option visible", async () => {
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let stored = parent;
+    server.use(
+      http.get("/api/dnd5e/pc-options/1", () => json(stored)),
+      http.put("/api/dnd5e/pc-options/1/visibility", async ({ request }) => {
+        const { hidden } = await request.json() as { hidden: boolean };
+        const answer = { ...parent, placement: { campaignId: 1, hidden } };
+        stored = answer;
+        if (hidden) await held;
+        return json(answer);
+      }),
+    );
+    const { result } = renderHookWithProviders(() => ({ detail: usePcCatalogDetail(gm, 1), write: useSetPcCatalogVisibility() }));
+    await waitFor(() => expect(result.current.detail.data).toEqual(parent));
+    const save = (hidden: boolean) => result.current.write.mutateAsync({ scope, id: 1, input: { hidden } });
+    let earlier: ReturnType<typeof save> | undefined;
+    act(() => { earlier = save(true); });
+    await waitFor(() => expect(stored).toMatchObject({ placement: { hidden: true } }));
+    await act(() => save(false));
+    await waitFor(() => expect(result.current.detail.data).toMatchObject({ placement: { hidden: false } }));
+    await act(async () => { release(); await earlier; });
+    expect(result.current.detail.data).toMatchObject({ placement: { hidden: false } });
   });
 
   test("a player without a campaign cannot query private catalog options", async () => {

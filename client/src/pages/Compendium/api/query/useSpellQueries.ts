@@ -91,6 +91,7 @@ export function useCreateSpell() {
     }) => SpellApi.createSpell(input, placement, scope.viewer.campaignId, derivedFromId),
     onSuccess: (spell, { placement, scope }) => {
       void refreshSources(queryClient);
+      refreshUsage(queryClient);
       return reconcileSpellWrite(queryClient, scope, {
         id: spell.id, spell, shared: reachesOtherCampaigns(placement.campaignIds),
       });
@@ -186,6 +187,7 @@ export function useDuplicateSpell() {
       SpellApi.duplicateSpell(id, input, scope.viewer.campaignId),
     onSuccess: (spell, { scope }) => {
       void refreshSources(queryClient);
+      refreshUsage(queryClient);
       return reconcileSpellWrite(queryClient, scope, {
         id: spell.id, spell, shared: reachesOtherCampaigns(spell.gm?.campaignIds),
       });

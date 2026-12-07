@@ -70,19 +70,15 @@ export function forgetOtherPcCatalogScopes(queryClient: QueryClient, viewer: Ite
 }
 
 /** `deletedId`: the option the write deleted. Its open detail is not read again, which could only answer 404. */
-async function refreshCatalog(queryClient: QueryClient, scope: ItemMutationScope, deletedId?: number) {
+async function refreshCatalog(queryClient: QueryClient, deletedId?: number) {
   void refreshSources(queryClient);
   refreshUsage(queryClient, deletedId);
-  if (!scope.isCurrent()) {
-    // The section closed before the answer came. Nothing refetches now, but the next visit reads again.
-    await queryClient.invalidateQueries({ queryKey: PC_CATALOG_KEYS.all, refetchType: "none" });
-    return;
-  }
+  // The mutation never installs its answer. Each enabled reader fetches in its own scope,
+  // even if the submitting editor closes before the reply or during cancellation.
   await Promise.all([
     queryClient.cancelQueries({ queryKey: PC_CATALOG_KEYS.all }),
     queryClient.cancelQueries({ queryKey: PC_SHEET_KEYS.all }),
   ]);
-  if (!scope.isCurrent()) return;
   const isDeleted = ({ queryKey }: { queryKey: readonly unknown[] }) =>
     deletedId !== undefined && queryKey.at(-2) === "detail" && queryKey.at(-1) === deletedId;
   // The reader still shows the deleted option until it closes, so its query is only marked stale:
@@ -100,7 +96,7 @@ export function useCreatePcCatalogOption() {
   return useMutation({
     mutationFn: ({ scope, input }: { scope: ItemMutationScope; input: PcCatalogCreateInput }) =>
       PcCatalogApi.create(scope.viewer.campaignId, input),
-    onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
+    onSuccess: () => refreshCatalog(queryClient),
   });
 }
 
@@ -109,8 +105,8 @@ export function useUpdatePcCatalogOption() {
   return useMutation({
     mutationFn: ({ scope, id, input }: { scope: ItemMutationScope; id: number; input: PcCatalogOptionInput }) =>
       PcCatalogApi.update(scope.viewer.campaignId, id, input),
-    onSuccess: async ({ renamed }, { scope }) => {
-      await refreshCatalog(queryClient, scope);
+    onSuccess: async ({ renamed }) => {
+      await refreshCatalog(queryClient);
       await refreshAfterRename(queryClient, renamed);
     },
   });
@@ -121,7 +117,7 @@ export function useSetPcCatalogVisibility() {
   return useMutation({
     mutationFn: ({ scope, id, input }: { scope: ItemMutationScope; id: number; input: PcCatalogVisibilityInput }) =>
       PcCatalogApi.setVisibility(scope.viewer.campaignId, id, input),
-    onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
+    onSuccess: () => refreshCatalog(queryClient),
   });
 }
 
@@ -130,8 +126,8 @@ export function useResetPcCatalogOption() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ scope, id }: { scope: ItemMutationScope; id: number }) => PcCatalogApi.reset(scope.viewer.campaignId, id),
-    onSuccess: async ({ renamed }, { scope }) => {
-      await refreshCatalog(queryClient, scope);
+    onSuccess: async ({ renamed }) => {
+      await refreshCatalog(queryClient);
       await refreshAfterRename(queryClient, renamed);
     },
   });
@@ -143,7 +139,7 @@ export function useDuplicatePcCatalogOption() {
   return useMutation({
     mutationFn: ({ scope, id, input }: { scope: ItemMutationScope; id: number; input: PcCatalogDuplicateInput }) =>
       PcCatalogApi.duplicate(scope.viewer.campaignId, id, input),
-    onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
+    onSuccess: () => refreshCatalog(queryClient),
   });
 }
 
@@ -156,7 +152,7 @@ export function useDeletePcCatalogOption() {
   return useMutation({
     mutationFn: ({ scope, id, cascade, expected }: { scope: ItemMutationScope; id: number; cascade: boolean; expected?: number }) =>
       PcCatalogApi.remove(scope.viewer.campaignId, id, cascade, expected),
-    onSuccess: (_answer, { scope, id }) => refreshCatalog(queryClient, scope, id),
+    onSuccess: (_answer, { id }) => refreshCatalog(queryClient, id),
   });
 }
 
@@ -166,6 +162,6 @@ export function useSetPcCatalogCampaigns() {
   return useMutation({
     mutationFn: ({ scope, id, campaignIds }: { scope: ItemMutationScope; id: number; campaignIds: CompendiumCampaigns }) =>
       PcCatalogApi.setCampaigns(scope.viewer.campaignId, id, campaignIds),
-    onSuccess: (_answer, { scope }) => refreshCatalog(queryClient, scope),
+    onSuccess: () => refreshCatalog(queryClient),
   });
 }

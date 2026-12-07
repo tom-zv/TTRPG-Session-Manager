@@ -1,13 +1,20 @@
 import { act, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, test } from "vitest";
+import { defaultPlacement } from "shared/domain/compendiumScope.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderHookWithProviders, testUser } from "src/test/render.js";
+import { renderHookWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { ITEM_KEYS } from "./itemKeys.js";
 import { SPELL_KEYS } from "./keys.js";
-import { useResetSpell, useSpellIndex } from "./useSpellQueries.js";
+import { useItemUsage } from "./useItemQueries.js";
+import { useCompendiumPcCatalog } from "../../components/pcSheet/host/compendiumBindings.js";
+import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
+import {
+  useChangeSpellList, useCreateSpell, useDeleteSpell, useDuplicateSpell, useResetSpell, useSetSpellCampaigns,
+  useSpell, useSpellIndex, useSpellList, useUpdateSpell,
+} from "./useSpellQueries.js";
 
 const magicMissile: SpellSummary = {
   id: 7,
@@ -25,6 +32,9 @@ const magicMissile: SpellSummary = {
   saves: [],
   aliases: [],
 };
+
+const viewer = { userId: 1, isGm: true, campaignId: null };
+const scope = { viewer, isCurrent: () => true };
 
 describe("useSpellIndex", () => {
   test("loads the spell index and caches it under the index key", async () => {
@@ -49,8 +59,7 @@ describe("useSpellIndex", () => {
 });
 
 describe("useResetSpell", () => {
-  const scope = { viewer: { userId: 1, isGm: true, campaignId: null }, isCurrent: () => true };
-  const cachedItem = [...ITEM_KEYS.all, "cached by the test"];
+  const cachedItem = ITEM_KEYS.detail(viewer, 6);
   const reset = async (renamedTotal: number) => {
     server.use(http.post("/api/dnd5e/spells/7/reset", () => json({
       spell: { ...magicMissile, description: "" },
@@ -68,5 +77,212 @@ describe("useResetSpell", () => {
 
   test("a reset that renames nothing leaves them alone", async () => {
     expect(await reset(0)).toBe(false);
+  });
+});
+
+const spellInput = {
+  ...magicMissile, name: "Animate Rope", source: "HB", description: "Target a {@item Rope}.",
+  range: "30 feet", duration: "1 minute", materialConsumed: false, conditions: [],
+};
+
+test("an item's open usage includes a new spell that mentions it and a copy of that spell", async () => {
+  const spells: SpellSummary[] = [];
+  const add = (name: string) => {
+    const spell = { ...spellInput, id: spells.length + 1, name };
+    spells.push(spell);
+    return json({ spell }, 201);
+  };
+  server.use(
+    http.get("/api/dnd5e/items/6/usage", () => json({ spells })),
+    http.post("/api/dnd5e/spells", () => add(spellInput.name)),
+    http.post("/api/dnd5e/spells/1/duplicate", () => add("Bind Rope")),
+  );
+  const { result } = renderHookWithProviders(() => ({
+    usage: useItemUsage(viewer, 6), create: useCreateSpell(), copy: useDuplicateSpell(),
+  }));
+  await waitFor(() => expect(result.current.usage.data?.spells).toEqual([]));
+  await act(() => result.current.create.mutateAsync({ scope, input: spellInput, placement: defaultPlacement(null) }));
+  await waitFor(() => expect(result.current.usage.data?.spells.map(row => row.name)).toEqual(["Animate Rope"]));
+  await act(() => result.current.copy.mutateAsync({ scope, id: 1, input: { name: "Bind Rope" } }));
+  await waitFor(() => expect(result.current.usage.data?.spells.map(row => row.name)).toEqual(["Animate Rope", "Bind Rope"]));
+});
+
+describe("the class list editor and sheet spell picker", () => {
+  const gm = { ...viewer, campaignId: 1 };
+  const campaign = { viewer: gm, isCurrent: () => true };
+  const optionId = 9;
+  const ids = [...SPELL_KEYS.viewer(gm), "pc-sheet-list", optionId];
+  const copy = { ...magicMissile, id: 8, name: "Arcane Dart", source: "HB" };
+
+  function openLists() {
+    const state = { index: [magicMissile], members: [7] };
+    server.use(
+      http.get("/api/dnd5e/spells", ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        const listed = params.has("listOptionId");
+        return json({ spells: state.index.filter(row => !listed || state.members.includes(row.id)) });
+      }),
+      http.get("/api/dnd5e/spells/7", () => json({ spell: state.index.find(row => row.id === 7) })),
+    );
+    const { result, queryClient } = renderHookWithProviders(() => ({
+      editor: useSpellList(optionId),
+      picker: useCompendiumPcCatalog(campaign).useSpellSearch({ q: "", listOptionId: optionId }),
+      detail: useSpell(7),
+      duplicate: useDuplicateSpell(), update: useUpdateSpell(), remove: useSetSpellCampaigns(),
+      deleteSpell: useDeleteSpell(), change: useChangeSpellList(),
+    }), { user: testUser(), campaigns: [testCampaign()] });
+    const check = async (expected: SpellSummary[]) => {
+      await waitFor(() => {
+        expect(result.current.editor.data).toEqual(expected);
+        expect(queryClient.getQueryData(ids)).toEqual(expected.map(row => row.id));
+        expect(result.current.picker.data?.map(row => row.name)).toEqual(expected.map(row => row.name));
+      });
+    };
+    return { result, queryClient, check, state };
+  }
+
+  test("copying, editing, moving and deleting spells refreshes summaries and eligible IDs only for the affected viewers", async () => {
+    const { result, queryClient, check, state } = openLists();
+    await check([magicMissile]);
+    const other = { ...gm, isGm: false };
+    const otherIds = [...SPELL_KEYS.viewer(other), "pc-sheet-list", optionId];
+    const otherList = [...SPELL_KEYS.viewer({ ...gm, userId: 2 }), "list", optionId];
+    queryClient.setQueryData(otherIds, [7]);
+    queryClient.setQueryData(otherList, [magicMissile]);
+    const edited = { ...copy, name: "Star Dart" };
+    server.use(
+      http.post("/api/dnd5e/spells/7/duplicate", () => {
+        state.index.unshift(copy);
+        state.members.push(8);
+        return json({ spell: copy }, 201);
+      }),
+      http.put("/api/dnd5e/spells/8", () => {
+        state.index = [magicMissile, edited];
+        return json({ spell: edited });
+      }),
+      http.put("/api/dnd5e/spells/8/campaigns", () => {
+        state.index = [magicMissile];
+        return json({ spell: null });
+      }),
+      http.delete("/api/dnd5e/spells/7", () => {
+        state.index = [];
+        return new Response(null, { status: 204 });
+      }),
+    );
+    await act(() => result.current.duplicate.mutateAsync({ scope: campaign, id: 7, input: { name: copy.name } }));
+    await check([copy, magicMissile]);
+    await act(() => result.current.update.mutateAsync({ scope: campaign, id: 8, input: { ...spellInput, ...edited } }));
+    await check([magicMissile, edited]);
+    await act(() => result.current.remove.mutateAsync({ scope: campaign, id: 8, campaignIds: [2] }));
+    await check([magicMissile]);
+    expect(queryClient.getQueryData(SPELL_KEYS.detail(gm, 8))).toBeUndefined();
+    await act(() => result.current.deleteSpell.mutateAsync({ scope: campaign, id: 7, shared: true }));
+    await check([]);
+    expect(queryClient.getQueryData(SPELL_KEYS.detail(gm, 7))).toBeUndefined();
+    expect(queryClient.getQueryState(otherIds)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(otherList)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryData(otherIds)).toEqual([7]);
+    expect(queryClient.getQueryData(otherList)).toEqual([magicMissile]);
+  });
+
+  test.each(["before reply", "during cancellation"])("closing %s rereads the spell, index and lists and marks the sheet stale", async timing => {
+    const { result, queryClient, check, state } = openLists();
+    await check([magicMissile]);
+    const sheet = PC_SHEET_KEYS.detail(gm, 11);
+    queryClient.setQueryData(sheet, {});
+    const latest = { ...magicMissile, name: "Latest" };
+    let reading = false;
+    let open = true;
+    server.use(
+      http.get("/api/dnd5e/spells/7", async ({ request }) => {
+        const spell = state.index[0];
+        if (spell !== latest) {
+          reading = true;
+          await new Promise<void>(resolve => request.signal.addEventListener("abort", () => { open = false; resolve(); }));
+        }
+        return json({ spell });
+      }),
+      http.put("/api/dnd5e/spells/7", () => {
+        state.index = [latest];
+        state.members = [];
+        if (timing === "before reply") open = false;
+        return json({ spell: { ...magicMissile, name: "Superseded" } });
+      }),
+    );
+    act(() => { void result.current.detail.refetch(); });
+    await waitFor(() => expect(reading).toBe(true));
+    await act(() => result.current.update.mutateAsync({ id: 7, input: spellInput, scope: { viewer: gm, isCurrent: () => open } }));
+    expect(open).toBe(false);
+    await check([]);
+    await waitFor(() => expect(result.current.detail.data?.name).toBe(latest.name));
+    expect(queryClient.getQueryData(SPELL_KEYS.index(gm))).toEqual([latest]);
+    expect(queryClient.getQueryState(sheet)?.isInvalidated).toBe(true);
+  });
+
+  test("a shared edit after a campaign switch refreshes the new campaign and leaves old lists stale without restoring the detail", async () => {
+    const { result, queryClient, check, state } = openLists();
+    await check([magicMissile]);
+    const previous = { ...gm, campaignId: 2 };
+    const oldLists = ["list", "pc-sheet-list"].map(kind => [...SPELL_KEYS.viewer(previous), kind, optionId]);
+    for (const key of oldLists) queryClient.setQueryData(key, []);
+    const updated = { ...magicMissile, name: "Spark" };
+    server.use(http.put("/api/dnd5e/spells/7", () => {
+      state.index = [updated];
+      return json({ spell: { ...updated, gm: { hidden: true, campaignIds: [1, 2] } } });
+    }));
+    await act(() => result.current.update.mutateAsync({
+      id: 7, input: { ...spellInput, ...updated }, scope: { ...campaign, viewer: previous, isCampaignCurrent: () => false },
+    }));
+    await check([updated]);
+    expect(queryClient.getQueryState(SPELL_KEYS.detail(previous, 7))).toBeUndefined();
+    for (const key of oldLists) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
+  test("a delayed edit cannot restore a spell removed by an overlapping campaign change", async () => {
+    const { result, queryClient, check, state } = openLists();
+    await check([magicMissile]);
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    server.use(
+      http.put("/api/dnd5e/spells/7", async () => {
+        const spell = { ...magicMissile, name: "Earlier" };
+        state.index = [spell];
+        await held;
+        return json({ spell });
+      }),
+      http.put("/api/dnd5e/spells/7/campaigns", () => {
+        state.index = [];
+        return json({ spell: null });
+      }),
+      http.get("/api/dnd5e/spells/7", () => apiError(404, "Unavailable")),
+    );
+    act(() => result.current.update.mutate({ scope: campaign, id: 7, input: spellInput }));
+    try {
+      await waitFor(() => expect(state.index[0].name).toBe("Earlier"));
+      await act(() => result.current.remove.mutateAsync({ scope: campaign, id: 7, campaignIds: [2] }));
+      await check([]);
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    await waitFor(() => expect(result.current.detail.data).toBeNull());
+    await check([]);
+    expect(queryClient.getQueryData(SPELL_KEYS.index(gm))).toEqual([]);
+  });
+
+  test("explicit list changes still update both projections without removing the spell from the index", async () => {
+    const { result, queryClient, check, state } = openLists();
+    await check([magicMissile]);
+    server.use(
+      http.get("/api/dnd5e/spells/7/lists", () => json({ optionIds: [optionId] })),
+      http.put("/api/dnd5e/spells/7/lists", async ({ request }) => {
+        const body = await request.json() as { optionIds: number[] };
+        state.members = body.optionIds.includes(optionId) ? [7] : [];
+        return json(body);
+      }),
+    );
+    await act(() => result.current.change.mutateAsync({ spell: magicMissile, optionId, scope: campaign, change: "remove" }));
+    await check([]);
+    expect(queryClient.getQueryData(SPELL_KEYS.index(gm))).toEqual([magicMissile]);
   });
 });

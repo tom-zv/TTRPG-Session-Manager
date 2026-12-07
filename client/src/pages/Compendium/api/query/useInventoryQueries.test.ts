@@ -1,6 +1,7 @@
 import { act, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, test } from "vitest";
+import type { ItemInput } from "shared/domain/dnd5e/item.js";
 import type { DnD5eInventory, DnD5eInventoryAppend, DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { useEncounterEntityTemplates } from "src/pages/EncounterManager/api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
@@ -8,6 +9,8 @@ import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders } from "src/test/render.js";
+import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
+import { useItemUsage, useUpdateItem } from "./useItemQueries.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import { MY_CHARACTER_KEYS } from "./myCharacterKeys.js";
 import { useAppendInventoryItem, useInventory, useSaveInventory } from "./useInventoryQueries.js";
@@ -85,6 +88,62 @@ const renderInventoryHooks = () => renderHookWithProviders(() => ({
 const give = { entityId: ENTITY, scope, append: { itemId: 6, quantity: 1 } };
 
 describe("inventory answers out of order (13-F013)", () => {
+  test.each(["before reply", "during cancellation"])("closing %s while giving a linked item refreshes inventory, sheets and usage", async timing => {
+    const { fake, state } = serveInventory({ revision: 0, items: [] });
+    server.use(http.get("/api/dnd5e/items/6/usage", () => json({
+      characters: state.items.length ? [{ id: ENTITY, name: "Bram" }] : [],
+    })));
+    const { result, queryClient } = renderHookWithProviders(() => ({
+      inventory: useInventory(viewer, ENTITY), usage: useItemUsage(viewer, 6), give: useAppendInventoryItem(),
+    }));
+    const campaign = { ...viewer, campaignId: 2 };
+    const sheet = PC_SHEET_KEYS.detail(campaign, ENTITY);
+    const projection = INVENTORY_KEYS.projection(campaign, ENTITY);
+    queryClient.setQueryData(sheet, { revisions: { inventory: 0 } });
+    queryClient.setQueryData(projection, { revision: 0, items: [] });
+    await waitFor(() => expect(result.current.usage.data?.characters).toEqual([]));
+    await waitFor(() => expect(result.current.inventory.data?.items).toEqual([]));
+    const held = deferred();
+    fake.posts.push({ after: held.promise });
+    let open = true;
+    act(() => result.current.give.mutate({ ...give, scope: { viewer, isCurrent: () => open } }));
+    await waitFor(() => expect(state.revision).toBe(1));
+    // The editor closes either before the response or as an obsolete campaign read is cancelled.
+    const pending = deferred();
+    void queryClient.fetchQuery({
+      queryKey: projection, staleTime: 0,
+      queryFn: async ({ signal }) => {
+        signal.addEventListener("abort", () => { open = false; pending.release(); });
+        await pending.promise;
+        return { revision: 0, items: [] };
+      },
+    }).catch(() => {});
+    if (timing === "before reply") open = false;
+    // Another save committed before this answer arrived.
+    state.revision = 2;
+    state.items[0].quantity = 3;
+    held.release();
+    await waitFor(() => expect(result.current.inventory.data?.items[0]?.quantity).toBe(3));
+    await waitFor(() => expect(result.current.usage.data?.characters).toEqual([{ id: ENTITY, name: "Bram" }]));
+    expect(queryClient.getQueryState(sheet)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(projection)?.isInvalidated).toBe(true);
+  });
+
+  test("a conflict after a campaign switch refreshes the current inventory without restoring the previous projection", async () => {
+    serveInventory({ revision: 2, items: [{ name: "Rope", quantity: 1 }] });
+    const previous = { ...viewer, campaignId: 3 };
+    const { result, queryClient } = renderInventoryHooks();
+    await waitFor(() => expect(result.current.inventory.data?.revision).toBe(2));
+    queryClient.setQueryData(key, { revision: 1, items: [] });
+    await act(async () => {
+      await expect(result.current.save.mutateAsync({
+        replacement: { expectedRevision: 1, items: [] }, scope: { ...scope, viewer: previous, isCampaignCurrent: () => false },
+      })).rejects.toThrow("The inventory changed");
+    });
+    await waitFor(() => expect(result.current.inventory.data?.items[0]?.name).toBe("Rope"));
+    expect(queryClient.getQueryState(INVENTORY_KEYS.projection(previous, ENTITY))).toBeUndefined();
+  });
+
   test("a read that started during a give and answers after it does not roll the cache back", async () => {
     const { fake } = serveInventory({ items: [], revision: 0 });
     const { result, queryClient } = renderInventoryHooks();
@@ -171,15 +230,17 @@ describe("the stat block after an inventory write", () => {
   /** An open board, and a server where each carried item adds 1 to AC 15. */
   function openBoard(items: DnD5eInventory["items"]) {
     const { fake, state } = serveInventory({ items, revision: 1 });
-    const templates = { requests: 0, holds: [] as Promise<void>[] };
+    const templates = { rope: "Rope", requests: 0, holds: [] as Promise<void>[] };
     server.use(http.post("/api/dnd5e/entities/batch", async () => {
       templates.requests += 1;
-      const answer = { entities: [character(15 + state.items.length)] };
+      const answer = { entities: [{
+        ...character(15 + state.items.length), traits: [{ name: "Climb", description: `Use {@item ${templates.rope}}` }],
+      }] };
       await templates.holds.shift();
       return json(answer);
     }));
     const { result, queryClient } = renderHookWithProviders(() => ({
-      board: useEncounterEntityTemplates(5, [ENTITY]), save: useSaveInventory(ENTITY), give: useAppendInventoryItem(),
+      board: useEncounterEntityTemplates(5, [ENTITY]), edit: useUpdateItem(), save: useSaveInventory(ENTITY), give: useAppendInventoryItem(),
     }));
     const shownAc = () => [
       result.current.board.data?.[ENTITY]?.ac,
@@ -189,6 +250,35 @@ describe("the stat block after an inventory write", () => {
     return { fake, templates, result, queryClient, shownAc };
   }
   const remove = { replacement: { items: [], expectedRevision: 1 }, scope };
+
+  test.each(["loaded", "loading"])("a repaired reference replaces the old trait on a %s board after the editor closes", async phase => {
+    const { result, templates, queryClient } = openBoard([]);
+    const old = deferred();
+    const descriptions = () => [
+      result.current.board.data?.[ENTITY]?.traits?.[0].description,
+      queryClient.getQueryData<DnD5eEntityDetails>(ENTITY_KEYS.template(ENTITY))?.traits?.[0].description,
+    ];
+    if (phase === "loading") templates.holds.push(old.promise);
+    const initial = phase === "loading" ? [undefined, undefined] : ["Use {@item Rope}", "Use {@item Rope}"];
+    await waitFor(() => expect(templates.requests).toBe(1));
+    await waitFor(() => expect(descriptions()).toEqual(initial));
+
+    const input: ItemInput = { name: "Silk Rope", source: "HB", rarity: "none", requiresAttunement: false, aliases: [], details: {} };
+    server.use(http.put("/api/dnd5e/items/6", () => {
+      templates.rope = input.name;
+      return json({ item: { ...input, id: 6 }, renamed: { total: 1, entities: 1 } });
+    }));
+    try {
+      await act(() => result.current.edit.mutateAsync({ id: 6, input, scope: { viewer, isCurrent: () => false } }));
+    } finally {
+      old.release();
+    }
+    await waitFor(() => expect(descriptions()).toEqual(["Use {@item Silk Rope}", "Use {@item Silk Rope}"]));
+    server.use(http.put("/api/dnd5e/items/6", () => json({ item: { ...input, id: 6 }, renamed: { total: 0 } })));
+    const before = templates.requests;
+    await act(() => result.current.edit.mutateAsync({ id: 6, input, scope }));
+    expect(templates.requests).toBe(before);
+  });
 
   test("removing or giving an item updates the AC on the open board and in the cached template", async () => {
     const { result, queryClient, shownAc } = openBoard([{ name: "Cloak of Protection", quantity: 1 }]);

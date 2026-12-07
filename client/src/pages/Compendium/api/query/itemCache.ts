@@ -1,7 +1,8 @@
-import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import type { InfiniteData, QueryClient, QueryFilters } from "@tanstack/react-query";
 import type { Item, ItemListResult, ItemMembersResult, ItemSummary } from "shared/domain/dnd5e/item.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
+import { SPELL_KEYS } from "./keys.js";
 import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
 
 export type ItemMutationScope = {
@@ -81,7 +82,7 @@ function refreshLists(queryClient: QueryClient, viewer: ItemViewer, exceptDetail
  * their charge capacity) and spell choices link catalog spells. The originating campaign's sheets
  * always, and this account's other campaigns' sheets when the entry reaches them.
  */
-export const pcSheetsReachedBy = (viewer: ItemViewer, shared: boolean) => {
+const pcSheetsReachedBy = (viewer: ItemViewer, shared: boolean) => {
   const source = ITEM_KEYS.scopeSegment(viewer);
   const account = `${ITEM_KEYS.viewerSegment(viewer)}@`;
   return {
@@ -93,33 +94,29 @@ export const pcSheetsReachedBy = (viewer: ItemViewer, shared: boolean) => {
   };
 };
 
-async function cancelReads(queryClient: QueryClient, viewer: ItemViewer) {
-  await queryClient.cancelQueries({ queryKey: ITEM_KEYS.viewer(viewer) });
-}
-
-async function refreshRelatedReads(queryClient: QueryClient, scope: ItemMutationScope, shared: boolean) {
-  const { viewer, isCurrent, isCampaignCurrent } = scope;
-  const segmentIndex = ITEM_KEYS.all.length;
-  const account = `${ITEM_KEYS.viewerSegment(viewer)}@`;
-  const source = ITEM_KEYS.scopeSegment(viewer);
-  const items = {
-    queryKey: ITEM_KEYS.all,
-    predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => {
-      const segment = queryKey[segmentIndex];
-      return segment === source ? isCampaignCurrent?.() === false
-        : shared && typeof segment === "string" && segment.startsWith(account);
-    },
-  };
-  const inventory = {
-    queryKey: INVENTORY_KEYS.viewer(viewer),
-    predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => shared || INVENTORY_KEYS.campaignOf(queryKey) === viewer.campaignId,
-  };
-  const sheets = pcSheetsReachedBy(viewer, shared);
-  await Promise.all([queryClient.cancelQueries(items), queryClient.cancelQueries(inventory), queryClient.cancelQueries(sheets)]);
-  if (!isCurrent()) return;
-  void queryClient.invalidateQueries(items);
-  void queryClient.invalidateQueries(inventory);
-  void queryClient.invalidateQueries(sheets);
+/** The originating catalog handles its own rows. Other projections must read their own scoped data. */
+export async function refreshRelatedReads(queryClient: QueryClient, viewer: ItemViewer, shared: boolean, family: "item" | "spell") {
+  const filters: QueryFilters[] = [pcSheetsReachedBy(viewer, shared)];
+  if (shared) {
+    const account = `${ITEM_KEYS.viewerSegment(viewer)}@`;
+    const source = ITEM_KEYS.scopeSegment(viewer);
+    const prefix = family === "item" ? ITEM_KEYS.all : SPELL_KEYS.all;
+    filters.push({
+      queryKey: prefix,
+      predicate: ({ queryKey }) => {
+        const segment = queryKey[prefix.length];
+        return segment !== source && typeof segment === "string" && segment.startsWith(account);
+      },
+    });
+  }
+  if (family === "item") {
+    filters.push({
+      queryKey: INVENTORY_KEYS.viewer(viewer),
+      predicate: ({ queryKey }) => shared || INVENTORY_KEYS.campaignOf(queryKey) === viewer.campaignId,
+    });
+  }
+  await Promise.all(filters.map(filter => queryClient.cancelQueries(filter)));
+  for (const filter of filters) void queryClient.invalidateQueries(filter);
 }
 
 /**
@@ -135,10 +132,12 @@ export async function reconcileItemWrite(
 ): Promise<void> {
   const { viewer, isCurrent, isCampaignCurrent } = scope;
   const { id, item, shared } = result;
-  if (!isCurrent()) return;
-  await cancelReads(queryClient, viewer);
-  if (!isCurrent()) return;
-  if (isCampaignCurrent?.() === false) return refreshRelatedReads(queryClient, scope, shared);
+  const origin = { queryKey: ITEM_KEYS.viewer(viewer) };
+  await queryClient.cancelQueries(origin);
+  if (!isCurrent() || isCampaignCurrent?.() === false) {
+    void queryClient.invalidateQueries(origin);
+    return refreshRelatedReads(queryClient, viewer, shared, "item");
+  }
 
   const detail = ITEM_KEYS.detail(viewer, id);
   if (hasOverlap?.()) {
@@ -168,7 +167,7 @@ export async function reconcileItemWrite(
     queryClient.removeQueries({ queryKey: ITEM_KEYS.members(viewer, id) });
   }
   refreshLists(queryClient, viewer, id);
-  await refreshRelatedReads(queryClient, scope, shared);
+  await refreshRelatedReads(queryClient, viewer, shared, "item");
 }
 
 /**

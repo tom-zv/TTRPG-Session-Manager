@@ -1,5 +1,6 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { QueryClient, QueryFilters } from "@tanstack/react-query";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
+import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
 import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 import { SPELL_KEYS } from "./keys.js";
@@ -17,18 +18,28 @@ export const USAGE_KEYS = {
  * `deletedOptionId`: the option the write deleted. Its open page does not ask again, which could only answer 404.
  */
 export function refreshUsage(queryClient: QueryClient, deletedOptionId?: number): void {
-  void queryClient.invalidateQueries({ queryKey: SPELL_KEYS.usageLists() });
-  void queryClient.invalidateQueries({
-    queryKey: USAGE_KEYS.all,
-    predicate: deletedOptionId === undefined ? undefined
-      : ({ queryKey }) => queryKey.at(-2) !== "option" || queryKey.at(-1) !== deletedOptionId,
-  });
+  const filters: QueryFilters[] = [
+    { queryKey: SPELL_KEYS.usageLists() },
+    {
+      queryKey: USAGE_KEYS.all,
+      predicate: deletedOptionId === undefined ? undefined
+        : ({ queryKey }) => queryKey.at(-2) !== "option" || queryKey.at(-1) !== deletedOptionId,
+    },
+  ];
+  for (const filter of filters) {
+    void queryClient.cancelQueries(filter);
+    void queryClient.invalidateQueries(filter);
+  }
 }
 
 /** A rename rewrote references in other records of every family, and nothing refetches by itself. */
 export async function refreshAfterRename(queryClient: QueryClient, renamed: RenameResult | undefined): Promise<void> {
   if (!renamed || renamed.total === 0) return;
-  await Promise.all([
-    ENTITY_KEYS.all, ITEM_KEYS.all, PC_CATALOG_KEYS.all, PC_SHEET_KEYS.all, SPELL_KEYS.all, USAGE_KEYS.all,
-  ].map(queryKey => queryClient.invalidateQueries({ queryKey })));
+  // A board rebuilds its map from the template cache. Mark those details stale first.
+  const families = [
+    ENTITY_KEYS.all, [...ENCOUNTER_KEYS.all, "entityTemplates"],
+    ITEM_KEYS.all, PC_CATALOG_KEYS.all, PC_SHEET_KEYS.all, SPELL_KEYS.all, USAGE_KEYS.all,
+  ];
+  await Promise.all(families.map(queryKey => queryClient.cancelQueries({ queryKey })));
+  await Promise.all(families.map(queryKey => queryClient.invalidateQueries({ queryKey })));
 }

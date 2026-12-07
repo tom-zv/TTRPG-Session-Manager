@@ -11,6 +11,7 @@ import { PcSheetApi, PcSheetUnavailableError } from "../pcSheetApi.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 import { MY_CHARACTER_KEYS } from "./myCharacterKeys.js";
+import { refreshUsage } from "./referenceRefresh.js";
 import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
 
 type SheetViewer = ItemViewer & { campaignId: number };
@@ -284,7 +285,10 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
     retry: false,
   });
 
-  const submit = async (send: (scope: SheetScope) => Promise<PcCommandOutcome>): Promise<PcCommandOutcome> => {
+  const submit = async (
+    send: (scope: SheetScope) => Promise<PcCommandOutcome>,
+    affectsUsage: boolean,
+  ): Promise<PcCommandOutcome> => {
     if (!scope) return { kind: "unavailable" };
     const key = PC_SHEET_KEYS.detail(scope.viewer, scope.entityId);
     const token = localStorage.getItem("sessionToken");
@@ -302,6 +306,8 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
     await client.cancelQueries({ queryKey: key, exact: true });
     if (!stillCurrent()) return { kind: "unavailable" };
     const result = await send(scope);
+    // A sheet refresh or closing this host can supersede the answer, but the commit still changed usage.
+    if (result.kind === "ok" && affectsUsage) refreshUsage(client);
     if (!stillCurrent()) return { kind: "unavailable" };
     if (result.kind === "ok" || result.kind === "conflict" || result.kind === "unavailable") {
       await client.cancelQueries({ queryKey: key, exact: true });
@@ -338,13 +344,14 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
     latest: () => scope ? client.getQueryData<PcSheet | null>(PC_SHEET_KEYS.detail(scope.viewer, scope.entityId)) ?? undefined : undefined,
     run: (command: PcSheetCommand) => {
       const submitted = structuredClone(command);
-      return submit(({ viewer: requestViewer, entityId: id }) =>
-        PcSheetApi.command(requestViewer.campaignId, id, submitted));
+      return submit(
+        ({ viewer, entityId }) => PcSheetApi.command(viewer.campaignId, entityId, submitted),
+        submitted.kind === "refreshOrigin" || submitted.kind === "consumeItem",
+      );
     },
     saveBuild: (build: PcBuildSave) => {
       const submitted = structuredClone(build);
-      return submit(({ viewer: requestViewer, entityId: id }) =>
-        PcSheetApi.saveBuild(requestViewer.campaignId, id, submitted));
+      return submit(({ viewer, entityId }) => PcSheetApi.saveBuild(viewer.campaignId, entityId, submitted), true);
     },
     refresh: async () => {
       if (!scope) throw new PcSheetUnavailableError();

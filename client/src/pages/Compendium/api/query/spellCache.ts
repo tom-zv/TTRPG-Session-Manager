@@ -1,6 +1,6 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { QueryClient, QueryFilters } from "@tanstack/react-query";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
-import { pcSheetsReachedBy, type ItemMutationScope } from "./itemCache.js";
+import { refreshRelatedReads, type ItemMutationScope } from "./itemCache.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 import { SPELL_KEYS } from "./keys.js";
 
@@ -32,31 +32,6 @@ const toSummary = (spell: Spell): SpellSummary => ({
 const bySpellOrder = (a: SpellSummary, b: SpellSummary) => a.level - b.level || a.name.localeCompare(b.name);
 
 /**
- * Other campaigns' reads of this account that a write may change: every other scope when the spell
- * reaches other campaigns, and the originating scope when it is no longer selected. PC sheets link
- * their spell choices to catalog spells, so the sheets the spell reaches read again too.
- */
-async function refreshOtherScopes(queryClient: QueryClient, scope: SpellMutationScope, shared: boolean) {
-  const { viewer, isCurrent, isCampaignCurrent } = scope;
-  const segmentIndex = SPELL_KEYS.all.length;
-  const account = `${ITEM_KEYS.viewerSegment(viewer)}@`;
-  const source = ITEM_KEYS.scopeSegment(viewer);
-  const filter = {
-    queryKey: SPELL_KEYS.all,
-    predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => {
-      const segment = queryKey[segmentIndex];
-      return segment === source ? isCampaignCurrent?.() === false
-        : shared && typeof segment === "string" && segment.startsWith(account);
-    },
-  };
-  const sheets = pcSheetsReachedBy(viewer, shared);
-  await Promise.all([queryClient.cancelQueries(filter), queryClient.cancelQueries(sheets)]);
-  if (!isCurrent()) return;
-  void queryClient.invalidateQueries(filter);
-  void queryClient.invalidateQueries(sheets);
-}
-
-/**
  * Stores the server's answer in the originating campaign's index and detail, or forgets the spell
  * there when the answer is null (deleted, or that campaign no longer has it). Overlapping writes to
  * one spell re-read instead, since an older answer could restore a spell a later write removed.
@@ -70,18 +45,18 @@ export async function reconcileSpellWrite(
 ): Promise<void> {
   const { viewer, isCurrent, isCampaignCurrent } = scope;
   const { id, spell, shared } = result;
-  if (!isCurrent()) return;
-  await queryClient.cancelQueries({ queryKey: SPELL_KEYS.viewer(viewer) });
-  if (!isCurrent()) return;
-  // Name, aliases and availability affect usage in other campaigns too.
-  void queryClient.invalidateQueries({
-    queryKey: SPELL_KEYS.usageLists(),
-    predicate: query => query.queryKey.at(-2) === id,
-  });
-  if (isCampaignCurrent?.() === false) return refreshOtherScopes(queryClient, scope, shared);
-
   const detail = SPELL_KEYS.detail(viewer, id);
   const index = SPELL_KEYS.index(viewer);
+  // The class editor reads summaries, while a sheet picker reads IDs. Each list needs its
+  // own server answer, even for a copy (which can inherit membership) or an overlapping write.
+  const lists = ["list", "pc-sheet-list"].map(kind => ({ queryKey: [...SPELL_KEYS.viewer(viewer), kind] }));
+  const reads: QueryFilters[] = [{ queryKey: detail }, { queryKey: index }, ...lists];
+  await Promise.all(reads.map(filter => queryClient.cancelQueries(filter)));
+  if (!isCurrent() || isCampaignCurrent?.() === false) {
+    for (const filter of reads) void queryClient.invalidateQueries(filter);
+    return refreshRelatedReads(queryClient, viewer, shared, "spell");
+  }
+  for (const filter of lists) void queryClient.invalidateQueries(filter);
   if (hasOverlap?.()) {
     void queryClient.resetQueries({ queryKey: detail, exact: true });
     void queryClient.invalidateQueries({ queryKey: index, exact: true });
@@ -96,7 +71,7 @@ export async function reconcileSpellWrite(
     // An absent index stays absent rather than being seeded with one spell.
     if (!queryClient.getQueryData(index)) void queryClient.invalidateQueries({ queryKey: index, exact: true });
   }
-  await refreshOtherScopes(queryClient, scope, shared);
+  await refreshRelatedReads(queryClient, viewer, shared, "spell");
 }
 
 /**

@@ -12,6 +12,8 @@ import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import { reconcileItemWrite } from "./itemCache.js";
 import { PC_SHEET_KEYS } from "./pcSheetKeys.js";
 import { reconcileSpellWrite } from "./spellCache.js";
+import { usePcCatalogUsage } from "./usePcCatalog.js";
+import { useItemUsage } from "./useItemQueries.js";
 import { useSaveInventory } from "./useInventoryQueries.js";
 import { invalidatePcSheetsForEntity, refreshPcSheet, usePcSheet } from "./usePcSheet.js";
 
@@ -454,6 +456,58 @@ describe("PC sheet scoped data", () => {
     rerender({ open: false });
     await waitFor(() => expect(queryClient.getQueryData(key)).toBeUndefined());
     await expect(refreshPcSheet(queryClient, viewer, entityId)).resolves.toBeUndefined();
+  });
+
+  test("saving a class link refreshes its open usage, while a rejected build leaves the saved references alone", async () => {
+    const gm = { ...viewer, isGm: true };
+    const build = structuredClone(nerisVoss.build);
+    build.classes[0].origin.catalogId = 42;
+    const linked = reprojectSheet(nerisVoss, { build, revisions: { ...nerisVoss.revisions, build: 4 } });
+    let stored = nerisVoss;
+    const character = { id: entityId, name: stored.entity.name };
+    server.use(
+      http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(stored)),
+      http.get("/api/dnd5e/pc-options/42/usage", () => json({
+        characters: stored.build.classes[0].origin.catalogId === 42 ? [character] : [],
+      })),
+      http.put("/api/dnd5e/entities/:id/pc-sheet/build", () => {
+        if (stored === linked) return apiError(400, "Invalid class");
+        stored = linked;
+        return json(linked);
+      }),
+    );
+    const { result } = renderHookWithProviders(() => ({ sheet: usePcSheet(gm, entityId), usage: usePcCatalogUsage(gm, 42) }));
+    await waitFor(() => expect(result.current.sheet.data?.entity.name).toBe(character.name));
+    await waitFor(() => expect(result.current.usage.data?.characters).toEqual([]));
+    await act(async () => { expect(await result.current.sheet.saveBuild({ build, expectedRevision: 3 })).toMatchObject({ kind: "ok" }); });
+    await waitFor(() => expect(result.current.usage.data?.characters).toEqual([character]));
+    await act(async () => {
+      expect(await result.current.sheet.saveBuild({ build: nerisVoss.build, expectedRevision: 4 })).toMatchObject({ kind: "invalid" });
+    });
+    expect(result.current.usage.data?.characters).toEqual([character]);
+  });
+
+  test("consuming the last linked item removes the character from its open usage", async () => {
+    const gm = { ...viewer, isGm: true };
+    const initial = reprojectSheet(nerisVoss, { inventory: [{ rowId: "rope", name: "Rope", quantity: 1, itemId: 6 }] });
+    let stored = initial;
+    server.use(
+      http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(stored)),
+      http.get("/api/dnd5e/items/6/usage", () => json({
+        characters: stored.inventory.items.map(() => ({ id: entityId, name: stored.entity.name })),
+      })),
+      http.post("/api/dnd5e/entities/:id/pc-sheet/commands", () => {
+        stored = reprojectSheet(initial, { inventory: [], revisions: { ...initial.revisions, inventory: 3 } });
+        return json(stored);
+      }),
+    );
+    const { result } = renderHookWithProviders(() => ({ sheet: usePcSheet(gm, entityId), usage: useItemUsage(gm, 6) }));
+    await waitFor(() => expect(result.current.sheet.data?.inventory.items).toHaveLength(1));
+    await waitFor(() => expect(result.current.usage.data?.characters).toHaveLength(1));
+    await act(async () => {
+      await result.current.sheet.run({ kind: "consumeItem", amount: 1, rowId: "rope", expected: { inventory: 2 } });
+    });
+    await waitFor(() => expect(result.current.usage.data?.characters).toEqual([]));
   });
 
   test("consuming an item updates the shared inventory without dropping other rows", async () => {

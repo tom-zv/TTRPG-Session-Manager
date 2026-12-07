@@ -66,21 +66,19 @@ function refreshStatBlock(queryClient: QueryClient, entityId: number) {
 }
 
 async function storeAnswer(queryClient: QueryClient, scope: ItemMutationScope, entityId: number, answer: DnD5eInventory) {
-  // Not the viewer's own data: the board needs it even after the browser that saved has closed.
+  // The board and other readers still need the commit after the saving browser closes.
   refreshStatBlock(queryClient, entityId);
-  const { viewer, isCurrent, isCampaignCurrent } = scope;
-  if (!isCurrent()) return;
-  const otherProjections = {
-    queryKey: INVENTORY_KEYS.detail(viewer, entityId),
-    predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
-      isCampaignCurrent?.() === false || INVENTORY_KEYS.campaignOf(queryKey) !== viewer.campaignId,
-  };
-  await queryClient.cancelQueries(otherProjections);
-  if (!isCurrent()) return;
-  if (isCampaignCurrent?.() !== false) {
+  const { viewer } = scope;
+  const copies = { queryKey: INVENTORY_KEYS.detail(viewer, entityId) };
+  await queryClient.cancelQueries(copies);
+  const install = scope.isCurrent() && scope.isCampaignCurrent?.() !== false;
+  if (install) {
     queryClient.setQueryData<CachedInventory>(INVENTORY_KEYS.projection(viewer, entityId), cached => newer(cached, answer));
   }
-  void queryClient.invalidateQueries(otherProjections);
+  void queryClient.invalidateQueries({
+    ...copies,
+    predicate: ({ queryKey }) => !install || INVENTORY_KEYS.campaignOf(queryKey) !== viewer.campaignId,
+  });
   invalidatePcSheetsForEntity(queryClient, entityId);
   refreshUsage(queryClient);
 }

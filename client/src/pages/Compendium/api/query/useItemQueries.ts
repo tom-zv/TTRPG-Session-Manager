@@ -187,6 +187,7 @@ export function useCreateItem() {
     }) => ItemApi.create(input, placement, scope.viewer.campaignId, derivedFromId),
     onSuccess: (item, { placement, scope }) => {
       void refreshSources(queryClient);
+      refreshUsage(queryClient);
       return reconcileItemWrite(queryClient, scope, {
         id: item.id, item, shared: reachesOtherCampaigns(placement.campaignIds),
       });
@@ -271,6 +272,7 @@ export function useDuplicateItem() {
       ItemApi.duplicate(id, input, scope.viewer.campaignId),
     onSuccess: (item, { scope }) => {
       void refreshSources(queryClient);
+      refreshUsage(queryClient);
       return reconcileItemWrite(queryClient, scope, {
         id: item.id, item, shared: reachesOtherCampaigns(item.gm?.campaignIds),
       });
