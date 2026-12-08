@@ -17,7 +17,7 @@ import {
   insertPcCatalogOption, isPendingLink, lockStoredPcCatalogOption, pcCatalogAuthoring, pcCatalogParentId, readPcCatalogOption,
   resolvePcCatalogOfficial, updatePcCatalogOption, type PcCatalogStoredLink, type PcCatalogStoredOption, type PcCatalogVisibility,
 } from "./pcCatalogOptionModel.js";
-import { prepareRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
+import { notifyRenameRepair, writeWithRepair, prepareRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
 import * as model from "./pcCatalogModel.js";
 import type { PcCatalogIncomingLink } from "./types.js";
 
@@ -75,7 +75,7 @@ async function writeNames(
   scope: PcCatalogVisibility, id: number, nameAfter: (official: RecordName | null) => RecordName | null,
   write: (connection: PoolConnection, repair: () => Promise<RenameResult | undefined>) => Promise<PcCatalogWriteResult>,
 ): Promise<PcCatalogWriteResult> {
-  return writeInScope(scope, async connection => {
+  const { saved, repaired } = await writeInScope(scope, async connection => {
     const before = await model.readOptionNames(connection, id);
     const next = before && nameAfter(before.official);
     const repair = next && await prepareRename(connection, "option", id, before.current, next);
@@ -86,8 +86,10 @@ async function writeNames(
     if (before && locked && !sameRecord(before.current, locked.current) || next && after && !sameRecord(next, after)) {
       throw new StaleRename("The option was renamed at the same time. Try again.");
     }
-    return write(connection, async () => repair ? (await repair()).counts : undefined);
+    return writeWithRepair(connection, repair, write);
   }, "READ COMMITTED");
+  await notifyRenameRepair(repaired);
+  return saved;
 }
 
 async function assertAcyclicParent(connection: PoolConnection, parentId: number, optionId: number): Promise<void> {

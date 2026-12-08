@@ -8,10 +8,11 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderHookWithProviders, testUser } from "src/test/render.js";
+import { renderHookWithProviders, renderWithProviders, testUser } from "src/test/render.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { ENTITY_KEYS } from "../api/dnd5e/entities/query/keys.js";
 import { useDnD5eEntity, useDnD5eEntitySummaries } from "../api/dnd5e/entities/query/useDnD5eEntityQueries.js";
+import { useDnD5eEncounterSummaries } from "../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { useLiveEncounter } from "./useLiveEncounter.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -41,6 +42,7 @@ const board: DnD5eEncounterSummary = {
 /** What the server stores: Bram's character has 30 max HP until a release writes what the board carried. */
 let stored: Record<number, DnD5eEntityDetails>;
 let templateReads: number;
+let encounterReads: number;
 let joined: DnD5eEncounterState;
 
 /** Bram (PC, bound copy) and a goblin on the board, fighting. */
@@ -61,9 +63,13 @@ beforeEach(() => {
     [GOBLIN]: template(GOBLIN, "Goblin", "creature", 7),
   };
   templateReads = 0;
+  encounterReads = 0;
   joined = fight();
   server.use(
-    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [board] })),
+    http.get("/api/dnd5e/encounters/summaries", () => {
+      encounterReads += 1;
+      return json({ encounters: [{ ...board, entityCount: joined.entityStates.length }] });
+    }),
     http.get("/api/dnd5e/entities/summary", () => json({ entities: Object.values(stored).map(toSummary) })),
     http.post("/api/dnd5e/entities/batch", async ({ request }) => {
       templateReads += 1;
@@ -103,12 +109,12 @@ async function readyBoard(detailId = BRAM) {
 
 let version = 3;
 beforeEach(() => { version = 3; });
+const operationAt = (at: number, appliedEvents: DnD5eEncounterEvent[], causedByRequestId?: string): EncounterOperation<DnD5eEncounterEvent> => ({
+  encounterId: board.id, operationId: `op-${at}`, version: at, createdAt: "2026-11-29T00:00:00.000Z", appliedEvents, causedByRequestId,
+});
 const operate = (...appliedEvents: DnD5eEncounterEvent[]) => act(async () => {
   version += 1;
-  const operation: EncounterOperation<DnD5eEncounterEvent> = {
-    encounterId: board.id, operationId: `op-${version}`, version, createdAt: "2026-11-29T00:00:00.000Z", appliedEvents,
-  };
-  fakeSocket("/encounter").serverEmit("encounter:operation", operation);
+  fakeSocket("/encounter").serverEmit("encounter:operation", operationAt(version, appliedEvents));
 });
 
 describe("released PCs read their carried HP again", () => {
@@ -171,5 +177,213 @@ describe("released PCs read their carried HP again", () => {
     expect(refreshed()).toEqual([false, false]);
     expect(templateReads).toBe(reads);
     expect([listedHp(result, BRAM), result.current.detail.data?.hp, boardHp(result, BRAM)]).toEqual([30, 30, 30]);
+  });
+});
+
+describe("releases this session did not apply", () => {
+  /** The board's state as the server holds it after Bram's copy was removed at v5. */
+  const withoutBram = (phase: DnD5eEncounterState["phase"] = "running"): DnD5eEncounterState => ({
+    ...fight(phase), version: 5, entityStates: fight(phase).entityStates.filter(item => item.templateId !== BRAM),
+  });
+
+  test("a removal of Bram buffered behind a missing operation and overtaken by the resync still reads Bram again", async () => {
+    const { result } = await readyBoard();
+    stored[BRAM] = { ...stored[BRAM], hp: 40 };
+    joined = withoutBram();
+    // v4 never arrives, so v5 waits until the gap resync installs the server's v5 state.
+    await act(async () => {
+      fakeSocket("/encounter").serverEmit("encounter:operation", operationAt(5, [{ type: "removeEntity", values: { instanceId: 0 } }]));
+    });
+    await waitFor(() => expect(result.current.live.encounter?.entities.map(item => item.templateId)).toEqual([GOBLIN]));
+
+    await waitFor(() => expect([listedHp(result, BRAM), result.current.detail.data?.hp]).toEqual([40, 40]));
+  });
+
+  test("a reconnect after Bram's copy was removed meanwhile reads Bram again", async () => {
+    const { result } = await readyBoard();
+    const socket = fakeSocket("/encounter");
+    act(() => socket.serverDisconnect());
+    stored[BRAM] = { ...stored[BRAM], hp: 40 };
+    joined = withoutBram();
+    act(() => socket.serverConnect());
+    await waitFor(() => expect(result.current.live.encounter?.entities.map(item => item.templateId)).toEqual([GOBLIN]));
+
+    await waitFor(() => expect([listedHp(result, BRAM), result.current.detail.data?.hp]).toEqual([40, 40]));
+  });
+
+  test("a Start overtaken by the resync reads every cached PC again, also one from the replaced board", async () => {
+    joined = state(1, {
+      id: board.id, version: 3, phase: "setup",
+      entityStates: [entity({ instanceId: 0, templateId: GOBLIN, maxHp: 7, currentHp: 7 })],
+    });
+    const { result } = await readyBoard(CORA);
+    stored[CORA] = { ...stored[CORA], hp: 35 };
+    joined = { ...joined, version: 5, phase: "running" };
+    await act(async () => {
+      fakeSocket("/encounter").serverEmit("encounter:operation", operationAt(5, [{ type: "nextTurn", values: {} }]));
+    });
+    await waitFor(() => expect(result.current.live.encounter?.phase).toBe("running"));
+
+    await waitFor(() => expect([listedHp(result, CORA), result.current.detail.data?.hp]).toEqual([35, 35]));
+  });
+
+  /** A board in setup with only a goblin, so Cora is known only from another board. */
+  const setupBoard = (at = 3): DnD5eEncounterState => state(1, {
+    id: board.id, version: at, phase: "setup",
+    entityStates: [entity({ instanceId: 0, templateId: GOBLIN, maxHp: 7, currentHp: 7 })],
+  });
+
+  test("a Start then a reset, buffered behind a missing operation and overtaken by a setup resync, reads Cora from the replaced board again", async () => {
+    joined = setupBoard();
+    const { result } = await readyBoard(CORA);
+    expect([listedHp(result, CORA), result.current.detail.data?.hp]).toEqual([28, 28]);
+    const socket = fakeSocket("/encounter");
+    const joins = socket.emitsOf("encounter:join").length;
+
+    // The Start commits 35 to Cora from the replaced board; the reset does not undo it.
+    stored[CORA] = { ...stored[CORA], hp: 35 };
+    joined = setupBoard(6);
+    // v4 never arrives, so v5 and v6 wait until the gap resync installs the server's setup v6.
+    await act(async () => {
+      socket.serverEmit("encounter:operation", operationAt(5, [{ type: "startCombat", values: {} }]));
+      socket.serverEmit("encounter:operation", operationAt(6, [{ type: "resetEncounter", values: {} }]));
+    });
+    await waitFor(() => expect(socket.emitsOf("encounter:join").length).toBeGreaterThan(joins));
+
+    // No encounter:templateUpdated arrives.
+    await waitFor(() => expect([listedHp(result, CORA), result.current.detail.data?.hp]).toEqual([35, 35]));
+    expect(result.current.live.encounter?.phase).toBe("setup");
+  });
+
+  test("an acknowledged Start whose operation never arrived, overtaken by a setup resync after a reset, reads Cora again", async () => {
+    joined = setupBoard();
+    const { result } = await readyBoard(CORA);
+    const socket = fakeSocket("/encounter");
+    act(() => result.current.live.actions.global.startCombat());
+    await waitFor(() => expect(socket.emitsOf("encounter:request")).toHaveLength(1));
+    const joins = socket.emitsOf("encounter:join").length;
+
+    stored[CORA] = { ...stored[CORA], hp: 35 };
+    joined = setupBoard(6);
+    await act(async () => {
+      socket.ack("encounter:request", { success: true });
+      // The Start's v5 is lost; the reset at v6 waits for the gap resync.
+      socket.serverEmit("encounter:operation", operationAt(6, [{ type: "resetEncounter", values: {} }]));
+    });
+    await waitFor(() => expect(socket.emitsOf("encounter:join").length).toBeGreaterThan(joins));
+
+    await waitFor(() => expect([listedHp(result, CORA), result.current.detail.data?.hp]).toEqual([35, 35]));
+  });
+
+  test("a gap holding only damage, overtaken by the resync, reads no template again", async () => {
+    const { result, queryClient } = await readyBoard();
+    const socket = fakeSocket("/encounter");
+    const joins = socket.emitsOf("encounter:join").length;
+    const reads = templateReads;
+    const damaged = fight();
+    joined = { ...damaged, version: 5, entityStates: damaged.entityStates.map(item => (item.instanceId === 0 ? { ...item, currentHp: 15 } : item)) };
+
+    await act(async () => {
+      socket.serverEmit("encounter:operation", operationAt(5, [{ type: "damage", values: { targetId: 0, amount: 5 } }]));
+    });
+    await waitFor(() => expect(socket.emitsOf("encounter:join").length).toBeGreaterThan(joins));
+    await waitFor(() => expect(result.current.live.encounter?.entities.find(item => item.templateId === BRAM)?.currentHp).toBe(15));
+
+    expect([
+      queryClient.getQueryState(ENTITY_KEYS.template(BRAM))?.isInvalidated,
+      queryClient.getQueryState(ENTITY_KEYS.summaries({ userId: gm.id, isGm: true, campaignId: CAMPAIGN_ID }))?.isInvalidated,
+    ]).toEqual([false, false]);
+    expect(templateReads).toBe(reads);
+  });
+
+  /**
+   * The board in a child that closes (Exit or Back), beside the encounter list, Bram's list entry and
+   * his detail, which stay shown.
+   */
+  function renderClosableBoard() {
+    const views: { list?: number; listed?: number; detail?: number } = {};
+    let live: ReturnType<typeof useLiveEncounter> | undefined;
+    const Board = () => {
+      live = useLiveEncounter("dnd5e", CAMPAIGN_ID, board.id);
+      return null;
+    };
+    const Views = ({ open }: { open: boolean }) => {
+      views.list = useDnD5eEncounterSummaries(CAMPAIGN_ID).data?.[0]?.entityCount;
+      views.listed = useDnD5eEntitySummaries(CAMPAIGN_ID).data?.find(item => item.templateId === BRAM)?.hp;
+      views.detail = useDnD5eEntity(BRAM).data?.hp;
+      return open ? <Board /> : null;
+    };
+    const rendered = renderWithProviders(<Views open />, { user: gm, sessionToken: "gm-token" });
+    return { ...rendered, views, live: () => live!, close: () => rendered.rerender(<Views open={false} />) };
+  }
+
+  async function removeBramThenClose() {
+    const board = renderClosableBoard();
+    await waitFor(() => expect(board.live().isLifecycleReady).toBe(true));
+    await waitFor(() => expect([board.views.list, board.views.listed, board.views.detail]).toEqual([2, 30, 30]));
+    let removal!: Promise<void>;
+    act(() => { removal = Promise.resolve(board.live().actions.global.removeEntity(0)).catch(() => {}); });
+    const socket = fakeSocket("/encounter");
+    await waitFor(() => expect(socket.emitsOf("encounter:request")).toHaveLength(1));
+    const [request] = socket.emitsOf("encounter:request")[0] as [{ requestId: string }];
+    // The GM leaves while the removal waits in the server's queue.
+    act(() => board.close());
+    await waitFor(() => expect(socket.listenerCount("encounter:operation")).toBe(0));
+    return { ...board, socket, removal, requestId: request.requestId };
+  }
+
+  test("a removal of Bram accepted after the board was left updates the list's count and Bram's HP", async () => {
+    const { views, socket, removal, requestId } = await removeBramThenClose();
+    const reads = { encounters: encounterReads, templates: templateReads };
+
+    // The server commits: the operation reaches no listener, then the request is acknowledged.
+    stored[BRAM] = { ...stored[BRAM], hp: 40 };
+    joined = withoutBram();
+    await act(async () => {
+      socket.serverEmit("encounter:operation", operationAt(4, [{ type: "removeEntity", values: { instanceId: 0 } }], requestId));
+      socket.ack("encounter:request", { success: true });
+      await removal;
+    });
+
+    await waitFor(() => expect([views.list, views.listed, views.detail]).toEqual([1, 40, 40]));
+    expect(encounterReads).toBeGreaterThan(reads.encounters);
+    expect(templateReads).toBeGreaterThan(reads.templates);
+  });
+
+  test("a removal acknowledged while its operation waits behind a missing one, then the board left, reads Bram again", async () => {
+    const board = renderClosableBoard();
+    await waitFor(() => expect(board.live().isLifecycleReady).toBe(true));
+    await waitFor(() => expect([board.views.listed, board.views.detail]).toEqual([30, 30]));
+    let removal!: Promise<void>;
+    act(() => { removal = Promise.resolve(board.live().actions.global.removeEntity(0)).catch(() => {}); });
+    const socket = fakeSocket("/encounter");
+    await waitFor(() => expect(socket.emitsOf("encounter:request")).toHaveLength(1));
+    const [request] = socket.emitsOf("encounter:request")[0] as [{ requestId: string }];
+
+    // v4 is missing, so the removal at v5 is buffered; the GM leaves before the gap resync.
+    const joins = socket.emitsOf("encounter:join").length;
+    stored[BRAM] = { ...stored[BRAM], hp: 40 };
+    await act(async () => {
+      socket.serverEmit("encounter:operation", operationAt(5, [{ type: "removeEntity", values: { instanceId: 0 } }], request.requestId));
+      socket.ack("encounter:request", { success: true });
+      await removal;
+    });
+    act(() => board.close());
+
+    await waitFor(() => expect([board.views.listed, board.views.detail]).toEqual([40, 40]));
+    expect(socket.emitsOf("encounter:join")).toHaveLength(joins);
+  });
+
+  test("a removal refused after the board was left reads nothing again", async () => {
+    const { views, socket, removal } = await removeBramThenClose();
+    const reads = { encounters: encounterReads, templates: templateReads };
+
+    await act(async () => {
+      socket.ack("encounter:request", { success: false, error: "Not allowed" });
+      await removal;
+    });
+
+    expect([encounterReads, templateReads]).toEqual([reads.encounters, reads.templates]);
+    expect([views.list, views.listed, views.detail]).toEqual([2, 30, 30]);
   });
 });

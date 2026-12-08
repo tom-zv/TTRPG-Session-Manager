@@ -12,7 +12,7 @@ import { syncPcBuildWithTemplateWrite } from "src/api/pcSheets/pcStatBlock.js";
 import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
-import { prepareRename, retryRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
+import { notifyRenameRepair, writeWithRepair, prepareRename, retryRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
 import type { CreateEntityRequest, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import {
   addEntityController,
@@ -114,7 +114,7 @@ async function writeNames<R>(
   nameAfter: (current: RecordName, official: RecordName | null) => RecordName,
   write: (connection: PoolConnection, repair: () => Promise<RenameResult | undefined>) => Promise<R>
 ): Promise<R> {
-  return retryRename(() => withTransaction(corePool, async connection => {
+  const { saved, repaired } = await retryRename(() => withTransaction(corePool, async connection => {
     const names = async () => {
       const row = await readTemplateNames(connection, id);
       if (!row) return null;
@@ -130,8 +130,10 @@ async function writeNames<R>(
     if (before && locked && !(sameRecord(before.from, locked.from) && sameRecord(before.to, locked.to))) {
       throw new StaleRename("The entity was renamed at the same time. Try again.");
     }
-    return write(connection, async () => repair ? (await repair()).counts : undefined);
+    return writeWithRepair(connection, repair, write);
   }, "READ COMMITTED"));
+  await notifyRenameRepair(repaired);
+  return saved;
 }
 
 /**

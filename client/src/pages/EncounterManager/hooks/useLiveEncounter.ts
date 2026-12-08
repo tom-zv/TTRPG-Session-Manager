@@ -5,7 +5,11 @@ import { ENCOUNTER_KEYS } from "../api/dnd5e/encounters/query/keys.js";
 import { DnD5eEncounterActions } from "../services/dnd5e/DnD5eEncounterActions.js";
 import { useComposedDnD5eEncounter } from "./dnd5e/useComposedDnD5eEncounter.js";
 import { useGenericLiveEncounter } from "./useGenericLiveEncounter.js";
-import { refreshDnD5eEncounterTemplates, refreshReleasedPcTemplates } from "../services/dnd5e/entityTemplateCache.js";
+import {
+  refreshDnD5eEncounterTemplates,
+  refreshPcsReleasedByRequest,
+  refreshReleasedPcTemplates,
+} from "../services/dnd5e/entityTemplateCache.js";
 
 export type { LiveEncounterConfig } from "./useGenericLiveEncounter.js";
 
@@ -32,7 +36,8 @@ export const useLiveEncounter = (
         useComposedEncounter: useComposedDnD5eEncounter,
         createActions: DnD5eEncounterActions.create,
         refreshTemplates: refreshDnD5eEncounterTemplates,
-        afterOperation: refreshReleasedPcTemplates,
+        afterStateChange: refreshReleasedPcTemplates,
+        afterDetachedRequest: refreshPcsReleasedByRequest,
       }, details);
 
     default:

@@ -3,6 +3,8 @@ import type { PcCatalogOptionDetail, PcCatalogWriteResult } from 'shared/DTO/pcC
 import type { PcClassId, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import type { OptionResolveResult, RecordUsage } from 'shared/domain/dnd5e/references.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
+import { addEntity, encounterRequest } from '../../fixtures/encounters.js';
+import { emitWithAck, startSocketServer } from '../../support/socket.js';
 import { createCampaign } from '../../support/factories.js';
 import { createCompendium } from '../../support/compendium.js';
 
@@ -79,4 +81,40 @@ test('renaming a creature repairs the {@creature} tags that mean it', async () =
   expect(saved).toMatchObject({ entity: { name: 'Cinder Wolf' }, renamed: { options: 1, total: 1 } });
   const after = (await send('get', `/pc-options/${feat.id}`).expect(200)).body as PcCatalogOptionDetail;
   expect(after.sections[0].text).toBe('Befriend an {@creature Cinder Wolf|HB} or {@creature Ash Wolf|MM}.');
+});
+
+test('a board sees each repaired creature once alongside a directly renamed creature', async () => {
+  const { send, gm, campaign, createOption, createEntity } = await createCompendium();
+  const guard = await createOption('Runeguard', runeguard);
+  const wolf = await createEntity('Ash Wolf', {
+    source: 'HB', traits: [{ name: 'Pack', description: 'A fellow {@creature Ash Wolf|HB}.' }],
+  });
+  const keeper = await createEntity('Keeper', {
+    traits: [{ name: 'Training', description: 'A {@option Runeguard|HB|class} with an {@creature Ash Wolf|HB}.' }],
+  });
+  const { insertId: encounterId } = (await send('post', '/encounters', {
+    campaignId: campaign.id, data: { name: 'Pack' },
+  }).expect(201)).body as { insertId: number };
+  const socket = await (await startSocketServer()).connect('/encounter', gm.token);
+  const sync = async () => expect(await emitWithAck(socket, 'encounter:join', { encounterId })).toMatchObject({ success: true });
+  await sync();
+  const request = encounterRequest([addEntity(wolf.templateId), addEntity(keeper.templateId)], { encounterId });
+  expect(await emitWithAck(socket, 'encounter:request', request)).toEqual({ success: true });
+  const notices: unknown[] = [];
+  socket.on('encounter:templateUpdated', payload => notices.push(payload));
+
+  const option = await send('put', `/pc-options/${guard.id}`, { ...guard.authoring, name: 'Glyphguard' }).expect(200);
+  expect(option.body).toMatchObject({ renamed: { entities: 1, total: 1 } });
+  expect(option.body).not.toHaveProperty('entityIds');
+  await sync();
+  expect(notices.splice(0)).toEqual([{ templateId: keeper.templateId }]);
+
+  const creature = await send('put', `/entities/${wolf.templateId}`, { data: { name: 'Cinder Wolf' } }).expect(200);
+  expect(creature.body).toMatchObject({ renamed: { entities: 1, total: 1 } });
+  expect(Object.keys(creature.body).sort()).toEqual(['entity', 'renamed']);
+  await sync();
+  expect(notices).toHaveLength(2);
+  expect(notices).toEqual(expect.arrayContaining([{ templateId: keeper.templateId }, { templateId: wolf.templateId }]));
+  const after = (await send('get', `/entities/${keeper.templateId}`).expect(200)).body as { entity: DnD5eEntityDetails };
+  expect(after.entity.traits?.[0].description).toBe('A {@option Glyphguard|HB|class} with an {@creature Cinder Wolf|HB}.');
 });

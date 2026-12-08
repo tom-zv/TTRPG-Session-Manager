@@ -11,9 +11,8 @@ import {
   type SpellUsage, type SpellUsageScope, type SpellVisibilityInput,
 } from "shared/domain/dnd5e/spell.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
-import { planSpellRename, prepareSpellRename, retryRename, StaleRename } from "src/api/compendium/references/renameReferences.js";
+import { notifyRenameRepair, planSpellRename, prepareSpellRename, retryRename, StaleRename } from "src/api/compendium/references/renameReferences.js";
 import { spellInputToDb } from "./spellTransformer.js";
-import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import { checkCampaigns } from "../compendiumScope.js";
 import {
   changeSpellLists,
@@ -173,7 +172,7 @@ const sameSpell = (a: StoredSpell, b: StoredSpell) => isDeepStrictEqual(a.spell,
 async function writeSpell(
   id: number, viewer: SpellViewer, edited: boolean, contentOf: (locked: SpellLockDB) => StoredSpell | null,
 ): Promise<SpellWithTags & { renamed?: RenameResult }> {
-  const { saved, characterIds } = await retryRename(() => withTransaction(dnd5ePool, async connection => {
+  const { saved, repaired } = await retryRename(() => withTransaction(dnd5ePool, async connection => {
     await requireSpell(connection, id, viewer);
     const before = await readSpellForWrite(connection, id);
     const planned = before && contentOf(before);
@@ -186,7 +185,7 @@ async function writeSpell(
     if (keys[0] !== keys[2] || keys[1] !== keys[3]) {
       throw new StaleRename("The spell was renamed at the same time. Try again.");
     }
-    if (!next || edited && sameSpell(next, locked)) return { saved: await requireSpell(connection, id, viewer), characterIds: [] };
+    if (!next || edited && sameSpell(next, locked)) return { saved: await requireSpell(connection, id, viewer), repaired: undefined };
 
     await lockSchool(connection, next.spell);
     // A reset restores an upstream code, which would register as homebrew here.
@@ -203,10 +202,10 @@ async function writeSpell(
     const repaired = repair ? await repair() : undefined;
     return {
       saved: { ...await requireSpell(connection, id, viewer), renamed: repaired?.counts },
-      characterIds: repaired?.characterIds ?? [],
+      repaired,
     };
   }, "READ COMMITTED"));
-  for (const characterId of characterIds) notifyPcSheetChanged(characterId);
+  await notifyRenameRepair(repaired);
   return saved;
 }
 

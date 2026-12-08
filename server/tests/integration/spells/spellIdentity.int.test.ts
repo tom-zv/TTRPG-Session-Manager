@@ -13,6 +13,8 @@ import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { buildSpellListLookup, type FiveEToolsSpell } from 'src/imports/5etools/convert/spell-converter.js';
 import { pcCatalogFixtures } from '../../fixtures/5eToolsPcCatalog.js';
+import { addEntity, encounterRequest } from '../../fixtures/encounters.js';
+import { emitWithAck, startSocketServer, waitForEvent } from '../../support/socket.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
@@ -49,6 +51,16 @@ async function setup() {
   const http = createHttpAgent();
   const [gm, player] = await Promise.all([createGm(), createPlayer()]);
   const campaign = await createCampaign(gm.user, { members: [player.user] });
+  async function board(...ids: number[]) {
+    const { insertId: encounterId } = (await asToken(http.post('/api/dnd5e/encounters'), gm.token)
+      .send({ campaignId: campaign.id, data: { name: 'Academy' } }).expect(201)).body as { insertId: number };
+    const socket = await (await startSocketServer()).connect('/encounter', gm.token);
+    const sync = async () => expect(await emitWithAck(socket, 'encounter:join', { encounterId })).toMatchObject({ success: true });
+    await sync();
+    const request = encounterRequest(ids.map(addEntity), { encounterId });
+    expect(await emitWithAck(socket, 'encounter:request', request)).toEqual({ success: true });
+    return { socket, sync };
+  }
   const get = async <T>(route: string, token = gm.token, query: object = {}) => (await asToken(http.get(`${path}${route}`).query(query), token).expect(200)).body as T;
   const post = (route: string, body?: object) => asToken(http.post(`${path}${route}`), gm.token).send(body);
   const put = (id: number, body: object) => asToken(http.put(`${path}/${id}`), gm.token).send(body);
@@ -81,7 +93,7 @@ async function setup() {
   const setLists = (id: number, optionIds: number[], token = gm.token) => asToken(http.put(`${path}/${id}/lists`), token).send({ optionIds });
   const lists = async (id: number) => (await get<SpellLists>(`/${id}/lists`)).optionIds;
   return {
-    http, gm, player, campaign, get, post, put, remove, create, read, list, rename,
+    http, gm, player, campaign, board, get, post, put, remove, create, read, list, rename,
     createEntity, readEntity, monsterSpells, createItem, createOption, setLists, lists,
   };
 }
@@ -147,8 +159,8 @@ describe('renaming a spell', () => {
     expect(rows).toEqual([{ description: 'Casts {@spell Ember Lance}.' }]);
   });
 
-  test('a character’s spell with the id gets the new name in a new build revision', async () => {
-    const { http, gm, campaign, create, rename, get } = await setup();
+  test('a spell rename notifies the character’s sheet and the board using the repaired monster separately', async () => {
+    const { http, gm, campaign, board, create, rename, get, createEntity } = await setup();
     const lance = await create();
     const lin = ((await asToken(http.post('/api/dnd5e/entities'), gm.token).send({
       data: { name: 'Lin', role: 'pc', ac: 12, hp: 20, speeds: { walk: 30 }, size: 'medium', alignment: 'N', abilityScores: { str: 8, dex: 14, con: 12, int: 16, wis: 10, cha: 10 } },
@@ -172,7 +184,20 @@ describe('renaming a spell', () => {
     const saved = await sheet();
 
     expect((await get<SpellUsage>(`/${lance.id}/usage`)).characters).toEqual([{ id: lin.templateId, name: 'Lin' }]);
-    expect((await rename(lance, { name: 'Cinder Spear' })).renamed).toMatchObject({ characters: 1, total: 1 });
+    const mage = await createEntity('Mage', [{ name: lance.name }], [{ name: 'Magic', description: '{@spell Ember Lance}' }]);
+    const { socket, sync } = await board(lin.templateId, mage.templateId);
+    expect(await emitWithAck(socket, 'pc-sheet:watch', { watchId: 'lin', campaignId: campaign.id, entityId: lin.templateId }))
+      .toEqual({ success: true });
+    const notices: unknown[] = [];
+    socket.on('encounter:templateUpdated', payload => notices.push(payload));
+    const changed = waitForEvent(socket, 'pc-sheet:changed');
+    const result = await rename(lance, { name: 'Cinder Spear' });
+    expect(Object.keys(result).sort()).toEqual(['renamed', 'spell']);
+    expect(result.renamed).toEqual({ entities: 1, items: 0, options: 0, spells: 0, characters: 1, total: 2 });
+    expect(await changed).toEqual([{ reason: 'sheet' }]);
+    await sync();
+    // Two repaired references on the mage, only a sheet spell on Lin.
+    expect(notices).toEqual([{ templateId: mage.templateId }]);
     const after = await sheet();
     expect(after.build.spellSources[0].spells.map(entry => entry.name)).toEqual(['Cinder Spear', 'Other Lance']);
     expect(after.revisions.build).toBe(saved.revisions.build + 1);
@@ -190,7 +215,7 @@ describe('renaming a spell', () => {
 
 describe('importing again', () => {
   test('a renamed spell keeps its row and name while its official version follows upstream, and old links still find it', async () => {
-    const { post, get, read, list, rename, monsterSpells } = await setup();
+    const { board, post, get, read, list, rename, monsterSpells } = await setup();
     const monster = {
       name: 'Pyromancer', source: 'XMM', spellcasting: [{ name: 'Spellcasting', type: 'spellcasting', headerEntries: ['It casts:'], will: ['{@spell Fireball|XPHB}'] }],
     };
@@ -213,7 +238,10 @@ describe('importing again', () => {
     const [[{ id: monsterId }]] = await dnd5ePool.query<RowDataPacket[]>("SELECT id FROM core.entities WHERE name = 'Pyromancer'");
     expect(await monsterSpells(monsterId as number)).toEqual([{ spellId: fireball.id, name: 'Bead of Fire', source: 'XPHB' }]);
 
+    const { socket } = await board(monsterId as number);
+    const updated = waitForEvent(socket, 'encounter:templateUpdated');
     const reset = (await post(`/${fireball.id}/reset`).expect(200)).body as SpellWriteResult;
+    expect(await updated).toEqual([{ templateId: monsterId }]);
     expect(reset).toMatchObject({ spell: { name: 'Fireball', origin: 'imported', description: 'A brighter streak.' }, renamed: { entities: 1, total: 1 } });
     expect(await monsterSpells(monsterId as number)).toEqual([{ spellId: fireball.id, name: 'Fireball', source: 'XPHB' }]);
   });

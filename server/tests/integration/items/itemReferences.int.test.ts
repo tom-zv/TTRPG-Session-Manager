@@ -1,4 +1,7 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { dnd5ePool } from 'src/db.js';
+import { addEntity, encounterRequest, removeEntity } from '../../fixtures/encounters.js';
+import { emitWithAck, startSocketServer } from '../../support/socket.js';
 import type { Item, ItemDetails, ItemWriteResult } from 'shared/domain/dnd5e/item.js';
 import type { PcCatalogEquipmentSuggestion, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
@@ -64,6 +67,78 @@ test('renaming an item repairs the tags and equipment that mean it, and leaves t
   await createItem('Screaming Lantern');
   expect((await rename('Silent Lantern')).renamed).toMatchObject({ total: 0 });
   expect((await rename('silent lantern')).renamed).toBeUndefined();
+});
+
+test('only boards still using a repaired template see its committed item rename, once even after a retry', async () => {
+  const { send, gm, campaign, itemInput, createItem, createEntity } = await createCompendium();
+  const rope = await createItem('Rope');
+  const tag = '{@item Rope|homebrew}';
+  const { templateId } = await createEntity('Climber', {
+    traits: [{ name: 'Climb', description: tag }, { name: 'Rescue', description: tag }],
+  });
+  const other = await createEntity('Sailor', trait(tag));
+  const server = await startSocketServer();
+  async function join(name: string, ...ids: number[]) {
+    const { insertId: encounterId } = (await send('post', '/encounters', {
+      campaignId: campaign.id, data: { name },
+    }).expect(201)).body as { insertId: number };
+    const socket = await server.connect('/encounter', gm.token);
+    const sync = async () => expect(await emitWithAck(socket, 'encounter:join', { encounterId })).toMatchObject({ success: true });
+    await sync();
+    const apply = async (events: Parameters<typeof encounterRequest>[0]) =>
+      expect(await emitWithAck(socket, 'encounter:request', encounterRequest(events, { encounterId }))).toEqual({ success: true });
+    await apply(ids.map(addEntity));
+    const notices: unknown[][] = [];
+    socket.on('encounter:templateUpdated', (...args: unknown[]) => notices.push(args));
+    return { socket, sync, apply, notices };
+  }
+  const first = await join('Hill', templateId, templateId);
+  const second = await join('Cliff', templateId);
+  const unrelated = await join('Sea', other.templateId);
+  // Each join ack follows all earlier broadcasts to that socket, including unexpected ones.
+  const sync = () => Promise.all([first.sync(), second.sync(), unrelated.sync()]);
+  const rename = async (name: string) => (await send('put', `/items/${rope.id}`, itemInput(name)).expect(200)).body as ItemWriteResult;
+  const reads: Promise<string | undefined>[] = [];
+  first.socket.on('encounter:templateUpdated', () => {
+    reads.push(send('get', `/entities/${templateId}`).expect(200).then(response =>
+      (response.body as { entity: DnD5eEntityDetails }).entity.traits?.[0].description));
+  });
+
+  // Fail after both repairs, then let a concurrent edit remove one reference before retry.
+  const connection = await dnd5ePool.getConnection();
+  const checkout = vi.spyOn(dnd5ePool, 'getConnection').mockResolvedValueOnce(connection);
+  const commit = vi.spyOn(connection, 'commit').mockRejectedValueOnce(Object.assign(new Error('Retry'), { code: 'ER_LOCK_DEADLOCK' }));
+  const rollback = connection.rollback.bind(connection);
+  const failed = vi.spyOn(connection, 'rollback').mockImplementationOnce(async () => {
+    await rollback();
+    await dnd5ePool.execute("UPDATE entity_traits SET description = 'No gear' WHERE entity_id = ?", [other.templateId]);
+  });
+  try {
+    const result = await rename('Cord');
+    expect(failed).toHaveBeenCalledOnce();
+    expect(Object.keys(result).sort()).toEqual(['item', 'renamed']);
+    expect(result.renamed).toEqual({ entities: 1, items: 0, options: 0, spells: 0, characters: 0, total: 1 });
+  } finally {
+    failed.mockRestore();
+    commit.mockRestore();
+    if (!checkout.mock.calls.length) connection.release();
+    checkout.mockRestore();
+  }
+  await sync();
+  expect(first.notices).toEqual([[{ templateId }]]);
+  expect(second.notices).toEqual(first.notices);
+  expect(unrelated.notices).toEqual([]);
+  expect(await Promise.all(reads)).toEqual(['{@item Cord|homebrew}']);
+
+  await second.apply([removeEntity(0)]);
+  await rename('Line');
+  await createItem('Line');
+  expect((await rename('String')).renamed?.total).toBe(0);
+  await sync();
+  expect(first.notices).toEqual([[{ templateId }], [{ templateId }]]);
+  expect(second.notices).toEqual([[{ templateId }]]);
+  expect(unrelated.notices).toEqual([]);
+  expect(await Promise.all(reads)).toEqual(['{@item Cord|homebrew}', '{@item Line|homebrew}']);
 });
 
 const spellInput = (name: string, source = 'homebrew') => ({

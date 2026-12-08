@@ -27,19 +27,32 @@ const byName = (a: DnD5eEntitySummary, b: DnD5eEntitySummary) => a.name.localeCo
  * Patches the entries these templates already have in the GM's summary lists, keeping each entry's
  * campaign state. A template never enters a list this way: each list holds only what its campaign
  * has, and the live board loads templates the Compendium may not list (see entityScopeModel on the server).
+ * Without `summaries` (their read failed) those lists are only marked for reading again.
+ *
+ * Only lists that hold one of the templates, or are being read, are touched. A read in flight may
+ * predate the write, so it is canceled and started again. A patch corrects these entries only, so a
+ * list already marked stale stays stale: an inactive one reads when it is next shown.
  */
+function reconcileSummaries(queryClient: QueryClient, ids: ReadonlySet<number>, summaries?: ReadonlyMap<number, DnD5eEntitySummary>): void {
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: ENTITY_KEYS.summaryLists() })) {
+    const lists = (query.state.data as DnD5eEntitySummary[] | undefined)?.some(item => ids.has(item.templateId)) ?? false;
+    const reading = query.state.fetchStatus !== "idle";
+    if (!lists && !reading) continue;
+    const stale = query.state.isInvalidated || !summaries;
+    void queryClient.cancelQueries({ queryKey: query.queryKey, exact: true });
+    if (lists && summaries) {
+      queryClient.setQueryData<DnD5eEntitySummary[]>(query.queryKey, current => current?.map(item => {
+        const next = summaries.get(item.templateId);
+        return next ? { ...next, ...(item.gm ? { gm: item.gm } : {}) } : item;
+      }).sort(byName));
+    }
+    if (reading || stale) void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
+  }
+}
+
 function updateSummaries(queryClient: QueryClient, templates: DnD5eEntityDetails[]): void {
   const summaries = new Map(templates.map(template => [template.templateId, entityToSummary(template)]));
-  void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.summaryLists() });
-  queryClient.setQueriesData<DnD5eEntitySummary[]>({ queryKey: ENTITY_KEYS.summaryLists() }, current => {
-    if (!current?.some(item => summaries.has(item.templateId))) return current;
-    return current.map(item => {
-      const next = summaries.get(item.templateId);
-      return next ? { ...next, ...(item.gm ? { gm: item.gm } : {}) } : item;
-    }).sort(byName);
-  });
-  // Restart lists whose read the cancel interrupted.
-  void queryClient.invalidateQueries({ queryKey: ENTITY_KEYS.summaryLists(), predicate: query => query.state.data === undefined });
+  reconcileSummaries(queryClient, new Set(summaries.keys()), summaries);
 }
 
 /**
@@ -165,10 +178,36 @@ async function refreshTemplateIds(queryClient: QueryClient, ids: number[]): Prom
     void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.template(id) });
     void queryClient.invalidateQueries({ queryKey: ENTITY_KEYS.template(id), refetchType: "none" });
   }
-  const templates = await loadEntityTemplates(queryClient, ids);
+  let templates: TemplateMap;
+  try {
+    templates = await loadEntityTemplates(queryClient, ids);
+  } catch (error) {
+    markForRecovery(queryClient, ids);
+    throw error;
+  }
   updateSummaries(queryClient, Object.values(templates));
   // The join publishes its state only after this completes. Do not patch/cancel maps here.
   await queryClient.invalidateQueries({ queryKey: templateQueries });
+}
+
+/**
+ * The templates changed but could not be read. Their details, the lists that hold them and the maps
+ * composed from them are marked for reading again, in that order, so a map reads the new details.
+ * Shown ones read now and recover once the server answers; hidden ones read when next shown. Reads
+ * in flight may predate the change and are started again.
+ */
+function markForRecovery(queryClient: QueryClient, ids: number[]): void {
+  for (const id of ids) {
+    void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.template(id) });
+    void queryClient.invalidateQueries({ queryKey: ENTITY_KEYS.template(id) });
+  }
+  reconcileSummaries(queryClient, new Set(ids));
+  const maps: QueryFilters = {
+    queryKey: templateQueries,
+    predicate: query => !Array.isArray(query.queryKey[4]) || query.queryKey[4].some(id => ids.includes(id as number)),
+  };
+  void queryClient.cancelQueries(maps);
+  void queryClient.invalidateQueries(maps);
 }
 
 export function refreshDnD5eEncounterTemplates(
@@ -183,41 +222,91 @@ export function refreshDnD5eEncounterTemplates(
 /**
  * Every cached template, summary list and encounter map reads again, in that order, for a write
  * whose templates are unknown here: one that released another board's PCs. Older reads in flight
- * are canceled, so none of them can land after the write and count as current.
+ * are canceled, so none of them can land after the write and count as current. The lists of a
+ * campaign the write closed (`closedCampaignId`, an archive) are only marked stale: reading them
+ * now would be refused, and an archived campaign's Compendium is not shown.
  */
-export function refreshAllEntityTemplates(queryClient: QueryClient): Promise<void> {
+export function refreshAllEntityTemplates(queryClient: QueryClient, closedCampaignId?: number): Promise<void> {
+  const closedScope = `@${closedCampaignId}`;
+  const isClosed = ({ queryKey }: { queryKey: readonly unknown[] }) => closedCampaignId !== undefined &&
+    queryKey[2] === ENTITY_KEYS.summaryLists()[2] && String(queryKey[ENTITY_KEYS.summaryLists().length]).endsWith(closedScope);
   return queueRefresh(queryClient, async () => {
     for (const queryKey of [[...ENTITY_KEYS.all, "template"], ENTITY_KEYS.summaryLists(), templateQueries]) {
       await queryClient.cancelQueries({ queryKey });
-      await queryClient.invalidateQueries({ queryKey });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey, predicate: query => !isClosed(query) }),
+        queryClient.invalidateQueries({ queryKey, predicate: isClosed, refetchType: "none" }),
+      ]);
     }
   });
 }
 
-/** Unless its cached template says otherwise, a removed copy may be a PC's. */
+/** Unless its cached template says otherwise, a released copy may be a PC's. */
 const mayBePc = (queryClient: QueryClient, entity: DnD5eEntityState) =>
   entity.pcCarryRevision !== undefined || (cachedTemplate(queryClient, entity.templateId)?.role ?? "pc") === "pc";
 
+/** The copies a change released, or "all" when it released PCs this client cannot name. */
+type Released = "all" | readonly DnD5eEntityState[];
+
 /**
- * Releasing a PC from a board writes the HP it carried to the character, and no template signal
- * follows (see "Entities, party and carried HP" in the live-sync note). An accepted operation
- * releases on End (every PC on the board), on removal of a running PC copy (which the new state no
- * longer holds) and on Start, which replaces the campaign's selected board, whose PCs are unknown
- * here. Those templates read again. Other operations, damage included, release nothing.
+ * Releasing a PC can save its carried HP. Only rooms still containing the changed template
+ * receive a signal, so refresh locally even after the last copy leaves. Start replaces the
+ * campaign's selected board, whose PCs are unknown here. A running board releases every PC on End
+ * and each copy it loses (a removal; across a resync, also a removal followed by a reset). Damage,
+ * reset and other changes release nothing.
+ */
+function releasedBetween(before: DnD5eEncounterState, after: DnD5eEncounterState): Released {
+  if (before.phase === "setup") return after.phase === "setup" ? [] : "all";
+  if (before.phase !== "running") return [];
+  if (after.phase === "ended") return before.entityStates;
+  const kept = new Set(after.entityStates.map(entity => entity.instanceId));
+  return before.entityStates.filter(entity => !kept.has(entity.instanceId));
+}
+
+function refreshReleased(queryClient: QueryClient, released: Released): Promise<void> | undefined {
+  if (released === "all") return refreshAllEntityTemplates(queryClient);
+  const ids = [...new Set(released.filter(entity => mayBePc(queryClient, entity)).map(entity => entity.templateId))];
+  return ids.length ? queueRefresh(queryClient, () => refreshTemplateIds(queryClient, ids)) : undefined;
+}
+
+/**
+ * What one event released, judged from the last state this client knew before it: Start releases
+ * the replaced board's PCs; on a running board End releases every copy and a removal its copy.
+ */
+function releasedByEvent(before: DnD5eEncounterState | undefined, event: DnD5eEncounterEvent): Released {
+  if (event.type === "startCombat") return "all";
+  if (before?.phase !== "running") return [];
+  if (event.type === "endCombat") return before.entityStates;
+  if (event.type === "removeEntity") return before.entityStates.filter(entity => entity.instanceId === event.values.instanceId);
+  return [];
+}
+
+const together = (a: Released, b: Released): Released => (a === "all" || b === "all" ? "all" : [...a, ...b]);
+
+/**
+ * The cached state moved from `before` to `after`, through an operation or through a snapshot that
+ * replaced it (a resync or a reconnect may skip operations): the PCs it released read again. A
+ * snapshot also passes the events it overtook, since a later one can hide a release from the diff
+ * (a Start then a reset leaves the board in setup, but the replaced board's PCs were released).
  */
 export function refreshReleasedPcTemplates(
   queryClient: QueryClient,
   before: DnD5eEncounterState,
   after: DnD5eEncounterState,
-  events: readonly DnD5eEncounterEvent[]
+  overtaken: readonly DnD5eEncounterEvent[] = []
 ): Promise<void> | undefined {
-  if (before.phase === "setup" && after.phase === "running") return refreshAllEntityTemplates(queryClient);
-  if (before.phase !== "running") return undefined;
-  const released = after.phase === "ended"
-    ? before.entityStates
-    : events.flatMap(event => event.type === "removeEntity"
-      ? before.entityStates.filter(entity => entity.instanceId === event.values.instanceId)
-      : []);
-  const ids = [...new Set(released.filter(entity => mayBePc(queryClient, entity)).map(entity => entity.templateId))];
-  return ids.length ? queueRefresh(queryClient, () => refreshTemplateIds(queryClient, ids)) : undefined;
+  const released = overtaken.reduce((sum, event) => together(sum, releasedByEvent(before, event)), releasedBetween(before, after));
+  return refreshReleased(queryClient, released);
+}
+
+/**
+ * A request the server accepted after its board was left, so its operation never reached this
+ * client: the PCs it released, judged from the state it was sent against, read again.
+ */
+export function refreshPcsReleasedByRequest(
+  queryClient: QueryClient,
+  before: DnD5eEncounterState | undefined,
+  event: DnD5eEncounterEvent
+): Promise<void> | undefined {
+  return refreshReleased(queryClient, releasedByEvent(before, event));
 }

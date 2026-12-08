@@ -1,6 +1,7 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { http, type JsonBodyType } from "msw";
+import { http, HttpResponse, type JsonBodyType } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { CampaignDTO, CampaignMemberDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import type { PcPartyLevelGrant, PcPartyLevelRow } from "shared/DTO/pcSheets/types.js";
@@ -352,6 +353,59 @@ describe("level party up", () => {
     await user.click(dialog.getByRole("button", { name: "Grant levels" }));
     expect(await dialog.findByRole("status")).toHaveTextContent("Levels granted");
     expect(grants[1]).toEqual({ grants: [{ entityId: 100, toLevel: 4 }, { entityId: 102, toLevel: 4 }] });
+  });
+
+  test("a grant whose answer is lost offline offers nothing until the levels are read again after reconnecting", async () => {
+    const user = userEvent.setup();
+    // Bram's grant commits, then the connection drops before the answer arrives.
+    let releaseRead = () => {};
+    answerGrant = grant => {
+      void applyGrant({ grants: grant.grants.slice(0, 1) });
+      const held = new Promise<void>(resolve => { releaseRead = resolve; });
+      server.use(http.get("/api/dnd5e/party-levels", async () => {
+        reads += 1;
+        await held;
+        return json({ party: levels });
+      }));
+      onlineManager.setOnline(false);
+      return HttpResponse.error();
+    };
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+    try {
+      const dialog = await openDialog(user);
+      await rowsOf(dialog);
+      await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+
+      // Offline, the read of the levels waits: the earlier offer is not shown and cannot be sent.
+      await waitFor(() => expect(dialog.queryByRole("table", { name: "Party levels" })).not.toBeInTheDocument());
+      expect(dialog.getByRole("button", { name: "Grant levels" })).toBeDisabled();
+      await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+      expect(reads).toBe(1);
+
+      // Back online, the read starts and is held: still nothing to send.
+      act(() => onlineManager.setOnline(true));
+      await waitFor(() => expect(reads).toBe(2));
+      expect(dialog.queryByRole("table", { name: "Party levels" })).not.toBeInTheDocument();
+      await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+      expect(grants).toHaveLength(1);
+
+      releaseRead();
+      expect(await rowsOf(dialog)).toEqual([
+        ["Bram", "bram-player", "2 → 4, 1 level not walked yet"],
+        ["Cora", "cora-player", "2 → 4, 1 level not walked yet"],
+        ["Dax", "dax-player", "20 (maximum)"],
+      ]);
+      expect(dialog.getByRole("alert")).toBeInTheDocument();
+      expect(grants).toHaveLength(1);
+
+      // A retry sends what the current read offers.
+      answerGrant = applyGrant;
+      await user.click(dialog.getByRole("button", { name: "Grant levels" }));
+      expect(await dialog.findByRole("status")).toHaveTextContent("Levels granted");
+      expect(grants[1]).toEqual({ grants: [{ entityId: 100, toLevel: 4 }, { entityId: 102, toLevel: 4 }] });
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
   });
 
   test("when the read after a failed grant also fails, no earlier offer can be sent again", async () => {

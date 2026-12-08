@@ -22,6 +22,18 @@ export class LiveOperationQueue<TEvent> {
     this.flush();
   }
 
+  /**
+   * Remove and return, in version order, the received operations a snapshot at `version` already
+   * holds. They are not applied again; the caller may still need to know what they did.
+   */
+  takeThrough(version: number): EncounterOperation<TEvent>[] {
+    const taken = [...this.pending.values()]
+      .filter(operation => operation.version <= version)
+      .sort((a, b) => a.version - b.version);
+    for (const operation of taken) this.pending.delete(operation.version);
+    return taken;
+  }
+
   flush(): void {
     if (this.disposed || !this.callbacks.isReady()) return;
     let version = this.callbacks.getVersion();

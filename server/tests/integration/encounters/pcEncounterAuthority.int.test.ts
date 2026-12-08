@@ -6,7 +6,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
-import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import { EncounterSocketEvents, PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { SocketAck } from "shared/sockets/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
@@ -78,6 +78,21 @@ async function fixture() {
     emitWithAck(socket, PcSheetSocketEvents.WATCH, { watchId: "lin", campaignId, entityId });
   const persistent = () => readPcSheetRow(dnd5ePool, entityId);
   return { http, gm, owner, outsider, home, away, entityId, sockets, ownerSocket, read, command, board, watch, path, persistent };
+}
+
+/** Read on receipt through a separate connection. A join ack drains prior notices on this socket. */
+function observeTemplate(board: { id: number; socket: Socket }, templateId: number) {
+  const notices: unknown[][] = [];
+  const reads: Promise<number | null>[] = [];
+  board.socket.on(EncounterSocketEvents.TEMPLATE_UPDATED, (...args: unknown[]) => {
+    notices.push(args);
+    reads.push(readPcCurrentHp(dnd5ePool, templateId));
+  });
+  return async (...expectedHp: number[]) => {
+    expect(await emitWithAck(board.socket, EncounterSocketEvents.JOIN, { encounterId: board.id })).toMatchObject({ success: true });
+    expect(notices.splice(0)).toEqual(expectedHp.map(() => [{ templateId }]));
+    expect(await Promise.all(reads.splice(0))).toEqual(expectedHp);
+  };
 }
 
 async function waitOnRow(schema: string, table: string) {
@@ -237,6 +252,35 @@ test("reset restores stored PC vitals on the setup board and Start keeps a subse
   expect((await f.read()).vitals.currentHp).toBe(7);
 });
 
+test("only a saved HP change updates a template, after the operation and independently of sheet watches", async () => {
+  const f = await fixture();
+  const board = await f.board("Cave");
+  const check = observeTemplate(board, f.entityId);
+  await board.apply(addEntity(f.entityId), start);
+  await board.apply(damage(0, 5));
+  await board.apply(reset);
+  await board.apply(start, end);
+  await check();
+  expect((await f.read()).vitals.currentHp).toBe(20);
+
+  await board.apply(reset, start, temporary(4));
+  expect(await f.watch(f.ownerSocket)).toEqual({ success: true });
+  const changed = waitForEvent(f.ownerSocket, PcSheetSocketEvents.CHANGED);
+  await board.apply(end);
+  expect(await changed).toEqual([{ reason: "sheet" }]);
+  expect((await f.read()).vitals.tempHp).toBe(4);
+  await check();
+
+  await board.apply(reset, start);
+  const order: string[] = [];
+  board.socket.on(EncounterSocketEvents.OPERATION, () => order.push("operation"));
+  board.socket.on(EncounterSocketEvents.TEMPLATE_UPDATED, () => order.push("template"));
+  await board.apply({ type: "setHp", values: { targetId: 0, hp: 30 } }, hp(20), end);
+  expect(order).toEqual(["operation", "template"]);
+  await check(20);
+  expect((await f.read()).vitals).toMatchObject({ currentHp: 20, maxHp: 30 });
+});
+
 test("replacement, removal, deletion and archive finalize only the bound instance and reset discards live vitals", async () => {
   const f = await fixture();
   const primary = await f.board("First");
@@ -245,6 +289,8 @@ test("replacement, removal, deletion and archive finalize only the bound instanc
   await primary.apply(addEntity(f.entityId), addEntity(f.entityId), start);
   await secondary.apply(addEntity(f.entityId), start, hp(2));
   await replacement.apply(addEntity(f.entityId));
+  const checkPrimary = observeTemplate(primary, f.entityId);
+  const checkReplacement = observeTemplate(replacement, f.entityId);
   expect((await f.read()).context.authority).toMatchObject({ encounterId: primary.id, instanceId: 0 });
 
   await primary.apply(hp(0), hp(1, 1), temporary(5), conditions,
@@ -254,12 +300,16 @@ test("replacement, removal, deletion and archive finalize only the bound instanc
     context: { authority: { combat: { conditions: [{ name: "Stunned", duration: 2, startedOnRound: 1 }] } } },
   });
   await replacement.apply(start);
+  await checkPrimary(0);
+  await checkReplacement(0);
   expect((await replacement.stored()).entityStates[0]).toMatchObject({
     currentHp: 0, tempHp: 5, exhaustion: 2, deathSaveSuccesses: 0, deathSaveFailures: 0,
     conditions: [{ name: poison.name, carry: poison }],
   });
   await primary.apply(hp(8), end);
   await replacement.apply(hp(11), removeEntity(0));
+  await checkPrimary(11);
+  await checkReplacement();
   expect((await f.read()).vitals).toMatchObject({ currentHp: 11, tempHp: 5, exhaustion: 2, conditions: [poison] });
   await secondary.apply(removeEntity(0), addEntity(f.entityId), hp(1, 1));
   expect((await f.read(f.away.id)).context.authority).toEqual({ kind: "persistent" });
@@ -285,11 +335,13 @@ test("replacement, removal, deletion and archive finalize only the bound instanc
     } finally {
       await corePool.query("DROP TRIGGER IF EXISTS core.fail_bound_encounter_delete");
     }
+    await checkPrimary();
     expect(changed).not.toHaveBeenCalled();
     expect(committed).toEqual([]);
     expect((await f.persistent()).binding).toEqual({ encounterId: replacement.id, instanceId: 1 });
 
     await encounterService.deleteEncounter(replacement.id);
+    await checkPrimary(9);
     expect(notifications).toEqual([{ entityId: f.entityId, reason: "sheet" }]);
     expect(changed).toHaveBeenCalledTimes(1);
     expect(await committed[0]).toEqual({
@@ -304,6 +356,7 @@ test("replacement, removal, deletion and archive finalize only the bound instanc
     notifications.length = 0;
     committed.length = 0;
     await campaignService.archiveCampaign(f.away.id);
+    await checkPrimary(6);
     expect(notifications).toEqual([{ entityId: f.entityId, reason: "sheet" }]);
     expect(changed).toHaveBeenCalledTimes(1);
     expect(await committed[0]).toEqual({
@@ -326,6 +379,7 @@ test("replacement, removal, deletion and archive finalize only the bound instanc
   await last.apply(reset);
   expect((await f.read()).vitals.currentHp).toBe(6);
 
+  await checkPrimary();
   const resized = await f.board("Resize");
   await resized.apply(addEntity(f.entityId), start);
   const beforeResize = await f.read();
@@ -424,6 +478,9 @@ test("a start waiting behind a rest hydrates from the newly committed carry", as
 test("a failed carry write rolls back the snapshot, membership, combat rows and signals, then a retry commits once", async () => {
   const f = await fixture();
   const board = await f.board("Broken stair");
+  const other = await f.board("Lookout");
+  await other.apply(addEntity(f.entityId));
+  const check = observeTemplate(other, f.entityId);
   await board.apply(addEntity(f.entityId), start);
   expect(await f.watch(f.ownerSocket)).toEqual({ success: true });
   const seen: unknown[] = [];
@@ -448,12 +505,14 @@ test("a failed carry write rolls back the snapshot, membership, combat rows and 
   expect(await combatEventsModel.listByEncounterId(board.id)).toEqual([]);
   expect(await currentEncounterModel.getCurrentEncounterId(f.home.id)).toBe(board.id);
   expect(await f.persistent()).toEqual(storedPc);
+  await check();
   expect(seen).toEqual([]);
 
   const invalidation = waitForEvent(f.ownerSocket, PcSheetSocketEvents.CHANGED);
   expect(await board.send(request)).toEqual({ success: true });
   expect(await invalidation).toEqual([{ reason: "sheet" }]);
   expect(await board.send(request)).toEqual({ success: true });
+  await check(13);
   expect(await membership()).toEqual([]);
   expect(await combatEventsModel.listByEncounterId(board.id)).toHaveLength(1);
   expect((await board.stored()).version).toBe(before.version + 1);

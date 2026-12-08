@@ -5,6 +5,7 @@ import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { fitsReferenceTag } from "shared/domain/dnd5e/richText.js";
 import { spellKey, type SpellRef } from "shared/domain/dnd5e/spell.js";
+import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import { fetchSpellRefIndex } from "src/api/compendium/spells/spellModel.js";
 
 // Repairs the references to a renamed catalog record: the {@tag name|source} text of the four
@@ -348,14 +349,40 @@ export async function retryRename<T>(write: () => Promise<T>): Promise<T> {
 
 export interface RenameRepair {
   counts: RenameResult;
+  /** Templates actually rewritten, separate from sheet-only repairs. */
+  entityIds: number[];
   /** Characters whose sheet changed; signal them after the commit. */
   characterIds: number[];
+}
+
+/** Keep the repair local to this transaction attempt. Only its counts belong in the response. */
+export async function writeWithRepair<T>(
+  connection: PoolConnection, repair: (() => Promise<RenameRepair>) | null,
+  write: (connection: PoolConnection, repair: () => Promise<RenameResult | undefined>) => Promise<T>,
+) {
+  let repaired: RenameRepair | undefined;
+  const saved = await write(connection, async () => {
+    repaired = await repair?.();
+    return repaired?.counts;
+  });
+  return { saved, repaired };
+}
+
+/** Only the result returned by the committed attempt may reach the socket layer. */
+export async function notifyRenameRepair(repaired: RenameRepair | undefined): Promise<void> {
+  if (!repaired) return;
+  for (const id of repaired.characterIds) notifyPcSheetChanged(id);
+  if (!repaired.entityIds.length) return;
+  // The importer also loads the repair code, without a socket server.
+  const { notifyEntityTemplateUpdated } = await import("src/socket/namespaces/encounters/encounterBroadcasts.js");
+  for (const id of repaired.entityIds) notifyEntityTemplateUpdated(id);
 }
 
 /** The counts of a repair. The saved text is the GM's: a record that mentions itself is not another record. */
 function countRepair(touched: ReferencingIds, characterIds: number[] = []): RenameRepair {
   const { entities, items, spells, options } = touched;
   return {
+    entityIds: [...entities],
     characterIds,
     counts: {
       entities: entities.size, items: items.size, spells: spells.size, options: options.size, characters: characterIds.length,

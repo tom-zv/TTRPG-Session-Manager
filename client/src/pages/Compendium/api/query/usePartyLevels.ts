@@ -7,11 +7,15 @@ import { invalidatePcSheetsForEntity } from "./usePcSheet.js";
 
 type CampaignViewer = ItemViewer & { campaignId: number };
 
+const partyLevelsQuery = (viewer: CampaignViewer) => ({
+  queryKey: PC_SHEET_KEYS.partyLevels(viewer),
+  queryFn: ({ signal }: { signal: AbortSignal }) => PcSheetApi.partyLevels(viewer.campaignId, signal),
+});
+
 /** The party's levels, read again on every mount: levels change in other browsers. */
 export function usePartyLevels(viewer: CampaignViewer, options: { enabled?: boolean } = {}) {
   return useQuery({
-    queryKey: PC_SHEET_KEYS.partyLevels(viewer),
-    queryFn: ({ signal }) => PcSheetApi.partyLevels(viewer.campaignId, signal),
+    ...partyLevelsQuery(viewer),
     enabled: options.enabled ?? true,
     refetchOnMount: "always",
   });
@@ -35,8 +39,12 @@ export function useGrantPartyLevels(viewer: CampaignViewer) {
     },
     onError: async (_error, grant) => {
       for (const { entityId } of grant.grants) invalidatePcSheetsForEntity(queryClient, entityId);
-      // Cancels a read started before the write; a failed read leaves no offer to send again.
-      await queryClient.invalidateQueries({ queryKey: PC_SHEET_KEYS.partyLevels(viewer), exact: true });
+      // A read started before the write may answer with levels it has since granted.
+      await queryClient.cancelQueries({ queryKey: PC_SHEET_KEYS.partyLevels(viewer), exact: true });
+      // Unlike an invalidation, a fetch also waits out a read paused offline, so the grant stays
+      // pending until the current levels are known. A failed read leaves no offer to send again;
+      // the grant's own error is the one reported.
+      await queryClient.fetchQuery({ ...partyLevelsQuery(viewer), staleTime: 0 }).catch(() => {});
     },
   });
 }

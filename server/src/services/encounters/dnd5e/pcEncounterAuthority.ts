@@ -158,6 +158,11 @@ function carry(pc: LockedPc, instance: DnD5eEntityState): void {
   }
 }
 
+export interface PcEncounterChanges {
+  sheetChanges: PcSheetChange[];
+  templateIds: number[];
+}
+
 export class PcEncounterAuthority {
   private constructor(
     private readonly pcs: Map<number, LockedPc>,
@@ -269,19 +274,23 @@ export class PcEncounterAuthority {
     };
   }
 
-  async persist(db: SqlExecutor, next?: DnD5eEncounterState): Promise<PcSheetChange[]> {
-    const changes: PcSheetChange[] = [];
+  async persist(db: SqlExecutor, next?: DnD5eEncounterState): Promise<PcEncounterChanges> {
+    const sheetChanges: PcSheetChange[] = [];
+    const templateIds: number[] = [];
     for (const pc of this.pcs.values()) {
       const { row, original, entityId } = pc;
       const bindingChanged = row.playRevision !== original.playRevision;
-      if (pc.carriedHpChanged) await saveCarriedHp(entityId, pc.maxHp, pc.currentHp, db);
+      if (pc.carriedHpChanged) {
+        await saveCarriedHp(entityId, pc.maxHp, pc.currentHp, db);
+        templateIds.push(entityId);
+      }
       if (pc.maxHpChanged) await storePcBuildRevision(db, entityId, row.buildRevision);
       if (row.carryRevision !== original.carryRevision) {
         await storePcPlay(db, entityId, pc.playChanged ? row.play : null, { play: row.playRevision, carry: row.carryRevision });
       }
       if (bindingChanged) {
         await storePcBinding(db, entityId, row.binding, row.playRevision, { initialized: true });
-        changes.push({ entityId, reason: "sheet" });
+        sheetChanges.push({ entityId, reason: "sheet" });
         continue;
       }
       if (next && row.binding?.encounterId === this.boardId && this.selection === this.boardId && pc.live) {
@@ -292,15 +301,15 @@ export class PcEncounterAuthority {
           samePcJson(combatProjection(instance), combatProjection(previous)) &&
           samePcJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
             [previous.maxHp, previous.currentHp, previous.tempHp, previous.exhaustion]) ? null : "live-vitals";
-        if (reason === "sheet") changes.push({ entityId, reason });
-        if (reason === "live-vitals") changes.push({ entityId, reason, campaignId: pc.live.campaignId, gmOnly: instance.hidden });
+        if (reason === "sheet") sheetChanges.push({ entityId, reason });
+        if (reason === "live-vitals") sheetChanges.push({ entityId, reason, campaignId: pc.live.campaignId, gmOnly: instance.hidden });
       }
     }
-    return changes;
+    return { sheetChanges, templateIds };
   }
 
   /** The caller still holds the active campaign and selection locks, before delete/archive. */
-  static async releaseCurrentEncounter(db: SqlExecutor, encounterId: number): Promise<PcSheetChange[]> {
+  static async releaseCurrentEncounter(db: SqlExecutor, encounterId: number): Promise<PcEncounterChanges> {
     const state = await getSnapshot(encounterId, db);
     const bound = await readBoundCharacterIds(db, encounterId);
     const pcs = await lockCharacters(db, [...(state?.entityStates.map(entity => entity.templateId) ?? []), ...bound]);

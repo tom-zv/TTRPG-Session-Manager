@@ -26,7 +26,7 @@ import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import { fetchSpellById, fetchSpellRefIndex } from "src/api/compendium/spells/spellModel.js";
 import { registerSource, vocabularyCodes } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import type { RecordUsage, RenameResult } from "shared/domain/dnd5e/references.js";
-import { prepareRename, retryRename, sameRecord, StaleRename, type RecordName, type RenameRepair } from "src/api/compendium/references/renameReferences.js";
+import { notifyRenameRepair, writeWithRepair, prepareRename, retryRename, sameRecord, StaleRename, type RecordName, type RenameRepair } from "src/api/compendium/references/renameReferences.js";
 import { replaceItemRelations } from "src/imports/5etools/5eToolsItemImportModel.js";
 import { itemDbToInput, itemInputToDb } from "./itemTransformer.js";
 import {
@@ -292,7 +292,7 @@ async function writeItemNames(
   nameAfter: (official: RecordName | null) => RecordName | null,
   write: (connection: PoolConnection, repair: () => Promise<RenameResult | undefined>) => Promise<RenamedItem>,
 ): Promise<RenamedItem> {
-  return withConflicts(() => retryRename(() => withTransaction(dnd5ePool, async connection => {
+  const { saved, repaired } = await withConflicts(() => retryRename(() => withTransaction(dnd5ePool, async connection => {
     const before = await readItemNames(connection, id);
     const next = before && nameAfter(before.official);
     const repair: (() => Promise<RenameRepair>) | null = next ? await prepareRename(connection, "item", id, before.current, next) : null;
@@ -301,8 +301,10 @@ async function writeItemNames(
     if (before && locked && !sameRecord(before.current, { name: locked.name, source: locked.source }) || next && after && !sameRecord(next, after)) {
       throw new StaleRename("The item was renamed at the same time. Try again.");
     }
-    return write(connection, async () => (await repair?.())?.counts);
+    return writeWithRepair(connection, repair, write);
   }, "READ COMMITTED")));
+  await notifyRenameRepair(repaired);
+  return saved;
 }
 
 /**

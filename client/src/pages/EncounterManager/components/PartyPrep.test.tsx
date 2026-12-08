@@ -55,7 +55,7 @@ const prep = (): DnD5eEncounterState => state(2, {
   ],
 });
 
-type Request = { encounterId: number; requestedEvents: { type: string; values: Record<string, unknown> }[] };
+type Request = { encounterId: number; requestId: string; requestedEvents: { type: string; values: Record<string, unknown> }[] };
 const requests = () => fakeSocket("/encounter").emitsOf("encounter:request").map(([request]) => request as Request);
 
 beforeEach(() => {
@@ -250,5 +250,34 @@ describe("encounter list counts after prep", () => {
     await waitFor(() => expect(encounterPage().queryByRole("button", { name: /Initiative value Goblin/ })).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "History back" }));
     await waitFor(() => expect(entityCount()).toBe("1"));
+  });
+
+  test("a party added just before Back shows in the count once the server accepts it", async () => {
+    const user = userEvent.setup();
+    let copies = 2;
+    server.use(http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{ ...ambush, entityCount: copies }] })));
+    renderWithProviders(<><AppRoutes /><HistoryBack /></>, { route: `/encounter-manager/${ashes.id}`, user: gm, sessionToken: "gm-token" });
+    await waitFor(() => expect(entityCount()).toBe("2"));
+    await user.click(encounterPage().getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(addPartyButton()).toBeEnabled());
+
+    await user.click(addPartyButton());
+    const socket = fakeSocket("/encounter");
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    // Back while the request waits in the server's queue: the list reads the count before it commits.
+    await user.click(screen.getByRole("button", { name: "History back" }));
+    await waitFor(() => expect(entityCount()).toBe("2"));
+    await waitFor(() => expect(socket.listenerCount("encounter:operation")).toBe(0));
+
+    // The server commits: the operation reaches no listener, then the request is acknowledged.
+    copies = 3;
+    await act(async () => {
+      socket.serverEmit("encounter:operation", {
+        ...operation(4, [{ type: "addEntity", values: { templateId: aria.templateId, name: "Aria", hp: 40 } }]),
+        causedByRequestId: requests()[0].requestId,
+      });
+      socket.ack("encounter:request", { success: true });
+    });
+    await waitFor(() => expect(entityCount()).toBe("3"));
   });
 });

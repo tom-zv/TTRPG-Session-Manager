@@ -33,10 +33,23 @@ export interface LiveEncounterConfig<
   /** Bring the cached entity templates of this state up to date; all of them, or just one. */
   refreshTemplates?: (queryClient: QueryClient, encounterState: TState, templateId?: number) => Promise<void>;
   /**
-   * After an accepted operation changed the state: refresh what the operation changed outside it,
-   * which only the system can tell (a DnD5e End writes carried HP to the characters).
+   * The cached state moved from `before` to `after`, through an operation or through a snapshot
+   * that replaced it (a resync or a reconnect may skip operations): refresh what the change wrote
+   * outside the board, which only the system can tell (a DnD5e End writes carried HP to the characters).
+   * For a snapshot, `overtaken` holds the events this session received or had accepted but never
+   * applied because the snapshot already held them, in order: a later change may hide what they did.
    */
-  afterOperation?: (queryClient: QueryClient, before: TState, after: TState, events: readonly TEvent[]) => Promise<void> | undefined;
+  afterStateChange?: (
+    queryClient: QueryClient,
+    before: TState,
+    after: TState,
+    overtaken?: readonly TEvent[]
+  ) => Promise<void> | undefined;
+  /**
+   * The server accepted a request after its session ended, so the operation never reached it:
+   * refresh what the request wrote outside the board, judged from the state it was sent against.
+   */
+  afterDetachedRequest?: (queryClient: QueryClient, before: TState | undefined, event: TEvent) => Promise<void> | undefined;
   queryKeys: QueryKeyProvider & { stats?: (encounterId: number) => readonly unknown[] };
   /**
    * `details`: the encounter's metadata when the caller already has it (the player board gets it
@@ -60,6 +73,21 @@ export interface LiveEncounterConfig<
  * after that the cache only changes through the operations the server broadcasts. Every action
  * is sent as a request and shows up when its operation arrives.
  */
+/** A request and the state it was sent against. */
+type SentRequest<TState, TEvent> = { before: TState | undefined; event: TEvent };
+
+/**
+ * One session's accepted requests. The server broadcasts an operation before acknowledging its
+ * request, so an acknowledgement normally finds its operation applied. When the board was left
+ * first, the operation reached no listener: the acknowledgement then refreshes what it changed
+ * outside the board instead. An operation still buffered when the session ends counts the same.
+ */
+type RequestLedger<TState, TEvent> = {
+  sent: (requestId: string) => void;
+  refused: (requestId: string) => void;
+  accepted: (requestId: string, request: SentRequest<TState, TEvent>) => void;
+};
+
 export function useGenericLiveEncounter<
   T extends SystemType,
   TEncounter extends EncounterBySystem<T>,
@@ -79,7 +107,8 @@ export function useGenericLiveEncounter<
     queryKeys,
     useComposedEncounter,
     refreshTemplates,
-    afterOperation,
+    afterStateChange,
+    afterDetachedRequest,
   } = config;
 
   const { encounter, isLoading } = useComposedEncounter(encounterId, campaignId, details);
@@ -96,6 +125,7 @@ export function useGenericLiveEncounter<
   const socketServiceRef = useRef<EncounterSocketService<TEvent> | null>(null);
   const lifecycleSessionRef = useRef<symbol | null>(null);
   const isLifecycleReadyRef = useRef(false);
+  const requestLedgerRef = useRef<RequestLedger<TState, TEvent> | null>(null);
 
   const transmitEvent = useCallback(
     async (event: TEvent): Promise<void> => {
@@ -111,21 +141,27 @@ export function useGenericLiveEncounter<
           ? crypto.randomUUID()
           : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
+      const before = queryClient.getQueryData<{ encounterState: TState }>(queryKeys.state(encounterId))?.encounterState;
       const request: EncounterRequest<TEvent> = {
         encounterId,
         requestId,
-        baseVersion: queryClient.getQueryData<{ encounterState: TState }>(queryKeys.state(encounterId))?.encounterState.version,
+        baseVersion: before?.version,
         createdAt: new Date().toISOString(),
         requestedEvents: [event],
       };
 
+      // The session that sent it, which may have ended by the time the server answers.
+      const ledger = requestLedgerRef.current;
+      ledger?.sent(requestId);
       const ack = await socketService.sendMessage(EncounterSocketEvents.REQUEST, request);
 
       if (!ack.success) {
+        ledger?.refused(requestId);
         setCommandError(ack.error);
         throw new Error(ack.error);
       }
 
+      ledger?.accepted(requestId, { before, event });
       setCommandError(null);
     },
     [encounterId, queryClient, queryKeys]
@@ -158,6 +194,12 @@ export function useGenericLiveEncounter<
     lifecycleSessionRef.current = sessionId;
 
     const isCurrentSession = () => lifecycleSessionRef.current === sessionId;
+    const reportRefresh = (refresh: Promise<void> | undefined) => {
+      void refresh?.catch((error: unknown) => {
+        if (isCurrentSession()) setLifecycleError(error instanceof Error ? error.message : "Failed to refresh entity templates");
+      });
+    };
+    const isHistoryKey = ({ queryKey }: { queryKey: readonly unknown[] }) => isEncounterHistoryKey(queryKey, campaignId);
     const stateKey = queryKeys.state(encounterId);
     const getState = () => queryClient.getQueryData<{ encounterState: TState }>(stateKey)?.encounterState;
     const statsKey = queryKeys.stats?.(encounterId);
@@ -177,6 +219,33 @@ export function useGenericLiveEncounter<
       void queryClient.invalidateQueries(campaignFilter);
     };
 
+    // Requests this session sent and has no answer for, and the operations of those it applied.
+    const sent = new Set<string>();
+    const applied = new Set<string>();
+    // Accepted requests whose operation is not applied yet (a gap holds it back).
+    const awaiting = new Map<string, SentRequest<TState, TEvent>>();
+    const reconcileDetached = ({ before, event }: SentRequest<TState, TEvent>) => {
+      // The list's counts and status, and the campaign's history (an End adds the fight).
+      void queryClient.invalidateQueries({ queryKey: queryKeys.summaries() });
+      void queryClient.invalidateQueries({ predicate: isHistoryKey });
+      // No session is left to report a failed refresh to.
+      void afterDetachedRequest?.(queryClient, before, event)?.catch(() => {});
+    };
+    const ledger: RequestLedger<TState, TEvent> = {
+      sent: (requestId) => { sent.add(requestId); },
+      refused: (requestId) => {
+        sent.delete(requestId);
+        applied.delete(requestId);
+      },
+      accepted: (requestId, request) => {
+        sent.delete(requestId);
+        if (applied.delete(requestId)) return;
+        if (isCurrentSession()) awaiting.set(requestId, request);
+        else reconcileDetached(request);
+      },
+    };
+    requestLedgerRef.current = ledger;
+
     /** Join (or re-join) the encounter's room; the acknowledgement carries the current state. */
     const joinEncounter = async (): Promise<TState | undefined> => {
       const socketService = socketServiceRef.current;
@@ -194,9 +263,27 @@ export function useGenericLiveEncounter<
      * would otherwise never agree with it again.
      */
     const commitServerState = (encounterState: TState): void => {
+      const before = getState();
+      // Operations received but still buffered that the snapshot already holds, and requests
+      // acknowledged so far, whose operations it holds too (it is answered after them).
+      const overtakenOperations = operationQueue.takeThrough(encounterState.version);
+      const overtaken = overtakenOperations.flatMap(operation => operation.appliedEvents);
+      const overtakenRequests = new Set<string>();
+      for (const { causedByRequestId: requestId } of overtakenOperations) {
+        if (requestId === undefined) continue;
+        overtakenRequests.add(requestId);
+        // Not acknowledged yet: its acknowledgement must not count it as never applied.
+        if (sent.has(requestId)) applied.add(requestId);
+      }
+      for (const [requestId, { event }] of awaiting) {
+        if (!overtakenRequests.has(requestId)) overtaken.push(event);
+      }
+      awaiting.clear();
       queryClient.setQueryData<{ encounterState: TState }>(stateKey, { encounterState });
       // A join or resync may skip operations that changed the combat log.
       invalidateStats(encounterState.phase);
+      // Or operations that released PCs, which a later one may hide (a reset after a Start).
+      if (before) reportRefresh(afterStateChange?.(queryClient, before, encounterState, overtaken));
     };
 
     const syncFromServer = async (): Promise<void> => {
@@ -212,18 +299,16 @@ export function useGenericLiveEncounter<
         const phaseBefore = before?.phase;
         actionsRef.current?.applyOperation(operation.appliedEvents, operation.version);
         setLastOperation(operation);
+        const requestId = operation.causedByRequestId;
+        if (requestId !== undefined && !awaiting.delete(requestId) && sent.has(requestId)) applied.add(requestId);
         const after = getState();
-        if (before && after && after !== before) {
-          void afterOperation?.(queryClient, before, after, operation.appliedEvents)?.catch((error: unknown) => {
-            if (isCurrentSession()) setLifecycleError(error instanceof Error ? error.message : "Failed to refresh entity templates");
-          });
-        }
+        if (before && after && after !== before) reportRefresh(afterStateChange?.(queryClient, before, after));
         // The encounter list shows a status derived from the phase.
         const phaseAfter = after?.phase;
         if (phaseAfter !== phaseBefore) {
           void queryClient.invalidateQueries({ queryKey: queryKeys.summaries() });
           // An End adds the fight to the campaign's history, a reset takes it out.
-          void queryClient.invalidateQueries({ predicate: ({ queryKey }) => isEncounterHistoryKey(queryKey, campaignId) });
+          void queryClient.invalidateQueries({ predicate: isHistoryKey });
         }
         // Running operations can change the log, or advance the round without adding a row.
         if (phaseAfter !== undefined && (phaseBefore === "running" || phaseAfter !== phaseBefore)) {
@@ -325,6 +410,10 @@ export function useGenericLiveEncounter<
       if (isCurrentSession()) {
         lifecycleSessionRef.current = null;
       }
+      if (requestLedgerRef.current === ledger) requestLedgerRef.current = null;
+      // Accepted, but their operations were never applied here.
+      for (const request of awaiting.values()) reconcileDetached(request);
+      awaiting.clear();
 
       isLifecycleReadyRef.current = false;
       if (socketServiceRef.current === socketService) {
@@ -336,7 +425,7 @@ export function useGenericLiveEncounter<
       // Without a session nothing keeps the cached state current, so it must not be shown again.
       queryClient.removeQueries({ queryKey: stateKey, exact: true });
     };
-  }, [encounterId, campaignId, isGm, queryClient, queryKeys, refreshTemplates, afterOperation]);
+  }, [encounterId, campaignId, isGm, queryClient, queryKeys, refreshTemplates, afterStateChange, afterDetachedRequest]);
 
   return {
     encounter,

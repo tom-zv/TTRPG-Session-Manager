@@ -52,8 +52,10 @@ export const LevelPartyDialog: React.FC<{
   // A second press before the first answer must not send again (the button disables a render later).
   const sending = useRef(false);
 
-  // Only what this opening read, never a cached answer from an earlier visit.
-  const rows = levels.isFetchedAfterMount && !levels.isError ? levels.data?.party : undefined;
+  // Only what this opening read, never a cached answer from an earlier visit. While a failed grant
+  // reads the levels again (also offline, paused), the levels shown may already be granted.
+  const rereading = grant.isPending && levels.fetchStatus !== "idle";
+  const rows = levels.isFetchedAfterMount && !levels.isError && !rereading ? levels.data?.party : undefined;
   const grants = rows?.flatMap((row) => {
     const toLevel = offeredLevel(row);
     return toLevel === null ? [] : [{ entityId: row.entityId, toLevel }];

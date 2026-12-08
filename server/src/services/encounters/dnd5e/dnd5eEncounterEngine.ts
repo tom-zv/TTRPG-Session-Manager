@@ -11,14 +11,24 @@ import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounters
 import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
 
-import { PcEncounterAuthority } from "./pcEncounterAuthority.js";
+import { PcEncounterAuthority, type PcEncounterChanges } from "./pcEncounterAuthority.js";
 import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { notifyPcSheetChanges } from "src/api/pcSheets/pcSheetChanges.js";
+
+async function afterPcCommit({ sheetChanges, templateIds }: PcEncounterChanges) {
+    if (!templateIds.length) return sheetChanges.length ? () => notifyPcSheetChanges(sheetChanges) : undefined;
+    // The broadcaster imports the engine registry. Resolve it lazily, keeping publication synchronous.
+    const { notifyEntityTemplateUpdated } = await import("src/socket/namespaces/encounters/encounterBroadcasts.js");
+    return () => {
+        notifyPcSheetChanges(sheetChanges);
+        for (const id of templateIds) notifyEntityTemplateUpdated(id);
+    };
+}
 
 export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterState, DnD5eRequestExecutor> {
     static async releaseCurrentEncounter(db: SqlExecutor, encounterId: number) {
         const changes = await PcEncounterAuthority.releaseCurrentEncounter(db, encounterId);
-        return changes.length ? () => notifyPcSheetChanges(changes) : undefined;
+        return afterPcCommit(changes);
     }
 
     protected readonly combatEventStore: Pick<typeof combatEventsModel, "insertEvents" | "deleteByEncounterId"> =
@@ -101,7 +111,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
         transaction: SqlExecutor, draft: DnD5eEncounterState, executor: DnD5eRequestExecutor,
     ) {
         const changes = await executor.pcAuthority?.persist(transaction, draft);
-        return changes?.length ? () => notifyPcSheetChanges(changes) : undefined;
+        return changes && afterPcCommit(changes);
     }
 }
 

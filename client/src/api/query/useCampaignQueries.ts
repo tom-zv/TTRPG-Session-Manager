@@ -143,7 +143,8 @@ export function useArchiveCampaign(campaignId: number) {
   return useMutation({
     mutationFn: () => archiveCampaign(campaignId),
     // Archiving finalizes the selected board, which writes the HP its PCs carried to their characters.
-    onSuccess: () => Promise.all([invalidate(), refreshAllEntityTemplates(queryClient)]),
+    // The archived campaign's own lists are closed now, so they are only marked stale.
+    onSuccess: () => Promise.all([invalidate(), refreshAllEntityTemplates(queryClient, campaignId)]),
   });
 }
 
