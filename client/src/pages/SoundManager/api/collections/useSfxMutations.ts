@@ -1,6 +1,7 @@
 import { useQueryClient, useMutation, type QueryClient } from "@tanstack/react-query";
 import { collectionKeys } from "./useCollectionQueries.js";
-import { macroApi } from "./collectionApi.js"; 
+import { macroApi } from "./collectionApi.js";
+import { refreshCollectionQueries } from "./refreshCollections.js";
 import { AudioCollection, AudioMacro, isAudioCollection, isAudioMacro } from "../../types/AudioItem.js";
 
 /** Does this cached sfx entry (a collection, or the list of all of them) contain the macro? */
@@ -12,6 +13,33 @@ const containsMacro = (data: unknown, macroId: number): boolean => {
       (isAudioCollection(item) && !isAudioMacro(item) && !!item.items?.some((inner) => isAudioMacro(inner) && inner.id === macroId))
   );
 };
+
+/**
+ * Refresh macro queries and every sfx query that either embeds any of the given macros or is still
+ * awaiting its first read (so its macro membership is not yet known). Known unrelated decks stay
+ * untouched.
+ */
+export function invalidateMacroQueries(
+  queryClient: QueryClient,
+  macroIds: number | readonly number[]
+): Promise<void> {
+  const ids = typeof macroIds === "number" ? [macroIds] : macroIds;
+  const tasks: Promise<void>[] = [
+    refreshCollectionQueries(queryClient, { queryKey: collectionKeys.type("macro") }),
+  ];
+  if (ids.length > 0) {
+    tasks.push(
+      refreshCollectionQueries(queryClient, {
+        queryKey: collectionKeys.type("sfx"),
+        predicate: (query) =>
+          query.state.data === undefined
+            ? query.state.fetchStatus === "fetching"
+            : ids.some((id) => containsMacro(query.state.data, id)),
+      })
+    );
+  }
+  return Promise.all(tasks).then(() => undefined);
+}
 
 const latestMacroVolumeEdit = new Map<number, number>();
 let macroVolumeEditCounter = 0;
@@ -67,11 +95,7 @@ export const useUpdateMacroVolume = () => {
     },
     onSettled: (_data, _error, { macroId }, context) => {
       if (context && latestMacroVolumeEdit.get(macroId) === context.edit) latestMacroVolumeEdit.delete(macroId);
-      void queryClient.invalidateQueries({ queryKey: collectionKeys.type('macro') });
-      void queryClient.invalidateQueries({
-        queryKey: collectionKeys.type('sfx'),
-        predicate: (query) => containsMacro(query.state.data, macroId),
-      });
+      void invalidateMacroQueries(queryClient, macroId);
     },
   });
 };
@@ -91,15 +115,15 @@ export const useUpdateMacroFile = () => {
       fileId: number;
       volume: number;
       delay: number;
-      parentInfo: { type: string; id: number };
+      parentInfo?: { type: string; id: number };
     }) => {
-      void parentInfo; 
-      return await macroApi.updateFile(macroId, fileId, {volume, delay});
+      void parentInfo;
+      return await macroApi.updateFile(macroId, fileId, { volume, delay });
     },
-  
-    onSettled: (_data, _error, vars) => {
-      queryClient.invalidateQueries({queryKey: collectionKeys.collection('sfx', vars.parentInfo.id)});
+
+    onSettled: (_data, _error, { macroId }) => {
+      void invalidateMacroQueries(queryClient, macroId);
     },
   });
-}
+};
 

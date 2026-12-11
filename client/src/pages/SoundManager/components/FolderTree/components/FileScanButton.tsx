@@ -1,5 +1,8 @@
 import React, { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import AudioApi from "src/pages/SoundManager/api/AudioApi.js";
+import { collectionKeys } from "src/pages/SoundManager/api/collections/useCollectionQueries.js";
+import { refreshCollectionQueries } from "src/pages/SoundManager/api/collections/refreshCollections.js";
 import { Spinner } from "src/components/Spinner/Spinner.js";
 import { VscSync } from "react-icons/vsc";
 import styles from "../FolderTree.module.css";
@@ -10,6 +13,7 @@ interface FileScanButtonProps {
 
 const FileScanButton: React.FC<FileScanButtonProps> = ({ onScanComplete }) => {
   const [isScanning, setIsScanning] = useState(false);
+  const queryClient = useQueryClient();
 
   const handleScanClick = async (e: React.MouseEvent) => {
     e.stopPropagation(); // Prevent triggering folder click
@@ -18,8 +22,11 @@ const FileScanButton: React.FC<FileScanButtonProps> = ({ onScanComplete }) => {
       const res = await AudioApi.scanAudioLibrary();
 
       // Call the callback to trigger data refresh if provided
-      if (onScanComplete && res.success) {
-        await onScanComplete();
+      if (res.success) {
+        await Promise.all([
+          refreshCollectionQueries(queryClient, { queryKey: collectionKeys.all }),
+          onScanComplete ? onScanComplete() : Promise.resolve(),
+        ]);
       }
     } finally {
       setIsScanning(false);

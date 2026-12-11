@@ -1,5 +1,5 @@
 import React from "react";
-import { FolderTreeProvider, useFolderTree } from "../context/FolderTreeContext.js";
+import { FolderTreeProvider, useFolderTree, useOptionalFolderTree } from "../context/FolderTreeContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { Spinner } from "src/components/Spinner/Spinner.js";
 import FolderDisplay from "./FolderDisplay.js";
@@ -37,8 +37,12 @@ const FolderTreeContent: React.FC = () => {
   );
 };
 
-// Main component that provides the context
+// Main component that reuses an ancestor FolderTreeProvider when present
 const FolderTree: React.FC = () => {
+  const existingContext = useOptionalFolderTree();
+  if (existingContext) {
+    return <FolderTreeContent />;
+  }
   return (
     <FolderTreeProvider>
       <FolderTreeContent />

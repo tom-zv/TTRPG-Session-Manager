@@ -10,6 +10,7 @@ import PlayBar from "./PlayBar/PlayBar.js";
 import { DropArea } from "src/components/DropTargetContext/DropTargetContext.js";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
 import { PlaylistPanelProvider } from "./PlaylistPanel/PlaylistPanelContext.js";
+import { FolderTreeProvider } from "./FolderTree/context/FolderTreeContext.js";
 import "./sound-manager.css";
 
 // One element, so passing it does not defeat the memoised PlaylistPanel.
@@ -45,7 +46,9 @@ const SoundManager: React.FC = () => {
       <ItemDrawerProvider>
         <DropTargetProvider>
           <PlaylistPanelProvider>
-            <SoundManagerContent />
+            <FolderTreeProvider>
+              <SoundManagerContent />
+            </FolderTreeProvider>
           </PlaylistPanelProvider>
         </DropTargetProvider>
       </ItemDrawerProvider>

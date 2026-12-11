@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useRef, useState, ReactNode } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from "react";
 import { Folder, AudioFileUI } from "../types.js";
 import { useFolderTreeData } from "../hooks/useFolderTreeData.js";
 import { useFolderTreeSelection } from "../hooks/useFolderTreeSelection.js";
@@ -65,6 +65,43 @@ interface FolderTreeContextValue {
   closeDialog: (id: number) => void;
 }
 
+type RawAudioFileUpdate = Partial<AudioFileUI> & {
+  audio_type?: AudioFileUI["audioType"];
+  folder_id?: number;
+  rel_path?: string | null;
+  added_at?: string | null;
+};
+
+const normalizeAudioFileUpdate = (
+  file: AudioFileUI,
+  existing?: AudioFileUI
+): AudioFileUI => {
+  const raw = file as RawAudioFileUpdate;
+  const hasPath = "path" in raw || "rel_path" in raw;
+  const rawPath = raw.path !== undefined ? raw.path : raw.rel_path;
+  const hasUrl = "url" in raw;
+  const hasDuration = "duration" in raw;
+  const hasAddedAt = "addedAt" in raw || "added_at" in raw;
+  const rawAddedAt = raw.addedAt !== undefined ? raw.addedAt : raw.added_at;
+
+  return {
+    ...existing,
+    id: typeof raw.id === "number" ? raw.id : existing?.id ?? file.id,
+    name: typeof raw.name === "string" ? raw.name : existing?.name ?? file.name,
+    audioType: raw.audioType ?? raw.audio_type ?? existing?.audioType ?? "any",
+    folderId:
+      typeof raw.folderId === "number"
+        ? raw.folderId
+        : typeof raw.folder_id === "number"
+          ? raw.folder_id
+          : existing?.folderId ?? 0,
+    path: hasPath ? (rawPath ?? undefined) : existing?.path,
+    url: hasUrl ? (raw.url ?? undefined) : existing?.url,
+    duration: hasDuration ? (raw.duration ?? undefined) : existing?.duration,
+    addedAt: hasAddedAt ? (rawAddedAt ?? undefined) : existing?.addedAt,
+  };
+};
+
 const FolderTreeContext = createContext<FolderTreeContextValue | undefined>(undefined);
 
 export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
@@ -128,6 +165,19 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     []
   );
 
+  const flatAudioFilesRef = useRef(flatAudioFiles);
+  useEffect(() => {
+    flatAudioFilesRef.current = flatAudioFiles;
+  }, [flatAudioFiles]);
+
+  const handleNormalizedFileUpdated = useCallback(
+    (file: AudioFileUI) => {
+      const existing = flatAudioFilesRef.current.find((entry) => entry.id === file.id);
+      handleFileUpdated(normalizeAudioFileUpdate(file, existing));
+    },
+    [handleFileUpdated]
+  );
+
   // Combine all values for the context
   const contextValue: FolderTreeContextValue = {
     flatAudioFiles,
@@ -148,7 +198,7 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     handleFileDragEnd,
     handleFolderCreated,
     handleFileCreated,
-    handleFileUpdated,
+    handleFileUpdated: handleNormalizedFileUpdated,
     initializeDownloadProgress,
     handleFileDownloadError,
     dismissDownloadProgress,
@@ -165,6 +215,9 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     </FolderTreeContext.Provider>
   );
 };
+
+export const useOptionalFolderTree = (): FolderTreeContextValue | undefined =>
+  useContext(FolderTreeContext);
 
 // Custom hook for consuming the context
 export const useFolderTree = (): FolderTreeContextValue => {

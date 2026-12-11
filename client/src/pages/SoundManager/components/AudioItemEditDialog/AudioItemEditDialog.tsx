@@ -2,6 +2,7 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useUpdateCollection } from "../../api/collections/mutations/useCollectionBaseMutations.js";
 import { useUpdateCollectionFile } from "../../api/collections/mutations/useCollectionItemMutations.js";
+import { useOptionalFolderTree } from "../FolderTree/context/FolderTreeContext.js";
 import Dialog from "../../../../components/Dialog/Dialog.js";
 import MacroEditView from "../CollectionItemsDisplay/components/MacroEditView.js";
 import { CollectionType } from "shared/audio/types.js";
@@ -18,7 +19,6 @@ import styles from "./AudioItemEditDialog.module.css";
 import { Button } from "src/components/Button/Button.js";
 import { FormErrorAlert, FormField } from "src/components/FormControls/index.js";
 
-//TODO: folderTree edit sync - folder tree doesnt use react query, causing desync
 interface AudioItemEditDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -106,8 +106,11 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
     });
   };
 
+  const folderTree = useOptionalFolderTree();
   const updateCollection = useUpdateCollection(parentCollectionType as CollectionType);
-  const updateAudioFile = useUpdateCollectionFile(parentCollectionType as CollectionType);
+  const updateAudioFile = useUpdateCollectionFile(parentCollectionType as CollectionType, {
+    onGlobalFileUpdated: folderTree?.handleFileUpdated,
+  });
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();

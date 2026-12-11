@@ -2,6 +2,8 @@ import { useQueryClient, useMutation } from "@tanstack/react-query";
 import { CollectionType } from "shared/audio/types.js";
 import { AudioCollection } from "../../../types/AudioItem.js";
 import { getApiForType, collectionKeys } from "../useCollectionQueries.js";
+import { refreshCollectionQueries, rollbackOptimisticEntry } from "../refreshCollections.js";
+import { invalidateMacroQueries } from "../useSfxMutations.js";
 import { playlistModule } from "../../../services/AudioService/playback.js";
 
 /* useCollectionBaseMutations.ts
@@ -25,49 +27,58 @@ export const useCreateCollection = (type: CollectionType) => {
       // Cancel any outgoing refetches
       await queryClient.cancelQueries({ queryKey: collectionKeys.type(type) });
       // Save previous value
-      const previousCollections = queryClient.getQueryData(
+      const previousCollections = queryClient.getQueryData<AudioCollection>(
         collectionKeys.type(type)
       );
+      let wroteOptimistic = false;
       // Optimistic update
-      queryClient.setQueryData(collectionKeys.type(type), (old: AudioCollection) => {
+      const optimisticCollections = queryClient.setQueryData<AudioCollection>(collectionKeys.type(type), (old) => {
         // If old is undefined, initialize with a new virtual collection
         if (!old) {
+          wroteOptimistic = true;
           return {
             id: -1,
             type: type,
             name: `All ${type}s`,
             items: [newCollection],
-          };
+          } as unknown as AudioCollection;
         }
 
         // If old is already a virtual collection (with items array)
         if (old.items) {
+          wroteOptimistic = true;
           return {
             ...old,
             items: [...old.items, newCollection],
-          };
+          } as AudioCollection;
         }
 
         // If old is an array (unlikely but for safety)
         if (Array.isArray(old)) {
-          return [...old, newCollection];
+          wroteOptimistic = true;
+          return [...old, newCollection] as unknown as AudioCollection;
         }
 
         // Default fallback
         return old;
       });
       // return saved value in context object
-      return { previousCollections };
+      return {
+        previousCollections,
+        optimisticCollections: wroteOptimistic ? optimisticCollections : undefined,
+      };
     },
     onError: (_err, _newCollection, context) => {
-      queryClient.setQueryData(
+      rollbackOptimisticEntry(
+        queryClient,
         collectionKeys.type(type),
-        context!.previousCollections
+        context?.optimisticCollections,
+        context?.previousCollections
       );
     },
     onSettled: () => {
-      // Invalidate the collections list query to refetch
-      queryClient.invalidateQueries({ queryKey: collectionKeys.type(type) });
+      // Cancel obsolete reads and invalidate the collections list query to refetch
+      void refreshCollectionQueries(queryClient, { queryKey: collectionKeys.type(type) });
     },
   });
 };
@@ -89,44 +100,53 @@ export const useUpdateCollection = (type: CollectionType) => {
     }) => {
       return await api.updateCollection(id, name, description, imageUrl);
     },
-    onMutate: async ({ id, name, description }) => {
+    onMutate: async ({ id, name, description, imageUrl }) => {
       // Cancel any outgoing refetches
       await queryClient.cancelQueries({
         queryKey: collectionKeys.collection(type, id),
       });
       // Save previous value
-      const previousCollection = queryClient.getQueryData(
+      const previousCollection = queryClient.getQueryData<AudioCollection>(
         collectionKeys.collection(type, id)
       );
-      // Optimistic update
-      queryClient.setQueryData(
-        collectionKeys.collection(type, id),
-        (old: AudioCollection) => {
-          if (!old) return { id, type, name, description, items: [] };
-          return {
-            ...old,
-            name: name,
-            description: description,
-          };
-        }
-      );
+      // Only optimistically update when the detail is already cached
+      let wroteOptimistic = false;
+      const optimisticCollection = previousCollection
+        ? queryClient.setQueryData<AudioCollection>(
+            collectionKeys.collection(type, id),
+            (old) => {
+              if (!old) return old;
+              wroteOptimistic = true;
+              return {
+                ...old,
+                ...(name !== undefined ? { name } : {}),
+                ...(description !== undefined ? { description } : {}),
+                ...(imageUrl !== undefined ? { imageUrl } : {}),
+              };
+            }
+          )
+        : undefined;
       // return saved value in context object
-      return { previousCollection };
+      return {
+        previousCollection,
+        optimisticCollection: wroteOptimistic ? optimisticCollection : undefined,
+      };
     },
-    onError: (_err, _vars, context) => {
-      const previousCollection = (context as { previousCollection: AudioCollection }).previousCollection;
-      queryClient.setQueryData(
-        collectionKeys.collection(type, previousCollection.id),
-        previousCollection
+    onError: (_err, { id }, context) => {
+      rollbackOptimisticEntry(
+        queryClient,
+        collectionKeys.collection(type, id),
+        context?.optimisticCollection,
+        context?.previousCollection
       );
     },
     onSettled: (_data, _err, { id }) => {
-      // Invalidate the collection query to refetch
-      queryClient.invalidateQueries({
-        queryKey: collectionKeys.collection(type, id),
-      });
-      // Invalidate the collections list query to refetch
-      queryClient.invalidateQueries({ queryKey: collectionKeys.type(type) });
+      if (type === "macro") {
+        void invalidateMacroQueries(queryClient, id);
+        return;
+      }
+      // Prefix-refreshes both the collections list and the detail query
+      void refreshCollectionQueries(queryClient, { queryKey: collectionKeys.type(type) });
     },
   });
 };
@@ -145,47 +165,63 @@ export const useDeleteCollections = (type: CollectionType) => {
       // Cancel any outgoing refetches
       await queryClient.cancelQueries({ queryKey: collectionKeys.type(type) });
       // Save previous value
-      const previousCollections = queryClient.getQueryData(
+      const previousCollections = queryClient.getQueryData<AudioCollection>(
         collectionKeys.type(type)
       );
+      let wroteOptimistic = false;
       // Optimistic update - remove collections with matching ids
-      queryClient.setQueryData(collectionKeys.type(type), (old: AudioCollection) => {
-        if (!old) return [];
+      const optimisticCollections = previousCollections
+        ? queryClient.setQueryData<AudioCollection>(collectionKeys.type(type), (old) => {
+            if (!old) return old;
 
-        // If old is a virtual collection with items array
-        if (old.items) {
-          return {
-            ...old,
-            items: old.items.filter(
-              (collection) => !ids.includes(collection.id)
-            ),
-          };
-        }
+            // If old is a virtual collection with items array
+            if (old.items) {
+              wroteOptimistic = true;
+              return {
+                ...old,
+                items: old.items.filter(
+                  (collection) => !ids.includes(collection.id)
+                ),
+              };
+            }
 
-        // If old is an array of collections directly
-        if (Array.isArray(old)) {
-          return old.filter((collection) => !ids.includes(collection.id));
-        }
+            // If old is an array of collections directly
+            if (Array.isArray(old)) {
+              wroteOptimistic = true;
+              return old.filter(
+                (collection) => !ids.includes(collection.id)
+              ) as unknown as AudioCollection;
+            }
 
-        // Default fallback - return old unchanged if we can't determine structure
-        return old;
-      });
+            // Default fallback - return old unchanged if we can't determine structure
+            return old;
+          })
+        : undefined;
       // return saved value in context object
-      return { previousCollections };
+      return {
+        previousCollections,
+        optimisticCollections: wroteOptimistic ? optimisticCollections : undefined,
+      };
     },
     onSuccess: (_data, { ids }) => {
       // A deleted playlist stops playing.
       if (type === "playlist") ids.forEach((id) => playlistModule.handlePlaylistDeleted(id));
     },
     onError: (_err, _vars, context) => {
-      queryClient.setQueryData(
+      rollbackOptimisticEntry(
+        queryClient,
         collectionKeys.type(type),
-        context!.previousCollections
+        context?.optimisticCollections,
+        context?.previousCollections
       );
     },
-    onSettled: () => {
-      // Invalidate the collections list query to refetch
-      queryClient.invalidateQueries({ queryKey: collectionKeys.type(type) });
+    onSettled: (_data, _err, { ids }) => {
+      if (type === "macro") {
+        void invalidateMacroQueries(queryClient, ids);
+        return;
+      }
+      // Cancel obsolete reads and invalidate the collections list query to refetch
+      void refreshCollectionQueries(queryClient, { queryKey: collectionKeys.type(type) });
     },
   });
 };

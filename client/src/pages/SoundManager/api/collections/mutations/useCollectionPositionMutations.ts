@@ -2,6 +2,7 @@ import { useQueryClient, useMutation } from "@tanstack/react-query";
 import { CollectionType } from "shared/audio/types.js";
 import { AudioCollection, AudioItem } from "src/pages/SoundManager/types/AudioItem.js";
 import { getApiForType, collectionKeys } from "../useCollectionQueries.js";
+import { refreshCollectionQueries, rollbackOptimisticEntry } from "../refreshCollections.js";
 
 /* useCollectionPositionMutations.ts
  * Mutation hooks for managing positions of items within collections using React Query
@@ -57,18 +58,19 @@ export const useUpdateItemPositions = (type: CollectionType) => {
       });
 
       // Save previous value
-      const previousCollection = queryClient.getQueryData(
+      const previousCollection = queryClient.getQueryData<AudioCollection>(
         collectionKeys.collection(type, collectionId)
       );
+      let wroteOptimistic = false;
 
       // Optimistic update with position adjustments
-      queryClient.setQueryData(
+      const optimisticCollection = queryClient.setQueryData(
         collectionKeys.collection(type, collectionId),
-        (old: AudioCollection) => {
+        (old: AudioCollection | undefined): AudioCollection | undefined => {
           if (!old || !old.items) return old;
 
-          // Make a copy of the current items
-          const updatedItems = [...old.items];
+          // Copy each item so optimistic position writes never mutate the saved rollback snapshot
+          const updatedItems = old.items.map((item) => ({ ...item }));
 
           // Determine if this is a single item update or a range update
           let itemsToMove: AudioItem[];
@@ -153,6 +155,7 @@ export const useUpdateItemPositions = (type: CollectionType) => {
           // Sort by position
           updatedItems.sort((a, b) => (a.position || 0) - (b.position || 0));
 
+          wroteOptimistic = true;
           return {
             ...old,
             items: updatedItems,
@@ -160,18 +163,23 @@ export const useUpdateItemPositions = (type: CollectionType) => {
         }
       );
 
-      return { previousCollection };
+      return {
+        previousCollection,
+        optimisticCollection: wroteOptimistic ? optimisticCollection : undefined,
+      };
     },
     onError: (_err, vars, context) => {
-      // Restore previous state
-      queryClient.setQueryData(
+      // Restore previous state only if this optimistic entry is still current
+      rollbackOptimisticEntry(
+        queryClient,
         collectionKeys.collection(type, vars.collectionId),
+        context?.optimisticCollection,
         context?.previousCollection
       );
     },
     onSettled: (_data, _err, vars) => {
-      // Invalidate with correct key
-      queryClient.invalidateQueries({
+      // Cancel obsolete reads and invalidate with correct key
+      void refreshCollectionQueries(queryClient, {
         queryKey: collectionKeys.collection(type, vars.collectionId),
       });
     },

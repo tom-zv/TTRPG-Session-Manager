@@ -2,7 +2,10 @@ import { useQueryClient, useMutation } from "@tanstack/react-query";
 import { AudioCollection, AudioItem } from "../../../types/AudioItem.js";
 import { CollectionType } from "shared/audio/types.js";
 import { getApiForType, collectionKeys, ParentCollectionInfo } from "../useCollectionQueries.js";
-import { updateAudioFile } from "../../files/fileApi.js"; 
+import { refreshCollectionQueries, rollbackOptimisticEntry } from "../refreshCollections.js";
+import { invalidateMacroQueries } from "../useSfxMutations.js";
+import { updateAudioFile } from "../../files/fileApi.js";
+import { AudioFileUI } from "../../../components/FolderTree/types.js";
 
 /* useCollectionItemMutations.ts
  * Mutation hooks for managing items within collections using React Query
@@ -50,9 +53,13 @@ export const useAddToCollection =(type: CollectionType) => {
     onError: () => {
       console.log(`[AddToCollection] Error occurred`);
     },
-    onSettled: (_data, err) => {
-      // Invalidate the collection query to refetch updated data
-      queryClient.invalidateQueries( {queryKey: collectionKeys.type(type)})
+    onSettled: (_data, err, vars) => {
+      // Cancel obsolete reads and invalidate the collection query to refetch updated data
+      if (type === "macro") {
+        void invalidateMacroQueries(queryClient, vars.collectionId);
+      } else {
+        void refreshCollectionQueries(queryClient, { queryKey: collectionKeys.type(type) });
+      }
 
       if (err) {
         console.error(`[AddToCollection] Error during mutation:`, err);
@@ -64,7 +71,12 @@ export const useAddToCollection =(type: CollectionType) => {
 /**
  * Update file in a collection context
  */
-export const useUpdateCollectionFile = (type: CollectionType) => {
+export const useUpdateCollectionFile = (
+  type: CollectionType,
+  options?: {
+    onGlobalFileUpdated?: (file: AudioFileUI) => void;
+  }
+) => {
   const queryClient = useQueryClient();
   const api = getApiForType(type);
 
@@ -82,35 +94,56 @@ export const useUpdateCollectionFile = (type: CollectionType) => {
     }) => {
       const { collectionId, id: fileId, active, volume, delay, name, path, url } = vars;
 
-      const results: boolean[] = [];
-      
-      // collection params update
-      if (active !== undefined || volume !== undefined || delay !== undefined) {
-        const collectionResult = await api.updateFile(collectionId, fileId, {  
-          active,
-          volume,
-          delay,
-        });
-        results.push(collectionResult);
-      }
+      const hasMembershipUpdate =
+        active !== undefined || volume !== undefined || delay !== undefined;
+      const hasGlobalUpdate =
+        name !== undefined || path !== undefined || url !== undefined;
 
-      // file params update
-      if (name !== undefined || path !== undefined || url !== undefined) {
-        const fileResult = await updateAudioFile(fileId, {
-          name,
-          path,
-          url,
-        });
-        results.push(!!fileResult);
+      const results: boolean[] = [];
+      let membershipCommitted = false;
+      let globalCommitted = false;
+      let updatedFile: AudioFileUI | undefined;
+
+      try {
+        // collection params update
+        if (hasMembershipUpdate) {
+          const collectionResult = await api.updateFile(collectionId, fileId, {
+            active,
+            volume,
+            delay,
+          });
+          results.push(collectionResult);
+          membershipCommitted = true;
+        }
+
+        // file params update
+        if (hasGlobalUpdate) {
+          updatedFile = await updateAudioFile(fileId, {
+            name,
+            path,
+            url,
+          });
+          results.push(!!updatedFile);
+          globalCommitted = true;
+        }
+      } finally {
+        if (globalCommitted) {
+          void refreshCollectionQueries(queryClient, { queryKey: collectionKeys.all });
+          if (updatedFile) {
+            options?.onGlobalFileUpdated?.(updatedFile);
+          }
+        } else if (membershipCommitted) {
+          if (type === "macro") {
+            void invalidateMacroQueries(queryClient, collectionId);
+          } else {
+            void refreshCollectionQueries(queryClient, {
+              queryKey: collectionKeys.type(type),
+            });
+          }
+        }
       }
 
       return results.every(Boolean);
-    },
-
-    onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: collectionKeys.type(type),
-      });
     },
   });
 };
@@ -134,13 +167,14 @@ export const useRemoveFromCollection = (type: CollectionType) => {
         queryKey: collectionKeys.collection(type, collectionId),
       });
 
-      const previousCollection = queryClient.getQueryData(
+      const previousCollection = queryClient.getQueryData<AudioCollection>(
         collectionKeys.collection(type, collectionId)
       );
 
       const itemKeysToRemove = new Set(items.map(memberKey));
+      let wroteOptimistic = false;
 
-      queryClient.setQueryData(
+      const optimisticCollection = queryClient.setQueryData(
         collectionKeys.collection(type, collectionId),
         (old: AudioCollection | undefined): AudioCollection | undefined => {
           if (!old || !old.items) return old;
@@ -186,6 +220,7 @@ export const useRemoveFromCollection = (type: CollectionType) => {
             (a, b) => (a.position ?? 0) - (b.position ?? 0)
           );
 
+          wroteOptimistic = true;
           return {
             ...old,
             items: updatedRemainingItems,
@@ -193,16 +228,25 @@ export const useRemoveFromCollection = (type: CollectionType) => {
         }
       );
 
-      return { previousCollection };
+      return {
+        previousCollection,
+        optimisticCollection: wroteOptimistic ? optimisticCollection : undefined,
+      };
     },
     onError: (_err, vars, context) => {
-      queryClient.setQueryData(
+      rollbackOptimisticEntry(
+        queryClient,
         collectionKeys.collection(type, vars.collectionId),
+        context?.optimisticCollection,
         context?.previousCollection
       );
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({
+    onSettled: (_data, _err, vars) => {
+      if (type === "macro") {
+        void invalidateMacroQueries(queryClient, vars.collectionId);
+        return;
+      }
+      void refreshCollectionQueries(queryClient, {
         queryKey: collectionKeys.type(type),
       });
     },
@@ -225,8 +269,12 @@ export const useUpdateFileVolume = (type: CollectionType) => {
       
       return await api.updateFile(collectionId, fileId, { volume });
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({
+    onSettled: (_data, _err, vars) => {
+      if (type === "macro") {
+        void invalidateMacroQueries(queryClient, vars.collectionId);
+        return;
+      }
+      void refreshCollectionQueries(queryClient, {
         queryKey: collectionKeys.type(type),
       });
     },
