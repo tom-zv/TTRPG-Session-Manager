@@ -6,7 +6,7 @@ import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders } from "src/test/render.js";
 import { NOTE_KEYS } from "./keys.js";
-import { isNoteChangedError, useCreateNote, useNoteSearch, useSaveNote } from "./useNoteQueries.js";
+import { isNoteChangedError, useCreateNote, useNoteSearch, useNoteTree, useSaveNote } from "./useNoteQueries.js";
 
 const PATH = "Campaign/Session 1.md";
 const before: NoteDTO = { path: PATH, content: "# Before\n", hash: "a".repeat(64) };
@@ -118,4 +118,140 @@ test("Search sends the trimmed query only when it is 2 to 200 characters long.",
   await waitFor(() => expect(result.current.data).toEqual({ hits: [], truncated: false, skipped: 0 }));
 
   expect(queries).toEqual(["the referee"]);
+});
+
+const emptyResults = { hits: [], truncated: false, skipped: 0 };
+const bodyMatch = { ...emptyResults, hits: [{ path: PATH, line: 1, excerpt: "# Before" }] };
+const tree = { configured: true, vaultId: "v", notes: [{ path: PATH }], assets: [], truncated: false };
+
+test("Saving away a body match removes it from open Find without rereading the tree or other notes.", async () => {
+  let saved = false;
+  let treeReads = 0;
+  const searches: string[] = [];
+  server.use(
+    http.get("/api/notes/tree", () => {
+      treeReads++;
+      return json(tree);
+    }),
+    http.get("/api/notes/search", ({ request }) => {
+      searches.push(new URL(request.url).searchParams.get("q")!);
+      return json(saved ? emptyResults : bodyMatch);
+    }),
+    http.put("/api/notes/note", () => {
+      saved = true;
+      return json(after);
+    }),
+  );
+  const { result, queryClient } = renderHookWithProviders(() => ({
+    search: useNoteSearch("Before", { enabled: true }),
+    disabled: useNoteSearch("hidden", { enabled: false }),
+    tree: useNoteTree({ enabled: true }),
+    save: useSaveNote(),
+  }));
+  const other = { ...before, path: "Other.md" };
+  queryClient.setQueryData(NOTE_KEYS.note(other.path), other);
+  queryClient.setQueryData(NOTE_KEYS.search("After"), emptyResults);
+  await waitFor(() => {
+    expect(result.current.search.data).toEqual(bodyMatch);
+    expect(result.current.tree.data).toEqual(tree);
+  });
+
+  await act(() => result.current.save.mutateAsync(draft));
+
+  await waitFor(() => expect(result.current.search.data).toEqual(emptyResults));
+  expect(searches).toEqual(["Before", "Before"]);
+  expect(queryClient.getQueryState(NOTE_KEYS.search("After"))?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(NOTE_KEYS.note(other.path))?.isInvalidated).toBe(false);
+  expect(queryClient.getQueryData(NOTE_KEYS.note(other.path))).toEqual(other);
+  expect(treeReads).toBe(1);
+});
+
+test("An initial Find response still pending at save cannot restore the old match.", async () => {
+  const release = Promise.withResolvers<void>();
+  let initial: AbortSignal | undefined;
+  server.use(
+    http.get("/api/notes/search", async ({ request }) => {
+      if (initial) return json(emptyResults);
+      initial = request.signal;
+      await release.promise;
+      return json(bodyMatch);
+    }),
+    http.put("/api/notes/note", () => json(after)),
+  );
+  const { result } = renderHookWithProviders(() => ({
+    search: useNoteSearch("Before", { enabled: true }),
+    save: useSaveNote(),
+  }));
+  try {
+    await waitFor(() => expect(initial).toBeDefined());
+    await act(() => result.current.save.mutateAsync(draft));
+    await waitFor(() => expect(result.current.search.data).toEqual(emptyResults));
+    expect(initial?.aborted).toBe(true);
+  } finally {
+    await act(async () => { release.resolve(); });
+  }
+  expect(result.current.search.data).toEqual(emptyResults);
+});
+
+test("Creating an empty note adds its matching title to open Find and the tree.", async () => {
+  const created = { path: "Prep/Finals.md", content: "", hash: "e".repeat(64) };
+  const hit = { path: created.path, line: 1, excerpt: "Finals" };
+  let exists = false;
+  server.use(
+    http.get("/api/notes/search", () => json({ ...emptyResults, hits: exists ? [hit] : [] })),
+    http.get("/api/notes/tree", () => json({ ...tree, notes: exists ? [...tree.notes, { path: created.path }] : tree.notes })),
+    http.post("/api/notes/note", () => {
+      exists = true;
+      return json(created, 201);
+    }),
+  );
+  const { result, queryClient } = renderHookWithProviders(() => ({
+    search: useNoteSearch("Finals", { enabled: true }),
+    tree: useNoteTree({ enabled: true }),
+    create: useCreateNote(),
+  }));
+  await waitFor(() => {
+    expect(result.current.search.data).toEqual(emptyResults);
+    expect(result.current.tree.data).toEqual(tree);
+  });
+
+  await act(() => result.current.create.mutateAsync(created.path));
+
+  expect(queryClient.getQueryData(NOTE_KEYS.note(created.path))).toEqual(created);
+  await waitFor(() => {
+    expect(result.current.search.data?.hits).toEqual([hit]);
+    expect(result.current.tree.data?.notes).toContainEqual({ path: created.path });
+  });
+});
+
+test("Conflicting saves and duplicate creates leave Find untouched and return the original errors once.", async () => {
+  const requests: string[] = [];
+  server.use(
+    http.get("/api/notes/search", () => {
+      requests.push("search");
+      return json(bodyMatch);
+    }),
+    http.put("/api/notes/note", () => {
+      requests.push("save");
+      return apiError(412, "Changed");
+    }),
+    http.post("/api/notes/note", () => {
+      requests.push("create");
+      return apiError(409, "Duplicate");
+    }),
+  );
+  const { result } = renderHookWithProviders(() => ({
+    search: useNoteSearch("Before", { enabled: true }),
+    save: useSaveNote(),
+    create: useCreateNote(),
+  }));
+  await waitFor(() => expect(result.current.search.data).toEqual(bodyMatch));
+
+  await act(async () => {
+    await expect(result.current.save.mutateAsync(draft)).rejects.toMatchObject({ status: 412, message: "Changed" });
+    await expect(result.current.create.mutateAsync(PATH)).rejects.toMatchObject({ status: 409, message: "Duplicate" });
+  });
+
+  expect(result.current.search.data).toEqual(bodyMatch);
+  expect(requests).toEqual(["search", "save", "create"]);
 });

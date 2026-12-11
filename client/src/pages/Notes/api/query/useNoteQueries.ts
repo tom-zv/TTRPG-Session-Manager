@@ -1,4 +1,4 @@
-import { queryOptions, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { NotesApi, NotesApiError } from "../notesApi.js";
 import { NOTE_KEYS } from "./keys.js";
@@ -48,6 +48,13 @@ export function useReloadNote() {
   };
 }
 
+async function refreshSearches(queryClient: QueryClient) {
+  const filter = { queryKey: NOTE_KEYS.searches() };
+  // Invalidation alone can reuse an initial search that started before the write.
+  await queryClient.cancelQueries(filter);
+  await queryClient.invalidateQueries(filter);
+}
+
 export function useSaveNote() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -63,6 +70,7 @@ export function useSaveNote() {
     // The tree holds only paths, which a save does not change.
     onSuccess: (note) => {
       queryClient.setQueryData(NOTE_KEYS.note(note.path), note);
+      void refreshSearches(queryClient);
     },
   });
 }
@@ -83,6 +91,7 @@ export function useCreateNote() {
     retry: false,
     onSuccess: (created) => {
       queryClient.setQueryData(NOTE_KEYS.note(created.path), created);
+      void refreshSearches(queryClient);
       void queryClient.invalidateQueries({ queryKey: NOTE_KEYS.tree(), exact: true });
     },
   });
