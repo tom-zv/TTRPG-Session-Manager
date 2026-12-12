@@ -447,8 +447,11 @@ describe("level party up", () => {
     expect(dialog.getByRole("button", { name: "Grant levels" })).toBeDisabled();
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
 
-    partyIds = [];
     await user.click(party().getByRole("button", { name: "Remove Bram from the Ashes party" }));
+    await waitFor(() => {
+      expect(party().queryByRole("button", { name: "Remove Bram from the Ashes party" })).not.toBeInTheDocument();
+      expect(party().getByRole("button", { name: "Remove Cora from the Ashes party" })).toBeEnabled();
+    });
     await user.click(party().getByRole("button", { name: "Remove Cora from the Ashes party" }));
     const button = await party().findByRole("button", { name: "Level party up" });
     await waitFor(() => expect(button).toBeDisabled());
