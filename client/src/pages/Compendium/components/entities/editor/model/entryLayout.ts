@@ -1,5 +1,4 @@
 import type {
-  DnD5eEntityDetails,
   EntityAction,
   EntitySpellcasting,
   EntityTrait,
@@ -32,7 +31,6 @@ export type LayoutAt = { section: number; item: number };
 
 type EntryList = EntryOrigin["list"];
 type EntryLists = Pick<EntityDraft, EntryList>;
-type EntityEntries = Pick<DnD5eEntityDetails, EntryList>;
 
 /** What an entry edit writes: the lists it changed, and the blocks' modes when spellcasting changed. */
 export type LayoutWrite = {
@@ -72,34 +70,6 @@ export const readLayout = (entity: EntitySectionSource, modes: readonly Spellcas
       return { kind: "spellcasting", value: entity.spellcasting![origin.index], modes: blockModes, origin };
     }),
   }));
-
-/**
- * A content edit: the item's row replaced where it is stored. Every other row, and every other
- * list, keeps its place and `sortOrder`.
- */
-export const writeItem = (
-  original: EntityEntries,
-  modes: readonly SpellcastingModes[],
-  item: LayoutItem & { origin: EntryOrigin },
-): LayoutWrite => {
-  const { index } = item.origin;
-  const tracked = entryId(item.origin);
-  if (item.kind === "spellcasting") {
-    const blocks = [...(original.spellcasting ?? [])];
-    blocks[index] = item.value;
-    const blockModes = [...modes];
-    blockModes[index] = item.modes;
-    return { patch: { spellcasting: blocks }, modes: { spellcasting: blockModes }, tracked, moved: new Map() };
-  }
-  if (item.kind === "trait") {
-    const traits = [...(original.traits ?? [])];
-    traits[index] = item.value;
-    return { patch: { traits }, tracked, moved: new Map() };
-  }
-  const actions = [...(original.actions ?? [])];
-  actions[index] = item.value;
-  return { patch: { actions }, tracked, moved: new Map() };
-};
 
 /**
  * A structural edit (add, remove, move): each list in `lists` is written in sheet order, with
@@ -174,9 +144,6 @@ export const locateItem = (layout: readonly LayoutSection[], item: LayoutItem): 
   }
   return null;
 };
-
-export const replaceItem = (layout: readonly LayoutSection[], at: LayoutAt, item: LayoutItem): LayoutSection[] =>
-  withItems(layout, at.section, layout[at.section].items.map((existing, index) => (index === at.item ? item : existing)));
 
 export const removeItem = (layout: readonly LayoutSection[], at: LayoutAt): LayoutSection[] =>
   withItems(layout, at.section, layout[at.section].items.filter((_, index) => index !== at.item));

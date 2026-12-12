@@ -31,7 +31,7 @@ interface CollectionApiResponse {
 /**
  * Transforms a file DTO into an AudioFile object
  */
-export function transformDtoToAudioFile(dto: AudioFileDTO): AudioFile {
+function transformDtoToAudioFile(dto: AudioFileDTO): AudioFile {
   return {
     type: "file",
     id: dto.id,

@@ -41,7 +41,7 @@ export function familyRecord(variant: UpstreamRecord, warnings: string[]): Upstr
  * only takes classic families; a 2024 ("one") base takes anything but classic; an edition-less base
  * takes every family.
  */
-export function isEditionMatch(base: UpstreamRecord, variant: UpstreamRecord): boolean {
+function isEditionMatch(base: UpstreamRecord, variant: UpstreamRecord): boolean {
   const baseEdition = base.edition ?? null;
   const variantEdition = variant.edition ?? null;
   if (baseEdition === variantEdition) return true;
@@ -51,7 +51,7 @@ export function isEditionMatch(base: UpstreamRecord, variant: UpstreamRecord): b
   throw new Error(`Unhandled edition combination "${String(baseEdition)}"/"${String(variantEdition)}".`);
 }
 
-export function isEligibleBase(base: UpstreamRecord): boolean {
+function isEligibleBase(base: UpstreamRecord): boolean {
   // e.g. "Arrows (20)": packs never take a variant.
   return base.packContents === undefined;
 }
@@ -162,7 +162,7 @@ function injectableProps(base: UpstreamRecord, inherits: UpstreamRecord): Upstre
 }
 
 /** Upstream Renderer.applyAllProperties: `{=prop}` / `{=prop/modifiers}` in every string. */
-export function applyAllProperties(entries: unknown, props: UpstreamRecord, warnings: string[]): unknown {
+function applyAllProperties(entries: unknown, props: UpstreamRecord, warnings: string[]): unknown {
   return walkStrings(structuredClone(entries), text => applyProperties(text, props, warnings));
 }
 

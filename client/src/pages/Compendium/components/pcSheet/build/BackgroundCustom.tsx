@@ -28,7 +28,7 @@ const SKILLS = Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
 const titleCase = (value: string) => value.replace(/\b\w/g, letter => letter.toUpperCase()).replace(/ Of /g, " of ");
 
 /** The increases any background takes when they are its own: +2/+1 or +1/+1/+1 on any of the six. */
-export const ANY_ABILITY: Extract<PcCatalogChoice, { kind: "weightedAbility" }> = {
+const ANY_ABILITY: Extract<PcCatalogChoice, { kind: "weightedAbility" }> = {
   kind: "weightedAbility", key: "custom-abilities", label: "Ability score increases",
   values: ABILITY_KEYS.map(ability => ({ value: ability, label: ABILITY_NAMES[ability] })), distributions: [[2, 1], [1, 1, 1]],
 };
@@ -152,7 +152,7 @@ function placedIncreases(abilities: ChoiceDraft): { placed: NonNullable<PcOrigin
  * What a Compendium background's switched-on part still lacks, by part, in words for its row; a complete part
  * is absent. Such a part is not saved: the standard part stays as it was until it is complete (p4e-R2).
  */
-export function missingParts(draft: CustomDraft, counts: { skills: number; tools: number }): Partial<Record<BackgroundPart, string>> {
+function missingParts(draft: CustomDraft, counts: { skills: number; tools: number }): Partial<Record<BackgroundPart, string>> {
   const missing: Partial<Record<BackgroundPart, string>> = {};
   const stays = "until then the background's own stay";
   if (draft.abilities && placedIncreases(draft.abilities).placed.length < placedIncreases(draft.abilities).wanted) {
@@ -237,7 +237,7 @@ export const draftHas = (draft: CustomDraft, part: BackgroundPart) =>
   part === "proficiencies" ? draft.skills !== undefined || draft.tools !== undefined : draft[part] !== undefined;
 
 /** The draft with a part switched on (blank) or off. */
-export function switched(draft: CustomDraft, part: BackgroundPart, on: boolean): CustomDraft {
+function switched(draft: CustomDraft, part: BackgroundPart, on: boolean): CustomDraft {
   const next = { ...draft };
   if (part === "abilities") {
     if (on) next.abilities = { picks: [] };

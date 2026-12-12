@@ -104,14 +104,14 @@ export function deriveCastingUnit(castingTime: string): SpellCastingUnit {
 }
 
 // "150 feet" -> 150, "1 mile" -> 5280; Self, Touch and areas have no distance to sort by.
-export function deriveRangeFeet(range: string): number | undefined {
+function deriveRangeFeet(range: string): number | undefined {
   const match = range.trim().match(/^(\d+)\s*(feet|foot|ft\.?|miles?)$/i);
   if (!match) return undefined;
   const amount = Number(match[1]);
   return /^mile/i.test(match[2]) ? amount * 5280 : amount;
 }
 
-export const isConcentrationDuration = (duration: string): boolean => /^\s*concentration\b/i.test(duration);
+const isConcentrationDuration = (duration: string): boolean => /^\s*concentration\b/i.test(duration);
 
 const optionalText = (value: string) => (value.trim() ? value.trim() : undefined);
 const optionalNumber = (value: string) => (value.trim() === "" ? undefined : Number(value));

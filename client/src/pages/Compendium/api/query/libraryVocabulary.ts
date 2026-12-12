@@ -18,7 +18,7 @@ export function builtInTerms(kind: VocabularyKind): VocabularyTerm[] {
 }
 
 /** The built-in terms first in seeded order, then custom ones by position (the server's order). */
-export function orderTerms(terms: readonly VocabularyTerm[]): VocabularyTerm[] {
+function orderTerms(terms: readonly VocabularyTerm[]): VocabularyTerm[] {
   return [...terms].sort((left, right) =>
     Number(right.builtIn) - Number(left.builtIn) || left.position - right.position || left.code.localeCompare(right.code));
 }
@@ -37,7 +37,7 @@ export function currentTerms(kind: VocabularyKind): VocabularyTerm[] {
 export const termOptions = (kind: VocabularyKind): Array<{ value: string; label: string }> =>
   currentTerms(kind).map(term => ({ value: term.code, label: term.label }));
 
-export const termCodes = (kind: VocabularyKind): string[] => currentTerms(kind).map(term => term.code);
+const termCodes = (kind: VocabularyKind): string[] => currentTerms(kind).map(term => term.code);
 
 /** The code of the term that `text` names, ignoring case (the vocabulary's collation), or undefined. */
 export const findTermCode = (kind: VocabularyKind, text: string): string | undefined => {

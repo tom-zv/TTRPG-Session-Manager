@@ -4,7 +4,7 @@ import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js
 import { type EncounterPhase, isEncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 
-export async function createEncounterSnapshot(
+async function createEncounterSnapshot(
   encounterId: number,
   snapshot: DnD5eEncounterState
 ): Promise<void> {
@@ -42,7 +42,7 @@ export async function getSnapshot(
 }
 
 /** A new encounter version advances history order. Cleanup can also normalize an old saved version. */
-export async function saveSnapshot(
+async function saveSnapshot(
   encounterId: number,
   snapshot: DnD5eEncounterState,
   executor: SqlExecutor = dnd5ePool
@@ -57,7 +57,7 @@ export async function saveSnapshot(
 }
 
 /** The stored combat phase, or null when the encounter has no snapshot. */
-export async function getPhase(encounterId: number): Promise<EncounterPhase | null> {
+async function getPhase(encounterId: number): Promise<EncounterPhase | null> {
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
     `SELECT JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.phase')) AS phase
      FROM dnd5e.encounter_snapshots
@@ -72,7 +72,7 @@ export async function getPhase(encounterId: number): Promise<EncounterPhase | nu
  * A campaign's encounters whose combat has ended, by the stored phase (never the status label),
  * most recently changed first.
  */
-export async function getEndedEncounterIds(campaignId: number): Promise<number[]> {
+async function getEndedEncounterIds(campaignId: number): Promise<number[]> {
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
     `SELECT s.encounter_id
      FROM dnd5e.encounter_snapshots s

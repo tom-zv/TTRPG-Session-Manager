@@ -382,7 +382,7 @@ export async function insertEntity(
 }
 
 /** An entity template locked for a write, as the lifecycle writes need to know it. */
-export interface LockedTemplate {
+interface LockedTemplate {
   importKey: string | null;
   /** The upstream version in the PUT write shape; null for homebrew. */
   official: UpdateEntityRequest | null;
@@ -393,7 +393,7 @@ export interface LockedTemplate {
  * Locks an entity for a write of its template: the core row first, then the D&D row, which is the
  * order a cascading DELETE of the core row uses, so a write and a delete cannot deadlock.
  */
-export async function lockTemplate(connection: PoolConnection, entityId: number): Promise<LockedTemplate> {
+async function lockTemplate(connection: PoolConnection, entityId: number): Promise<LockedTemplate> {
   const [core] = await connection.execute<RowDataPacket[]>(
     "SELECT id FROM core.entities WHERE id = ? FOR UPDATE",
     [entityId]
@@ -412,21 +412,21 @@ export async function lockTemplate(connection: PoolConnection, entityId: number)
 }
 
 /** An app edit of an imported entity: re-imports skip it until it is reset or forced. */
-export async function markLocallyEdited(connection: PoolConnection, entityId: number): Promise<void> {
+async function markLocallyEdited(connection: PoolConnection, entityId: number): Promise<void> {
   await connection.execute("UPDATE dnd5e.entities SET locally_edited = 1 WHERE id = ? AND import_key IS NOT NULL", [entityId]);
 }
 
 /** Reset: the live row is the official version again. */
-export async function clearLocallyEdited(connection: PoolConnection, entityId: number): Promise<void> {
+async function clearLocallyEdited(connection: PoolConnection, entityId: number): Promise<void> {
   await connection.execute("UPDATE dnd5e.entities SET locally_edited = 0 WHERE id = ?", [entityId]);
 }
 
 /** A homebrew copy's provenance: no import identity, with the entity it came from. */
-export async function setDerivedFrom(connection: PoolConnection, entityId: number, sourceId: number): Promise<void> {
+async function setDerivedFrom(connection: PoolConnection, entityId: number, sourceId: number): Promise<void> {
   await connection.execute("UPDATE dnd5e.entities SET derived_from_id = ? WHERE id = ?", [sourceId, entityId]);
 }
 
-export async function softDeleteEntity(connection: PoolConnection, entityId: number): Promise<void> {
+async function softDeleteEntity(connection: PoolConnection, entityId: number): Promise<void> {
   await connection.execute("UPDATE dnd5e.entities SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", [entityId]);
 }
 
@@ -455,7 +455,7 @@ export async function updateEntity(
   await upsertSpellcasting(connection, entityId, data.spellcasting, true);
 }
 
-export async function getEntityById(entityId: number): Promise<DnD5eEntityDB> {
+async function getEntityById(entityId: number): Promise<DnD5eEntityDB> {
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
     `${ENTITY_SELECT} WHERE c.id = ?`,
     [entityId]
@@ -476,7 +476,7 @@ export async function readEntity(db: PoolConnection, entityId: number): Promise<
   return entity;
 }
 
-export async function getEntitiesByIds(entityIds: number[]): Promise<DnD5eEntityDB[]> {
+async function getEntitiesByIds(entityIds: number[]): Promise<DnD5eEntityDB[]> {
   if (!entityIds || entityIds.length === 0) return [];
 
   const placeholders = entityIds.map(() => '?').join(',');
@@ -569,7 +569,7 @@ const SCOPED_SUMMARY_SELECT = `
 const mapScopedSummary = (row: RowDataPacket): DnD5eEntitySummaryDB =>
   ({ ...(row as DnD5eEntitySummaryDB), scope: mapEntityScope(row) });
 
-export async function getEntitySummaries(viewer: EntityViewer): Promise<DnD5eEntitySummaryDB[]> {
+async function getEntitySummaries(viewer: EntityViewer): Promise<DnD5eEntitySummaryDB[]> {
   const [rows] = await dnd5ePool.query<RowDataPacket[]>(
     `${SCOPED_SUMMARY_SELECT} WHERE e.deleted_at IS NULL AND ${entityVisibleTo(viewer)} ORDER BY c.name`,
     [viewer.campaignId]
@@ -578,7 +578,7 @@ export async function getEntitySummaries(viewer: EntityViewer): Promise<DnD5eEnt
 }
 
 /** One summary as the viewer browses it, or null when it is not available to them there. */
-export async function getEntitySummaryById(
+async function getEntitySummaryById(
   viewer: EntityViewer,
   entityId: number,
   db: PoolConnection | typeof dnd5ePool = dnd5ePool
@@ -591,7 +591,7 @@ export async function getEntitySummaryById(
 }
 
 /** One entity as the viewer may browse it in the read's campaign, or null when it is not available to them there. */
-export async function getBrowsableEntityById(viewer: EntityViewer, entityId: number): Promise<DnD5eEntityDB | null> {
+async function getBrowsableEntityById(viewer: EntityViewer, entityId: number): Promise<DnD5eEntityDB | null> {
   const [rows] = await dnd5ePool.query<RowDataPacket[]>(
     `${ENTITY_SELECT} ${ENTITY_SCOPE_JOIN} WHERE c.id = ? AND e.deleted_at IS NULL AND ${entityVisibleTo(viewer)}`,
     [viewer.campaignId, entityId]
@@ -604,7 +604,7 @@ export async function getBrowsableEntityById(viewer: EntityViewer, entityId: num
 }
 
 /** Summaries of the user's player characters in the campaign's party. */
-export async function getPartyCharacterSummaries(scope: PartyCharacterScope): Promise<DnD5eEntitySummaryDB[]> {
+async function getPartyCharacterSummaries(scope: PartyCharacterScope): Promise<DnD5eEntitySummaryDB[]> {
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
     `${SUMMARY_SELECT} WHERE ${PARTY_CHARACTER_WHERE} ORDER BY c.name`,
     [scope.userId, scope.campaignId]
@@ -613,7 +613,7 @@ export async function getPartyCharacterSummaries(scope: PartyCharacterScope): Pr
 }
 
 /** One of them, or null when it is missing, not a PC, not run by the user or not in the party. */
-export async function getPartyCharacterById(scope: PartyCharacterScope, entityId: number): Promise<DnD5eEntityDB | null> {
+async function getPartyCharacterById(scope: PartyCharacterScope, entityId: number): Promise<DnD5eEntityDB | null> {
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
     `${ENTITY_SELECT} WHERE c.id = ? AND ${PARTY_CHARACTER_WHERE}`,
     [entityId, scope.userId, scope.campaignId]
@@ -741,7 +741,7 @@ export async function saveCarriedHp(entityId: number, maxHp: number, currentHp: 
 }
 
 /** Merge just the settings row, without replacing any entity collections. */
-export async function patchSettings(entityId: number, patch: EntitySettings): Promise<EntitySettings> {
+async function patchSettings(entityId: number, patch: EntitySettings): Promise<EntitySettings> {
   const connection = await dnd5ePool.getConnection();
   try {
     await connection.beginTransaction();

@@ -193,8 +193,4 @@ export const RECHARGE_OPTIONS = [
   { value: "restLong", label: "after a long rest" },
 ];
 
-export const PROPERTY_PRESETS = [
-  "Ammunition", "Finesse", "Heavy", "Light", "Loading", "Reach", "Thrown", "Two-Handed", "Versatile",
-];
-
 export const MASTERY_PRESETS = ["Cleave", "Graze", "Nick", "Push", "Sap", "Slow", "Topple", "Vex"];

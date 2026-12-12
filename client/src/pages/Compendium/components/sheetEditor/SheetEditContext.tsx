@@ -26,7 +26,7 @@ export type EditorBuffer = {
 };
 
 /** A live field's unapplied text, and its message when the text did not apply. */
-export type LiveText = {
+type LiveText = {
   text: string;
   error: string | null;
   /** The field's issue target id ("ac", "languages.1"), so the sheet can show the field that holds it. */

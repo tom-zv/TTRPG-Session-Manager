@@ -28,13 +28,13 @@ const PLACED_ATTRIBUTE = "data-columns-placed";
 const ITEM_ATTRIBUTE = "data-column-item";
 const KEEP_SELECTOR = "[data-column-keep]";
 
-export type ColumnItem = { element: HTMLElement; startsBlock: boolean };
+type ColumnItem = { element: HTMLElement; startsBlock: boolean };
 
 /**
  * The boxes of the body in flow order, and whether each starts a block. A section's last child,
  * when it is not also its first, is its entry list (`display: contents` in the CSS, as the section).
  */
-export const collectColumnItems = (container: HTMLElement): ColumnItem[] => {
+const collectColumnItems = (container: HTMLElement): ColumnItem[] => {
   const items: ColumnItem[] = [];
   for (const child of container.children) {
     if (!(child instanceof HTMLElement)) continue;
@@ -72,7 +72,7 @@ const blocksOf = (items: readonly ColumnItem[]): number[] => {
  * short as possible. Returns the index of the block each later run starts at. On a tie the
  * earlier columns take more, as in print.
  */
-export const placeColumnBreaks = (heights: readonly number[], columns: number): number[] => {
+const placeColumnBreaks = (heights: readonly number[], columns: number): number[] => {
   const count = heights.length;
   const runs = Math.max(1, Math.min(columns, count));
   if (runs <= 1) return [];

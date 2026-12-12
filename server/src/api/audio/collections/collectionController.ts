@@ -15,7 +15,7 @@ const collectionTypes = ['playlist', 'ambience', 'sfx'];
  * @returns {Object[]} 200 - Array of collection objects
  * @throws {ValidationError} 400 - Invalid collection type
  */
-export const getAllCollections = async (
+const getAllCollections = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -85,7 +85,7 @@ export const getAllCollections = async (
  * @route GET /api/audio/collections
  * @returns {Object[]} 200 - Array of all collections
  */
-export const getAllCollectionsAllTypes = async (
+const getAllCollectionsAllTypes = async (
   _req: Request, 
   res: Response, 
   next: NextFunction
@@ -107,7 +107,7 @@ export const getAllCollectionsAllTypes = async (
  * @returns {Object} 200 - Collection object (with items if includeFiles is true)
  * @throws {ValidationError} 400 - Invalid collection type or ID
  */
-export const getCollectionById = async (
+const getCollectionById = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -177,7 +177,7 @@ export const getCollectionById = async (
  * @returns {Object} 201 - Created collection object
  * @throws {ValidationError} 400 - Invalid collection type or missing name
  */
-export const createCollection = async (
+const createCollection = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -213,7 +213,7 @@ export const createCollection = async (
  * @returns {Object} 200 - Success message
  * @throws {ValidationError} 400 - Invalid collection type, ID, or no update parameters
  */
-export const updateCollection = async (
+const updateCollection = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -250,7 +250,7 @@ export const updateCollection = async (
  * @returns {Object} 200 - Success message
  * @throws {ValidationError} 400 - Invalid collection type or ID
  */
-export const deleteCollection = async (
+const deleteCollection = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -285,7 +285,7 @@ export const deleteCollection = async (
  * @returns {Object} 201 - Success message
  * @throws {ValidationError} 400 - Invalid parameters or audio file not found
  */
-export const addFileToCollection = async (
+const addFileToCollection = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -330,7 +330,7 @@ export const addFileToCollection = async (
  * @returns {Object} 201 - Success message
  * @throws {ValidationError} 400 - Invalid parameters
  */
-export const addFilesToCollection = async (
+const addFilesToCollection = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -374,7 +374,7 @@ export const addFilesToCollection = async (
  * @returns {Object} 200 - Success message
  * @throws {ValidationError} 400 - Invalid parameters
  */
-export const removeFileFromCollection = async (
+const removeFileFromCollection = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -410,7 +410,7 @@ export const removeFileFromCollection = async (
  * @returns {Object} 200 - Success message
  * @throws {ValidationError} 400 - Invalid parameters
  */
-export const updateCollectionFilePosition = async (
+const updateCollectionFilePosition = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -451,7 +451,7 @@ export const updateCollectionFilePosition = async (
  * @returns {Object} 200 - Success message
  * @throws {ValidationError} 400 - Invalid parameters
  */
-export const updateFileRangePosition = async (
+const updateFileRangePosition = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -503,7 +503,7 @@ export const updateFileRangePosition = async (
  * @returns {Object} 200 - Success message
  * @throws {ValidationError} 400 - Invalid parameters or no update parameters
  */
-export const updateFile = async (
+const updateFile = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -551,7 +551,7 @@ export const updateFile = async (
  * @returns {Object} 201 - Success message
  * @throws {ValidationError} 400 - Invalid parameters
  */
-export const addMacroToCollection = async (
+const addMacroToCollection = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -585,7 +585,7 @@ export const addMacroToCollection = async (
  * @returns {Object} 201 - Success message
  * @throws {ValidationError} 400 - Invalid parameters
  */
-export const addMacrosToCollection = async (
+const addMacrosToCollection = async (
   req: Request, 
   res: Response, 
   next: NextFunction
@@ -618,7 +618,7 @@ export const addMacrosToCollection = async (
  * @returns {Object} 200 - Success message
  * @throws {ValidationError} 400 - Invalid parameters
  */
-export const deleteMacroFromCollection = async (
+const deleteMacroFromCollection = async (
   req: Request, 
   res: Response, 
   next: NextFunction

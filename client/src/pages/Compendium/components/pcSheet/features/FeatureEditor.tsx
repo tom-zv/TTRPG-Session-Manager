@@ -14,7 +14,7 @@ export function useDiscard(dirty: boolean, onClose: () => void) {
   };
 }
 
-export type FeatureIdentity = { name: string; source: string; level: string };
+type FeatureIdentity = { name: string; source: string; level: string };
 
 type FeatureEditorProps<Kind extends string> = {
   /** The form's accessible name; also its heading unless a dialog already shows one. */
@@ -120,7 +120,7 @@ export function FeatureEditor<Kind extends string>({
 }
 
 /** Editable text entries in order. Guards (`requiresOptionIds`) on existing entries are carried unchanged. */
-export function TextSections({ legend, itemLabel, entries, onChange, withTitle, note }: {
+function TextSections({ legend, itemLabel, entries, onChange, withTitle, note }: {
   legend: string; itemLabel: string; entries: PcCatalogSectionInput[]; onChange: (entries: PcCatalogSectionInput[]) => void;
   withTitle?: boolean; note?: ReactNode;
 }) {

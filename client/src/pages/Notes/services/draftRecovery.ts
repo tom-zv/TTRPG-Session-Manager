@@ -308,4 +308,3 @@ export function createDraftRecoveryStore(
 }
 
 export const draftRecoveryStore = createDraftRecoveryStore();
-export default draftRecoveryStore;

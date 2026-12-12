@@ -100,7 +100,7 @@ function choiceLine(choice: ChoiceEntry, name: Name): string {
 const linkLine = ({ optionId, relation }: LinkEntry, name: Name): string => `${relation}: ${name(optionId)}`;
 
 /** A value as display lines: a list is one line per entry, an object one line per field. */
-export function valueLines(value: unknown): string[] {
+function valueLines(value: unknown): string[] {
   if (isEmpty(value)) return [];
   if (Array.isArray(value)) return value.map(scalar);
   if (isPlainObject(value)) {

@@ -70,7 +70,7 @@ function vaultFolders(notes: NoteTreeEntryDTO[]): string[] {
 const folderOf = (path: string | null) => (path?.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 /** The file name the GM typed, with `.md` added once when it is missing. */
-export function noteFileName(name: string): string {
+function noteFileName(name: string): string {
   const trimmed = name.trim();
   return trimmed.endsWith(".md") ? trimmed : trimmed + ".md";
 }

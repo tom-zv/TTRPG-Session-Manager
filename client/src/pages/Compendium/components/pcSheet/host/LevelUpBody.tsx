@@ -115,7 +115,7 @@ const earlierPlace = (node: AcquireNode, choice: PcCatalogChoice, fromOrigin: bo
 };
 
 /** The build one level up, with what the state chose. */
-export function levelledBuild(build: PcBuild, state: LevelUpState): PcBuild {
+function levelledBuild(build: PcBuild, state: LevelUpState): PcBuild {
   if (state.newClass) {
     const { id, origin, hitDie } = state.newClass;
     const added: PcClass = { id, origin, level: 1, hitDie: hitDie ?? 8, ...(origin.catalogId === undefined ? { rules: state.classRules?.[id] ?? {} } : {}) };

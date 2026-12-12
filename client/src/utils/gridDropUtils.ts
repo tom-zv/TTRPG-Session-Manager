@@ -1,7 +1,7 @@
 import { DragEvent } from 'react';
 
 /** Marks each item of a grid that a drop index counts, in order (a pad in the soundboard). */
-export const GRID_DROP_ITEM_ATTRIBUTE = 'data-drop-item';
+const GRID_DROP_ITEM_ATTRIBUTE = 'data-drop-item';
 const GRID_DROP_ITEM_SELECTOR = `[${GRID_DROP_ITEM_ATTRIBUTE}]`;
 
 /**
@@ -103,48 +103,4 @@ export function calculateGridDropIndex(
   
   // Fallback - should not reach here with the above logic
   return items.length;
-}
-
-/**
- * Determines if the mouse is positioned over a grid card and returns its index
- * Only returns a value when directly over a card, not between cards
- * 
- * @param e - The drag event
- * @param element - The grid container element reference
- * @returns The index of the card under the mouse, or undefined if not over any card
- */
-export function calculateCardDropTarget(
-  e: DragEvent,
-  element: HTMLElement | null
-): number | undefined {
-  if (!element) return undefined;
-  
-  const gridElement = element;
-  
-  const mouseX = e.clientX;
-  const mouseY = e.clientY;
-  
-  // Get all grid items (cards)
-  const items = Array.from(gridElement.querySelectorAll(GRID_DROP_ITEM_SELECTOR));
-  if (items.length === 0) return undefined; // No cards to drop onto
-  
-  // Check if mouse is over any card
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i] as HTMLElement;
-    const rect = item.getBoundingClientRect();
-    
-    // Check if mouse coordinates are within this card's boundaries
-    if (
-      mouseX >= rect.left && 
-      mouseX <= rect.right &&
-      mouseY >= rect.top && 
-      mouseY <= rect.bottom
-    ) {
-      // Mouse is inside this card
-      return i+1; // Return index (1-based for insertion)
-    }
-  }
-  
-  // Mouse is not over any card
-  return undefined;
 }

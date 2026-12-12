@@ -312,10 +312,6 @@
   font-size: var(--fs-md);
 }
 
-.val.positive::before {
-  content: "+";
-}
-
 /* ==========================
    Wide layout: when the view's "entity-card" container has room (a widened encounter side panel),
    a card with enough section text (data-layout="wide", see fillsWideCard) grows and its body

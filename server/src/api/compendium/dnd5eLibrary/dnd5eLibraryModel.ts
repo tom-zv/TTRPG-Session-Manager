@@ -130,7 +130,7 @@ export async function deleteTerm(executor: SqlExecutor, kind: VocabularyKind, co
  * name an array of codes (`$.properties`), counted entry by entry.
  */
 export type UsageColumn = readonly [table: string, column: string] | UsageJson;
-export interface UsageJson {
+interface UsageJson {
   table: string;
   column: string;
   /** A constant JSON path such as `$.damage.type`; for a list, the array's path without `[*]`. */

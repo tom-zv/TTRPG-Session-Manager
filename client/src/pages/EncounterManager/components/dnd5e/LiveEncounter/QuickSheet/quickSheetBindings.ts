@@ -14,11 +14,11 @@ import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services
  * and Heroic Inspiration. HP, temporary HP, conditions, exhaustion, death saves and rests stay with
  * the board while it holds live authority (storage S4); preparation, gear and XP stay in the full sheet.
  */
-export const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
+const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
   "spendPool", "restorePool", "cast", "spendCharge", "setCharges", "setInspiration",
 ];
 
-export type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
+type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
 
 /** The quick header's vitals, always from the board's encounter snapshot (design §5.4). */
 export function boardQuickVitals(entity: DnD5eEntity): PcQuickVitals {

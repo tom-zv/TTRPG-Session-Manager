@@ -287,7 +287,7 @@ export function previewAcquire(
 }
 
 /** The mark an origin keeps for a typed answer: `choice.<key>.<text>`, beside the increases it marked as applied. */
-export const typedAnswerMark = (key: string, text: string) => `choice.${key}.${text.trim()}`.slice(0, PC_LIMITS.label);
+const typedAnswerMark = (key: string, text: string) => `choice.${key}.${text.trim()}`.slice(0, PC_LIMITS.label);
 
 /**
  * The build with the typed answers (a class's, species' or background's `manual` choices) kept as marks on

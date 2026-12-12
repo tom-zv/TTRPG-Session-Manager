@@ -54,7 +54,7 @@ export interface PickerRow {
 }
 
 /** The sound folders, shown instead of the list while the search is empty. */
-export interface PickerTree<T extends PickerTarget = PickerTarget> {
+interface PickerTree<T extends PickerTarget = PickerTarget> {
   label: string;
   /** Colours the open folders and file icons. */
   kind?: PickerKind;

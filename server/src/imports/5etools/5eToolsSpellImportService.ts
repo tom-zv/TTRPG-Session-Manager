@@ -41,7 +41,7 @@ export interface FiveEToolsSpellImportOptions {
 
 type WriteStatus = "inserted" | "updated" | "unchanged" | "skipped";
 
-export interface FiveEToolsSpellImportItemResult {
+interface FiveEToolsSpellImportItemResult {
   name: string;
   source?: string;
   spellId?: number;

@@ -65,7 +65,7 @@ export type OptionLibraryProps = {
 };
 
 /** Catalog IDs the character already has as a feature, class, subclass, species or background. */
-export function acquiredCatalogIds(sheet: PcSheet): Set<number> {
+function acquiredCatalogIds(sheet: PcSheet): Set<number> {
   const { build } = sheet;
   const origins = [
     ...build.features.map(feature => feature.source),

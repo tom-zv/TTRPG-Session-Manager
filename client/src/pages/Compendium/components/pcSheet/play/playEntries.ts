@@ -31,7 +31,7 @@ const shownBy = (build: PcBuild, module: PcPlayModule, key: string, suggested: b
 };
 
 /** "1 bonus action" → bonus action. Anything slower than an action ("10 minutes") is `other`. */
-export function spellTiming(castingTime: string | undefined): PcTiming {
+function spellTiming(castingTime: string | undefined): PcTiming {
   const unit = /^\s*(?:\d+\s+)?(bonus action|reaction|action)\b/i.exec(castingTime ?? "")?.[1].toLowerCase();
   return unit === "bonus action" || unit === "reaction" || unit === "action" ? unit : "other";
 }

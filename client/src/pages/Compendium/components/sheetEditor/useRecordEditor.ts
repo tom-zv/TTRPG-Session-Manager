@@ -77,7 +77,7 @@ type RecordEditorOptions<Draft extends { name?: string }, Modes, State extends S
 };
 
 /** The toolbar's props that every record editor sets the same way. */
-export type RecordToolbarProps = {
+type RecordToolbarProps = {
   dirty: boolean;
   changes: number;
   issues: readonly PlacedIssue[];

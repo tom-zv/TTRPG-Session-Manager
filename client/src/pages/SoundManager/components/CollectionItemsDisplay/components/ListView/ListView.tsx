@@ -43,7 +43,7 @@ const getInsertMarkerTop = (
   return prevRow ? prevRow.offsetTop + prevRow.offsetHeight : null;
 };
 
-export const ListView: React.FC<ListViewProps> = ({
+const ListView: React.FC<ListViewProps> = ({
   collection,
   selectedItemIds = [],
   showActions = false,

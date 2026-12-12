@@ -10,7 +10,7 @@ import { macroToDTO } from 'src/api/audio/audioTransformer.js';
  * @returns {Object[]} 200 - Array of macro objects (optionally with files)
  * @throws Forwards errors to the global error handler
  */
-export const getAllMacros = async (req: Request, res: Response, next: NextFunction) => {
+const getAllMacros = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const includeFiles = req.query.includeFiles === 'true';
     let macros;
@@ -51,7 +51,7 @@ export const getAllMacros = async (req: Request, res: Response, next: NextFuncti
  * @throws {NotFoundError} 404 - Macro not found
  * @throws Forwards errors to the global error handler
  */
-export const getMacroById = async (req: Request, res: Response, next: NextFunction) => {
+const getMacroById = async (req: Request, res: Response, next: NextFunction) => {
   const id = parseInt(String(req.params.id));
   
   if (isNaN(id)) {
@@ -83,7 +83,7 @@ export const getMacroById = async (req: Request, res: Response, next: NextFuncti
  * @throws {ValidationError} 400 - Missing or invalid name
  * @throws Forwards errors to the global error handler
  */
-export const createMacro = async (req: Request, res: Response, next: NextFunction) => {
+const createMacro = async (req: Request, res: Response, next: NextFunction) => {
   const { name, description } = req.body;
   
   if (!name) {
@@ -113,7 +113,7 @@ export const createMacro = async (req: Request, res: Response, next: NextFunctio
  * @throws {NotFoundError} 404 - Macro not found
  * @throws Forwards errors to the global error handler
  */
-export const updateMacro = async (req: Request, res: Response, next: NextFunction) => {
+const updateMacro = async (req: Request, res: Response, next: NextFunction) => {
   const id = parseInt(String(req.params.id));
   const { name, description, volume } = req.body;
 
@@ -153,7 +153,7 @@ export const updateMacro = async (req: Request, res: Response, next: NextFunctio
  * @throws {NotFoundError} 404 - Macro or file not found
  * @throws Forwards errors to the global error handler
  */
-export const updateMacroFile = async (req: Request, res: Response, next: NextFunction) => {
+const updateMacroFile = async (req: Request, res: Response, next: NextFunction) => {
   const macroId = parseInt(String(req.params.id));
   const fileId = parseInt(String(req.params.fileId));
   const { volume, delay } = req.body;
@@ -206,7 +206,7 @@ export const updateMacroFile = async (req: Request, res: Response, next: NextFun
  * @throws {NotFoundError} 404 - Macro not found
  * @throws Forwards errors to the global error handler
  */
-export const deleteMacro = async (req: Request, res: Response, next: NextFunction) => {
+const deleteMacro = async (req: Request, res: Response, next: NextFunction) => {
   const id = parseInt(String(req.params.id));
   
   if (isNaN(id)) {
@@ -232,7 +232,7 @@ export const deleteMacro = async (req: Request, res: Response, next: NextFunctio
  * @throws {NotFoundError} 404 - Macro or file not found
  * @throws Forwards errors to the global error handler
  */
-export const addFileToMacro = async (req: Request, res: Response, next: NextFunction) => {
+const addFileToMacro = async (req: Request, res: Response, next: NextFunction) => {
   const macroId = parseInt(String(req.params.id));
   const { fileId, delay } = req.body;
   
@@ -269,7 +269,7 @@ export const addFileToMacro = async (req: Request, res: Response, next: NextFunc
  * @throws {NotFoundError} 404 - Macro not found
  * @throws Forwards errors to the global error handler
  */
-export const addFilesToMacro = async (req: Request, res: Response, next: NextFunction) => {
+const addFilesToMacro = async (req: Request, res: Response, next: NextFunction) => {
   const macroId = parseInt(String(req.params.id));
   const { fileIds } = req.body;
   
@@ -295,7 +295,7 @@ export const addFilesToMacro = async (req: Request, res: Response, next: NextFun
  * @throws {NotFoundError} 404 - Macro or file not found
  * @throws Forwards errors to the global error handler
  */
-export const removeFileFromMacro = async (req: Request, res: Response, next: NextFunction) => {
+const removeFileFromMacro = async (req: Request, res: Response, next: NextFunction) => {
   const macroId = parseInt(String(req.params.id));
   const fileId = parseInt(String(req.params.fileId));
   

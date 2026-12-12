@@ -54,7 +54,7 @@ const WORN_CATEGORY = /^(?:shield|(?:light|medium|heavy) armor)$/;
 export const isEquippable = (row: PcInventoryRow): boolean =>
   Boolean(row.equipped || row.rules?.weapon || row.rules?.effects?.length || WORN_CATEGORY.test(row.rules?.category ?? ""));
 
-export type GearContribution = { text: string; overruled?: true };
+type GearContribution = { text: string; overruled?: true };
 export type GearContributions = {
   /** Effects counted on the sheet now; an overruled one adds nothing (a better armor, a manual AC). */
   active: GearContribution[];

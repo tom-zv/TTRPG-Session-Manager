@@ -29,24 +29,6 @@ span.microBadge {
   margin-inline-start: auto;
 }
 
-.cardRow {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
-  gap: var(--spacing-sm);
-  width: 100%;
-  min-height: var(--control-h);
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-secondary));
-  text-align: start;
-}
-
-.cardRow:enabled:hover {
-  background: var(--bg-hover);
-}
-
 .pipCounter,
 .pipLabel {
   display: grid;
@@ -129,7 +111,6 @@ span.microBadge {
 }
 
 @media (pointer: coarse) {
-  .cardRow,
   .pipButton {
     min-height: var(--control-h-lg);
   }

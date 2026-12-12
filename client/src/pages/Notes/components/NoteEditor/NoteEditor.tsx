@@ -252,7 +252,7 @@ function lineStartOffset(value: string, line: number): number {
 const clampOffset = (field: HTMLTextAreaElement, top: number) => Math.min(Math.max(top, 0), field.clientHeight / 2);
 
 /** Scrolls `field` so line `line` (one-based) starts `top` pixels below the field's top edge. */
-export function showTextareaLine(field: HTMLTextAreaElement, line: number, top = 0) {
+function showTextareaLine(field: HTMLTextAreaElement, line: number, top = 0) {
   const tops = lineTops(field);
   const index = Math.min(Math.max(line - 1, 0), tops.length - 1);
   field.scrollTop = Math.max(0, tops[index] - clampOffset(field, top));

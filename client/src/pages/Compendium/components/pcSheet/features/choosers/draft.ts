@@ -17,7 +17,7 @@ export type ChoiceDraft = {
 
 export type ChoiceDrafts = Record<string, ChoiceDraft>;
 
-export const toggle = (picks: Pick[], pick: Pick, on: boolean) => (on ? [...picks, pick] : picks.filter(entry => entry.key !== pick.key));
+const toggle = (picks: Pick[], pick: Pick, on: boolean) => (on ? [...picks, pick] : picks.filter(entry => entry.key !== pick.key));
 
 const sameTarget = (a: Pick, b: Pick) =>
   (a.catalogId !== undefined && a.catalogId === b.catalogId) || (a.spellId !== undefined && a.spellId === b.spellId);

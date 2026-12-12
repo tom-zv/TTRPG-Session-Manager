@@ -17,7 +17,7 @@ import { useVolumeDraft } from "./useVolumeDraft.js";
 import styles from "./SoundPad.module.css";
 
 /** m:ss, or h:mm:ss past an hour. */
-export const formatDuration = (seconds: number) => {
+const formatDuration = (seconds: number) => {
   const whole = Math.max(0, Math.floor(seconds));
   const h = Math.floor(whole / 3600);
   const m = Math.floor((whole % 3600) / 60);

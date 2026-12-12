@@ -16,7 +16,7 @@ export type ItemMutationScope = {
 type IndexData = ItemListResult;
 type MembersData = InfiniteData<ItemMembersResult | null, number>;
 
-export const itemToSummary = (item: Item): ItemSummary => ({
+const itemToSummary = (item: Item): ItemSummary => ({
   id: item.id,
   kind: item.kind,
   origin: item.origin,

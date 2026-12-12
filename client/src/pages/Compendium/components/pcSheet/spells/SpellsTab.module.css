@@ -644,31 +644,6 @@
   margin: 0;
 }
 
-.advanced {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-  min-width: 0;
-}
-
-.disclosure {
-  align-self: flex-start;
-  justify-content: flex-start;
-  min-height: var(--control-h-sm);
-  color: var(--accent-text);
-  font-size: var(--fs-sm);
-}
-
-.disclosure::before {
-  content: "▸";
-  display: inline-block;
-  margin-inline-end: var(--spacing-xs);
-}
-
-.disclosure[aria-expanded="true"]::before {
-  content: "▾";
-}
-
 .fieldRow {
   align-items: flex-end;
 }

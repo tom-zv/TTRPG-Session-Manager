@@ -238,6 +238,3 @@ export function withDraft(session: NoteEditSession, draft: DraftState): NoteEdit
     || draft.baseHash !== session.draft.baseHash;
   return { ...session, draft, revision: changed ? session.revision + 1 : session.revision };
 }
-
-/** True when the recovery store holds this dirty draft's latest revision. */
-export const hasCurrentCheckpoint = (edit: NoteEditSession) => edit.checkpoint.stored === edit.revision;

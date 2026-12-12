@@ -21,7 +21,7 @@ export type BuildStop =
   | { kind: "next"; level: number; label: string };
 
 /** A choice answered without a plan line: typed words, or the ability a feature's spells are cast with. */
-export type LinelessChoice = Extract<PcCatalogChoice, { kind: "manual" }> | Extract<PcCatalogChoice, { kind: "ability" | "skill" | "proficiency" | "expertise" }>;
+type LinelessChoice = Extract<PcCatalogChoice, { kind: "manual" }> | Extract<PcCatalogChoice, { kind: "ability" | "skill" | "proficiency" | "expertise" }>;
 
 /** A stop that holds decisions: Origin or one recorded level. */
 export type StopKey = "origin" | `level:${number}`;

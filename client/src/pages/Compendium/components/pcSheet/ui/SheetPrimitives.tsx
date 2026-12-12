@@ -1,4 +1,4 @@
-import { useId, type ComponentProps, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import styles from "./SheetPrimitives.module.css";
 
 type SheetSectionProps = {
@@ -20,8 +20,4 @@ export function SheetSection({ title, as: Heading = "h3", aside, className, chil
       {children}
     </section>
   );
-}
-
-export function SheetCardRow({ className, type = "button", ...props }: ComponentProps<"button">) {
-  return <button {...props} type={type} className={className ? `${styles.cardRow} ${className}` : styles.cardRow} />;
 }

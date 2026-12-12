@@ -101,8 +101,8 @@ export const ATTUNEMENT_FIELD: ItemField = {
 
 export const ATTUNEMENT_NOTE_FIELD = textField("attunementNote", "Attunement note", "attunementNote", "attunementNote", { placeholder: "+ note" });
 
-export const VALUE_FIELD = textField("valueCp", "Value (gp)", "valueGp", "valueCp", { placeholder: "+ value" });
-export const WEIGHT_FIELD = textField("weightLb", "Weight (lb.)", "weightLb", "weightLb", { placeholder: "+ weight" });
+const VALUE_FIELD = textField("valueCp", "Value (gp)", "valueGp", "valueCp", { placeholder: "+ value" });
+const WEIGHT_FIELD = textField("weightLb", "Weight (lb.)", "weightLb", "weightLb", { placeholder: "+ weight" });
 export const DAMAGE_DICE_FIELD = textField("damageDice", "Damage dice", "damageDice", "details.damage.dice", { placeholder: "+ dice" });
 export const DAMAGE_TYPE_FIELD: ItemField = {
   ...textField("damageType", "Damage type", "damageType", "details.damage.type", { placeholder: "+ type" }),
@@ -111,19 +111,19 @@ export const DAMAGE_TYPE_FIELD: ItemField = {
   },
 };
 export const VERSATILE_FIELD = textField("versatileDice", "Versatile damage", "versatileDice", "details.damage.versatileDice", { placeholder: "+ versatile" });
-export const WEAPON_CATEGORY_FIELD: ItemField = {
+const WEAPON_CATEGORY_FIELD: ItemField = {
   id: "weaponCategory",
   label: "Weapon category",
   options: ITEM_WEAPON_CATEGORIES.map(category => ({ value: category, label: capitalize(category) })),
   read: draft => draft.weaponCategory,
   parse: (text, draft) => checked(draft, { weaponCategory: text as ItemWeaponCategory | "" }, "details.weaponCategory"),
 };
-export const RANGE_FIELD = textField("range", "Range (ft.)", "range", "details.range", { placeholder: "+ range" });
-export const ARMOR_CLASS_FIELD = textField("armorClass", "Armor class", "armorClass", "details.armorClass", { placeholder: "+ AC", inputMode: "numeric" });
-export const STRENGTH_FIELD = textField("strength", "Strength requirement", "strength", "details.strength", { placeholder: "+ score", inputMode: "numeric" });
-export const BONUS_WEAPON_FIELD = textField("bonusWeapon", "Weapon bonus", "bonusWeapon", "details.bonusWeapon", { placeholder: "+ bonus" });
-export const BONUS_AC_FIELD = textField("bonusAc", "AC bonus", "bonusAc", "details.bonusAc", { placeholder: "+ bonus" });
-export const CHARGES_FIELD = textField("charges", "Charges", "charges", "details.charges", { placeholder: "+ charges" });
+const RANGE_FIELD = textField("range", "Range (ft.)", "range", "details.range", { placeholder: "+ range" });
+const ARMOR_CLASS_FIELD = textField("armorClass", "Armor class", "armorClass", "details.armorClass", { placeholder: "+ AC", inputMode: "numeric" });
+const STRENGTH_FIELD = textField("strength", "Strength requirement", "strength", "details.strength", { placeholder: "+ score", inputMode: "numeric" });
+const BONUS_WEAPON_FIELD = textField("bonusWeapon", "Weapon bonus", "bonusWeapon", "details.bonusWeapon", { placeholder: "+ bonus" });
+const BONUS_AC_FIELD = textField("bonusAc", "AC bonus", "bonusAc", "details.bonusAc", { placeholder: "+ bonus" });
+const CHARGES_FIELD = textField("charges", "Charges", "charges", "details.charges", { placeholder: "+ charges" });
 export const RECHARGE_AMOUNT_FIELD = textField("rechargeAmount", "Recharge amount", "rechargeAmount", "details.rechargeAmount", { placeholder: "+ amount" });
 /** When charges return; blank keeps the amount without a time, as the old form's "None" did. */
 export const RECHARGE_FIELD: ItemField = {
@@ -191,7 +191,7 @@ const detailList = (
 });
 
 export const PROPERTIES = detailList("properties", "Properties", "property", () => termOptions("itemProperty"));
-export const MASTERY = detailList("mastery", "Mastery", "mastery", () => MASTERY_PRESETS.map(value => ({ value, label: value })));
+const MASTERY = detailList("mastery", "Mastery", "mastery", () => MASTERY_PRESETS.map(value => ({ value, label: value })));
 
 /**
  * A line of the stats list. It is shown while `present`; "+ stat" offers the others (every stat,

@@ -178,5 +178,3 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
     </div>
   );
 };
-
-export default CollectionItemsDisplay;

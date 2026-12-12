@@ -33,7 +33,7 @@ function scopeWrite(url: string, body: unknown, fallback: string): Promise<Entit
   return requestJson<EntityScopeResult>(url, fallback, { method: 'PUT', body: JSON.stringify(body) }, writeFailure);
 }
 
-export class EntityApi {
+class EntityApi {
   /** GM: hide or show in the campaign or the library; answers the summary as the campaign sees it. */
   static async setVisibility(system: 'dnd5e', id: number, change: CompendiumVisibilityInput, campaignId: number | null): Promise<EntityScopeResult> {
     return scopeWrite(inCampaign(`/api/${system}/entities/${id}/visibility`, campaignId), change, 'Failed to change who sees the entity');

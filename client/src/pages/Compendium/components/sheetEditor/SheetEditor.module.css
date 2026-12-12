@@ -209,7 +209,7 @@
 }
 
 @media (pointer: coarse) {
-  :is(.inlinePanel, .popoverPanel, .entryPanel) :is(button, input, select, textarea, a[href], [role="option"]),
+  :is(.inlinePanel, .popoverPanel) :is(button, input, select, textarea, a[href], [role="option"]),
   .inlineInput {
     min-width: 44px;
     min-height: 44px;

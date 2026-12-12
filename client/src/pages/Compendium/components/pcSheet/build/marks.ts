@@ -15,7 +15,7 @@ export { isOutsideFeature, outsideFeatureId } from "shared/domain/encounters/dnd
 export type CustomPart = "class" | "subclass" | "species" | "background";
 
 /** What "Reset to standard" does for a mark (design §5). */
-export type MarkBack =
+type MarkBack =
   /** Pick a Compendium entry for the typed one (the picker of that kind). */
   | { kind: "link"; part: CustomPart; classId?: PcClassId }
   /** Open the standard chooser of the decision again, without changing anything until a standard answer is given. */

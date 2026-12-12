@@ -62,7 +62,7 @@ const MODIFIERS: Record<PcAbility, number> = {
   str: PREVIEW_MODIFIER, dex: PREVIEW_MODIFIER, con: PREVIEW_MODIFIER, int: PREVIEW_MODIFIER, wis: PREVIEW_MODIFIER, cha: PREVIEW_MODIFIER,
 };
 
-export const proficiencyAt = (level: number): number => 2 + Math.floor((Math.max(level, 1) - 1) / 4);
+const proficiencyAt = (level: number): number => 2 + Math.floor((Math.max(level, 1) - 1) / 4);
 
 const isProgression = (reference: Reference) => reference.relation === "progression";
 

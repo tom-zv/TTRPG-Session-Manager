@@ -63,7 +63,7 @@ export function activeOptionFilterCount(filters: OptionFilterState, unassignedOn
 }
 
 /** The filters that no longer apply once `kind` is chosen, cleared. */
-export function withKind(filters: OptionFilterState, kind: PcCatalogKind | ""): OptionFilterState {
+function withKind(filters: OptionFilterState, kind: PcCatalogKind | ""): OptionFilterState {
   const visible = visibleFiltersForKind(kind);
   return {
     ...filters,

@@ -15,7 +15,7 @@ const markerOf = (state: unknown): QuickSheetMarker["quickSheet"] | undefined =>
 };
 
 /** A live instance ID: any non-negative safe integer, `0` included. */
-export function parseQuickSheetParam(value: string | null): number | undefined {
+function parseQuickSheetParam(value: string | null): number | undefined {
   if (value === null || !/^(0|[1-9]\d*)$/.test(value)) return undefined;
   const id = Number(value);
   return Number.isSafeInteger(id) ? id : undefined;

@@ -18,11 +18,11 @@ import {
 } from "../services/noteTabSession.js";
 
 /** How long a change waits before it is checkpointed; changes in the meantime join it. */
-export const CHECKPOINT_DELAY_MS = 300;
+const CHECKPOINT_DELAY_MS = 300;
 
 const STORAGE_KEY_PREFIX = "ttrpg:notes:draft:";
 
-export interface RecoveryProblem {
+interface RecoveryProblem {
   kind: DraftRecoveryError["kind"];
   action: "checkpoint" | "list" | "remove";
 }

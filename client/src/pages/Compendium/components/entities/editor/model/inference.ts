@@ -14,7 +14,7 @@ import { SAVE_OPTIONS, SKILL_OPTIONS } from "./options.js";
 
 export type ProficiencyField = "saves" | "skills";
 export type ProficiencyModes = Partial<Record<string, RecordEntryMode>>;
-export type PassivePerceptionMode = "auto" | "manual";
+type PassivePerceptionMode = "auto" | "manual";
 
 /** Whether a spellcasting block's save DC and spell attack follow its ability and PB, or are typed. */
 export interface SpellcastingModes {

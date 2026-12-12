@@ -3,7 +3,7 @@ import { FiRotateCcw, FiRotateCw } from "react-icons/fi";
 import type { PlacedIssue } from "./issues.js";
 import styles from "./SheetEditor.module.css";
 
-export type HistoryStep = "undo" | "redo";
+type HistoryStep = "undo" | "redo";
 
 type HistoryOptions = {
   saving: boolean;

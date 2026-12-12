@@ -1,8 +1,8 @@
 import React from "react";
 import { Spinner } from "../Spinner/Spinner.js";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-ghost";
-export type ButtonSize = "sm" | "md" | "lg";
+type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-ghost";
+type ButtonSize = "sm" | "md" | "lg";
 
 type BaseProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "aria-label"> & {
   variant?: ButtonVariant;

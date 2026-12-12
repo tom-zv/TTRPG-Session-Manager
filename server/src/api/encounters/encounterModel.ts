@@ -35,7 +35,7 @@ export async function insertEncounter(
 }
 
 /** One campaign's encounters of a game system, newest first. */
-export async function getCampaignEncountersBySystem(campaignId: number, systemName: SystemType): Promise<EncounterDB[]> {
+async function getCampaignEncountersBySystem(campaignId: number, systemName: SystemType): Promise<EncounterDB[]> {
   const query = `
     SELECT e.id, s.name as \`system\`, e.campaign_id, e.name, e.description, e.status, e.location,
         e.difficulty, e.gm_notes, e.created_at,
@@ -64,7 +64,7 @@ export async function getEncounterDetailsById(
 }
 
 
-export async function updateEncounter(
+async function updateEncounter(
   id: number,
   data: encounterUpdateDataDB
 ): Promise<boolean> {
@@ -96,7 +96,7 @@ export async function updateEncounter(
   return result.affectedRows > 0;
 }
 
-export async function deleteEncounter(id: number, db: SqlExecutor = corePool): Promise<boolean> {
+async function deleteEncounter(id: number, db: SqlExecutor = corePool): Promise<boolean> {
   const query = "DELETE FROM core.encounters WHERE id = ?";
   const [result] = await db.execute<ResultSetHeader>(query, [id]);
 
@@ -107,7 +107,7 @@ export async function deleteEncounter(id: number, db: SqlExecutor = corePool): P
  * Record which entities an encounter uses, replacing what was recorded before.
  * @param copiesByEntityId - number of copies in the encounter, per entity ID
  */
-export async function replaceEncounterEntities(
+async function replaceEncounterEntities(
   encounterId: number,
   copiesByEntityId: Map<number, number>,
   transaction?: SqlExecutor
@@ -127,7 +127,7 @@ export async function replaceEncounterEntities(
 }
 
 /** Encounters that contain at least one copy of this entity. */
-export async function getEncounterIdsUsingEntity(entityId: number, executor: SqlExecutor = corePool): Promise<number[]> {
+async function getEncounterIdsUsingEntity(entityId: number, executor: SqlExecutor = corePool): Promise<number[]> {
   const [rows] = await executor.execute<RowDataPacket[]>(
     "SELECT encounter_id FROM core.encounter_entities WHERE entity_id = ?",
     [entityId]

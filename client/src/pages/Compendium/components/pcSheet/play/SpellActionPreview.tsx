@@ -9,7 +9,7 @@ import { SheetPreview } from "./SheetPreview.js";
 import styles from "./PlayTab.module.css";
 
 /** A catalog preview for a sheet spell, or undefined to use the sheet's own text. */
-export type PcSpellCatalogPreview = (spell: PcSpellView) => { preview: ReactNode; prefetch?: () => void; castingTime?: string } | undefined;
+type PcSpellCatalogPreview = (spell: PcSpellView) => { preview: ReactNode; prefetch?: () => void; castingTime?: string } | undefined;
 
 const SpellCatalogContext = createContext<PcSpellCatalogPreview | null>(null);
 

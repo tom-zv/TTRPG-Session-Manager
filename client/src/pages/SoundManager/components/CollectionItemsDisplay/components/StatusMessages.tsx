@@ -9,7 +9,7 @@ interface StatusMessagesProps {
 
 const SKELETON_ROWS = [0, 1, 2];
 
-export const StatusMessages: React.FC<StatusMessagesProps> = ({
+const StatusMessages: React.FC<StatusMessagesProps> = ({
   isLoading,
   error,
   isEmpty

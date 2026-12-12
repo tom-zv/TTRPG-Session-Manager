@@ -54,7 +54,7 @@ const encodeSnapshot = <Draft, Modes>({ draft, modes }: SheetDraftSnapshot<Draft
   );
 
 /** Whether two snapshots would write the same record. */
-export const sameSnapshot = <Draft, Modes>(left: SheetDraftSnapshot<Draft, Modes>, right: SheetDraftSnapshot<Draft, Modes>): boolean =>
+const sameSnapshot = <Draft, Modes>(left: SheetDraftSnapshot<Draft, Modes>, right: SheetDraftSnapshot<Draft, Modes>): boolean =>
   encodeSnapshot(left) === encodeSnapshot(right);
 
 const restoreSnapshot = <Draft, Modes, State extends SheetDraftState<Draft, Modes>>(

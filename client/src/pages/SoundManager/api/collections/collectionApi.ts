@@ -18,7 +18,7 @@ import {
 // COLLECTION API FACTORY
 // ----------------------
 
-export interface UpdateFileParams {
+interface UpdateFileParams {
   active?: boolean;
   volume?: number;
   delay?: number;
@@ -97,7 +97,7 @@ export interface CollectionApi {
 
 }
 
-export function createCollectionApi(
+function createCollectionApi(
   collectionType: CollectionType
 ): CollectionApi {
   let API_URL = `/api/audio/collections/${collectionType}`;

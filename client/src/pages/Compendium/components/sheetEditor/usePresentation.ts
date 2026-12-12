@@ -4,7 +4,7 @@ import { NARROW_BROWSER_QUERY } from "../browser/BrowserLayout.js";
 /** `live`: the sheet's values are its inputs. `targets`: each value opens its own editor. */
 export type SheetPresentation = "live" | "targets";
 
-export const COARSE_POINTER_QUERY = "(pointer: coarse)";
+const COARSE_POINTER_QUERY = "(pointer: coarse)";
 
 /**
  * How edit mode is drawn. A narrow window or a touch screen gets per-field editors; in-place

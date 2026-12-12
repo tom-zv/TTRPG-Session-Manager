@@ -11,7 +11,7 @@ import React, {
 import ReactDOM from "react-dom";
 import "./Dialog.css";
 
-export interface DialogProps {
+interface DialogProps {
   isOpen: boolean;
   onClose: () => void;
   title: string;

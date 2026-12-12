@@ -32,7 +32,7 @@ export function parseEncounterPath(pathname: string): { campaignId: number | nul
   };
 }
 
-export type CampaignSelectionSource = "url" | "stored" | "sole";
+type CampaignSelectionSource = "url" | "stored" | "sole";
 
 export interface CampaignResolution {
   selectedId: number | null;

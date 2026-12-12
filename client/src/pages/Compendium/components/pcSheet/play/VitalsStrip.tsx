@@ -10,10 +10,10 @@ import { SheetPreview } from "./SheetPreview.js";
 import { HpAdjust, HpFields, VitalsPopover } from "./VitalsForm.js";
 import styles from "./VitalsStrip.module.css";
 
-export const hpLabel = (current: number, max: number, temp: number) =>
+const hpLabel = (current: number, max: number, temp: number) =>
   `${current} / ${max}${temp > 0 ? ` +${temp} temp` : ""}`;
 
-export function acLabel(sheet: PcSheet): string {
+function acLabel(sheet: PcSheet): string {
   const { ac } = sheet.calculated;
   if (ac.manual !== undefined) return "Manual";
   return ac.options.find(option => option.id === ac.selectedId)?.label ?? "Unarmored";

@@ -35,7 +35,7 @@ export interface FiveEToolsItemSources {
   variants: unknown;  // data/magicvariants.json: { magicvariant }
 }
 
-export interface ItemImportRelation {
+interface ItemImportRelation {
   relation: ItemRelation;
   position: number;           // upstream array index
   memberRef: string;          // as written: "longsword|phb"

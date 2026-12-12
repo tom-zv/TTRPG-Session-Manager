@@ -16,7 +16,7 @@ export const effectNames = {
 
 export const effectTypes = Object.keys(effectNames) as NoteEffectType[];
 
-export interface Catalog {
+interface Catalog {
   targets?: PickerTarget[];
   loading: boolean;
   error: Error | null;

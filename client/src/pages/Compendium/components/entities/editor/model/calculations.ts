@@ -33,7 +33,7 @@ export const getProficiencyBonusForCr = (cr?: string | null): number => {
   return 9;
 };
 
-export const getRecordOption = (
+const getRecordOption = (
   options: readonly RecordOption[],
   value: string
 ): RecordOption | undefined => {

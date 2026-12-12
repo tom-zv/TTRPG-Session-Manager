@@ -91,7 +91,7 @@ export type DecisionFocus = ReturnType<typeof useDecisionFocus>;
 const rowId = (focus: DecisionFocus, key: string) => `${focus.prefix}-row-${key}`;
 
 /** The focused decision: the one chosen, else the first open one, else `fallback`, else the first. */
-export function focusedDecision(decisions: StopDecision[], focus: DecisionFocus, fallback?: string): StopDecision | undefined {
+function focusedDecision(decisions: StopDecision[], focus: DecisionFocus, fallback?: string): StopDecision | undefined {
   return decisions.find(decision => decision.key === focus.key)
     ?? decisions.find(decision => decision.state === "open")
     ?? decisions.find(decision => decision.key === fallback)

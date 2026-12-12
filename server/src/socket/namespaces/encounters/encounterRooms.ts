@@ -6,11 +6,11 @@ export type EncounterRoomData = {
 
 export const getEncounterRoom = (encounterId: number): string => `encounter:${encounterId}`;
 
-export const getEncounterGmRoom = (encounterId: number): string => `encounter:${encounterId}:gm`;
+const getEncounterGmRoom = (encounterId: number): string => `encounter:${encounterId}:gm`;
 
-export const getEncounterPlayersRoom = (encounterId: number): string => `encounter:${encounterId}:players`;
+const getEncounterPlayersRoom = (encounterId: number): string => `encounter:${encounterId}:players`;
 
-export const getEncounterPlayerRoom = (encounterId: number, userId: number): string =>
+const getEncounterPlayerRoom = (encounterId: number, userId: number): string =>
   `encounter:${encounterId}:players:${userId}`;
 
 /** Sockets watching a campaign for changes of its current encounter. */

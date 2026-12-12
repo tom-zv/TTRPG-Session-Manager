@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from "react";
 
 /** Below this side-panel width the docked sheet would be cramped, so the bottom sheet is used. */
-export const MIN_DOCK_WIDTH = 320;
+const MIN_DOCK_WIDTH = 320;
 const WIDE_BOARD = "(min-width: 900px)";
 
 export type QuickSheetDock =

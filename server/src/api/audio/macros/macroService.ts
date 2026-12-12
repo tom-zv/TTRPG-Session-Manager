@@ -3,11 +3,11 @@ import fileService from '../files/fileService.js';
 import type { MacroDB } from '../types.js';
 import { NotFoundError, ValidationError } from 'src/api/HttpErrors.js';
 
-export async function getAllMacros(): Promise<MacroDB[]> {
+async function getAllMacros(): Promise<MacroDB[]> {
    return await macroModel.getAllMacros();
 }
 
-export async function getMacroById(id: number): Promise<MacroDB> {
+async function getMacroById(id: number): Promise<MacroDB> {
   const macro = await macroModel.getMacroById(id);
   
   if (!macro) throw new NotFoundError(`Macro with ID ${id} not found`);
@@ -15,7 +15,7 @@ export async function getMacroById(id: number): Promise<MacroDB> {
   return macro;
 }
 
-export async function getMacroWithFiles(id: number): Promise<MacroDB> {
+async function getMacroWithFiles(id: number): Promise<MacroDB> {
   const macro = await getMacroById(id);
   if(!macro) throw new NotFoundError(`Macro with ID ${id} not found`);
 
@@ -31,7 +31,7 @@ export async function getMacroWithFiles(id: number): Promise<MacroDB> {
   return macroDb;
 }
 
-export async function createMacro(name: string, description: string | null): Promise<MacroDB> {
+async function createMacro(name: string, description: string | null): Promise<MacroDB> {
   // Validate input
   if (!name || name.trim() === '') {
     throw new Error('Macro name is required');
@@ -54,7 +54,7 @@ export async function createMacro(name: string, description: string | null): Pro
   return macro;
 }
 
-export async function addFileToMacro(
+async function addFileToMacro(
   macroId: number,
   fileId: number,
   delay: number = 0
@@ -79,7 +79,7 @@ export async function addFileToMacro(
 
 }
 
-export async function addFilesToMacro(
+async function addFilesToMacro(
   macroId: number,
   fileIds: number[]
 ): Promise<void> {
@@ -118,7 +118,7 @@ export async function addFilesToMacro(
  * @param description Optional new description for the macro
  * @param volume Optional new volume for the macro
  */
-export async function updateMacro(
+async function updateMacro(
   id: number, 
   name?: string, 
   description?: string | null,
@@ -159,7 +159,7 @@ export async function updateMacro(
  * @param fileId The ID of the file to update
  * @param params Object containing delay and/or volume to update
  */
-export async function updateMacroFile(
+async function updateMacroFile(
   macroId: number,
   fileId: number,
   params: {
@@ -209,7 +209,7 @@ export async function updateMacroFile(
  * Deletes a macro by ID
  * @param id The ID of the macro to delete
  */
-export async function deleteMacro(id: number): Promise<void> {
+async function deleteMacro(id: number): Promise<void> {
   // Validate input
   if (!id || isNaN(id)) {
     throw new ValidationError('Invalid macro ID');
@@ -236,7 +236,7 @@ export async function deleteMacro(id: number): Promise<void> {
  * @param macroId The ID of the macro
  * @param fileId The ID of the file to remove
  */
-export async function removeFileFromMacro(
+async function removeFileFromMacro(
   macroId: number, 
   fileId: number
 ): Promise<void> {

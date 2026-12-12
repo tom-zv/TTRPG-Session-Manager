@@ -10,16 +10,16 @@ import { SheetSection } from "../ui/SheetPrimitives.js";
 import { useCommand } from "../useCommand.js";
 import styles from "./GearTab.module.css";
 
-export const COINS: PcCoin[] = ["cp", "sp", "ep", "gp", "pp"];
-export const COIN_NAMES: Record<PcCoin, string> = {
+const COINS: PcCoin[] = ["cp", "sp", "ep", "gp", "pp"];
+const COIN_NAMES: Record<PcCoin, string> = {
   cp: "Copper", sp: "Silver", ep: "Electrum", gp: "Gold", pp: "Platinum",
 };
 
 /** "94.92 GP equivalent", from the sheet's integer copper total. */
-export const gpEquivalent = (copper: number) => `${(copper / 100).toFixed(2)} GP equivalent`;
+const gpEquivalent = (copper: number) => `${(copper / 100).toFixed(2)} GP equivalent`;
 
 /** A whole number from 1 up to the sheet's bound, or an error message. */
-export function parseCoinAmount(text: string): number | { error: string } {
+function parseCoinAmount(text: string): number | { error: string } {
   const value = Number(text);
   if (text.trim() === "" || !Number.isFinite(value)) return { error: "Enter a whole number of coins." };
   if (!Number.isInteger(value)) return { error: "Coins are whole numbers." };

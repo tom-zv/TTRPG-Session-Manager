@@ -127,7 +127,7 @@ export async function getEntityById<T extends SystemType>(
   }
 }
 
-export async function getEntitiesByIds<T extends SystemType>(
+async function getEntitiesByIds<T extends SystemType>(
   system: T,
   ids: number[]
 ): Promise<EntityDB<T>[]> {
@@ -267,7 +267,7 @@ export async function addPartyMember(connection: PoolConnection, campaignId: num
 }
 
 /** Replace the users who control an entity. Returns false when the entity does not exist or is soft-deleted. */
-export async function setEntityControllers(entityId: number, userIds: number[]): Promise<boolean> {
+async function setEntityControllers(entityId: number, userIds: number[]): Promise<boolean> {
   const connection = await corePool.getConnection();
   try {
     await connection.beginTransaction();

@@ -2,7 +2,6 @@ import EntityApi from "../../entityApi.js";
 import type {
   CreateEntityRequest,
   CreateEntityResponse,
-  DuplicateEntityBody,
   EntityOfficialResult,
   EntityScopeResult,
   UpdateEntityRequest,
@@ -21,7 +20,7 @@ export type EntityWriteResult = { entity: DnD5eEntityDetails; renamed?: RenameRe
  * API wrapper for DnD5e specific entity operations
  * Provides type-safe access to entity details and summaries
  */
-export class DnD5eEntityApi {
+class DnD5eEntityApi {
   /** Assign the users who may run this entity. An empty list leaves it to the GM. */
   static async setControllers(id: number, userIds: number[]): Promise<number[]> {
     const data = await requestJson<{ controllerUserIds: number[] }>(
@@ -101,16 +100,6 @@ export class DnD5eEntityApi {
       inCampaign(`/api/dnd5e/entities/${id}/reset`, campaignId),
       "Failed to reset the entity",
       { method: "POST" },
-      writeFailure,
-    );
-  }
-
-  /** GM: a homebrew copy (not for player characters), hidden, listed in the campaign read. */
-  static async duplicateEntity(id: number, body: DuplicateEntityBody, campaignId: number | null): Promise<CreateEntityResponse> {
-    return requestJson<CreateEntityResponse>(
-      inCampaign(`/api/dnd5e/entities/${id}/duplicate`, campaignId),
-      "Failed to duplicate the entity",
-      { method: "POST", body: JSON.stringify(body) },
       writeFailure,
     );
   }

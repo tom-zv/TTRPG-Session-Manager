@@ -160,7 +160,7 @@ const sourceMeta = (source: PcSpellSource) => ({ ...source, spells: undefined })
  * and `theirs` the latest sheet's. Each side's edits apply per source and per spell entry; where both
  * changed the same one differently, `resolutions` (by conflict id) decides, or it is reported.
  */
-export function rebaseSpellSources(
+function rebaseSpellSources(
   base: PcSpellSource[], mine: PcSpellSource[], theirs: PcSpellSource[], resolutions: Record<string, Resolution> = {},
 ): { merged: PcSpellSource[]; conflicts: SpellListConflict[] } {
   const conflicts: SpellListConflict[] = [];

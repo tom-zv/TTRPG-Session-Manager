@@ -38,7 +38,7 @@ export type EffectForm = {
   requires: ItemEffectRequirement | "";
 };
 
-export const EFFECT_KIND_LABELS: Record<ItemEffectKind, string> = {
+const EFFECT_KIND_LABELS: Record<ItemEffectKind, string> = {
   armorClass: "Armor Class",
   attack: "Attack and damage",
   saves: "Saving throws",
@@ -53,7 +53,7 @@ export const EFFECT_KIND_LABELS: Record<ItemEffectKind, string> = {
 
 export const EFFECT_KIND_OPTIONS = ITEM_EFFECT_KINDS.map(kind => ({ value: kind, label: EFFECT_KIND_LABELS[kind] }));
 
-export const DEFENSE_MODE_LABELS: Record<typeof ITEM_DEFENSE_MODES[number], string> = {
+const DEFENSE_MODE_LABELS: Record<typeof ITEM_DEFENSE_MODES[number], string> = {
   resist: "Resistance",
   immune: "Immunity",
   vulnerable: "Vulnerability",

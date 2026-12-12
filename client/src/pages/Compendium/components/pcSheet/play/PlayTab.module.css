@@ -152,15 +152,6 @@
   font-weight: var(--fw-regular);
 }
 
-.subheading {
-  margin: var(--spacing-sm) 0 var(--spacing-xs);
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
 .count {
   display: inline-block;
   min-width: 1.4em;
@@ -172,12 +163,6 @@
   font-weight: var(--fw-medium);
   text-align: center;
   text-transform: none;
-}
-
-.plainList {
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 /* Abilities: a column per ability drawn as a card, with one shared heading over the saves. */
@@ -677,10 +662,6 @@
   justify-content: space-between;
   gap: var(--spacing-xs) var(--spacing-sm);
   padding: var(--spacing-xs) 0;
-}
-
-.plainList > li + li .counterRow {
-  border-top: 1px solid var(--border-subtle);
 }
 
 .counterLabel {

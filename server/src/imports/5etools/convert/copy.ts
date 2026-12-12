@@ -390,7 +390,7 @@ function deletePath(target: UpstreamRecord, path: string[]): void {
   if (isRecord(parent)) delete parent[path[path.length - 1]];
 }
 
-export function deepEqual(a: unknown, b: unknown): boolean {
+function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, index) => deepEqual(item, b[index]));
   if (isRecord(a) && isRecord(b)) {
@@ -645,7 +645,7 @@ const sizeMultiplier = (creature: UpstreamRecord) => {
 };
 
 /** Evaluates + - * / and parentheses over numbers; undefined for anything else. */
-export function evaluateArithmetic(expression: string): number | undefined {
+function evaluateArithmetic(expression: string): number | undefined {
   const tokens = expression.match(/\d+(?:\.\d+)?|[-+*/()]|\S/g) ?? [];
   let position = 0;
   const peek = () => tokens[position];

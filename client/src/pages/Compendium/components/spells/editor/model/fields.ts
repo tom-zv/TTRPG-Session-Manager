@@ -91,9 +91,9 @@ export const RANGE_FIELD = textField("range", "Range", "range", "range", { sugge
 /** "Concentration, up to …" makes a concentration spell when it is saved. */
 export const DURATION_FIELD = textField("duration", "Duration", "duration", "duration", { suggestions: presets(DURATION_PRESETS) });
 
-export const VERBAL_FIELD = flagField("v", "Verbal component", "v", "components", "yes", "no");
-export const SOMATIC_FIELD = flagField("s", "Somatic component", "s", "components", "yes", "no");
-export const MATERIAL_COMPONENT_FIELD = flagField("m", "Material component", "m", "components", "yes", "no");
+const VERBAL_FIELD = flagField("v", "Verbal component", "v", "components", "yes", "no");
+const SOMATIC_FIELD = flagField("s", "Somatic component", "s", "components", "yes", "no");
+const MATERIAL_COMPONENT_FIELD = flagField("m", "Material component", "m", "components", "yes", "no");
 export const COMPONENT_FIELDS = [VERBAL_FIELD, SOMATIC_FIELD, MATERIAL_COMPONENT_FIELD] as const;
 /** The letter the sheet shows for each component. */
 export const COMPONENT_LETTERS: Record<string, string> = { v: "V", s: "S", m: "M" };
@@ -146,11 +146,11 @@ const tagList = (key: ListKey, label: string, noun: string, suggestions?: () => 
 
 const capitalized = (values: readonly string[]) => () => values.map(value => ({ value, label: capitalize(value) }));
 
-export const CLASSES = tagList("classes", "Classes", "class", capitalized(CLASS_PRESETS));
-export const DAMAGE_TYPES = tagList("damageTypes", "Damage types", "damage type", () => termOptions("damageType"), true);
-export const SAVES = tagList("saves", "Saving throws", "save", capitalized(SAVE_PRESETS), true);
-export const CONDITIONS = tagList("conditions", "Conditions", "condition", () => termOptions("condition"), true);
-export const ALIASES = tagList("aliases", "Also called", "alias");
+const CLASSES = tagList("classes", "Classes", "class", capitalized(CLASS_PRESETS));
+const DAMAGE_TYPES = tagList("damageTypes", "Damage types", "damage type", () => termOptions("damageType"), true);
+const SAVES = tagList("saves", "Saving throws", "save", capitalized(SAVE_PRESETS), true);
+const CONDITIONS = tagList("conditions", "Conditions", "condition", () => termOptions("condition"), true);
+const ALIASES = tagList("aliases", "Also called", "alias");
 
 /** The token lists below the text, in the order the sheet draws them. */
 export const SPELL_TAG_LISTS: readonly SpellTokens[] = [CLASSES, DAMAGE_TYPES, SAVES, CONDITIONS, ALIASES];

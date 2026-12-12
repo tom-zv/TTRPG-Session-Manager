@@ -9,7 +9,7 @@ import browserStyles from "../browser/Browser.module.css";
 import styles from "./Library.module.css";
 
 /** The open vocabulary kinds, in the order the manager lists them. */
-export const VOCABULARY_KIND_LABELS: Record<VocabularyKind, string> = {
+const VOCABULARY_KIND_LABELS: Record<VocabularyKind, string> = {
   damageType: "Damage types",
   condition: "Conditions",
   spellSchool: "Spell schools",

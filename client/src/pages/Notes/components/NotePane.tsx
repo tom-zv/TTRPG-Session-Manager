@@ -9,7 +9,7 @@ import { NoteTabBar } from "./NoteTabBar.js";
 import { NoteView } from "./NoteView.js";
 import styles from "./Notes.module.css";
 
-export type PaneViewProps = Omit<ComponentProps<typeof NoteView>, "path" | "isVisible" | "tabSession" | "onUnsavedChange">;
+type PaneViewProps = Omit<ComponentProps<typeof NoteView>, "path" | "isVisible" | "tabSession" | "onUnsavedChange">;
 
 interface NotePaneProps {
   pane: Pane;

@@ -29,7 +29,7 @@ export interface UnresolvedSpellRef extends SpellRef {
 }
 
 // Spell list entries plus inline {@spell} tags in the entity's description text.
-export function collectEntitySpellRefs(entity: EntityText): SpellRef[] {
+function collectEntitySpellRefs(entity: EntityText): SpellRef[] {
   const refs: SpellRef[] = [];
   const fromText = (text: string) => {
     for (const token of parseInlineTags(text)) {

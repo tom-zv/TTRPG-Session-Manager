@@ -53,33 +53,3 @@ export async function withReadSnapshot<T>(pool: Pool, task: (connection: PoolCon
 
 export const isDuplicateEntryError = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "code" in error && error.code === "ER_DUP_ENTRY";
-
-// Function to get a connection from a specific pool
-export const getConnection = async (database = 'audio') => {
-  try {
-    let connection;
-    switch (database) {
-      case 'core':
-        connection = await corePool.getConnection();
-        break;
-      case 'dnd5e':
-        connection = await dnd5ePool.getConnection();
-        break;
-      case 'audio':
-      default:
-        connection = await audioPool.getConnection();
-    }
-    console.log(`Connected to the ${database} database.`);
-    return connection;
-  } catch (err) {
-    console.error(`Error connecting to the ${database} database:`, err);
-    throw err;
-  }
-};
-
-export default {
-  getConnection,
-  audioPool,
-  corePool,
-  dnd5ePool
-};

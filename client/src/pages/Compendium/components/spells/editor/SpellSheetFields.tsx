@@ -125,7 +125,7 @@ export const SpellCastingTimeField: React.FC<{ text: React.ReactNode; label: str
 };
 
 /** A stat that is one field: Range or Duration. */
-export const SpellStatField: React.FC<{ spec: SpellField; label: string; text: string }> = ({ spec, label, text }) => {
+const SpellStatField: React.FC<{ spec: SpellField; label: string; text: string }> = ({ spec, label, text }) => {
   const liveAt = useSpellLiveRegion();
   return liveAt(spec.id)
     ? <LiveSpecField spec={spec} />

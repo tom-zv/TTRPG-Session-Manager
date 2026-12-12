@@ -30,7 +30,7 @@ const NOT_UTF8 =
   "This note is not saved as UTF-8, so saving it here would damage its characters. Edit it in Obsidian.";
 
 /** The configured vault root, or null when NOTES_VAULT_DIR is unset or blank. Read on every call. */
-export function getVaultDir(): string | null {
+function getVaultDir(): string | null {
   const dir = process.env.NOTES_VAULT_DIR?.trim() || null;
   return dir === null ? null : path.resolve(dir);
 }
@@ -574,9 +574,9 @@ export async function createNoteAsset(
   }
 }
 
-export const SEARCH_QUERY_MIN = 2;
-export const SEARCH_QUERY_MAX = 200;
-export const MAX_SEARCH_HITS = 50;
+const SEARCH_QUERY_MIN = 2;
+const SEARCH_QUERY_MAX = 200;
+const MAX_SEARCH_HITS = 50;
 const SEARCH_CONCURRENCY = 8;
 const EXCERPT_LENGTH = 140;
 

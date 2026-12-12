@@ -199,7 +199,7 @@ export const takesEach = (kind: GroupKind): boolean => isCounted(kind) && kind !
 
 const text = (value: number | undefined): string => (value === undefined ? "" : String(value));
 
-export const readList = (block: EntitySpellcasting, at: ListAt): SpellcastingLevel | SpellFrequencyGroup | undefined =>
+const readList = (block: EntitySpellcasting, at: ListAt): SpellcastingLevel | SpellFrequencyGroup | undefined =>
   at.list === "levels" ? block.levels?.[at.index] : block.frequencyGroups?.[at.index];
 
 export const listForm = (block: EntitySpellcasting, at: ListAt): ListForm => {

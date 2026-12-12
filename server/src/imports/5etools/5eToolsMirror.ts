@@ -9,9 +9,9 @@ import { fileURLToPath } from "node:url";
 // comes from the same commit. `dataDir` reads an existing checkout's data/ folder instead and never
 // touches the network.
 
-export const DEFAULT_5ETOOLS_REPO = "5etools-mirror-3/5etools-src";
+const DEFAULT_5ETOOLS_REPO = "5etools-mirror-3/5etools-src";
 /** server/.cache/5etools (git-ignored). */
-export const DEFAULT_5ETOOLS_CACHE_DIR = fileURLToPath(new URL("../../../.cache/5etools/", import.meta.url));
+const DEFAULT_5ETOOLS_CACHE_DIR = fileURLToPath(new URL("../../../.cache/5etools/", import.meta.url));
 
 const USER_AGENT = "5etools-data-import";
 const CONCURRENCY = 8;

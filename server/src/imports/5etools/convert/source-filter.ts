@@ -31,9 +31,6 @@ export const DEFAULT_EXCLUSIONS: readonly ExclusionGroup[] = [
   },
 ];
 
-/** The 2014 core rulebooks. */
-export const LEGACY_SOURCES = DEFAULT_EXCLUSIONS[0].sources;
-
 /**
  * DEFAULT_EXCLUSIONS without `include`: group names ("plane-shift") or sources ("PSZ").
  * Throws on a name that is neither.

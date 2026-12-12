@@ -39,7 +39,7 @@ export const originScoresAnswered = (build: PcBuild, stored: ScoresDraft) =>
   build.originScores ? scoresProgress(build.originScores).complete : build.classes.length > 0 && stored.method === "manual";
 
 /** The stored scores as Origin's row reads them: the entity's, less the increases the build applied (its options read). */
-export const storedScores = (build: PcBuild, scores: Scores, options: ReadonlyMap<number, PcCatalogOptionDetail>): ScoresDraft =>
+const storedScores = (build: PcBuild, scores: Scores, options: ReadonlyMap<number, PcCatalogOptionDetail>): ScoresDraft =>
   readScores(build, scores, heldIncreases(build, options).increases);
 
 /** One of the Origin stop's own rows: its key on the stop and its label. */

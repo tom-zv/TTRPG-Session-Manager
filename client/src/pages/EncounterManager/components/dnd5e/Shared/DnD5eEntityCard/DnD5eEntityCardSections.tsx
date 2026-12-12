@@ -33,7 +33,7 @@ import { useItemLinks } from "src/pages/Compendium/components/items/ItemLink.js"
 // The item links of the sections being shown, resolved once for all their text.
 export const ItemLinks = createContext<ItemTokenRenderer | undefined>(undefined);
 // Likewise their option, creature and condition links.
-export const ReferenceLinks = createContext<ReferenceTokenRenderer | undefined>(undefined);
+const ReferenceLinks = createContext<ReferenceTokenRenderer | undefined>(undefined);
 // How spell mentions and spell lists render. Without a renderer they are plain text, as the
 // Compendium's edit mode needs, where a click on the text means edit.
 export const SpellLinks = createContext<SpellTokenRenderer | undefined>(renderSpellLink);
@@ -207,7 +207,7 @@ const EntrySection: React.FC<EntrySectionProps> = ({ entity, section }) => (
   </section>
 );
 
-export const LegendaryIntro: React.FC<EntitySectionProps> = ({ entity }) => {
+const LegendaryIntro: React.FC<EntitySectionProps> = ({ entity }) => {
   if (entity.legendaryHeader && entity.legendaryHeader.length > 0) {
     return (
       <>
@@ -250,7 +250,7 @@ type TextEntryProps = {
   renderName?: EntryNameRenderer;
 };
 
-export const TextEntry: React.FC<TextEntryProps> = ({ name, description, renderName }) => (
+const TextEntry: React.FC<TextEntryProps> = ({ name, description, renderName }) => (
   <p className={styles.entry}>
     <strong className={styles.entryName}>{renderName ? renderName(formatEntryName(name)) : formatEntryName(name)}</strong>{" "}
     <MonsterText text={description} className={styles.entryText} />
@@ -262,7 +262,7 @@ type SpellcastingEntryProps = {
   renderName?: EntryNameRenderer;
 };
 
-export const SpellcastingEntry: React.FC<SpellcastingEntryProps> = ({ spellcasting, renderName }) => {
+const SpellcastingEntry: React.FC<SpellcastingEntryProps> = ({ spellcasting, renderName }) => {
   const meta = formatSpellcastingMeta(spellcasting);
   const descriptions = spellcasting.descriptions ?? [];
   // A hidden list is already named in the descriptions ("The mage casts Misty Step...").

@@ -7,7 +7,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
  * - "auto": condensed by scrolling down; scrolling back to the top expands again.
  * - "manual": condensed with the Filters toggle; stays until the toggle opens it again.
  */
-export type ChromeMode = "expanded" | "auto" | "manual";
+type ChromeMode = "expanded" | "auto" | "manual";
 
 export type BrowserChrome = {
   mode: ChromeMode;

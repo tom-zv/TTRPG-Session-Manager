@@ -16,7 +16,7 @@ import {
 import { runAction, type EffectOutcome } from "../services/actionRunner.js";
 
 /** Runs a note action with the app's audio, encounters of the selected campaign, and router. */
-export function useActionRunner(): (action: NoteAction) => Promise<EffectOutcome[]> {
+function useActionRunner(): (action: NoteAction) => Promise<EffectOutcome[]> {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const userId = useAuth().currentUser?.id ?? 0;

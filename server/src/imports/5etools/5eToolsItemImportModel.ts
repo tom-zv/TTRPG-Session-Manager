@@ -64,7 +64,7 @@ function splitUpstream(stored: StoredItemDetails): { details: ItemDetails; upstr
  * The record as the importer produced it: the PUT write shape, the preserved upstream record and
  * the resolved member rows. The live `details` column holds the normalized fields only.
  */
-export function officialItem({ record, baseItemId, relations }: Pick<ItemImportWrite, "record" | "baseItemId" | "relations">): ItemOfficial {
+function officialItem({ record, baseItemId, relations }: Pick<ItemImportWrite, "record" | "baseItemId" | "relations">): ItemOfficial {
   const { details, upstream } = splitUpstream(record.details);
   const input: ItemInput = {
     name: record.name,

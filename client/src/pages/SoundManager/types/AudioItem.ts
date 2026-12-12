@@ -1,7 +1,7 @@
 import { AudioType, CollectionType } from "shared/audio/types.js";
 
 // Base interface with common properties
-export interface AudioItemBase {
+interface AudioItemBase {
   id: number;
   name: string;
   position?: number; // Position within a collection
@@ -58,20 +58,3 @@ export function isAudioMacro(item: AudioItem): item is AudioMacro {
 export function isPlaylistCollection(item: AudioItem): item is AudioCollection {
   return item.audioType === "playlist";
 }
-
-export function isSfxCollection(item: AudioItem): item is AudioCollection {
-  return item.audioType === "sfx";
-}
-
-export function isAmbienceCollection(item: AudioItem): item is AudioCollection {
-  return item.audioType === "ambience";
-}
-
-export function isMacroCollection(item: AudioItem): item is AudioCollection {
-  return item.type === "macro";
-}
-
-export function isPlayableItem(item: AudioItem): boolean {
-  return !item.isCreateButton && !(item.type === "collection" && item.audioType === "sfx");
-}
-

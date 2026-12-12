@@ -30,7 +30,7 @@ export enum AudioEventTypes {
 
 type AudioEventMap = Record<AudioEventTypes, unknown>;
 
-export const emitter: Emitter<AudioEventMap> = mitt<AudioEventMap>();
+const emitter: Emitter<AudioEventMap> = mitt<AudioEventMap>();
 
 /** Subscribe to an event */
 export function on(

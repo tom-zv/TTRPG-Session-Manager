@@ -30,7 +30,6 @@ import { buildTags } from "./tag-normalizer.js";
 import { asArray, asNumber, asString, fitField } from "./primitives.js";
 
 export { parse5eToolsMonsters } from "./monster-parser.js";
-export { render5eToolsText } from "./text-renderer.js";
 export type {
   FiveEToolsEntityImportPayload,
   FiveEToolsMonster,

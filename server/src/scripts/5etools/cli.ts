@@ -79,7 +79,7 @@ export async function runCommand<O extends CommonOptions>(command: ImportCommand
   }
 }
 
-export async function withContext(options: CommonOptions, body: (context: RunContext) => Promise<void>): Promise<void> {
+async function withContext(options: CommonOptions, body: (context: RunContext) => Promise<void>): Promise<void> {
   let mirror: Promise<FiveEToolsMirror> | undefined;
   let database = false;
   const context: RunContext = {
@@ -120,7 +120,7 @@ export async function withContext(options: CommonOptions, body: (context: RunCon
   }
 }
 
-export function parseOptions<O extends CommonOptions>(command: ImportCommand<O>, args: string[]): O {
+function parseOptions<O extends CommonOptions>(command: ImportCommand<O>, args: string[]): O {
   const options = { ...commonDefaults(), ...command.defaults() } as O;
   for (let index = 0; index < args.length; index += 1) {
     const consumed = parseCommonArg(args, index, options) ?? command.parseArg?.(args, index, options);

@@ -14,7 +14,7 @@ import { loadEntityTemplates } from "./entityTemplateLoader.js";
 type TemplateMap = Record<number, DnD5eEntityDetails>;
 const templateQueries = [...ENCOUNTER_KEYS.all, "entityTemplates"];
 
-export const entityToSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
+const entityToSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   templateId: entity.templateId, name: entity.name, role: entity.role,
   hp: entity.hp, cr: entity.cr, creatureType: entity.creatureType, size: entity.size,
   featuredNpc: isFeaturedNpc(entity),

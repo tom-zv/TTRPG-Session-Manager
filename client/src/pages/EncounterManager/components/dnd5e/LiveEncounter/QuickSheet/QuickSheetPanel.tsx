@@ -43,7 +43,7 @@ function switcherLabels(openable: readonly DnD5eEntity[]): Map<number, string> {
 }
 
 /** The full sheet in Compendium (surfaces U8): the owner's My Characters view, the GM's reader. */
-export const fullSheetUrl = (templateId: number, isGm: boolean) =>
+const fullSheetUrl = (templateId: number, isGm: boolean) =>
   `/compendium?entity=${templateId}&tab=play${isGm ? "" : "&view=mine"}`;
 
 /**

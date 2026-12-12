@@ -33,7 +33,7 @@ type DropAreaProps = Partial<
   >
 >;
 
-export const MacroEditView: React.FC<MacroEditViewProps> = ({
+const MacroEditView: React.FC<MacroEditViewProps> = ({
   macro,
   parentCollectionInfo,
   dialogContentRef,

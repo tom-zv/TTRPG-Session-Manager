@@ -4,7 +4,7 @@ import type {
   EncounterSummaryBySystem,
   EncounterDetailsbySystem,
 } from "shared/domain/encounters/coreEncounter.js";
-import { CreatePayload, UpdatePayload } from "../types.js";
+import { CreatePayload } from "../types.js";
 
 interface EncounterDetailsResponse<T = EncounterDetailsbySystem<SystemType>> {
   encounterDetails: T;
@@ -25,7 +25,7 @@ async function encounterError(response: Response, fallback: string): Promise<Enc
   return new EncounterApiError((await readFailure(response, fallback)).message, response.status);
 }
 
-export class EncounterApi {
+class EncounterApi {
   /**
    * Get encounter summaries (encounter details + entity summaries)
    */
@@ -75,21 +75,6 @@ export class EncounterApi {
       { method: "POST", body: JSON.stringify({ campaignId, data: encounterData }) },
     );
     return data.insertId;
-  }
-
-  /**
-   * Update an existing encounter
-   */
-  static async updateEncounter<T extends SystemType>(
-    system: T,
-    id: number,
-    updateData: UpdatePayload<EncounterDetailsbySystem<T>>
-  ): Promise<void> {
-    await requestJson<unknown>(
-      `/api/${system}/encounters/${id}`,
-      "Failed to update encounter",
-      { method: "PUT", body: JSON.stringify({ data: updateData }) },
-    );
   }
 
   /**

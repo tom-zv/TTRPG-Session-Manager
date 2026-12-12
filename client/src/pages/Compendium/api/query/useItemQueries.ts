@@ -290,7 +290,7 @@ export function useDeleteItem() {
 }
 
 /** Results per page of the item picker; "Show more" loads the next page. */
-export const ITEM_PICKER_LIMIT = 20;
+const ITEM_PICKER_LIMIT = 20;
 
 /**
  * Concrete items whose name or alias matches the search, one page at a time, so every match can be

@@ -21,7 +21,7 @@ import combatEventsModel, { type CombatEventDbRow, type CombatEventSourceColumns
 
 type StatsUser = Pick<UserDB, "id" | "is_gm">;
 
-export const STATS_AFTER_COMBAT = "Encounter statistics are available after combat ends";
+const STATS_AFTER_COMBAT = "Encounter statistics are available after combat ends";
 const COMBAT_EVENT_NOT_FOUND = "Combat event not found";
 const TOP_THREATS = 5;
 

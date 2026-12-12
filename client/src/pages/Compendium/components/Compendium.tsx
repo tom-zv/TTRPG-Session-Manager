@@ -35,7 +35,7 @@ const MODES: readonly CompendiumMode[] = [
   { value: "options", label: "Options", hint: "Classes, origins and features", icon: GiScrollUnfurled, panelId: "compendium-options-panel" },
 ];
 
-export const COMPENDIUM_PATH = "/compendium";
+const COMPENDIUM_PATH = "/compendium";
 
 // Reference data. The page stays mounted like the others, and so do all tabs, so each keeps its
 // filters and selection; sections load when first shown. Section and selection live in the URL

@@ -16,7 +16,7 @@ const DETAIL_SCALARS = [
 ] as const satisfies ReadonlyArray<keyof ItemDetails>;
 
 /** The normalized, public part of stored item details. */
-export function projectItemDetails(stored: StoredItemDetails): ItemDetails {
+function projectItemDetails(stored: StoredItemDetails): ItemDetails {
   const details: Record<string, unknown> = {};
   for (const key of DETAIL_SCALARS) {
     if (stored[key] !== undefined && stored[key] !== null) details[key] = stored[key];

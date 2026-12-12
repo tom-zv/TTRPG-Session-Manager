@@ -74,7 +74,7 @@ interface PendingLeave {
 }
 
 /** The open leave question, for a `ConfirmDialog`. */
-export interface LeaveQuestion {
+interface LeaveQuestion {
   title: string;
   message: string;
   confirmLabel: string;

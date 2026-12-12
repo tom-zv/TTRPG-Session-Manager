@@ -19,7 +19,7 @@ export const emitEncounterOperation = (
   namespace.to(getEncounterRoom(operation.encounterId)).emit(EncounterSocketEvents.OPERATION, operation);
 };
 
-export const emitEncounterEnded = (namespace: Namespace, encounterId: number): void => {
+const emitEncounterEnded = (namespace: Namespace, encounterId: number): void => {
   namespace.to(getEncounterRoom(encounterId)).emit(EncounterSocketEvents.END, { encounterId });
 };
 

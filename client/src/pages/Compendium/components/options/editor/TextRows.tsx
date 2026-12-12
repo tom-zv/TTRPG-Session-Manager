@@ -75,7 +75,7 @@ export function TextRows({ list, legend, noun }: { list: "sections" | "prerequis
 }
 
 /** An add button that issue jumps and removals can focus. */
-export function AddRowButton({ id, label, onAdd }: { id: string; label: string; onAdd: () => void }) {
+function AddRowButton({ id, label, onAdd }: { id: string; label: string; onAdd: () => void }) {
   const edit = useOptionEdit();
   const ref = useRef<HTMLButtonElement>(null);
   useLiveTarget([id], ref);

@@ -1,7 +1,7 @@
 import { expandTargets, isTarget, type Schema, type Target } from './createScripts.js';
 
-export const COMMANDS = ['status', 'create', 'reset', 'backup', 'diff'] as const;
-export type Command = (typeof COMMANDS)[number];
+const COMMANDS = ['status', 'create', 'reset', 'backup', 'diff'] as const;
+type Command = (typeof COMMANDS)[number];
 
 export interface DbOptions {
   command: Command;

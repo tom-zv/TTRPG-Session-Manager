@@ -2,7 +2,7 @@ import React from "react";
 import { ORIGIN_LABELS, type RecordOrigin } from "./OriginBadge.js";
 import styles from "../browser/Browser.module.css";
 
-export const ALL_ORIGINS: readonly RecordOrigin[] = ["imported", "edited", "homebrew"];
+const ALL_ORIGINS: readonly RecordOrigin[] = ["imported", "edited", "homebrew"];
 
 type OriginFilterProps = {
   /** Id of the origin select, for a visible label elsewhere. */

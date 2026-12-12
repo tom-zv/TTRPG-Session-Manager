@@ -3,7 +3,7 @@ import { useLayoutEffect, useState, type RefObject } from "react";
 export type PcSheetLayout = "compact" | "medium" | "wide";
 
 /** Container inline size to layout (surfaces U2). */
-export function pcSheetLayoutForWidth(width: number): PcSheetLayout {
+function pcSheetLayoutForWidth(width: number): PcSheetLayout {
   if (width >= 960) return "wide";
   if (width >= 600) return "medium";
   return "compact";

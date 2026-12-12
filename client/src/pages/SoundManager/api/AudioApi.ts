@@ -1,7 +1,7 @@
 
 const API_URL = '/api/audio';
 
-export async function scanAudioLibrary() {
+async function scanAudioLibrary() {
   try {
     const response = await fetch(`${API_URL}/files/scan`, {
       method: 'POST'

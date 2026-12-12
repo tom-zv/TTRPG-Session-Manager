@@ -60,7 +60,7 @@ const REVEAL_MARK_MS = 1600;
  * The rendered block that best shows source `line`: the innermost block covering it, otherwise
  * the next block after it (a hidden frontmatter or comment line), otherwise the last one before it.
  */
-export function findSourceBlock(container: HTMLElement, line: number): HTMLElement | null {
+function findSourceBlock(container: HTMLElement, line: number): HTMLElement | null {
   let covering: { element: HTMLElement; start: number; end: number } | null = null;
   let after: HTMLElement | null = null;
   let before: HTMLElement | null = null;
@@ -103,7 +103,7 @@ const shownBlock = (block: HTMLElement) =>
  * usually the end of the previous section. A block that starts above the view gives the line at
  * the view's top. Null when no rendered block is in view.
  */
-export function readerPassage(body: HTMLElement): Passage | null {
+function readerPassage(body: HTMLElement): Passage | null {
   const view = body.getBoundingClientRect();
   const seen: { element: HTMLElement; start: number; end: number; rect: DOMRect }[] = [];
   for (const element of body.querySelectorAll<HTMLElement>("[data-source-line]")) {
@@ -142,7 +142,7 @@ export function readerPassage(body: HTMLElement): Passage | null {
  * Scrolls `body` so the rendered block for `passage.line` sits where the passage was on screen,
  * kept within the upper half of the view. False when the note has no rendered block.
  */
-export function showReaderPassage(body: HTMLElement, passage: Passage): boolean {
+function showReaderPassage(body: HTMLElement, passage: Passage): boolean {
   const block = findSourceBlock(body, passage.line);
   if (!block) return false;
   const view = body.getBoundingClientRect();

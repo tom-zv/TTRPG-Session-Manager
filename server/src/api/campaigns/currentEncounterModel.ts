@@ -8,7 +8,7 @@ import { corePool, type SqlExecutor } from "src/db.js";
  */
 
 /** Lock the campaign before the selection or any encounter/character rows. */
-export async function lockCampaign(transaction: SqlExecutor, campaignId: number): Promise<{ active: boolean } | null> {
+async function lockCampaign(transaction: SqlExecutor, campaignId: number): Promise<{ active: boolean } | null> {
   const [rows] = await transaction.execute<RowDataPacket[]>(
     "SELECT archived_at FROM core.campaigns WHERE id = ? FOR UPDATE", [campaignId],
   );
@@ -23,12 +23,12 @@ export async function lockCampaignAndCurrentEncounter(db: SqlExecutor, campaignI
 }
 
 /** The campaign's current encounter, or null while its players wait. */
-export async function getCurrentEncounterId(campaignId: number): Promise<number | null> {
+async function getCurrentEncounterId(campaignId: number): Promise<number | null> {
   return readCurrentEncounterId(campaignId, corePool, false);
 }
 
 /** Read the committed selection and hold it until the command's transaction finishes. */
-export async function lockCurrentEncounterId(campaignId: number, transaction: SqlExecutor): Promise<number | null> {
+async function lockCurrentEncounterId(campaignId: number, transaction: SqlExecutor): Promise<number | null> {
   return readCurrentEncounterId(campaignId, transaction, true);
 }
 
@@ -46,7 +46,7 @@ async function readCurrentEncounterId(campaignId: number, executor: SqlExecutor,
  * an archived campaign has no current encounter, and a Start there (a GM board opened before the
  * archive) selects nothing. The campaign row is read FOR SHARE, which orders this against an archive.
  */
-export async function setCurrentEncounter(executor: SqlExecutor, encounterId: number): Promise<number | null> {
+async function setCurrentEncounter(executor: SqlExecutor, encounterId: number): Promise<number | null> {
   const [rows] = await executor.execute<RowDataPacket[]>(
     `SELECT e.campaign_id, c.archived_at
      FROM core.encounters e JOIN core.campaigns c ON c.id = e.campaign_id
@@ -68,7 +68,7 @@ export async function setCurrentEncounter(executor: SqlExecutor, encounterId: nu
  * Clear the selection only while this encounter is still current: a reset of A after B was started
  * leaves B alone. Returns the campaign that changed, or null when nothing did.
  */
-export async function clearIfCurrent(executor: SqlExecutor, encounterId: number): Promise<number | null> {
+async function clearIfCurrent(executor: SqlExecutor, encounterId: number): Promise<number | null> {
   const [rows] = await executor.execute<RowDataPacket[]>(
     "SELECT campaign_id FROM core.campaign_current_encounters WHERE encounter_id = ? FOR UPDATE",
     [encounterId],

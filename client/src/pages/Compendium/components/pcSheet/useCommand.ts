@@ -24,7 +24,7 @@ export type PcCommandGateState = {
   predictions: readonly Prediction[];
 };
 
-export type PcWriteTurn = {
+type PcWriteTurn = {
   /** Settles when every earlier write has; undefined when the turn is immediate. */
   ready?: Promise<void>;
   release: (unconfirmed: boolean) => void;
@@ -52,7 +52,7 @@ export type PcCommandGate = {
 
 const IDLE: PcCommandGateState = { inFlight: 0, unconfirmed: false, refreshing: false, refreshFailed: false, predictions: [] };
 
-export function createPcCommandGate(): PcCommandGate {
+function createPcCommandGate(): PcCommandGate {
   let state = IDLE;
   let last = Promise.resolve();
   const listeners = new Set<() => void>();
@@ -146,7 +146,7 @@ export function usePcCommandGate(): [PcCommandGate, PcCommandGateState] {
 const mustRefresh = (state: PcCommandGateState) => state.unconfirmed || state.refreshing;
 
 /** The inline note a control shows after a non-ok outcome (surfaces U3). */
-export type CommandNote =
+type CommandNote =
   | { kind: "conflict"; message: string }
   | { kind: "invalid"; message: string; issues: WriteIssue[] }
   | { kind: "failed"; message: string; retryable: boolean };

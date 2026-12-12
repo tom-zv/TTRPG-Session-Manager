@@ -20,7 +20,7 @@ export type AnyDownloadPayload =
   | DownloadMetadataDTO<AnyDownloadFileDTO>;
 
 // Subscriber callback type
-export type DownloadListener = (
+type DownloadListener = (
   event: SocketEvent<DownloadEventType, AnyDownloadPayload>
 ) => void;
 

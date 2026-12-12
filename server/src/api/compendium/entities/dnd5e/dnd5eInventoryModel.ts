@@ -365,7 +365,7 @@ export async function readInventory(connection: PoolConnection, entityId: number
  * The inventory of an entity that has one, as the viewer may see it, or null when it is missing
  * or ineligible. A player qualifies only for one of their characters in the campaign's party.
  */
-export async function getInventory(entityId: number, viewer: InventoryViewer): Promise<DnD5eIdentifiedInventory | null> {
+async function getInventory(entityId: number, viewer: InventoryViewer): Promise<DnD5eIdentifiedInventory | null> {
   // One read view for the list and its catalog rows, so a concurrent hide cannot slip between them.
   return withReadSnapshot(dnd5ePool, connection => readInventory(connection, entityId, viewer));
 }
@@ -535,7 +535,7 @@ export async function storeLockedInventory(
  * ID-less rows returns the same conflict as a stale revision. Links follow checkLinks. Returns
  * null, writing nothing, for a missing or ineligible entity.
  */
-export async function replaceInventory(
+async function replaceInventory(
   entityId: number,
   replacement: DnD5eInventoryItem[],
   expectedRevision: number | undefined,
@@ -576,7 +576,7 @@ export async function replaceInventory(
  * must be concrete and not deleted; a GM may give a hidden one, a player only one they can see.
  * Returns null for a missing or ineligible entity.
  */
-export async function appendInventoryItem(
+async function appendInventoryItem(
   entityId: number, append: DnD5eInventoryAppend, writer: InventoryViewer
 ): Promise<InventoryAppendResult | null> {
   return withTransaction(dnd5ePool, async connection => {

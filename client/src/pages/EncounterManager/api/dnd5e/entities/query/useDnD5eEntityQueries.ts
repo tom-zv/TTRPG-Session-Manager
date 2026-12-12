@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import DnD5eEntityApi from '../dnd5eEntityApi.js';
-import type { CreateEntityRequest, DuplicateEntityBody, UpdateEntityRequest } from 'shared/domain/encounters/dnd5e/entityValidation.js';
+import type { CreateEntityRequest, UpdateEntityRequest } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import type { CompendiumCampaigns, CompendiumPlacement, CompendiumVisibilityInput } from 'shared/domain/compendiumScope.js';
 import type { EntitySettings } from 'shared/domain/encounters/dnd5e/settings.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
@@ -96,21 +96,6 @@ export function useResetDnD5eEntity() {
       refreshUsage(queryClient);
       void refreshAfterRename(queryClient, renamed);
       void queryClient.invalidateQueries({ queryKey: ENTITY_CATALOG_KEYS.all });
-      void refreshSources(queryClient);
-    },
-  });
-}
-
-/** A homebrew copy: stored like a created entity, in the campaign it was made in. */
-export function useDuplicateDnD5eEntity() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, body, viewer }: { id: number; body: DuplicateEntityBody; viewer: ItemViewer }) =>
-      DnD5eEntityApi.duplicateEntity(id, body, viewer.campaignId),
-    onSuccess: (data, { viewer }) => {
-      updateTemplateCache(queryClient, data.entity);
-      addCreatedSummary(queryClient, viewer, data.summary);
-      refreshUsage(queryClient);
       void refreshSources(queryClient);
     },
   });

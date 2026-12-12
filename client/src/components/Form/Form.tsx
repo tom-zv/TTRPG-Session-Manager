@@ -4,9 +4,7 @@ import './Form.css';
 
 // ---------- Types ----------
 
-export type FieldType = 'text' | 'url' | 'textarea' | 'select' | 'radio' | 'checkbox' | 'file';
-
-export interface FormOption {
+interface FormOption {
   value: string;
   label: string;
 }
@@ -65,12 +63,12 @@ export type FormField =
   | CheckboxField
   | FileField;
 
-export interface FieldError {
+interface FieldError {
   fields: string | string[];
   message: string;
 }
 
-export interface FormProps {
+interface FormProps {
   fields: FormField[];
   onSubmit: (e: React.FormEvent) => void;
   submitLabel: string;

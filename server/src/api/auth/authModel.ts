@@ -25,7 +25,7 @@ export async function getUserByToken(token: string): Promise<UserDB | null> {
   return rows[0] ?? null;
 }
 
-export async function createSession(
+async function createSession(
   token: string,
   user_id: number,
   expires_at: Date
@@ -55,7 +55,7 @@ export async function createSession(
   }
 }
 
-export async function deleteSession(token: string): Promise<void> {
+async function deleteSession(token: string): Promise<void> {
   const query = "DELETE FROM sessions WHERE token = ?";
   
   try {

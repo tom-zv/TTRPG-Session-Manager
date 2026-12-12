@@ -17,7 +17,7 @@ type Parse = FieldParse<OptionDraft, OptionModes>;
 
 // ---- Which rules a kind shows ----
 
-export const RULE_FIELDS = [
+const RULE_FIELDS = [
   "hitDie", "primaryAbilities", "savingThrows", "subclassEntryLevel", "startingProficiencies", "multiclassProficiencies", "proficiencies",
   "abilityIncreases", "sizes", "speeds", "senses", "equipmentSuggestions", "spellcasting", "spellSuggestions", "resources",
 ] as const;
@@ -251,9 +251,9 @@ export const sizeTokens = (): OptionTokens => tokenField({
 }, { ...text, read: draft => draft.sizes ?? [], write: entries => ({ sizes: orAbsent(entries) }) });
 
 export const ABILITY_OPTIONS: FieldOption[] = ABILITY_ORDER.map(value => ({ value, label: ABILITY_NAMES[value] }));
-export const SKILL_OPTIONS: FieldOption[] = SKILL_ORDER.map(value => ({ value: skillName(value), label: skillName(value) }));
+const SKILL_OPTIONS: FieldOption[] = SKILL_ORDER.map(value => ({ value: skillName(value), label: skillName(value) }));
 /** "STR", "str", "Strength" → "str". */
-export const abilityKey = (text: string): PcAbility | undefined =>
+const abilityKey = (text: string): PcAbility | undefined =>
   ABILITY_ORDER.find(key => key === text.trim().toLowerCase() || ABILITY_NAMES[key].toLowerCase() === text.trim().toLowerCase());
 const skillKey = (text: string) => SKILL_ORDER.find(key => key === text.trim().toLowerCase());
 export const skillTokenOptions: Pick<TokenOptions, "suggestions" | "check" | "normalize"> = {

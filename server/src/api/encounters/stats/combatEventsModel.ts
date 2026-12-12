@@ -6,10 +6,10 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 // Every statement names `dnd5e.combat_events` in full, so an executor from a transaction opened on
 // another schema's pool (the engine's `withTransaction(corePool, ...)`) writes the same table.
 
-export type CombatEventDbType = "damage" | "heal" | "temp_hp" | "downed" | "killed" | "revived" | "death_save";
-export type CombatEventDbRole = DnD5eEntityDetails["role"];
-export type CombatEventDbSourceKind = "combatant" | "environment" | "unknown";
-export type CombatEventDbDeathSaveOutcome = "success" | "failure";
+type CombatEventDbType = "damage" | "heal" | "temp_hp" | "downed" | "killed" | "revived" | "death_save";
+type CombatEventDbRole = DnD5eEntityDetails["role"];
+type CombatEventDbSourceKind = "combatant" | "environment" | "unknown";
+type CombatEventDbDeathSaveOutcome = "success" | "failure";
 
 /** The source columns, written together: a re-attribution replaces all of them. */
 export interface CombatEventSourceColumns {
@@ -49,7 +49,7 @@ export interface CombatEventDbRow extends InsertCombatEventRow {
 }
 
 /** A campaign event with the metadata of its encounter, read from the encounter row and snapshot. */
-export interface CampaignCombatEventDbRow extends CombatEventDbRow {
+interface CampaignCombatEventDbRow extends CombatEventDbRow {
   encounter_name: string;
   encounter_created_at: Date;
   encounter_phase: "running" | "ended";
@@ -57,7 +57,7 @@ export interface CampaignCombatEventDbRow extends CombatEventDbRow {
 }
 
 /** A GM correction: a new source, a void toggle, or both. */
-export interface UpdateCombatEventDbPatch {
+interface UpdateCombatEventDbPatch {
   source?: CombatEventSourceColumns;
   is_voided?: boolean;
 }
@@ -118,7 +118,7 @@ function toCombatEventRow(row: RowDataPacket): CombatEventDbRow {
 }
 
 /** Records events in one statement, in array order; nothing happens for an empty list. */
-export async function insertEvents(events: InsertCombatEventRow[], executor: SqlExecutor = dnd5ePool): Promise<void> {
+async function insertEvents(events: InsertCombatEventRow[], executor: SqlExecutor = dnd5ePool): Promise<void> {
   if (events.length === 0) return;
   const rowPlaceholder = `(${INSERT_COLUMNS.map(() => "?").join(", ")})`;
   await executor.execute<ResultSetHeader>(
@@ -129,7 +129,7 @@ export async function insertEvents(events: InsertCombatEventRow[], executor: Sql
 }
 
 /** Clears an encounter's log, for a reset back to setup. */
-export async function deleteByEncounterId(encounterId: number, executor: SqlExecutor = dnd5ePool): Promise<void> {
+async function deleteByEncounterId(encounterId: number, executor: SqlExecutor = dnd5ePool): Promise<void> {
   await executor.execute<ResultSetHeader>("DELETE FROM dnd5e.combat_events WHERE encounter_id = ?", [encounterId]);
 }
 
@@ -137,7 +137,7 @@ export async function deleteByEncounterId(encounterId: number, executor: SqlExec
  * An encounter's events in recorded order, only those whose stored campaign owns the encounter.
  * Voided events are left out unless asked for.
  */
-export async function listByEncounterId(
+async function listByEncounterId(
   encounterId: number,
   options: { includeVoided?: boolean } = {},
 ): Promise<CombatEventDbRow[]> {
@@ -156,7 +156,7 @@ export async function listByEncounterId(
  * `running` when asked for). Setup encounters never contribute. Ordered by encounter creation, then
  * recorded order.
  */
-export async function listByCampaignId(
+async function listByCampaignId(
   campaignId: number,
   options: { includeRunning?: boolean } = {},
   executor: SqlExecutor = dnd5ePool,
@@ -187,7 +187,7 @@ export async function listByCampaignId(
 }
 
 /** A campaign encounter counted by its statistics, with or without recorded events. */
-export interface CampaignStatsEncounterDbRow {
+interface CampaignStatsEncounterDbRow {
   encounter_id: number;
   encounter_name: string;
   encounter_created_at: Date;
@@ -199,7 +199,7 @@ export interface CampaignStatsEncounterDbRow {
  * The campaign's encounters whose stored phase is `ended` (also `running` when asked for), including
  * those without events, in the order `listByCampaignId` uses.
  */
-export async function listCampaignStatsEncounters(
+async function listCampaignStatsEncounters(
   campaignId: number,
   options: { includeRunning?: boolean } = {},
   executor: SqlExecutor = dnd5ePool,
@@ -228,7 +228,7 @@ export async function listCampaignStatsEncounters(
 }
 
 /** A combatant marked hidden in its encounter's stored state. */
-export interface HiddenInstanceDbRow {
+interface HiddenInstanceDbRow {
   encounter_id: number;
   instance_id: number;
 }
@@ -238,7 +238,7 @@ export interface HiddenInstanceDbRow {
  * same options. A combatant with no hidden flag in an old snapshot is visible, as the state's
  * normalization reads it.
  */
-export async function listHiddenInstances(
+async function listHiddenInstances(
   campaignId: number,
   options: { includeRunning?: boolean } = {},
   executor: SqlExecutor = dnd5ePool,
@@ -264,7 +264,7 @@ export async function listHiddenInstances(
  * Runs reads on one connection that all see the same committed state, so a phase and the events
  * read beside it cannot come from either side of a concurrent reset, restart or correction.
  */
-export async function withConsistentRead<T>(task: (executor: SqlExecutor) => Promise<T>): Promise<T> {
+async function withConsistentRead<T>(task: (executor: SqlExecutor) => Promise<T>): Promise<T> {
   const connection: PoolConnection = await dnd5ePool.getConnection();
   try {
     await connection.query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
@@ -279,7 +279,7 @@ export async function withConsistentRead<T>(task: (executor: SqlExecutor) => Pro
 }
 
 /** The event, only when it belongs to this encounter and its stored campaign owns that encounter. */
-export async function findByIdInEncounter(
+async function findByIdInEncounter(
   encounterId: number,
   eventId: number,
   executor: SqlExecutor = dnd5ePool,
@@ -298,7 +298,7 @@ export async function findByIdInEncounter(
  * encounter or its stored campaign does not own the encounter (then nothing is written). An empty
  * patch only reads the event.
  */
-export async function updateEvent(
+async function updateEvent(
   encounterId: number,
   eventId: number,
   patch: UpdateCombatEventDbPatch,

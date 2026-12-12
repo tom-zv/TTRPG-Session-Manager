@@ -118,17 +118,17 @@ export const formatSpeeds = (speeds: DnD5eEntityDetails["speeds"] | undefined): 
     .join(", ");
 };
 
-export const formatDamageModifier = (modifier: DamageModifier): string =>
+const formatDamageModifier = (modifier: DamageModifier): string =>
   modifier.conditionNote
     ? `${modifier.damageType} (${modifier.conditionNote})`
     : modifier.damageType;
 
-export const formatConditionImmunity = (immunity: ConditionImmunity): string =>
+const formatConditionImmunity = (immunity: ConditionImmunity): string =>
   immunity.conditionNote
     ? `${immunity.conditionName} (${immunity.conditionNote})`
     : immunity.conditionName;
 
-export const formatRecordEntries = (record: Record<string, string> | undefined): string[] => {
+const formatRecordEntries = (record: Record<string, string> | undefined): string[] => {
   if (!record) return [];
 
   const abilityIndex = new Map(ABILITY_KEYS.map((ability, index) => [ability, index]));
@@ -369,7 +369,7 @@ const getOrdinalSuffix = (num: number): string => {
 export const WIDE_CARD_MIN_SECTION_CHARS = 500;
 
 /** Characters of text across the stat block's sections: entry names, descriptions and spell names. */
-export const entitySectionTextLength = (entity: DnD5eEntityDetails): number =>
+const entitySectionTextLength = (entity: DnD5eEntityDetails): number =>
   buildEntitySections(entity).reduce(
     (total, section) =>
       total +

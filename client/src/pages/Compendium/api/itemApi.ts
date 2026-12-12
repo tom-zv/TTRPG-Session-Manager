@@ -29,7 +29,7 @@ const BASE = "/api/dnd5e/items";
 const call = <T>(url: string, failure: string, init?: RequestInit) => requestJson<T>(url, failure, init, writeFailure);
 
 /** The query string the server reads: one key per selected value, so a source keeps its commas. */
-export function itemListSearch(params: ItemListParams): string {
+function itemListSearch(params: ItemListParams): string {
   const search = new URLSearchParams();
   if (params.campaignId !== undefined) search.set("campaignId", String(params.campaignId));
   if (params.q) search.set("q", params.q);

@@ -32,7 +32,7 @@ export type SpellsTabProps = {
   focus?: { spellKey: string };
 };
 
-export const spellKey = (spell: Pick<PcSpellView, "sourceId" | "id">) => `${spell.sourceId}:${spell.id}`;
+const spellKey = (spell: Pick<PcSpellView, "sourceId" | "id">) => `${spell.sourceId}:${spell.id}`;
 
 const matchesSearch = (spell: PcSpellView, needle: string) => !needle || spell.name.toLowerCase().includes(needle);
 

@@ -27,7 +27,7 @@ export interface PcCatalogInputs {
   items?: unknown;
 }
 
-export interface PcCatalogImportReference {
+interface PcCatalogImportReference {
   relation: PcCatalogRelationKind;
   target: { kind: PcCatalogKind; key: string };
   level?: number;
@@ -39,7 +39,7 @@ export interface PcCatalogStoredSection extends PcCatalogSection {
   requires?: number[];
 }
 
-export type PcCatalogStoredChoice =
+type PcCatalogStoredChoice =
   | Exclude<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }>
   | (Omit<Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }>, "options"> & { positions: number[] });
 

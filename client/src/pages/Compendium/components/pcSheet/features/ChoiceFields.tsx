@@ -5,8 +5,6 @@ import type { ChoiceDraft, ChoiceDrafts } from "./choosers/draft.js";
 import styles from "./FeaturesTab.module.css";
 
 export type { ChoiceDraft, ChoiceDrafts } from "./choosers/draft.js";
-export { linkedOptions } from "./choosers/draft.js";
-export { fitsFamilyChoice, spellFitsFilter } from "./choosers/fits.js";
 
 const sameWeights = (a: number[], b: number[] | undefined) => !!b && a.length === b.length && a.every((weight, index) => weight === b[index]);
 

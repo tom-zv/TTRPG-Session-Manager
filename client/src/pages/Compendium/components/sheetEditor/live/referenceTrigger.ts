@@ -10,7 +10,7 @@ import { formatReferenceTag } from "shared/domain/dnd5e/richText.js";
  */
 
 /** In menu order; a prefix that fits two (`c`) locks the first. */
-export const REFERENCE_TYPES = ["spell", "item", "option", "creature", "condition"] as const;
+const REFERENCE_TYPES = ["spell", "item", "option", "creature", "condition"] as const;
 export type ReferenceType = (typeof REFERENCE_TYPES)[number];
 
 type RunBounds = {

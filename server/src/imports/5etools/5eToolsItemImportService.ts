@@ -24,7 +24,7 @@ export interface FiveEToolsItemImportOptions {
   revision: string;
 }
 
-export interface FiveEToolsItemImportItemResult {
+interface FiveEToolsItemImportItemResult {
   importKey: string;
   name: string;
   source: string;
@@ -48,7 +48,7 @@ export interface FiveEToolsItemImportResult {
   results: FiveEToolsItemImportItemResult[];
 }
 
-export const SKIP_REASONS = {
+const SKIP_REASONS = {
   deleted: "deleted in the app",
   familyDeleted: "its family was deleted in the app",
   exists: "already imported",

@@ -250,12 +250,6 @@
   outline-offset: 1px;
 }
 
-/* A derived or absent value shown, dimmed, where an editable one would be. */
-.hint {
-  color: var(--text-tertiary);
-  font-style: italic;
-}
-
 /*
  * Rich text in edit mode (both presentations). Closed, it is the text as view mode shows it, with a
  * faint tint; open, a borderless input of its source in the same font and line height, growing

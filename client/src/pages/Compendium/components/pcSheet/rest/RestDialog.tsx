@@ -25,7 +25,7 @@ type Draft = {
 const EMPTY: Draft = { rolls: [], recoveries: {}, arcane: {}, dawn: true };
 
 /** The rest selection exactly as it will be sent. */
-export function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
+function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
   const recoveries = Object.entries(draft.recoveries)
     .filter((entry): entry is [PcPoolId, RecoveryChoice] => !!entry[1] && entry[1].amount > 0)
     .map(([poolId, choice]) => ({ poolId, amount: choice.amount, ...(choice.conditionMet ? { conditionMet: true as const } : {}) }));

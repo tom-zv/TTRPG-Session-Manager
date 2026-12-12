@@ -6,7 +6,7 @@ import { useFolderTreeDragDrop } from "../hooks/useFolderTreeDragDrop.js";
 import { NestedProgressMap } from "../hooks/useDownloadProgress.js";
 
 /** The one dialog the tree has open, if any. Mounted once by the tree, not by each row. */
-export type FolderTreeDialog = { id: number } & (
+type FolderTreeDialog = { id: number } & (
   | { kind: "createFolder"; folder: Folder; onCreated?: (folder: Folder) => void }
   | { kind: "createFile"; folder: Folder }
   | { kind: "editFile"; file: AudioFileUI }

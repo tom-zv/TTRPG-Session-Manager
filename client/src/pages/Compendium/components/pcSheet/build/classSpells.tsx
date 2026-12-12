@@ -40,7 +40,7 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
  * The source holding a class's own spells, as the acquire finds it (`classSources` in pcAcquire): the one
  * linked to the class, else one from before class links named after the class or its subclass.
  */
-export function classSpellSource(build: PcBuild, entry: PcClass): PcSpellSource | undefined {
+function classSpellSource(build: PcBuild, entry: PcClass): PcSpellSource | undefined {
   return build.spellSources.find(source => source.classId === entry.id)
     ?? build.spellSources.find(({ classId, featureId, origin }) => classId === undefined && featureId === undefined
       && [entry.origin, entry.subclass].some(link => link && (origin.catalogId !== undefined

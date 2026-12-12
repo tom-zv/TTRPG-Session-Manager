@@ -35,7 +35,7 @@ export interface WorkerErrorMessage {
   error: ErrorDetails;
 }
 
-export interface ErrorDetails {
+interface ErrorDetails {
   message: string;
   name: string;
   stack?: string;

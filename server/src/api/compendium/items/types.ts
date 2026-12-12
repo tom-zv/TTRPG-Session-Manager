@@ -2,7 +2,7 @@ import type { CompendiumViewer } from "../compendiumScope.js";
 import type { ItemCategory, ItemInput, ItemKind, ItemRarity, StoredItemDetails } from "shared/domain/dnd5e/item.js";
 
 /** A relation row of an item as the importer resolved it (dnd5e.item_relations). */
-export interface ItemOfficialRelation {
+interface ItemOfficialRelation {
   relation: "group_member" | "pack_content";
   position: number;
   memberRef: string;

@@ -23,7 +23,7 @@ const ORIGIN_ONLY = new Set(["species", "lineage", "background"]);
  * already holds is `held` (an increase's `applied` mark, a spell in its source), so it is never sent twice;
  * one the player turned off stays off.
  */
-export function standardTickIds(preview: AcquirePreview, answers: AcquireAnswers): string[] {
+function standardTickIds(preview: AcquirePreview, answers: AcquireAnswers): string[] {
   const increases = preview.nodes.flatMap(node => !node.fresh || ORIGIN_ONLY.has(node.option.kind) ? [] : node.lines
     .filter(view => view.state === "add" && !view.ticked && !view.earlier && view.line.unticked === "abilityIncrease" && answers.ticks[view.id] === undefined)
     .map(view => view.id));
@@ -160,9 +160,9 @@ export function summaryGist(groups: readonly { label: string; lines: string[] }[
 // ─── Alternative spell packages (p4d-R1) ──────────────────────────────────────
 
 /** The importer's manual choice of an option whose spells come in alternative packages (a land's circle spells). */
-export const PACKAGE_CHOICE = "spell-package";
+const PACKAGE_CHOICE = "spell-package";
 
-export type SpellPackage = {
+type SpellPackage = {
   /** The Compendium's name for it; none when it has none. */
   name?: string;
   /** How it is shown and answered: its name, or its spells in level order. */
@@ -176,7 +176,7 @@ export type SpellPackage = {
  * Compendium does not name cannot be told apart (their spells share one group), so an option with
  * none named has no packages here and its spells are ticked one by one instead.
  */
-export function spellPackages(option: PcCatalogOptionDetail): SpellPackage[] {
+function spellPackages(option: PcCatalogOptionDetail): SpellPackage[] {
   if (!option.choices.some(choice => choice.key === PACKAGE_CHOICE)) return [];
   const groups = new Map<string, PcCatalogSuggestion[]>();
   for (const spell of option.metadata.spellSuggestions ?? []) {
@@ -212,7 +212,7 @@ function heldPackageText(node: AcquireNode, build: PcBuild): string | undefined 
  * The package a node takes: answered at this stop (`here`), or held from before (the feature's stored answer,
  * an origin's mark). `text` is the answer as given, also one that names no package.
  */
-export function chosenPackage(node: AcquireNode, answers: AcquireAnswers, build: PcBuild): { chosen?: SpellPackage; here: boolean; text?: string } {
+function chosenPackage(node: AcquireNode, answers: AcquireAnswers, build: PcBuild): { chosen?: SpellPackage; here: boolean; text?: string } {
   const here = answers.choices[node.id]?.[PACKAGE_CHOICE]?.text?.trim() || undefined;
   const text = here ?? (node.drafts[PACKAGE_CHOICE]?.text?.trim() || heldPackageText(node, build));
   const chosen = text === undefined ? undefined
@@ -224,7 +224,7 @@ export function chosenPackage(node: AcquireNode, answers: AcquireAnswers, build:
  * The spells the picked package sends: those it has not given yet. A package picked here sends all it is
  * due (also what an earlier level left unsent); one held from before sends only what is new at this level.
  */
-export function packageTickIds(preview: AcquirePreview, answers: AcquireAnswers): string[] {
+function packageTickIds(preview: AcquirePreview, answers: AcquireAnswers): string[] {
   return preview.nodes.flatMap(node => {
     const { chosen, here } = chosenPackage(node, answers, preview.build);
     if (!chosen) return [];

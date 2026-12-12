@@ -5,7 +5,7 @@ import { isWorthKeeping, useUnloadWarning } from "./DraftSlot.js";
 import { createEditorBuffer, type EditorBuffer } from "./SheetEditContext.js";
 
 /** The fields every slot has; the hook fills them in when it creates one. */
-export type DraftSlotBase = {
+type DraftSlotBase = {
   /** Remounts the editor per draft, and names the slot a save or an edit belongs to. */
   serial: number;
   /** The campaign it was started in; elsewhere it stays parked until the GM returns. */

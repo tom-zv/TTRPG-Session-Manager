@@ -62,7 +62,7 @@ const spellcastingTarget = (path: string, live: boolean): string | null => {
  * section) goes to the name. Spellcasting paths: see `spellcastingTarget`. Settings and unknown
  * paths have no editor.
  */
-export const issueTargetId = (path: string): string | null => {
+const issueTargetId = (path: string): string | null => {
   const [field, second, third] = path.split(".");
   if (field === "traits" || field === "actions") {
     return isIndex(second) ? `${field}.${second}.${third === "description" ? "description" : "name"}` : null;
@@ -90,7 +90,7 @@ const OWN_LIVE_FIELDS = new Set([
  * `focusLive`). Spell list labels, the token image and the legendary introduction open their
  * editors, as on targets.
  */
-export const liveIssueTargetId = (path: string): string | null => {
+const liveIssueTargetId = (path: string): string | null => {
   const [field, second] = path.split(".");
   if (KEYED_LIVE_FIELDS.has(field)) return second ? `${field}.${second}` : field;
   if (OWN_LIVE_FIELDS.has(field)) return field;

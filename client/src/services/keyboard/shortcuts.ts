@@ -1,4 +1,4 @@
-export type ShortcutSection = "view" | "navigation" | "global";
+type ShortcutSection = "view" | "navigation" | "global";
 
 export interface ShortcutBinding {
   /** Key matched against `event.key` (case-insensitive for letters). Ignored when `chord` is set. */
@@ -185,7 +185,7 @@ export function matchesChordSecond(event: KeyboardEvent, second: string): boolea
   return normalizeKey(event.key) === normalizeKey(second);
 }
 
-export function isApplePlatform(): boolean {
+function isApplePlatform(): boolean {
   if (typeof navigator === "undefined") return false;
   const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
   const platform = nav.userAgentData?.platform ?? navigator.platform ?? "";
@@ -236,15 +236,6 @@ export function formatBindingTokens(
     parts.push(formatSingleKey(binding.key));
   }
   return { kind: "combo", parts };
-}
-
-/** Formats a binding as plain text for tooltips (e.g. `g then s`, `Shift+←`, `Ctrl+K`). */
-export function formatBindingText(binding: ShortcutBinding, apple = isApplePlatform()): string {
-  const formatted = formatBindingTokens(binding, apple);
-  if (formatted.kind === "chord") {
-    return `${formatted.parts[0].toLowerCase()} then ${formatted.parts[1].toLowerCase()}`;
-  }
-  return formatted.parts.join("+");
 }
 
 /** Whether a shortcut should skip firing when focus sits on an interactive element. */

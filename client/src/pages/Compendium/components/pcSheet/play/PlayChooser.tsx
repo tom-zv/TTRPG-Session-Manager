@@ -8,8 +8,8 @@ import { CommandNote } from "../CommandNote.js";
 import { useBuildSave } from "../features/buildChanges.js";
 import styles from "./PlayTab.module.css";
 
-export type ChooserEntry = { key: string; label: string; hint?: string; suggested: boolean; shown: boolean };
-export type ChooserGroup = { label: string; entries: ChooserEntry[] };
+type ChooserEntry = { key: string; label: string; hint?: string; suggested: boolean; shown: boolean };
+type ChooserGroup = { label: string; entries: ChooserEntry[] };
 
 type PlayChooserProps = {
   /** What is chosen, in the accessible names: "features" → "Choose features for Play". */

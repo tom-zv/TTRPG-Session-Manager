@@ -29,7 +29,7 @@ import styles from "./Deck.module.css";
 import ambienceStyles from "./Ambience.module.css";
 
 /** Only files can be layers of an ambience scene. */
-export const AMBIENCE_DROP_TYPES: string[] = ["file"];
+const AMBIENCE_DROP_TYPES: string[] = ["file"];
 
 type AmbienceDeckProps = AmbienceScenes & {
   onCollapse: () => void;
@@ -127,7 +127,7 @@ export const AmbienceDeck: React.FC<AmbienceDeckProps> = ({
 };
 
 /** "Off", "Playing · 2 of 3 layers", "On · no active layers". */
-export const sceneStatus = (state: AudioItemPlayState, playingCount: number, layerCount: number) => {
+const sceneStatus = (state: AudioItemPlayState, playingCount: number, layerCount: number) => {
   switch (state) {
     case "playing":
       return `Playing · ${playingCount} of ${layerCount} ${layerCount === 1 ? "layer" : "layers"}`;

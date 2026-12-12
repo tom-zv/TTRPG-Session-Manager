@@ -11,7 +11,7 @@ export const ENTITY_VIEWS = [
   { value: "npcs", label: "NPCs" },
   { value: "creatures", label: "Creatures" },
 ] as const;
-export type EntityView = typeof ENTITY_VIEWS[number]["value"] | "featured";
+type EntityView = typeof ENTITY_VIEWS[number]["value"] | "featured";
 
 export const ENTITY_SORTS = [
   { value: "name", label: "Name", description: "Name, A to Z" },
@@ -48,7 +48,7 @@ export const EMPTY_ENTITY_FILTERS: EntityFilterState = {
 const SIZE_ORDER: readonly DnD5eEntitySize[] = ["tiny", "small", "medium", "large", "huge", "gargantuan"];
 
 /** A CR as a number: "0", "1/8", "1/2", "10". Missing or unparseable is null. */
-export function parseCr(cr: string | undefined): number | null {
+function parseCr(cr: string | undefined): number | null {
   const value = cr?.trim();
   if (!value) return null;
   const fraction = /^(\d+)\s*\/\s*(\d+)$/.exec(value);

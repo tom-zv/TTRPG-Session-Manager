@@ -341,11 +341,3 @@ export function useAmbienceAudio() {
 export function useSfxAudio() {
   return useRequiredAudioContext(SfxAudioContext, "useSfxAudio");
 }
-
-export const Audio = {
-  usePlaylist: usePlaylistAudio,
-  useAmbience: useAmbienceAudio,
-  useSfx: useSfxAudio,
-  useAudioItemControls,
-  useAudioItemState,
-};

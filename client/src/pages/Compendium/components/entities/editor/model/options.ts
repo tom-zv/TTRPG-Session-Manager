@@ -2,8 +2,6 @@ import { createContext } from "react";
 import { termOptions } from "../../../../api/query/libraryVocabulary.js";
 import type {
   DnD5eEntityDetails,
-  EntityAction,
-  SpellcastingDisplay,
   SpellFrequency,
 } from "shared/domain/encounters/dnd5e/entity.js";
 import {
@@ -83,16 +81,6 @@ export const SPEED_TYPE_OPTIONS = [
   { value: "hover", label: "Hover" },
 ];
 
-export const ABILITY_PRESETS: Array<{
-  label: string;
-  scores: Record<AbilityKey, number>;
-}> = [
-  { label: "Commoner", scores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } },
-  { label: "Brute", scores: { str: 16, dex: 10, con: 16, int: 8, wis: 10, cha: 8 } },
-  { label: "Skirmisher", scores: { str: 10, dex: 16, con: 12, int: 10, wis: 12, cha: 10 } },
-  { label: "Caster", scores: { str: 8, dex: 12, con: 12, int: 14, wis: 14, cha: 16 } },
-];
-
 export const damageTypeOptions = () => termOptions("damageType");
 
 export const conditionOptions = () => termOptions("condition");
@@ -146,27 +134,6 @@ export const LANGUAGE_OPTIONS = capitalizedOptions([
   "telepathy 60 ft.",
   "understands Common but can't speak",
 ]);
-
-export const ACTION_TYPE_OPTIONS = [
-  { value: "action", label: "Action" },
-  { value: "bonus action", label: "Bonus Action" },
-  { value: "reaction", label: "Reaction" },
-  { value: "legendary", label: "Legendary" },
-  { value: "mythic", label: "Mythic" },
-  { value: "lair", label: "Lair" },
-  { value: "regional", label: "Regional" },
-  { value: "villain", label: "Villain" },
-] satisfies Array<LabeledOption<EntityAction["actionType"]>>;
-
-// "" keeps the block in its own Spellcasting section (stored as no displayAs).
-export const SPELLCASTING_DISPLAY_OPTIONS = [
-  { value: "", label: "Spellcasting" },
-  { value: "trait", label: "Trait" },
-  { value: "action", label: "Action" },
-  { value: "bonus action", label: "Bonus Action" },
-  { value: "reaction", label: "Reaction" },
-  { value: "legendary", label: "Legendary" },
-] satisfies Array<LabeledOption<"" | SpellcastingDisplay>>;
 
 export const SPELLCASTING_ABILITY_OPTIONS = [
   { value: "", label: "None" },

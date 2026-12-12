@@ -52,7 +52,7 @@ const FIELD_REGIONS: Record<string, string> = {
 };
 
 /** The live field that fixes a path (`range`, `classes.1`), or null when none does. */
-export const liveIssueTargetId = (path: string): string | null => {
+const liveIssueTargetId = (path: string): string | null => {
   for (const list of LIST_FIELDS) {
     if (path === list) return list;
     if (path.startsWith(`${list}.`)) return `${list}.${path.slice(list.length + 1).split(".")[0]}`;
@@ -67,7 +67,7 @@ export const spellFieldRegion = (id: string): string => {
 };
 
 /** The target whose editor fixes a path, or null when none does. */
-export const issueTargetId = (path: string): string | null => {
+const issueTargetId = (path: string): string | null => {
   const id = liveIssueTargetId(path);
   if (id === null) return null;
   return SOURCE_TEXTS.has(id) ? id : spellFieldRegion(id);

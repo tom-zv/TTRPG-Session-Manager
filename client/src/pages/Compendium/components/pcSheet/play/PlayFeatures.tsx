@@ -27,14 +27,14 @@ const SPELL_MECHANICS = new Set([
 /** Progression markers from the class tables ("Wizard Subclass", "Subclass Feature"); they have no effect of their own. */
 const PLACEHOLDER = / subclass$|^subclass feature$/;
 
-export const playEligible = (feature: PcFeature) => PLAY_CATEGORIES.includes(feature.category);
+const playEligible = (feature: PcFeature) => PLAY_CATEGORIES.includes(feature.category);
 
 /**
  * Whether Play suggests a feature when the player has not chosen. Leaves out what the header or another
  * module already shows: identity-only entries ("Wizard", "Diviner"), timed entries and those an attack
  * stands for (listed under Actions), spellcasting and class spell lists (Spells tab) and Ability Score Improvement (in the scores).
  */
-export function playSuggested(feature: PcFeature, build: PcBuild): boolean {
+function playSuggested(feature: PcFeature, build: PcBuild): boolean {
   if (!playEligible(feature) || feature.timing || featuresInAttacks(build).has(feature.id)) return false;
   const name = feature.name.trim().toLowerCase();
   const identities = build.classes.flatMap(entry => [entry.origin.name, entry.subclass?.name])
@@ -48,11 +48,11 @@ export function playSuggested(feature: PcFeature, build: PcBuild): boolean {
 }
 
 /** `pinned` is the player's choice when set (true shows, false hides); otherwise the suggestion. */
-export const playShown = (feature: PcFeature, build: PcBuild) =>
+const playShown = (feature: PcFeature, build: PcBuild) =>
   playEligible(feature) && (feature.pinned ?? playSuggested(feature, build));
 
 /** The build with each eligible feature's `pinned` set only where the choice differs from the suggestion. */
-export function withPlayChoices(build: PcBuild, shown: ReadonlySet<string>): PcBuild {
+function withPlayChoices(build: PcBuild, shown: ReadonlySet<string>): PcBuild {
   return {
     ...build,
     features: build.features.map(feature => {

@@ -15,7 +15,7 @@ export function userToDto(user: UserDB): UserDTO {
   };
 }
 
-export function sessionToDto(session: SessionDB): sessionDTO {
+function sessionToDto(session: SessionDB): sessionDTO {
   return {
     token: session.token,
     createdAt: session.created_at,

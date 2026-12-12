@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useSpellIndex } from "../../api/query/useSpellQueries.js";
 
 /** An index entry's name and printing. */
-export type SpellMatch = { name: string; source: string };
+type SpellMatch = { name: string; source: string };
 
 type SpellMatches = {
   /** Index entries whose name starts with the query, then those that contain it. */

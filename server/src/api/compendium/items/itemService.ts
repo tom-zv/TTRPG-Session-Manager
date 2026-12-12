@@ -94,7 +94,7 @@ async function itemVocabulary(): Promise<ItemVocabulary> {
   return { itemCategory, itemRarity, itemProperty, damageType, condition };
 }
 
-export interface ItemListPage {
+interface ItemListPage {
   rows: ItemSummaryDB[];
   total: number;
   offset: number;
@@ -140,7 +140,7 @@ async function getItemUsage(id: number, viewer: ItemViewer): Promise<RecordUsage
   return withReadSnapshot(dnd5ePool, async connection => fetchItemUsage(connection, await requireItem(connection, id, viewer), viewer));
 }
 
-export interface ItemMembersPage {
+interface ItemMembersPage {
   relation: ItemMemberRelation | null;
   rows: Array<ItemSummaryDB & { quantity?: number | null }>;
   total: number;

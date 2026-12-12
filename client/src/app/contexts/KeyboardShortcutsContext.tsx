@@ -26,7 +26,7 @@ import {
 const CHORD_HUD_DELAY_MS = 160;
 const CHORD_TIMEOUT_MS = 1500;
 
-export interface PendingChordState {
+interface PendingChordState {
   prefix: string;
   visible: boolean;
   options: readonly ChordHintOption[];

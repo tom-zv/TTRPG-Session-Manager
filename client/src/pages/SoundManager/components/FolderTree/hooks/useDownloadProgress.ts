@@ -17,13 +17,13 @@ import {
 import { SocketEvent } from "shared/sockets/types.js";
 
 // Types (exported for reuse)
-export type FileErrorEntry = {
+type FileErrorEntry = {
   message: string;
   title?: string;
   url?: string;
 };
 
-export type JobErrorEntry = {
+type JobErrorEntry = {
   message: string;
   timestamp?: number;
   recoverable?: boolean;

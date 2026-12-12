@@ -1,4 +1,4 @@
-import { CreatePayload, UpdatePayload } from "src/pages/EncounterManager/types.js";
+import { CreatePayload } from "src/pages/EncounterManager/types.js";
 import EncounterApi from "../../encounterApi.js";
 import type { 
   DnD5eEncounterSummary, 
@@ -9,7 +9,7 @@ import type {
  * API wrapper for DnD5e specific encounter operations
  * Provides type-safe access to encounter summaries, details, entities, and state
  */
-export class DnD5eEncounterApi {
+class DnD5eEncounterApi {
   /**
    * Get encounter summaries (encounter details + entity summaries)
    */
@@ -31,16 +31,6 @@ export class DnD5eEncounterApi {
     encounterData: CreatePayload<DnD5eEncounterDetails>
   ): Promise<number> {
     return EncounterApi.createEncounter("dnd5e", campaignId, encounterData);
-  }
-
-  /**
-   * Update an existing encounter
-   */
-  static async updateEncounter(
-    id: number,
-    updateData: UpdatePayload<DnD5eEncounterDetails>
-  ): Promise<void> {
-    return EncounterApi.updateEncounter("dnd5e", id, updateData);
   }
 
   /**

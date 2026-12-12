@@ -12,7 +12,7 @@ import type {
  * Get all collections of a specific type
  * @param type The collection type (playlist, ambience, sfx)
  */
-export async function getAllCollections(type: string): Promise<CollectionDB[]> {
+async function getAllCollections(type: string): Promise<CollectionDB[]> {
   try {
     return await collectionModel.getAllCollections(type);
   } catch (error) {
@@ -21,7 +21,7 @@ export async function getAllCollections(type: string): Promise<CollectionDB[]> {
   }
 }
 
-export async function getAllCollectionsAllTypes(): Promise<CollectionDB[]> {
+async function getAllCollectionsAllTypes(): Promise<CollectionDB[]> {
   try {
     return await collectionModel.getAllCollectionsAllTypes();
   } catch (error) {
@@ -35,7 +35,7 @@ export async function getAllCollectionsAllTypes(): Promise<CollectionDB[]> {
  * @param type The collection type (playlist, ambience, sfx)
  * @param id The collection ID
  */
-export async function getCollectionById(type: string, id: number): Promise<CollectionDB> {
+async function getCollectionById(type: string, id: number): Promise<CollectionDB> {
   try {
     const collections = await collectionModel.getCollectionById(type, id);
     
@@ -54,7 +54,7 @@ export async function getCollectionById(type: string, id: number): Promise<Colle
  * @param type The collection type (playlist, ambience, sfx)
  * @param id The collection ID
  */
-export async function getCollectionWithFiles(
+async function getCollectionWithFiles(
   type: string,
   id: number
 ): Promise<CollectionDB & { files: CollectionAudioFileDB[]; macros?: MacroDB[] }> {
@@ -82,7 +82,7 @@ export async function getCollectionWithFiles(
   }
 }
 
-export async function createCollection(
+async function createCollection(
   type: string,
   name: string,
   description: string | null
@@ -106,7 +106,7 @@ export async function createCollection(
   }
 }
 
-export async function updateCollection(
+async function updateCollection(
   type: string,
   id: number, 
   name?: string, 
@@ -127,7 +127,7 @@ export async function updateCollection(
   }
 }
 
-export async function deleteCollection(type: string, id: number): Promise<void> {
+async function deleteCollection(type: string, id: number): Promise<void> {
   try {
     // Check if collection exists first
     await getCollectionById(type, id);
@@ -146,7 +146,7 @@ export async function deleteCollection(type: string, id: number): Promise<void> 
 /* Collection file management endpoints 
  ****************************************/
 
-export async function addFileToCollection(
+async function addFileToCollection(
   type: string,
   collectionId: number,
   fileId: number,
@@ -166,7 +166,7 @@ export async function addFileToCollection(
   }
 }
 
-export async function addFilesToCollection(
+async function addFilesToCollection(
   type: string,
   collectionId: number,
   fileIds: number[],
@@ -190,7 +190,7 @@ export async function addFilesToCollection(
   }
 }
 
-export async function removeFileFromCollection(
+async function removeFileFromCollection(
   type: string,
   collectionId: number, 
   fileId: number
@@ -209,7 +209,7 @@ export async function removeFileFromCollection(
   }
 }
 
-export async function updateCollectionFilePosition(
+async function updateCollectionFilePosition(
   type: string,
   collectionId: number,
   fileId: number,
@@ -233,7 +233,7 @@ export async function updateCollectionFilePosition(
   }
 }
 
-export async function updateFileRangePosition(
+async function updateFileRangePosition(
   type: string,
   collectionId: number,
   sourceStartPosition: number,
@@ -266,7 +266,7 @@ export async function updateFileRangePosition(
   }
 }
 
-export async function updateCollectionFile(
+async function updateCollectionFile(
   collectionId: number,
   fileId: number,
   params: {
@@ -305,7 +305,7 @@ export async function updateCollectionFile(
 }
 
 // Functions to maintain backward compatibility with SFX collections containing macros
-export async function addMacroToCollection(
+async function addMacroToCollection(
   collectionId: number,
   macroId: number,
   position: number | null = null
@@ -330,7 +330,7 @@ export async function addMacroToCollection(
   }
 }
 
-export async function addMacrosToCollection(
+async function addMacrosToCollection(
   collectionId: number,
   macroIds: number[],
   startPosition: number | null = null
@@ -359,7 +359,7 @@ export async function addMacrosToCollection(
   }
 }
 
-export async function getAllCollectionsWithFiles(
+async function getAllCollectionsWithFiles(
   type: string
 ): Promise<(CollectionDB & { files: CollectionAudioFileDB[]; macros: MacroDB[] })[]> {
   try {
@@ -383,7 +383,7 @@ export async function getAllCollectionsWithFiles(
   }
 }
 
-export async function removeMacroFromCollection(
+async function removeMacroFromCollection(
   collectionId: number, 
   macroId: number
 ): Promise<void> {

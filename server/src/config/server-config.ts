@@ -6,7 +6,7 @@ dotenv.config();
 
 // Calculate base directories for the application
 export const rootDir = process.cwd();
-export const publicDir = path.join(rootDir, 'public');
+const publicDir = path.join(rootDir, 'public');
 
 
 // Database configuration
@@ -37,7 +37,7 @@ const allowsPublicKeyRetrieval = (host: string): boolean =>
   ['localhost', '127.0.0.1', '::1'].includes(host);
 
 // Load database configuration from environment variables
-export const getDatabaseConfig = (): DatabaseConfig => {
+const getDatabaseConfig = (): DatabaseConfig => {
   const host = process.env.DB_HOST || 'localhost';
   return {
     host,
@@ -49,7 +49,7 @@ export const getDatabaseConfig = (): DatabaseConfig => {
 };
 
 // Load server configuration from environment variables
-export const getServerConfig = (): ServerConfig => {
+const getServerConfig = (): ServerConfig => {
   return {
     port: process.env.PORT ? parseInt(process.env.PORT) : 3000,
     host: process.env.HOST || '0.0.0.0',

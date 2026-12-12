@@ -133,5 +133,3 @@ export const EntityPicker: React.FC<EntityPickerProps> = ({
     </div>
   );
 };
-
-export default EntityPicker;

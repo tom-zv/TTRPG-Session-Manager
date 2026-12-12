@@ -6,7 +6,7 @@ import mysql, { type RowDataPacket } from 'mysql2/promise';
 export const SCHEMAS = ['core', 'dnd5e', 'audio'] as const;
 export type Schema = (typeof SCHEMAS)[number];
 
-export const TARGETS = ['core', 'dnd5e', 'audio', 'game', 'all'] as const;
+const TARGETS = ['core', 'dnd5e', 'audio', 'game', 'all'] as const;
 export type Target = (typeof TARGETS)[number];
 
 /** `server/db/`, found relative to this module (run with tsx from `server/src/`). */
@@ -45,7 +45,7 @@ export function expandTargets(targets: readonly Target[]): Schema[] {
 }
 
 /** The create scripts of one schema, in the order they are applied. */
-export async function listCreateScripts(schema: Schema): Promise<Array<{ name: string; url: URL }>> {
+async function listCreateScripts(schema: Schema): Promise<Array<{ name: string; url: URL }>> {
   const directory = new URL(`${schema}/`, dbDir);
   const files = (await readdir(directory)).filter(file => file.endsWith('.sql')).sort();
   return files.map(name => ({ name: `${schema}/${name}`, url: new URL(name, directory) }));

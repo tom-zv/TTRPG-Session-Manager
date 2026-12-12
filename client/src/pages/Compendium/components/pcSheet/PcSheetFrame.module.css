@@ -228,15 +228,6 @@
   font-weight: var(--fw-semibold);
 }
 
-.vitalNote {
-  display: block;
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .hpVital {
   --hp-tone: var(--success);
 
@@ -258,7 +249,6 @@
   padding: var(--spacing-xs) var(--spacing-sm) 0;
 }
 
-.hpButton,
 .hpStatic {
   display: flex;
   flex-direction: column;
@@ -266,110 +256,6 @@
   width: 100%;
   padding: 0 var(--spacing-sm) var(--spacing-sm);
   text-align: left;
-}
-
-/* The whole card is the target: the button's ::after stretches over the card, label included. */
-.hpButton {
-  justify-content: flex-start;
-  align-items: stretch;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--text-primary);
-  font: inherit;
-  cursor: pointer;
-}
-
-.hpButton::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-}
-
-.hpVital:has(.hpButton) {
-  transition: background-color 120ms ease, box-shadow 120ms ease;
-}
-
-.hpVital:has(.hpButton:hover),
-.hpVital:has(.hpButton[aria-expanded="true"]) {
-  background: color-mix(in srgb, var(--hp-tone) 13%, var(--bg-primary));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hp-tone) 60%, transparent);
-}
-
-.hpVital:has(.hpButton:focus-visible) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
-
-.hpButton:focus-visible {
-  outline: none;
-}
-
-.hpNumbers {
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.hpValue {
-  font-size: var(--fs-xl);
-  font-weight: var(--fw-bold);
-}
-
-.hpTemp {
-  margin-left: var(--spacing-xs);
-  padding: 0 var(--spacing-xs);
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--accent-info) 18%, transparent);
-  color: var(--accent-info);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-}
-
-.hpBar {
-  display: block;
-  height: 6px;
-  overflow: hidden;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--hp-tone) 16%, var(--bg-tertiary));
-}
-
-.hpVital[data-temp] .hpBar {
-  box-shadow: 0 0 0 1px var(--accent-info), 0 0 6px color-mix(in srgb, var(--accent-info) 55%, transparent);
-}
-
-.hpFill {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--hp-tone);
-  transition: width 240ms ease, background-color 240ms ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .hpFill,
-  .hpVital:has(.hpButton) {
-    transition: none;
-  }
-}
-
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-xs);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.chip {
-  padding: 2px var(--spacing-sm);
-  border: 1px solid rgba(var(--warning-rgb), 0.35);
-  border-radius: var(--radius-pill);
-  background: rgba(var(--warning-rgb), 0.14);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  overflow-wrap: anywhere;
 }
 
 .statusRow {
@@ -392,69 +278,6 @@
 
 .rests svg {
   font-size: var(--fs-lg);
-}
-
-.control {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-xs);
-}
-
-/* Heroic Inspiration: a quiet outline pill, warm gold when held. */
-.inspiration {
-  --inspiration-gold: #e0a526;
-
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-height: var(--control-h-sm);
-  padding: 0 var(--spacing-md);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-pill);
-  background: none;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease, color 150ms ease;
-}
-
-.inspiration:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--inspiration-gold) 60%, var(--border-color));
-  color: var(--text-primary);
-}
-
-.inspiration[aria-pressed="true"] {
-  border-color: var(--inspiration-gold);
-  background: color-mix(in srgb, var(--inspiration-gold) 20%, transparent);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--inspiration-gold) 40%, transparent);
-  color: color-mix(in srgb, var(--inspiration-gold) 70%, var(--text-primary));
-}
-
-.inspirationStar {
-  color: var(--text-tertiary);
-}
-
-.inspiration[aria-pressed="true"] .inspirationStar {
-  color: var(--inspiration-gold);
-}
-
-.inspiration:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.inspiration:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .inspiration {
-    transition: none;
-  }
 }
 
 .reason {
@@ -686,9 +509,7 @@
 
 @media (pointer: coarse) {
   .tab,
-  .hpButton,
   .xpButton,
-  .inspiration,
   .rests button,
   .xpForm button,
   .xpForm input,

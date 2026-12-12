@@ -62,7 +62,7 @@ const FIELD_REGIONS: Record<string, string> = {
 };
 
 /** The live field that fixes a path (`weightLb`, `damageDice`, `aliases.1`), or null when none does. */
-export const liveIssueTargetId = (path: string): string | null => {
+const liveIssueTargetId = (path: string): string | null => {
   for (const [prefix, id] of Object.entries(LIST_FIELDS)) {
     if (path === prefix) return id;
     if (path.startsWith(`${prefix}.`)) return `${id}.${path.slice(prefix.length + 1).split(".")[0]}`;
@@ -77,7 +77,7 @@ export const itemFieldRegion = (id: string): string => {
 };
 
 /** The target whose editor fixes a path, or null when none does. */
-export const issueTargetId = (path: string): string | null => {
+const issueTargetId = (path: string): string | null => {
   const id = liveIssueTargetId(path);
   if (id === null) return null;
   return CHIP_LISTS.has(id.split(".")[0]) ? id : itemFieldRegion(id);

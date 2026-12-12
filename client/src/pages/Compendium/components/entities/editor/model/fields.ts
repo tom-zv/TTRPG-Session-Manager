@@ -41,7 +41,7 @@ type EntityParse = FieldParse<EntityDraft, EntityDraftModes>;
 const ok = (patch: Partial<EntityDraft>, modes?: Partial<EntityDraftModes>): EntityParse => ({ ok: true, patch, ...(modes ? { modes } : {}) });
 
 /** A whole number from 0 to `max`, or the message both presentations show. */
-export const parseWholeText = (text: string, max: number): { ok: true; value: number } | { ok: false; message: string } => {
+const parseWholeText = (text: string, max: number): { ok: true; value: number } | { ok: false; message: string } => {
   const value = parseWhole(text, 0, max);
   return value === undefined ? fail(`A whole number from 0 to ${max}.`) : { ok: true, value };
 };
@@ -197,7 +197,7 @@ export const parseSpeedRows = (rows: readonly SpeedRow[], draft: EntityDraft, mo
   return ok({ speeds: next.speeds });
 };
 
-export const STANDARD_CRS: readonly string[] = [
+const STANDARD_CRS: readonly string[] = [
   "0", "1/8", "1/4", "1/2", ...Array.from({ length: 30 }, (_, index) => String(index + 1)),
 ];
 
@@ -232,11 +232,11 @@ export type RecordMode = RecordEntryMode | "none";
 const RECORD_OPTIONS = { saves: SAVE_OPTIONS, skills: SKILL_OPTIONS };
 
 /** The value a save or skill has in a computed mode, or undefined when the key has no ability. */
-export const recordValue = (draft: EntityDraft, field: ProficiencyField, key: string, mode: Exclude<RecordEntryMode, "custom">): number | undefined =>
+const recordValue = (draft: EntityDraft, field: ProficiencyField, key: string, mode: Exclude<RecordEntryMode, "custom">): number | undefined =>
   getRecordDefaultValue(key, RECORD_OPTIONS[field], draft.abilityScores, getProficiencyBonusForCr(draft.cr), mode);
 
 /** A custom modifier's text: required, and within the write contract's text rule. */
-export const recordValueProblem = (value: string): string | undefined => textProblem(value, undefined, true);
+const recordValueProblem = (value: string): string | undefined => textProblem(value, undefined, true);
 
 /**
  * Writes one save or skill: a computed mode recomputes its value, "none" removes it, and a custom
@@ -433,7 +433,7 @@ const DEFENSE_LABELS: Record<DefenseField, string> = {
 export const defenseOptions = (field: DefenseField) => (field === "conditionImmunities" ? conditionOptions() : damageTypeOptions());
 
 /** A defense row's note fits the write contract. */
-export const defenseNoteProblem = (row: DefenseRow): string | undefined => {
+const defenseNoteProblem = (row: DefenseRow): string | undefined => {
   const problem = textProblem(row.note, ENTITY_LIMITS.conditionNote);
   return problem ? `Note for ${row.name.trim().toLowerCase()}: ${problem}` : undefined;
 };
@@ -498,7 +498,7 @@ const defenseRowProblem = (field: DefenseField, row: DefenseRow, draft: EntityDr
 };
 
 /** The draft value for a defense line's rows. A row identical to a stored one keeps that stored entry. */
-export const writeDefenseRows = (field: DefenseField, rows: readonly DefenseRow[], draft: EntityDraft): Partial<EntityDraft> => {
+const writeDefenseRows = (field: DefenseField, rows: readonly DefenseRow[], draft: EntityDraft): Partial<EntityDraft> => {
   if (rows.length === 0 && !draft[field]) return {};
   const stored = draft[field] ?? [];
   const note = (row: DefenseRow) => (row.note.trim() ? { conditionNote: row.note.trim() } : {});
@@ -598,7 +598,7 @@ export type EntryField = {
 export const entryFieldSpec = (field: EntryField): EntityField => ({ ...field, read: draft => field.read(draft) ?? "" });
 
 /** Where the entry with this key is now: its list, its index and its row. */
-export const findEntry = (draft: EntityDraft, key: number): { list: "traits" | "actions"; index: number; row: TextEntryRow } | null => {
+const findEntry = (draft: EntityDraft, key: number): { list: "traits" | "actions"; index: number; row: TextEntryRow } | null => {
   for (const list of ["traits", "actions"] as const) {
     const rows: readonly TextEntryRow[] = draft[list] ?? [];
     const index = rows.findIndex(row => entryKey(row) === key);

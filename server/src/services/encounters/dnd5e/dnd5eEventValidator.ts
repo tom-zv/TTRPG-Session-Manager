@@ -39,7 +39,7 @@ function validConditions(value: unknown): boolean {
   return validPcConditions(carry);
 }
 
-export function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
+function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
   if (!event || typeof event !== "object") return false;
   const e = event as Record<string, unknown>;
   if (!e.values || typeof e.values !== "object" || Array.isArray(e.values)) return false;

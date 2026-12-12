@@ -42,7 +42,7 @@ function castCommand(sheet: PcSheet, rowId: string, spell: PcItemSpell): PcSheet
 const spellLabel = (spell: PcItemSpell) => (spell.level ? `${spell.name} (level ${spell.level})` : spell.name);
 
 /** An item spell, and what its item still needs before it can be cast: being equipped or attuned. */
-export type ItemSpellEntry = { spell: PcItemSpell; needs?: "equipped" | "attuned" };
+type ItemSpellEntry = { spell: PcItemSpell; needs?: "equipped" | "attuned" };
 /** One item's spells. `rolls` only while some of them count, from the calculated sheet. */
 export type ItemSpellGroup = { rowId: string; item: string; rolls?: { attack: number; dc: number }; spells: ItemSpellEntry[] };
 
