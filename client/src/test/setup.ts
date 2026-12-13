@@ -1,9 +1,45 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createRequire } from "node:module";
 import { afterAll, afterEach, aroundEach, beforeAll } from "vitest";
 import {
   attributeFetches, fetchesReachedServer, finishFile, finishTest, refuseFetchesAfterClose, refuseUnhandledFrame, runAsTest, server,
 } from "./msw/server.js";
+
+/*
+ * React runs renders and effects as tasks of its scheduler, one loop shared by every test in the
+ * file. The loop's next turn is a `setImmediate` it schedules only when it is idle, so it carries
+ * the async context of the test that started it: a task the next test queues before that turn runs
+ * would run as the earlier test, and its requests would be refused as that test's late calls. Each
+ * task runs as the code that scheduled it instead, continuations included, so a test's own renders
+ * belong to it while work an earlier test left behind still runs, and is refused, as that test.
+ * React DOM reads the scheduler when it loads, so this runs before Testing Library is imported.
+ */
+type SchedulerCallback = (didTimeout: boolean) => unknown;
+type Scheduler = { unstable_scheduleCallback: (priority: number, callback: SchedulerCallback, options?: unknown) => unknown };
+const tasksInCallerContext = Symbol.for("ttrpg.test.schedulerTasksInCallerContext");
+const bindSchedulerTasks = () => {
+  const fromReactDom = createRequire(createRequire(import.meta.url).resolve("react-dom"));
+  const scheduler: unknown = fromReactDom("scheduler");
+  if (typeof scheduler !== "object" || scheduler === null || !("unstable_scheduleCallback" in scheduler)
+    || typeof scheduler.unstable_scheduleCallback !== "function") {
+    throw new Error("React's scheduler no longer exposes unstable_scheduleCallback; review src/test/setup.ts");
+  }
+  if (tasksInCallerContext in scheduler) return;
+  if (Object.keys(fromReactDom.cache).some(path => /react-dom[\\/]cjs[\\/]react-dom-client\./.test(path))) {
+    throw new Error("React DOM loaded before src/test/setup.ts could bind its scheduler tasks to their tests");
+  }
+  const target = scheduler as Scheduler;
+  const schedule = target.unstable_scheduleCallback;
+  const inContext = (callback: SchedulerCallback, run = AsyncLocalStorage.snapshot()): SchedulerCallback => didTimeout => {
+    const next = run(callback, didTimeout);
+    return typeof next === "function" ? inContext(next as SchedulerCallback, run) : next;
+  };
+  target.unstable_scheduleCallback = (priority, callback, options) => schedule(priority, inContext(callback), options);
+  Object.defineProperty(scheduler, tasksInCallerContext, { value: true });
+};
+bindSchedulerTasks();
+const { cleanup } = await import("@testing-library/react");
 
 // jsdom runs animation frames on its own 16 ms clock, but user-event waits only one macrotask
 // between actions, so a test can act several times inside one frame, which no person can. Code
