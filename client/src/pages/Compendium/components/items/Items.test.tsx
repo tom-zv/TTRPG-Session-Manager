@@ -333,7 +333,7 @@ beforeEach(() => {
   installMatchMedia(1280);
 });
 
-// Drive the catalog debounce without skipping the browser, picker or reference menu's query.
+// Drive the catalog debounce without skipping browser or picker queries.
 const installSearchClock = () => vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
 const searchUser = () => {
   installSearchClock();
@@ -2128,7 +2128,7 @@ describe("The { reference menu in an item description", () => {
 
   test.each(["fine", "coarse"] as const)("typing picks a spell and an item, and Save sends both tags (%s pointer)", async pointer => {
     installMatchMedia(1280, { pointer });
-    const user = searchUser();
+    const user = userEvent.setup();
     const catalog = serveCatalog(CATALOG);
     fireballs();
     const { description } = await openDescription();
@@ -2149,7 +2149,6 @@ describe("The { reference menu in an item description", () => {
 
     // Tab locks the type and picks too; a specific's row names its base printing.
     await user.keyboard(" from {{i{Tab}long");
-    await passSearchDelay();
     await screen.findByRole("option", { name: "Longsword (XPHB)" });
     expect(options()).toEqual(["+1 Longsword (DMG)Longsword (PHB)", "+1 Longsword (DMG)Longsword (XPHB)", "Longsword (PHB)", "Longsword (XPHB)"]);
     await user.keyboard("{ArrowUp}{Tab}");
@@ -2277,7 +2276,7 @@ describe("The { reference menu in an item description", () => {
   });
 
   test("a spell name the index does not know is inserted as written; an item has no such pick", async () => {
-    const user = searchUser();
+    const user = userEvent.setup();
     serveCatalog(CATALOG);
     fireballs();
     const { description } = await openDescription();
@@ -2288,7 +2287,6 @@ describe("The { reference menu in an item description", () => {
     expect(description).toHaveValue("{@spell Moonbeam Glow}");
 
     await user.keyboard(" {{i moonbeam");
-    await passSearchDelay();
     expect(await screen.findByRole("option", { name: "No items match." })).toHaveAttribute("aria-disabled", "true");
     await user.keyboard("{Enter}");
     expect(description).toHaveValue("{@spell Moonbeam Glow} {i moonbeam");
