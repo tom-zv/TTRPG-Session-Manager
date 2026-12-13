@@ -469,6 +469,78 @@ describe("PC option lifecycle", () => {
     expect((await reset(gm, fighter).expect(200)).body).toMatchObject({ origin: "imported", metadata });
   });
 
+  test("two catalog upserts keep an edited package and its homebrew copy, including guarded and pending offers", async () => {
+    const rules = {
+      spellcasting: { progression: "full", preparation: "prepared", bookByLevel: [6, 2], countByLevel: [4, 5] },
+      arcaneRecovery: true, defenses: [{ category: "resistances", value: "cold", grantId: "ward" }],
+    } satisfies PcCatalogMetadata;
+    await importCatalog({ rules });
+    const { gm, member, home, list, detail, replace, visibility, duplicate, reset } = await setup();
+    const id = (await list(gm, { kind: "class", q: "Fighter" })).rows[0].id;
+    const hidden = (await list(gm, { kind: "classFeature", q: "Action Surge", level: 2 })).rows[0].id;
+    await visibility(gm, hidden, true).expect(200);
+    const before = await detail(gm, id);
+    const stored = before.authoring!;
+    expect(stored.metadata).toMatchObject(rules);
+    expect(stored.choices).toContainEqual(expect.objectContaining({
+      label: "Pick a surge", optionIds: [hidden], pendingKeys: ["classFeature:action surge|fighter|xphb|19|xphb"],
+    }));
+    await replace(gm, id, stored).expect(200);
+    expect(await detail(gm, id)).toEqual(before);
+    const edit = {
+      ...stored, metadata: { ...stored.metadata, groups: [{ id: "path", label: "Path", alternatives: [
+        { id: "surge", label: "First path" }, { id: "training", label: "Second path" },
+      ] }] },
+      choices: [
+        ...stored.choices.map(choice => choice.label === "Pick a surge" ? { ...choice, branch: { groupId: "path", alternativeId: "surge" } } : choice),
+        { kind: "proficiency", key: "craft", label: "Craft", count: 1, branch: { groupId: "path", alternativeId: "training" },
+          values: [{ category: "tool", value: "tool:pen", label: "Pen", rank: "proficient" }] },
+      ],
+    };
+    await replace(gm, id, edit).expect(200);
+    // The ordinary token editor can replace a sole value with a plain label. Its old key
+    // must not silently acquire a different meaning for a character's saved answer.
+    const stripped = edit.choices.map(choice => choice.key === "craft" ? { ...choice, values: [{ value: "ink", label: "Ink" }] } : choice);
+    await replace(gm, id, { ...edit, choices: stripped }).expect(400);
+    expect((await detail(gm, id)).authoring).toEqual(edit);
+    const copy = (await duplicate(gm, id, { name: "House guard" }).expect(201)).body as PcCatalogOptionDetail;
+    expect(copy.placement?.hidden).toBe(true);
+    await visibility(gm, copy.id, false).expect(200);
+    const next = { ...rules, attunementLimit: 4 };
+    for (let run = 0; run < 2; run++) {
+      await importCatalog({ rules: next, revision: "errata" });
+      expect((await detail(gm, id)).authoring).toEqual(edit);
+      expect((await detail(gm, copy.id)).authoring).toEqual({ ...edit, name: "House guard", source: "homebrew" });
+      for (const target of [id, copy.id]) {
+        const player = await detail(member, target, home.id);
+        expect(player).not.toHaveProperty("authoring");
+        expect(player.sections).not.toContainEqual({ text: "See Hidden maneuver in the progression." });
+        expect(player.choices.some(choice => choice.label === "Pick a surge")).toBe(false);
+        expect(player.references.some(reference => reference.option.id === hidden)).toBe(false);
+      }
+    }
+    await reset(gm, id).expect(200);
+    expect((await detail(gm, id)).authoring).toEqual({ ...stored, metadata: { ...stored.metadata, ...next } });
+    expect((await detail(gm, copy.id)).authoring!.choices).toEqual(edit.choices);
+  });
+
+  test("conflicting destinations, ambiguous groups and overlong tables never replace an option or its links", async () => {
+    const { gm, idOf, detail, replace } = await imported();
+    const id = idOf("class", "Fighter");
+    const before = await detail(gm, id);
+    const priorLinks = await links(id);
+    const group = { id: "path", label: "Path", alternatives: [{ id: "one", label: "First" }, { id: "two", label: "Second" }] };
+    for (const invalid of [
+      { choices: [{ kind: "proficiency", key: "craft", label: "Craft", count: 1, values: [{ category: "tool", value: "save:cha", label: "Charisma" }] }] },
+      { metadata: { groups: [group, group] } },
+      { metadata: { spellcasting: { progression: "full", preparation: "prepared", bookByLevel: Array<number>(21).fill(2) } } },
+    ]) {
+      await replace(gm, id, { kind: "class", name: "Changed", description: "New text.", ...invalid }).expect(400);
+      expect(await detail(gm, id)).toEqual(before);
+      expect(await links(id)).toEqual(priorLinks);
+    }
+  });
+
   test("creating, editing and duplicating an option registers an unknown source as homebrew", async () => {
     const { http, gm, create, replace, duplicate } = await setup();
     const option = await create({ ...globalOption, source: "TIDEVALE" });
