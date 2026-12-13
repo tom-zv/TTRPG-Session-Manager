@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { AcquireCatalog } from "../features/acquireDraft.js";
 import { RUNE_IDS, runeguard as runeguardOption, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { withFinishedOrigin } from "../testSupport/fixtures.js";
+import { acquireAsServer } from "../testSupport/realShapes.js";
 import { buildStatus, openDecisions } from "./buildStatus.js";
 
 // Tamsin is a milestone Runeguard 3 with no level records. Her Origin has nothing left to choose (a background and a
@@ -337,5 +339,62 @@ describe("every unfinished Origin row is counted once (D17, P5-U12)", () => {
       choices: [{ kind: "proficiency", key: "language-1", label: "Choose a language", count: 1, values: [{ value: "dwarvish", label: "Dwarvish" }, { value: "giant", label: "Giant" }] }],
     });
     expect(named(confirmedElf(), catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, oldElf]))).toEqual(["scores", "line:language-1"]);
+  });
+});
+
+// ─── One answer per optional-feature progression (05) ─────────────────────────
+
+/**
+ * The XPHB Battle Master as the import gives it since step 05, written out: the subclass asks Maneuvers (MV:B) 3, 2, 2, 2
+ * at 3, 7, 10 and 15, and its Maneuver Options names the maneuvers as mentions and asks nothing. `listedBefore` is that
+ * feature as the import gave it before: a second choice of three from the same maneuvers.
+ */
+describe("a held Battle Master asks its maneuvers once (05)", () => {
+  const FIGHTER = "fighter" as PcClassId;
+  const identity = ({ id, kind, name, source, origin, level }: PcCatalogOptionDetail) => ({ id, kind, name, source, origin, ...(level !== undefined ? { level } : {}) });
+  const fighter = originOption({ id: 760, kind: "class", name: "Fighter", source: "XPHB", metadata: { subclassEntryLevel: 3, hitDie: { count: 1, faces: 10 } } });
+  const maneuvers = ["Ambush", "Parry", "Rally", "Riposte", "Trip Attack"].map((name, index) => originOption({ id: 761 + index, kind: "optionalFeature", name, source: "XPHB", families: ["MV:B"] }));
+  const listed = originOption({ id: 766, kind: "subclassFeature", name: "Maneuver Options", source: "XPHB", level: 3,
+    references: maneuvers.map(target => ({ relation: "mention" as const, option: identity(target) })) });
+  const listedBefore: PcCatalogOptionDetail = { ...listed,
+    choices: [{ kind: "catalog", key: "options-2", label: "Choose features", count: 3, options: maneuvers.map(identity) }],
+    references: maneuvers.map(target => ({ relation: "feature" as const, option: identity(target) })) };
+  const combat = originOption({ id: 767, kind: "subclassFeature", name: "Combat Superiority", source: "XPHB", level: 3 });
+  const heading = originOption({ id: 768, kind: "subclassFeature", name: "Battle Master", source: "XPHB", level: 3,
+    references: [combat, listed].map(child => ({ relation: "feature" as const, option: identity(child) })) });
+  const master = originOption({ id: 771, kind: "subclass", name: "Battle Master", source: "XPHB", parent: identity(fighter),
+    references: [{ relation: "progression", option: identity(heading), level: 3 }],
+    choices: [[3, 3], [7, 2], [10, 2], [15, 2]].map(([level, count]) =>
+      ({ kind: "optionalFeature" as const, key: `optionalfeatureProgression-1-${level}`, label: "Maneuvers", count, filter: { families: ["MV:B"] }, level })) });
+  const options = (list = listed) => [fighter, ...maneuvers, list, combat, heading, master];
+  const threePicks = [{ key: "optionalfeatureProgression-1-3", selections: maneuvers.slice(0, 3).map(target => ({ key: `new-${target.id}`, label: target.name, catalogId: target.id })) }];
+
+  /** Fighter 3 · Battle Master with Ambush, Parry and Rally, saved as the Level 3 stop saves it (every ticked line). */
+  function battleMaster(level: number, list = listed): PcBuild {
+    const byId = new Map(options(list).map(entry => [entry.id, entry]));
+    const classes = [{ id: FIGHTER, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(master), level: 3, hitDie: 10 as const }];
+    let current: PcBuild = { ...build, startingClassId: FIGHTER, classes, features: [], spellSources: [], pools: [],
+      levels: [1, 2, 3].map(at => ({ level: at, classId: FIGHTER, hp: { method: "average" as const, value: 6 }, spells: [] })) };
+    for (const [option, selections] of [[master, threePicks], [heading, undefined], [combat, undefined], [list, undefined]] as const) {
+      const context = { build: current, entity: runeguardTamsin.entity, classId: FIGHTER, characterLevel: 3, ...(selections ? { selections } : {}) };
+      const keys = resolveAcquirePlan(option, context).lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      current = acquireAsServer(current, runeguardTamsin.entity, [{ optionId: option.id, classId: FIGHTER, keys, ...(selections ? { selections } : {}) }], byId);
+    }
+    return { ...current, classes: current.classes.map(entry => ({ ...entry, level })),
+      levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: FIGHTER, hp: { method: "average" as const, value: 6 }, spells: [] })) };
+  }
+  const openIn = (subject: PcBuild, list = listed) => openDecisions(subject, runeguardTamsin.entity, catalogOf(options(list)))
+    .decisions.map(decision => [decision.stop, decision.label]);
+
+  test("Fighter 3 holds three maneuvers and nothing is open; at Fighter 7 Maneuvers is open once", () => {
+    const three = battleMaster(3);
+    const held = three.features.filter(feature => maneuvers.some(target => target.id === feature.source.catalogId));
+    expect(held.map(feature => [feature.name, feature.from?.choice])).toEqual(["Ambush", "Parry", "Rally"].map(name => [name, "optionalfeatureProgression-1-3"]));
+    expect(openIn(three)).toEqual([]);
+    expect(openIn(battleMaster(7))).toEqual([["level:7", "Maneuvers"]]);
+  });
+
+  test("the list as imported before 05 asks a second time on the same stop", () => {
+    expect(openIn(battleMaster(3, listedBefore), listedBefore)).toEqual([["level:3", "Choose features"]]);
   });
 });
