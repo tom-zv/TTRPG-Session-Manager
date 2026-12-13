@@ -64,6 +64,8 @@ const groupName = (group: UpstreamRecord) => `${typeof group.name === "string" ?
 export interface OptionList {
   /** The key of the choice the entry became (`options-…`): a catalog choice when counted, otherwise a manual one. */
   key: string;
+  /** The entry's own name (a separately named drill), absent for an unnamed list. */
+  name?: string;
   count?: number;
   positions: number[];
 }
@@ -73,21 +75,26 @@ export interface ProgressionListMatch {
   owner: string;
   feature: string;
   list: string;
+  /** The list's own name; every audited list is unnamed. */
+  name?: string;
   group: string;
   level: number;
   /** Absent: an uncounted list that only adds options to the family (Tasha's Maneuver Options). */
   count?: number;
 }
 
-const auditKey = ({ owner, feature, list, group, level }: ProgressionListMatch) => `${owner} > ${feature} > ${list} = ${group} @${level}`;
+/** A list is identified by its position (`options-2`) and its own name: a named list never takes an unnamed one's place. */
+const auditKey = ({ owner, feature, list, name, group, level }: ProgressionListMatch) =>
+  `${owner} > ${feature} > ${list}${name === undefined ? "" : ` named ${JSON.stringify(name)}`} = ${group} @${level}`;
 const audit = (entries: ReadonlyArray<readonly [owner: string, feature: string, list: string, group: string, level: number]>) =>
   new Set(entries.map(([owner, feature, list, group, level]) => auditKey({ owner, feature, list, group, level })));
 
 /**
  * The duplicates confirmed against the pinned 5etools data (step 05's enumeration): owner printing, the feature
- * that shows the list, the list, the owner's progression group and the level. A list that matches a progression
- * by count, family and level but is not named here keeps its own choice: another list of the same family on the
- * same feature or level (a separately named drill) is an independent decision.
+ * that shows the list, the list (its position, all of them unnamed), the owner's progression group and the level.
+ * A list that matches a progression by count, family and level but is not named here keeps its own choice: another
+ * list of the same family on the same feature or level (a separately named drill) is an independent decision, and
+ * a list that another entry has shifted from its audited position cannot be verified.
  */
 const AUDITED_DUPLICATES = audit([
   ["class:warlock|wow", "classFeature:eldritch invocation options|warlock|xphb|1|xphb", "options-2", "Eldritch Invocations [EI]", 1],
@@ -176,7 +183,7 @@ export function matchProgressionList(
     });
     const gained = gainedAt(group, level);
     if (!covers || (list.count === undefined ? gained <= 0 : gained !== list.count)) return [];
-    return [{ owner: owner.key, feature: feature.key, list: list.key, group: groupName(group), level, count: list.count }];
+    return [{ owner: owner.key, feature: feature.key, list: list.key, name: list.name, group: groupName(group), level, count: list.count }];
   });
 }
 
@@ -187,9 +194,10 @@ const audited = (match: ProgressionListMatch) => (match.count === undefined ? AU
  * mentions so the feature no longer grants every listed option. A list is a duplicate when every class or subclass
  * that reaches its feature, in the plan or outside it, does so through its own progression at a level where one of
  * its optional-feature groups matches the list (`matchProgressionList`) and the audit confirms that owner, feature,
- * list, group and level. Anything else that reaches the feature (a feat, an option outside any progression, an owner
- * the plan leaves out without the progression), an unconfirmed or independent list, or a different count, level or
- * family keeps the list as it was.
+ * list (position and name), group and level. Anything else that reaches the feature (a feat, an option outside any
+ * progression, an owner the plan leaves out without the progression), an unconfirmed, shifted or independent list, a
+ * list whose name another list of the feature shares (which of them is meant is ambiguous), or a different count,
+ * level or family keeps the list as it was.
  */
 export function consolidateOptionalProgressions(inputs: ProgressionInputs): void {
   const { rows, listsOf } = inputs;
@@ -230,40 +238,12 @@ export function consolidateOptionalProgressions(inputs: ProgressionInputs): void
     const featureReaches = reachesOf(feature.key);
     if (!featureReaches.length) continue;
     for (const list of lists) {
+      if (lists.some(other => other !== list && other.name === list.name)) continue;
       const verified = featureReaches.every(reach => reach.owner !== undefined
         && matchProgressionList(reach.owner, reach.level, feature, list, planned, inputs).some(audited));
       if (!verified) continue;
       feature.content.choices = feature.content.choices.filter(choice => choice.key !== list.key);
       for (const position of list.positions) feature.references[position] = { relation: "mention", target: feature.references[position].target };
     }
-  }
-}
-
-/**
- * A progression whose `required` option is granted outright (2014 Four Elements: Elemental Attunement at 3) must
- * not offer that option again as a free pick, at that level or any later one. A family filter cannot leave one
- * option out, so each of the group's free picks lists its planned options exactly, the required ones left out:
- * links that a choice offers and only a pick grants. The choice keeps its key, label, count and level, so it stays
- * the same owner's answer. With fewer planned options than a pick needs, the family choice is kept.
- */
-export function excludeRequiredFromFreePicks(inputs: Pick<ProgressionInputs, "rows" | "groupsOf" | "keyOf">): void {
-  const { rows } = inputs;
-  const optionals = rows.filter(row => row.kind === "optionalFeature")
-    .sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
-  for (const owner of rows) {
-    if (!OWNER_KINDS.has(owner.kind)) continue;
-    inputs.groupsOf(owner).forEach((group, index) => {
-      const required = requiredKeys(group, inputs.keyOf);
-      if (!required.size) return;
-      const families = familiesOf(group);
-      const eligible = optionals.filter(row => !required.has(row.key) && row.families.some(family => families.includes(family)));
-      const prefix = `optionalfeatureProgression-${index + 1}-`;
-      let positions: number[] | undefined;
-      owner.content.choices = owner.content.choices.map(choice => {
-        if (choice.kind !== "optionalFeature" || !choice.key.startsWith(prefix) || eligible.length < choice.count) return choice;
-        positions ??= eligible.map(row => owner.references.push({ relation: "feature", target: { kind: row.kind, key: row.key } }) - 1);
-        return { kind: "catalog", key: choice.key, label: choice.label, count: choice.count, level: choice.level, positions: [...positions] };
-      });
-    });
   }
 }

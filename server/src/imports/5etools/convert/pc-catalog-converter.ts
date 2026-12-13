@@ -12,7 +12,7 @@ import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
 import { ITEM_COPY_PROFILE, resolveCopies, type UpstreamRecord } from "./copy.js";
 import { asArray, isRecord, titleCase, uniqueBy } from "./primitives.js";
-import { consolidateOptionalProgressions, excludeRequiredFromFreePicks, progressionSteps, requiredByLevel, type OptionList } from "./optionalProgression.js";
+import { consolidateOptionalProgressions, progressionSteps, requiredByLevel, type OptionList } from "./optionalProgression.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { render5eToolsText, renderEntry } from "./text-renderer.js";
 
@@ -938,7 +938,7 @@ function normalizeSections(entries: unknown, context: NormalizeContext): PcCatal
       const count = integer(entry.count);
       const positions = context.row.references.slice(start).flatMap((ref, offset) => ref.relation === "feature" ? [start + offset] : []);
       const label = text(entry.name) ?? "Choose features";
-      if (positions.length && positions.length === asArray(entry.entries).length) context.optionLists.push({ key: `options-${key}`, count, positions });
+      if (positions.length && positions.length === asArray(entry.entries).length) context.optionLists.push({ key: `options-${key}`, name: text(entry.name), count, positions });
       if (count && positions.length && positions.length === asArray(entry.entries).length) {
         context.row.content.choices.push({ kind: "catalog", key: `options-${key}`, label, count, positions });
       } else {
@@ -1556,13 +1556,11 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     return scratch.invalid.some(issue => issue.label === parentKey) ? undefined : row;
   });
 
-  const progressions = {
+  consolidateOptionalProgressions({
     rows: plan.rows,
     groupsOf: (row: PcCatalogImportRow) => records(index.get(row.key)?.normalized.optionalfeatureProgression),
     keyOf: (uid: string) => decodeUid("optionalFeature", uid)?.key,
-  };
-  consolidateOptionalProgressions({
-    ...progressions, listsOf: optionLists,
+    listsOf: optionLists,
     // Owners and features of the input that the plan leaves out still reach the shared features they link.
     outside: () => {
       const inPlan = new Set(plan.rows.map(row => row.key));
@@ -1572,7 +1570,6 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
       });
     },
   });
-  excludeRequiredFromFreePicks(progressions);
   // A list the progression answers is no longer an unsupported entry.
   const mixed = new Set(plan.rows.filter(row => row.content.choices.some(choice => choice.kind === "manual" && choice.key.startsWith("options-"))).map(row => row.key));
   plan.unsupported = plan.unsupported.filter(issue => issue.message !== MIXED_OPTIONS || mixed.has(issue.label) || !optionLists.has(issue.label));
