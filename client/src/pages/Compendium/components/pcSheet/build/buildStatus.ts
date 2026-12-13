@@ -252,7 +252,9 @@ function recordOf(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build:
     case "lineage":
     case "variant":
     case "catalog":
-      return counted(linkedPicks(build, choice).map(feature => feature.name), choice.count);
+      // A pick this origin made for another of its choices over the same targets (an earlier level's discipline) answers that one only.
+      return counted(linkedPicks(build, choice).filter(feature => !(owner && feature.from?.ref === owner && feature.from.choice !== choice.key))
+        .map(feature => feature.name), choice.count);
     case "optionalFeature":
       return counted(build.features.filter(feature => owner && feature.from?.ref === owner && feature.from.choice === choice.key)
         .map(feature => feature.name), choice.count);

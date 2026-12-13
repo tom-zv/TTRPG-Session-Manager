@@ -1175,31 +1175,54 @@ describe("an optional-feature progression is the one answer (05)", () => {
     expect(resolveAcquirePlan(adept, { build: state.build, entity: state.entity, characterLevel: 3 }).lines.filter(line => line.unticked === "choice").map(line => line.label)).toEqual(["Maneuvers"]);
   });
 
-  test("Way of the Four Elements: Elemental Attunement once with one free pick at 3, still once after a replay, and gone with the subclass", () => {
+  test("Way of the Four Elements: Elemental Attunement once with one free pick at 3, a pick of its own at 6, Undo back to 3, a replay, and gone with the subclass", () => {
     const monkId = "monk" as PcClassId;
     const monk = option(780, "class", "Monk", { metadata: { subclassEntryLevel: 3, hitDie: { count: 1, faces: 8 } } });
-    const [attunement, fangs] = ["Elemental Attunement", "Fangs of the Fire Snake"].map((name, index) => option(781 + index, "optionalFeature", name, { families: ["ED"] }));
-    const disciplines = option(783, "subclassFeature", "Elemental Disciplines", { level: 3,
-      references: [attunement, fangs].map(target => ({ relation: "mention" as const, option: identity(target) })) });
+    const [attunement, fangs, whip] = ["Elemental Attunement", "Fangs of the Fire Snake", "Water Whip"]
+      .map((name, index) => option(781 + index, "optionalFeature", name, { families: ["ED"] }));
+    const disciplines = option(785, "subclassFeature", "Elemental Disciplines", { level: 3,
+      references: [attunement, fangs, whip].map(target => ({ relation: "mention" as const, option: identity(target) })) });
+    // As imported since 05-R4: Attunement is a level-3 grant, and each free pick links the other disciplines exactly.
+    const free = [fangs, whip].map(identity);
     const tradition = option(784, "subclass", "Way of the Four Elements", {
-      parent: identity(monk), references: [gains(3, disciplines), { relation: "grant", option: identity(attunement), level: 3 }],
-      choices: [3, 6, 11, 17].map(level => asks(`optionalfeatureProgression-1-${level}`, level, 1, ["ED"], "Elemental Disciplines")),
+      parent: identity(monk),
+      references: [gains(3, disciplines), { relation: "grant", option: identity(attunement), level: 3 }, ...free.map(target => ({ relation: "feature" as const, option: target }))],
+      choices: [3, 6, 11, 17].map(level => ({ kind: "catalog" as const, key: `optionalfeatureProgression-1-${level}`, label: "Elemental Disciplines", count: 1, options: free, level })),
     });
-    const monkCatalog = new Map([monk, attunement, fangs, disciplines, tradition].map(row => [row.id, row]));
+    const monkCatalog = new Map([monk, attunement, fangs, whip, disciplines, tradition].map(row => [row.id, row]));
     const start: State = { build: withClasses([{ id: monkId, origin: pcBuildOrigin(monk), subclass: pcBuildOrigin(tradition), level: 3, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
-    const selections = [{ key: "optionalfeatureProgression-1-3", selections: [pick(fangs)] }];
-    const before = resolveAcquirePlan(tradition, { build: start.build, entity: ENTITY, classId: monkId, characterLevel: 3 }).lines;
-    expect(before.filter(line => line.unticked === "choice").map(line => line.label)).toEqual(["Elemental Disciplines"]);
-    const taken = acquire(tradition, start, { classId: monkId, selections }, monkCatalog);
-    const disciplinesOf = (build: PcBuild) => build.features.filter(entry => entry.source.catalogId === attunement.id || entry.source.catalogId === fangs.id).map(entry => entry.name);
-    expect(disciplinesOf(taken.build)).toEqual(["Elemental Attunement", "Fangs of the Fire Snake"]);
+    const at3 = [{ key: "optionalfeatureProgression-1-3", selections: [pick(fangs)] }];
+    const openAt = (state: State, selections: PcFeatureChoice[] = []) => resolveAcquirePlan(tradition, {
+      build: state.build, entity: ENTITY, classId: monkId, characterLevel: pcTotalLevel(state.build), selections,
+    }).lines.filter(line => line.unticked === "choice").map(line => line.label);
+    const disciplinesOf = (build: PcBuild) => build.features.filter(entry => [attunement, fangs, whip].some(target => target.id === entry.source.catalogId))
+      .map(entry => [entry.name, entry.from?.choice ?? "granted"]);
+
+    expect(openAt(start)).toEqual(["Elemental Disciplines"]);
+    const taken = acquire(tradition, start, { classId: monkId, selections: at3 }, monkCatalog);
+    expect(disciplinesOf(taken.build)).toEqual([["Elemental Attunement", "granted"], ["Fangs of the Fire Snake", "optionalfeatureProgression-1-3"]]);
     // Attunement is given, not picked: one pick completes level 3.
-    expect(resolveAcquirePlan(tradition, { build: taken.build, entity: ENTITY, classId: monkId, characterLevel: 3, selections }).lines
-      .filter(line => line.unticked === "choice")).toEqual([]);
-    const replayed = acquire(tradition, taken, { classId: monkId, selections }, monkCatalog);
-    expect(disciplinesOf(replayed.build)).toEqual(["Elemental Attunement", "Fangs of the Fire Snake"]);
-    const cleared = applyPlan(replayed, plan(replayed, { kind: "subclass", classId: monkId }, monkCatalog));
+    expect(openAt(taken, at3)).toEqual([]);
+    const replayed = acquire(tradition, taken, { classId: monkId, selections: at3 }, monkCatalog);
+    expect(disciplinesOf(replayed.build)).toEqual(disciplinesOf(taken.build));
+
+    // Monk 6 asks one more of its own; the level-3 pick does not answer it.
+    const six = atLevel(replayed, 6);
+    expect(openAt(six, at3)).toEqual(["Elemental Disciplines"]);
+    const at6 = [...at3, { key: "optionalfeatureProgression-1-6", selections: [pick(whip)] }];
+    const withSix = acquire(tradition, six, { classId: monkId, selections: at6 }, monkCatalog);
+    expect(disciplinesOf(withSix.build)).toEqual([...disciplinesOf(taken.build), ["Water Whip", "optionalfeatureProgression-1-6"]]);
+    expect(openAt(withSix, at6)).toEqual([]);
+
+    // Undo back to 3 takes only the level-6 pick; Attunement and the level-3 pick stay.
+    const undo = plan(withSix, { kind: "removeLevels", fromLevel: 4 }, monkCatalog);
+    expect(labels(undo.removes, "feature")).toEqual(["Water Whip"]);
+    const three = applyPlan(withSix, undo);
+    expect(disciplinesOf(three.build)).toEqual(disciplinesOf(taken.build));
+
+    const cleared = applyPlan(three, plan(three, { kind: "subclass", classId: monkId }, monkCatalog));
     expect(disciplinesOf(cleared.build)).toEqual([]);
     expect(cleared.build.features).toEqual([]);
+    expect(validatePcBuild(cleared.build)).toEqual([]);
   });
 });

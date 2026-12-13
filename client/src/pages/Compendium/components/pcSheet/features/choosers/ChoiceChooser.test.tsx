@@ -319,3 +319,28 @@ describe("the feat chooser", () => {
     expect(screen.getByRole("checkbox", { name: "Magic Initiate (Cleric)" })).not.toBeChecked();
   });
 });
+
+// 05-R4: a Way of the Four Elements free discipline as the import gives it, linking the family's disciplines except the
+// granted Elemental Attunement. A GM read marks a discipline hidden from players; a player read omits it.
+describe("a free discipline that leaves out the granted one", () => {
+  const discipline = (id: number, name: string, hidden?: true) => ({ id, kind: "optionalFeature" as const, name, source: "PHB", origin: "imported" as const, ...(hidden ? { hidden } : {}) });
+  const definition = (hiddenWhip?: true): PcCatalogChoice => ({
+    kind: "catalog", key: "optionalfeatureProgression-1-6", label: "Elemental Disciplines", count: 1, level: 6,
+    options: [discipline(782, "Fangs of the Fire Snake"), discipline(783, "Water Whip", hiddenWhip)],
+  });
+
+  test("offers only the linked disciplines, never Elemental Attunement or one hidden from players, and saves the one chosen", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser(definition(true));
+    expect(screen.getAllByRole("button").map(button => button.textContent)).toEqual(["Fangs of the Fire Snake"]);
+    expect(screen.queryByText(/Elemental Attunement|Water Whip/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Fangs of the Fire Snake" }));
+    expect(saved().choices).toEqual([{ key: "optionalfeatureProgression-1-6", selections: [{ key: "new-782", label: "Fangs of the Fire Snake", catalogId: 782 }] }]);
+  });
+
+  test("a held pick stays chosen after a reload", () => {
+    renderChooser(definition(), { answers: [{ key: "optionalfeatureProgression-1-6", selections: [{ key: "pick-1", label: "Water Whip", catalogId: 783 }] }] });
+    expect(screen.getByRole("button", { name: "Water Whip" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("1 of 1 chosen")).toBeInTheDocument();
+  });
+});
