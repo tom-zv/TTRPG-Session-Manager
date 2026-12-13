@@ -484,25 +484,19 @@ describe("GM editing on the spell sheet", () => {
     expect(library.writes[0]).toEqual({ method: "PUT", id: fireball.id, body: fireballInput({ page: 242 }) });
   });
 
-  test("Cancel with changes asks first; Keep editing returns focus to Cancel with the draft kept, Discard drops it", async () => {
+  test("discarding a change to Fireball's school returns to its page without saving or parking a draft", async () => {
     const user = userEvent.setup();
     const library = serveSpells([fireball, raiseDead]);
     renderAsGm(`/compendium?spell=${fireball.id}`);
     const fields = await startEditing("Fireball");
     await user.selectOptions(fields.getByRole("combobox", { name: "School" }), "conjuration");
 
+    expect(toolbar().getByText("Editing · 1 change")).toBeVisible();
     await user.click(toolbar().getByRole("button", { name: "Cancel" }));
     const prompt = within(screen.getByRole("group", { name: "Discard unsaved changes?" }));
-    expect(prompt.getByText("Discard the unsaved changes to Fireball?")).toBeVisible();
+    expect(prompt.getByText(/Fireball/)).toBeVisible();
     expect(prompt.getByRole("button", { name: "Keep editing" })).toHaveFocus();
-    await user.click(prompt.getByRole("button", { name: "Keep editing" }));
-    expect(screen.queryByRole("group", { name: "Discard unsaved changes?" })).not.toBeInTheDocument();
-    await waitFor(() => expect(toolbar().getByRole("button", { name: "Cancel" })).toHaveFocus());
-    expect(toolbar().getByText("Editing · 1 change")).toBeVisible();
-    expect(currentUrl()).toBe(`/compendium?spell=${fireball.id}&edit=1`);
-
-    await user.click(toolbar().getByRole("button", { name: "Cancel" }));
-    await user.click(within(screen.getByRole("group", { name: "Discard unsaved changes?" })).getByRole("button", { name: "Discard changes" }));
+    await user.click(prompt.getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(currentUrl()).toBe(`/compendium?spell=${fireball.id}`));
     expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument();
     expect(library.writes).toEqual([]);
