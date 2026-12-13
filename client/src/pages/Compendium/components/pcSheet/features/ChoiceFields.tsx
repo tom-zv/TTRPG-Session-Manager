@@ -1,4 +1,4 @@
-import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
 import { ChoiceChooser } from "./choosers/ChoiceChooser.js";
 import type { ChoiceDraft, ChoiceDrafts } from "./choosers/draft.js";
@@ -103,13 +103,15 @@ type ChoiceFieldsProps = {
   errors?: Record<string, string>;
   /** The character's scores before these choices, so ability tiles show what they become. */
   scores?: Partial<Record<PcAbility, number>>;
+  /** The option the choices are on (`ChoiceChooser`'s `owner`). */
+  owner?: Pick<PcCatalogOptionDetail, "references">;
 };
 
 /**
  * A catalog option's choices (surfaces U9), each under its legend as the chooser for its kind. It only
  * presents them; the save's validators and the server decide what is accepted.
  */
-export function ChoiceFields({ definitions, value, onChange, errors = {}, scores }: ChoiceFieldsProps) {
+export function ChoiceFields({ definitions, value, onChange, errors = {}, scores, owner }: ChoiceFieldsProps) {
   if (definitions.length === 0) return null;
   return (
     <div className={styles.choices}>
@@ -129,6 +131,7 @@ export function ChoiceFields({ definitions, value, onChange, errors = {}, scores
               onChange={(draft: ChoiceDraft) => onChange({ ...value, [definition.key]: { ...draft, dirty: true } })}
               error={error}
               scores={scores}
+              owner={owner}
             />
           </fieldset>
         );

@@ -340,6 +340,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           held={has.held}
           heldSpells={has.spells}
           disabled={command.locked}
+          owner={node.option}
         />
       );
     } else if (view?.state === "add") {

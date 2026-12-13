@@ -94,7 +94,7 @@ function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => 
         else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
       }}
     >
-      <ChoiceFields definitions={definitions} value={value} onChange={setDrafts} errors={errors} />
+      <ChoiceFields definitions={definitions} value={value} onChange={setDrafts} errors={errors} owner={load.data} />
       {unavailable && <p className={styles.error} role="alert">No longer available. A chosen option was hidden or removed; nothing was saved.</p>}
       <SaveFeedback save={save} />
       <div className={styles.actions}>

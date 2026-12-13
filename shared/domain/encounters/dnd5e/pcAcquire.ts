@@ -275,6 +275,24 @@ export function pcFeatureChoiceAnswered(build: PcBuild, option: PcCatalogOptionD
   return !build.spellSources.some(source => ownSource(option, `feature:${feature.id}`)(source) && source.ability === undefined);
 }
 
+/** The key prefix of a class's or subclass's optional-feature progression picks (`optionalfeatureProgression-<group>-<level>`). */
+const PROGRESSION_PICK = "optionalfeatureProgression-";
+
+/**
+ * What one of an owner's optional-feature progression picks cannot take: the optional features of the pick's families
+ * that the owner grants outright (its `grant` links, the 2014 Way of the Four Elements' Elemental Attunement). The pick
+ * keeps the live family otherwise. Only links this read can see count, so an unavailable target is never named, and
+ * no other choice, owner or family is affected.
+ */
+export function pcProgressionGrantIds(owner: Pick<PcCatalogOptionDetail, "references">, choice: PcCatalogChoice): ReadonlySet<number> {
+  if (choice.kind !== "optionalFeature" || !choice.key.startsWith(PROGRESSION_PICK)) return new Set();
+  const { families } = choice.filter;
+  return new Set(owner.references
+    .filter(({ relation, option }) => relation === "grant" && option.kind === "optionalFeature" && !option.hidden
+      && (option.families ?? []).some(family => families.includes(family)))
+    .map(reference => reference.option.id));
+}
+
 /** Whether the option's spells belong to its class's own spell source. */
 function castsWithClass(option: PcCatalogOptionDetail, entry: PcClass | undefined): entry is PcClass {
   if (!entry || !CLASS_KINDS.includes(option.kind)) return false;

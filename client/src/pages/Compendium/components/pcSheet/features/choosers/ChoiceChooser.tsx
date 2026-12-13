@@ -1,5 +1,6 @@
 import { useId } from "react";
-import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { RichText } from "../../../RichText/RichText.js";
 import { AbilityChooser } from "./AbilityChooser.js";
@@ -31,6 +32,8 @@ export type ChoiceChooserProps = {
    */
   held?: { skills: ReadonlySet<string>; proficiencies: ReadonlySet<string> };
   disabled?: boolean;
+  /** The option the choice is on: a progression pick never offers what it grants outright (`pcProgressionGrantIds`). */
+  owner?: { references: PcCatalogOptionDetail["references"] };
 };
 
 /**
@@ -38,7 +41,7 @@ export type ChoiceChooserProps = {
  * option list, or a text box for what the import cannot express. It presents only; the save's
  * validators and the server decide what is accepted.
  */
-export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, disabled }: ChoiceChooserProps) {
+export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, disabled, owner }: ChoiceChooserProps) {
   const textId = useId();
   const setPicks = (picks: Pick[]) => onChange({ ...draft, picks, dirty: true });
   let body;
@@ -73,7 +76,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     }
     case "feat":
     case "optionalFeature":
-      body = <OptionChooser definition={definition} picks={draft.picks} onChange={setPicks} disabled={disabled} />;
+      body = <OptionChooser definition={definition} picks={draft.picks} onChange={setPicks} disabled={disabled} exclude={owner && pcProgressionGrantIds(owner, definition)} />;
       break;
     case "spell":
       body = (

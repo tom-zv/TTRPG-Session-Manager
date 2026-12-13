@@ -209,7 +209,7 @@ function TextOnlyAcquireForm({ detail, onDone, onCancel }: AcquireOptionFormProp
           This adds the {CATALOG_KIND_LABELS[detail.kind].toLowerCase()}'s text only. To get what it grants, choose it in Build.
         </p>
       )}
-      <ChoiceFields definitions={detail.choices} value={drafts} onChange={setDrafts} errors={errors} />
+      <ChoiceFields definitions={detail.choices} value={drafts} onChange={setDrafts} errors={errors} owner={detail} />
       {unavailable ? (
         <p className={styles.error} role="alert">No longer available. This option was hidden or removed after you opened it; nothing was added.</p>
       ) : (

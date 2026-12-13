@@ -4,7 +4,7 @@ import type { PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference } fro
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
-  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcAcquireChoices, pcExpertiseSkills, pcOtherGrants, pcWithOriginAnswers, refreshPcOrigin,
+  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcAcquireChoices, pcExpertiseSkills, pcOtherGrants, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
   resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
@@ -835,5 +835,32 @@ describe("species and lineage walking speed marks (P8-speed)", () => {
     expect(fresh(woodElf, differing.build, { entity, characterLevel: 1 }).find(line => line.kind === "speed")).toMatchObject({
       apply: { kind: "speed", mode: "walk", distance: 35 },
     });
+  });
+});
+
+// 05-R4/R5: an owner's progression picks stay its live family, less the optional features it grants outright (the 2014
+// Way of the Four Elements' Elemental Attunement). Only visible grants of the pick's families count, and only for its
+// progression picks.
+describe("what an owner's progression picks leave out (05)", () => {
+  const discipline = (id: number, name: string, families = ["ED"]) => option(id, "optionalFeature", name, { families });
+  const attunement = discipline(901, "Elemental Attunement");
+  const tradition = (references: PcCatalogReference[]) => option(900, "subclass", "Way of the Four Elements", { references });
+  const pickAt = (level: number, families = ["ED"]) =>
+    ({ kind: "optionalFeature" as const, key: `optionalfeatureProgression-1-${level}`, label: "Elemental Disciplines", count: 1, filter: { families }, level });
+  const granted = { relation: "grant" as const, option: attunement, level: 3 };
+
+  test.each([3, 6, 11, 17])("the level-%i pick leaves out the granted Elemental Attunement, before and after the grant's level", level => {
+    expect([...pcProgressionGrantIds(tradition([granted]), pickAt(level))]).toEqual([901]);
+  });
+
+  test.each<[string, PcCatalogReference[], Parameters<typeof pcProgressionGrantIds>[1]]>([
+    ["a hidden grant, which the read must not name", [{ ...granted, option: { ...attunement, hidden: true } }], pickAt(3)],
+    ["a missing grant (no link)", [], pickAt(3)],
+    ["a grant of another family", [{ ...granted, option: discipline(902, "Parry", ["MV:B"]) }], pickAt(3)],
+    ["a discipline the owner only links or offers", [{ relation: "feature", option: attunement }, { relation: "mention", option: attunement }], pickAt(3)],
+    ["a choice that is not a progression pick", [granted], { ...pickAt(3), key: "options-2" }],
+    ["a feat progression", [granted], { kind: "feat", key: "featProgression-1-4", label: "Feats", count: 1, filter: { families: ["ED"] } }],
+  ])("nothing is left out for %s", (_, references, choice) => {
+    expect([...pcProgressionGrantIds(tradition(references), choice)]).toEqual([]);
   });
 });
