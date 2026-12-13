@@ -630,6 +630,8 @@ test("a visible charge capacity supports a first spend and subsequent correction
   // a visible linked wand gets, including the first tracked copy.
   const { recorder } = renderSheet(<GearTab layout="compact" />, {
     sheet,
+    // Signed in as the other tests are, so the session the page finds is answered.
+    providers: { user: { id: 1, username: "gm", isGm: true, createdAt: "", lastLogin: "" } },
     run: (command, current) => {
       const remaining = command.kind === "setCharges" ? command.current : 2;
       return { kind: "ok", sheet: reprojectSheet(current, {
