@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcPlayState } from "shared/DTO/pcSheets/types.js";
-import { initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import type { PcBuild, PcClassId, PcFeatureId, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigin, refreshPcOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { initialPcPlayState, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { AcquireCatalog } from "../features/acquireDraft.js";
 import { RUNE_IDS, runeguard as runeguardOption, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { withFinishedOrigin } from "../testSupport/fixtures.js";
+import { acquireAsServer } from "../testSupport/realShapes.js";
 import { buildStatus, openDecisions } from "./buildStatus.js";
 
 // Tamsin is a milestone Runeguard 3 with no level records. Her Origin has nothing left to choose (a background and a
@@ -337,5 +339,177 @@ describe("every unfinished Origin row is counted once (D17, P5-U12)", () => {
       choices: [{ kind: "proficiency", key: "language-1", label: "Choose a language", count: 1, values: [{ value: "dwarvish", label: "Dwarvish" }, { value: "giant", label: "Giant" }] }],
     });
     expect(named(confirmedElf(), catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, oldElf]))).toEqual(["scores", "line:language-1"]);
+  });
+});
+
+// ─── One answer per optional-feature progression (05) ─────────────────────────
+
+/**
+ * The XPHB Battle Master as the import gives it since step 05, written out: the subclass asks Maneuvers (MV:B) 3, 2, 2, 2
+ * at 3, 7, 10 and 15, and its Maneuver Options names the maneuvers as mentions and asks nothing. `listedBefore` is that
+ * feature as the import gave it before: a second choice of three from the same maneuvers.
+ */
+describe("a held Battle Master asks its maneuvers once (05)", () => {
+  const FIGHTER = "fighter" as PcClassId;
+  const identity = ({ id, kind, name, source, origin, level }: PcCatalogOptionDetail) => ({ id, kind, name, source, origin, ...(level !== undefined ? { level } : {}) });
+  const fighter = originOption({ id: 760, kind: "class", name: "Fighter", source: "XPHB", metadata: { subclassEntryLevel: 3, hitDie: { count: 1, faces: 10 } } });
+  const maneuvers = ["Ambush", "Parry", "Rally", "Riposte", "Trip Attack"].map((name, index) => originOption({ id: 761 + index, kind: "optionalFeature", name, source: "XPHB", families: ["MV:B"] }));
+  const listed = originOption({ id: 766, kind: "subclassFeature", name: "Maneuver Options", source: "XPHB", level: 3,
+    references: maneuvers.map(target => ({ relation: "mention" as const, option: identity(target) })) });
+  const listedBefore: PcCatalogOptionDetail = { ...listed,
+    choices: [{ kind: "catalog", key: "options-2", label: "Choose features", count: 3, options: maneuvers.map(identity) }],
+    references: maneuvers.map(target => ({ relation: "feature" as const, option: identity(target) })) };
+  const combat = originOption({ id: 767, kind: "subclassFeature", name: "Combat Superiority", source: "XPHB", level: 3 });
+  const heading = originOption({ id: 768, kind: "subclassFeature", name: "Battle Master", source: "XPHB", level: 3,
+    references: [combat, listed].map(child => ({ relation: "feature" as const, option: identity(child) })) });
+  const master = originOption({ id: 771, kind: "subclass", name: "Battle Master", source: "XPHB", parent: identity(fighter),
+    references: [{ relation: "progression", option: identity(heading), level: 3 }],
+    choices: [[3, 3], [7, 2], [10, 2], [15, 2]].map(([level, count]) =>
+      ({ kind: "optionalFeature" as const, key: `optionalfeatureProgression-1-${level}`, label: "Maneuvers", count, filter: { families: ["MV:B"] }, level })) });
+  // 05-R2: the same heading with a separately named drill of three from the same maneuvers, its own decision.
+  const drilled: PcCatalogOptionDetail = { ...heading,
+    choices: [{ kind: "catalog", key: "options-5", label: "Drill", count: 3, options: maneuvers.map(identity) }],
+    references: [...heading.references, ...maneuvers.map(target => ({ relation: "feature" as const, option: identity(target) }))] };
+  const options = (list = listed, head = heading) => [fighter, ...maneuvers, list, combat, head, master];
+  const threePicks = [{ key: "optionalfeatureProgression-1-3", selections: maneuvers.slice(0, 3).map(target => ({ key: `new-${target.id}`, label: target.name, catalogId: target.id })) }];
+
+  /** Fighter 3 · Battle Master with Ambush, Parry and Rally, saved as the Level 3 stop saves it (every ticked line). */
+  function battleMaster(level: number, list = listed, head = heading): PcBuild {
+    const byId = new Map(options(list, head).map(entry => [entry.id, entry]));
+    const classes = [{ id: FIGHTER, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(master), level: 3, hitDie: 10 as const }];
+    let current: PcBuild = { ...build, startingClassId: FIGHTER, classes, features: [], spellSources: [], pools: [],
+      levels: [1, 2, 3].map(at => ({ level: at, classId: FIGHTER, hp: { method: "average" as const, value: 6 }, spells: [] })) };
+    for (const [option, selections] of [[master, threePicks], [head, undefined], [combat, undefined], [list, undefined]] as const) {
+      const context = { build: current, entity: runeguardTamsin.entity, classId: FIGHTER, characterLevel: 3, ...(selections ? { selections } : {}) };
+      const keys = resolveAcquirePlan(option, context).lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      current = acquireAsServer(current, runeguardTamsin.entity, [{ optionId: option.id, classId: FIGHTER, keys, ...(selections ? { selections } : {}) }], byId);
+      // Each call numbers its new IDs from one: keep them apart.
+      current = { ...current, features: current.features.map(feature => feature.id.startsWith("saved-") ? { ...feature, id: `held-${option.id}-${feature.id}` as PcFeatureId } : feature) };
+    }
+    expect(validatePcBuild(current)).toEqual([]);
+    return { ...current, classes: current.classes.map(entry => ({ ...entry, level })),
+      levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: FIGHTER, hp: { method: "average" as const, value: 6 }, spells: [] })) };
+  }
+  const openIn = (subject: PcBuild, list = listed, head = heading) => openDecisions(subject, runeguardTamsin.entity, catalogOf(options(list, head)))
+    .decisions.map(decision => [decision.stop, decision.label]);
+
+  test("Fighter 3 holds three maneuvers and nothing is open; at Fighter 7 Maneuvers is open once", () => {
+    const three = battleMaster(3);
+    const held = three.features.filter(feature => maneuvers.some(target => target.id === feature.source.catalogId));
+    expect(held.map(feature => [feature.name, feature.from?.choice])).toEqual(["Ambush", "Parry", "Rally"].map(name => [name, "optionalfeatureProgression-1-3"]));
+    expect(openIn(three)).toEqual([]);
+    expect(openIn(battleMaster(7))).toEqual([["level:7", "Maneuvers"]]);
+  });
+
+  test("the list as imported before 05 asks a second time on the same stop", () => {
+    expect(openIn(battleMaster(3, listedBefore), listedBefore)).toEqual([["level:3", "Choose features"]]);
+  });
+
+  test("a separately named drill of the same maneuvers is still open after Maneuvers is answered", () => {
+    const three = battleMaster(3, listed, drilled);
+    expect(three.features.filter(feature => feature.from?.choice === "optionalfeatureProgression-1-3").map(feature => feature.name)).toEqual(["Ambush", "Parry", "Rally"]);
+    expect(openIn(three, listed, drilled)).toEqual([["level:3", "Drill"]]);
+  });
+});
+
+/**
+ * The 2014 Way of the Four Elements as the import gives it after 05-R5, written out: Elemental Attunement is a level-3
+ * grant, and each free pick (one at 3, 6, 11 and 17) is the live ED family. The Monk has another choice of its own over
+ * the same family (05-R6), whose pick is not the tradition's answer.
+ */
+describe("a held Way of the Four Elements credits each free discipline to its own level (05)", () => {
+  const MONK = "monk" as PcClassId;
+  const identity = ({ id, kind, name, source, origin, level, families }: PcCatalogOptionDetail) =>
+    ({ id, kind, name, source, origin, ...(level !== undefined ? { level } : {}), ...(families ? { families } : {}) });
+  const family = (key: string, label: string, level?: number): PcCatalogChoice =>
+    ({ kind: "optionalFeature", key, label, count: 1, filter: { families: ["ED"] }, ...(level !== undefined ? { level } : {}) });
+  const monk = originOption({ id: 780, kind: "class", name: "Monk", source: "PHB", metadata: { subclassEntryLevel: 3, hitDie: { count: 1, faces: 8 } },
+    choices: [family("other", "Other discipline")] });
+  const [attunement, fangs, whip] = ["Elemental Attunement", "Fangs of the Fire Snake", "Water Whip"]
+    .map((name, index) => originOption({ id: 781 + index, kind: "optionalFeature", name, source: "PHB", families: ["ED"] }));
+  const tradition = originOption({ id: 784, kind: "subclass", name: "Way of the Four Elements", source: "PHB", parent: identity(monk),
+    references: [{ relation: "grant", option: identity(attunement), level: 3 }],
+    choices: [3, 6, 11, 17].map(level => family(`optionalfeatureProgression-1-${level}`, "Elemental Disciplines", level)) });
+  const options = [monk, attunement, fangs, whip, tradition];
+  const byId = new Map(options.map(entry => [entry.id, entry]));
+  const pick = (key: string, target: PcCatalogOptionDetail) => ({ key, selections: [{ key: `new-${target.id}`, label: target.name, catalogId: target.id }] });
+  const records = (level: number) => Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: MONK, hp: { method: "average" as const, value: 5 }, spells: [] }));
+  /**
+   * Monk at `level`, Way of the Four Elements, its level-3 discipline (and level-6 one, when given), and the Monk's
+   * other choice when given, saved as the Level stop saves them.
+   */
+  function fourElements(level: number, at6?: PcCatalogOptionDetail, other?: PcCatalogOptionDetail): PcBuild {
+    const classes = [{ id: MONK, origin: pcBuildOrigin(monk), subclass: pcBuildOrigin(tradition), level, hitDie: 8 as const }];
+    const current: PcBuild = { ...build, startingClassId: MONK, classes, features: [], spellSources: [], pools: [], levels: records(level) };
+    const answers: [PcCatalogOptionDetail, ReturnType<typeof pick>[]][] = [
+      [tradition, [pick("optionalfeatureProgression-1-3", fangs), ...(at6 ? [pick("optionalfeatureProgression-1-6", at6)] : [])]],
+      ...(other ? [[monk, [pick("other", other)]] as [PcCatalogOptionDetail, ReturnType<typeof pick>[]]] : []),
+    ];
+    const requests = answers.map(([option, selections]) => {
+      const context = { build: current, entity: runeguardTamsin.entity, classId: MONK, characterLevel: level, selections };
+      const keys = resolveAcquirePlan(option, context).lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      return { optionId: option.id, classId: MONK, keys, selections };
+    });
+    const saved = acquireAsServer(current, runeguardTamsin.entity, requests, byId);
+    expect(validatePcBuild(saved)).toEqual([]);
+    return saved;
+  }
+  const atSix = (subject: PcBuild): PcBuild => ({ ...subject, classes: subject.classes.map(entry => ({ ...entry, level: 6 })), levels: records(6) });
+  const openIn = (subject: PcBuild) => openDecisions(subject, runeguardTamsin.entity, catalogOf(options)).decisions
+    .filter(decision => decision.stop !== "level:1").map(decision => [decision.stop, decision.label]);
+
+  test("Monk 3 holds Attunement once and one pick, and nothing of the tradition is open", () => {
+    const three = fourElements(3);
+    expect(three.features.map(feature => [feature.name, feature.from?.choice])).toEqual([
+      ["Elemental Attunement", undefined], ["Fangs of the Fire Snake", "optionalfeatureProgression-1-3"],
+    ]);
+    expect(openIn(three)).toEqual([]);
+  });
+
+  test("at Monk 6 the level-3 pick does not answer the level-6 discipline; a level-6 pick does", () => {
+    expect(openIn(atSix(fourElements(3)))).toEqual([["level:6", "Elemental Disciplines"]]);
+    expect(openIn(fourElements(6, whip))).toEqual([]);
+  });
+
+  test("05-R4: a free Attunement picked before the tradition granted it is kept once as the grant after a refresh, and level 3 reopens", () => {
+    // Revision 1 granted nothing, so Attunement was a valid free pick at 3; Water Whip answers 6.
+    const before = originOption({ ...tradition, references: [] });
+    const v1 = [monk, attunement, fangs, whip, before];
+    const classes = [{ id: MONK, origin: pcBuildOrigin(monk), subclass: pcBuildOrigin(before), level: 6, hitDie: 8 as const }];
+    const empty: PcBuild = { ...build, startingClassId: MONK, classes, features: [], spellSources: [], pools: [], levels: records(6) };
+    const take = (subject: PcBuild, option: PcCatalogOptionDetail, selections: ReturnType<typeof pick>[], catalog: PcCatalogOptionDetail[]) => {
+      const context = { build: subject, entity: runeguardTamsin.entity, classId: MONK, characterLevel: 6, selections };
+      const keys = resolveAcquirePlan(option, context).lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      return acquireAsServer(subject, runeguardTamsin.entity, [{ optionId: option.id, classId: MONK, keys, selections }], new Map(catalog.map(entry => [entry.id, entry])));
+    };
+    const taken = take(empty, before, [pick("optionalfeatureProgression-1-3", attunement), pick("optionalfeatureProgression-1-6", whip)], v1);
+    // Each save numbers its new features from 1, so the earlier ones are told apart here.
+    const held = { ...taken, features: taken.features.map(feature => ({ ...feature, id: `v1-${feature.id}` as PcFeatureId })) };
+    const named = (subject: PcBuild) => subject.features.map(feature => [feature.id, feature.name, feature.from?.choice ?? "granted"]);
+    expect(openDecisions(held, runeguardTamsin.entity, catalogOf(v1)).decisions.filter(decision => decision.stop !== "level:1")).toEqual([]);
+
+    const refreshed = refreshPcOrigin(held, `subclass:${MONK}`, tradition)!;
+    expect(validatePcBuild(refreshed)).toEqual([]);
+    const [attuned, whipped] = held.features;
+    expect(named(refreshed)).toEqual([[attuned.id, "Elemental Attunement", "granted"], [whipped.id, "Water Whip", "optionalfeatureProgression-1-6"]]);
+    expect(openIn(refreshed)).toEqual([["level:3", "Elemental Disciplines"]]);
+    // A repeat refresh changes nothing.
+    expect(refreshPcOrigin(refreshed, `subclass:${MONK}`, tradition)).toEqual(refreshed);
+
+    // Another discipline then answers level 3, beside the grant and the kept level-6 answer.
+    const answered = take(refreshed, tradition, [pick("optionalfeatureProgression-1-3", fangs)], options);
+    expect(validatePcBuild(answered)).toEqual([]);
+    expect(named(answered).map(([, name, choice]) => [name, choice])).toEqual([
+      ["Elemental Attunement", "granted"], ["Water Whip", "optionalfeatureProgression-1-6"], ["Fangs of the Fire Snake", "optionalfeatureProgression-1-3"],
+    ]);
+    expect(openIn(answered)).toEqual([]);
+  });
+
+  test("Water Whip that the Monk's other choice picked does not answer the level-6 discipline (05-R6)", () => {
+    const foreign = fourElements(6, undefined, whip);
+    expect(foreign.features.map(feature => [feature.name, feature.from && `${feature.from.ref} ${feature.from.choice}`])).toEqual([
+      ["Elemental Attunement", undefined], ["Fangs of the Fire Snake", "subclass:monk optionalfeatureProgression-1-3"], ["Water Whip", "class:monk other"],
+    ]);
+    expect(openIn(foreign)).toEqual([["level:6", "Elemental Disciplines"]]);
   });
 });

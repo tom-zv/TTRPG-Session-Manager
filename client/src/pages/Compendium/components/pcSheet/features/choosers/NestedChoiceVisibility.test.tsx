@@ -150,3 +150,45 @@ describe("editing a held answer from a GM's read", () => {
     expect(screen.getByRole("button", { name: "Open Path" })).toHaveAttribute("aria-pressed", "true");
   });
 });
+
+// 05-R4/R5: the acquisition form offers a progression pick's live family less what its option grants outright.
+describe("adding an option whose progression pick leaves out its own grant", () => {
+  const discipline = (id: number, name: string, hidden = false) => catalogOption({
+    id, kind: "optionalFeature", name, source: "HB", origin: "homebrew", families: ["ED"], placement: { campaignId: 1, hidden }, sections: [{ text: `${name}.` }],
+  });
+  const attunement = discipline(931, "Elemental Attunement");
+  const fangs = discipline(932, "Fangs of the Fire Snake");
+  const gong = discipline(933, "Gong of the Summit", true);
+  const student = catalogOption({
+    id: 930, kind: "feat", name: "Element Student", source: "HB", origin: "homebrew", placement: { campaignId: 1, hidden: false },
+    sections: [{ text: "Attune, then learn one discipline." }],
+    references: [{ relation: "grant", option: { ...link(attunement), families: ["ED"] } }],
+    choices: [{ kind: "optionalFeature", key: "optionalfeatureProgression-1-*", label: "Elemental Disciplines", count: 1, filter: { families: ["ED"] } }],
+  });
+
+  test.each([["GM", true], ["player", false]])("a %s is offered every visible discipline but the granted one, and saves the pick and sends the grant", async (_role, gm) => {
+    const user = userEvent.setup();
+    const fake = createFakeCatalog({ gm, options: [...catalogOptions(), student, attunement, fangs, gong] });
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={fake.adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>,
+      { sheet: nerisVoss },
+    );
+    await user.click(screen.getByRole("button", { name: "+ Add feature" }));
+    await user.click(screen.getByRole("menuitem", { name: "Browse catalog" }));
+    const picker = await screen.findByRole("dialog", { name: "Add a feature" });
+    await user.type(within(picker).getByRole("combobox", { name: "Search options" }), "student");
+    await user.click(await within(picker).findByRole("option", { name: /Element Student/ }));
+    await user.click(await within(picker).findByRole("button", { name: "Choose Element Student" }));
+    const form = await screen.findByRole("form", { name: "Add Element Student" });
+    await within(form).findByRole("checkbox", { name: /Fangs of the Fire Snake/ });
+    expect(within(form).getAllByRole("checkbox", { name: /Elemental Attunement|Fangs of the Fire Snake|Gong of the Summit/ })
+      .map(box => box.getAttribute("aria-label"))).toEqual(["Fangs of the Fire Snake"]);
+    await user.click(within(form).getByRole("checkbox", { name: /Fangs of the Fire Snake/ }));
+    await user.click(within(form).getByRole("button", { name: "Add to character" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const added = recorder.saves[0].build.features.find(feature => feature.source.catalogId === student.id);
+    expect(added?.choices).toEqual([{ key: "optionalfeatureProgression-1-*", selections: [expect.objectContaining({ catalogId: fangs.id })] }]);
+    // The grant goes as its acquire line, which the server applies.
+    expect(recorder.saves[0].acquire?.flatMap(request => request.keys)).toEqual([`${student.id}:feature:${attunement.id}`]);
+  });
+});

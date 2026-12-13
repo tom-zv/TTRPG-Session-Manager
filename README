@@ -1,4 +1,54 @@
 # TTRPG Session Manager
-Manage session audio, track combat, and access campaign notes in one App.
 
+TTRPG Session Manager is a self-hosted web app for running D&D 5e sessions. The game master (GM) can cue music, open a prepared encounter and run combat from the same browser window. Players join from a phone or laptop to follow the turn order, look up spells and update their character sheets.
 
+## At the table
+
+- **Sound Manager** lets the GM mix music, looping ambience and sound effects. Playback continues across the app.
+- **Encounter Manager** lets the GM prepare encounters and track initiative, hit points, conditions and rounds. The GM and players have separate views of the live combat board.
+- **Compendium** keeps monsters, spells, items and player characters together. The GM can hide entries from player searches. Changes to a character’s HP carry between the sheet and the active encounter. An optional 5etools importer is available through `npm run import:5etools`.
+- **Notes** lets the GM read and edit Markdown files from a local Obsidian vault, control audio and open encounters directly from campaign notes.
+
+## How it works
+
+The React client in `client/` uses Vite and TanStack Query. The Express server in `server/` stores campaign and audio data in MySQL. Both use the TypeScript rules, data types and Socket.IO event definitions in `shared/`.
+
+The server queues actions separately for each encounter and processes them in order. It broadcasts each accepted change over Socket.IO with a new version number. Clients receive the latest encounter state when they reconnect.
+
+## Running locally
+
+Use MySQL 8 and a current Node.js 24 release (24.15.0 or later in the 24.x series).
+
+1. Install dependencies from the repository root.
+
+   ```bash
+   npm run install:all
+   ```
+
+2. Copy `server/.env.example` to `server/.env` and enter your MySQL connection details. Before creating the database, set `DEV_GM_USERNAME` to an unused username and choose a `DEV_GM_PASSWORD`. Registration creates player accounts, and the setup script skips existing usernames. Optionally set `NOTES_VAULT_DIR` to the absolute path of your Obsidian vault.
+
+3. Create the `core`, `dnd5e`, and `audio` schemas and audio directories.
+
+   ```bash
+   npm run db:create
+   ```
+
+4. Start the development server and client together.
+
+   ```bash
+   npm run dev:all
+   ```
+
+Open `http://localhost:5173` and sign in with the GM credentials from step 2. Vite proxies API, media and Socket.IO requests to Express on port 3000.
+
+For a production build, run `npm run build:all` and then `npm start` to serve both the API and the built client from Express.
+
+## Checks and testing
+
+Linting and type checking run with `npm run lint`, `npm run typecheck:server`, and `npx tsc --noEmit -p client`.
+
+Unit tests run under Vitest via `npm test` across shared domain rules, server logic, and client components. Pass a file path or pattern to run a focused subset.
+
+With Docker Compose and `flock` installed, run `npm run test:int` to test HTTP and Socket.IO against a disposable MySQL database on port 3307. Remove the test container afterward with `npm run test:db:down`.
+
+The GitHub Actions workflow in `.github/workflows/ci.yml` runs lint, type checks, and unit tests on pull requests, and adds the integration suite on pushes to `main`, manual runs, and a weekly schedule.

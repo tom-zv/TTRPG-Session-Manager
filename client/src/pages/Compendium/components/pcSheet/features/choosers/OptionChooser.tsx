@@ -27,6 +27,8 @@ type OptionChooserProps = {
   disabled?: boolean;
   /** The family listed first (a background's feat: Origin feats, with any feat further down). */
   firstGroup?: string;
+  /** Options not offered, by ID (what the choice's owner grants outright); a pick already held stays. */
+  exclude?: ReadonlySet<number>;
 };
 
 /**
@@ -34,7 +36,7 @@ type OptionChooserProps = {
  * the allowed families, one of the allowed sources), as one list: grouped by family when there are
  * several, each row openable to its text. Every match is listed without paging below 100.
  */
-export function OptionChooser({ definition, picks, onChange, disabled = false, firstGroup }: OptionChooserProps) {
+export function OptionChooser({ definition, picks, onChange, disabled = false, firstGroup, exclude }: OptionChooserProps) {
   const catalog = usePcCatalogAdapter();
   const { families } = definition.filter;
   const sources = definition.filter.sources ?? [];
@@ -57,7 +59,7 @@ export function OptionChooser({ definition, picks, onChange, disabled = false, f
   const total = page.data?.total ?? 0;
   // The query pages on the server; the save predicate decides what is offered, and pressed chips narrow it (p4b-R6).
   // One hidden from players (a GM's search lists those) is not offered: the save takes only what players can see (P5-U6).
-  const matches = (page.data?.rows ?? []).filter(row => !row.placement?.hidden && fitsFamilyChoice(definition, row)
+  const matches = (page.data?.rows ?? []).filter(row => !row.placement?.hidden && !exclude?.has(row.id) && fitsFamilyChoice(definition, row)
     && (family.size === 0 || (row.families ?? []).some(entry => family.has(entry)))
     && (source.size === 0 || source.has(row.source)));
   const grouped = new Map(matches.map(row => [row.id, row.families?.find(entry => families.includes(entry)) ?? row.families?.[0] ?? "Other"]));

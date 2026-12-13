@@ -5,6 +5,7 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuildSave, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcLevelRecord, PcSheet, PcSpell, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcSheetTab } from "../adapter.js";
 import { catalogDetailsFrom, PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
@@ -1056,4 +1057,152 @@ describe("Origin counts every unfinished row once, on the track, in its foot and
     expect(within(stop.getByRole("region", { name: "Languages" })).getByRole("heading", { level: 4, name: "Languages" })).toBeVisible();
   });
 
+});
+
+// Step 05: the XPHB Battle Master as the import gives it, written out by hand. The subclass asks Maneuvers (MV:B) 3 at
+// Fighter 3 and 2 at 7; its Maneuver Options names the maneuvers as mentions and asks nothing.
+describe("a Battle Master's maneuvers are one decision (05)", () => {
+  const FIGHTER = "fighter" as PcClassId;
+  const base = (detail: Pick<PcCatalogOptionDetail, "id" | "kind" | "name"> & Partial<PcCatalogOptionDetail>): PcCatalogOptionDetail =>
+    ({ source: "XPHB", origin: "imported", revision: 1, sections: [{ text: `${detail.name}.` }], metadata: {}, choices: [], references: [], ...detail });
+  const fighter = base({ id: 760, kind: "class", name: "Fighter", metadata: { subclassEntryLevel: 3, hitDie: { count: 1, faces: 10 } } });
+  const maneuvers = ["Ambush", "Parry", "Rally", "Riposte", "Trip Attack"].map((name, index) => base({ id: 761 + index, kind: "optionalFeature", name, families: ["MV:B"] }));
+  const listed = base({ id: 766, kind: "subclassFeature", name: "Maneuver Options", level: 3,
+    references: maneuvers.map(target => ({ relation: "mention" as const, option: identity(target) })) });
+  const combat = base({ id: 767, kind: "subclassFeature", name: "Combat Superiority", level: 3 });
+  const heading = base({ id: 768, kind: "subclassFeature", name: "Battle Master", level: 3,
+    references: [combat, listed].map(child => ({ relation: "feature" as const, option: identity(child) })) });
+  const master = base({ id: 771, kind: "subclass", name: "Battle Master", level: 3, parent: identity(fighter),
+    references: [{ relation: "progression", option: identity(heading), level: 3 }],
+    choices: [[3, 3], [7, 2]].map(([level, count]) =>
+      ({ kind: "optionalFeature" as const, key: `optionalfeatureProgression-1-${level}`, label: "Maneuvers", count, filter: { families: ["MV:B"] }, level })) });
+  const options = [fighter, ...maneuvers, listed, combat, heading, master];
+  const byId = new Map(options.map(option => [option.id, option]));
+
+  /** Fighter 3 who has just switched to Battle Master: its features are held, its maneuvers not yet chosen. */
+  function switched(): PcSheet {
+    const { build: start, entity } = runeguardTamsin;
+    let build: PcSheet["build"] = {
+      ...withFinishedOrigin(start), startingClassId: FIGHTER, features: [], spellSources: [], pools: [],
+      classes: [{ id: FIGHTER, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(master), level: 3, hitDie: 10 as const }],
+      levels: [1, 2, 3].map(level => ({ level, classId: FIGHTER, spells: [], hp: { method: "average" as const, value: 6 } })),
+    };
+    for (const option of [master, heading, combat, listed]) {
+      const keys = resolveAcquirePlan(option, { build, entity, classId: FIGHTER, characterLevel: 3 }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      // Each call numbers its new IDs from one: keep them apart.
+      build = acquireAsServer(build, entity, [{ optionId: option.id, classId: FIGHTER, keys }], byId);
+      build = { ...build, features: build.features.map(feature => feature.id.startsWith("saved-") ? { ...feature, id: `held-${option.id}-${feature.id}` as PcFeatureId } : feature) };
+    }
+    return reprojectSheet(runeguardTamsin, { entity: { ...entity, templateId: ++nextId }, build });
+  }
+
+  test("Level 3 asks Maneuvers once; Ambush, Parry and Rally save as three held maneuvers and a reload asks nothing more", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options }).adapter;
+    const first = renderTrack(switched(), catalog, options);
+    expect(await screen.findByRole("button", { name: "1 open" })).toBeVisible();
+    await openBuild(user);
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 3" }));
+    expect(stop.queryByRole("button", { name: "Choose features" })).toBeNull();
+    // Maneuver Options is listed with its text, never as a decision of its own.
+    expect(stop.getByRole("button", { name: "Maneuver Options" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(stop.queryByRole("button", { name: "Maneuver Options", description: /Open|Done|of \d/ })).toBeNull();
+    await user.click(stop.getByRole("button", { name: "Maneuvers" }));
+    const panel = within(stop.getByRole("region", { name: "Maneuvers" }));
+    for (const name of ["Ambush", "Parry", "Rally"]) await user.click(await panel.findByRole("checkbox", { name: new RegExp(name) }));
+    expect(stop.getByRole("button", { name: "Maneuvers" })).toHaveAccessibleDescription("Done Ambush, Parry, Rally · 3 of 3");
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(first.stored.sheet).toBeDefined());
+    const saved = first.stored.sheet!;
+    expect(saved.build.features.filter(feature => feature.source.catalogId !== undefined && maneuvers.some(target => target.id === feature.source.catalogId))
+      .map(feature => [feature.name, feature.from?.choice])).toEqual(["Ambush", "Parry", "Rally"].map(name => [name, "optionalfeatureProgression-1-3"]));
+    first.unmount();
+
+    // The reload: nothing is open, and Level 3 reads its one decision back.
+    renderTrack(saved, catalog, options);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 3" }));
+    const reloaded = within(await screen.findByRole("form", { name: "Finished Level 3" }));
+    expect(reloaded.getByRole("button", { name: "Maneuvers" })).toHaveAccessibleDescription("Done Ambush, Parry, Rally");
+    expect(reloaded.queryByRole("button", { name: "Choose features" })).toBeNull();
+    expect(track().getByRole("button", { name: "Level 3" })).not.toHaveAccessibleDescription(/open/);
+    expect(screen.queryByText(/\d+ open/)).toBeNull();
+  });
+});
+
+// 05-R4/R5/R6: the 2014 Way of the Four Elements as the import gives it, written out by hand. Elemental Attunement is a
+// level-3 grant; each free discipline (3, 6) is the live ED family, which the stops offer less the granted Attunement:
+// a homebrew discipline added after the import is offered, one hidden from players is not.
+describe("a Way of the Four Elements free discipline at the finished and open stops (05)", () => {
+  const MONK = "monk" as PcClassId;
+  const base = (detail: Pick<PcCatalogOptionDetail, "id" | "kind" | "name"> & Partial<PcCatalogOptionDetail>): PcCatalogOptionDetail =>
+    ({ source: "PHB", origin: "imported", revision: 1, sections: [{ text: `${detail.name}.` }], metadata: {}, choices: [], references: [], ...detail });
+  const monk = base({ id: 780, kind: "class", name: "Monk", metadata: { subclassEntryLevel: 3, hitDie: { count: 1, faces: 8 } } });
+  const discipline = (id: number, name: string, patch: Partial<PcCatalogOptionDetail> = {}) => base({ id, kind: "optionalFeature", name, families: ["ED"], ...patch });
+  const [attunement, fangs, whip] = ["Elemental Attunement", "Fangs of the Fire Snake", "Water Whip"].map((name, index) => discipline(781 + index, name));
+  const mist = discipline(784, "Mist Stance", { source: "homebrew", origin: "homebrew" });
+  const gong = discipline(785, "Gong of the Summit", { placement: { campaignId: 1, hidden: true } });
+  const tradition = base({ id: 786, kind: "subclass", name: "Way of the Four Elements", level: 3, parent: identity(monk),
+    references: [{ relation: "grant", option: { ...identity(attunement), families: ["ED"] }, level: 3 }],
+    choices: [3, 6].map(level => ({ kind: "optionalFeature" as const, key: `optionalfeatureProgression-1-${level}`, label: "Elemental Disciplines", count: 1, filter: { families: ["ED"] }, level })) });
+  const options = [monk, attunement, fangs, whip, mist, gong, tradition];
+  const byId = new Map(options.map(option => [option.id, option]));
+  const held = (sheet: PcSheet) => sheet.build.features.filter(feature => [attunement, fangs, whip, mist].some(target => target.id === feature.source.catalogId))
+    .map(feature => [feature.name, feature.from?.choice ?? "granted"]);
+
+  /** Monk at `level` holding the tradition and its granted Attunement, with `at3` as its level-3 discipline when given. */
+  function monkSheet(level: number, at3?: PcCatalogOptionDetail): PcSheet {
+    const { build: start, entity } = runeguardTamsin;
+    const current: PcSheet["build"] = {
+      ...withFinishedOrigin(start), startingClassId: MONK, features: [], spellSources: [], pools: [],
+      classes: [{ id: MONK, origin: pcBuildOrigin(monk), subclass: pcBuildOrigin(tradition), level, hitDie: 8 as const }],
+      levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: MONK, spells: [], hp: { method: "average" as const, value: 5 } })),
+    };
+    const selections = at3 ? [{ key: "optionalfeatureProgression-1-3", selections: [{ key: `new-${at3.id}`, label: at3.name, catalogId: at3.id }] }] : undefined;
+    const keys = resolveAcquirePlan(tradition, { build: current, entity, classId: MONK, characterLevel: level, selections }).lines
+      .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+    const build = acquireAsServer(current, entity, [{ optionId: tradition.id, classId: MONK, keys, ...(selections ? { selections } : {}) }], byId);
+    return reprojectSheet(runeguardTamsin, { entity: { ...entity, templateId: ++nextId }, build });
+  }
+  const offered = async (panel: ReturnType<typeof within>) => {
+    await panel.findByRole("checkbox", { name: /Mist Stance/ });
+    return panel.getAllByRole("checkbox").map((box: HTMLElement) => box.getAttribute("aria-label")).sort();
+  };
+
+  test("the finished Level 3 stop offers the family without Attunement, saves the homebrew pick, and a reload asks nothing", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options }).adapter;
+    const first = renderTrack(monkSheet(3), catalog, options);
+    const stop = await openOn(user, /^Level 3/, /^Finished Level 3/);
+    await user.click(stop.getByRole("button", { name: "Elemental Disciplines" }));
+    const panel = within(stop.getByRole("region", { name: "Elemental Disciplines" }));
+    expect(await offered(panel)).toEqual(["Fangs of the Fire Snake", "Mist Stance", "Water Whip"]);
+    await user.click(panel.getByRole("checkbox", { name: /Mist Stance/ }));
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(first.stored.sheet).toBeDefined());
+    const saved = first.stored.sheet!;
+    expect(held(saved)).toEqual([["Elemental Attunement", "granted"], ["Mist Stance", "optionalfeatureProgression-1-3"]]);
+    first.unmount();
+
+    renderTrack(saved, catalog, options);
+    await openBuild(user);
+    expect(track().getByRole("button", { name: "Level 3" })).not.toHaveAccessibleDescription(/open/);
+    expect(screen.queryByText(/\d+ open/)).toBeNull();
+  });
+
+  test("the open Level 6 stop asks its own discipline, offers the homebrew one without Attunement, and sends it as the level-6 answer", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderTrack(withGrantedLevel(monkSheet(5, fangs), 6), createFakeCatalog({ options }).adapter, options);
+    const stop = await openOn(user, /^Level 6/, "Level 6");
+    await user.click(stop.getByRole("button", { name: "Elemental Disciplines" }));
+    const panel = within(stop.getByRole("region", { name: "Elemental Disciplines" }));
+    expect(await offered(panel)).not.toContain("Elemental Attunement");
+    expect(await offered(panel)).not.toContain("Gong of the Summit");
+    await user.click(panel.getByRole("checkbox", { name: /Mist Stance/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 6" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire?.flatMap(request => request.selections ?? []).filter(answer => answer.key.startsWith("optionalfeatureProgression")))
+      .toEqual([{ key: "optionalfeatureProgression-1-6", selections: [expect.objectContaining({ label: "Mist Stance", catalogId: mist.id })] }]);
+  });
 });

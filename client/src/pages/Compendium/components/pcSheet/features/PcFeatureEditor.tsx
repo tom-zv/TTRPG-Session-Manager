@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { PcCatalogChoice, PcCatalogSectionInput } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSectionInput } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcFeature, PcFeatureChoice, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
@@ -69,6 +69,8 @@ type PcFeatureEditorProps = {
   feature: PcFeature;
   /** The linked option's choices; empty while there is nothing to choose. */
   definitions: PcCatalogChoice[];
+  /** The linked option the choices are on, whose outright grants its progression picks leave out (`ChoiceFields`' `owner`). */
+  owner?: Pick<PcCatalogOptionDetail, "references">;
   renderFeedback: (save: BuildSave) => ReactNode;
   removal: ReactNode;
   onClose: () => void;
@@ -80,7 +82,7 @@ type PcFeatureEditorProps = {
  * change. Only fields changed since opening are written onto the latest feature, so its ID, catalog link,
  * untouched choices, pools, spells and attacks stay as they are.
  */
-export function PcFeatureEditor({ feature, definitions, renderFeedback, removal, onClose, returnFocusRef }: PcFeatureEditorProps) {
+export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, removal, onClose, returnFocusRef }: PcFeatureEditorProps) {
   const { sheet } = usePcSheetAdapter();
   const save = useBuildSave();
   const nameRef = useRef<HTMLInputElement>(null);
@@ -102,8 +104,10 @@ export function PcFeatureEditor({ feature, definitions, renderFeedback, removal,
     });
   });
   const [uses, setUses] = useState(openingUses);
-  // The definitions stay with the answers, so a catalog refresh cannot drop a pending answer.
-  const [choosing, setChoosing] = useState<{ definitions: PcCatalogChoice[]; drafts: ChoiceDrafts }>();
+  // The definitions and their option stay with the answers, so a catalog refresh cannot drop a pending answer.
+  const [choosing, setChoosing] = useState<{
+    definitions: PcCatalogChoice[]; owner?: Pick<PcCatalogOptionDetail, "references">; drafts: ChoiceDrafts;
+  }>();
   const [choiceErrors, setChoiceErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
   const [unavailable, setUnavailable] = useState(false);
@@ -233,14 +237,14 @@ export function PcFeatureEditor({ feature, definitions, renderFeedback, removal,
           <fieldset className={styles.group}>
             <legend>Choices</legend>
             {choosing ? (
-              <ChoiceFields definitions={choosing.definitions} value={choosing.drafts} errors={choiceErrors}
+              <ChoiceFields definitions={choosing.definitions} value={choosing.drafts} errors={choiceErrors} owner={choosing.owner}
                 onChange={drafts => setChoosing({ ...choosing, drafts })} />
             ) : (
               <div className={styles.discard}>
                 <span className={styles.note}>
                   {feature.choices.flatMap(choice => choice.selections.map(selection => selection.label)).join(", ") || "Nothing chosen yet."}
                 </span>
-                <Button size="sm" onClick={() => setChoosing({ definitions, drafts: draftsFromChoices(definitions, feature.choices) })}>Edit choices</Button>
+                <Button size="sm" onClick={() => setChoosing({ definitions, owner, drafts: draftsFromChoices(definitions, feature.choices) })}>Edit choices</Button>
               </div>
             )}
           </fieldset>

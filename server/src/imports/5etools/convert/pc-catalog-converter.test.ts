@@ -650,19 +650,59 @@ describe("starting equipment (N21)", () => {
     { equipmentType: "setGaming", displayName: "Gaming Set (same as above)" }, { equipmentType: "weaponSimple", quantity: 2 },
     { special: "purse", containsValue: 2000 },
   ] }] };
+  const acolyte = { name: "Acolyte", source: "XPHB", startingEquipment: [{
+    A: [
+      { item: "book|xphb", displayName: "Book (Prayers)" }, { item: "calligrapher's supplies|xphb" },
+      { item: "holy symbol|xphb" }, { item: "parchment|xphb", quantity: 10 },
+      { item: "rations|xphb", quantity: 3, displayName: "Rations (3 days' worth)" }, { value: 800 },
+    ],
+    B: [{ value: 5000 }],
+  }] };
+  const athlete = { name: "Athlete", source: "MOT", startingEquipment: [
+    { a: [{ special: "bronze discus" }], b: [{ special: "leather ball" }] },
+    { a: [{ special: "lucky charm" }], b: [{ special: "past trophy" }] },
+    { _: ["traveler's clothes|phb", { item: "pouch|phb", containsValue: 1000 }] },
+  ] };
+  const mystic = { name: "Mystic", source: "UATheMysticClass", hd: { number: 1, faces: 8 }, proficiency: ["int", "wis"], startingEquipment: {
+    additionalFromBackground: true, goldAlternative: "{@dice 5d4 × 10|5d4 × 10|Starting Gold}",
+    defaultData: [
+      { a: ["spear|phb"], b: ["mace|phb"] },
+      { a: ["leather armor|phb"], b: ["studded leather armor|phb"] },
+      { a: ["light crossbow|phb", "crossbow bolts (20)|phb"], b: [{ equipmentType: "weaponSimple" }] },
+      { a: ["scholar's pack|phb"], b: ["explorer's pack|phb"] },
+    ],
+  } };
+  const phbInterleaved = { name: "Veteran", source: "PHB", hd: { number: 1, faces: 10 }, proficiency: ["str", "con"], startingEquipment: {
+    additionalFromBackground: true, goldAlternative: "{@dice 5d4 × 10|5d4 × 10|Starting Gold}",
+    defaultData: [
+      { a: ["chain mail|phb"], b: ["leather armor|phb", "longbow|phb", "arrows (20)|phb"] },
+      { _: ["explorer's pack|phb", { item: "pouch|phb", containsValue: 1500 }] },
+      { a: [{ equipmentType: "weaponMartial" }, "shield|phb"], b: [{ item: "handaxe|phb", quantity: 2 }] },
+    ],
+  } };
   // One source at a time: with both, the XPHB Entertainer replaces its PHB twin. PHB is otherwise left out by default.
   const plan = (source: string) => {
     const inputs = pcCatalogFixtureInputs();
     return buildPcCatalogImportPlan({
       ...inputs,
-      backgrounds: { background: [...inputs.backgrounds.background, entertainer, oldEntertainer, wanderer] },
-      classFiles: [...inputs.classFiles, { file: "class/monk.json", data: { class: [monk] } }],
+      backgrounds: { background: [
+        ...inputs.backgrounds.background.filter(bg => !(bg.name === "Acolyte" && bg.source === "XPHB")),
+        entertainer, oldEntertainer, wanderer, acolyte, athlete,
+      ] },
+      classFiles: [
+        ...inputs.classFiles,
+        { file: "class/monk.json", data: { class: [monk] } },
+        { file: "class/mystic.json", data: { class: [mystic] } },
+        { file: "class/veteran.json", data: { class: [phbInterleaved] } },
+      ],
     }, createSourceFilter({ only: [source], exclude: [] }));
   };
   const gear = (name: string, kind: PcCatalogKind, source = "XPHB") =>
     byName(plan(source).rows, name, kind).content.metadata.equipmentSuggestions;
-  const text = (label: string, group?: string, quantity?: number) => ({ kind: "text", label, group, ...quantity ? { quantity } : {} });
-  const item = (name: string, group?: string, quantity?: number, source = "xphb") => ({ name, source, label: undefined, group, quantity });
+  const text = (label: string, group?: string, quantity?: number, extra?: { pack?: number; rollLabel?: string }) =>
+    ({ kind: "text", label, group, ...quantity ? { quantity } : {}, ...extra });
+  const item = (name: string, group?: string, quantity?: number, source = "xphb", extra?: { pack?: number; displayName?: string }) =>
+    ({ name, source, label: undefined, group, quantity, ...extra });
 
   test("the Entertainer's packages keep the instrument, two costumes, the other items and 11 GP in A, and 50 GP in B, in order", () => {
     expect(gear("Entertainer", "background")).toEqual([
@@ -692,9 +732,69 @@ describe("starting equipment (N21)", () => {
     ]);
   });
 
+  test("a 2024 background keeps the linked item identity beside authored displayName and omits pack on a single pack", () => {
+    expect(gear("Acolyte", "background")).toEqual([
+      item("book", "A", undefined, "xphb", { displayName: "Book (Prayers)" }),
+      item("calligrapher's supplies", "A"),
+      item("holy symbol", "A"),
+      item("parchment", "A", 10),
+      item("rations", "A", 3, "xphb", { displayName: "Rations (3 days' worth)" }),
+      text("8 GP", "A"),
+      text("50 GP", "B"),
+    ]);
+  });
+
+  test("Athlete keeps repeated a/b packs separate from each other and from the trailing common row and coins", () => {
+    expect(gear("Athlete", "background", "MOT")).toEqual([
+      text("bronze discus", "a", undefined, { pack: 0 }),
+      text("leather ball", "b", undefined, { pack: 0 }),
+      text("lucky charm", "a", undefined, { pack: 1 }),
+      text("past trophy", "b", undefined, { pack: 1 }),
+      item("traveler's clothes", undefined, undefined, "phb", { pack: 2 }),
+      item("pouch", undefined, undefined, "phb", { pack: 2 }),
+      text("10 GP", undefined, undefined, { pack: 2 }),
+    ]);
+  });
+
+  test("Mystic carries pack ordinals across both item and text suggestions and emits goldAlternative as a roll suggestion", () => {
+    expect(gear("Mystic", "class", "UATheMysticClass")).toEqual([
+      item("spear", "a", undefined, "phb", { pack: 0 }),
+      item("mace", "b", undefined, "phb", { pack: 0 }),
+      item("leather armor", "a", undefined, "phb", { pack: 1 }),
+      item("studded leather armor", "b", undefined, "phb", { pack: 1 }),
+      item("light crossbow", "a", undefined, "phb", { pack: 2 }),
+      item("crossbow bolts (20)", "a", undefined, "phb", { pack: 2 }),
+      text("Simple weapon", "b", undefined, { pack: 2 }),
+      item("scholar's pack", "a", undefined, "phb", { pack: 3 }),
+      item("explorer's pack", "b", undefined, "phb", { pack: 3 }),
+      { kind: "text", label: "Or roll starting gold", rollLabel: "5d4 × 10 GP", pack: 4 },
+    ]);
+  });
+
+  test("a PHB class with repeated a/b and an intervening common row preserves order, items, coins and goldAlternative", () => {
+    expect(gear("Veteran", "class", "PHB")).toEqual([
+      item("chain mail", "a", undefined, "phb", { pack: 0 }),
+      item("leather armor", "b", undefined, "phb", { pack: 0 }),
+      item("longbow", "b", undefined, "phb", { pack: 0 }),
+      item("arrows (20)", "b", undefined, "phb", { pack: 0 }),
+      item("explorer's pack", undefined, undefined, "phb", { pack: 1 }),
+      item("pouch", undefined, undefined, "phb", { pack: 1 }),
+      text("15 GP", undefined, undefined, { pack: 1 }),
+      text("Martial weapon", "a", undefined, { pack: 2 }),
+      item("shield", "a", undefined, "phb", { pack: 2 }),
+      item("handaxe", "b", 2, "phb", { pack: 2 }),
+      { kind: "text", label: "Or roll starting gold", rollLabel: "5d4 × 10 GP", pack: 3 },
+    ]);
+  });
+
   test("the converted gear passes the catalog's write validation", () => {
-    for (const [name, kind] of [["Entertainer", "background"], ["Monk", "class"], ["Wanderer", "background"]] as const) {
-      const metadata = { equipmentSuggestions: JSON.parse(JSON.stringify(gear(name, kind))) as unknown };
+    const cases = [
+      ["Entertainer", "background", "XPHB"], ["Monk", "class", "XPHB"], ["Wanderer", "background", "XPHB"],
+      ["Acolyte", "background", "XPHB"], ["Athlete", "background", "MOT"], ["Mystic", "class", "UATheMysticClass"],
+      ["Veteran", "class", "PHB"],
+    ] as const;
+    for (const [name, kind, source] of cases) {
+      const metadata = { equipmentSuggestions: JSON.parse(JSON.stringify(gear(name, kind, source))) as unknown };
       expect(validatePcCatalogOption({ kind, name, description: "Gear.", metadata })).toMatchObject({ ok: true });
     }
   });
@@ -860,5 +960,337 @@ describe("lineage rows hold only their difference from their species (P8-speed)"
       { relation: "parent", target: { kind: "species", key: "species:aetherborn|phb" } },
       { relation: "grant", target: { kind: "feat", key: "feat:lineage feat|scag" } },
     ]);
+  });
+});
+
+// Step 05: one answer per verified optional-feature progression. The shapes are the pinned 5etools records
+// (class-fighter.json Battle Master XPHB and PHB, subclassFeature Maneuver Options XPHB and TCE, class-monk.json
+// Way of the Four Elements PHB and its Elemental Disciplines), trimmed to the fields the converter reads.
+describe("an optional-feature progression and the feature that lists the same picks (05)", () => {
+  const MANEUVERS = ["Ambush", "Parry", "Rally", "Riposte", "Trip Attack"];
+  const bm = { className: "Fighter", classSource: "XPHB", subclassShortName: "Battle Master", subclassSource: "XPHB", source: "XPHB" };
+  const uid = (name: string, level: number) => `${name}|Fighter|XPHB|Battle Master|XPHB|${level}`;
+  const maneuverRows = (featureType: string[] = ["MV:B"]) => MANEUVERS.map(name => ({ name, source: "XPHB", featureType, entries: [`${name}.`] }));
+  /**
+   * `tactician`: a second subclass that shows the same Maneuver Options without a progression of its own, printed in
+   * the source given, linking it directly or through a heading feature of its own. `drill`: a separately named list of
+   * the same family on the Battle Master heading, counted (three of the five) or not. `beside`: another counted list of
+   * three of the first four maneuvers inside Maneuver Options, before or after the audited one, named or not.
+   */
+  type Patch = {
+    optionsLevel?: number; count?: number; listed?: string[]; featureType?: string[];
+    tactician?: { source: string; through?: "heading" }; drill?: "counted" | "uncounted";
+    beside?: { order: "before" | "after"; name?: string };
+  };
+  function xphbInputs({ optionsLevel = 3, count = 3, listed = MANEUVERS.map(name => `${name}|XPHB`), featureType, tactician, drill, beside }: Patch = {}) {
+    const heading = (level: number, children: string[]) => children.map(name => ({ type: "refSubclassFeature", subclassFeature: uid(name, level) }));
+    const drillList = { type: "options", name: "Drill", ...(drill === "counted" ? { count: 3 } : {}),
+      entries: MANEUVERS.map(name => ({ type: "refOptionalfeature", optionalfeature: `${name}|XPHB` })) };
+    const tacticianUid = tactician && `Tactician|Fighter|XPHB|Tactician|${tactician.source}|${optionsLevel}`;
+    const audited = { type: "options", count, entries: listed.map(optionalfeature => ({ type: "refOptionalfeature", optionalfeature })) };
+    const other = beside && { type: "options", ...(beside.name ? { name: beside.name } : {}), count: 3,
+      entries: MANEUVERS.slice(0, 4).map(name => ({ type: "refOptionalfeature", optionalfeature: `${name}|XPHB` })) };
+    const options = { ...bm, name: "Maneuver Options", level: optionsLevel, entries: [
+      "The maneuvers are presented here in alphabetical order.",
+      ...(other ? beside.order === "before" ? [other, audited] : [audited, other] : [audited]),
+    ] };
+    return {
+      classFiles: [{ file: "class/class-fighter.json", data: {
+        class: [{
+          name: "Fighter", source: "XPHB", edition: "one", hd: { number: 1, faces: 10 },
+          classFeatures: [{ classFeature: "Fighter Subclass|Fighter|XPHB|3", gainSubclassFeature: true }],
+        }],
+        subclass: [{
+          name: "Battle Master", shortName: "Battle Master", source: "XPHB", className: "Fighter", classSource: "XPHB", edition: "one",
+          optionalfeatureProgression: [{ name: "Maneuvers", featureType: ["MV:B"], progression: { 3: 3, 7: 5, 10: 7, 15: 9 } }],
+          subclassFeatures: [uid("Battle Master", 3), uid("Know Your Enemy", 7)],
+        }, ...(tactician ? [{
+          name: "Tactician", shortName: "Tactician", source: tactician.source, className: "Fighter", classSource: "XPHB",
+          subclassFeatures: [tactician.through ? tacticianUid : uid("Maneuver Options", optionsLevel)],
+        }] : [])],
+        classFeature: [{ name: "Fighter Subclass", source: "XPHB", className: "Fighter", classSource: "XPHB", level: 3, entries: ["Choose a subclass."] }],
+        subclassFeature: [
+          { ...bm, name: "Battle Master", level: 3, entries: [
+            "{@i Master Sophisticated Battle Maneuvers}",
+            ...heading(3, optionsLevel === 3 ? ["Combat Superiority", "Student of War", "Maneuver Options"] : ["Combat Superiority", "Student of War"]),
+            ...(drill ? [drillList] : []),
+          ] },
+          { ...bm, name: "Combat Superiority", level: 3, entries: ["You learn three maneuvers of your choice. You learn two additional maneuvers when you reach Fighter levels 7, 10, and 15."] },
+          { ...bm, name: "Student of War", level: 3, entries: ["You gain proficiency with one type of Artisan's Tools of your choice."] },
+          { ...bm, name: "Know Your Enemy", level: 7, entries: ["Discern a creature's defenses.", ...(optionsLevel === 7 ? heading(7, ["Maneuver Options"]) : [])] },
+          options,
+          ...(tactician?.through ? [{
+            name: "Tactician", source: tactician.source, className: "Fighter", classSource: "XPHB", subclassShortName: "Tactician",
+            subclassSource: tactician.source, level: optionsLevel, entries: ["Lead from the front.", ...heading(optionsLevel, ["Maneuver Options"])],
+          }] : []),
+        ],
+      } }],
+      races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [{
+        // An independent choice that shares the family (PHB Martial Adept).
+        name: "Martial Adept", source: "XPHB", category: "G", entries: ["You learn two maneuvers."],
+        optionalfeatureProgression: [{ name: "Maneuvers", featureType: ["MV:B"], progression: { "*": 2 } }],
+      }] },
+      optionalFeatures: { optionalfeature: maneuverRows(featureType) },
+    };
+  }
+  const planOf = (inputs: ReturnType<typeof xphbInputs>) => buildPcCatalogImportPlan(inputs, createSourceFilter({ only: ["XPHB"] }));
+  const listOf = (rows: PcCatalogImportRow[]) => byName(rows, "Maneuver Options", "subclassFeature");
+  const relations = (row: PcCatalogImportRow) => row.references.filter(ref => ref.target.kind === "optionalFeature").map(ref => `${ref.relation} ${ref.target.key}`);
+  const maneuverKeys = MANEUVERS.map(name => `optionalFeature:${name.toLowerCase()}|xphb`);
+
+  test("XPHB Battle Master: the subclass's Maneuvers is the one answer, 3 then 2 at 7, 10 and 15; Maneuver Options keeps its text and links and asks and grants nothing", () => {
+    const { rows, invalid, unsupported } = planOf(xphbInputs());
+    expect(invalid).toEqual([]);
+    expect(byName(rows, "Battle Master", "subclass").content.choices).toEqual([3, 7, 10, 15].map((level, index) => ({
+      kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Maneuvers", count: index === 0 ? 3 : 2, filter: { families: ["MV:B"] }, level,
+    })));
+    const list = listOf(rows);
+    expect(list.content.choices).toEqual([]);
+    expect(relations(list)).toEqual(maneuverKeys.map(key => `mention ${key}`));
+    expect(list.content.sections).toEqual([{ text: "The maneuvers are presented here in alphabetical order." }]);
+    expect(unsupported.filter(issue => issue.label === list.key)).toEqual([]);
+    // Martial Adept is a separate decision over the same family and stays one.
+    expect(byName(rows, "Martial Adept", "feat").content.choices).toEqual([
+      { kind: "optionalFeature", key: "optionalfeatureProgression-1-*", label: "Maneuvers", count: 2, filter: { families: ["MV:B"] }, level: undefined },
+    ]);
+  });
+
+  test.each<[string, Patch, number]>([
+    ["a list of a different count", { count: 2 }, 2],
+    ["the same count at a level where the progression adds a different number (Fighter 7 adds two)", { optionsLevel: 7 }, 3],
+    ["options of another family", { featureType: ["AS"] }, 3],
+    ["a list a second subclass without the progression also gives", { tactician: { source: "XPHB" } }, 3],
+  ])("%s keeps the list's own choice and links", (_, patch, count) => {
+    const list = listOf(planOf(xphbInputs(patch)).rows);
+    expect(list.content.choices).toEqual([{ kind: "catalog", key: expect.stringMatching(/^options-/), label: "Choose features", count, positions: expect.any(Array) }]);
+    expect(relations(list)).toEqual(maneuverKeys.map(key => `feature ${key}`));
+  });
+
+  test("a list naming an option the import leaves out is not verified and keeps its choice", () => {
+    const list = listOf(planOf(xphbInputs({ listed: [...MANEUVERS.slice(0, 4).map(name => `${name}|XPHB`), "Brace|TCE"] })).rows);
+    expect(list.content.choices).toHaveLength(1);
+  });
+
+  // 05-R1, owner decision on 05-Q1: a verified duplicate's answer is the progression's whole family at every level, the
+  // first included. Nothing narrows it to the printed list's sources or printings.
+  test("with Brace (TCE) imported but not listed, Maneuver Options still goes and every Maneuvers pick stays the whole MV:B family", () => {
+    const inputs = xphbInputs();
+    inputs.optionalFeatures.optionalfeature.push({ name: "Brace", source: "TCE", featureType: ["MV:B"], entries: ["Brace."] });
+    const { rows } = buildPcCatalogImportPlan(inputs, createSourceFilter({ exclude: [], only: ["XPHB", "TCE"] }));
+    expect(rows.some(row => row.key === "optionalFeature:brace|tce")).toBe(true);
+    expect(listOf(rows).content.choices).toEqual([]);
+    expect(byName(rows, "Battle Master", "subclass").content.choices).toEqual([3, 7, 10, 15].map((level, index) => ({
+      kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Maneuvers", count: index === 0 ? 3 : 2, filter: { families: ["MV:B"] }, level,
+    })));
+  });
+
+  test("XPHB Warlock: Eldritch Invocation Options goes and the invocations stay the whole EI family, an off-list XGE one included", () => {
+    const warlock = { className: "Warlock", classSource: "XPHB", source: "XPHB" };
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/class-warlock.json", data: {
+        class: [{
+          name: "Warlock", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 },
+          optionalfeatureProgression: [{ name: "Eldritch Invocations", featureType: ["EI"], progression: [1, 3, 3, 3, 5] }],
+          classFeatures: ["Eldritch Invocations|Warlock|XPHB|1", "Eldritch Invocation Options|Warlock|XPHB|1"],
+        }],
+        subclass: [],
+        classFeature: [
+          { ...warlock, name: "Eldritch Invocations", level: 1, entries: ["You have unearthed Eldritch Invocations."] },
+          { ...warlock, name: "Eldritch Invocation Options", level: 1, entries: ["The invocations are presented in alphabetical order.",
+            { type: "options", count: 1, entries: ["Agonizing Blast|XPHB", "Armor of Shadows|XPHB"].map(optionalfeature => ({ type: "refOptionalfeature", optionalfeature })) }] },
+        ],
+      } }],
+      races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] },
+      optionalFeatures: { optionalfeature: [["Agonizing Blast", "XPHB"], ["Armor of Shadows", "XPHB"], ["Ghostly Gaze", "XGE"]]
+        .map(([name, source]) => ({ name, source, featureType: ["EI"], entries: [`${name}.`] })) },
+    }, createSourceFilter({ exclude: [], only: ["XPHB", "XGE"] }));
+    expect(invalid).toEqual([]);
+    expect(rows.some(row => row.key === "optionalFeature:ghostly gaze|xge")).toBe(true);
+    expect(byName(rows, "Eldritch Invocation Options", "classFeature").content.choices).toEqual([]);
+    expect(byName(rows, "Warlock", "class").content.choices).toEqual([[1, 1], [2, 2], [5, 2]].map(([level, count]) => ({
+      kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Eldritch Invocations", count, filter: { families: ["EI"] }, level,
+    })));
+  });
+
+  // 05-R2. Only the audited list is the duplicate: owner printing, the feature showing it, the list and the group.
+  test("a separately named drill of the same family and count on the level-3 heading stays its own choice; Maneuver Options still goes", () => {
+    const { rows } = planOf(xphbInputs({ drill: "counted" }));
+    expect(listOf(rows).content.choices).toEqual([]);
+    const heading = byName(rows, "Battle Master", "subclassFeature");
+    expect(heading.content.choices).toEqual([{ kind: "catalog", key: "options-5", label: "Drill", count: 3, positions: expect.any(Array) }]);
+    expect(relations(heading)).toEqual(maneuverKeys.map(key => `feature ${key}`));
+  });
+
+  test("an uncounted list of the same family that the audit does not name keeps its manual choice and its links", () => {
+    const { rows, unsupported } = planOf(xphbInputs({ drill: "uncounted" }));
+    const heading = byName(rows, "Battle Master", "subclassFeature");
+    expect(heading.content.choices).toEqual([expect.objectContaining({ kind: "manual", key: "options-5", label: "Drill" })]);
+    expect(relations(heading)).toEqual(maneuverKeys.map(key => `feature ${key}`));
+    expect(unsupported).toContainEqual({ label: heading.key, message: "Mixed or unsupported entry options." });
+  });
+
+  // 05-R2. A list is identified by its position and its own name. Each audited list is unnamed at its pinned position.
+  const choiceTargets = (row: PcCatalogImportRow) => row.content.choices.map(choice => [choice.key, "label" in choice ? choice.label : "", "positions" in choice
+    ? choice.positions.map(position => `${row.references[position].relation} ${row.references[position].target.key}`) : []]);
+  const firstFour = maneuverKeys.slice(0, 4);
+
+  test("a named Drill after the audited list keeps its own choice of four; the audited list still goes", () => {
+    const list = listOf(planOf(xphbInputs({ beside: { order: "after", name: "Drill" } })).rows);
+    expect(choiceTargets(list)).toEqual([["options-3", "Drill", firstFour.map(key => `feature ${key}`)]]);
+    expect(relations(list)).toEqual([...maneuverKeys.map(key => `mention ${key}`), ...firstFour.map(key => `feature ${key}`)]);
+  });
+
+  test("a named Drill before the audited list takes its position and stays; the shifted list cannot be verified and stays too", () => {
+    const list = listOf(planOf(xphbInputs({ beside: { order: "before", name: "Drill" } })).rows);
+    expect(choiceTargets(list)).toEqual([
+      ["options-2", "Drill", firstFour.map(key => `feature ${key}`)],
+      ["options-3", "Choose features", maneuverKeys.map(key => `feature ${key}`)],
+    ]);
+  });
+
+  test("an unnamed second list makes the audited one ambiguous: both keep their choices and links", () => {
+    const list = listOf(planOf(xphbInputs({ beside: { order: "after" } })).rows);
+    expect(choiceTargets(list)).toEqual([
+      ["options-2", "Choose features", maneuverKeys.map(key => `feature ${key}`)],
+      ["options-3", "Choose features", firstFour.map(key => `feature ${key}`)],
+    ]);
+  });
+
+  // 05-R3. An owner the filter leaves out still reaches the shared feature it links: a narrow upsert keeps the list.
+  test.each<[string, Patch["tactician"]]>([
+    ["directly", { source: "TCE" }],
+    ["through a heading feature of its own", { source: "TCE", through: "heading" }],
+  ])("a Tasha's subclass without the progression that links Maneuver Options %s keeps the list, imported with it or left out", (_, tactician) => {
+    const inputs = xphbInputs({ tactician });
+    for (const only of [["XPHB", "TCE"], ["XPHB"]]) {
+      const { rows, excluded } = buildPcCatalogImportPlan(inputs, createSourceFilter({ exclude: [], only }));
+      expect(rows.some(row => row.name === "Tactician" && row.kind === "subclass")).toBe(only.includes("TCE"));
+      expect(excluded.map(issue => issue.label).includes("subclass:tactician|fighter|xphb|tce")).toBe(!only.includes("TCE"));
+      const list = listOf(rows);
+      expect(list.content.choices).toEqual([{ kind: "catalog", key: "options-2", label: "Choose features", count: 3, positions: expect.any(Array) }]);
+      expect(relations(list)).toEqual(maneuverKeys.map(key => `feature ${key}`));
+    }
+  });
+
+  const fe = { className: "Monk", classSource: "PHB", subclassShortName: "Four Elements", subclassSource: "PHB", source: "PHB" };
+  const DISCIPLINES = ["Elemental Attunement", "Fangs of the Fire Snake", "Water Whip", "Fist of Unbroken Air"];
+  const pb = { className: "Fighter", classSource: "PHB", subclassShortName: "Battle Master", subclassSource: "PHB", source: "PHB" };
+  /**
+   * `attunement: false`: the input lacks Elemental Attunement, which the progression still requires and the list still
+   * names. `onlyAttunement`: Elemental Attunement is the only discipline in the input.
+   */
+  const phbInputs = ({ attunement = true, onlyAttunement = false } = {}) => ({
+    classFiles: [{ file: "class/class-monk.json", data: {
+      class: [
+        { name: "Monk", source: "PHB", hd: { number: 1, faces: 8 }, classFeatures: [{ classFeature: "Monastic Tradition|Monk||3", gainSubclassFeature: true }] },
+        { name: "Monk", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 }, classFeatures: [{ classFeature: "Monk Subclass|Monk|XPHB|3", gainSubclassFeature: true }] },
+      ],
+      subclass: [{
+        name: "Way of the Four Elements", shortName: "Four Elements", source: "PHB", className: "Monk", classSource: "PHB",
+        optionalfeatureProgression: [{ name: "Elemental Disciplines", featureType: ["ED"], progression: { 3: 2, 6: 3, 11: 4, 17: 5 }, required: { 3: ["Elemental Attunement|PHB"] } }],
+        subclassFeatures: ["Way of the Four Elements|Monk||Four Elements||3", "Extra Elemental Discipline|Monk||Four Elements||6"],
+      }, {
+        // The same tradition under the XPHB Monk, as class-monk.json copies it.
+        name: "Way of the Four Elements", shortName: "Four Elements", source: "PHB", className: "Monk", classSource: "XPHB",
+        _copy: { name: "Way of the Four Elements", source: "PHB", shortName: "Four Elements", className: "Monk", classSource: "PHB" },
+      }],
+      classFeature: [
+        { name: "Monastic Tradition", source: "PHB", className: "Monk", classSource: "PHB", level: 3, entries: ["Choose a tradition."] },
+        { name: "Monk Subclass", source: "XPHB", className: "Monk", classSource: "XPHB", level: 3, entries: ["Choose a subclass."] },
+      ],
+      subclassFeature: [
+        { ...fe, name: "Way of the Four Elements", level: 3, entries: ["You harness the elements.", { type: "refSubclassFeature", subclassFeature: "Elemental Disciplines|Monk||Four Elements||3" }] },
+        { ...fe, name: "Elemental Disciplines", level: 3, entries: ["The elemental disciplines are presented in alphabetical order.", { type: "options", count: 2, entries: DISCIPLINES.map(optionalfeature => ({ type: "refOptionalfeature", optionalfeature })) }] },
+        { ...fe, name: "Extra Elemental Discipline", level: 6, entries: ["You learn one additional elemental discipline of your choice."] },
+      ],
+    } }, { file: "class/class-fighter.json", data: {
+      class: [{ name: "Fighter", source: "PHB", hd: { number: 1, faces: 10 }, classFeatures: [{ classFeature: "Martial Archetype|Fighter||3", gainSubclassFeature: true }] }],
+      subclass: [{
+        name: "Battle Master", shortName: "Battle Master", source: "PHB", className: "Fighter", classSource: "PHB",
+        optionalfeatureProgression: [{ name: "Maneuvers", featureType: ["MV:B"], progression: { 3: 3, 7: 5, 10: 7, 15: 9 } }],
+        subclassFeatures: ["Battle Master|Fighter||Battle Master||3"],
+      }],
+      classFeature: [{ name: "Martial Archetype", source: "PHB", className: "Fighter", classSource: "PHB", level: 3, entries: ["Choose an archetype."] }],
+      subclassFeature: [
+        { ...pb, name: "Battle Master", level: 3, entries: ["Martial techniques.", ...["Maneuvers|Fighter||Battle Master||3", "Maneuver Options|Fighter||Battle Master||3|TCE"].map(subclassFeature => ({ type: "refSubclassFeature", subclassFeature }))] },
+        { ...pb, name: "Maneuvers", level: 3, entries: ["The maneuvers are presented in alphabetical order.", { type: "options", count: 3, entries: ["Parry", "Rally", "Riposte"].map(optionalfeature => ({ type: "refOptionalfeature", optionalfeature })) }] },
+        { ...pb, name: "Maneuver Options", source: "TCE", level: 3, isClassFeatureVariant: true, entries: [
+          "{@i 3rd-level fighter {@variantrule optional class features|tce|optional feature}}",
+          "If you have access to maneuvers, the following maneuvers are added to the list of options available to you.",
+          { type: "entries", entries: [{ type: "options", entries: ["Ambush|TCE", "Brace|TCE"].map(optionalfeature => ({ type: "refOptionalfeature", optionalfeature })) }] },
+        ] },
+      ],
+    } }],
+    races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] },
+    optionalFeatures: { optionalfeature: [
+      ...DISCIPLINES.filter(name => name === "Elemental Attunement" ? attunement : !onlyAttunement).map(name => ({ name, source: "PHB", featureType: ["ED"], entries: [`${name}.`] })),
+      ...["Parry", "Rally", "Riposte"].map(name => ({ name, source: "PHB", featureType: ["MV:B"], entries: [`${name}.`] })),
+      ...["Ambush", "Brace"].map(name => ({ name, source: "TCE", featureType: ["MV:B"], entries: [`${name}.`] })),
+    ] },
+  });
+  const phbPlan = (options?: { attunement?: boolean; onlyAttunement?: boolean }) =>
+    buildPcCatalogImportPlan(phbInputs(options), createSourceFilter({ exclude: [], only: ["PHB", "TCE", "XPHB"], includeReprinted: true }));
+  const traditions = (rows: PcCatalogImportRow[]) => rows.filter(row => row.kind === "subclass" && row.name === "Way of the Four Elements");
+  const ATTUNEMENT = "optionalFeature:elemental attunement|phb";
+  /** The tradition's links to disciplines, and its free picks as the live ED family. */
+  const disciplineLinks = (row: PcCatalogImportRow) => row.references.filter(ref => ref.target.kind === "optionalFeature").map(ref => [ref.relation, ref.target.key, ref.level]);
+  const FAMILY_PICKS = [3, 6, 11, 17].map(level => ({
+    kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Elemental Disciplines", count: 1, filter: { families: ["ED"] }, level,
+  }));
+
+  // 05-R4/R5. Attunement is granted once at 3 and each free pick stays the live family: the picker and the save leave
+  // the owner's granted discipline out (`pcProgressionGrantIds`), so a discipline added later is offered too.
+  test("both Way of the Four Elements owners grant Elemental Attunement at 3 and pick one from the ED family at 3, 6, 11 and 17", () => {
+    const { rows, invalid, unresolved } = phbPlan();
+    expect(invalid).toEqual([]);
+    expect(unresolved).toEqual([]);
+    const owners = traditions(rows);
+    expect(owners.map(row => row.key)).toEqual(["subclass:four elements|monk|phb|phb", "subclass:four elements|monk|xphb|phb"]);
+    for (const tradition of owners) {
+      expect(disciplineLinks(tradition)).toEqual([["grant", ATTUNEMENT, 3]]);
+      expect(tradition.content.choices).toEqual(FAMILY_PICKS);
+    }
+    const list = byName(rows, "Elemental Disciplines", "subclassFeature");
+    expect(list.content.choices).toEqual([]);
+    expect(relations(list)).toEqual(DISCIPLINES.map(name => `mention optionalFeature:${name.toLowerCase()}|phb`));
+  });
+
+  test("with Elemental Attunement the only discipline in the input the owners are unchanged: no fixed list, and no free pick named by the grant", () => {
+    const { rows, invalid, unresolved } = phbPlan({ onlyAttunement: true });
+    expect(invalid).toEqual([]);
+    const owners = traditions(rows);
+    expect(owners).toHaveLength(2);
+    for (const tradition of owners) {
+      expect(unresolved.filter(issue => issue.label === tradition.key)).toEqual([]);
+      expect(disciplineLinks(tradition)).toEqual([["grant", ATTUNEMENT, 3]]);
+      expect(tradition.content.choices).toEqual(FAMILY_PICKS);
+    }
+    // The list names disciplines the input lacks, so it is not verified and keeps its own choice (as any such list does).
+    expect(byName(rows, "Elemental Disciplines", "subclassFeature").content.choices).toHaveLength(1);
+  });
+
+  test("with Elemental Attunement missing from the input the grant stays pending and reported, one free pick stays one, and the list stays descriptive", () => {
+    const { rows, invalid, unresolved } = phbPlan({ attunement: false });
+    expect(invalid).toEqual([]);
+    const owners = traditions(rows);
+    expect(owners).toHaveLength(2);
+    for (const tradition of owners) {
+      expect(unresolved).toContainEqual({ label: tradition.key, message: `Missing grant "${ATTUNEMENT}".` });
+      expect(disciplineLinks(tradition)).toEqual([["grant", ATTUNEMENT, 3]]);
+      expect(tradition.content.choices).toEqual(FAMILY_PICKS);
+    }
+    const list = byName(rows, "Elemental Disciplines", "subclassFeature");
+    expect(list.content.choices).toEqual([]);
+    expect(relations(list)).toEqual(DISCIPLINES.map(name => `mention optionalFeature:${name.toLowerCase()}|phb`));
+  });
+
+  test("PHB Battle Master: the counted list goes, and Tasha's uncounted Maneuver Options adds to the family without a question or a grant", () => {
+    const { rows, unsupported } = phbPlan();
+    expect(byName(rows, "Maneuvers", "subclassFeature").content.choices).toEqual([]);
+    const tasha = rows.find(row => row.name === "Maneuver Options" && row.source === "TCE")!;
+    expect(tasha.content.choices).toEqual([]);
+    expect(relations(tasha)).toEqual(["mention optionalFeature:ambush|tce", "mention optionalFeature:brace|tce"]);
+    expect(unsupported.filter(issue => issue.label === tasha.key)).toEqual([]);
+    expect(byName(rows, "Battle Master", "subclass").content.choices.map(choice => choice.level)).toEqual([3, 7, 10, 15]);
   });
 });

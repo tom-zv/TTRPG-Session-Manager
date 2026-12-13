@@ -10,7 +10,7 @@ import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
   applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, NO_OTHER_GRANTS, pcAcquireOwner, pcBackgroundCustomTakes, pcCustomPartIssue,
-  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, pcWithoutLostPicks, resolveAcquirePlan,
+  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcProgressionGrantIds, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, pcWithoutLostPicks, resolveAcquirePlan,
   type PcAcquireContext, type PcOtherGrants,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { findAssignablePcOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
@@ -242,9 +242,12 @@ export class BuildResolver {
     return pcOtherGrants(build, new Map(read.flatMap(([id, option]) => option ? [[id, option] as const] : [])));
   }
 
-  /** One new or changed answer against the option's current choice definition. */
+  /**
+   * One new or changed answer against the option's current choice definition. `owner`: the option the choice is
+   * on, whose outright grants its progression picks cannot take again (`pcProgressionGrantIds`).
+   */
   private async choice(
-    definition: PcCatalogChoice, choice: PcFeatureChoice, stored: PcFeatureChoice | undefined, at: string,
+    definition: PcCatalogChoice, choice: PcFeatureChoice, stored: PcFeatureChoice | undefined, at: string, owner: PcCatalogOptionDetail,
   ): Promise<PcFeatureChoice> {
     const issue = (path: string, message: string) => buildIssue(`${at}.${path}`, message);
     // A selection the character already holds keeps its acquired snapshot.
@@ -304,6 +307,7 @@ export class BuildResolver {
       }
       default: {
         if (!LINKED_CHOICES.includes(definition.kind)) throw issue("key", "Unsupported choice.");
+        const granted = pcProgressionGrantIds(owner, definition);
         const selections: PcFeatureChoiceSelection[] = [];
         for (const [s, selection] of choice.selections.entries()) {
           const held = kept(selection);
@@ -319,6 +323,7 @@ export class BuildResolver {
               && (definition.filter.families.length === 0 || (picked.families ?? []).some(family => definition.filter.families.includes(family)))
               && (!definition.filter.sources?.length || definition.filter.sources.includes(picked.source)));
           if (!picked || !fits) throw issue(`selections.${s}.catalogId`, "The option is not available.");
+          if (granted.has(picked.id)) throw issue(`selections.${s}.catalogId`, `${owner.name} grants ${picked.name} already: choose another.`);
           selections.push({ key: "", label: picked.name, paragraphs: sectionParagraphs(picked), catalogId: picked.id });
         }
         if (new Set(selections.map(selection => selection.catalogId)).size !== selections.length) throw issue("selections", "A selection is repeated.");
@@ -344,7 +349,7 @@ export class BuildResolver {
       if (!definition) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
       const keys = choice.selections.map(selection => selection.key);
       if (new Set(keys).size !== keys.length) throw buildIssue(`${at}.selections`, "A selection is repeated.");
-      resolved.push(await this.choice(definition, choice, previous, at));
+      resolved.push(await this.choice(definition, choice, previous, at, detail));
     }
     return resolved;
   }
@@ -403,7 +408,7 @@ export class BuildResolver {
       let fits = judged.length < choice.selections.length;
       if (definition && (judged.length > 0 || !fits)) {
         try {
-          await this.choice(definition, { ...choice, selections: judged }, undefined, choice.key);
+          await this.choice(definition, { ...choice, selections: judged }, undefined, choice.key, detail);
           fits = true;
         } catch (error) {
           if (!(error instanceof ValidationError)) throw error;

@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { parsePcOriginRef, pcBuildOrigins, refreshPcOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { parsePcOriginRef, pcBuildOrigins, pcPicksNowGranted, refreshPcOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -208,6 +208,8 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
 
   const { kind, id: localId } = parsePcOriginRef(drift.ref);
   const changes = differences(sheet.build, refreshed, drift.ref);
+  // Picks the update turns into outright grants: the feature stays, the answer goes (the server reports the same).
+  const regranted = pcPicksNowGranted(sheet.build, drift.ref, option);
   const lost = lostRules(sheet.entity, sheet.build, refreshed);
   const plan = resolveAcquirePlan(option, {
     build: refreshed, entity: sheet.entity, characterLevel: characterLevelOf(refreshed),
@@ -253,6 +255,11 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
         </ul>
       ) : <p className={styles.muted}>Only details the sheet does not show changed.</p>}
       <p className={styles.muted}>Your own text and the answers that still fit are kept.</p>
+      {regranted.length > 0 && (
+        <ul className={styles.changes} aria-label="Answers that reopen">
+          {regranted.map(pick => <li key={`${pick.choiceKey}:${pick.selection.catalogId}`}>{pick.message}</li>)}
+        </ul>
+      )}
       {lost.map(rule => (
         <label key={rule.label} className={styles.check}>
           <input type="checkbox" checked={keep[rule.label] ?? false} onChange={event => setKeep({ ...keep, [rule.label]: event.target.checked })} />

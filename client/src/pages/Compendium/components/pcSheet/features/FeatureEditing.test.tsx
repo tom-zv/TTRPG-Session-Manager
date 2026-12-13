@@ -1,11 +1,12 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
-import { CATALOG_IDS, createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { CATALOG_IDS, catalogOption, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { CATALOG_FEATURE_IDS, catalogNeris, NERIS_IDS, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { useFeatureEditing } from "./FeatureEditing.js";
@@ -119,4 +120,67 @@ test.each([
   expect(screen.queryByRole("button", { name: "Edit choices" })).not.toBeInTheDocument();
   const dialog = await open(user);
   expect(dialog.queryByRole("button", { name: "Edit choices" })).not.toBeInTheDocument();
+});
+
+// 05-R4: Features → Edit feature → Edit choices offers what direct Edit choices offers: a progression pick's live family
+// less what the feature's own option grants outright, never a hidden target.
+describe("a held option's progression pick leaves out its own grant on both editing routes", () => {
+  const discipline = (id: number, name: string, hidden = false) => catalogOption({
+    id, kind: "optionalFeature", name, source: "HB", origin: "homebrew", families: ["ED"], placement: { campaignId: 1, hidden }, sections: [{ text: `${name}.` }],
+  });
+  const attunement = discipline(931, "Elemental Attunement");
+  const fangs = discipline(932, "Fangs of the Fire Snake");
+  const gong = discipline(933, "Gong of the Summit", true);
+  const link = ({ id, kind, name, source, origin, families }: PcCatalogOptionDetail) => ({ id, kind, name, source, origin, families });
+  const student = catalogOption({
+    id: 930, kind: "feat", name: "Element Student", source: "HB", origin: "homebrew", placement: { campaignId: 1, hidden: false },
+    sections: [{ text: "Attune, then learn one discipline." }],
+    references: [{ relation: "grant", option: link(attunement) }],
+    choices: [{ kind: "optionalFeature", key: "optionalfeatureProgression-1-*", label: "Elemental Disciplines", count: 1, filter: { families: ["ED"] } }],
+  });
+  const STUDENT = "feature-student" as PcFeatureId;
+  const held: PcFeature = {
+    id: STUDENT, name: "Element Student", source: { name: "Element Student", catalogId: student.id, catalogRevision: 1 }, category: "feat",
+    choices: [], paragraphs: ["Attune, then learn one discipline."],
+  };
+  const sheet = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, features: [...nerisVoss.build.features, held] } });
+  const render = (references = student.references) => {
+    const catalog = createFakeCatalog({ options: [...catalogOptions(), { ...student, references }, attunement, fangs, gong] });
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={STUDENT} /></PcCatalogAdapterContext.Provider>, { sheet },
+    );
+    return recorder;
+  };
+  const offered = async (scope: ReturnType<typeof within>) => {
+    await scope.findByRole("checkbox", { name: /Fangs of the Fire Snake/ });
+    return scope.getAllByRole("checkbox", { name: /Elemental Attunement|Fangs of the Fire Snake|Gong of the Summit/ }).map((box: HTMLElement) => box.getAttribute("aria-label"));
+  };
+
+  test("Edit feature → Edit choices offers Fangs, not the granted Attunement or a hidden discipline, and saves Fangs", async () => {
+    const user = userEvent.setup();
+    const recorder = render();
+    const dialog = await open(user);
+    await user.click(await dialog.findByRole("button", { name: "Edit choices" }));
+    expect(await offered(dialog)).toEqual(["Fangs of the Fire Snake"]);
+    await user.click(dialog.getByRole("checkbox", { name: /Fangs of the Fire Snake/ }));
+    await user.click(dialog.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.features.find(entry => entry.id === STUDENT)?.choices)
+      .toEqual([{ key: "optionalfeatureProgression-1-*", selections: [expect.objectContaining({ catalogId: fangs.id })] }]);
+  });
+
+  test("direct Edit choices offers the same", async () => {
+    const user = userEvent.setup();
+    render();
+    await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    expect(await offered(within(screen.getByRole("form", { name: "Edit choices for Element Student" })))).toEqual(["Fangs of the Fire Snake"]);
+  });
+
+  test("without the grant, Edit feature → Edit choices offers Attunement too", async () => {
+    const user = userEvent.setup();
+    render([]);
+    const dialog = await open(user);
+    await user.click(await dialog.findByRole("button", { name: "Edit choices" }));
+    expect(await offered(dialog)).toEqual(["Elemental Attunement", "Fangs of the Fire Snake"]);
+  });
 });

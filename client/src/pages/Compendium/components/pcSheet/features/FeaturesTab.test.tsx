@@ -3,12 +3,12 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeature, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
-import { arcaneStudies, CATALOG_IDS, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
+import { arcaneStudies, CATALOG_IDS, catalogOption, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
 import {
   CATALOG_FEATURE_IDS, catalogNeris, heldPicksNeris, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet,
 } from "../testSupport/fixtures.js";
@@ -970,6 +970,31 @@ describe("Compendium drift (design §2 step 8)", () => {
       { sheet: { ...runeguardTamsin, catalogStates: { [ref]: "current" } }, refresh: () => server },
     );
     expect(await screen.findByText(/removed from the Compendium/)).toBeInTheDocument();
+  });
+
+  // 05-R4: the review says which picks the update turns into grants, and offers no second copy.
+  test("a subclass update that now grants a held pick says the pick reopens and offers nothing more to add", async () => {
+    const user = userEvent.setup();
+    const ref = `subclass:${RUNE_IDS.classId}` as const;
+    const attunement = catalogOption({ id: 781, kind: "optionalFeature", name: "Elemental Attunement", source: "PHB", origin: "imported", families: ["ED"], sections: [{ text: "Attune." }] });
+    const pickAt3 = { kind: "optionalFeature" as const, key: "optionalfeatureProgression-1-3", label: "Elemental Disciplines", count: 1, filter: { families: ["ED"] }, level: 3 };
+    const tradition = catalogOption({ id: 784, kind: "subclass", name: "Way of the Four Elements", source: "PHB", origin: "imported", revision: 2, choices: [pickAt3],
+      references: [{ relation: "grant", option: { id: 781, kind: "optionalFeature", name: "Elemental Attunement", source: "PHB", origin: "imported", families: ["ED"] }, level: 3 }] });
+    const picked: PcFeature = { id: "feature-attunement" as PcFeatureId, name: "Elemental Attunement", source: { name: "Elemental Attunement", catalogId: 781, catalogRevision: 1 },
+      category: "class", level: 3, classId: RUNE_IDS.classId, from: { ref, choice: pickAt3.key }, choices: [], paragraphs: ["Attune."] };
+    const build: PcBuild = { ...runeguardTamsin.build, features: [...runeguardTamsin.build.features, picked], classes: runeguardTamsin.build.classes.map(entry => ({
+      ...entry, subclass: { name: "Way of the Four Elements", catalogId: 784, catalogRevision: 1,
+        choices: [{ key: pickAt3.key, selections: [{ key: "pick-1", label: "Elemental Attunement", catalogId: 781 }] }] },
+    })) };
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [...runeguardCatalog(), tradition, attunement] }).adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...reprojectSheet(runeguardTamsin, { build }), catalogStates: { [ref]: "changed" as const } } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Way of the Four Elements" }));
+    expect(review.getByRole("list", { name: "Answers that reopen" })).toHaveTextContent(
+      "Elemental Disciplines: Way of the Four Elements now grants Elemental Attunement, which stays as that grant and no longer counts as a pick. Choose another.");
+    expect(review.queryByRole("group", { name: "Also add" })).not.toBeInTheDocument();
   });
 
   test("a removed class shows the notice without an update", () => {

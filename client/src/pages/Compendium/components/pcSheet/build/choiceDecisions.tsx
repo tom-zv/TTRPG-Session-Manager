@@ -171,6 +171,7 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             heldSpells={[...heldSpells ?? [], ...has.spells]}
             held={has.held}
             disabled={disabled}
+            owner={node.option}
           />
         ),
       };

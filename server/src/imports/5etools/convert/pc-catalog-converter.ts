@@ -12,6 +12,7 @@ import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
 import { ITEM_COPY_PROFILE, resolveCopies, type UpstreamRecord } from "./copy.js";
 import { asArray, isRecord, titleCase, uniqueBy } from "./primitives.js";
+import { consolidateOptionalProgressions, progressionSteps, requiredByLevel, type OptionList } from "./optionalProgression.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { render5eToolsText, renderEntry } from "./text-renderer.js";
 
@@ -456,7 +457,10 @@ type NormalizeContext = {
   inferSpellChoices: boolean;
   unsupported: (message: string) => void;
   invalid: (message: string) => void;
-  reference: (relation: PcCatalogRelationKind, kind: PcCatalogKind, uid: unknown, options?: { progression?: boolean; grantsSubclass?: boolean }) => number | undefined;
+  /** `level`: the level a grant is given at, when its target names none. */
+  reference: (relation: PcCatalogRelationKind, kind: PcCatalogKind, uid: unknown, options?: { progression?: boolean; grantsSubclass?: boolean; level?: number }) => number | undefined;
+  /** The feature's `options` entries made only of linked options, for the progression check. */
+  optionLists: OptionList[];
 };
 
 function valuesOf(list: string[], names?: Readonly<Record<string, string>>): PcCatalogValue[] {
@@ -799,18 +803,30 @@ const copper = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 
 /**
- * Starting equipment per package ("A", "B"; `_` is none), in upstream order. An item is a link by name
- * and source; a kind to pick (`equipmentType`), a keepsake (`special`) and coins (`value`, or what a
- * pouch contains) are text entries that name no item.
+ * Starting equipment per package ("A", "B"; `_` is none), in upstream order. Multi-pack options carry
+ * a zero-based `pack` ordinal alongside the displayed group key so repeated `a`/`b` choices and
+ * intervening common rows stay separate. An item is a link by name and source (keeping any authored
+ * `displayName` beside it); a kind to pick (`equipmentType`), a keepsake (`special`), coins (`value`,
+ * or what a pouch contains) and `goldAlternative` are text entries that name no item.
  */
 function normalizeEquipment(raw: UpstreamRecord): PcCatalogEquipmentSuggestion[] {
   const data = isRecord(raw.startingEquipment) ? raw.startingEquipment.defaultData : raw.startingEquipment;
+  const goldAlternative = isRecord(raw.startingEquipment) ? text(raw.startingEquipment.goldAlternative) : undefined;
+  const rolledGold = goldAlternative ? render5eToolsText(goldAlternative).trim() : "";
+  const packs = records(data);
+  const multiPack = packs.length > 1 || (packs.length > 0 && Boolean(rolledGold));
   const suggestions: PcCatalogEquipmentSuggestion[] = [];
-  for (const pack of records(data)) {
+  let nextPack = 0;
+  for (const pack of packs) {
+    const start = suggestions.length;
+    const ordinal = multiPack ? nextPack : undefined;
     for (const [key, entries] of Object.entries(pack)) {
       const group = key === "_" ? undefined : key;
-      const add = (label: string, quantity?: number) =>
-        suggestions.push({ kind: "text", label: label.slice(0, PC_CATALOG_LIMITS.name), group, ...quantity === undefined ? {} : { quantity } });
+      const add = (label: string, quantity?: number) => suggestions.push({
+        kind: "text", label: label.slice(0, PC_CATALOG_LIMITS.name), group,
+        ...quantity === undefined ? {} : { quantity },
+        ...ordinal === undefined ? {} : { pack: ordinal },
+      });
       for (const value of asArray(entries)) {
         const entry = isRecord(value) ? value : {};
         const quantity = integer(entry.quantity, 1, 999);
@@ -819,13 +835,27 @@ function normalizeEquipment(raw: UpstreamRecord): PcCatalogEquipmentSuggestion[]
         const types = [...strings(entry.equipmentType), ...strings(entry.equipmentTypes)];
         const special = text(entry.special);
         const worth = copper(entry.worthValue);
-        if (item) suggestions.push({ ...item, group, quantity });
-        else if (types.length) add(text(entry.displayName) ?? types.map(equipmentType).join(" or "), quantity);
+        const authoredName = text(entry.displayName)?.slice(0, PC_CATALOG_LIMITS.name);
+        if (item) {
+          suggestions.push({
+            ...item, group, quantity,
+            ...ordinal === undefined ? {} : { pack: ordinal },
+            ...authoredName ? { displayName: authoredName } : {},
+          });
+        } else if (types.length) add(authoredName ?? types.map(equipmentType).join(" or "), quantity);
         else if (special) add(worth === undefined ? special : `${special} (worth ${coinText(worth)})`, quantity);
         const coins = copper(entry.value) ?? copper(entry.containsValue);
         if (coins !== undefined) add(coinText(coins));
       }
     }
+    if (suggestions.length > start) nextPack += 1;
+  }
+  if (rolledGold) {
+    const rollLabel = (/\bgp$/i.test(rolledGold) ? rolledGold : `${rolledGold} GP`).slice(0, PC_CATALOG_LIMITS.name);
+    suggestions.push({
+      kind: "text", label: "Or roll starting gold", rollLabel,
+      ...multiPack ? { pack: nextPack } : {},
+    });
   }
   return suggestions;
 }
@@ -838,18 +868,16 @@ function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext): void {
     records(raw[field]).forEach((group, index) => {
       const families = strings(group[familyField]);
       const label = text(group.name) ?? (kind === "feat" ? "Choose feats" : "Choose optional features");
-      const entries = Array.isArray(group.progression)
-        ? group.progression.map((count: unknown, offset: number) => [String(offset + 1), count] as const)
-        : isRecord(group.progression) ? Object.entries(group.progression) : [];
+      // A required optional feature is granted at its level and counts towards that level's total.
+      const required = kind === "optionalFeature" ? requiredByLevel(group) : new Map<number, string[]>();
+      for (const [level, uids] of required) for (const uid of uids) context.reference("grant", "optionalFeature", uid, { level });
       let previous = 0;
-      for (const [atLevel, count] of entries) {
-        const level = integer(Number(atLevel), 1, 20);
-        const total = integer(count, 0);
+      for (const { atLevel, level, total } of progressionSteps(group.progression)) {
         if (!families.length || total === undefined || level === undefined && atLevel !== "*") {
           context.unsupported(`Unsupported progression for "${label}".`);
           continue;
         }
-        const gained = atLevel === "*" ? total : total - previous;
+        const gained = atLevel === "*" ? total : total - previous - (required.get(level!)?.length ?? 0);
         if (atLevel !== "*") previous = total;
         if (gained > 0) row.content.choices.push({ kind, key: `${field}-${index + 1}-${atLevel}`, label, count: gained, filter: { families }, level });
       }
@@ -908,6 +936,7 @@ function processText(value: string, context: NormalizeContext, requires: number[
   }
 }
 
+const MIXED_OPTIONS = "Mixed or unsupported entry options.";
 const ENTRY_REFERENCE_FIELDS = [
   ["refClassFeature", "classFeature", "classFeature"], ["refSubclassFeature", "subclassFeature", "subclassFeature"],
   ["refOptionalfeature", "optionalFeature", "optionalfeature"], ["refFeat", "feat", "feat"],
@@ -935,12 +964,13 @@ function normalizeSections(entries: unknown, context: NormalizeContext): PcCatal
       const count = integer(entry.count);
       const positions = context.row.references.slice(start).flatMap((ref, offset) => ref.relation === "feature" ? [start + offset] : []);
       const label = text(entry.name) ?? "Choose features";
+      if (positions.length && positions.length === asArray(entry.entries).length) context.optionLists.push({ key: `options-${key}`, name: text(entry.name), count, positions });
       if (count && positions.length && positions.length === asArray(entry.entries).length) {
         context.row.content.choices.push({ kind: "catalog", key: `options-${key}`, label, count, positions });
       } else {
         const readable = renderEntry(data);
         context.row.content.choices.push({ kind: "manual", key: `options-${key}`, label, text: requires.length ? "Choose using the option's rules." : readable || "Choose using the option's rules." });
-        context.unsupported("Mixed or unsupported entry options.");
+        context.unsupported(MIXED_OPTIONS);
       }
     }
     if (typeof entry.type === "string" && entry.type.startsWith("ref")) context.unsupported(`Unsupported nested reference "${entry.type}".`);
@@ -1184,7 +1214,10 @@ function normalizePrimaryAbilities(raw: UpstreamRecord): PcAbility[] | undefined
   return abilities.length ? abilities : undefined;
 }
 
-function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: InputRow[], plan: PcCatalogImportPlan, pools: ToolPools): PcCatalogImportRow {
+function normalizeRow(
+  input: InputRow, index: Map<string, InputRow>, variants: InputRow[], plan: PcCatalogImportPlan, pools: ToolPools,
+  optionLists?: Map<string, OptionList[]>,
+): PcCatalogImportRow {
   const { identity, normalized: raw } = input;
   const prerequisiteLevels = records(raw.prerequisite).map(branch => prerequisiteLevel(branch.level));
   const row: PcCatalogImportRow = {
@@ -1198,7 +1231,7 @@ function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: I
   }
   const unsupportedMessages = new Set<string>();
   const context: NormalizeContext = {
-    row, pools,
+    row, pools, optionLists: [],
     inferSpellChoices: raw.additionalSpells === undefined,
     unsupported: message => unsupportedMessages.add(message),
     invalid: message => plan.invalid.push({ label: identity.key, message }),
@@ -1214,7 +1247,7 @@ function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: I
       }
       row.references.push({
         relation, target: { kind, key: target.key },
-        level: options?.progression ? target.level : undefined, grantsSubclass: options?.grantsSubclass,
+        level: options?.progression ? target.level : options?.level, grantsSubclass: options?.grantsSubclass,
       });
       return row.references.length - 1;
     },
@@ -1297,6 +1330,7 @@ function normalizeRow(input: InputRow, index: Map<string, InputRow>, variants: I
     if (!target) plan.unresolved.push({ label: row.key, message: `Missing ${reference.relation} "${reference.target.key}".` });
   }
   for (const message of unsupportedMessages) plan.unsupported.push({ label: row.key, message });
+  if (context.optionLists.length) optionLists?.set(row.key, context.optionLists);
   return row;
 }
 
@@ -1496,10 +1530,11 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     index.set(key, mergeSharedFeature(printings, owner => !index.has(owner.key) || kept.has(owner.key)));
   }
 
+  const optionLists = new Map<string, OptionList[]>();
   for (const key of kept) {
     const input = index.get(key);
     if (!input || firstInvalid.has(key)) continue;
-    const row = normalizeRow(input, index, uniqueBy(variants.get(key) ?? [], variant => variant.identity.key), plan, pools);
+    const row = normalizeRow(input, index, uniqueBy(variants.get(key) ?? [], variant => variant.identity.key), plan, pools, optionLists);
     plan.rows.push(row);
   }
   const invalid = new Set(plan.invalid.map(issue => issue.label));
@@ -1546,6 +1581,24 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     const row = normalizeRow(input, index, uniqueBy(variants.get(parentKey) ?? [], variant => variant.identity.key), scratch, pools);
     return scratch.invalid.some(issue => issue.label === parentKey) ? undefined : row;
   });
+
+  consolidateOptionalProgressions({
+    rows: plan.rows,
+    groupsOf: (row: PcCatalogImportRow) => records(index.get(row.key)?.normalized.optionalfeatureProgression),
+    keyOf: (uid: string) => decodeUid("optionalFeature", uid)?.key,
+    listsOf: optionLists,
+    // Owners and features of the input that the plan leaves out still reach the shared features they link.
+    outside: () => {
+      const inPlan = new Set(plan.rows.map(row => row.key));
+      return [...index].flatMap(([key, input]) => {
+        if (inPlan.has(key) || firstInvalid.has(key)) return [];
+        return [normalizeRow(input, index, uniqueBy(variants.get(key) ?? [], variant => variant.identity.key), emptyPlan(), pools)];
+      });
+    },
+  });
+  // A list the progression answers is no longer an unsupported entry.
+  const mixed = new Set(plan.rows.filter(row => row.content.choices.some(choice => choice.kind === "manual" && choice.key.startsWith("options-"))).map(row => row.key));
+  plan.unsupported = plan.unsupported.filter(issue => issue.message !== MIXED_OPTIONS || mixed.has(issue.label) || !optionLists.has(issue.label));
 
   const planned = new Map(plan.rows.map(row => [row.key, row]));
   const visiting = new Set<string>();

@@ -7,14 +7,19 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { describe, expect, test } from "vitest";
+import type { PcCatalogPage } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeature } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { initialPcBuild, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { corePool, dnd5ePool } from "../../../src/db.js";
 import { findAssignablePcOption, readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { import5eToolsPcCatalog } from "src/imports/5etools/5eToolsPcCatalogImportService.js";
+import { buildPcCatalogImportPlan, type PcCatalogInputs } from "src/imports/5etools/convert/pc-catalog-converter.js";
+import { createSourceFilter } from "src/imports/5etools/convert/source-filter.js";
 import { pcCatalogFixtures } from "../../fixtures/5eToolsPcCatalog.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
+import { asToken, createHttpAgent } from "../../support/http.js";
 
 const serverDir = fileURLToPath(new URL("../../../", import.meta.url));
 const tsx = path.join(serverDir, "node_modules", ".bin", "tsx");
@@ -37,13 +42,18 @@ interface RelationRow extends RowDataPacket {
 }
 
 async function cli(args: string[] = [], fixtures = pcCatalogFixtures()) {
+  return runCli(["--sources", "XPHB", ...args], {
+    ...fixtures, classFiles: [{ file: "fighter.json", data: fixtures.fighter }, { file: "warlock.json", data: fixtures.warlock }],
+  });
+}
+
+async function runCli(args: string[], fixtures: PcCatalogInputs) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "pc-catalog-"));
   try {
     await mkdir(path.join(dir, "class"));
     const files = {
-      "class/index.json": { fighter: "fighter.json", warlock: "warlock.json" },
-      "class/fighter.json": fixtures.fighter,
-      "class/warlock.json": fixtures.warlock,
+      "class/index.json": Object.fromEntries(fixtures.classFiles.map(({ file }) => [path.basename(file, ".json"), file])),
+      ...Object.fromEntries(fixtures.classFiles.map(({ file, data }) => [`class/${file}`, data])),
       "races.json": fixtures.races,
       "backgrounds.json": fixtures.backgrounds,
       "feats.json": fixtures.feats,
@@ -51,7 +61,7 @@ async function cli(args: string[] = [], fixtures = pcCatalogFixtures()) {
     };
     await Promise.all(Object.entries(files).map(([file, data]) => writeFile(path.join(dir, file), JSON.stringify(data))));
     const { stdout } = await promisify(execFile)(tsx, [
-      "src/scripts/import-5etools.ts", "--only", "pc-catalog", "--data-dir", dir, "--sources", "XPHB", ...args,
+      "src/scripts/import-5etools.ts", "--only", "pc-catalog", "--data-dir", dir, ...args,
     ], { cwd: serverDir, env: process.env });
     return stdout;
   } finally {
@@ -102,6 +112,64 @@ async function campaigns() {
 }
 
 describe("PC catalog import CLI", () => {
+  test("default player searches show only modern core options and exclude the Swords bard's PHB styles until included", async () => {
+    const books = ["PHB", "XPHB"];
+    const styles = ["Dueling", "Two-Weapon Fighting"];
+    const bard = {
+      class: [{ name: "Bard", source: "XPHB", hd: { number: 1, faces: 8 } }],
+      subclass: [{
+        name: "College of Swords", shortName: "Swords", className: "Bard", classSource: "XPHB", source: "XGE",
+        optionalfeatureProgression: [{ name: "Fighting Style", featureType: ["FS:B"], progression: { 3: 1 } }],
+        subclassFeatures: ["Fighting Style|Bard|PHB|Swords|XGE|3|XGE"],
+      }],
+      subclassFeature: [{
+        name: "Fighting Style", className: "Bard", classSource: "PHB", subclassShortName: "Swords",
+        subclassSource: "XGE", source: "XGE", level: 3, entries: [
+          "Choose a fighting style.",
+          { type: "options", count: 1, entries: styles.map(name => ({ type: "refOptionalfeature", optionalfeature: name + "|PHB" })) },
+        ],
+      }],
+    };
+    const fixtures = {
+      classFiles: [
+        { file: "wizard.json", data: { class: books.map(source => ({ name: "Wizard", source, hd: { number: 1, faces: 6 } })) } },
+        { file: "bard.json", data: bard },
+      ],
+      races: { race: [] },
+      backgrounds: { background: [] },
+      feats: { feat: books.map(source => ({ name: "Alert", source, entries: ["Stay alert."] })) },
+      optionalFeatures: { optionalfeature: styles.map(name => ({ name, source: "PHB", featureType: ["FS:B"], entries: [name] })) },
+    };
+    const http = createHttpAgent();
+    const gm = await createGm();
+    const player = await createPlayer();
+    const { id: campaignId } = await createCampaign(gm.user, { members: [player.user] });
+    const search = async (q: string) => {
+      const response = await asToken(http.get("/api/dnd5e/pc-options").query({ campaignId, q, match: "name" }), player.token).expect(200);
+      return (response.body as PcCatalogPage).rows;
+    };
+
+    await runCli([], fixtures);
+    for (const name of ["Wizard", "Alert"]) expect(await search(name)).toMatchObject([{ name, source: "XPHB" }]);
+    expect(await search("College of Swords")).toMatchObject([{ source: "XGE" }]);
+    for (const name of styles) expect(await search(name)).toEqual([]);
+    expect((await options()).filter(row => row.import_key?.endsWith("|phb"))).toEqual([]);
+    const feature = await option("subclassFeature:fighting style|bard|phb|swords|xge|3|xge");
+    const targets = async () => (await links(feature.id)).filter(link => link.target_key?.startsWith("optionalFeature:"));
+    expect((await targets()).map(link => link.target_id)).toEqual([null, null]);
+
+    await runCli(["--include-sources", "PHB"], fixtures);
+    for (const name of ["Wizard", "Alert"]) expect((await search(name)).map(row => row.source).sort()).toEqual(books);
+    const ids: number[] = [];
+    for (const name of styles) {
+      const [style] = await search(name);
+      expect(style).toMatchObject({ name, source: "PHB" });
+      expect(await findAssignablePcOption({ optionId: style.id, campaignId })).toMatchObject({ name });
+      ids.push(style.id);
+    }
+    expect((await targets()).map(link => link.target_id)).toEqual(ids);
+  }, 30_000);
+
   test("dry-run plans every class file without writing and reruns preserve IDs and local visibility", async () => {
     const dry = await cli(["--dry-run"]);
     expect(dry).toContain("Planned rows: 19");
@@ -636,3 +704,51 @@ describe("Ability Score Improvement as one option per source", () => {
     expect(await cli([], fixtures)).toContain("Inserted: 0; updated: 0; unchanged: 20; skipped: 1; failed: 0.");
   }, 60_000);
 });
+
+// 05-R3. The XPHB Battle Master's Maneuver Options is also linked by a Tasha's subclass without the progression. Both
+// sources imported, then an upsert of XPHB alone: the excluded subclass still reaches the shared feature, so the
+// upsert leaves its list's own choice and links as they were.
+test("an XPHB-only upsert keeps the list another source's subclass still links", async () => {
+  const uid = (name: string, sub = "Battle Master|XPHB") => `${name}|Fighter|XPHB|${sub}|3`;
+  const bm = { className: "Fighter", classSource: "XPHB", subclassShortName: "Battle Master", subclassSource: "XPHB", source: "XPHB", level: 3 };
+  const maneuvers = ["Ambush", "Parry", "Rally", "Riposte"];
+  const inputs = {
+    classFiles: [{ file: "class/class-fighter.json", data: {
+      class: [{ name: "Fighter", source: "XPHB", edition: "one", hd: { number: 1, faces: 10 }, classFeatures: [{ classFeature: "Fighter Subclass|Fighter|XPHB|3", gainSubclassFeature: true }] }],
+      subclass: [
+        { name: "Battle Master", shortName: "Battle Master", source: "XPHB", className: "Fighter", classSource: "XPHB", edition: "one",
+          optionalfeatureProgression: [{ name: "Maneuvers", featureType: ["MV:B"], progression: { 3: 3, 7: 5, 10: 7, 15: 9 } }], subclassFeatures: [uid("Battle Master")] },
+        { name: "Tactician", shortName: "Tactician", source: "TCE", className: "Fighter", classSource: "XPHB", subclassFeatures: [uid("Tactician", "Tactician|TCE")] },
+      ],
+      classFeature: [{ name: "Fighter Subclass", source: "XPHB", className: "Fighter", classSource: "XPHB", level: 3, entries: ["Choose a subclass."] }],
+      subclassFeature: [
+        { ...bm, name: "Battle Master", entries: ["Master maneuvers.", { type: "refSubclassFeature", subclassFeature: uid("Maneuver Options") }] },
+        { ...bm, name: "Maneuver Options", entries: ["The maneuvers are presented here in alphabetical order.",
+          { type: "options", count: 3, entries: maneuvers.map(name => ({ type: "refOptionalfeature", optionalfeature: `${name}|XPHB` })) }] },
+        { ...bm, name: "Tactician", source: "TCE", subclassShortName: "Tactician", subclassSource: "TCE",
+          entries: ["Lead from the front.", { type: "refSubclassFeature", subclassFeature: uid("Maneuver Options") }] },
+      ],
+    } }],
+    races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] },
+    optionalFeatures: { optionalfeature: maneuvers.map(name => ({ name, source: "XPHB", featureType: ["MV:B"], entries: [`${name}.`] })) },
+  };
+  const upsert = async (only: string[]) => {
+    const plan = buildPcCatalogImportPlan(inputs, createSourceFilter({ exclude: [], only }));
+    expect(plan.invalid).toEqual([]);
+    const result = await import5eToolsPcCatalog(plan, { revision: `r3-${only.join("-")}`, mode: "upsert", continueOnError: false, force: false });
+    expect(result.failed).toEqual([]);
+    return result;
+  };
+  const listed = async () => {
+    const row = await option("subclassFeature:maneuver options|fighter|xphb|battle master|xphb|3|xphb");
+    const read = await readPcCatalogOption({ optionId: row.id, campaignId: null, includeHidden: true });
+    return { choices: read?.choices.map(choice => [choice.kind, choice.key, "count" in choice ? choice.count : undefined]), relations: (await links(row.id)).map(link => link.relation) };
+  };
+
+  await upsert(["XPHB", "TCE"]);
+  const both = await listed();
+  expect(both).toEqual({ choices: [["catalog", "options-2", 3]], relations: ["parent", ...Array(4).fill("feature")] });
+  await upsert(["XPHB"]);
+  expect(await listed()).toEqual(both);
+  expect(await option("subclass:tactician|fighter|xphb|tce")).toMatchObject({ name: "Tactician" });
+}, 30_000);

@@ -5,7 +5,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand,
+  PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcFieldIssue, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eIdentifiedInventory, DnD5eIdentifiedInventoryItem, DnD5eStoredInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -13,7 +13,7 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { detachRemovedClasses, parsePcOriginRef, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { detachRemovedClasses, parsePcOriginRef, pcOriginAt, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -267,6 +267,9 @@ async function refreshOrigin(
     const option = catalogId === undefined ? null : await resolver.option(catalogId);
     const feature = kind === "feature" ? build?.features.find(entry => entry.id === id) : undefined;
     const fitted = option && feature ? await resolver.fitChoices(option, feature.choices) : undefined;
+    // A pick the class or subclass now grants outright stays once as the grant; its answer goes and is reported.
+    const granted = option && build ? pcPicksNowGranted(build, command.originRef, option)
+      .map((pick): PcFieldIssue => ({ field: `choices.${pick.choiceKey}`, message: pick.message })) : [];
     const outcome = applyPcSheetCommand(projectPcSheet({
       entity, build, play: locked.row.play, currentHp: locked.currentHp,
       revisions: { build: buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision }, context: locked.context,
@@ -282,7 +285,10 @@ async function refreshOrigin(
         ...(kind === "feature" ? { featureId: id as PcFeatureId } : {}),
       }, "");
     }
-    return { ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length ? state.entity : {}), issues: fitted?.issues };
+    return {
+      ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length ? state.entity : {}),
+      issues: [...fitted?.issues ?? [], ...granted],
+    };
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return issues?.length ? { ...sheet, refreshIssues: issues } : sheet;
