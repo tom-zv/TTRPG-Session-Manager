@@ -4,16 +4,16 @@ TTRPG Session Manager is a self-hosted web app for running D&D 5e sessions. The 
 
 ## At the table
 
-- **Sound Manager** layers music, looping ambience and one-shot effects. A rain loop can keep playing while the GM switches from the playlist to the encounter board.
-- **Encounter Manager** lets the GM prepare combatants and roll initiative before the session. Once combat starts, the group can follow turns, conditions and rounds on a live board. The GM sees exact hit points for creatures whose health players see only as a label.
+- **Sound Manager** lets the GM mix music, looping ambience and sound effects. Playback continues across the app.
+- **Encounter Manager** lets the GM prepare encounters and track initiative, hit points, conditions and rounds. The GM and players have separate views of the live combat board.
 - **Compendium** keeps monsters, spells, items and player characters together. The GM can hide entries from player searches. Changes to a character’s HP carry between the sheet and the active encounter. An optional 5etools importer is available through `npm run import:5etools`.
-- **Notes** opens Markdown files from a local Obsidian vault. For example, put `%%ttrpg At the docks :: playlist:3%%` on its own line in a scene description. The GM sees an “At the docks” button that starts playlist 3. Obsidian hides the comment in reading view.
+- **Notes** lets the GM read and edit Markdown files from a local Obsidian vault, control audio and open encounters directly from campaign notes.
 
 ## How it works
 
 The React client in `client/` uses Vite and TanStack Query. The Express server in `server/` stores campaign and audio data in MySQL. Both use the TypeScript rules, data types and Socket.IO event definitions in `shared/`.
 
-When a player updates their HP just as the GM advances the turn, the server processes the two actions one at a time in that encounter’s queue. It broadcasts each accepted change over Socket.IO with a new version number. If a player’s phone loses Wi-Fi, it gets a fresh snapshot when it rejoins the encounter.
+The server queues actions separately for each encounter and processes them in order. It broadcasts each accepted change over Socket.IO with a new version number. Clients receive the latest encounter state when they reconnect.
 
 ## Running locally
 
