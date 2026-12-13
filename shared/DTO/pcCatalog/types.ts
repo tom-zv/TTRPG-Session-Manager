@@ -58,9 +58,23 @@ export interface PcCatalogReference {
   grantsSubclass?: boolean;
 }
 
+export type PcCatalogDefense = "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities";
+export type PcCatalogTrainingRank = "proficient" | "expertise";
+
+/** Select one alternative per group. Children in the same branch share that decision. */
+export interface PcCatalogBranch {
+  groupId: string;
+  alternativeId: string;
+}
+
 export interface PcCatalogValue {
+  /** For a categorized offer the answer ID is `category:key`, e.g. `skill:arcana`. */
   value: string;
   label: string;
+  category?: PcCatalogProficiency["kind"] | PcCatalogDefense;
+  rank?: PcCatalogTrainingRank;
+  /** Evaluated before this grant, including earlier accepted training. */
+  eligibility?: "proficient" | "untrained";
   /** The Compendium item this value names, by name and source. */
   item?: { name: string; source?: string };
 }
@@ -69,6 +83,24 @@ interface PcCatalogChoiceBase {
   key: string;
   label: string;
   level?: number;
+  branch?: PcCatalogBranch;
+}
+
+export interface PcCatalogSpellGrant {
+  groupId: string;
+  /** Gate on the enclosing suggestion or choice's level. */
+  levelBasis?: "characterLevel" | "classLevel";
+  withSlot?: boolean;
+  daily?: { uses: number; per: "group" | "spell"; recovery: "long" };
+}
+
+export interface PcCatalogSpellGroup {
+  id: string;
+  label: string;
+  branch?: PcCatalogBranch;
+  ability?: PcAbility;
+  /** Key of a single spellcasting ability choice in this branch. */
+  abilityChoiceKey?: string;
 }
 
 export interface PcCatalogSpellFilter {
@@ -89,6 +121,11 @@ export type PcCatalogChoice =
       values: PcCatalogValue[];
       count: number;
       amount?: number;
+      ceiling?: number;
+      /** One ability answer also grants its save, optionally excluding saves already held. */
+      linkedSave?: "any" | "untrained";
+      /** Offer these values only if the named fixed proficiency was already held. */
+      substituteFor?: string;
       context?: "starting" | "multiclass" | "spellcasting";
     })
   | (PcCatalogChoiceBase & {
@@ -96,6 +133,7 @@ export type PcCatalogChoice =
       values: PcCatalogValue[];
       /** Choose a distribution and apply its ordered weights to different allowed abilities. */
       distributions: number[][];
+      ceiling?: number;
     })
   | (PcCatalogChoiceBase & { kind: "lineage" | "variant" | "catalog"; count: number; options: PcCatalogLinkedOption[] })
   | (PcCatalogChoiceBase & {
@@ -103,18 +141,36 @@ export type PcCatalogChoice =
       count: number;
       filter: { families: string[]; sources?: string[] };
     })
-  | (PcCatalogChoiceBase & { kind: "spell"; count: number; filter: PcCatalogSpellFilter })
-  | (PcCatalogChoiceBase & { kind: "manual"; text: string });
+  | (PcCatalogChoiceBase & {
+      kind: "spell"; count: number; filter: PcCatalogSpellFilter;
+      mode?: PcCatalogSuggestion["mode"]; spellGrant?: PcCatalogSpellGrant;
+    })
+  | (PcCatalogChoiceBase & {
+      kind: "manual"; text: string;
+      /** Only a typed fallback grants training. Other free text stays a note. */
+      training?: { kind: PcCatalogProficiency["kind"]; count: number };
+    });
 
 export interface PcCatalogProficiency {
   kind: "skill" | "tool" | "language" | "weapon" | "armor" | "save";
   value: string;
   label: string;
   source?: string;
+  grantId?: string;
+  rank?: PcCatalogTrainingRank;
+  branch?: PcCatalogBranch;
+}
+
+interface PcCatalogEquipmentDisplay {
+  /** Zero-based within the option, independent of the displayed group key. */
+  pack?: number;
+  displayName?: string;
+  /** Display only. Never roll or add currency automatically. */
+  rollLabel?: string;
 }
 
 /** A spell or Compendium item the option names, by name and source. */
-export interface PcCatalogSuggestion {
+export interface PcCatalogSuggestion extends PcCatalogEquipmentDisplay {
   name: string;
   source: string;
   label?: string;
@@ -122,6 +178,7 @@ export interface PcCatalogSuggestion {
   quantity?: number;
   group?: string;
   mode?: "innate" | "known" | "prepared" | "expanded";
+  spellGrant?: PcCatalogSpellGrant;
 }
 
 /**
@@ -129,7 +186,7 @@ export interface PcCatalogSuggestion {
  * ("11 GP"), a keepsake. It is shown as written; nothing looks it up, counts it as a use of an item
  * or renames it.
  */
-export interface PcCatalogTextSuggestion {
+export interface PcCatalogTextSuggestion extends PcCatalogEquipmentDisplay {
   kind: "text";
   label: string;
   quantity?: number;
@@ -177,6 +234,15 @@ export interface PcCatalogSpellcasting {
   ritualCasting?: boolean;
 }
 
+/** Catalog-only additions until accepted class rules also carry these tables. */
+export interface PcCatalogSpellcastingRules extends PcCatalogSpellcasting {
+  /** Additions at each class level, independent of preparation. */
+  bookByLevel?: PcProgressionTable;
+  allowLowerBookLevels?: boolean;
+  /** Each pick at this class level is one spell of exactly spellLevel, once per long rest. */
+  fixedUnlocks?: Array<{ level: number; spellLevel: number; count: number }>;
+}
+
 export interface PcCatalogResource {
   /** Stable within the option. */
   key: string;
@@ -202,16 +268,35 @@ export interface PcCatalogMetadata {
   startingProficiencies?: PcCatalogProficiency[];
   multiclassProficiencies?: PcCatalogProficiency[];
   proficiencies?: PcCatalogProficiency[];
-  abilityIncreases?: Array<{ ability: string; amount: number }>;
+  abilityIncreases?: Array<{ ability: string; amount: number; ceiling?: number; grantId?: string; branch?: PcCatalogBranch }>;
+  groups?: Array<{ id: string; label: string; alternatives: Array<{ id: string; label: string }> }>;
+  /** Lineage overrides name specific parent grant IDs or choice keys. */
+  replacesParentGrants?: string[];
   subclassEntryLevel?: number;
   sizes?: string[];
   speeds?: Record<string, number>;
   senses?: Record<string, number>;
+  defenses?: Array<{ category: PcCatalogDefense; value: string; grantId?: string; branch?: PcCatalogBranch; conditionNote?: string }>;
+  /** Unconditional absolute ranges remain in senses. A condition is descriptive only. */
+  senseEffects?: Array<{
+    sense: "darkvision" | "blindsight" | "tremorsense" | "truesight";
+    mode: "absolute" | "add"; distance: number; conditionNote?: string; grantId?: string;
+  }>;
+  walkingSpeeds?: Array<{ mode: "climb" | "swim" | "fly" | "burrow"; restriction?: "noHeavyArmor" | "noMediumOrHeavyArmor" }>;
+  /** Bonus by owning class level, only without armor or shield. */
+  unarmoredMovementByLevel?: PcProgressionTable;
+  initiative?: "proficiency" | "plusFive";
+  jackOfAllTrades?: "skills" | "skillsAndInitiative";
+  attunementLimit?: number;
+  arcaneRecovery?: boolean;
+  /** Link only to an existing resource in this owner. No automatic spending. */
+  consumes?: Array<{ resourceKey: string; amount: number }>;
+  spellGroups?: PcCatalogSpellGroup[];
   spellSuggestions?: PcCatalogSuggestion[];
   equipmentSuggestions?: PcCatalogEquipmentSuggestion[];
   /** Older stored rows only. New rows write `spellcasting.ability`. */
   spellcastingAbility?: string;
-  spellcasting?: PcCatalogSpellcasting;
+  spellcasting?: PcCatalogSpellcastingRules;
   resources?: PcCatalogResource[];
   primaryAbilities?: PcAbility[];
 }
