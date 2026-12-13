@@ -886,8 +886,7 @@ describe("refreshing a subclass that now grants a held pick (05-R4)", () => {
   const monk = (patch: Partial<PcClass> = {}, features: PcFeature[] = []): PcBuild => withClass(classOf({
     level: 6, subclass: { name: "Way of the Four Elements", catalogId: 900, catalogRevision: 1, choices: [answer(3, attunement), answer(6, whip)] }, ...patch,
   }), { features: [
-    picked("f-att", attunement, 3, { name: "Wind and Wave", paragraphs: ["My own notes."], poolIds: [] }),
-    picked("f-whip", whip, 6), ...features,
+    ...features, picked("f-att", attunement, 3, { name: "Wind and Wave", paragraphs: ["My own notes."], poolIds: [] }), picked("f-whip", whip, 6),
   ] });
   const plain = (build: PcBuild) => build.features.map(feature => [feature.id, feature.name, feature.level, feature.from?.choice ?? "grant"]);
 
@@ -932,9 +931,10 @@ describe("refreshing a subclass that now grants a held pick (05-R4)", () => {
     const after = refreshPcOrigin(before, SUB, { ...tradition(2, [granted()]), choices: [{ ...pickAt(3), count: 2 }, pickAt(6)] })!;
     expect(after.classes[0].subclass?.choices).toEqual([{ key: "optionalfeatureProgression-1-3", selections: [answer(3, fangs).selections[0]] }, answer(6, whip)]);
     expect(after.classes[0].origin.choices).toEqual([answer(3, attunement, "own")]);
-    expect(plain(after)).toEqual([["f-att", "Wind and Wave", 3, "grant"], ["f-whip", "Water Whip", 6, "optionalfeatureProgression-1-6"],
-      ["f-own", "Elemental Attunement", 3, "optionalfeatureProgression-1-3"], ["f-loose", "Elemental Attunement", 3, "grant"],
-      ["f-fangs", "Fangs of the Fire Snake", 3, "optionalfeatureProgression-1-3"]]);
+    // The class's own pick and the independent copy come first, so a match by catalog ID alone would take one of them.
+    expect(plain(after)).toEqual([["f-own", "Elemental Attunement", 3, "optionalfeatureProgression-1-3"], ["f-loose", "Elemental Attunement", 3, "grant"],
+      ["f-fangs", "Fangs of the Fire Snake", 3, "optionalfeatureProgression-1-3"],
+      ["f-att", "Wind and Wave", 3, "grant"], ["f-whip", "Water Whip", 6, "optionalfeatureProgression-1-6"]]);
     expect(after.features.find(feature => feature.id === "f-loose")).toEqual(loose);
   });
 
