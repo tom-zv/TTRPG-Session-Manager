@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { CreateEntityRequest, UpdateEntityBody } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
@@ -10,6 +10,8 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
 import { Compendium } from "../../Compendium.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
 const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
   templateId,
@@ -65,6 +67,8 @@ type Requests = {
   puts: Array<{ id: number; body: UpdateEntityBody }>;
   patches: Array<{ id: number; body: unknown }>;
   inventoryPuts: number;
+  /** Character sheet reads (entity id and query), which these tests never open a sheet for. */
+  sheetReads: string[];
 };
 
 const deferred = () => {
@@ -89,7 +93,7 @@ function serveCatalog(
   const store = new Map(initial.map(entity => [entity.templateId, entity]));
   let nextId = 101;
   let patchAttempts = 0;
-  const requests: Requests = { posts: [], derivedFrom: [], puts: [], patches: [], inventoryPuts: 0 };
+  const requests: Requests = { posts: [], derivedFrom: [], puts: [], patches: [], inventoryPuts: 0, sheetReads: [] };
   // POST /entities, and a "Duplicate" draft's full input at /entities/:id/duplicate (DuplicateEntityRequest).
   const create = async ({ request, params }: { request: Request; params: { id?: string | readonly string[] } }) => {
     const { data } = (await request.json()) as { data: CreateEntityRequest };
@@ -131,6 +135,11 @@ function serveCatalog(
       patchAttempts += 1;
       if (patchAttempts <= (options.patchFailures ?? 0)) return apiError(503, "Settings unavailable");
       return json({ settings: store.get(id)?.settings ?? {} });
+    }),
+    // A character's sheet is out of scope here: the stat-block save is what these tests read. It answers as missing.
+    http.get("/api/dnd5e/entities/:id/pc-sheet", ({ params, request }) => {
+      requests.sheetReads.push(`${String(params.id)}${new URL(request.url).search}`);
+      return apiError(404, "Character not found");
     }),
     http.put("/api/dnd5e/entities/:id/inventory", () => {
       requests.inventoryPuts += 1;
