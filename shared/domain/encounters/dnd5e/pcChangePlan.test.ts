@@ -1177,52 +1177,60 @@ describe("an optional-feature progression is the one answer (05)", () => {
 
   test("Way of the Four Elements: Elemental Attunement once with one free pick at 3, a pick of its own at 6, Undo back to 3, a replay, and gone with the subclass", () => {
     const monkId = "monk" as PcClassId;
-    const monk = option(780, "class", "Monk", { metadata: { subclassEntryLevel: 3, hitDie: { count: 1, faces: 8 } } });
-    const [attunement, fangs, whip] = ["Elemental Attunement", "Fangs of the Fire Snake", "Water Whip"]
+    const [attunement, fangs, whip, fist] = ["Elemental Attunement", "Fangs of the Fire Snake", "Water Whip", "Fist of Unbroken Air"]
       .map((name, index) => option(781 + index, "optionalFeature", name, { families: ["ED"] }));
+    // 05-R6: another of the Monk's own choices over the same family, which a progression pick must not be credited with.
+    const monk = option(780, "class", "Monk", { metadata: { subclassEntryLevel: 3, hitDie: { count: 1, faces: 8 } },
+      choices: [asks("other", 1, 1, ["ED"], "Other discipline")] });
     const disciplines = option(785, "subclassFeature", "Elemental Disciplines", { level: 3,
-      references: [attunement, fangs, whip].map(target => ({ relation: "mention" as const, option: identity(target) })) });
-    // As imported since 05-R4: Attunement is a level-3 grant, and each free pick links the other disciplines exactly.
-    const free = [fangs, whip].map(identity);
-    const tradition = option(784, "subclass", "Way of the Four Elements", {
+      references: [attunement, fangs, whip, fist].map(target => ({ relation: "mention" as const, option: identity(target) })) });
+    // As imported since 05-R5: Attunement is a level-3 grant, and each free pick is the live ED family.
+    const tradition = option(786, "subclass", "Way of the Four Elements", {
       parent: identity(monk),
-      references: [gains(3, disciplines), { relation: "grant", option: identity(attunement), level: 3 }, ...free.map(target => ({ relation: "feature" as const, option: target }))],
-      choices: [3, 6, 11, 17].map(level => ({ kind: "catalog" as const, key: `optionalfeatureProgression-1-${level}`, label: "Elemental Disciplines", count: 1, options: free, level })),
+      references: [gains(3, disciplines), { relation: "grant", option: { ...identity(attunement), families: ["ED"] }, level: 3 }],
+      choices: [3, 6, 11, 17].map(level => asks(`optionalfeatureProgression-1-${level}`, level, 1, ["ED"], "Elemental Disciplines")),
     });
-    const monkCatalog = new Map([monk, attunement, fangs, whip, disciplines, tradition].map(row => [row.id, row]));
+    const monkCatalog = new Map([monk, attunement, fangs, whip, fist, disciplines, tradition].map(row => [row.id, row]));
     const start: State = { build: withClasses([{ id: monkId, origin: pcBuildOrigin(monk), subclass: pcBuildOrigin(tradition), level: 3, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
     const at3 = [{ key: "optionalfeatureProgression-1-3", selections: [pick(fangs)] }];
     const openAt = (state: State, selections: PcFeatureChoice[] = []) => resolveAcquirePlan(tradition, {
       build: state.build, entity: ENTITY, classId: monkId, characterLevel: pcTotalLevel(state.build), selections,
     }).lines.filter(line => line.unticked === "choice").map(line => line.label);
-    const disciplinesOf = (build: PcBuild) => build.features.filter(entry => [attunement, fangs, whip].some(target => target.id === entry.source.catalogId))
-      .map(entry => [entry.name, entry.from?.choice ?? "granted"]);
+    const disciplinesOf = (build: PcBuild) => build.features.filter(entry => [attunement, fangs, whip, fist].some(target => target.id === entry.source.catalogId))
+      .map(entry => [entry.name, entry.from ? `${entry.from.ref} ${entry.from.choice}` : "granted"]);
 
     expect(openAt(start)).toEqual(["Elemental Disciplines"]);
     const taken = acquire(tradition, start, { classId: monkId, selections: at3 }, monkCatalog);
-    expect(disciplinesOf(taken.build)).toEqual([["Elemental Attunement", "granted"], ["Fangs of the Fire Snake", "optionalfeatureProgression-1-3"]]);
+    const own = [["Elemental Attunement", "granted"], ["Fangs of the Fire Snake", "subclass:monk optionalfeatureProgression-1-3"]];
+    expect(disciplinesOf(taken.build)).toEqual(own);
     // Attunement is given, not picked: one pick completes level 3.
     expect(openAt(taken, at3)).toEqual([]);
     const replayed = acquire(tradition, taken, { classId: monkId, selections: at3 }, monkCatalog);
-    expect(disciplinesOf(replayed.build)).toEqual(disciplinesOf(taken.build));
+    expect(disciplinesOf(replayed.build)).toEqual(own);
+    // Water Whip from the Monk's other choice is held, but it is not the tradition's answer.
+    const other = [{ key: "other", selections: [pick(whip)] }];
+    const foreign = acquire(monk, replayed, { classId: monkId, selections: other }, monkCatalog);
+    const withForeign = [...own, ["Water Whip", "class:monk other"]];
+    expect(disciplinesOf(foreign.build)).toEqual(withForeign);
+    expect(validatePcBuild(foreign.build)).toEqual([]);
 
-    // Monk 6 asks one more of its own; the level-3 pick does not answer it.
-    const six = atLevel(replayed, 6);
+    // Monk 6 asks one more of its own; neither the level-3 pick nor the foreign Water Whip answers it.
+    const six = atLevel(foreign, 6);
     expect(openAt(six, at3)).toEqual(["Elemental Disciplines"]);
-    const at6 = [...at3, { key: "optionalfeatureProgression-1-6", selections: [pick(whip)] }];
+    const at6 = [...at3, { key: "optionalfeatureProgression-1-6", selections: [pick(fist)] }];
     const withSix = acquire(tradition, six, { classId: monkId, selections: at6 }, monkCatalog);
-    expect(disciplinesOf(withSix.build)).toEqual([...disciplinesOf(taken.build), ["Water Whip", "optionalfeatureProgression-1-6"]]);
+    expect(disciplinesOf(withSix.build)).toEqual([...withForeign, ["Fist of Unbroken Air", "subclass:monk optionalfeatureProgression-1-6"]]);
     expect(openAt(withSix, at6)).toEqual([]);
 
-    // Undo back to 3 takes only the level-6 pick; Attunement and the level-3 pick stay.
+    // Undo back to 3 takes only the level-6 pick; Attunement, the level-3 pick and the foreign Water Whip stay.
     const undo = plan(withSix, { kind: "removeLevels", fromLevel: 4 }, monkCatalog);
-    expect(labels(undo.removes, "feature")).toEqual(["Water Whip"]);
+    expect(labels(undo.removes, "feature")).toEqual(["Fist of Unbroken Air"]);
     const three = applyPlan(withSix, undo);
-    expect(disciplinesOf(three.build)).toEqual(disciplinesOf(taken.build));
+    expect(disciplinesOf(three.build)).toEqual(withForeign);
 
+    // Without the tradition only the Monk's own Water Whip is left.
     const cleared = applyPlan(three, plan(three, { kind: "subclass", classId: monkId }, monkCatalog));
-    expect(disciplinesOf(cleared.build)).toEqual([]);
-    expect(cleared.build.features).toEqual([]);
+    expect(disciplinesOf(cleared.build)).toEqual([["Water Whip", "class:monk other"]]);
     expect(validatePcBuild(cleared.build)).toEqual([]);
   });
 });

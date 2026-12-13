@@ -320,28 +320,47 @@ describe("the feat chooser", () => {
   });
 });
 
-// 05-R4: a Way of the Four Elements free discipline as the import gives it, linking the family's disciplines except the
-// granted Elemental Attunement. A GM read marks a discipline hidden from players; a player read omits it.
-describe("a free discipline that leaves out the granted one", () => {
-  const discipline = (id: number, name: string, hidden?: true) => ({ id, kind: "optionalFeature" as const, name, source: "PHB", origin: "imported" as const, ...(hidden ? { hidden } : {}) });
-  const definition = (hiddenWhip?: true): PcCatalogChoice => ({
-    kind: "catalog", key: "optionalfeatureProgression-1-6", label: "Elemental Disciplines", count: 1, level: 6,
-    options: [discipline(782, "Fangs of the Fire Snake"), discipline(783, "Water Whip", hiddenWhip)],
+// 05-R4/R5: a Way of the Four Elements free discipline is the live ED family, less what the tradition grants outright
+// (Elemental Attunement). A discipline added later (homebrew) is offered; one hidden from players and another family are not.
+describe("a free discipline leaves out the granted one and keeps the rest of the family", () => {
+  type Patch = { source?: string; family?: string; hidden?: boolean; origin?: "imported" | "homebrew" };
+  const discipline = (id: number, name: string, { source = "PHB", family = "ED", hidden = false, origin = "imported" }: Patch = {}) => catalogOption({
+    id, kind: "optionalFeature", name, source, origin, families: [family], sections: [{ text: name }], placement: { campaignId: 1, hidden },
   });
+  const attunement = discipline(781, "Elemental Attunement");
+  const options = [attunement, discipline(782, "Fangs of the Fire Snake"), discipline(783, "Water Whip"),
+    discipline(784, "Mist Stance", { source: "homebrew", origin: "homebrew" }), discipline(785, "Gong of the Summit", { hidden: true }),
+    discipline(786, "Parry", { family: "MV:B" })];
+  const tradition = { references: [{ relation: "grant" as const, option: { id: 781, kind: "optionalFeature" as const, name: "Elemental Attunement", source: "PHB", origin: "imported" as const, families: ["ED"] }, level: 3 }] };
+  const pickAt = (level: number): PcCatalogChoice =>
+    ({ kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Elemental Disciplines", count: 1, filter: { families: ["ED"] }, level });
+  const offered = () => screen.getAllByRole("checkbox").map(box => box.getAttribute("aria-label")).sort();
 
-  test("offers only the linked disciplines, never Elemental Attunement or one hidden from players, and saves the one chosen", async () => {
+  test.each([3, 6])("at level %i it offers the later homebrew discipline, never Attunement, a hidden one or a maneuver, and saves the pick", async level => {
     const user = userEvent.setup();
-    const { saved } = renderChooser(definition(true));
-    expect(screen.getAllByRole("button").map(button => button.textContent)).toEqual(["Fangs of the Fire Snake"]);
-    expect(screen.queryByText(/Elemental Attunement|Water Whip/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Fangs of the Fire Snake" }));
-    expect(saved().choices).toEqual([{ key: "optionalfeatureProgression-1-6", selections: [{ key: "new-782", label: "Fangs of the Fire Snake", catalogId: 782 }] }]);
+    const { saved } = renderChooser(pickAt(level), { owner: tradition, catalog: { gm: true, options } });
+    expect(await screen.findByRole("checkbox", { name: "Mist Stance" })).toBeInTheDocument();
+    expect(offered()).toEqual(["Fangs of the Fire Snake", "Mist Stance", "Water Whip"]);
+    await user.click(screen.getByRole("checkbox", { name: "Mist Stance" }));
+    expect(saved().choices).toEqual([{ key: `optionalfeatureProgression-1-${level}`, selections: [{ key: "new-784", label: "Mist Stance", catalogId: 784 }] }]);
   });
 
-  test("a held pick stays chosen after a reload", () => {
-    renderChooser(definition(), { answers: [{ key: "optionalfeatureProgression-1-6", selections: [{ key: "pick-1", label: "Water Whip", catalogId: 783 }] }] });
-    expect(screen.getByRole("button", { name: "Water Whip" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText("1 of 1 chosen")).toBeInTheDocument();
+  test("with Elemental Attunement the only discipline nothing is offered and the pick stays open", async () => {
+    const { saved } = renderChooser(pickAt(6), { owner: tradition, catalog: { gm: true, options: [attunement] } });
+    expect(await screen.findByText("No options match.")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(saved().choices).toEqual([]);
+  });
+
+  test("without the owner (no grant to leave out) Attunement is offered like any discipline", async () => {
+    renderChooser(pickAt(3), { catalog: { gm: true, options } });
+    expect(await screen.findByRole("checkbox", { name: "Elemental Attunement" })).toBeInTheDocument();
+  });
+
+  test("a held pick stays chosen after a reload", async () => {
+    renderChooser(pickAt(6), { owner: tradition, catalog: { gm: true, options },
+      answers: [{ key: "optionalfeatureProgression-1-6", selections: [{ key: "pick-1", label: "Water Whip", catalogId: 783 }] }] });
+    expect(await screen.findByRole("checkbox", { name: "Water Whip" })).toBeChecked();
   });
 });
 
