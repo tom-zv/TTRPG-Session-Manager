@@ -1080,8 +1080,8 @@ describe("Item catalog regressions", () => {
 
     const input = screen.getByRole("searchbox", { name: "Search items by name" });
     fireEvent.change(input, { target: { value: "x".repeat(ITEM_LIST_LIMITS.query + 1) } });
-    await passSearchDelay();
     expect(input).toHaveValue("x".repeat(ITEM_LIST_LIMITS.query));
+    await passSearchDelay();
     await waitFor(() => expect(catalog.listRequests.at(-1)?.get("q")).toHaveLength(ITEM_LIST_LIMITS.query));
 
     const validIndex = { items: [summaryOf(catalog.stored.get(6)!, false)], total: 1, offset: 0, limit: 50 };
@@ -1090,8 +1090,8 @@ describe("Item catalog regressions", () => {
       available ? json(validIndex) : apiError(400, "Unable to read the item index")
     ));
     fireEvent.change(input, { target: { value: "Bag" } });
-    await passSearchDelay();
     expect(input).toHaveValue("Bag");
+    await passSearchDelay();
     expect(await screen.findByRole("alert")).toHaveTextContent("Unable to read the item index");
     expect(input).toBeVisible();
     expect(input).toHaveValue("Bag");
@@ -2361,8 +2361,8 @@ describe("List states", () => {
     expect(await screen.findByText(`${bagOfHolding.name} is hidden by the current filters.`)).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Show in list" }));
-    await passSearchDelay();
     expect(screen.getByRole("searchbox", { name: "Search items by name" })).toHaveValue("");
+    await passSearchDelay();
     expect(await within(await itemList()).findByRole("option", { name: /^Bag of Holding/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("button", { name: "Show in list" })).not.toBeInTheDocument();
   });
