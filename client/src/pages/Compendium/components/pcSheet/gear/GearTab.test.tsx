@@ -3,7 +3,7 @@ import { http } from "msw";
 import { useEffect, useState } from "react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { ItemListResult, ItemSummary } from "shared/domain/dnd5e/item.js";
+import type { ItemListResult, ItemRef, ItemSummary } from "shared/domain/dnd5e/item.js";
 import type { DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -20,6 +20,11 @@ import type { GearInventoryEdit } from "./useInventoryWriter.js";
 beforeEach(() => {
   installMatchMedia(1280);
   installLayoutApis();
+  // Rows are looked up in the library by name and source; nothing here is in it, so each ref answers null.
+  server.use(http.post("/api/dnd5e/items/resolve", async ({ request }) => {
+    const { refs } = (await request.json()) as { refs: ItemRef[] };
+    return json({ results: refs.map(ref => ({ ref, item: null })) });
+  }));
 });
 
 function renderGear(sheet: PcSheet = gearHeavyNeris, props: Partial<GearTabProps> = {}) {
