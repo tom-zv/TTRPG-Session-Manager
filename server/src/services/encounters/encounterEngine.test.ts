@@ -198,8 +198,6 @@ test("A membership-save rejection leaves memory and version unchanged and the re
   expect(engine.memberships).toEqual([new Map([[100, 2], [101, 1]])]);
 });
 
-test.todo("02-F002: A membership persistence failure leaves the stored snapshot and membership at the previous operation");
-
 test("Phase changes mirror active, completed and planned status, while ordinary combat changes do not rewrite status.", async () => {
   const engine = new RecordingEncounterEngine(encounterState(undefined, { phase: "setup" }));
   const send = (event: DnD5eEncounterEvent) => engine.dispatch(encounterRequest([event]), gm);
