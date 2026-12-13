@@ -5,6 +5,7 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuildSave, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcLevelRecord, PcSheet, PcSpell, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcSheetTab } from "../adapter.js";
 import { catalogDetailsFrom, PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
@@ -1056,4 +1057,76 @@ describe("Origin counts every unfinished row once, on the track, in its foot and
     expect(within(stop.getByRole("region", { name: "Languages" })).getByRole("heading", { level: 4, name: "Languages" })).toBeVisible();
   });
 
+});
+
+// Step 05: the XPHB Battle Master as the import gives it, written out by hand. The subclass asks Maneuvers (MV:B) 3 at
+// Fighter 3 and 2 at 7; its Maneuver Options names the maneuvers as mentions and asks nothing.
+describe("a Battle Master's maneuvers are one decision (05)", () => {
+  const FIGHTER = "fighter" as PcClassId;
+  const base = (detail: Pick<PcCatalogOptionDetail, "id" | "kind" | "name"> & Partial<PcCatalogOptionDetail>): PcCatalogOptionDetail =>
+    ({ source: "XPHB", origin: "imported", revision: 1, sections: [{ text: `${detail.name}.` }], metadata: {}, choices: [], references: [], ...detail });
+  const fighter = base({ id: 760, kind: "class", name: "Fighter", metadata: { subclassEntryLevel: 3, hitDie: { count: 1, faces: 10 } } });
+  const maneuvers = ["Ambush", "Parry", "Rally", "Riposte", "Trip Attack"].map((name, index) => base({ id: 761 + index, kind: "optionalFeature", name, families: ["MV:B"] }));
+  const listed = base({ id: 766, kind: "subclassFeature", name: "Maneuver Options", level: 3,
+    references: maneuvers.map(target => ({ relation: "mention" as const, option: identity(target) })) });
+  const combat = base({ id: 767, kind: "subclassFeature", name: "Combat Superiority", level: 3 });
+  const heading = base({ id: 768, kind: "subclassFeature", name: "Battle Master", level: 3,
+    references: [combat, listed].map(child => ({ relation: "feature" as const, option: identity(child) })) });
+  const master = base({ id: 771, kind: "subclass", name: "Battle Master", level: 3, parent: identity(fighter),
+    references: [{ relation: "progression", option: identity(heading), level: 3 }],
+    choices: [[3, 3], [7, 2]].map(([level, count]) =>
+      ({ kind: "optionalFeature" as const, key: `optionalfeatureProgression-1-${level}`, label: "Maneuvers", count, filter: { families: ["MV:B"] }, level })) });
+  const options = [fighter, ...maneuvers, listed, combat, heading, master];
+  const byId = new Map(options.map(option => [option.id, option]));
+
+  /** Fighter 3 who has just switched to Battle Master: its features are held, its maneuvers not yet chosen. */
+  function switched(): PcSheet {
+    const { build: start, entity } = runeguardTamsin;
+    let build = {
+      ...withFinishedOrigin(start), startingClassId: FIGHTER, features: [], spellSources: [], pools: [],
+      classes: [{ id: FIGHTER, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(master), level: 3, hitDie: 10 as const }],
+      levels: [1, 2, 3].map(level => ({ level, classId: FIGHTER, spells: [], hp: { method: "average" as const, value: 6 } })),
+    };
+    for (const option of [master, heading, combat, listed]) {
+      const keys = resolveAcquirePlan(option, { build, entity, classId: FIGHTER, characterLevel: 3 }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      // Each call numbers its new IDs from one: keep them apart.
+      build = acquireAsServer(build, entity, [{ optionId: option.id, classId: FIGHTER, keys }], byId);
+      build = { ...build, features: build.features.map(feature => feature.id.startsWith("saved-") ? { ...feature, id: `held-${option.id}-${feature.id}` as PcFeatureId } : feature) };
+    }
+    return reprojectSheet(runeguardTamsin, { entity: { ...entity, templateId: ++nextId }, build });
+  }
+
+  test("Level 3 asks Maneuvers once; Ambush, Parry and Rally save as three held maneuvers and a reload asks nothing more", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options }).adapter;
+    const first = renderTrack(switched(), catalog, options);
+    expect(await screen.findByRole("button", { name: "1 open" })).toBeVisible();
+    await openBuild(user);
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 3" }));
+    expect(stop.queryByRole("button", { name: "Choose features" })).toBeNull();
+    // Maneuver Options is listed with its text, never as a decision of its own.
+    expect(stop.getByRole("button", { name: "Maneuver Options" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(stop.queryByRole("button", { name: "Maneuver Options", description: /Open|Done|of \d/ })).toBeNull();
+    await user.click(stop.getByRole("button", { name: "Maneuvers" }));
+    const panel = within(stop.getByRole("region", { name: "Maneuvers" }));
+    for (const name of ["Ambush", "Parry", "Rally"]) await user.click(await panel.findByRole("checkbox", { name: new RegExp(name) }));
+    expect(stop.getByRole("button", { name: "Maneuvers" })).toHaveAccessibleDescription("Done Ambush, Parry, Rally · 3 of 3");
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(first.stored.sheet).toBeDefined());
+    const saved = first.stored.sheet!;
+    expect(saved.build.features.filter(feature => feature.source.catalogId !== undefined && maneuvers.some(target => target.id === feature.source.catalogId))
+      .map(feature => [feature.name, feature.from?.choice])).toEqual(["Ambush", "Parry", "Rally"].map(name => [name, "optionalfeatureProgression-1-3"]));
+    first.unmount();
+
+    // The reload: nothing is open, and Level 3 reads its one decision back.
+    renderTrack(saved, catalog, options);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 3" }));
+    const reloaded = within(await screen.findByRole("form", { name: "Finished Level 3" }));
+    expect(reloaded.getByRole("button", { name: "Maneuvers" })).toHaveAccessibleDescription("Done Ambush, Parry, Rally");
+    expect(reloaded.queryByRole("button", { name: "Choose features" })).toBeNull();
+    expect(track().getByRole("button", { name: "Level 3" })).not.toHaveAccessibleDescription(/open/);
+    expect(screen.queryByText(/\d+ open/)).toBeNull();
+  });
 });

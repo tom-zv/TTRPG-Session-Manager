@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeatureId, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { initialPcPlayState, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { AcquireCatalog } from "../features/acquireDraft.js";
 import { RUNE_IDS, runeguard as runeguardOption, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { withFinishedOrigin } from "../testSupport/fixtures.js";
@@ -379,7 +379,10 @@ describe("a held Battle Master asks its maneuvers once (05)", () => {
       const context = { build: current, entity: runeguardTamsin.entity, classId: FIGHTER, characterLevel: 3, ...(selections ? { selections } : {}) };
       const keys = resolveAcquirePlan(option, context).lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
       current = acquireAsServer(current, runeguardTamsin.entity, [{ optionId: option.id, classId: FIGHTER, keys, ...(selections ? { selections } : {}) }], byId);
+      // Each call numbers its new IDs from one: keep them apart.
+      current = { ...current, features: current.features.map(feature => feature.id.startsWith("saved-") ? { ...feature, id: `held-${option.id}-${feature.id}` as PcFeatureId } : feature) };
     }
+    expect(validatePcBuild(current)).toEqual([]);
     return { ...current, classes: current.classes.map(entry => ({ ...entry, level })),
       levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: FIGHTER, hp: { method: "average" as const, value: 6 }, spells: [] })) };
   }
