@@ -53,7 +53,8 @@ test("a playlist keeps dense positions through insertion, moves, a rejected edit
   await expectOrder([b, d, c, a]);
 
   const range = { sourceStartPosition: 0, sourceEndPosition: 1 };
-  await asToken(agent.put(`${files}/positions`), token).send(range).expect(400);
+  const rejected = await asToken(agent.put(`${files}/positions`), token).send(range);
+  expect(rejected.status).toBe(400);
   await expectOrder([b, d, c, a]);
   await asToken(agent.put(`${files}/positions`), token).send({ ...range, targetPosition: 4 }).expect(200);
   await expectOrder([c, a, b, d]);
