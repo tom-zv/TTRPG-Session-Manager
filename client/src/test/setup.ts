@@ -1,7 +1,9 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll } from "vitest";
-import { server } from "./msw/server.js";
+import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
+import {
+  attributeFetches, fetchesReachedServer, finishFile, finishTest, refuseFetchesAfterClose, refuseUnhandledFrame, server, startTest,
+} from "./msw/server.js";
 
 // jsdom runs animation frames on its own 16 ms clock, but user-event waits only one macrotask
 // between actions, so a test can act several times inside one frame, which no person can. Code
@@ -27,10 +29,29 @@ window.cancelAnimationFrame = (id) => {
   frames.delete(id);
 };
 
-beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
-afterEach(() => {
+// A request without a handler fails as a network error and fails the test that sent it (see
+// `server.ts`). The check runs after cleanup, so requests sent while unmounting count. Calls the
+// test already made reach MSW (or settle) before its handlers reset, so the test's own handlers
+// answer them; before the server closes, none can slip out once it stops listening.
+let restoreFetch = () => {};
+beforeAll(() => {
+  server.listen({ onUnhandledFrame: refuseUnhandledFrame });
+  restoreFetch = attributeFetches();
+});
+beforeEach(({ task }) => startTest(task.fullTestName ?? task.name));
+afterEach(async () => {
   cleanup();
+  await fetchesReachedServer();
   server.resetHandlers();
   localStorage.clear();
+  const unanswered = finishTest();
+  if (unanswered) throw unanswered;
 });
-afterAll(() => server.close());
+afterAll(async () => {
+  await fetchesReachedServer();
+  restoreFetch();
+  server.close();
+  refuseFetchesAfterClose();
+  const unanswered = finishFile();
+  if (unanswered) throw unanswered;
+});

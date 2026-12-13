@@ -154,7 +154,7 @@ test.each([true, false])("an option deep link opens the Options reader with auth
   expect(screen.getByRole("tab", { name: "Options" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("button", { name: /Arcane Studies.*Feat/i })).toHaveAttribute("aria-current", "true");
   expect(Boolean(screen.queryByRole("button", { name: "New option" }))).toBe(isGm);
-  if (isGm) await waitFor(() => expect(usageReads).toEqual(["?campaignId=1"]));
+  await waitFor(() => expect(usageReads).toEqual(isGm ? ["?campaignId=1"] : []));
 });
 
 test("10-R3: a player's return to Options reads the catalog again and never shows a since-hidden option", async () => {
