@@ -67,6 +67,8 @@ type Catalog = {
   holds: { resolve?: Promise<void>; detail?: Promise<void> };
   /** The item IDs of item page reads, in order. */
   detailRequests: number[];
+  /** Each usage read as path and query, so a campaign scope stays visible. */
+  usageRequests: string[];
   writes: Array<{ method: string; id?: number; body?: unknown }>;
 };
 
@@ -97,6 +99,7 @@ function serveCatalog(items: Item[], options: {
     resolveRequests: [],
     holds: {},
     detailRequests: [],
+    usageRequests: [],
     writes: [],
   };
   let nextId = 100;
@@ -231,6 +234,13 @@ function serveCatalog(items: Item[], options: {
       stored.deleted = true;
       await options.holdWrite;
       return new Response(null, { status: 204 });
+    }),
+    // What carries an item is GM-only; nothing carries these fixtures unless a test says so.
+    http.get("/api/dnd5e/items/:id/usage", ({ request }) => {
+      const url = new URL(request.url);
+      catalog.usageRequests.push(`${url.pathname}${url.search}`);
+      if (!viewerIsGm()) return apiError(403, "Only the GM can see what uses an item");
+      return json({ entities: [], items: [], spells: [], options: [], characters: [] });
     }),
     // The other tabs stay mounted; they are covered in their own tests.
     http.get("/api/dnd5e/spells", () => json({ spells: [] })),
