@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
@@ -51,6 +51,10 @@ const templates = [
   template(101, "Captain Vex", "npc", [player.id]),
   template(102, "Lurker", "creature", [player.id]),
 ];
+const toSummary = (item: DnD5eEntityDetails): DnD5eEntitySummary => ({
+  templateId: item.templateId, name: item.name, role: item.role, hp: item.hp, size: item.size,
+  featuredNpc: false, source: item.source, imported: item.imported, locallyEdited: item.locallyEdited,
+});
 
 /** A running fight in which the hidden Lurker holds the turn. */
 const fight = (id: number, overrides: Partial<DnD5eEncounterState> = {}): DnD5eEncounterState => state(3, {
@@ -80,6 +84,7 @@ beforeEach(() => {
   states = { [ambush.id]: fight(ambush.id), [bridge.id]: fight(bridge.id), [wreck.id]: fight(wreck.id) };
   server.use(
     http.get("/api/campaigns", () => json({ campaigns: [ashes, brine] })),
+    http.get("/api/campaigns/joinable", () => json({ campaigns: [] })),
     http.get("/api/campaigns/:id/current-encounter", ({ params }) => {
       const campaignId = Number(params.id);
       currentRequests.push(campaignId);
@@ -88,6 +93,15 @@ beforeEach(() => {
     http.get("/api/campaigns/:id/encounter-history", ({ params }) => json({ encounters: history[Number(params.id)] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: templates })),
     http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),
+    http.get("/api/dnd5e/entities/mine", ({ request }) => {
+      const campaignId = Number(new URL(request.url).searchParams.get("campaignId"));
+      if (campaignId !== ashes.id && campaignId !== brine.id) return apiError(404, "Campaign not found");
+      return json({
+        entities: templates
+          .filter((candidate) => candidate.role === "pc" && candidate.controllerUserIds?.includes(player.id))
+          .map(toSummary),
+      });
+    }),
   );
   const socket = fakeSocket("/encounter");
   socket.autoAck("campaign:watch", () => ({ success: true }));
@@ -355,7 +369,7 @@ describe("player board", () => {
       if (campaignId === ashes.id) await ashesHeld;
       return json({ encounter: current[campaignId] });
     }));
-    renderShell(`/encounter-manager/${ashes.id}`);
+    const { queryClient } = renderShell(`/encounter-manager/${ashes.id}`);
     await waitFor(() => expect(currentRequests).toContain(ashes.id));
 
     await user.click(navBar().getByRole("button", { name: /^Campaign\b/ }));
@@ -366,6 +380,7 @@ describe("player board", () => {
     current[ashes.id] = bridge;
     await signal(ashes.id);
     await waitFor(() => expect(currentRequests.filter((id) => id === ashes.id).length).toBeGreaterThan(0));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(encounterPage().getByRole("heading", { name: "Wreck of the Gull" })).toBeInTheDocument();
     expect(encounterPage().queryByRole("heading", { name: /Ambush|Bridge/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "New encounter" })).not.toBeInTheDocument();

@@ -13,7 +13,7 @@ import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
@@ -247,10 +247,22 @@ test("a single-PC player attributes their self-damage even on another turn and g
   const user = userEvent.setup();
   snapshot = state(2, { id: encounter.id, currentTurn: 1 });
   let statsReads = 0;
-  server.use(http.get(statsUrl, () => {
-    statsReads += 1;
-    return json(stats());
-  }));
+  server.use(
+    http.get(statsUrl, () => {
+      statsReads += 1;
+      return json(stats());
+    }),
+    http.get("/api/dnd5e/entities/mine", ({ request }) => {
+      const campaignId = Number(new URL(request.url).searchParams.get("campaignId"));
+      if (campaignId !== campaign.id) return apiError(404, "Campaign not found");
+      return json({
+        entities: [{
+          templateId: aria.templateId, name: aria.name, role: aria.role, hp: aria.hp, size: aria.size,
+          featuredNpc: false, source: aria.source, imported: aria.imported, locallyEdited: aria.locallyEdited,
+        }],
+      });
+    }),
+  );
   const { queryClient } = renderBoard(player);
   await screen.findByRole("button", { name: "Deal damage to Aria" });
   expect(screen.queryByRole("button", { name: /Acting as:|Stats & Log/ })).not.toBeInTheDocument();

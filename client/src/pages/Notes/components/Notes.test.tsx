@@ -936,6 +936,7 @@ test("Moving a tab keeps an unsaved action marker and its closed outline.", asyn
         : "Another note."));
     }),
     http.get("/api/audio/files", () => json([{ id: 41, name: "Door Creak", audioType: "sfx", folderId: 2 }])),
+    http.get("/api/audio/folders", () => json([{ id: 2, name: "Doors", type: "sfx", parentId: null }])),
     http.get("/api/audio/collections/playlist", () => json([])),
     http.put("/api/notes/note", () => apiError(412, "Note changed")),
   );

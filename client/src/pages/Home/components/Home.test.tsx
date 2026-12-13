@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import { CampaignSelectionProvider } from "src/app/contexts/CampaignSelectionContext.js";
 import { json } from "src/test/msw/handlers.js";
@@ -25,6 +26,18 @@ const shown: CurrentEncounterDTO = {
   difficulty: "medium", status: "active", createdAt: ford.createdAt,
 };
 
+const emptyStats = (campaign: CampaignDTO): CampaignCombatStats => ({
+  campaignId: campaign.id,
+  campaignName: campaign.name,
+  encountersCompleted: 0,
+  totalRounds: 0,
+  includesRunning: false,
+  partyStats: [],
+  enemySummary: { totalDamageDealt: 0, totalDamageTaken: 0, totalKilled: 0, topThreats: [] },
+  encounterTimeline: [],
+  attribution: { totalDamageEvents: 0, attributedDamageEvents: 0, environmentDamageEvents: 0, unattributedDamageEvents: 0, coveragePercent: 100 },
+});
+
 let campaigns: CampaignDTO[];
 let current: CurrentEncounterDTO | null;
 
@@ -35,6 +48,7 @@ beforeEach(() => {
     http.get("/api/campaigns", () => json({ campaigns })),
     http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: current })),
     http.get("/api/campaigns/:id/members", () => json({ members: [{ userId: 2, username: "rowan", addedAt: "2026-11-01T00:00:00.000Z" }] })),
+    http.get(`/api/campaigns/${ashes.id}/stats`, () => json(emptyStats(ashes))),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [ford, crypt] })),
   );
 });

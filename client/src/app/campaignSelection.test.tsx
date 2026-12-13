@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
+import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { User } from "src/api/types.js";
 import { json, apiError } from "src/test/msw/handlers.js";
@@ -41,6 +42,11 @@ let campaignsByUser: Record<number, CampaignDTO[]>;
 let summaryRequests: number[];
 let joinRequests: number[];
 
+const requestUser = (request: Request): User => {
+  const token = request.headers.get("Authorization")?.replace("Bearer ", "");
+  return token === "player-token" ? player : token === "other-gm-token" ? otherGm : gm;
+};
+
 beforeEach(() => {
   campaignsByUser = { [gm.id]: [ashes, brine], [otherGm.id]: [ashes, brine], [player.id]: [brine] };
   summaryRequests = [];
@@ -55,11 +61,7 @@ beforeEach(() => {
       campaignsByUser[player.id] = [...campaignsByUser[player.id], campaign];
       return json({ campaign });
     }),
-    http.get("/api/campaigns", ({ request }) => {
-      const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-      const user = token === "player-token" ? player : token === "other-gm-token" ? otherGm : gm;
-      return json({ campaigns: campaignsByUser[user.id] });
-    }),
+    http.get("/api/campaigns", ({ request }) => json({ campaigns: campaignsByUser[requestUser(request).id] })),
     http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),
     http.get("/api/dnd5e/encounters/summaries", ({ request }) => {
       const campaignId = Number(new URL(request.url).searchParams.get("campaignId"));
@@ -67,7 +69,24 @@ beforeEach(() => {
       return json({ encounters: encountersByCampaign[campaignId] ?? [] });
     }),
     http.get("/api/users", () => json({ users: [] })),
-    http.get("/api/campaigns/:id/members", () => json({ members: [] })),
+    http.get("/api/campaigns/:id/members", ({ params, request }) => {
+      if (!requestUser(request).isGm) return apiError(403, "GM access required");
+      const campaignId = Number(params.id);
+      if (campaignId !== ashes.id && campaignId !== brine.id) return apiError(404, "Campaign not found");
+      return json({ members: [] });
+    }),
+    http.get("/api/campaigns/:id/party", ({ params, request }) => {
+      if (!requestUser(request).isGm) return apiError(403, "GM access required");
+      const campaignId = Number(params.id);
+      if (campaignId !== ashes.id && campaignId !== brine.id) return apiError(404, "Campaign not found");
+      return json({ party: [] });
+    }),
+    http.get("/api/campaigns/:id/encounter-history", ({ params, request }) => {
+      const user = requestUser(request);
+      const campaignId = Number(params.id);
+      if (!campaignsByUser[user.id].some(({ id }) => id === campaignId)) return apiError(404, "Campaign not found");
+      return json({ encounters: [] });
+    }),
     // No board has been started in any campaign; the player board has its own suite.
     http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: null })),
   );
@@ -208,7 +227,6 @@ describe("campaign menu", () => {
   test("a player's campaign menu switches campaigns and offers none to manage", async () => {
     const user = userEvent.setup();
     campaignsByUser[player.id] = [ashes, brine];
-    server.use(http.get("/api/campaigns/:id/encounter-history", () => json({ encounters: [] })));
     renderShell(`/encounter-manager/${ashes.id}`, player);
 
     await waitFor(() => expect(switcher()).toHaveAccessibleName("Campaign Ashes"));
@@ -225,7 +243,6 @@ describe("campaign menu", () => {
 
   test("a player joins another campaign from the campaign menu and switches to it", async () => {
     const user = userEvent.setup();
-    server.use(http.get("/api/campaigns/:id/encounter-history", () => json({ encounters: [] })));
     renderShell(`/encounter-manager/${brine.id}`, player);
 
     await waitFor(() => expect(switcher()).toHaveAccessibleName("Campaign Brine"));
@@ -412,6 +429,20 @@ describe("campaign-scoped prep", () => {
       http.post("/api/auth/logout", () => new HttpResponse(null, { status: 205 })),
       http.post("/api/auth/login", () => json({ user: otherGm, session: { token: "other-gm-token", createdAt: otherGm.createdAt, expiresAt: "2999-01-01T00:00:00.000Z" } })),
       http.get("/api/auth/user-session", () => json({ user: otherGm, session: { token: "other-gm-token", createdAt: otherGm.createdAt, expiresAt: "2999-01-01T00:00:00.000Z" } })),
+      http.get(`/api/campaigns/${brine.id}/stats`, ({ request }) => {
+        if (requestUser(request).id !== otherGm.id) return apiError(403, "Unexpected viewer");
+        return json({
+          campaignId: brine.id,
+          campaignName: brine.name,
+          encountersCompleted: 0,
+          totalRounds: 0,
+          includesRunning: false,
+          partyStats: [],
+          enemySummary: { totalDamageDealt: 0, totalDamageTaken: 0, totalKilled: 0, topThreats: [] },
+          encounterTimeline: [],
+          attribution: { totalDamageEvents: 0, attributedDamageEvents: 0, environmentDamageEvents: 0, unattributedDamageEvents: 0, coveragePercent: 100 },
+        } satisfies CampaignCombatStats);
+      }),
     );
     await user.click(screen.getByRole("button", { name: /table-gm/ }));
     await user.click(screen.getByRole("button", { name: "Logout" }));
