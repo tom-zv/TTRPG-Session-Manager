@@ -1441,11 +1441,19 @@ describe("Draft recovery", () => {
     return scope.getByRole<HTMLTextAreaElement>("textbox", { name: "Note text" });
   }
 
+  // Advance through the draft debounce while queries and user interactions can still settle.
+  const installCheckpointClock = () => vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+  const checkpointUser = () => {
+    installCheckpointClock();
+    return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  };
+  const passCheckpointDelay = () => act(() => vi.advanceTimersByTimeAsync(400));
+
   test.each([
     ["a BOM and mixed line endings", "\uFEFF# Finals\r\nRound one\nRound two\r\n", "\uFEFF# Finals\r\nRound one\nRound two, revised\r\n"],
     ["an emptied draft", "Round one\r\nRound two\r\n", ""],
   ])("A draft with %s comes back after a reload, saves with Ctrl+S and then leaves no recovery copy.", async (_case, content, expected) => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     const vaultState = recoveryVault({ [finals]: content });
     const first = renderNotes(noteUrl(finals));
     const text = await startEditing(user);
@@ -1479,7 +1487,7 @@ describe("Draft recovery", () => {
     expect(await screen.findByText("Saved")).toBeVisible();
     expect(stored()).toEqual([]);
     // Nothing is written back afterwards, so the saved draft cannot come back on the next reload.
-    await act(() => new Promise(resolve => setTimeout(resolve, 400)));
+    await passCheckpointDelay();
     expect(stored()).toEqual([]);
     expect(recoveryRegion()).toBeNull();
   });
@@ -1584,7 +1592,7 @@ describe("Draft recovery", () => {
     expect(stored()).toMatchObject([{ path: finals }]);
   });
 
-  test("Restoring into a full workspace asks before replacing an open draft of that note; Cancel keeps every pane as it was.", async () => {
+  async function fillWorkspaceWithDrafts() {
     installLayoutApis();
     installMatchMedia(1280);
     const user = userEvent.setup();
@@ -1601,12 +1609,20 @@ describe("Draft recovery", () => {
       await restoreFirst();
       await screen.findByRole("region", { name: `Pane ${pane}` });
     }
+    return { user, restoreFirst };
+  }
 
+  const editorTexts = () => screen.queryAllByRole<HTMLTextAreaElement>("textbox", { name: "Note text" }).map(field => field.value);
+
+  test("Restoring into a full workspace asks before replacing an open draft of that note; Cancel keeps every pane as it was.", async () => {
+    const { user, restoreFirst } = await fillWorkspaceWithDrafts();
+    const before = editorTexts();
     await restoreFirst();
     const question = await screen.findByRole("dialog", { name: "Replace open draft?" });
     expect(question).toHaveTextContent(`Replace the draft of ${overview} open in this pane? It stays recoverable in this browser.`);
     await user.click(within(question).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(editorTexts()).toEqual(before);
     expect(screen.queryByRole("region", { name: "Pane 4" })).toBeNull();
     expect(within(screen.getByRole("region", { name: "Recoverable drafts" })).getAllByRole("listitem")).toHaveLength(1);
 
@@ -1617,23 +1633,7 @@ describe("Draft recovery", () => {
   });
 
   test("Replace does nothing when the recovered draft was discarded elsewhere while the question was open.", async () => {
-    installLayoutApis();
-    installMatchMedia(1280);
-    const user = userEvent.setup();
-    recoveryVault({ [overview]: "Overview." });
-    for (const n of [1, 2, 3, 4]) {
-      seedDraft(overview, `Draft ${n}.`, { saved: "Overview.", draftId: `seeded-${n}`, updatedAt: Date.UTC(2026, 11, n) });
-    }
-    renderNotes("/notes");
-    const restoreFirst = async () => {
-      const region = within(await screen.findByRole("region", { name: "Recoverable drafts" }));
-      await user.click(region.getAllByRole("button", { name: "Restore" })[0]!);
-    };
-    for (const paneNumber of [1, 2, 3]) {
-      await restoreFirst();
-      await screen.findByRole("region", { name: `Pane ${paneNumber}` });
-    }
-    const editorTexts = () => screen.queryAllByRole<HTMLTextAreaElement>("textbox", { name: "Note text" }).map(field => field.value);
+    const { user, restoreFirst } = await fillWorkspaceWithDrafts();
     const before = editorTexts();
 
     await restoreFirst();
@@ -1727,7 +1727,7 @@ describe("Draft recovery", () => {
   }
 
   test.each(["Save and view", "Ctrl+S"])("An image uploaded while %s is in flight waits to be inserted, and the editor stays open with it.", async trigger => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     const vaultState = recoveryVault({ [finals]: "Before." });
     const upload = heldUpload();
     const save = held();
@@ -1735,7 +1735,8 @@ describe("Draft recovery", () => {
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await user.type(text, " Typed.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
-    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Typed." }]));
+    await passCheckpointDelay();
+    expect(stored()).toMatchObject([{ draft: "Before. Typed." }]);
 
     pasteImage(text);
     if (trigger === "Ctrl+S") await user.keyboard("{Control>}s{/Control}");
@@ -1853,13 +1854,14 @@ describe("Draft recovery", () => {
   );
 
   test("Across V1 → tree error → V2, a vault-bound draft never saves during the error or into V2, and Discard in V2 keeps V1's record.", async () => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     const vaultState = recoveryVault({ [finals]: "Saved text." });
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await user.clear(text);
     await user.type(text, "Vault A unsaved.");
-    await waitFor(() => expect(stored()).toMatchObject([{ path: finals, draft: "Vault A unsaved." }]));
+    await passCheckpointDelay();
+    expect(stored()).toMatchObject([{ path: finals, draft: "Vault A unsaved." }]);
 
     // Simulate V1 -> tree error: saving must pause with 0 PUTs while currentVaultId is unavailable.
     let treeOffline = true;
@@ -1878,7 +1880,7 @@ describe("Draft recovery", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save and view" }));
     await user.click(text);
     await user.keyboard("{Control>}s{/Control}");
-    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    await passCheckpointDelay();
     expect(vaultState.saves).toEqual([]);
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
     await user.click(screen.getByRole("button", { name: "Copy my text" }));
@@ -1936,7 +1938,7 @@ describe("Draft recovery", () => {
   });
 
   test("A save still in flight when signing out unmounts Notes leaves the stored copy, and signing back in works.", async () => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     const vaultState = recoveryVault({ [finals]: "Before." });
     // As the router does: Notes exists only for a signed-in account, keyed by it.
     function SignedInNotes() {
@@ -1949,7 +1951,8 @@ describe("Draft recovery", () => {
     );
     const text = await startEditing(user);
     await user.type(text, " pending", { initialSelectionStart: 7, initialSelectionEnd: 7 });
-    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. pending" }]));
+    await passCheckpointDelay();
+    expect(stored()).toMatchObject([{ draft: "Before. pending" }]);
     const save = held();
     vaultState.hold = save.promise;
     await user.keyboard("{Control>}s{/Control}");
@@ -1959,7 +1962,7 @@ describe("Draft recovery", () => {
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
     save.release();
     await waitFor(() => expect(vaultState.files.get(finals)?.content).toBe("Before. pending"));
-    await act(() => new Promise(resolve => setTimeout(resolve, 400)));
+    await passCheckpointDelay();
     hidePage();
     expect(stored()).toMatchObject([{ draft: "Before. pending" }]);
 
@@ -1969,12 +1972,13 @@ describe("Draft recovery", () => {
   });
 
   test("Saving right after a checkpoint, before the next one, leaves no older copy behind.", async () => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     const vaultState = recoveryVault({ [finals]: "Before." });
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await user.type(text, " earlier", { initialSelectionStart: 7, initialSelectionEnd: 7 });
-    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. earlier" }]));
+    await passCheckpointDelay();
+    expect(stored()).toMatchObject([{ draft: "Before. earlier" }]);
     fireEvent.change(text, { target: { value: "Before. last" } });
     fireEvent.click(screen.getByRole("button", { name: "Save and view" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
@@ -1986,12 +1990,13 @@ describe("Draft recovery", () => {
   });
 
   test("Undoing back to the saved text and closing the tab at once leaves no obsolete copy.", async () => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     recoveryVault({ [finals]: "Before." });
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await user.type(text, " obsolete", { initialSelectionStart: 7, initialSelectionEnd: 7 });
-    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. obsolete" }]));
+    await passCheckpointDelay();
+    expect(stored()).toMatchObject([{ draft: "Before. obsolete" }]);
     fireEvent.change(text, { target: { value: "Before." } });
     fireEvent.click(screen.getByRole("button", { name: "Close Finals" }));
     expect(leaveQuestion()).toBeNull();
@@ -2001,12 +2006,13 @@ describe("Draft recovery", () => {
   });
 
   test("Back to note says the draft and its recovery copy go, removes the copy, and reports a removal that fails.", async () => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     recoveryVault({ [finals]: "Before." });
     renderNotes(noteUrl(finals));
     let text = await startEditing(user);
     await user.type(text, " explicitly discarded", { initialSelectionStart: 7, initialSelectionEnd: 7 });
-    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. explicitly discarded" }]));
+    await passCheckpointDelay();
+    expect(stored()).toMatchObject([{ draft: "Before. explicitly discarded" }]);
     await user.click(screen.getByRole("button", { name: "Back to note" }));
     expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toHaveTextContent(
       "Discard your unsaved changes to this note? They will be lost, and any recovery copy kept in this browser will be deleted.",
@@ -2019,7 +2025,8 @@ describe("Draft recovery", () => {
 
     text = await startEditing(user);
     await user.type(text, " kept by a failure", { initialSelectionStart: 7, initialSelectionEnd: 7 });
-    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. kept by a failure" }]));
+    await passCheckpointDelay();
+    expect(stored()).toMatchObject([{ draft: "Before. kept by a failure" }]);
     const denied = denyRemoval();
     await user.click(screen.getByRole("button", { name: "Back to note" }));
     await answer(user, "Discard changes?", "Discard");
@@ -2066,12 +2073,13 @@ describe("Draft recovery", () => {
   }
 
   test("When the copy cannot be removed after Save and view, the save and the failed cleanup are reported apart, and Retry cleanup works.", async () => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     const vaultState = recoveryVault({ [finals]: "Before." });
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await user.type(text, " Saved.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
-    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Saved." }]));
+    await passCheckpointDelay();
+    expect(stored()).toMatchObject([{ draft: "Before. Saved." }]);
     const denied = denyRemoval();
     await user.click(screen.getByRole("button", { name: "Save and view" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
@@ -2094,12 +2102,13 @@ describe("Draft recovery", () => {
   });
 
   test("When editor Discard cannot remove the copy, the failure stays reported after the editor closes, and list Discard retries it.", async () => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     recoveryVault({ [finals]: "Before." });
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await user.type(text, " Unwanted.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
-    await waitFor(() => expect(stored()).toMatchObject([{ draft: "Before. Unwanted." }]));
+    await passCheckpointDelay();
+    expect(stored()).toMatchObject([{ draft: "Before. Unwanted." }]);
     const denied = denyRemoval();
     await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(text).toHaveValue("Before.");
@@ -2119,7 +2128,7 @@ describe("Draft recovery", () => {
   });
 
   test("When browser storage is full the editor and the workspace say so, the draft stays, and Save still works.", async () => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     const vaultState = recoveryVault({ [finals]: "Before." });
     const setItem = Storage.prototype.setItem;
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
@@ -2130,6 +2139,7 @@ describe("Draft recovery", () => {
     const text = await startEditing(user);
     await user.type(text, " Mine.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
 
+    await passCheckpointDelay();
     expect(await screen.findByText(/No recovery copy of these changes could be kept: browser storage is full/)).toBeVisible();
     expect(within(recoveryRegion()!).getByText(/could not be kept for recovery: browser storage is full/)).toBeVisible();
     expect(text).toHaveValue("Before. Mine.");
@@ -2206,12 +2216,13 @@ describe("Draft recovery", () => {
   });
 
   test("X25: once another window discards the draft's copy and it cannot be stored again, the open leave question says the changes will be lost, and Discard drops them.", async () => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     recoveryVault({ [finals]: "Before." });
     renderNotes(noteUrl(finals));
     const text = await startEditing(user);
     await user.type(text, " Mine.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
-    await waitFor(() => expect(stored()).toMatchObject([{ path: finals, draft: "Before. Mine." }]));
+    await passCheckpointDelay();
+    expect(stored()).toMatchObject([{ path: finals, draft: "Before. Mine." }]);
     await user.click(screen.getByRole("button", { name: "Close Finals" }));
     const question = await screen.findByRole("dialog", { name: "Leave unsaved note?" });
     expect(question).toHaveTextContent(KEEPS_RECOVERY_COPY);
@@ -2271,7 +2282,7 @@ describe("Draft recovery", () => {
   };
 
   test("Each account sees only its own drafts; switching or signing out hides them, drops open drafts and leaves storage alone.", async () => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     recoveryVault({ [finals]: "Finals.", [overview]: "Overview." });
     seedDraft(finals, "Account one's draft.");
     seedDraft(overview, "Account two's draft.", { accountId: "2" });
@@ -2282,7 +2293,8 @@ describe("Draft recovery", () => {
     const text = await startEditing(user);
     await user.type(text, " Typed by account one.");
     // An account change drops a pending checkpoint, so wait for the one that holds all the text.
-    await waitFor(() => expect(stored().map(record => record.draft)).toContain("Overview. Typed by account one."));
+    await passCheckpointDelay();
+    expect(stored().map(record => record.draft)).toContain("Overview. Typed by account one.");
 
     await user.click(screen.getByRole("button", { name: "Switch account" }));
     expect(await recoveryEntry(overview)).toBeVisible();
@@ -2298,29 +2310,31 @@ describe("Draft recovery", () => {
   });
 
   test.each([
-    ["another vault", () => recoveryVault({ [finals]: "Finals." }, "another-vault")],
-    ["an unconfigured vault", () => recoveryVault({}, null)],
-    ["a tree that failed to load", () => server.use(http.get("/api/notes/tree", () => apiError(503, "Vault offline")))],
-  ])("With %s, stored drafts stay untouched and are not offered.", async (_case, serve) => {
+    ["another vault", () => recoveryVault({ [finals]: "Finals." }, "another-vault"), () => screen.findByRole("region", { name: "Vault notes" })],
+    ["an unconfigured vault", () => recoveryVault({}, null), () => screen.findByText("NOTES_VAULT_DIR")],
+    ["a tree that failed to load", () => server.use(http.get("/api/notes/tree", () => apiError(503, "Vault offline"))), () => screen.findByText("Vault offline")],
+  ])("With %s, stored drafts stay untouched and are not offered.", async (_case, serve, ready) => {
+    installCheckpointClock();
     seedDraft(finals, "Draft for the fixture vault.");
     const before = JSON.stringify(stored());
     serve();
     renderNotes("/notes");
-    await waitFor(() => expect(screen.queryByText("Loading notes…")).toBeNull());
-    await act(() => new Promise(resolve => setTimeout(resolve, 400)));
+    await ready();
+    await passCheckpointDelay();
     expect(recoveryRegion()).toBeNull();
     expect(JSON.stringify(stored())).toBe(before);
   });
 
   test("While a tree refresh fails, an open draft's stored copy stays as it was and no drafts are offered.", async () => {
-    const user = userEvent.setup();
+    const user = checkpointUser();
     recoveryVault({ [finals]: "Before.", [overview]: "Overview." });
     seedDraft(overview, "An older draft.");
     renderNotes(noteUrl(finals));
     expect(await recoveryEntry(overview)).toBeVisible();
     const text = await startEditing(user);
     await user.type(text, " One.", { initialSelectionStart: 7, initialSelectionEnd: 7 });
-    await waitFor(() => expect(stored().find(record => record.path === finals)?.draft).toBe("Before. One."));
+    await passCheckpointDelay();
+    expect(stored().find(record => record.path === finals)?.draft).toBe("Before. One.");
     const before = JSON.stringify(stored());
 
     server.use(http.get("/api/notes/tree", () => apiError(503, "Vault offline")));
@@ -2328,7 +2342,7 @@ describe("Draft recovery", () => {
     await waitFor(() => expect(recoveryRegion()).toBeNull());
     await user.type(text, " Two.", { initialSelectionStart: 12, initialSelectionEnd: 12 });
     hidePage();
-    await act(() => new Promise(resolve => setTimeout(resolve, 400)));
+    await passCheckpointDelay();
     expect(text).toHaveValue("Before. One. Two.");
     expect(JSON.stringify(stored())).toBe(before);
   });
