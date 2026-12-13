@@ -56,6 +56,10 @@ function gainedAt(group: UpstreamRecord, level: number): number {
   return 0;
 }
 
+const familiesOf = (group: UpstreamRecord) => asArray(group.featureType).filter((family): family is string => typeof family === "string");
+/** A group as the audit names it: its name and its families. */
+const groupName = (group: UpstreamRecord) => `${typeof group.name === "string" ? group.name : ""} [${familiesOf(group).join(", ")}]`;
+
 /** An `options` entry of a feature whose every entry is a linked option: the positions of those links. */
 export interface OptionList {
   /** The key of the choice the entry became (`options-…`): a catalog choice when counted, otherwise a manual one. */
@@ -64,6 +68,59 @@ export interface OptionList {
   positions: number[];
 }
 
+/** One list an owner's progression group repeats at a level, as the audit names it (by import keys). */
+export interface ProgressionListMatch {
+  owner: string;
+  feature: string;
+  list: string;
+  group: string;
+  level: number;
+  /** Absent: an uncounted list that only adds options to the family (Tasha's Maneuver Options). */
+  count?: number;
+}
+
+const auditKey = ({ owner, feature, list, group, level }: ProgressionListMatch) => `${owner} > ${feature} > ${list} = ${group} @${level}`;
+const audit = (entries: ReadonlyArray<readonly [owner: string, feature: string, list: string, group: string, level: number]>) =>
+  new Set(entries.map(([owner, feature, list, group, level]) => auditKey({ owner, feature, list, group, level })));
+
+/**
+ * The duplicates confirmed against the pinned 5etools data (step 05's enumeration): owner printing, the feature
+ * that shows the list, the list, the owner's progression group and the level. A list that matches a progression
+ * by count, family and level but is not named here keeps its own choice: another list of the same family on the
+ * same feature or level (a separately named drill) is an independent decision.
+ */
+const AUDITED_DUPLICATES = audit([
+  ["class:warlock|wow", "classFeature:eldritch invocation options|warlock|xphb|1|xphb", "options-2", "Eldritch Invocations [EI]", 1],
+  ["class:warlock|xphb", "classFeature:eldritch invocation options|warlock|xphb|1|xphb", "options-2", "Eldritch Invocations [EI]", 1],
+  ["class:fighter|phb", "classFeature:fighting style|fighter|phb|1|phb", "options-2", "Fighting Style [FS:F]", 1],
+  ["class:paladin|phb", "classFeature:fighting style|paladin|phb|2|phb", "options-2", "Fighting Style [FS:P]", 2],
+  ["class:ranger|phb", "classFeature:fighting style|ranger|phb|2|phb", "options-2", "Fighting Style [FS:R]", 2],
+  ["class:evoker|wow", "classFeature:metamagic options|sorcerer|xphb|2|xphb", "options-2", "Metamagic [MM]", 2],
+  ["class:sorcerer|xphb", "classFeature:metamagic options|sorcerer|xphb|2|xphb", "options-2", "Metamagic [MM]", 2],
+  ["class:sorcerer|phb", "classFeature:metamagic|sorcerer|phb|3|phb", "options-3", "Metamagic [MM]", 3],
+  ["class:warlock|phb", "classFeature:pact boon|warlock|phb|3|phb", "options-2", "Pact Boon [PB]", 3],
+  ["subclass:arcane archer|fighter|phb|xge", "subclassFeature:arcane shot options|fighter|phb|arcane archer|xge|3|xge", "options-4", "Arcane Shots [AS]", 3],
+  ["subclass:arcane archer|fighter|xphb|xge", "subclassFeature:arcane shot options|fighter|phb|arcane archer|xge|3|xge", "options-4", "Arcane Shots [AS]", 3],
+  ["subclass:arcane archer|fighter|xphb|au", "subclassFeature:arcane shot options|fighter|xphb|arcane archer|au|3|au", "options-2", "Arcane Shots [AS]", 3],
+  ["subclass:four elements|monk|phb|phb", "subclassFeature:elemental disciplines|monk|phb|four elements|phb|3|phb", "options-2", "Elemental Disciplines [ED]", 3],
+  ["subclass:four elements|monk|xphb|phb", "subclassFeature:elemental disciplines|monk|phb|four elements|phb|3|phb", "options-2", "Elemental Disciplines [ED]", 3],
+  ["subclass:swords|bard|phb|xge", "subclassFeature:fighting style|bard|phb|swords|xge|3|xge", "options-2", "Fighting Style [FS:B]", 3],
+  ["subclass:swords|bard|xphb|xge", "subclassFeature:fighting style|bard|phb|swords|xge|3|xge", "options-2", "Fighting Style [FS:B]", 3],
+  ["subclass:battle master|fighter|xphb|xphb", "subclassFeature:maneuver options|fighter|xphb|battle master|xphb|3|xphb", "options-2", "Maneuvers [MV:B]", 3],
+  ["subclass:battle master|warrior|wow|wow", "subclassFeature:maneuver options|fighter|xphb|battle master|xphb|3|xphb", "options-2", "Maneuvers [MV:B]", 3],
+  ["subclass:battle master|fighter|phb|phb", "subclassFeature:maneuvers|fighter|phb|battle master|phb|3|phb", "options-2", "Maneuvers [MV:B]", 3],
+  ["subclass:battle master|fighter|xphb|phb", "subclassFeature:maneuvers|fighter|phb|battle master|phb|3|phb", "options-2", "Maneuvers [MV:B]", 3],
+  ["subclass:rune knight|fighter|phb|tce", "subclassFeature:rune carver|fighter|phb|rune knight|tce|3|tce", "options-6", "Runes [RN]", 3],
+  ["subclass:rune knight|fighter|xphb|tce", "subclassFeature:rune carver|fighter|phb|rune knight|tce|3|tce", "options-6", "Runes [RN]", 3],
+]);
+
+/** The uncounted lists confirmed as additions to a family the owner already picks from at that level. */
+const AUDITED_EXPANSIONS = audit([
+  ["class:sorcerer|phb", "classFeature:metamagic options|sorcerer|phb|3|tce", "options-3", "Metamagic [MM]", 3],
+  ["subclass:battle master|fighter|phb|phb", "subclassFeature:maneuver options|fighter|phb|battle master|phb|3|tce", "options-3-entries-1", "Maneuvers [MV:B]", 3],
+  ["subclass:battle master|fighter|xphb|phb", "subclassFeature:maneuver options|fighter|phb|battle master|phb|3|tce", "options-3-entries-1", "Maneuvers [MV:B]", 3],
+]);
+
 /** Who reaches a feature: an owner's progression at a level, or something that is not a class or subclass progression. */
 type Reach = { owner: PcCatalogImportRow; level: number } | { owner?: undefined };
 
@@ -71,24 +128,75 @@ const OWNER_KINDS = new Set(["class", "subclass"]);
 const FEATURE_KINDS = new Set(["classFeature", "subclassFeature"]);
 const GIVING = new Set(["progression", "feature", "grant"]);
 
+export interface ProgressionInputs {
+  /** The planned rows. Only these change. */
+  rows: readonly PcCatalogImportRow[];
+  /**
+   * The rows of the resolved input the plan leaves out (excluded or pruned owners and features), normalized the same
+   * way. A narrow upsert must not change a shared feature that an owner outside the plan still reaches.
+   */
+  outside: () => readonly PcCatalogImportRow[];
+  groupsOf: (row: PcCatalogImportRow) => readonly UpstreamRecord[];
+  listsOf: ReadonlyMap<string, readonly OptionList[]>;
+  /** The import key of an optional feature named by a `required` uid. */
+  keyOf: (uid: string) => string | undefined;
+}
+
+/** The import keys of a group's required optional features at one level, or at any level. */
+function requiredKeys(group: UpstreamRecord, keyOf: (uid: string) => string | undefined, level?: number): Set<string> {
+  const keys = new Set<string>();
+  for (const [at, uids] of requiredByLevel(group)) {
+    if (level !== undefined && at !== level) continue;
+    for (const uid of uids) {
+      const key = keyOf(uid);
+      if (key) keys.add(key);
+    }
+  }
+  return keys;
+}
+
+/**
+ * The lists each owner's progression group repeats by count (or, uncounted, only extends at a level it picks at),
+ * family and level: every listed option is a planned optional feature of the group's families, or is the group's own
+ * required option at that level even when the plan lacks it. Returned per reach, without the audit.
+ */
+export function matchProgressionList(
+  owner: PcCatalogImportRow, level: number, feature: PcCatalogImportRow, list: OptionList,
+  planned: ReadonlyMap<string, PcCatalogImportRow>, inputs: Pick<ProgressionInputs, "groupsOf" | "keyOf">,
+): ProgressionListMatch[] {
+  const targets = list.positions.map(position => feature.references[position]?.target.key);
+  if (!targets.length || targets.some(key => key === undefined)) return [];
+  return inputs.groupsOf(owner).flatMap(group => {
+    const families = familiesOf(group);
+    const required = requiredKeys(group, inputs.keyOf, level);
+    const covers = targets.every(key => {
+      const target = planned.get(key!);
+      if (!target) return required.has(key!);
+      return target.kind === "optionalFeature" && target.families.some(family => families.includes(family));
+    });
+    const gained = gainedAt(group, level);
+    if (!covers || (list.count === undefined ? gained <= 0 : gained !== list.count)) return [];
+    return [{ owner: owner.key, feature: feature.key, list: list.key, group: groupName(group), level, count: list.count }];
+  });
+}
+
+const audited = (match: ProgressionListMatch) => (match.count === undefined ? AUDITED_EXPANSIONS : AUDITED_DUPLICATES).has(auditKey(match));
+
 /**
  * Removes each listed `options` choice that only repeats an optional-feature progression, and turns its links into
  * mentions so the feature no longer grants every listed option. A list is a duplicate when every class or subclass
- * that reaches its feature does so through its own progression at a level where one of its optional-feature groups:
- * - covers the family of every listed option (each listed option is in the plan and is an optional feature), and
- * - adds exactly the list's count there, its required grants included (a counted list), or
- * - the list has no count: it only adds options to that family (Tasha's Maneuver Options), which creates no obligation.
- * Anything else that reaches the feature (a feat, an option outside any progression), a list naming an option the
- * plan lacks, a different count, level or family, keeps the list as it was.
+ * that reaches its feature, in the plan or outside it, does so through its own progression at a level where one of
+ * its optional-feature groups matches the list (`matchProgressionList`) and the audit confirms that owner, feature,
+ * list, group and level. Anything else that reaches the feature (a feat, an option outside any progression, an owner
+ * the plan leaves out without the progression), an unconfirmed or independent list, or a different count, level or
+ * family keeps the list as it was.
  */
-export function consolidateOptionalProgressions(
-  rows: readonly PcCatalogImportRow[],
-  groupsOf: (row: PcCatalogImportRow) => readonly UpstreamRecord[],
-  listsOf: ReadonlyMap<string, readonly OptionList[]>,
-): void {
-  const byKey = new Map(rows.map(row => [row.key, row]));
+export function consolidateOptionalProgressions(inputs: ProgressionInputs): void {
+  const { rows, listsOf } = inputs;
+  const planned = new Map(rows.map(row => [row.key, row]));
+  if (![...listsOf.keys()].some(key => planned.has(key))) return;
   const referrers = new Map<string, Array<{ row: PcCatalogImportRow; relation: string; level?: number }>>();
-  for (const row of rows) {
+  for (const row of [...rows, ...inputs.outside()]) {
     for (const reference of row.references) {
       if (!GIVING.has(reference.relation)) continue;
       const list = referrers.get(reference.target.key) ?? [];
@@ -122,16 +230,40 @@ export function consolidateOptionalProgressions(
     const featureReaches = reachesOf(feature.key);
     if (!featureReaches.length) continue;
     for (const list of lists) {
-      const targets = list.positions.map(position => byKey.get(feature.references[position]?.target.key ?? ""));
-      if (!targets.length || targets.some(target => target?.kind !== "optionalFeature")) continue;
-      const verified = featureReaches.every(reach => reach.owner !== undefined && groupsOf(reach.owner).some(group => {
-        const families = asArray(group.featureType).filter((family): family is string => typeof family === "string");
-        const covers = targets.every(target => target!.families.some(family => families.includes(family)));
-        return covers && (list.count === undefined || gainedAt(group, reach.level) === list.count);
-      }));
+      const verified = featureReaches.every(reach => reach.owner !== undefined
+        && matchProgressionList(reach.owner, reach.level, feature, list, planned, inputs).some(audited));
       if (!verified) continue;
       feature.content.choices = feature.content.choices.filter(choice => choice.key !== list.key);
       for (const position of list.positions) feature.references[position] = { relation: "mention", target: feature.references[position].target };
     }
+  }
+}
+
+/**
+ * A progression whose `required` option is granted outright (2014 Four Elements: Elemental Attunement at 3) must
+ * not offer that option again as a free pick, at that level or any later one. A family filter cannot leave one
+ * option out, so each of the group's free picks lists its planned options exactly, the required ones left out:
+ * links that a choice offers and only a pick grants. The choice keeps its key, label, count and level, so it stays
+ * the same owner's answer. With fewer planned options than a pick needs, the family choice is kept.
+ */
+export function excludeRequiredFromFreePicks(inputs: Pick<ProgressionInputs, "rows" | "groupsOf" | "keyOf">): void {
+  const { rows } = inputs;
+  const optionals = rows.filter(row => row.kind === "optionalFeature")
+    .sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+  for (const owner of rows) {
+    if (!OWNER_KINDS.has(owner.kind)) continue;
+    inputs.groupsOf(owner).forEach((group, index) => {
+      const required = requiredKeys(group, inputs.keyOf);
+      if (!required.size) return;
+      const families = familiesOf(group);
+      const eligible = optionals.filter(row => !required.has(row.key) && row.families.some(family => families.includes(family)));
+      const prefix = `optionalfeatureProgression-${index + 1}-`;
+      let positions: number[] | undefined;
+      owner.content.choices = owner.content.choices.map(choice => {
+        if (choice.kind !== "optionalFeature" || !choice.key.startsWith(prefix) || eligible.length < choice.count) return choice;
+        positions ??= eligible.map(row => owner.references.push({ relation: "feature", target: { kind: row.kind, key: row.key } }) - 1);
+        return { kind: "catalog", key: choice.key, label: choice.label, count: choice.count, level: choice.level, positions: [...positions] };
+      });
+    });
   }
 }

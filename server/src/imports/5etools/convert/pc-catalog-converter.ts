@@ -12,7 +12,7 @@ import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
 import { ITEM_COPY_PROFILE, resolveCopies, type UpstreamRecord } from "./copy.js";
 import { asArray, isRecord, titleCase, uniqueBy } from "./primitives.js";
-import { consolidateOptionalProgressions, progressionSteps, requiredByLevel, type OptionList } from "./optionalProgression.js";
+import { consolidateOptionalProgressions, excludeRequiredFromFreePicks, progressionSteps, requiredByLevel, type OptionList } from "./optionalProgression.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { render5eToolsText, renderEntry } from "./text-renderer.js";
 
@@ -1556,7 +1556,23 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     return scratch.invalid.some(issue => issue.label === parentKey) ? undefined : row;
   });
 
-  consolidateOptionalProgressions(plan.rows, row => records(index.get(row.key)?.normalized.optionalfeatureProgression), optionLists);
+  const progressions = {
+    rows: plan.rows,
+    groupsOf: (row: PcCatalogImportRow) => records(index.get(row.key)?.normalized.optionalfeatureProgression),
+    keyOf: (uid: string) => decodeUid("optionalFeature", uid)?.key,
+  };
+  consolidateOptionalProgressions({
+    ...progressions, listsOf: optionLists,
+    // Owners and features of the input that the plan leaves out still reach the shared features they link.
+    outside: () => {
+      const inPlan = new Set(plan.rows.map(row => row.key));
+      return [...index].flatMap(([key, input]) => {
+        if (inPlan.has(key) || firstInvalid.has(key)) return [];
+        return [normalizeRow(input, index, uniqueBy(variants.get(key) ?? [], variant => variant.identity.key), emptyPlan(), pools)];
+      });
+    },
+  });
+  excludeRequiredFromFreePicks(progressions);
   // A list the progression answers is no longer an unsupported entry.
   const mixed = new Set(plan.rows.filter(row => row.content.choices.some(choice => choice.kind === "manual" && choice.key.startsWith("options-"))).map(row => row.key));
   plan.unsupported = plan.unsupported.filter(issue => issue.message !== MIXED_OPTIONS || mixed.has(issue.label) || !optionLists.has(issue.label));
