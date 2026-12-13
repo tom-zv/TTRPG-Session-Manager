@@ -42,10 +42,13 @@ let campaignsByUser: Record<number, CampaignDTO[]>;
 let summaryRequests: number[];
 let joinRequests: number[];
 
-const requestUser = (request: Request): User => {
+const tokens: Record<number, string> = { [gm.id]: "gm-token", [otherGm.id]: "other-gm-token", [player.id]: "player-token" };
+/** The account a request's bearer token signs in, or none for an absent or unfamiliar token. */
+const requestUser = (request: Request): User | undefined => {
   const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-  return token === "player-token" ? player : token === "other-gm-token" ? otherGm : gm;
+  return [gm, otherGm, player].find(({ id }) => tokens[id] === token);
 };
+const notSignedIn = () => apiError(401, "Not signed in");
 
 beforeEach(() => {
   campaignsByUser = { [gm.id]: [ashes, brine], [otherGm.id]: [ashes, brine], [player.id]: [brine] };
@@ -61,7 +64,10 @@ beforeEach(() => {
       campaignsByUser[player.id] = [...campaignsByUser[player.id], campaign];
       return json({ campaign });
     }),
-    http.get("/api/campaigns", ({ request }) => json({ campaigns: campaignsByUser[requestUser(request).id] })),
+    http.get("/api/campaigns", ({ request }) => {
+      const user = requestUser(request);
+      return user ? json({ campaigns: campaignsByUser[user.id] }) : notSignedIn();
+    }),
     http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),
     http.get("/api/dnd5e/encounters/summaries", ({ request }) => {
       const campaignId = Number(new URL(request.url).searchParams.get("campaignId"));
@@ -70,19 +76,24 @@ beforeEach(() => {
     }),
     http.get("/api/users", () => json({ users: [] })),
     http.get("/api/campaigns/:id/members", ({ params, request }) => {
-      if (!requestUser(request).isGm) return apiError(403, "GM access required");
+      const user = requestUser(request);
+      if (!user) return notSignedIn();
+      if (!user.isGm) return apiError(403, "GM access required");
       const campaignId = Number(params.id);
       if (campaignId !== ashes.id && campaignId !== brine.id) return apiError(404, "Campaign not found");
       return json({ members: [] });
     }),
     http.get("/api/campaigns/:id/party", ({ params, request }) => {
-      if (!requestUser(request).isGm) return apiError(403, "GM access required");
+      const user = requestUser(request);
+      if (!user) return notSignedIn();
+      if (!user.isGm) return apiError(403, "GM access required");
       const campaignId = Number(params.id);
       if (campaignId !== ashes.id && campaignId !== brine.id) return apiError(404, "Campaign not found");
       return json({ party: [] });
     }),
     http.get("/api/campaigns/:id/encounter-history", ({ params, request }) => {
       const user = requestUser(request);
+      if (!user) return notSignedIn();
       const campaignId = Number(params.id);
       if (!campaignsByUser[user.id].some(({ id }) => id === campaignId)) return apiError(404, "Campaign not found");
       return json({ encounters: [] });
@@ -105,7 +116,6 @@ const chooseInSwitcher = async (user: ReturnType<typeof userEvent.setup>, name: 
   await user.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${name}\\b`) }));
 };
 const stored = (user: User) => localStorage.getItem(`ttrpg.lastCampaign.${user.id}`);
-const tokens: Record<number, string> = { [gm.id]: "gm-token", [otherGm.id]: "other-gm-token", [player.id]: "player-token" };
 const renderShell = (route: string, user: User) =>
   renderWithProviders(<><AppRoutes /><RouterProbe /></>, { route, user, sessionToken: tokens[user.id] });
 
@@ -430,7 +440,9 @@ describe("campaign-scoped prep", () => {
       http.post("/api/auth/login", () => json({ user: otherGm, session: { token: "other-gm-token", createdAt: otherGm.createdAt, expiresAt: "2999-01-01T00:00:00.000Z" } })),
       http.get("/api/auth/user-session", () => json({ user: otherGm, session: { token: "other-gm-token", createdAt: otherGm.createdAt, expiresAt: "2999-01-01T00:00:00.000Z" } })),
       http.get(`/api/campaigns/${brine.id}/stats`, ({ request }) => {
-        if (requestUser(request).id !== otherGm.id) return apiError(403, "Unexpected viewer");
+        const user = requestUser(request);
+        if (!user) return notSignedIn();
+        if (user.id !== otherGm.id) return apiError(403, "Unexpected viewer");
         return json({
           campaignId: brine.id,
           campaignName: brine.name,

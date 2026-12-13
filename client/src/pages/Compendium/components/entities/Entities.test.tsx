@@ -232,8 +232,6 @@ function serveCompendiumApi(assigned: PartyCharacters, brineAssigned: PartyChara
     http.get("/api/dnd5e/spells", () => json({ spells: [magicMissile] })),
     http.get("/api/dnd5e/spells/:id", () =>
       json({ spell: { ...magicMissile, range: "120 feet", materialConsumed: false, duration: "Instantaneous", description: "Darts.", conditions: [], locallyEdited: false } })),
-    // What uses a spell is GM-only; the previews opened from a sheet ask for it with the campaign.
-    http.get("/api/dnd5e/spells/:id/usage", () => json({ entities: [], items: [], spells: [], options: [], characters: [] })),
     http.get("/api/dnd5e/entities/summary", () => {
       requests.summaries += 1;
       return json({ entities: TEMPLATES.map(toSummary) });
@@ -444,6 +442,12 @@ describe("GM entity browser", () => {
   test("following a spell link from an entity and going Back returns to that entity", async () => {
     const user = userEvent.setup();
     serveCompendiumApi({});
+    // What uses a spell is GM-only: only the GM's preview of Magic Missile asks, with Ashes. Any
+    // other usage read has no handler.
+    server.use(http.get(`/api/dnd5e/spells/${magicMissile.id}/usage`, ({ request }) => {
+      if (localStorage.getItem("test-user-gm") !== "true" || campaignOf(request) !== ashes.id) return;
+      return json({ entities: [], items: [], spells: [], options: [], characters: [] });
+    }));
     renderAs(gm, `/compendium?entity=${bram.templateId}&tab=spells`);
 
     await user.click(await within(await screen.findByLabelText("Entity details")).findByRole("button", { name: "Magic Missile" }));
