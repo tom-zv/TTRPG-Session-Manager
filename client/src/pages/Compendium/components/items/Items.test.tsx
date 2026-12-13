@@ -336,6 +336,18 @@ beforeEach(() => {
 describe("Items section and URL", () => {
   test("an item link opens Items with that item's page; entity and spell IDs take precedence", async () => {
     serveCatalog(CATALOG);
+    // The spell and the character in the mixed links are not in this fixture: each reads as missing.
+    const reads: string[] = [];
+    server.use(
+      http.get("/api/dnd5e/spells/:id", ({ request }) => {
+        reads.push(`spell ${new URL(request.url).pathname}${new URL(request.url).search}`);
+        return apiError(404, "Spell not found");
+      }),
+      http.get("/api/dnd5e/entities/mine/:id", ({ request }) => {
+        reads.push(`entity ${new URL(request.url).pathname}${new URL(request.url).search}`);
+        return apiError(404, "Character not found");
+      }),
+    );
     renderAs(player, "/compendium?item=6&view=compact");
 
     expect(screen.getByRole("tab", { name: "Items" })).toHaveAttribute("aria-selected", "true");
@@ -347,6 +359,10 @@ describe("Items section and URL", () => {
     expect(screen.getByRole("tab", { name: "Spells" })).toHaveAttribute("aria-selected", "true");
     await go("/compendium?entity=3&item=6");
     expect(screen.getByRole("tab", { name: "Entities" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(reads).toEqual([
+      "spell /api/dnd5e/spells/7?campaignId=1",
+      "entity /api/dnd5e/entities/mine/3?campaignId=1",
+    ]));
   });
 
   test("Back returns to the previously linked item, and ?section=items opens the list without one", async () => {
