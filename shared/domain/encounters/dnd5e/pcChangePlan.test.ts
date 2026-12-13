@@ -1094,3 +1094,112 @@ test("an attack drawn with a removed feature or spell stays, without the link", 
   expect(labels(result.keeps, "attack")).toEqual(["Stone Slam", "Shield Bash"]);
   expect(validatePcBuild(result.build)).toEqual([]);
 });
+
+// ─── One answer per optional-feature progression (05) ─────────────────────────
+
+// The shapes the import gives since step 05, written out by hand: the subclass asks Maneuvers 3, 2, 2, 2 at 3, 7, 10 and
+// 15 from family MV:B, and Maneuver Options names the maneuvers as mentions and asks nothing.
+describe("an optional-feature progression is the one answer (05)", () => {
+  const classId = "fighter" as PcClassId;
+  const pick = (target: PcCatalogOptionDetail) => ({ key: `new-${target.id}`, label: target.name, catalogId: target.id });
+  const asks = (key: string, level: number, count: number, families: string[], label: string) =>
+    ({ kind: "optionalFeature" as const, key, label, count, filter: { families }, level });
+  const fighter = option(760, "class", "Fighter", { metadata: { subclassEntryLevel: 3, hitDie: { count: 1, faces: 10 } } });
+  const [ambush, parry, rally, riposte, trip] = ["Ambush", "Parry", "Rally", "Riposte", "Trip Attack"]
+    .map((name, index) => option(761 + index, "optionalFeature", name, { families: ["MV:B"] }));
+  const listed = option(766, "subclassFeature", "Maneuver Options", { level: 3,
+    references: [ambush, parry, rally, riposte, trip].map(target => ({ relation: "mention" as const, option: identity(target) })) });
+  const combat = feature(767, "Combat Superiority", 3, "subclassFeature");
+  const heading = option(768, "subclassFeature", "Battle Master", { level: 3,
+    references: [combat, listed].map(child => ({ relation: "feature" as const, option: identity(child) })) });
+  const critical = feature(769, "Improved Critical", 3, "subclassFeature");
+  const champion = option(770, "subclass", "Champion", { parent: identity(fighter), references: [gains(3, critical)] });
+  const master = option(771, "subclass", "Battle Master", {
+    parent: identity(fighter), references: [gains(3, heading)],
+    choices: [[3, 3], [7, 2], [10, 2], [15, 2]].map(([level, count]) => asks(`optionalfeatureProgression-1-${level}`, level, count, ["MV:B"], "Maneuvers")),
+  });
+  const catalog = new Map([fighter, ambush, parry, rally, riposte, trip, listed, combat, heading, critical, champion, master].map(row => [row.id, row]));
+  const atLevel = (state: State, level: number): State => {
+    const classes = state.build.classes.map(entry => ({ ...entry, level }));
+    return { ...state, build: { ...state.build, classes, levels: classRecords(...classes) } };
+  };
+  const threePicks = [{ key: "optionalfeatureProgression-1-3", selections: [ambush, parry, rally].map(pick) }];
+  const held = (build: PcBuild) => build.features.filter(entry => [ambush, parry, rally, riposte, trip].some(target => target.id === entry.source.catalogId)).map(entry => entry.name);
+  const open = (target: PcCatalogOptionDetail, state: State, selections: PcFeatureChoice[] = []) => resolveAcquirePlan(target, {
+    build: state.build, entity: state.entity, classId, characterLevel: pcTotalLevel(state.build), selections,
+  }).lines.filter(line => line.unticked === "choice").map(line => line.label);
+
+  /** Fighter 3 Champion, then Battle Master with Ambush, Parry and Rally, as the Level 3 stop saves it. */
+  function battleMaster(): State {
+    const start: State = { build: withClasses([{ id: classId, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(champion), level: 3, hitDie: 10 }]), entity: ENTITY, play: initialPcPlayState() };
+    const asChampion = acquire(champion, start, { classId }, catalog);
+    const switched = applyPlan(asChampion, plan(asChampion, { kind: "subclass", classId, to: pcCatalogOrigin(master) }, catalog));
+    const withMaster = acquire(master, switched, { classId, selections: threePicks }, catalog);
+    return acquire(listed, acquire(heading, withMaster, { classId }, catalog), { classId }, catalog);
+  }
+
+  test("Champion to Battle Master with three picks: three maneuvers held once, and nothing at Fighter 3 asks again", () => {
+    const state = battleMaster();
+    expect(featureNames(state.build)).toEqual(["Battle Master", "Ambush", "Parry", "Rally", "Combat Superiority", "Maneuver Options"]);
+    expect(state.build.features.slice(1, 4).map(entry => entry.from?.choice)).toEqual(Array(3).fill("optionalfeatureProgression-1-3"));
+    // The level-3 answer is complete, and Maneuver Options grants and asks nothing of its own.
+    expect(open(master, state, threePicks)).toEqual([]);
+    expect(resolveAcquirePlan(listed, { build: state.build, entity: state.entity, classId, characterLevel: 3 }).lines.map(line => line.label)).toEqual(["Maneuver Options"]);
+    expect(validatePcBuild(state.build)).toEqual([]);
+  });
+
+  test("Fighter 7 asks Maneuvers once for two; Undo 7 keeps the first three; switching back to Champion takes them all", () => {
+    const at7 = atLevel(battleMaster(), 7);
+    expect(open(master, at7, threePicks)).toEqual(["Maneuvers"]);
+    const answered = [...threePicks, { key: "optionalfeatureProgression-1-7", selections: [riposte, trip].map(pick) }];
+    const seven = acquire(master, at7, { classId, selections: answered }, catalog);
+    expect(held(seven.build)).toEqual(["Ambush", "Parry", "Rally", "Riposte", "Trip Attack"]);
+    expect(open(master, seven, answered)).toEqual([]);
+
+    const undo = plan(seven, { kind: "removeLevels", fromLevel: 7 }, catalog);
+    expect(labels(undo.removes, "feature")).toEqual(["Riposte", "Trip Attack"]);
+    const six = applyPlan(seven, undo);
+    expect(held(six.build)).toEqual(["Ambush", "Parry", "Rally"]);
+
+    const back = plan(six, { kind: "subclass", classId, to: pcCatalogOrigin(champion) }, catalog);
+    expect(labels(back.removes, "feature")).toEqual(["Battle Master", "Ambush", "Parry", "Rally", "Combat Superiority", "Maneuver Options"]);
+    const asChampion = acquire(champion, applyPlan(six, back), { classId }, catalog);
+    expect(held(asChampion.build)).toEqual([]);
+    expect(featureNames(asChampion.build)).toEqual(["Improved Critical"]);
+  });
+
+  test("a feat sharing the family is a separate decision: Martial Adept still asks its two while Battle Master is complete", () => {
+    const adept = option(772, "feat", "Martial Adept", { choices: [{ kind: "optionalFeature", key: "optionalfeatureProgression-1-*", label: "Maneuvers", count: 2, filter: { families: ["MV:B"] } }] });
+    const state = battleMaster();
+    expect(open(master, state, threePicks)).toEqual([]);
+    expect(resolveAcquirePlan(adept, { build: state.build, entity: state.entity, characterLevel: 3 }).lines.filter(line => line.unticked === "choice").map(line => line.label)).toEqual(["Maneuvers"]);
+  });
+
+  test("Way of the Four Elements: Elemental Attunement once with one free pick at 3, still once after a replay, and gone with the subclass", () => {
+    const monkId = "monk" as PcClassId;
+    const monk = option(780, "class", "Monk", { metadata: { subclassEntryLevel: 3, hitDie: { count: 1, faces: 8 } } });
+    const [attunement, fangs] = ["Elemental Attunement", "Fangs of the Fire Snake"].map((name, index) => option(781 + index, "optionalFeature", name, { families: ["ED"] }));
+    const disciplines = option(783, "subclassFeature", "Elemental Disciplines", { level: 3,
+      references: [attunement, fangs].map(target => ({ relation: "mention" as const, option: identity(target) })) });
+    const tradition = option(784, "subclass", "Way of the Four Elements", {
+      parent: identity(monk), references: [gains(3, disciplines), { relation: "grant", option: identity(attunement), level: 3 }],
+      choices: [3, 6, 11, 17].map(level => asks(`optionalfeatureProgression-1-${level}`, level, 1, ["ED"], "Elemental Disciplines")),
+    });
+    const monkCatalog = new Map([monk, attunement, fangs, disciplines, tradition].map(row => [row.id, row]));
+    const start: State = { build: withClasses([{ id: monkId, origin: pcBuildOrigin(monk), subclass: pcBuildOrigin(tradition), level: 3, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
+    const selections = [{ key: "optionalfeatureProgression-1-3", selections: [pick(fangs)] }];
+    const before = resolveAcquirePlan(tradition, { build: start.build, entity: ENTITY, classId: monkId, characterLevel: 3 }).lines;
+    expect(before.filter(line => line.unticked === "choice").map(line => line.label)).toEqual(["Elemental Disciplines"]);
+    const taken = acquire(tradition, start, { classId: monkId, selections }, monkCatalog);
+    const disciplinesOf = (build: PcBuild) => build.features.filter(entry => entry.source.catalogId === attunement.id || entry.source.catalogId === fangs.id).map(entry => entry.name);
+    expect(disciplinesOf(taken.build)).toEqual(["Elemental Attunement", "Fangs of the Fire Snake"]);
+    // Attunement is given, not picked: one pick completes level 3.
+    expect(resolveAcquirePlan(tradition, { build: taken.build, entity: ENTITY, classId: monkId, characterLevel: 3, selections }).lines
+      .filter(line => line.unticked === "choice")).toEqual([]);
+    const replayed = acquire(tradition, taken, { classId: monkId, selections }, monkCatalog);
+    expect(disciplinesOf(replayed.build)).toEqual(["Elemental Attunement", "Fangs of the Fire Snake"]);
+    const cleared = applyPlan(replayed, plan(replayed, { kind: "subclass", classId: monkId }, monkCatalog));
+    expect(disciplinesOf(cleared.build)).toEqual([]);
+    expect(cleared.build.features).toEqual([]);
+  });
+});
