@@ -966,6 +966,47 @@ describe("an optional-feature progression and the feature that lists the same pi
     expect(list.content.choices).toHaveLength(1);
   });
 
+  // 05-R1, owner decision on 05-Q1: a verified duplicate's answer is the progression's whole family at every level, the
+  // first included. Nothing narrows it to the printed list's sources or printings.
+  test("with Brace (TCE) imported but not listed, Maneuver Options still goes and every Maneuvers pick stays the whole MV:B family", () => {
+    const inputs = xphbInputs();
+    inputs.optionalFeatures.optionalfeature.push({ name: "Brace", source: "TCE", featureType: ["MV:B"], entries: ["Brace."] });
+    const { rows } = buildPcCatalogImportPlan(inputs, createSourceFilter({ exclude: [], only: ["XPHB", "TCE"] }));
+    expect(rows.some(row => row.key === "optionalFeature:brace|tce")).toBe(true);
+    expect(listOf(rows).content.choices).toEqual([]);
+    expect(byName(rows, "Battle Master", "subclass").content.choices).toEqual([3, 7, 10, 15].map((level, index) => ({
+      kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Maneuvers", count: index === 0 ? 3 : 2, filter: { families: ["MV:B"] }, level,
+    })));
+  });
+
+  test("XPHB Warlock: Eldritch Invocation Options goes and the invocations stay the whole EI family, an off-list XGE one included", () => {
+    const warlock = { className: "Warlock", classSource: "XPHB", source: "XPHB" };
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/class-warlock.json", data: {
+        class: [{
+          name: "Warlock", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 },
+          optionalfeatureProgression: [{ name: "Eldritch Invocations", featureType: ["EI"], progression: [1, 3, 3, 3, 5] }],
+          classFeatures: ["Eldritch Invocations|Warlock|XPHB|1", "Eldritch Invocation Options|Warlock|XPHB|1"],
+        }],
+        subclass: [],
+        classFeature: [
+          { ...warlock, name: "Eldritch Invocations", level: 1, entries: ["You have unearthed Eldritch Invocations."] },
+          { ...warlock, name: "Eldritch Invocation Options", level: 1, entries: ["The invocations are presented in alphabetical order.",
+            { type: "options", count: 1, entries: ["Agonizing Blast|XPHB", "Armor of Shadows|XPHB"].map(optionalfeature => ({ type: "refOptionalfeature", optionalfeature })) }] },
+        ],
+      } }],
+      races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] },
+      optionalFeatures: { optionalfeature: [["Agonizing Blast", "XPHB"], ["Armor of Shadows", "XPHB"], ["Ghostly Gaze", "XGE"]]
+        .map(([name, source]) => ({ name, source, featureType: ["EI"], entries: [`${name}.`] })) },
+    }, createSourceFilter({ exclude: [], only: ["XPHB", "XGE"] }));
+    expect(invalid).toEqual([]);
+    expect(rows.some(row => row.key === "optionalFeature:ghostly gaze|xge")).toBe(true);
+    expect(byName(rows, "Eldritch Invocation Options", "classFeature").content.choices).toEqual([]);
+    expect(byName(rows, "Warlock", "class").content.choices).toEqual([[1, 1], [2, 2], [5, 2]].map(([level, count]) => ({
+      kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Eldritch Invocations", count, filter: { families: ["EI"] }, level,
+    })));
+  });
+
   // 05-R2. Only the audited list is the duplicate: owner printing, the feature showing it, the list and the group.
   test("a separately named drill of the same family and count on the level-3 heading stays its own choice; Maneuver Options still goes", () => {
     const { rows } = planOf(xphbInputs({ drill: "counted" }));
@@ -992,7 +1033,7 @@ describe("an optional-feature progression and the feature that lists the same pi
     for (const only of [["XPHB", "TCE"], ["XPHB"]]) {
       const { rows, excluded } = buildPcCatalogImportPlan(inputs, createSourceFilter({ exclude: [], only }));
       expect(rows.some(row => row.name === "Tactician" && row.kind === "subclass")).toBe(only.includes("TCE"));
-      if (!only.includes("TCE")) expect(excluded.map(issue => issue.label)).toContain("subclass:tactician|fighter|xphb|tce");
+      expect(excluded.map(issue => issue.label).includes("subclass:tactician|fighter|xphb|tce")).toBe(!only.includes("TCE"));
       const list = listOf(rows);
       expect(list.content.choices).toEqual([{ kind: "catalog", key: "options-2", label: "Choose features", count: 3, positions: expect.any(Array) }]);
       expect(relations(list)).toEqual(maneuverKeys.map(key => `feature ${key}`));

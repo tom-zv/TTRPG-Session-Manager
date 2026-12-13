@@ -344,3 +344,20 @@ describe("a free discipline that leaves out the granted one", () => {
     expect(screen.getByText("1 of 1 chosen")).toBeInTheDocument();
   });
 });
+
+// 05-R1, owner decision on 05-Q1: the XPHB Battle Master's Maneuvers is the whole MV:B family at every level, the first
+// included, whatever printing or book a maneuver comes from. Another family and a maneuver hidden from players are not offered.
+describe("a Battle Master's Maneuvers offers the whole visible family", () => {
+  const maneuver = (id: number, name: string, source: string, family = "MV:B", hidden = false) => catalogOption({
+    id, kind: "optionalFeature", name, source, origin: "imported", families: [family], sections: [{ text: name }], placement: { campaignId: 1, hidden },
+  });
+  const options = [maneuver(971, "Parry", "XPHB"), maneuver(972, "Brace", "TCE"), maneuver(973, "Parry", "PHB"),
+    maneuver(974, "Quick Toss", "TCE", "MV:B", true), maneuver(975, "Banishing Arrow", "XGE", "AS")];
+
+  test.each([[3, 3], [7, 2]])("at level %i it offers Brace (TCE) and both Parry printings, not the hidden maneuver or an arcane shot", async (level, count) => {
+    renderChooser({ kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Maneuvers", count, filter: { families: ["MV:B"] }, level },
+      { catalog: { gm: true, options } });
+    expect(await screen.findByRole("checkbox", { name: "Brace" })).toBeInTheDocument();
+    expect(screen.getAllByRole("checkbox").map(box => box.getAttribute("aria-label")).sort()).toEqual(["Brace", "Parry", "Parry"]);
+  });
+});

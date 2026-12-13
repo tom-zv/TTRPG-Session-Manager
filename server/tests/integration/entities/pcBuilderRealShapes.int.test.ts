@@ -417,6 +417,88 @@ describe('05: a Battle Master asks its maneuvers once through the real import, b
   });
 });
 
+// Step 05-R1, owner decision on 05-Q1: the verified duplicate's answer is the whole MV:B family at every level. Tasha's
+// Brace and Grappling Strike are imported beside the XPHB maneuvers but not on Maneuver Options' printed list.
+describe('05-R1: a Battle Master picks from the whole visible maneuver family at Fighter 3 and later', () => {
+  test('Brace (TCE) is saved at 3 and Grappling Strike (TCE) at 7; an arcane shot and a maneuver hidden from players are refused', async () => {
+    const inputs = battleMasterInputs();
+    inputs.optionalFeatures.optionalfeature.push(
+      ...['Brace', 'Grappling Strike'].map(name => ({ name, source: 'TCE', featureType: ['MV:B'], entries: [`${name}.`] })),
+      { name: 'Banishing Arrow', source: 'XGE', featureType: ['AS'], entries: ['Banishing Arrow.'] },
+    );
+    const plan = buildPcCatalogImportPlan(inputs, createSourceFilter({ exclude: [], only: ['XPHB', 'TCE', 'XGE'] }));
+    expect(plan.invalid).toEqual([]);
+    const imported = await import5eToolsPcCatalog(plan, { revision: 'catalog-effects-05-r1', mode: 'upsert', continueOnError: false, force: false });
+    expect(imported.failed).toEqual([]);
+
+    const http = createHttpAgent();
+    const [gm, player] = await Promise.all([createGm(), createPlayer()]);
+    const campaign = await createCampaign(gm.user, { members: [player.user] });
+    const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id, kind, name, source FROM dnd5e.pc_catalog_options WHERE deleted_at IS NULL');
+    const idOf = (kind: string, name: string, source: string) => {
+      const row = rows.find(entry => entry.kind === kind && entry.name === name && entry.source === source);
+      if (!row) throw new Error(`Missing ${kind} ${name} ${source}`);
+      return row.id as number;
+    };
+    const detail = async (kind: string, name: string, source = 'XPHB') =>
+      (await asToken(http.get(`/api/dnd5e/pc-options/${idOf(kind, name, source)}?campaignId=${campaign.id}`), player.token).expect(200)).body as PcCatalogOptionDetail;
+    const fighter = await detail('class', 'Fighter');
+    const master = await detail('subclass', 'Battle Master');
+    const [brace, grappling] = await Promise.all(['Brace', 'Grappling Strike'].map(name => detail('optionalFeature', name, 'TCE')));
+    const [parry, rally, riposte, trip] = await Promise.all(['Parry', 'Rally', 'Riposte', 'Trip Attack'].map(name => detail('optionalFeature', name)));
+    const banishing = await detail('optionalFeature', 'Banishing Arrow', 'XGE');
+    // As read: Maneuvers is the family at every level, with no book or printing filter; Maneuver Options asks nothing.
+    expect(master.choices.map(choice => [choice.kind, choice.level, 'filter' in choice ? choice.filter : undefined])).toEqual([3, 7, 10, 15].map(level => ['optionalFeature', level, { families: ['MV:B'] }]));
+    expect((await detail('subclassFeature', 'Maneuver Options')).choices).toEqual([]);
+
+    const { templateId: entityId } = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+      name: 'Odile', size: 'medium', ac: 16, hp: 28, speed: 30, imageUrl: null, abilityScores: { str: 16, dex: 12, con: 14, int: 10, wis: 12, cha: 8 },
+    }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+    const url = (path = '') => `/api/dnd5e/entities/${entityId}/pc-sheet${path}?campaignId=${campaign.id}`;
+    const read = async () => (await asToken(http.get(url()), player.token).expect(200)).body as PcSheet;
+    const put = (body: object) => asToken(http.put(url('/build')), gm.token).send(body);
+    const FIGHTER = 'fighter' as PcBuild['classes'][number]['id'];
+    const request = (option: PcCatalogOptionDetail, build: PcBuild, entity: DnD5eEntityDetails, extra: { selections?: PcFeatureChoice[]; classLevel?: number } = {}) => {
+      const keys = resolveAcquirePlan(option, { build, entity, classId: FIGHTER, characterLevel: pcTotalLevel(build), ...extra })
+        .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      return { optionId: option.id, classId: FIGHTER, keys, ...extra } as PcAcquireRequest;
+    };
+    const records = (count: number) => Array.from({ length: count }, (_, i) => ({ level: i + 1, classId: FIGHTER, hp: { method: 'average' as const, value: 6 }, spells: [] }));
+    const answer = (level: number, ...targets: PcCatalogOptionDetail[]) =>
+      ({ key: `optionalfeatureProgression-1-${level}`, selections: targets.map(target => ({ key: `new-${target.id}`, label: target.name, catalogId: target.id })) });
+    const body = (sheet: PcSheet, level: number, selections: PcFeatureChoice[]) => {
+      const build: PcBuild = { ...sheet.build, startingClassId: FIGHTER, levels: records(level),
+        classes: [{ id: FIGHTER, origin: sheet.build.classes[0]?.origin ?? pcBuildOrigin(fighter), subclass: sheet.build.classes[0]?.subclass ?? pcBuildOrigin(master), level, hitDie: 10 }] };
+      return { expectedRevision: sheet.revisions.build, build,
+        acquire: [request(fighter, build, sheet.entity, { classLevel: level }), request(master, build, sheet.entity, { classLevel: level, selections })] };
+    };
+    const refused = async (request: object) => {
+      const response = await put(request);
+      expect(response.status).toBe(400);
+      expect((response.body.details as Array<{ message: string }>).map(issue => issue.message)).toEqual(['The option is not available.']);
+    };
+    const maneuvers = (sheet: PcSheet) => sheet.build.features.filter(feature => feature.from?.ref === `subclass:${FIGHTER}`).map(feature => feature.name);
+
+    // Fighter 3: another family is refused; Brace with two listed maneuvers is saved.
+    let sheet = await read();
+    await refused(body(sheet, 3, [answer(3, banishing, parry, rally)]));
+    const at3 = answer(3, brace, parry, rally);
+    const saved = await put(body(sheet, 3, [at3]));
+    expect(saved.body.details ?? []).toEqual([]);
+    expect(saved.status).toBe(200);
+    sheet = await read();
+    expect(maneuvers(sheet)).toEqual(['Brace', 'Parry', 'Rally']);
+
+    // Fighter 7: a maneuver hidden from players is refused even for the GM; Grappling Strike and Riposte are saved.
+    await asToken(http.put(`/api/dnd5e/pc-options/${trip.id}/visibility`).query({ campaignId: campaign.id }), gm.token).send({ scope: 'campaign', hidden: true }).expect(200);
+    await refused(body(sheet, 7, [at3, answer(7, trip, riposte)]));
+    const seven = await put(body(sheet, 7, [at3, answer(7, grappling, riposte)]));
+    expect(seven.body.details ?? []).toEqual([]);
+    expect(seven.status).toBe(200);
+    expect(maneuvers(await read())).toEqual(['Brace', 'Parry', 'Rally', 'Grappling Strike', 'Riposte']);
+  });
+});
+
 // Step 05-R4. The pinned 2014 Way of the Four Elements (class-monk.json: Elemental Disciplines ED 2/3/4/5 at 3/6/11/17,
 // required Elemental Attunement at 3; subclassFeature Elemental Disciplines lists the disciplines, count 2), trimmed.
 function fourElementsInputs() {
