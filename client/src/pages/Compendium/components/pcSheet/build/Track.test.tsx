@@ -1082,7 +1082,7 @@ describe("a Battle Master's maneuvers are one decision (05)", () => {
   /** Fighter 3 who has just switched to Battle Master: its features are held, its maneuvers not yet chosen. */
   function switched(): PcSheet {
     const { build: start, entity } = runeguardTamsin;
-    let build = {
+    let build: PcSheet["build"] = {
       ...withFinishedOrigin(start), startingClassId: FIGHTER, features: [], spellSources: [], pools: [],
       classes: [{ id: FIGHTER, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(master), level: 3, hitDie: 10 as const }],
       levels: [1, 2, 3].map(level => ({ level, classId: FIGHTER, spells: [], hp: { method: "average" as const, value: 6 } })),

@@ -4,7 +4,9 @@ import { describe, expect, test } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
-import { pcBuildOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcBuildOrigin, pcCatalogOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { pcTotalLevel } from 'shared/domain/encounters/dnd5e/pcLevels.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
@@ -256,5 +258,161 @@ describe('the PC builder real-shape fixtures', () => {
     const raisedLines = resolveAcquirePlan(dwarf, { build: resaved.build, entity: { ...resaved.entity, speeds: { walk: 40 } }, characterLevel: 1 })
       .lines.filter(line => !line.alreadyPresent);
     expect(raisedLines).toEqual([]);
+  });
+});
+
+// Step 05. The pinned 5etools shapes of the XPHB Fighter, Champion and Battle Master (class-fighter.json subclass Battle
+// Master|XPHB with MV:B 3/5/7/9 at 3/7/10/15, subclassFeature Maneuver Options|XPHB with options count 3), trimmed to
+// what the converter reads, through the real converter and importer, then saved and read back as a player's sheet.
+function battleMasterInputs() {
+  const fighter = { className: 'Fighter', classSource: 'XPHB', source: 'XPHB' };
+  const bm = { ...fighter, subclassShortName: 'Battle Master', subclassSource: 'XPHB' };
+  const champion = { ...fighter, subclassShortName: 'Champion', subclassSource: 'XPHB' };
+  const maneuvers = ['Ambush', 'Parry', 'Rally', 'Riposte', 'Trip Attack'];
+  return {
+    classFiles: [{ file: 'class/class-fighter.json', data: {
+      class: [{
+        name: 'Fighter', source: 'XPHB', edition: 'one', hd: { number: 1, faces: 10 }, proficiency: ['str', 'con'],
+        classFeatures: [{ classFeature: 'Fighter Subclass|Fighter|XPHB|3', gainSubclassFeature: true }],
+      }],
+      subclass: [
+        { ...fighter, name: 'Champion', shortName: 'Champion', edition: 'one', subclassFeatures: ['Champion|Fighter|XPHB|Champion|XPHB|3'] },
+        {
+          ...fighter, name: 'Battle Master', shortName: 'Battle Master', edition: 'one',
+          optionalfeatureProgression: [{ name: 'Maneuvers', featureType: ['MV:B'], progression: { 3: 3, 7: 5, 10: 7, 15: 9 } }],
+          subclassFeatures: ['Battle Master|Fighter|XPHB|Battle Master|XPHB|3'],
+        },
+      ],
+      classFeature: [{ ...fighter, name: 'Fighter Subclass', level: 3, entries: ['You gain a Fighter subclass of your choice.'] }],
+      subclassFeature: [
+        { ...champion, name: 'Champion', level: 3, entries: ['Train for physical excellence.', { type: 'refSubclassFeature', subclassFeature: 'Improved Critical|Fighter|XPHB|Champion|XPHB|3' }] },
+        { ...champion, name: 'Improved Critical', level: 3, entries: ['Your attack rolls can score a Critical Hit on a roll of 19 or 20 on the d20.'] },
+        { ...bm, name: 'Battle Master', level: 3, entries: ['{@i Master Sophisticated Battle Maneuvers}',
+          ...['Combat Superiority', 'Maneuver Options'].map(name => ({ type: 'refSubclassFeature', subclassFeature: `${name}|Fighter|XPHB|Battle Master|XPHB|3` }))] },
+        { ...bm, name: 'Combat Superiority', level: 3, entries: ['You learn three maneuvers of your choice. You learn two additional maneuvers of your choice when you reach Fighter levels 7, 10, and 15.'] },
+        { ...bm, name: 'Maneuver Options', level: 3, entries: ['The maneuvers are presented here in alphabetical order.',
+          { type: 'options', count: 3, entries: maneuvers.map(name => ({ type: 'refOptionalfeature', optionalfeature: `${name}|XPHB` })) }] },
+      ],
+    } }],
+    races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] },
+    optionalFeatures: { optionalfeature: maneuvers.map(name => ({ name, source: 'XPHB', featureType: ['MV:B'], entries: [`${name}.`] })) },
+  };
+}
+
+describe('05: a Battle Master asks its maneuvers once through the real import, build save and reload', () => {
+  test('Champion to Battle Master with Ambush, Parry and Rally reloads with nothing open; 7 adds two, Undo 7 keeps three, Champion takes them all', async () => {
+    const plan = buildPcCatalogImportPlan(battleMasterInputs(), createSourceFilter({ only: ['XPHB'] }));
+    expect(plan.invalid).toEqual([]);
+    const imported = await import5eToolsPcCatalog(plan, { revision: 'catalog-effects-05', mode: 'upsert', continueOnError: false, force: false });
+    expect(imported.failed).toEqual([]);
+
+    const http = createHttpAgent();
+    const [gm, player] = await Promise.all([createGm(), createPlayer()]);
+    const campaign = await createCampaign(gm.user, { members: [player.user] });
+    const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id, kind, name FROM dnd5e.pc_catalog_options WHERE deleted_at IS NULL');
+    const detail = async (kind: string, name: string) => {
+      const row = rows.find(entry => entry.kind === kind && entry.name === name);
+      if (!row) throw new Error(`Missing ${kind} ${name}`);
+      return (await asToken(http.get(`/api/dnd5e/pc-options/${row.id as number}?campaignId=${campaign.id}`), player.token).expect(200)).body as PcCatalogOptionDetail;
+    };
+    const fighter = await detail('class', 'Fighter');
+    const champion = await detail('subclass', 'Champion');
+    const master = await detail('subclass', 'Battle Master');
+    const heading = await detail('subclassFeature', 'Battle Master');
+    const championHeading = await detail('subclassFeature', 'Champion');
+    const listed = await detail('subclassFeature', 'Maneuver Options');
+    const [ambush, parry, rally, riposte, trip] = await Promise.all(['Ambush', 'Parry', 'Rally', 'Riposte', 'Trip Attack'].map(name => detail('optionalFeature', name)));
+    const others = await Promise.all([['subclassFeature', 'Combat Superiority'], ['subclassFeature', 'Improved Critical'], ['classFeature', 'Fighter Subclass']].map(([kind, name]) => detail(kind, name)));
+    const catalog = new Map([fighter, champion, master, heading, championHeading, listed, ambush, parry, rally, riposte, trip, ...others].map(option => [option.id, option]));
+    const maneuverIds = new Set([ambush, parry, rally, riposte, trip].map(option => option.id));
+    // As imported: the list asks nothing and links its maneuvers as mentions.
+    expect(listed.choices).toEqual([]);
+    expect(listed.references.filter(reference => maneuverIds.has(reference.option.id)).map(reference => reference.relation)).toEqual(Array(5).fill('mention'));
+
+    const { templateId: entityId } = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+      name: 'Brannoc', size: 'medium', ac: 16, hp: 28, speed: 30, imageUrl: null, abilityScores: { str: 16, dex: 12, con: 14, int: 10, wis: 12, cha: 8 },
+    }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+    const url = (path = '') => `/api/dnd5e/entities/${entityId}/pc-sheet${path}?campaignId=${campaign.id}`;
+    const read = async () => (await asToken(http.get(url()), player.token).expect(200)).body as PcSheet;
+    const save = async (body: object) => {
+      // The GM saves, as a level beyond any grant needs; the player reads the sheet back.
+      const response = await asToken(http.put(url('/build')), gm.token).send(body);
+      expect(response.body.details ?? []).toEqual([]);
+      expect(response.status).toBe(200);
+      return read();
+    };
+    const FIGHTER = 'fighter' as PcBuild['classes'][number]['id'];
+    /** A request as the client sends it: the lines it would tick, against the build it saves. */
+    const request = (option: PcCatalogOptionDetail, build: PcBuild, entity: DnD5eEntityDetails, extra: { selections?: PcFeatureChoice[]; featureId?: PcBuild['features'][number]['id']; classLevel?: number } = {}) => {
+      const keys = resolveAcquirePlan(option, { build, entity, classId: FIGHTER, characterLevel: pcTotalLevel(build), ...extra })
+        .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      return { optionId: option.id, classId: FIGHTER, keys, ...extra } as PcAcquireRequest;
+    };
+    const records = (count: number) => Array.from({ length: count }, (_, i) => ({ level: i + 1, classId: FIGHTER, hp: { method: 'average' as const, value: 6 }, spells: [] }));
+    const held = (sheet: PcSheet) => sheet.build.features.filter(feature => feature.source.catalogId !== undefined && maneuverIds.has(feature.source.catalogId)).map(feature => feature.name);
+    const featureOf = (sheet: PcSheet, option: PcCatalogOptionDetail) => sheet.build.features.find(feature => feature.source.catalogId === option.id)!;
+    /** Every choice line still open on the sheet: its class, subclass and each held catalog feature, as the Build track asks them. */
+    const openChoices = (sheet: PcSheet, classLevel: number) => [
+      ...[fighter, sheet.build.classes[0].subclass?.catalogId === master.id ? master : champion].flatMap(option => resolveAcquirePlan(option, {
+        build: sheet.build, entity: sheet.entity, classId: FIGHTER, classLevel, characterLevel: classLevel,
+        selections: option.kind === 'class' ? sheet.build.classes[0].origin.choices : sheet.build.classes[0].subclass?.choices,
+      }).lines),
+      ...sheet.build.features.flatMap(feature => {
+        const option = feature.source.catalogId === undefined ? undefined : catalog.get(feature.source.catalogId);
+        return option ? resolveAcquirePlan(option, { build: sheet.build, entity: sheet.entity, classId: FIGHTER, characterLevel: classLevel, featureId: feature.id }).lines : [];
+      }),
+    ].filter(line => line.unticked === 'choice').map(line => line.label);
+
+    // Fighter 3 · Champion.
+    const first = await read();
+    const three: PcBuild = { ...first.build, startingClassId: FIGHTER, levels: records(3),
+      classes: [{ id: FIGHTER, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(champion), level: 3, hitDie: 10 }] };
+    let sheet = await save({ expectedRevision: first.revisions.build, build: three,
+      acquire: [request(fighter, three, first.entity, { classLevel: 3 }), request(champion, three, first.entity, { classLevel: 3 })] });
+    sheet = await save({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [request(championHeading, sheet.build, sheet.entity, { featureId: featureOf(sheet, championHeading).id })] });
+    expect(sheet.build.features.map(feature => feature.name)).toEqual(['Fighter Subclass', 'Champion', 'Improved Critical']);
+
+    // Switch to Battle Master with three picks, then take its nested features.
+    const picks = (...targets: PcCatalogOptionDetail[]) => targets.map(target => ({ key: `new-${target.id}`, label: target.name, catalogId: target.id }));
+    const answer3 = [{ key: 'optionalfeatureProgression-1-3', selections: picks(ambush, parry, rally) }];
+    const toMaster = resolveChangePlan(sheet, { kind: 'subclass', classId: FIGHTER, to: pcCatalogOrigin(master) }, catalog);
+    sheet = await save({ expectedRevision: sheet.revisions.build, build: toMaster.build, entity: toMaster.entity,
+      acquire: [request(master, toMaster.build, sheet.entity, { classLevel: 3, selections: answer3 })] });
+    sheet = await save({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [request(heading, sheet.build, sheet.entity, { featureId: featureOf(sheet, heading).id })] });
+
+    // The reload: three maneuvers, each once, from the one decision, and nothing open at Fighter 3.
+    sheet = await read();
+    expect(held(sheet)).toEqual(['Ambush', 'Parry', 'Rally']);
+    expect(sheet.build.features.filter(feature => maneuverIds.has(feature.source.catalogId ?? -1)).map(feature => feature.from))
+      .toEqual(Array(3).fill({ ref: `subclass:${FIGHTER}`, choice: 'optionalfeatureProgression-1-3' }));
+    expect(sheet.build.features.map(feature => feature.name)).toEqual(['Fighter Subclass', 'Battle Master', 'Ambush', 'Parry', 'Rally', 'Combat Superiority', 'Maneuver Options']);
+    expect(openChoices(sheet, 3)).toEqual([]);
+
+    // Fighter 7: one Maneuvers decision of two.
+    const seven: PcBuild = { ...sheet.build, levels: records(7), classes: sheet.build.classes.map(entry => ({ ...entry, level: 7 })) };
+    expect(openChoices({ ...sheet, build: seven }, 7)).toEqual(['Maneuvers']);
+    const answer7 = [...answer3, { key: 'optionalfeatureProgression-1-7', selections: picks(riposte, trip) }];
+    sheet = await save({ expectedRevision: sheet.revisions.build, build: seven,
+      acquire: [request(fighter, seven, sheet.entity, { classLevel: 7 }), request(master, seven, sheet.entity, { classLevel: 7, selections: answer7 })] });
+    expect(held(sheet)).toEqual(['Ambush', 'Parry', 'Rally', 'Riposte', 'Trip Attack']);
+    expect(openChoices(sheet, 7)).toEqual([]);
+
+    // Undo 7: the first three stay.
+    const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 7 }, catalog);
+    sheet = await save({ expectedRevision: sheet.revisions.build, build: undo.build, entity: undo.entity });
+    expect(sheet.build.classes[0].level).toBe(6);
+    expect(held(sheet)).toEqual(['Ambush', 'Parry', 'Rally']);
+
+    // Back to Champion: every maneuver goes with Battle Master.
+    const back = resolveChangePlan(sheet, { kind: 'subclass', classId: FIGHTER, to: pcCatalogOrigin(champion) }, catalog);
+    sheet = await save({ expectedRevision: sheet.revisions.build, build: back.build, entity: back.entity,
+      acquire: [request(champion, back.build, sheet.entity, { classLevel: 6 })] });
+    sheet = await save({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [request(championHeading, sheet.build, sheet.entity, { featureId: featureOf(sheet, championHeading).id })] });
+    expect(held(sheet)).toEqual([]);
+    expect(sheet.build.features.map(feature => feature.name)).toEqual(['Fighter Subclass', 'Champion', 'Improved Critical']);
+    expect(sheet.build.classes[0].subclass).toMatchObject({ catalogId: champion.id });
   });
 });
