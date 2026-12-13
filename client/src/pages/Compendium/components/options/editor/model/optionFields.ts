@@ -201,21 +201,27 @@ type TokenOptions = Pick<OptionTokens, "id" | "label" | "noun"> & Partial<Pick<O
 
 /** A list of objects shown as tokens. An entry whose token is unchanged stays exactly as stored. */
 export function tokenField<T>({ max = PC_CATALOG_LIMITS.name, check, ...options }: TokenOptions, { read, write, format, parse }: {
-  read: (draft: OptionDraft) => readonly T[]; write: (entries: T[], draft: OptionDraft) => Partial<OptionDraft>;
-  format: (entry: T) => string; parse: (token: string) => T;
+  read: (draft: OptionDraft) => readonly T[];
+  write: (entries: T[], draft: OptionDraft, origins: ReadonlyArray<number | undefined>) => Partial<OptionDraft>;
+  format: (entry: T) => string;
+  parse: (token: string, original?: T) => T | undefined;
 }): OptionTokens {
   return {
     ...options,
     read: draft => read(draft).map(format),
     check: (token, draft, index) => tooLong(token, max) ?? check?.(token, draft, index)
       ?? (index === undefined && read(draft).length >= PC_CATALOG_LIMITS.entries ? `At most ${PC_CATALOG_LIMITS.entries} entries.` : undefined),
-    write: (tokens, draft, _modes, origins) => {
+    write: (tokens, draft, _modes, origins = [...tokens.keys()]) => {
       const stored = read(draft);
-      return { ok: true, patch: write(tokens.map((token, index) => {
-        const at = origins ? origins[index] : index;
-        const entry = at === undefined ? undefined : stored[at];
-        return entry !== undefined && format(entry) === token ? entry : parse(token);
-      }), draft) };
+      const entries: T[] = [];
+      for (const [index, token] of tokens.entries()) {
+        const at = origins[index];
+        const original = at === undefined ? undefined : stored[at];
+        const entry = original !== undefined && format(original) === token ? original : parse(token, original);
+        if (entry === undefined) return fail(`This ${options.noun} has fixed rules. Remove it and add a new one to change what it grants.`);
+        entries.push(entry);
+      }
+      return { ok: true, patch: write(entries, draft, origins) };
     },
   };
 }
@@ -270,14 +276,20 @@ const parseIncrease = (token: string) => {
   return ability && amount !== 0 && Math.abs(amount) <= 30 ? { ability, amount } : undefined;
 };
 const formatIncrease = ({ ability, amount }: { ability: string; amount: number }) => `${ability.toUpperCase()} ${signed(amount)}`;
-export const ABILITY_INCREASES: OptionTokens = tokenField({
+export const ABILITY_INCREASES: OptionTokens = tokenField<NonNullable<OptionDraft["abilityIncreases"]>[number]>({
   id: "abilityIncreases", label: "Ability increases", noun: "ability increase",
   suggestions: ABILITY_ORDER.flatMap(ability => [1, 2].map(amount => ({ value: formatIncrease({ ability, amount }), label: formatIncrease({ ability, amount }) }))),
   check: token => parseIncrease(token) ? undefined : "Write an ability and an amount, such as STR +1.",
   normalize: token => formatIncrease(parseIncrease(token) ?? { ability: "str", amount: 1 }),
 }, {
   read: draft => draft.abilityIncreases ?? [], write: entries => ({ abilityIncreases: orAbsent(entries) }),
-  format: formatIncrease, parse: token => parseIncrease(token) ?? { ability: "str", amount: 1 },
+  format: formatIncrease,
+  parse: (token, original) => {
+    const next = parseIncrease(token);
+    if (!original) return next;
+    if (next?.ability === original.ability) return { ...original, amount: next.amount };
+    return original.grantId || original.branch || original.ceiling ? undefined : next;
+  },
 });
 
 export type ProficiencyList = "startingProficiencies" | "multiclassProficiencies" | "proficiencies";
@@ -309,21 +321,27 @@ export function proficiencyTokens(list: ProficiencyList, kind: PcCatalogProficie
     } : {}),
   }, {
     read: own,
-    write: (entries, draft) => {
-      const before = own(draft);
+    write: (entries, draft, origins) => {
       // A renamed entry takes its old place; a removed one leaves; an added one goes last.
-      const shrunk = entries.length < before.length;
+      let index = 0;
       const queue = [...entries];
       const kept = (draft[list] ?? []).flatMap(entry => {
         if (entry.kind !== kind) return [entry];
-        if (shrunk && !entries.includes(entry)) return [];
+        if (!origins.includes(index++)) return [];
         const next = queue.shift();
         return next ? [next] : [];
       });
       return { [list]: orAbsent([...kept, ...queue]) };
     },
     format: entry => entry.label,
-    parse: token => ({ kind, value: (kind === "save" ? abilityKey(token) : undefined) ?? token.toLowerCase(), label: token }),
+    parse: (label, original) => {
+      const value = (kind === "save" ? abilityKey(label) : undefined) ?? label.toLowerCase();
+      // Imported labels can differ from their stored value (e.g. "Light Armor" for "light").
+      if (original && (original.value.toLowerCase() === value || original.label.toLowerCase() === label.toLowerCase())) {
+        return { ...original, label };
+      }
+      return original?.grantId || original?.branch || original?.rank ? undefined : { kind, value, label };
+    },
   });
 }
 

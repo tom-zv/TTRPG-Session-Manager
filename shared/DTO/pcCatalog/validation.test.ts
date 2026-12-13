@@ -53,3 +53,65 @@ describe("PC catalog equipment suggestions", () => {
       .toMatchObject({ ok: false, issues: [{ path: "metadata.spellSuggestions.0.kind" }] });
   });
 });
+
+describe("catalog effect eligibility", () => {
+  const tool = { kind: "tool", value: "ink", label: "Ink", grantId: "scribe" };
+  const offer = { category: "tool", value: "tool:pen", label: "Pen", eligibility: "untrained" };
+  const training = { key: "lesson", label: "Lesson", kind: "proficiency", count: 1, values: [offer] };
+  const substitute = { ...training, substituteFor: "scribe" };
+  const body = (choice: object) => ({ ...option({ proficiencies: [tool] }), choices: [choice] });
+
+  test("one quota may cover a skill and a tool, while a duplicate tool has its own eligible substitutes", () => {
+    const input = { ...body(substitute), choices: [
+      { ...training, count: 2, values: [offer, { category: "skill", value: "skill:arcana", label: "Arcana" }] },
+      { ...substitute, key: "instead" },
+      { ...training, kind: "expertise", key: "rank", values: [{ ...offer, rank: "expertise", eligibility: "proficient" }] },
+    ] };
+    expect(validatePcCatalogOption(input)).toEqual({ ok: true, value: input });
+  });
+
+  test.each([
+    ["a changed destination with the old ID", { ...training, values: [{ ...offer, value: "save:cha" }] }],
+    ["an untyped value added to a typed pool", { ...training, values: [offer, { value: "ink", label: "Ink" }] }],
+    ["a nonexistent skill", { ...training, values: [{ category: "skill", value: "skill:pen", label: "Pen" }] }],
+    ["a save outside the six abilities", { ...training, values: [{ category: "save", value: "save:luck", label: "Luck" }] }],
+    ["a defense with rank", { ...training, values: [{ category: "immunities", value: "immunities:fire", label: "Fire", rank: "proficient" }] }],
+    ["untrained Expertise", { ...training, values: [{ ...offer, rank: "expertise" }] }],
+    ["an unknown prerequisite", { ...substitute, substituteFor: "missing" }],
+    ["the same tool as its own substitute", { ...substitute, values: [{ ...offer, value: "tool:ink" }] }],
+    ["substitution across destinations", { ...substitute, values: [{ ...offer, category: "save", value: "save:cha" }] }],
+    ["an arbitrary proficiency fallback", { key: "a", label: "A", kind: "manual", text: "A", training: { kind: "anything", count: 1 } }],
+    ["a casting ability also granting a save", { ...training, kind: "ability", context: "spellcasting", linkedSave: "untrained", values: [{ value: "wis", label: "Wisdom" }] }],
+    ["a missing alternative", { ...training, branch: { groupId: "path", alternativeId: "lost" } }],
+  ])("refuses %s", (_case, choice) => expect(validatePcCatalogOption(body(choice)).ok).toBe(false));
+});
+
+describe("catalog effect limits and packages", () => {
+  const group = { id: "rites", label: "Rites", ability: "cha" };
+  const daily = { uses: 1, per: "group", recovery: "long" };
+  const spell = { name: "Light", source: "TST", mode: "innate", spellGrant: { groupId: "rites", daily } };
+  const unlock = { level: 11, spellLevel: 6, count: 1 };
+  const alternative = { id: "a", label: "A" };
+
+  test.each([
+    ["repeated group", { spellGroups: [group, group] }],
+    ["repeated alternative", { groups: [{ id: "path", label: "Path", alternatives: [alternative, alternative] }] }],
+    ["a cast outside its group", { spellSuggestions: [spell] }],
+    ["two abilities for a package", { spellGroups: [{ ...group, abilityChoiceKey: "pick" }] }],
+    ["shared casts with conflicting counts", { spellGroups: [group], spellSuggestions: [
+      spell, { ...spell, name: "Shield", spellGrant: { groupId: "rites", daily: { ...daily, uses: 2 } } },
+    ] }],
+    ["a free cast for a list expansion", { spellGroups: [group], spellSuggestions: [{ ...spell, mode: "expanded" }] }],
+    ["a duplicate unlock", { spellcasting: { ...spellcasting, fixedUnlocks: [unlock, unlock] } }],
+    ["a tenth-level spell", { spellcasting: { ...spellcasting, fixedUnlocks: [{ ...unlock, spellLevel: 10 }] } }],
+    ["21 levels of book additions", { spellcasting: { ...spellcasting, bookByLevel: Array<number>(21).fill(2) } }],
+    ["a negative book count", { spellcasting: { ...spellcasting, bookByLevel: [6, -1] } }],
+    ["a missing book table", { spellcasting: { ...spellcasting, allowLowerBookLevels: true } }],
+    ["a fixed and relative speed together", { speeds: { fly: 30 }, walkingSpeeds: [{ mode: "fly" }] }],
+    ["an overlong movement table", { unarmoredMovementByLevel: Array<number>(21).fill(10) }],
+    ["a spell with an equipment pack", { spellSuggestions: [{ name: "Light", source: "TST", pack: 0 }] }],
+    ["a duplicated grant ID", { defenses: ["fire", "cold"].map(value => ({ category: "resistances", value, grantId: "element" })) }],
+    ["a named save grant on a nonexistent ability", { proficiencies: [{ kind: "save", value: "luck", label: "Luck", grantId: "lucky" }] }],
+    ["fixed language Expertise", { proficiencies: [{ kind: "language", value: "orc", label: "Orc", rank: "expertise" }] }],
+  ])("refuses %s", (_case, metadata) => expect(validatePcCatalogOption(option(metadata)).ok).toBe(false));
+});

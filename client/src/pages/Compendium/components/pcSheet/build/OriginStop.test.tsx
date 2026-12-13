@@ -1,10 +1,14 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
 import { act, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, test } from "vitest";
+import type { ItemRef } from "shared/domain/dnd5e/item.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
 import { PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
@@ -15,6 +19,11 @@ import { OriginStop } from "./OriginStop.js";
 beforeEach(() => {
   installLayoutApis();
   installMatchMedia(1280);
+  // Rows are looked up in the library by name and source; nothing here is in it, so each ref answers null.
+  server.use(http.post("/api/dnd5e/items/resolve", async ({ request }) => {
+    const { refs } = (await request.json()) as { refs: ItemRef[] };
+    return json({ results: refs.map(ref => ({ ref, item: null })) });
+  }));
 });
 
 const GNOMELING = 81;

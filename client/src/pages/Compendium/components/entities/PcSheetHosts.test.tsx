@@ -136,15 +136,25 @@ test("a first sheet read denied by the server shows the unavailable view", async
 
 test.each([true, false])("an option deep link opens the Options reader with authoring only for the GM (isGm=%s)", async isGm => {
   const { arcaneStudies: option } = await import("../pcSheet/testSupport/catalogFixtures.js");
+  const usageReads: string[] = [];
   server.use(
     http.get("/api/dnd5e/pc-options", () => json({ rows: [option], total: 1, offset: 0, limit: 25 })),
     http.get(`/api/dnd5e/pc-options/${option.id}`, () => json(option)),
+    // The Spells tab stays mounted behind the Options reader.
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
   );
+  // What carries an option is GM-only; only the GM's authoring view reads it. A player read has no
+  // handler, so one sent even after the checks below fails this case.
+  if (isGm) server.use(http.get(`/api/dnd5e/pc-options/${option.id}/usage`, ({ request }) => {
+    usageReads.push(new URL(request.url).search);
+    return json({ entities: [], items: [], spells: [], options: [], characters: [] });
+  }));
   renderCompendium(`/compendium?option=${option.id}`, isGm);
   expect(await screen.findByText("Study two traditions and two spells.")).toBeVisible();
   expect(screen.getByRole("tab", { name: "Options" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("button", { name: /Arcane Studies.*Feat/i })).toHaveAttribute("aria-current", "true");
   expect(Boolean(screen.queryByRole("button", { name: "New option" }))).toBe(isGm);
+  await waitFor(() => expect(usageReads).toEqual(isGm ? ["?campaignId=1"] : []));
 });
 
 test("10-R3: a player's return to Options reads the catalog again and never shows a since-hidden option", async () => {

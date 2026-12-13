@@ -169,7 +169,7 @@ function PoolForm({ feature, pool, onClose }: { feature: PcFeature; pool: PcPool
   );
 }
 
-function RemoveConfirm({ feature, onClose, onRemoved }: { feature: PcFeature; onClose: () => void; onRemoved?: () => void }) {
+export function RemoveConfirm({ feature, onClose, onRemoved }: { feature: PcFeature; onClose: () => void; onRemoved?: () => void }) {
   const save = useBuildSave();
   return (
     <div className={styles.confirm} role="group" aria-label={`Remove ${feature.name}`}>

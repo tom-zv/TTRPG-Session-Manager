@@ -105,6 +105,7 @@ function BackButton({ mark, blocked, onAsk, onReopen, onShow }: {
   mark: CustomMark; blocked?: string; onAsk: () => void; onReopen: CustomChoicesListProps["onReopen"]; onShow: CustomChoicesListProps["onShow"];
 }) {
   const { back } = mark;
+  if (back.kind === "extra") return null;
   const label = `${back.kind === "link" ? "Link to a Compendium entry" : back.kind === "derive" ? "Derive" : back.kind === "follow" ? "Follow the class again" : "Reset to standard"} for ${mark.label}`;
   if (back.kind === "derive" && back.total === undefined) return null;
   if (back.kind === "review") {

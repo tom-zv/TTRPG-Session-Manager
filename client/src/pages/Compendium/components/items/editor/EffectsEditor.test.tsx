@@ -42,6 +42,7 @@ function serveItem(start: Item) {
     } as unknown as ItemListResult)),
     http.get("/api/dnd5e/items/:id", ({ params }) => (Number(params.id) === stored.id ? json({ item: stored }) : apiError(404, "Item not found"))),
     http.get("/api/dnd5e/items/:id/members", () => json({ relation: null, members: [], total: 0, offset: 0, limit: 50 })),
+    http.get("/api/dnd5e/items/:id/usage", () => json({ entities: [], items: [], spells: [], options: [], characters: [] })),
     http.put("/api/dnd5e/items/:id", async ({ request }) => {
       const body = (await request.json()) as ItemInput;
       writes.push(body);

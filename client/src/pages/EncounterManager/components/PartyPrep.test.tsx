@@ -7,7 +7,7 @@ import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/e
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
@@ -66,6 +66,11 @@ beforeEach(() => {
     // Bram and Aria are Ashes' party; Cora is only in Brine's.
     http.get("/api/campaigns/:id/party", ({ params }) =>
       json({ party: Number(params.id) === ashes.id ? [member(aria), member(bram)] : [member(cora)] })),
+    http.get("/api/campaigns/:id/members", ({ params }) => {
+      const campaignId = Number(params.id);
+      if (campaignId !== ashes.id && campaignId !== brine.id) return apiError(404, "Campaign not found");
+      return json({ members: [] });
+    }),
     http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: null })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [ambush] })),
     http.get("/api/dnd5e/encounters/:id/details", () => json({ encounterDetails: ambush })),
@@ -152,7 +157,6 @@ describe("Add party in GM prep", () => {
     const url = `/api/campaigns/${ashes.id}/party`;
     server.use(
       http.get(url, () => json({ party: ashesParty })),
-      http.get("/api/campaigns/:id/members", () => json({ members: [] })),
       http.get("/api/dnd5e/entities/summary", () =>
         json({ entities: [...TEMPLATES.map(toSummary), { ...toSummary(bram), templateId: 104, name: "Dax" }] })),
       http.put(`${url}/${aria.templateId}`, async () => {

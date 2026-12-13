@@ -55,6 +55,8 @@ function serveCatalog(items: Item[], options: { hiddenIn?: Record<number, number
   const state = {
     stored,
     requests: [] as Array<{ method: string; path: string; campaignId: number | null; body?: unknown }>,
+    /** Usage reads by item and campaign, kept apart from the write log. */
+    usageRequests: [] as Array<{ id: number; campaignId: number | null }>,
     /** Hold item-page answers in a campaign until the promise settles. */
     holdDetail: new Map<number, Promise<void>>(),
     holdList: new Map<number, Promise<void>>(),
@@ -129,6 +131,12 @@ function serveCatalog(items: Item[], options: { hiddenIn?: Record<number, number
       return entry && available(entry, campaignId) ? json({ item: detailOf(entry, campaignId) }) : apiError(404, "Item not found");
     }),
     http.get("/api/dnd5e/items/:id/members", () => json({ relation: null, members: [], total: 0, offset: 0, limit: 50 })),
+    // What carries an item is GM-only; nothing carries these fixtures.
+    http.get("/api/dnd5e/items/:id/usage", ({ params, request }) => {
+      state.usageRequests.push({ id: Number(params.id), campaignId: campaignOf(request.url) });
+      if (!isGm()) return apiError(403, "Only the GM can see what uses an item");
+      return json({ entities: [], items: [], spells: [], options: [], characters: [] });
+    }),
     // A create, or a "Duplicate as homebrew" draft's full input at its original's duplicate endpoint.
     ...["/api/dnd5e/items", "/api/dnd5e/items/:id/duplicate"].map(path => http.post(path, async ({ request }) => {
       const campaignId = campaignOf(request.url);

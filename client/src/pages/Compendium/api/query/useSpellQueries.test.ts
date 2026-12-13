@@ -122,7 +122,11 @@ describe("the class list editor and sheet spell picker", () => {
         const listed = params.has("listOptionId");
         return json({ spells: state.index.filter(row => !listed || state.members.includes(row.id)) });
       }),
-      http.get("/api/dnd5e/spells/7", () => json({ spell: state.index.find(row => row.id === 7) })),
+      // A deleted or unlisted spell reads as missing, as the server answers.
+      http.get("/api/dnd5e/spells/7", () => {
+        const spell = state.index.find(row => row.id === 7);
+        return spell ? json({ spell }) : apiError(404, "Spell not found");
+      }),
     );
     const { result, queryClient } = renderHookWithProviders(() => ({
       editor: useSpellList(optionId),
@@ -178,7 +182,8 @@ describe("the class list editor and sheet spell picker", () => {
     expect(queryClient.getQueryData(SPELL_KEYS.detail(gm, 8))).toBeUndefined();
     await act(() => result.current.deleteSpell.mutateAsync({ scope: campaign, id: 7, shared: true }));
     await check([]);
-    expect(queryClient.getQueryData(SPELL_KEYS.detail(gm, 7))).toBeUndefined();
+    // The reread of the deleted spell reads as missing (a 404), which the detail query holds as null.
+    await waitFor(() => expect(queryClient.getQueryData(SPELL_KEYS.detail(gm, 7))).toBeNull());
     expect(queryClient.getQueryState(otherIds)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(otherList)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryData(otherIds)).toEqual([7]);

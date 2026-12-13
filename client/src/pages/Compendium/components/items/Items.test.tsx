@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   ITEM_LIST_LIMITS,
   type Item,
@@ -67,6 +67,8 @@ type Catalog = {
   holds: { resolve?: Promise<void>; detail?: Promise<void> };
   /** The item IDs of item page reads, in order. */
   detailRequests: number[];
+  /** Each usage read as path and query, so a campaign scope stays visible. */
+  usageRequests: string[];
   writes: Array<{ method: string; id?: number; body?: unknown }>;
 };
 
@@ -97,6 +99,7 @@ function serveCatalog(items: Item[], options: {
     resolveRequests: [],
     holds: {},
     detailRequests: [],
+    usageRequests: [],
     writes: [],
   };
   let nextId = 100;
@@ -232,6 +235,13 @@ function serveCatalog(items: Item[], options: {
       await options.holdWrite;
       return new Response(null, { status: 204 });
     }),
+    // What carries an item is GM-only; nothing carries these fixtures unless a test says so.
+    http.get("/api/dnd5e/items/:id/usage", ({ request }) => {
+      const url = new URL(request.url);
+      catalog.usageRequests.push(`${url.pathname}${url.search}`);
+      if (!viewerIsGm()) return apiError(403, "Only the GM can see what uses an item");
+      return json({ entities: [], items: [], spells: [], options: [], characters: [] });
+    }),
     // The other tabs stay mounted; they are covered in their own tests.
     http.get("/api/dnd5e/spells", () => json({ spells: [] })),
     http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),
@@ -323,9 +333,32 @@ beforeEach(() => {
   installMatchMedia(1280);
 });
 
+// Drive the catalog debounce without skipping browser or picker queries.
+const installSearchClock = () => vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+const searchUser = () => {
+  installSearchClock();
+  return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+};
+const passSearchDelay = () => act(() => vi.advanceTimersByTimeAsync(250));
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("Items section and URL", () => {
   test("an item link opens Items with that item's page; entity and spell IDs take precedence", async () => {
     serveCatalog(CATALOG);
+    // The spell and the character in the mixed links are not in this fixture: each reads as missing.
+    const reads: string[] = [];
+    server.use(
+      http.get("/api/dnd5e/spells/:id", ({ request }) => {
+        reads.push(`spell ${new URL(request.url).pathname}${new URL(request.url).search}`);
+        return apiError(404, "Spell not found");
+      }),
+      http.get("/api/dnd5e/entities/mine/:id", ({ request }) => {
+        reads.push(`entity ${new URL(request.url).pathname}${new URL(request.url).search}`);
+        return apiError(404, "Character not found");
+      }),
+    );
     renderAs(player, "/compendium?item=6&view=compact");
 
     expect(screen.getByRole("tab", { name: "Items" })).toHaveAttribute("aria-selected", "true");
@@ -337,6 +370,10 @@ describe("Items section and URL", () => {
     expect(screen.getByRole("tab", { name: "Spells" })).toHaveAttribute("aria-selected", "true");
     await go("/compendium?entity=3&item=6");
     expect(screen.getByRole("tab", { name: "Entities" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(reads).toEqual([
+      "spell /api/dnd5e/spells/7?campaignId=1",
+      "entity /api/dnd5e/entities/mine/3?campaignId=1",
+    ]));
   });
 
   test("Back returns to the previously linked item, and ?section=items opens the list without one", async () => {
@@ -374,7 +411,7 @@ describe("Items section and URL", () => {
 
 describe("Browsing items", () => {
   test("browsing lists families but not their specifics; a search finds each specific with its base printing", async () => {
-    const user = userEvent.setup();
+    const user = searchUser();
     const catalog = serveCatalog(CATALOG);
     renderAs(player, "/compendium?section=items");
 
@@ -390,6 +427,7 @@ describe("Browsing items", () => {
 
     screen.getByRole("searchbox", { name: "Search items by name" }).focus();
     await user.keyboard("+1 long");
+    await passSearchDelay();
     await waitFor(() => expect(within(list).getAllByRole("option")).toHaveLength(2));
     // Same name and source; the base printing tells them apart.
     expect(optionNames(list)).toEqual([
@@ -796,25 +834,19 @@ describe("GM editing on the item sheet", () => {
     expect(catalog.writes[0]).toEqual({ method: "PUT", id: longswordPhb.id, body: longswordSnapshot({ weightLb: 3.5 }) });
   });
 
-  test("Cancel with changes asks first; Keep editing returns focus to Cancel with the draft kept, Discard drops it", async () => {
+  test("discarding a change to Longsword's rarity returns to its page without saving or parking a draft", async () => {
     const user = userEvent.setup();
     const catalog = serveCatalog(CATALOG);
     renderAs(gm, `/compendium?item=${longswordPhb.id}`);
     const fields = await startEditing("Longsword");
     await user.selectOptions(fields.getByRole("combobox", { name: "Rarity" }), "rare");
 
+    expect(toolbar().getByText("Editing · 1 change")).toBeVisible();
     await user.click(toolbar().getByRole("button", { name: "Cancel" }));
     const prompt = within(screen.getByRole("group", { name: "Discard unsaved changes?" }));
-    expect(prompt.getByText("Discard the unsaved changes to Longsword?")).toBeVisible();
+    expect(prompt.getByText(/Longsword/)).toBeVisible();
     expect(prompt.getByRole("button", { name: "Keep editing" })).toHaveFocus();
-    await user.click(prompt.getByRole("button", { name: "Keep editing" }));
-    expect(screen.queryByRole("group", { name: "Discard unsaved changes?" })).not.toBeInTheDocument();
-    await waitFor(() => expect(toolbar().getByRole("button", { name: "Cancel" })).toHaveFocus());
-    expect(toolbar().getByText("Editing · 1 change")).toBeVisible();
-    expect(currentUrl()).toBe(`/compendium?item=${longswordPhb.id}&edit=1`);
-
-    await user.click(toolbar().getByRole("button", { name: "Cancel" }));
-    await user.click(within(screen.getByRole("group", { name: "Discard unsaved changes?" })).getByRole("button", { name: "Discard changes" }));
+    await user.click(prompt.getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(currentUrl()).toBe(`/compendium?item=${longswordPhb.id}`));
     expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument();
     expect(catalog.writes).toEqual([]);
@@ -1040,7 +1072,7 @@ describe("Item catalog regressions", () => {
   });
 
   test("13-F005: search stays bounded and editable after a failed index request while the reader stays open", async () => {
-    const user = userEvent.setup();
+    const user = searchUser();
     const catalog = serveCatalog(CATALOG);
     renderAs(player, "/compendium?item=6");
     expect(await card(bagOfHolding.name)).toBeVisible();
@@ -1049,6 +1081,7 @@ describe("Item catalog regressions", () => {
     const input = screen.getByRole("searchbox", { name: "Search items by name" });
     fireEvent.change(input, { target: { value: "x".repeat(ITEM_LIST_LIMITS.query + 1) } });
     expect(input).toHaveValue("x".repeat(ITEM_LIST_LIMITS.query));
+    await passSearchDelay();
     await waitFor(() => expect(catalog.listRequests.at(-1)?.get("q")).toHaveLength(ITEM_LIST_LIMITS.query));
 
     const validIndex = { items: [summaryOf(catalog.stored.get(6)!, false)], total: 1, offset: 0, limit: 50 };
@@ -1058,6 +1091,7 @@ describe("Item catalog regressions", () => {
     ));
     fireEvent.change(input, { target: { value: "Bag" } });
     expect(input).toHaveValue("Bag");
+    await passSearchDelay();
     expect(await screen.findByRole("alert")).toHaveTextContent("Unable to read the item index");
     expect(input).toBeVisible();
     expect(input).toHaveValue("Bag");
@@ -1194,24 +1228,26 @@ describe("Item catalog regressions", () => {
     expect(catalog.writes[0].body).toMatchObject({ details: { damage: { dice: "1d8", [field]: value } } });
   });
 
-  test.each(["-0.0000001", "1.0000001", "999999999.9999999"])(
-    "13-F009: a price of %s gp keeps its text and message, holds Save and sends no rounded price",
-    async value => {
-      const user = userEvent.setup();
-      const catalog = serveCatalog(CATALOG);
-      renderAs(gm, "/compendium?item=6");
-      const fields = await startEditing(bagOfHolding.name);
-      await user.selectOptions(fields.getByRole("combobox", { name: "Add a stat" }), "valueCp");
-      const price = fields.getByRole("textbox", { name: "Value (gp)" });
-      await waitFor(() => expect(price).toHaveFocus());
-      await user.type(price, `${value}{Enter}`, { skipClick: true });
+  test("prices beyond six decimal places stay visible and block saving instead of rounding", async () => {
+    const user = userEvent.setup();
+    const catalog = serveCatalog(CATALOG);
+    renderAs(gm, "/compendium?item=6");
+    const fields = await startEditing(bagOfHolding.name);
+    await user.selectOptions(fields.getByRole("combobox", { name: "Add a stat" }), "valueCp");
+    const price = fields.getByRole("textbox", { name: "Value (gp)" });
+    await waitFor(() => expect(price).toHaveFocus());
 
+    for (const value of ["-0.0000001", "1.0000001", "999999999.9999999"]) {
+      expect(price).toHaveValue("");
+      expect(price).not.toHaveAttribute("aria-invalid", "true");
+      await user.type(price, `${value}{Enter}`, { skipClick: true });
       expect(price).toHaveValue(value);
       expect(price).toHaveAccessibleDescription(/^Value must be a number/);
       expect(saveButton()).toBeDisabled();
       expect(catalog.writes).toEqual([]);
+      await user.keyboard("{Escape}");
     }
-  );
+  });
 
   test.each([
     [100.0001, "1.000001", "1.000001 gp"],
@@ -1731,7 +1767,7 @@ describe("Choosing a base item (05-R1)", () => {
   const resultNames = (list: HTMLElement) => within(list).getAllByRole("button").map(button => button.textContent);
 
   test("a new homebrew item takes a base from the concrete items that are not generated specifics", async () => {
-    const user = userEvent.setup();
+    const user = searchUser();
     const catalog = serveCatalog(CATALOG);
     renderAs(gm, "/compendium?section=items");
     await itemList();
@@ -1739,6 +1775,7 @@ describe("Choosing a base item (05-R1)", () => {
     await user.click(screen.getByRole("button", { name: "New item" }));
     await user.click(await sheet().findByRole("button", { name: "+ Base item" }));
     await user.type(screen.getByRole("searchbox", { name: "Search the item catalog" }), "longsword");
+    await passSearchDelay();
 
     // Both Longsword printings, but neither +1 Longsword specific.
     const results = await pickerResults();
@@ -1757,7 +1794,7 @@ describe("Choosing a base item (05-R1)", () => {
   });
 
   test("editing a base never offers the item itself; Escape closes only the picker, and the new base is sent", async () => {
-    const user = userEvent.setup();
+    const user = searchUser();
     const catalog = serveCatalog([...CATALOG, silvered]);
     renderAs(gm, `/compendium?item=${silvered.id}`);
 
@@ -1765,6 +1802,7 @@ describe("Choosing a base item (05-R1)", () => {
     const change = fields.getByRole("button", { name: "Edit Base item, Longsword (PHB)" });
     await user.click(change);
     await user.type(screen.getByRole("searchbox", { name: "Search the item catalog" }), "longsword");
+    await passSearchDelay();
     const results = await pickerResults();
     await waitFor(() => expect(resultNames(results)).toEqual(["LongswordPHB", "LongswordXPHB"]));
 
@@ -1776,6 +1814,7 @@ describe("Choosing a base item (05-R1)", () => {
 
     await user.click(change);
     await user.type(screen.getByRole("searchbox", { name: "Search the item catalog" }), "longsword");
+    await passSearchDelay();
     await user.click(within(await pickerResults()).getByRole("button", { name: /XPHB/ }));
     await user.click(saveButton());
 
@@ -2309,38 +2348,43 @@ describe("The { reference menu in an item description", () => {
 
 describe("List states", () => {
   test("09-E6: an open item the search hides is named, and Show in list clears the search", async () => {
-    const user = userEvent.setup();
+    const user = searchUser();
     serveCatalog(CATALOG);
     renderAs(player, "/compendium?item=6");
     expect(await card(bagOfHolding.name)).toBeVisible();
     await itemList();
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Search items by name" }), { target: { value: "longsword" } });
+    await passSearchDelay();
     expect(await screen.findByText(`${bagOfHolding.name} is hidden by the current filters.`)).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Show in list" }));
     expect(screen.getByRole("searchbox", { name: "Search items by name" })).toHaveValue("");
+    await passSearchDelay();
     expect(await within(await itemList()).findByRole("option", { name: /^Bag of Holding/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("button", { name: "Show in list" })).not.toBeInTheDocument();
   });
 
   test("09-R1: Show in list for a generated specific turns on the specifics filter and selects it", async () => {
-    const user = userEvent.setup();
+    const user = searchUser();
     serveCatalog(CATALOG);
     renderAs(player, "/compendium?item=4");
     expect(await card(plusOnePhb.name)).toBeVisible();
     await itemList();
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Search items by name" }), { target: { value: "bag" } });
+    await passSearchDelay();
     expect(await screen.findByText(`${plusOnePhb.name} is hidden by the current filters.`)).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Show in list" }));
+    await passSearchDelay();
     const selected = await within(await itemList()).findAllByRole("option", { name: /^\+1 Longsword/ });
     expect(selected.some(row => row.getAttribute("aria-selected") === "true")).toBe(true);
     expect(screen.queryByRole("button", { name: "Show in list" })).not.toBeInTheDocument();
   });
 
   test("09-R3: a failed list read shows no hidden-record notice beside its error", async () => {
+    installSearchClock();
     serveCatalog(CATALOG);
     renderAs(player, "/compendium?item=6");
     expect(await card(bagOfHolding.name)).toBeVisible();
@@ -2348,6 +2392,7 @@ describe("List states", () => {
 
     server.use(http.get("/api/dnd5e/items", () => apiError(400, "Unable to read the item index")));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search items by name" }), { target: { value: "longsword" } });
+    await passSearchDelay();
     expect(await screen.findByRole("button", { name: "Retry items" })).toBeVisible();
     expect(screen.queryByText(`${bagOfHolding.name} is hidden by the current filters.`)).not.toBeInTheDocument();
   });

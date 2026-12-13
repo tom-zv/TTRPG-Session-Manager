@@ -8,6 +8,8 @@ const shared = fromRoot('./shared');
 
 export default defineConfig({
   test: {
+    // Concurrent jsdom workers can exhaust memory on high-core-count machines.
+    maxWorkers: 8,
     coverage: {
       provider: 'v8',
     },

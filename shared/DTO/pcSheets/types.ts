@@ -169,6 +169,8 @@ export interface PcFeature {
   level?: number;
   /** The character level chosen for the Features timeline. */
   acquiredAtLevel?: number;
+  /** Added by hand at a finished level, separately from its standard grants. */
+  extra?: boolean;
   /**
    * The class whose (or whose subclass's) plan added it, or that the player chose for it ("Follows
    * class") when adding it by hand, so an option several classes reference is counted per class.

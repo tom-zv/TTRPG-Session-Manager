@@ -401,6 +401,12 @@ describe("GM entity browser", () => {
         resolveRequests.push(refs);
         return json({ results: refs.map(ref => ({ ref, item: [wand, sword].find(item => item.name === ref.name && item.source === ref.source) ?? null })) });
       }),
+      http.get("/api/dnd5e/items", () => json({
+        items: [wand, sword], total: 2, offset: 0, limit: null,
+        facets: { kinds: ["concrete"], categories: [], origins: ["imported"], rarities: ["none"], sources: ["DMG", "PHB"] },
+      } satisfies ItemListResult)),
+      http.get("/api/dnd5e/items/:id/members", () => json({ relation: null, members: [], total: 0, offset: 0, limit: 50 })),
+      http.get("/api/dnd5e/items/:id/usage", () => json({ entities: [], items: [], spells: [], options: [], characters: [] })),
       http.get("/api/dnd5e/items/:id", ({ params }) => {
         const found = [wand, sword].find(item => item.id === Number(params.id));
         return found ? json({ item: { ...found, details: {} } }) : apiError(404, "Item not found");
@@ -436,6 +442,12 @@ describe("GM entity browser", () => {
   test("following a spell link from an entity and going Back returns to that entity", async () => {
     const user = userEvent.setup();
     serveCompendiumApi({});
+    // What uses a spell is GM-only: only the GM's preview of Magic Missile asks, with Ashes. Any
+    // other usage read has no handler.
+    server.use(http.get(`/api/dnd5e/spells/${magicMissile.id}/usage`, ({ request }) => {
+      if (localStorage.getItem("test-user-gm") !== "true" || campaignOf(request) !== ashes.id) return;
+      return json({ entities: [], items: [], spells: [], options: [], characters: [] });
+    }));
     renderAs(gm, `/compendium?entity=${bram.templateId}&tab=spells`);
 
     await user.click(await within(await screen.findByLabelText("Entity details")).findByRole("button", { name: "Magic Missile" }));

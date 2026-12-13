@@ -12,6 +12,7 @@ import type { SocketAck } from "shared/sockets/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import snapshotModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterModel from "src/api/encounters/encounterModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import { setPcAuthorityReader } from "src/api/pcSheets/pcSheetAccess.js";
 import { setPcSheetListeners, type PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
@@ -518,6 +519,68 @@ test("a failed carry write rolls back the snapshot, membership, combat rows and 
   expect((await board.stored()).version).toBe(before.version + 1);
   expect((await f.read()).vitals.currentHp).toBe(13);
   expect(seen).toEqual([{ reason: "sheet" }]);
+});
+
+test("a rejected membership write after the snapshot write leaves both stored at the previous operation, then a retry commits once", async () => {
+  const f = await fixture();
+  const board = await f.board("Flooded crypt");
+  const before = await board.stored();
+  const storedPc = await f.persistent();
+  const membership = async () => (await dnd5ePool.execute<RowDataPacket[]>(
+    "SELECT entity_id, copies FROM core.encounter_entities WHERE encounter_id = ?", [board.id],
+  ))[0];
+  expect(await membership()).toEqual([]);
+  const request = board.request([addEntity(f.entityId)]);
+  // The snapshot UPDATE runs first in the same transaction; MySQL then refuses the membership row.
+  await dnd5ePool.query(`CREATE TRIGGER core.fail_encounter_membership BEFORE INSERT ON core.encounter_entities FOR EACH ROW
+    BEGIN IF NEW.encounter_id = ${board.id} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Test membership failure'; END IF; END`);
+  try {
+    expect(await board.send(request)).toEqual({ success: false, error: "Test membership failure" });
+  } finally {
+    await dnd5ePool.query("DROP TRIGGER IF EXISTS core.fail_encounter_membership");
+  }
+  expect(await board.stored()).toEqual(before);
+  expect(encounterEngineManager.getEngine(board.id)?.snapshot()).toEqual(before);
+  expect(await membership()).toEqual([]);
+  expect(await f.persistent()).toEqual(storedPc);
+
+  expect(await board.send(request)).toEqual({ success: true });
+  expect(await board.send(request)).toEqual({ success: true });
+  const after = await board.stored();
+  expect(after.version).toBe(before.version + 1);
+  expect(after.entityStates.map(({ templateId }) => templateId)).toEqual([f.entityId]);
+  expect(await membership()).toEqual([{ entity_id: f.entityId, copies: 1 }]);
+});
+
+test("ending combat carries the bound PC's HP when the status mirror fails, and a retry commits nothing more", async () => {
+  const f = await fixture();
+  const board = await f.board("Collapsed bridge");
+  await board.apply(addEntity(f.entityId), start, damage(0, 7));
+  expect((await f.persistent()).binding).toEqual({ encounterId: board.id, instanceId: 0 });
+  // Outside combat the stored HP is still full (null) while the board holds 13.
+  expect(await readPcCurrentHp(dnd5ePool, f.entityId)).toBeNull();
+  const running = await board.stored();
+  const ending = board.request([end]);
+  const failure = new Error("Status mirror unavailable");
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const mirror = vi.spyOn(encounterModel, "updateEncounter").mockRejectedValueOnce(failure);
+  try {
+    expect(await board.send(ending)).toEqual({ success: true });
+    expect(log).toHaveBeenCalledWith(expect.any(String), failure);
+  } finally {
+    mirror.mockRestore();
+    log.mockRestore();
+  }
+  const ended = await board.stored();
+  expect(ended).toMatchObject({ phase: "ended", version: running.version + 1 });
+  expect(await readPcCurrentHp(dnd5ePool, f.entityId)).toBe(13);
+  expect((await f.persistent()).binding).toBeNull();
+  expect((await encounterModel.getEncounterDetailsById(board.id))?.status).toBe("active");
+
+  expect(await board.send(ending)).toEqual({ success: true });
+  expect(await board.stored()).toEqual(ended);
+  expect(await readPcCurrentHp(dnd5ePool, f.entityId)).toBe(13);
+  expect((await encounterModel.getEncounterDetailsById(board.id))?.status).toBe("active");
 });
 
 test("authorized watchers outside the board receive data-free signals and reauthorize after reconnect and revocation", async () => {

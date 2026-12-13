@@ -5,6 +5,7 @@ import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/e
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { isBound, PcSheetAdapterContext, usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
@@ -12,6 +13,9 @@ import { CommandNote } from "../CommandNote.js";
 import {
   acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
 } from "../features/acquireDraft.js";
+import { RemoveConfirm } from "../features/FeatureEditing.js";
+import { FeaturePreview } from "../play/FeaturePreview.js";
+import { SheetPreview } from "../play/SheetPreview.js";
 import { AddMenu } from "../features/AddMenu.js";
 import { addFeature, catalogOrigin, catalogParagraphs, sameJson } from "../features/buildChanges.js";
 import { driftedOrigins } from "../features/CatalogDriftNotice.js";
@@ -22,7 +26,7 @@ import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
 import { ChangePreview, type ChangeTarget } from "./ChangePreview.js";
 import { choiceDecisions, describeAnswer, heldByBuild } from "./choiceDecisions.js";
-import { withStandardAnswers } from "./marks.js";
+import { isExtraFeature, withStandardAnswers } from "./marks.js";
 import { StopSummary, summaryGroups } from "./StopSummary.js";
 import {
   packageDecision, packageSpellsTaken, RefusedLines, summaryGist, twinRows, typedTwins, useStandardPreview, withoutReplacedTwins, withPackageChoices,
@@ -101,10 +105,13 @@ function previewOf(preview: AcquirePreview, item: AcquireItem): AcquirePreview {
 }
 
 /** Features added through `adapter` are placed at `level`, as if taken there (J4 case 2). */
-export function placingAt(adapter: PcSheetAdapter, level: number): PcSheetAdapter {
+export function placingAt(adapter: PcSheetAdapter, level: number, extra = false): PcSheetAdapter {
   const place = (build: PcBuild): PcBuild => {
     const held = new Set((adapter.latest?.() ?? adapter.sheet).build.features.map(feature => feature.id));
-    return { ...build, features: build.features.map((feature): PcFeature => held.has(feature.id) ? feature : { ...feature, acquiredAtLevel: level }) };
+    const features = build.features.map((feature): PcFeature => held.has(feature.id)
+      ? feature
+      : { ...feature, acquiredAtLevel: level, ...(extra ? { extra: true } : {}) });
+    return { ...build, features };
   };
   return { ...adapter, saveBuild: change => adapter.saveBuild({ ...change, build: place(change.build) }) };
 }
@@ -112,7 +119,7 @@ export function placingAt(adapter: PcSheetAdapter, level: number): PcSheetAdapte
 /**
  * A finished stop read back (design §4.1, the mock's "Finished stop"): a recorded level's answers (its
  * class, the subclass it brought, its hit points) as rows, what was acquired at that level in the
- * workspace with "Add something taken at this level", and the decisions still open there, each answered
+ * workspace with "Add extra feature", and the decisions still open there, each answered
  * in its row. Answers are one build
  * save with only their own acquire keys; the level and its record stay as they were.
  */
@@ -524,12 +531,14 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const level = stop.level;
   const acquired = sheet.build.features.filter(feature => (status.awardLevels.get(feature.id) ?? feature.acquiredAtLevel) === level);
   const hole = status.holes.includes(key);
-  const placing = useMemo(() => placingAt(adapter, level), [adapter, level]);
+  const placing = useMemo(() => placingAt(adapter, level, true), [adapter, level]);
+  const [removing, setRemoving] = useState<PcFeatureId>();
   const addMenu = context.capabilities.editBuild && (
     <PcSheetAdapterContext.Provider value={placing}>
       <AddMenu
-        label="Add something taken at this level"
-        icon={<><FiPlus aria-hidden="true" /> Add something taken at this level</>}
+        floating
+        label="Add extra feature"
+        icon={<><FiPlus aria-hidden="true" /> Add extra feature</>}
         triggerClassName="btn btn-ghost btn-sm"
         offer={["catalog", "custom"]}
       />
@@ -553,7 +562,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   // The class spells picked at this level, as its record names them (10-r7); a record without them says nothing.
   const heldSpells = sheet.build.spellSources.flatMap(source => source.spells);
   const spellsHere = (record?.spells ?? []).flatMap(spellId => heldSpells.find(spell => spell.spellId === spellId) ?? []);
-  // What was taken, read-only and closed under the rows (O9), and what a feat or subclass taken here will add.
+  // What was taken, closed under the rows (O9), and what a feat or subclass taken here will add.
   const takenHere = [{ group: "Features", lines: asiFeatures.map(({ feature }) => feature.name) }, { group: "Spells", lines: packageSpellsTaken(preview) }];
   const adding = summaryGroups(preview, takenHere);
   const addingGist = summaryGist(adding);
@@ -583,11 +592,18 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
             )}
             {acquired.map(feature => (
               <li key={feature.id} className={styles.feature}>
-                <strong>{feature.name}</strong>
+                <SheetPreview label={feature.name} closeLabel={`Close ${feature.name}`} preview={<FeaturePreview feature={feature} />}>
+                  {feature.name}
+                </SheetPreview>
+                {isExtraFeature(feature) && <Badge tone="warning">Custom</Badge>}
                 <span className={styles.muted}>
-                  {[feature.source.name !== feature.name ? feature.source.name : undefined,
+                  {[feature.source.name !== feature.name && feature.source.name !== "Custom" ? feature.source.name : undefined,
                     ...feature.choices.flatMap(choice => choice.selections.map(selection => selection.label))].filter(Boolean).join(" · ")}
                 </span>
+                {isExtraFeature(feature) && context.capabilities.editBuild && (removing === feature.id
+                  ? <RemoveConfirm feature={feature} onClose={() => setRemoving(undefined)} onRemoved={() => setRemoving(undefined)} />
+                  : <Button size="sm" variant="danger-ghost" aria-label={`Remove ${feature.name}`} disabled={blocked !== undefined || command.locked}
+                      onClick={() => setRemoving(feature.id)}>Remove</Button>)}
               </li>
             ))}
           </ul>

@@ -115,5 +115,3 @@ test("Whole HP actions preserve fractional legacy snapshot HP and record a balan
     raw_amount: 1, effective_amount: 0, temp_hp_absorbed: 1, overkill_amount: 0,
   }]);
 });
-
-test.todo("02-F004: Ending combat still attempts PC HP write-back when the status mirror fails");

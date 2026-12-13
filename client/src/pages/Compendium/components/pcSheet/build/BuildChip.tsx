@@ -4,16 +4,21 @@ import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import styles from "./BuildShell.module.css";
 import { startsAtOrigin } from "./buildStatus.js";
-import { useBuildStatus } from "./useBuildStatus.js";
+import { BuildStatusReader, type SheetBuildStatus } from "./BuildStatusScope.js";
+
+type BuildChipProps = { onOpen?: () => void; ref?: Ref<HTMLButtonElement> };
 
 /**
  * The sheet header's chip (design §4.2, D1): "Level up" when a level is available, else the open
  * decisions, else the marks; the other counts are in its name. It opens Build, which opens on the stop
  * it names. Hidden without a Build mode (`onOpen`), without `editBuild`, or with nothing to say.
  */
-export function BuildChip({ onOpen, ref }: { onOpen?: () => void; ref?: Ref<HTMLButtonElement> }) {
+export function BuildChip(props: BuildChipProps) {
+  return <BuildStatusReader>{status => <Chip {...props} status={status} />}</BuildStatusReader>;
+}
+
+function Chip({ onOpen, ref, status }: BuildChipProps & { status: SheetBuildStatus }) {
   const { sheet, context } = usePcSheetAdapter();
-  const status = useBuildStatus();
   // A character without a class has Level 1 available: the chip asks for the class and opens Build on it. A new
   // character starts at Origin instead, where Build opens (O3).
   const levelUp = status.available;

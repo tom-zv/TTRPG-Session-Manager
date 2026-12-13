@@ -5,8 +5,8 @@ import { editToken } from "../../../sheetEditor/fieldSpec.js";
 import { createSheetDraftReducer, createSheetDraftState } from "../../../sheetEditor/sheetDraft.js";
 import { formatFactor, parseFactor } from "./fractions.js";
 import { runeWarden } from "./optionDraft.fixtures.js";
-import { blankOptionDraft, draftToInput, inputToDraft, optionModes, type OptionDraft, type OptionModes } from "./optionDraft.js";
-import { addRow, LEVEL, proficiencyTokens, ruleFields, spellcastingLens } from "./optionFields.js";
+import { blankOptionDraft, draftToInput, inputToDraft, knownInput, optionModes, type OptionDraft, type OptionModes } from "./optionDraft.js";
+import { ABILITY_INCREASES, addRow, LEVEL, proficiencyTokens, ruleFields, spellcastingLens } from "./optionFields.js";
 import { withoutDroppedOffers } from "./choices.js";
 import { formulaTable, NUMBER_CELL, pasteCells, pastedCells, setCell, SLOTS_CELL } from "./progressionTable.js";
 
@@ -20,6 +20,46 @@ describe("option draft", () => {
   test("an untouched option writes back exactly its authoring copy", () => {
     expect(validatePcCatalogOption(runeWarden()).ok).toBe(true);
     expect(draftToInput(inputToDraft(runeWarden()))).toStrictEqual(runeWarden());
+  });
+
+  test("a prose edit keeps the same validated grants, package picks, guarded links and payment rules", () => {
+    const original = runeWarden();
+    const branch = { groupId: "rites", alternativeId: "book" };
+    const input: PcCatalogOptionAuthoring = {
+      ...original,
+      kind: "lineage",
+      metadata: {
+        ...original.metadata,
+        groups: [{ id: "rites", label: "Rite", alternatives: [{ id: "book", label: "Book" }, { id: "voice", label: "Voice" }] }],
+        replacesParentGrants: ["parent-training"],
+        abilityIncreases: [{ ability: "int", amount: 1, ceiling: 20, grantId: "mind", branch }],
+        defenses: [{ category: "resistances", value: "fire", grantId: "ward", branch: { ...branch, alternativeId: "voice" } }],
+        senseEffects: [{ mode: "add", sense: "darkvision", distance: 30 }, { mode: "absolute", sense: "blindsight", distance: 10, conditionNote: "In water" }],
+        walkingSpeeds: [{ mode: "fly", restriction: "noMediumOrHeavyArmor" }],
+        initiative: "proficiency", jackOfAllTrades: "skills", attunementLimit: 4, arcaneRecovery: true,
+        unarmoredMovementByLevel: [0, 10], consumes: [{ resourceKey: "rune-power", amount: 2 }],
+        spellcasting: { ...original.metadata.spellcasting!, bookByLevel: [6, 2], allowLowerBookLevels: true, fixedUnlocks: [{ level: 11, spellLevel: 6, count: 1 }] },
+        equipmentSuggestions: [
+          { name: "Book", source: "TST", displayName: "Book of Prayers", group: "A", pack: 0 },
+          { kind: "text", label: "Gold", rollLabel: "2d6 GP", group: "A", pack: 1 },
+        ],
+        spellGroups: [{ id: "magic", label: "Book magic", abilityChoiceKey: "casting", branch }],
+        spellSuggestions: [{ name: "Light", source: "TST", mode: "known", spellGrant: { groupId: "magic" } }],
+      },
+      choices: [
+        ...original.choices,
+        { kind: "ability", key: "casting", label: "Casting", context: "spellcasting", count: 1, values: [{ value: "int", label: "Intelligence" }], branch },
+        { kind: "spell", key: "gift", label: "Gift", mode: "prepared", count: 1, filter: { levels: [1] }, level: 3,
+          spellGrant: { groupId: "magic", levelBasis: "characterLevel", withSlot: true, daily: { uses: 1, per: "spell", recovery: "long" } } },
+        { kind: "ability", key: "save", label: "Resolve", linkedSave: "untrained", count: 1, ceiling: 20, values: [{ value: "wis", label: "Wisdom" }] },
+        { kind: "manual", key: "fallback", label: "Training", text: "Name one tool", training: { kind: "tool", count: 1 } },
+      ],
+    };
+    const sections = [{ text: "Revised introduction." }, input.sections[1]];
+    const state = reduce(createSheetDraftState(draftOf(input)), { type: "commit", patch: { sections } });
+    const edited = { ...input, sections };
+    expect(validatePcCatalogOption(knownInput(state.draft))).toEqual({ ok: true, value: edited });
+    expect(draftToInput(state.draft)).toStrictEqual(edited);
   });
 
   test("metadata the editor does not know survives an edit of another field", () => {
@@ -69,6 +109,63 @@ describe("option rules by kind", () => {
     expect(apply(0, "")).toEqual([tools, shields]);
     expect(apply(0, "Heavy Armor")).toEqual([{ kind: "armor", value: "heavy armor", label: "Heavy Armor" }, tools, shields]);
     expect(apply(null, "Heavy Armor")).toEqual([light, tools, shields, { kind: "armor", value: "heavy armor", label: "Heavy Armor" }]);
+  });
+});
+
+describe("fixed grant tokens", () => {
+  const branch = { groupId: "rites", alternativeId: "book" };
+  const mind = { ability: "int", amount: 1, ceiling: 20, grantId: "mind", branch };
+  const tools = { kind: "tool", value: "thieves' tools", label: "thieves' tools", source: "XPHB", rank: "expertise", grantId: "tools", branch } as const;
+  const toolField = proficiencyTokens("proficiencies", "tool");
+  const input: PcCatalogOptionAuthoring = {
+    ...runeWarden(),
+    metadata: {
+      groups: [{ id: "rites", label: "Rite", alternatives: [{ id: "book", label: "Book" }, { id: "voice", label: "Voice" }] }],
+      abilityIncreases: [mind],
+      proficiencies: [tools],
+    },
+  };
+
+  test("changing an amount and correcting a tool label keep the same conditional grants on save", () => {
+    const { draft, modes } = draftOf(input);
+    const amount = editToken(ABILITY_INCREASES, draft, modes, 0, "Intelligence +2");
+    if (!amount.ok) throw new Error(amount.message);
+    const updated = { ...draft, ...amount.patch };
+    const label = editToken(toolField, updated, modes, 0, "Thieves' Tools");
+    if (!label.ok) throw new Error(label.message);
+    const edited = { ...updated, ...label.patch };
+    const expected = { ...input, metadata: {
+      ...input.metadata, abilityIncreases: [{ ...mind, amount: 2 }], proficiencies: [{ ...tools, label: "Thieves' Tools" }],
+    } };
+    expect(validatePcCatalogOption(knownInput(edited))).toEqual({ ok: true, value: expected });
+    expect(draftToInput(edited)).toStrictEqual(expected);
+  });
+
+  test("changing a fixed grant's destination is refused without moving its ID or rules", () => {
+    const { draft, modes } = draftOf(input);
+    expect(editToken(ABILITY_INCREASES, draft, modes, 0, "DEX +2")).toMatchObject({ ok: false });
+    expect(editToken(toolField, draft, modes, 0, "Smith's Tools")).toMatchObject({ ok: false });
+    expect(draftToInput(draft)).toStrictEqual(input);
+  });
+
+  test("new tokens start plain and moved tokens keep their own rules even when their text changes", () => {
+    const strength = { ability: "str", amount: 1, grantId: "might", ceiling: 22 };
+    const save = { kind: "save", value: "wis", label: "Wisdom" } as const;
+    const { draft, modes } = draftOf({ ...input, metadata: {
+      ...input.metadata, abilityIncreases: [mind, strength],
+      proficiencies: [{ kind: "tool", value: "pen", label: "Pen", grantId: "pen" }, save, tools],
+    } });
+    const increases = ABILITY_INCREASES.write(["INT +3", "STR +1", "INT +2"], draft, modes, [undefined, 1, 0]);
+    if (!increases.ok) throw new Error(increases.message);
+    const removed = editToken(toolField, draft, modes, 0, "");
+    if (!removed.ok) throw new Error(removed.message);
+    const edited = { ...draft, ...increases.patch, ...removed.patch };
+    const added = editToken(toolField, edited, modes, null, "Pen");
+    if (!added.ok) throw new Error(added.message);
+    expect(draftToInput({ ...edited, ...added.patch }).metadata).toStrictEqual({
+      ...input.metadata, abilityIncreases: [{ ability: "int", amount: 3 }, strength, { ...mind, amount: 2 }],
+      proficiencies: [save, tools, { kind: "tool", value: "pen", label: "Pen" }],
+    });
   });
 });
 
