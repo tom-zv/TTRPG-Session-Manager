@@ -64,16 +64,62 @@ function spellsToPick({ spellPreparation, spells }: { spellPreparation: { source
   return `${list} to pick`;
 }
 
-/** A suggestion list as one line per option: "A: Maul, 4 Javelins", "B: 75 GP". Text entries read as written. */
-function equipmentLines(suggestions: readonly PcCatalogEquipmentSuggestion[]): string[] {
-  const groups = new Map<string, string[]>();
-  for (const suggestion of suggestions) {
-    const { quantity, group } = suggestion;
-    const text = isTextSuggestion(suggestion) ? `${quantity && quantity > 1 ? `${quantity} ` : ""}${suggestion.label}`
-      : countedName(suggestion.label ?? suggestion.name, quantity);
-    groups.set(group ?? "", [...groups.get(group ?? "") ?? [], text]);
+/** One equipment suggestion as displayed text, preserving authored displayName and rollLabel. */
+function equipmentText(suggestion: PcCatalogEquipmentSuggestion): string {
+  const { quantity, displayName, rollLabel } = suggestion;
+  let base: string;
+  if (isTextSuggestion(suggestion)) {
+    const label = displayName ?? suggestion.label;
+    base = quantity && quantity > 1 ? `${quantity} ${label}` : label;
+  } else if (displayName) {
+    base = quantity && quantity > 1 && !new RegExp(`\\b${quantity}\\b`).test(displayName)
+      ? `${quantity} ${displayName}` : displayName;
+  } else {
+    base = countedName(suggestion.label ?? suggestion.name, quantity);
   }
-  return [...groups].map(([group, names]) => `${group ? `${group}: ` : ""}${names.join(", ")}`);
+  return rollLabel && !base.includes(rollLabel) ? `${base} (${rollLabel})` : base;
+}
+
+/**
+ * A suggestion list as readable lines. A single pack keeps one line per package ("A: Maul, 4 Javelins",
+ * "B: 75 GP"). Multiple packs stay separate in authored order, keeping common rows between choices and
+ * joining one pack's alternatives with "; or " ("a: Spear; or b: Mace"). Text entries read as written.
+ */
+function equipmentLines(suggestions: readonly PcCatalogEquipmentSuggestion[]): string[] {
+  const packs = new Map<number | undefined, Map<string, string[]>>();
+  for (const suggestion of suggestions) {
+    let groups = packs.get(suggestion.pack);
+    if (!groups) {
+      groups = new Map();
+      packs.set(suggestion.pack, groups);
+    }
+    const key = suggestion.group ?? "";
+    groups.set(key, [...groups.get(key) ?? [], equipmentText(suggestion)]);
+  }
+  if (packs.size <= 1) {
+    const [only] = packs.values();
+    return [...(only ?? [])].map(([group, names]) => `${group ? `${group}: ` : ""}${names.join(", ")}`);
+  }
+  const lines: string[] = [];
+  for (const groups of packs.values()) {
+    const choices: string[] = [];
+    const flush = () => {
+      if (choices.length > 0) {
+        lines.push(choices.join("; or "));
+        choices.length = 0;
+      }
+    };
+    for (const [group, names] of groups) {
+      if (!group) {
+        flush();
+        lines.push(names.join(", "));
+      } else {
+        choices.push(`${group}: ${names.join(", ")}`);
+      }
+    }
+    flush();
+  }
+  return lines;
 }
 
 /**
@@ -124,7 +170,7 @@ export function LooseEnds({ gear: showGear = true, onOpenTab }: { gear?: boolean
             {gear.map(entry => (
               <span key={entry.name} className={styles.looseEndGear}>
                 {entry.name}
-                {entry.lines.map(line => <span key={line} className={styles.looseEndGear}>{line}</span>)}
+                {entry.lines.map((line, index) => <span key={`${index}-${line}`} className={styles.looseEndGear}>{line}</span>)}
               </span>
             ))}
           </span>

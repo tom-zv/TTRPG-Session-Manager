@@ -803,18 +803,30 @@ const copper = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 
 /**
- * Starting equipment per package ("A", "B"; `_` is none), in upstream order. An item is a link by name
- * and source; a kind to pick (`equipmentType`), a keepsake (`special`) and coins (`value`, or what a
- * pouch contains) are text entries that name no item.
+ * Starting equipment per package ("A", "B"; `_` is none), in upstream order. Multi-pack options carry
+ * a zero-based `pack` ordinal alongside the displayed group key so repeated `a`/`b` choices and
+ * intervening common rows stay separate. An item is a link by name and source (keeping any authored
+ * `displayName` beside it); a kind to pick (`equipmentType`), a keepsake (`special`), coins (`value`,
+ * or what a pouch contains) and `goldAlternative` are text entries that name no item.
  */
 function normalizeEquipment(raw: UpstreamRecord): PcCatalogEquipmentSuggestion[] {
   const data = isRecord(raw.startingEquipment) ? raw.startingEquipment.defaultData : raw.startingEquipment;
+  const goldAlternative = isRecord(raw.startingEquipment) ? text(raw.startingEquipment.goldAlternative) : undefined;
+  const rolledGold = goldAlternative ? render5eToolsText(goldAlternative).trim() : "";
+  const packs = records(data);
+  const multiPack = packs.length > 1 || (packs.length > 0 && Boolean(rolledGold));
   const suggestions: PcCatalogEquipmentSuggestion[] = [];
-  for (const pack of records(data)) {
+  let nextPack = 0;
+  for (const pack of packs) {
+    const start = suggestions.length;
+    const ordinal = multiPack ? nextPack : undefined;
     for (const [key, entries] of Object.entries(pack)) {
       const group = key === "_" ? undefined : key;
-      const add = (label: string, quantity?: number) =>
-        suggestions.push({ kind: "text", label: label.slice(0, PC_CATALOG_LIMITS.name), group, ...quantity === undefined ? {} : { quantity } });
+      const add = (label: string, quantity?: number) => suggestions.push({
+        kind: "text", label: label.slice(0, PC_CATALOG_LIMITS.name), group,
+        ...quantity === undefined ? {} : { quantity },
+        ...ordinal === undefined ? {} : { pack: ordinal },
+      });
       for (const value of asArray(entries)) {
         const entry = isRecord(value) ? value : {};
         const quantity = integer(entry.quantity, 1, 999);
@@ -823,13 +835,27 @@ function normalizeEquipment(raw: UpstreamRecord): PcCatalogEquipmentSuggestion[]
         const types = [...strings(entry.equipmentType), ...strings(entry.equipmentTypes)];
         const special = text(entry.special);
         const worth = copper(entry.worthValue);
-        if (item) suggestions.push({ ...item, group, quantity });
-        else if (types.length) add(text(entry.displayName) ?? types.map(equipmentType).join(" or "), quantity);
+        const authoredName = text(entry.displayName)?.slice(0, PC_CATALOG_LIMITS.name);
+        if (item) {
+          suggestions.push({
+            ...item, group, quantity,
+            ...ordinal === undefined ? {} : { pack: ordinal },
+            ...authoredName ? { displayName: authoredName } : {},
+          });
+        } else if (types.length) add(authoredName ?? types.map(equipmentType).join(" or "), quantity);
         else if (special) add(worth === undefined ? special : `${special} (worth ${coinText(worth)})`, quantity);
         const coins = copper(entry.value) ?? copper(entry.containsValue);
         if (coins !== undefined) add(coinText(coins));
       }
     }
+    if (suggestions.length > start) nextPack += 1;
+  }
+  if (rolledGold) {
+    const rollLabel = (/\bgp$/i.test(rolledGold) ? rolledGold : `${rolledGold} GP`).slice(0, PC_CATALOG_LIMITS.name);
+    suggestions.push({
+      kind: "text", label: "Or roll starting gold", rollLabel,
+      ...multiPack ? { pack: nextPack } : {},
+    });
   }
   return suggestions;
 }

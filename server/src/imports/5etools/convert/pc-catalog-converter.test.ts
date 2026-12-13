@@ -650,19 +650,59 @@ describe("starting equipment (N21)", () => {
     { equipmentType: "setGaming", displayName: "Gaming Set (same as above)" }, { equipmentType: "weaponSimple", quantity: 2 },
     { special: "purse", containsValue: 2000 },
   ] }] };
+  const acolyte = { name: "Acolyte", source: "XPHB", startingEquipment: [{
+    A: [
+      { item: "book|xphb", displayName: "Book (Prayers)" }, { item: "calligrapher's supplies|xphb" },
+      { item: "holy symbol|xphb" }, { item: "parchment|xphb", quantity: 10 },
+      { item: "rations|xphb", quantity: 3, displayName: "Rations (3 days' worth)" }, { value: 800 },
+    ],
+    B: [{ value: 5000 }],
+  }] };
+  const athlete = { name: "Athlete", source: "MOT", startingEquipment: [
+    { a: [{ special: "bronze discus" }], b: [{ special: "leather ball" }] },
+    { a: [{ special: "lucky charm" }], b: [{ special: "past trophy" }] },
+    { _: ["traveler's clothes|phb", { item: "pouch|phb", containsValue: 1000 }] },
+  ] };
+  const mystic = { name: "Mystic", source: "UATheMysticClass", hd: { number: 1, faces: 8 }, proficiency: ["int", "wis"], startingEquipment: {
+    additionalFromBackground: true, goldAlternative: "{@dice 5d4 × 10|5d4 × 10|Starting Gold}",
+    defaultData: [
+      { a: ["spear|phb"], b: ["mace|phb"] },
+      { a: ["leather armor|phb"], b: ["studded leather armor|phb"] },
+      { a: ["light crossbow|phb", "crossbow bolts (20)|phb"], b: [{ equipmentType: "weaponSimple" }] },
+      { a: ["scholar's pack|phb"], b: ["explorer's pack|phb"] },
+    ],
+  } };
+  const phbInterleaved = { name: "Veteran", source: "PHB", hd: { number: 1, faces: 10 }, proficiency: ["str", "con"], startingEquipment: {
+    additionalFromBackground: true, goldAlternative: "{@dice 5d4 × 10|5d4 × 10|Starting Gold}",
+    defaultData: [
+      { a: ["chain mail|phb"], b: ["leather armor|phb", "longbow|phb", "arrows (20)|phb"] },
+      { _: ["explorer's pack|phb", { item: "pouch|phb", containsValue: 1500 }] },
+      { a: [{ equipmentType: "weaponMartial" }, "shield|phb"], b: [{ item: "handaxe|phb", quantity: 2 }] },
+    ],
+  } };
   // One source at a time: with both, the XPHB Entertainer replaces its PHB twin. PHB is otherwise left out by default.
   const plan = (source: string) => {
     const inputs = pcCatalogFixtureInputs();
     return buildPcCatalogImportPlan({
       ...inputs,
-      backgrounds: { background: [...inputs.backgrounds.background, entertainer, oldEntertainer, wanderer] },
-      classFiles: [...inputs.classFiles, { file: "class/monk.json", data: { class: [monk] } }],
+      backgrounds: { background: [
+        ...inputs.backgrounds.background.filter(bg => !(bg.name === "Acolyte" && bg.source === "XPHB")),
+        entertainer, oldEntertainer, wanderer, acolyte, athlete,
+      ] },
+      classFiles: [
+        ...inputs.classFiles,
+        { file: "class/monk.json", data: { class: [monk] } },
+        { file: "class/mystic.json", data: { class: [mystic] } },
+        { file: "class/veteran.json", data: { class: [phbInterleaved] } },
+      ],
     }, createSourceFilter({ only: [source], exclude: [] }));
   };
   const gear = (name: string, kind: PcCatalogKind, source = "XPHB") =>
     byName(plan(source).rows, name, kind).content.metadata.equipmentSuggestions;
-  const text = (label: string, group?: string, quantity?: number) => ({ kind: "text", label, group, ...quantity ? { quantity } : {} });
-  const item = (name: string, group?: string, quantity?: number, source = "xphb") => ({ name, source, label: undefined, group, quantity });
+  const text = (label: string, group?: string, quantity?: number, extra?: { pack?: number; rollLabel?: string }) =>
+    ({ kind: "text", label, group, ...quantity ? { quantity } : {}, ...extra });
+  const item = (name: string, group?: string, quantity?: number, source = "xphb", extra?: { pack?: number; displayName?: string }) =>
+    ({ name, source, label: undefined, group, quantity, ...extra });
 
   test("the Entertainer's packages keep the instrument, two costumes, the other items and 11 GP in A, and 50 GP in B, in order", () => {
     expect(gear("Entertainer", "background")).toEqual([
@@ -692,9 +732,69 @@ describe("starting equipment (N21)", () => {
     ]);
   });
 
+  test("a 2024 background keeps the linked item identity beside authored displayName and omits pack on a single pack", () => {
+    expect(gear("Acolyte", "background")).toEqual([
+      item("book", "A", undefined, "xphb", { displayName: "Book (Prayers)" }),
+      item("calligrapher's supplies", "A"),
+      item("holy symbol", "A"),
+      item("parchment", "A", 10),
+      item("rations", "A", 3, "xphb", { displayName: "Rations (3 days' worth)" }),
+      text("8 GP", "A"),
+      text("50 GP", "B"),
+    ]);
+  });
+
+  test("Athlete keeps repeated a/b packs separate from each other and from the trailing common row and coins", () => {
+    expect(gear("Athlete", "background", "MOT")).toEqual([
+      text("bronze discus", "a", undefined, { pack: 0 }),
+      text("leather ball", "b", undefined, { pack: 0 }),
+      text("lucky charm", "a", undefined, { pack: 1 }),
+      text("past trophy", "b", undefined, { pack: 1 }),
+      item("traveler's clothes", undefined, undefined, "phb", { pack: 2 }),
+      item("pouch", undefined, undefined, "phb", { pack: 2 }),
+      text("10 GP", undefined, undefined, { pack: 2 }),
+    ]);
+  });
+
+  test("Mystic carries pack ordinals across both item and text suggestions and emits goldAlternative as a roll suggestion", () => {
+    expect(gear("Mystic", "class", "UATheMysticClass")).toEqual([
+      item("spear", "a", undefined, "phb", { pack: 0 }),
+      item("mace", "b", undefined, "phb", { pack: 0 }),
+      item("leather armor", "a", undefined, "phb", { pack: 1 }),
+      item("studded leather armor", "b", undefined, "phb", { pack: 1 }),
+      item("light crossbow", "a", undefined, "phb", { pack: 2 }),
+      item("crossbow bolts (20)", "a", undefined, "phb", { pack: 2 }),
+      text("Simple weapon", "b", undefined, { pack: 2 }),
+      item("scholar's pack", "a", undefined, "phb", { pack: 3 }),
+      item("explorer's pack", "b", undefined, "phb", { pack: 3 }),
+      { kind: "text", label: "Or roll starting gold", rollLabel: "5d4 × 10 GP", pack: 4 },
+    ]);
+  });
+
+  test("a PHB class with repeated a/b and an intervening common row preserves order, items, coins and goldAlternative", () => {
+    expect(gear("Veteran", "class", "PHB")).toEqual([
+      item("chain mail", "a", undefined, "phb", { pack: 0 }),
+      item("leather armor", "b", undefined, "phb", { pack: 0 }),
+      item("longbow", "b", undefined, "phb", { pack: 0 }),
+      item("arrows (20)", "b", undefined, "phb", { pack: 0 }),
+      item("explorer's pack", undefined, undefined, "phb", { pack: 1 }),
+      item("pouch", undefined, undefined, "phb", { pack: 1 }),
+      text("15 GP", undefined, undefined, { pack: 1 }),
+      text("Martial weapon", "a", undefined, { pack: 2 }),
+      item("shield", "a", undefined, "phb", { pack: 2 }),
+      item("handaxe", "b", 2, "phb", { pack: 2 }),
+      { kind: "text", label: "Or roll starting gold", rollLabel: "5d4 × 10 GP", pack: 3 },
+    ]);
+  });
+
   test("the converted gear passes the catalog's write validation", () => {
-    for (const [name, kind] of [["Entertainer", "background"], ["Monk", "class"], ["Wanderer", "background"]] as const) {
-      const metadata = { equipmentSuggestions: JSON.parse(JSON.stringify(gear(name, kind))) as unknown };
+    const cases = [
+      ["Entertainer", "background", "XPHB"], ["Monk", "class", "XPHB"], ["Wanderer", "background", "XPHB"],
+      ["Acolyte", "background", "XPHB"], ["Athlete", "background", "MOT"], ["Mystic", "class", "UATheMysticClass"],
+      ["Veteran", "class", "PHB"],
+    ] as const;
+    for (const [name, kind, source] of cases) {
+      const metadata = { equipmentSuggestions: JSON.parse(JSON.stringify(gear(name, kind, source))) as unknown };
       expect(validatePcCatalogOption({ kind, name, description: "Gear.", metadata })).toMatchObject({ ok: true });
     }
   });
