@@ -34,12 +34,13 @@ type AddMenuProps = {
   icon: ReactNode;
   triggerClassName: string;
   offer: readonly AddKind[];
+  floating?: boolean;
   /** A feature was added (an attack is not a feature). */
   onAdded?: (featureId: PcFeatureId) => void;
 };
 
 /** Adds to the character without leaving the tab. Render it only for viewers who may edit the build. */
-export function AddMenu({ label, icon, triggerClassName, offer, onAdded }: AddMenuProps) {
+export function AddMenu({ label, icon, triggerClassName, offer, onAdded, floating }: AddMenuProps) {
   const catalog = usePcCatalogAdapter();
   const [adding, setAdding] = useState<Adding | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -58,7 +59,7 @@ export function AddMenu({ label, icon, triggerClassName, offer, onAdded }: AddMe
 
   return (
     <>
-      <ActionMenu label={label} icon={icon} items={items} triggerRef={triggerRef} triggerClassName={triggerClassName} />
+      <ActionMenu floating={floating} label={label} icon={icon} items={items} triggerRef={triggerRef} triggerClassName={triggerClassName} />
       {offer.includes("catalog") && (
         <PcOptionPicker
           isOpen={adding?.kind === "picker"}

@@ -22,6 +22,7 @@ import { PcSheetFrame } from "../PcSheetFrame.js";
 import { CatalogSpellPreviews } from "../play/SpellActionPreview.js";
 import { SpellsTab } from "../spells/SpellsTab.js";
 import { usePcSheetLayout } from "../usePcSheetLayout.js";
+import { BuildStatusScope } from "../build/BuildStatusScope.js";
 import { BuildChip } from "../build/BuildChip.js";
 import { BuildView } from "../build/BuildView.js";
 import { useCompendiumPcCatalog } from "./compendiumBindings.js";
@@ -172,65 +173,67 @@ export function PcSheetHost(props: PcSheetHostProps) {
         <div hidden={!visible} className={fills ? styles.hostFlushInner : undefined}>
           <PcCatalogAdapterContext.Provider value={catalog}>
             <PcSheetAdapterContext.Provider value={adapter}>
-              {onBuildClose ? <>{watchNotice}<BuildView
-                onClose={onBuildClose}
-                leaveGuard={leaveGuard}
-                onGuardedChange={onBuildGuardedChange}
-                onRetryChange={setDetailsRetry}
-                layout={layout}
-                editPending={editPending}
-                onOpenTab={next => onTabChange(next)}
-              /></> : (
-                <CatalogSpellPreviews>
-                  <PcSheetFrame
-                    layout={layout}
-                    flush={isFlush}
-                    tab={tab}
-                    onTabChange={(next, focus) => {
-                      setSpellFocus(next === "spells" && focus && "spellKey" in focus ? focus : undefined);
-                      onTabChange(next, focus);
-                    }}
-                    headerAction={<>
-                      {inParty && <Badge tone="success">Party</Badge>}
-                      <BuildChip ref={chip} onOpen={onBuildOpen && (() => { opener.current = "chip"; onBuildOpen(); })} />
-                      {headerAction}
-                    </>}
-                    notice={<>
-                      {notice}
-                      {onBuildSetup && <Button ref={setup} size="sm" disabled={!adapter.context.capabilities.editBuild} onClick={() => { opener.current = "setup"; onBuildSetup(); }}>Set up class, species and background</Button>}
-                      {watchNotice}
-                    </>}
-                    liveEncounterName={adapter.context.authority.kind === "live" ? adapter.context.authority.encounterName : undefined}
-                    unavailable={<PcSheetUnavailable />}
-                    panels={{
-                      spells: <>
-                        <SpellsTab layout={layout} focus={spellFocus} />
-                        {adapter.sheet.build.spellSources.length === 0 && !!adapter.sheet.entity.spellcasting?.length && (
-                          <section aria-label="Stat-block spells">
-                            <EntityEntrySections entity={adapter.sheet.entity} kinds={["spellcasting"]} />
-                          </section>
-                        )}
-                      </>,
-                      features: (
-                        <FeaturesTab
-                          layout={layout}
-                          focus={feature ? { featureId: feature } : undefined}
-                          onFocusChange={focus => onTabChange("features", focus)}
-                        />
-                      ),
-                      gear: <GearTab layout={layout} inventoryEdit={canWrite ? {
-                        viewer: scope.viewer,
-                        save: async replacement => {
-                          const saved = await saveInventory.mutateAsync({ replacement, scope });
-                          // The save is stored by now; a failed reread shows as the sheet's own error.
-                          await query.refresh().catch(() => undefined);
-                          return saved;
-                        },
-                      } : undefined} />,
-                    }}
-                  />
-                </CatalogSpellPreviews>
-              )}
+              <BuildStatusScope>
+                {onBuildClose ? <>{watchNotice}<BuildView
+                  onClose={onBuildClose}
+                  leaveGuard={leaveGuard}
+                  onGuardedChange={onBuildGuardedChange}
+                  onRetryChange={setDetailsRetry}
+                  layout={layout}
+                  editPending={editPending}
+                  onOpenTab={next => onTabChange(next)}
+                /></> : (
+                  <CatalogSpellPreviews>
+                    <PcSheetFrame
+                      layout={layout}
+                      flush={isFlush}
+                      tab={tab}
+                      onTabChange={(next, focus) => {
+                        setSpellFocus(next === "spells" && focus && "spellKey" in focus ? focus : undefined);
+                        onTabChange(next, focus);
+                      }}
+                      headerAction={<>
+                        {inParty && <Badge tone="success">Party</Badge>}
+                        <BuildChip ref={chip} onOpen={onBuildOpen && (() => { opener.current = "chip"; onBuildOpen(); })} />
+                        {headerAction}
+                      </>}
+                      notice={<>
+                        {notice}
+                        {onBuildSetup && <Button ref={setup} size="sm" disabled={!adapter.context.capabilities.editBuild} onClick={() => { opener.current = "setup"; onBuildSetup(); }}>Set up class, species and background</Button>}
+                        {watchNotice}
+                      </>}
+                      liveEncounterName={adapter.context.authority.kind === "live" ? adapter.context.authority.encounterName : undefined}
+                      unavailable={<PcSheetUnavailable />}
+                      panels={{
+                        spells: <>
+                          <SpellsTab layout={layout} focus={spellFocus} />
+                          {adapter.sheet.build.spellSources.length === 0 && !!adapter.sheet.entity.spellcasting?.length && (
+                            <section aria-label="Stat-block spells">
+                              <EntityEntrySections entity={adapter.sheet.entity} kinds={["spellcasting"]} />
+                            </section>
+                          )}
+                        </>,
+                        features: (
+                          <FeaturesTab
+                            layout={layout}
+                            focus={feature ? { featureId: feature } : undefined}
+                            onFocusChange={focus => onTabChange("features", focus)}
+                          />
+                        ),
+                        gear: <GearTab layout={layout} inventoryEdit={canWrite ? {
+                          viewer: scope.viewer,
+                          save: async replacement => {
+                            const saved = await saveInventory.mutateAsync({ replacement, scope });
+                            // The save is stored by now; a failed reread shows as the sheet's own error.
+                            await query.refresh().catch(() => undefined);
+                            return saved;
+                          },
+                        } : undefined} />,
+                      }}
+                    />
+                  </CatalogSpellPreviews>
+                )}
+              </BuildStatusScope>
             </PcSheetAdapterContext.Provider>
           </PcCatalogAdapterContext.Provider>
         </div>

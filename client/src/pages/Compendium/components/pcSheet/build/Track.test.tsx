@@ -13,6 +13,7 @@ import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { emptyCaster, reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { acquireAsServer } from "../testSupport/realShapes.js";
+import { BuildStatusScope } from "./BuildStatusScope.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
 
@@ -92,7 +93,7 @@ function renderTrack(sheet: PcSheet, catalog: PcCatalogAdapter = createFakeCatal
   const save = serverSave(options);
   const result = renderSheet(
     <QueryClientProvider client={new QueryClient()}>
-      <PcCatalogAdapterContext.Provider value={catalog}><BuildHost onTab={tab => tabs.push(tab)} /></PcCatalogAdapterContext.Provider>
+      <PcCatalogAdapterContext.Provider value={catalog}><BuildStatusScope><BuildHost onTab={tab => tabs.push(tab)} /></BuildStatusScope></PcCatalogAdapterContext.Provider>
     </QueryClientProvider>,
     { sheet, saveBuild: (change, current) => {
       const outcome = save(change, current);
@@ -226,7 +227,11 @@ describe("a finished stop reads its level back", () => {
     const summary = within(stop).getByText("What this level added · 2 features");
     expect(summary.closest("details")).not.toHaveAttribute("open");
     await user.click(summary);
-    expect(within(summary.closest("details")!).getByText("Rune Ward")).toBeVisible();
+    const ward = within(stop).getByRole("button", { name: "Rune Ward" });
+    await user.hover(ward);
+    expect(await screen.findByText(/a Runeguard feature\./)).toBeVisible();
+    await user.unhover(ward);
+    expect(within(stop).queryByRole("button", { name: "Remove Rune Ward" })).toBeNull();
     expect(within(summary.closest("details")!).getByText("Stone Skin")).toBeVisible();
     expect(within(stop).queryByRole("button", { name: /^Acquired at level/ })).not.toBeInTheDocument();
     expect(within(stop).queryByRole("button", { name: "Save answers" })).not.toBeInTheDocument();
@@ -347,8 +352,8 @@ describe("an open choice of a held option, read as the Compendium host reads it 
     const user = userEvent.setup();
     const { adapter, counter } = readingCatalog(catalogOptions());
     const { recorder } = renderTrack(tracked(), adapter);
-    await openBuild(user);
-    const stop = within(await screen.findByRole("form", { name: "Finished Level 1" }));
+    await user.click(await screen.findByRole("button", { name: "1 open" }));
+    const stop = within(screen.getByRole("form", { name: "Finished Level 1" }));
     expect(track().getByRole("button", { name: "Level 1" })).toHaveAccessibleDescription(/1 open/);
     // Every option is read once per reader at most; nothing reads again while Build stays open.
     expect(await readsSettle(counter)).toBe(0);
@@ -417,8 +422,33 @@ describe("a finished level saved without hit points (08-R3)", () => {
   });
 });
 
-describe("a level with nothing recorded", () => {
-  test("says so and offers the add menu; a custom feature added there is taken at that level", async () => {
+describe("extra features on a finished level", () => {
+  test("an extra from the catalog stays custom and removable after reopening the sheet", async () => {
+    const user = userEvent.setup();
+    const options = [...catalogOptions(), { ...runeWard, kind: "feat" as const, id: 951, name: "Hearthward" }];
+    const catalog = createFakeCatalog({ options }).adapter;
+    const first = renderTrack(tracked(), catalog, options);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 3" }));
+    await user.click(screen.getByRole("button", { name: "Add extra feature" }));
+    await user.click(screen.getByRole("menuitem", { name: "Browse catalog" }));
+    const picker = within(screen.getByRole("dialog", { name: "Add a feature" }));
+    await user.type(picker.getByRole("combobox", { name: "Search options" }), "Hearthward");
+    await user.click(await picker.findByRole("option", { name: /Hearthward/ }));
+    await user.click(await picker.findByRole("button", { name: "Choose Hearthward" }));
+    await user.click(await screen.findByRole("button", { name: "Add to character" }));
+    await waitFor(() => expect(first.stored.sheet).toBeDefined());
+    first.unmount();
+
+    renderTrack(first.stored.sheet!, catalog, options);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 3" }));
+    await user.click(screen.getByText(/^What this level added/));
+    expect(screen.getByRole("button", { name: "Remove Hearthward" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Remove Rune Ward" })).toBeNull();
+  });
+
+  test("adding and removing a custom feature restores an empty level", async () => {
     const user = userEvent.setup();
     const { recorder } = renderTrack(tracked());
     await openBuild(user);
@@ -426,15 +456,24 @@ describe("a level with nothing recorded", () => {
     await user.click(track().getByRole("button", { name: "Level 2" }));
     const stop = within(await screen.findByRole("form", { name: "Finished Level 2" }));
     expect(stop.getByText("Runeguard has nothing recorded for level 2. Add what this level gives you.")).toBeVisible();
-    await user.click(stop.getByRole("button", { name: "Add something taken at this level" }));
+    await user.click(stop.getByRole("button", { name: "Add extra feature" }));
     await user.click(await screen.findByRole("menuitem", { name: "Add custom feature" }));
     const form = within(await screen.findByRole("form", { name: "Add custom feature" }));
     await user.type(form.getByRole("textbox", { name: "Name" }), "Hearthward");
+    await user.type(form.getByRole("textbox", { name: "Source label" }), "House rule");
     await user.click(form.getByRole("button", { name: "Add feature" }));
 
     expect(recorder.saves).toHaveLength(1);
     expect(recorder.saves[0].build.features.find(feature => feature.name === "Hearthward")).toMatchObject({ acquiredAtLevel: 2 });
     expect(recorder.saves[0].build.levels).toEqual(tracked().build.levels);
+    await user.click(await stop.findByText(/^What this level added/));
+    expect(stop.getByText("Custom")).toBeVisible();
+    expect(track().getByRole("button", { name: "Level 2" })).toHaveAccessibleDescription(/1 custom/);
+    await user.click(stop.getByRole("button", { name: "Remove Hearthward" }));
+    const confirmation = within(stop.getByRole("group", { name: "Remove Hearthward" }));
+    await user.click(confirmation.getByRole("button", { name: "Remove Hearthward" }));
+    expect(recorder.saves[1].build.features).toEqual(tracked().build.features);
+    expect(stop.getByText(/Runeguard has nothing recorded/)).toBeVisible();
   });
 });
 

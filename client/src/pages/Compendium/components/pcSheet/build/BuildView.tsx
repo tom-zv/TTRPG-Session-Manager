@@ -19,7 +19,7 @@ import { LevelTrack, type LockedStop, type OpenStop } from "./LevelTrack.js";
 import { LooseEnds } from "./LooseEnds.js";
 import { CustomChoicesList } from "./CustomChoicesList.js";
 import { OriginStop } from "./OriginStop.js";
-import { useBuildStatus } from "./useBuildStatus.js";
+import { BuildStatusReader, type SheetBuildStatus } from "./BuildStatusScope.js";
 
 type BuildViewProps = {
   onClose: () => void;
@@ -45,12 +45,11 @@ type BuildViewProps = {
  * the reader edge to edge. One command gate for the stops and the GM's grant.
  */
 export function BuildView(props: BuildViewProps) {
-  return <PcCommandScope><BuildViewBody {...props} /></PcCommandScope>;
+  return <PcCommandScope><BuildStatusReader>{status => <BuildViewBody {...props} status={status} />}</BuildStatusReader></PcCommandScope>;
 }
 
-function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, layout, onOpenTab, editPending = false }: BuildViewProps) {
+function BuildViewBody({ status, onClose, leaveGuard, onGuardedChange, onRetryChange, layout, onOpenTab, editPending = false }: BuildViewProps & { status: SheetBuildStatus }) {
   const { sheet, context } = usePcSheetAdapter();
-  const status = useBuildStatus();
   const grant = useCommand();
   const detailsGuard = useRef<LeaveGuard>(null);
   const [detailsDirty, setDetailsDirty] = useState(false);
@@ -231,8 +230,11 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
   // The starting gear is said where the character starts: Origin and Level 1, not at every stop after.
   const startsHere = open === "origin" || (open === "level" && nextLevel === 1) || (finished?.kind === "recorded" && finished.level === 1);
   const changes = canEdit ? { touch: setTouched, report: setDrops } : undefined;
+  const findingStop = !chosen && !landing && status.loading && !originFirst && nextLevel === undefined;
   let stop;
-  if (open === "level" && nextLevel !== undefined) {
+  if (findingStop) {
+    stop = <p role="status">Checking choices…</p>;
+  } else if (open === "level" && nextLevel !== undefined) {
     stop = canEdit
       ? <LevelStop key={sheet.entity.templateId} level={nextLevel}
           earlierOrigin={status.decisions.filter(row => row.kind === "origin" && (row.row === "languages" || row.row === "scores")).map(row => row.label)}
@@ -320,7 +322,7 @@ function BuildViewBody({ onClose, leaveGuard, onGuardedChange, onRetryChange, la
                   openCounts={openCounts}
                   offCounts={offCounts}
                   layout={layout}
-                  open={showStop ? open : undefined}
+                  open={showStop && !findingStop ? open : undefined}
                   originDone={originDone(sheet.build, status)}
                   locked={locked}
                   onOpen={next => {

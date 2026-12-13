@@ -1,4 +1,4 @@
-import type { PcBuild, PcBuildOrigin, PcCatalogState, PcClassId, PcCustomNote, PcOrigin, PcOriginCustom, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildOrigin, PcCatalogState, PcClassId, PcCustomNote, PcFeature, PcOrigin, PcOriginCustom, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel, recordedHitPoints } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { outsideFeatureId } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { removeFeature } from "../features/buildChanges.js";
@@ -16,6 +16,7 @@ export type CustomPart = "class" | "subclass" | "species" | "background";
 
 /** What "Reset to standard" does for a mark (design §5). */
 type MarkBack =
+  | { kind: "extra" }
   /** Pick a Compendium entry for the typed one (the picker of that kind). */
   | { kind: "link"; part: CustomPart; classId?: PcClassId }
   /** Open the standard chooser of the decision again, without changing anything until a standard answer is given. */
@@ -79,6 +80,7 @@ export type MarkSource = {
 };
 
 export type MarkContext = {
+  awardLevels?: ReadonlyMap<PcFeature["id"], number | undefined>;
   /** The class level of each recorded level, by stop key (`BuildStatus.classLevels`). */
   classLevels: Partial<Record<StopKey, number>>;
   subclassAt?: Partial<Record<PcClassId, number>>;
@@ -91,6 +93,12 @@ export type MarkContext = {
 /** A custom origin is typed: no link, and not a link the viewer cannot see (a redacted one keeps its book). */
 export const isCustomOrigin = (origin: PcOrigin | undefined): origin is PcOrigin =>
   origin !== undefined && origin.catalogId === undefined && origin.book === undefined;
+
+/** Older hand-written features have no explicit marker. Do not infer extras from a catalog link. */
+export const isExtraFeature = (feature: PcFeature) => feature.extra ?? (
+  feature.acquiredAtLevel !== undefined && !feature.classId && !feature.from && isCustomOrigin(feature.source)
+  && feature.source.name === "Custom"
+);
 
 /** The stop a decision key sits on, or `undefined` when its level is not held (the note is stale). */
 function stopOfDecision(decision: string, held: ReadonlySet<number>, build: PcBuild): StopKey | undefined {
@@ -153,6 +161,13 @@ export function customMarks(source: MarkSource, context: MarkContext): CustomMar
     for (const part of ["abilities", "feat", "proficiencies"] as const) {
       if (!hasCustomPart(background.custom, part)) continue;
       marks.push({ decision: `origin:background:${part}`, kind: "customized", stop: "origin", label: customPartLabel(build, background, part), back: { kind: "standard", part } });
+    }
+  }
+
+  for (const feature of build.features) {
+    const level = context.awardLevels?.get(feature.id) ?? feature.acquiredAtLevel;
+    if (level !== undefined && held.has(level) && isExtraFeature(feature)) {
+      marks.push({ decision: `feature:${feature.id}`, kind: "custom", stop: `level:${level}`, label: feature.name, back: { kind: "extra" } });
     }
   }
 

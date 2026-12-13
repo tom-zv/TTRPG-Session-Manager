@@ -150,7 +150,7 @@ export function buildStatus(build: PcBuild, play: PcPlayState, found?: OpenFound
   // Class levels are known from the records alone, so the typed marks show before the catalog is read.
   const classLevels = counted?.classLevels ?? recordClassLevels(build, records);
   const marks = customMarks({ build, ...source }, {
-    classLevels, subclassAt: counted?.subclassAt, detached: counted?.detached,
+    classLevels, subclassAt: counted?.subclassAt, detached: counted?.detached, awardLevels: counted?.awardLevels,
     feats: new Set((counted?.setAside ?? []).flatMap(decision => decision.kind === "line" && decision.asiFeat ? [decision.key] : [])),
   });
   return {

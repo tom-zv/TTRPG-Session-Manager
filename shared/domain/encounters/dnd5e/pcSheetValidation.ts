@@ -172,6 +172,7 @@ const feature = object<PcFeature>({
   id: featureId, name: label, source: origin, category: choices("class", "subclass", "species", "background", "feat", "item", "other"),
   level: optional(integer(1, PC_LIMITS.level)),
   acquiredAtLevel: optional(integer(1, PC_LIMITS.level)),
+  extra: optional(flag),
   classId: optional(id),
   from: optional(object<NonNullable<PcFeature["from"]>>({ ref: buildOriginRef, choice: id })),
   combatManeuver: optional(flag),
