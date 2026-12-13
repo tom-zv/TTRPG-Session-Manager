@@ -232,6 +232,8 @@ function serveCompendiumApi(assigned: PartyCharacters, brineAssigned: PartyChara
     http.get("/api/dnd5e/spells", () => json({ spells: [magicMissile] })),
     http.get("/api/dnd5e/spells/:id", () =>
       json({ spell: { ...magicMissile, range: "120 feet", materialConsumed: false, duration: "Instantaneous", description: "Darts.", conditions: [], locallyEdited: false } })),
+    // What uses a spell is GM-only; the previews opened from a sheet ask for it with the campaign.
+    http.get("/api/dnd5e/spells/:id/usage", () => json({ entities: [], items: [], spells: [], options: [], characters: [] })),
     http.get("/api/dnd5e/entities/summary", () => {
       requests.summaries += 1;
       return json({ entities: TEMPLATES.map(toSummary) });
@@ -401,6 +403,12 @@ describe("GM entity browser", () => {
         resolveRequests.push(refs);
         return json({ results: refs.map(ref => ({ ref, item: [wand, sword].find(item => item.name === ref.name && item.source === ref.source) ?? null })) });
       }),
+      http.get("/api/dnd5e/items", () => json({
+        items: [wand, sword], total: 2, offset: 0, limit: null,
+        facets: { kinds: ["concrete"], categories: [], origins: ["imported"], rarities: ["none"], sources: ["DMG", "PHB"] },
+      } satisfies ItemListResult)),
+      http.get("/api/dnd5e/items/:id/members", () => json({ relation: null, members: [], total: 0, offset: 0, limit: 50 })),
+      http.get("/api/dnd5e/items/:id/usage", () => json({ entities: [], items: [], spells: [], options: [], characters: [] })),
       http.get("/api/dnd5e/items/:id", ({ params }) => {
         const found = [wand, sword].find(item => item.id === Number(params.id));
         return found ? json({ item: { ...found, details: {} } }) : apiError(404, "Item not found");
