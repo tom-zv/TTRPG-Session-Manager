@@ -1,23 +1,23 @@
 # TTRPG Session Manager
 
-A self-hosted web application for running tabletop RPG sessions, currently built around D&D 5e. A game master uses it on a laptop to handle session audio, live combat, campaign reference data, and Markdown notes in one browser window. Players join from phones or laptops to follow initiative, browse visible compendium entries, and update their character sheets.
+TTRPG Session Manager is a self-hosted web app for running D&D 5e sessions. The game master (GM) can cue music, open a prepared encounter and run combat from the same browser window. Players join from a phone or laptop to follow the turn order, look up spells and update their character sheets.
 
 ## At the table
 
-- **Audio (`Sound Manager`)** lets the GM layer looping ambience underneath a music playlist and fire one-shot sound effects or grouped macros when a scene shifts. All sections stay mounted while you switch tabs, so moving to combat or notes never cuts off playback.
-- **Live combat (`Encounter Manager`)** uses the same screen for prep and play. The GM adds combatants and rolls initiative ahead of time, then starts combat in place to sort turn order and track HP, conditions, and rounds. Players in that campaign open the live board to watch the turn order and make permitted updates to their own characters.
-- **Reference data and character sheets (`Compendium`)** hold monsters, items, spells, and player characters, with an optional 5etools import script (`npm run import:5etools`). Entries marked hidden stay out of player searches. PC sheets stay linked to the active encounter so HP and resource changes carry across both views.
-- **Campaign notes (`Notes`)** read and edit a local Obsidian vault pointed to by `NOTES_VAULT_DIR`. Files remain ordinary Markdown on disk, and Obsidian comments prefixed with `ttrpg` render in the app as clickable buttons or links that start a playlist, trigger a sound effect, or open a prepared encounter directly from the scene text.
+- **Sound Manager** layers music, looping ambience and one-shot effects. A rain loop can keep playing while the GM switches from the playlist to the encounter board.
+- **Encounter Manager** lets the GM prepare combatants and roll initiative before the session. Once combat starts, the group can follow turns, conditions and rounds on a live board. The GM sees exact hit points for creatures whose health players see only as a label.
+- **Compendium** keeps monsters, spells, items and player characters together. The GM can hide entries from player searches. Changes to a character’s HP carry between the sheet and the active encounter. An optional 5etools importer is available through `npm run import:5etools`.
+- **Notes** opens Markdown files from a local Obsidian vault. For example, put `%%ttrpg At the docks :: playlist:3%%` on its own line in a scene description. The GM sees an “At the docks” button that starts playlist 3. Obsidian hides the comment in reading view.
 
 ## How it works
 
-The repository is split into `client/` (React, Vite, TanStack Query, and Socket.IO client), `server/` (Express, Socket.IO, and `mysql2` against raw SQL schemas in `server/db/`), and `shared/` for data types, domain rules, and socket event contracts used by both sides.
+The React client in `client/` uses Vite and TanStack Query. The Express server in `server/` stores campaign and audio data in MySQL. Both use the TypeScript rules, data types and Socket.IO event definitions in `shared/`.
 
-Live encounter sync shows how those pieces fit together. Encounter state is managed over Socket.IO with the server acting as the sole writer. Inside `server/src/services/encounters/encounterRequestQueue.ts`, every join and action for a given encounter runs through a per-encounter queue so simultaneous edits from the GM and a player cannot interleave. Each request carries a unique ID and the client's current version number. The server validates the action, applies it, increments the version, and broadcasts the resulting operation to everyone in the room. Clients advance their cached state strictly from server operations, and a phone that drops off Wi-Fi rejoins to fetch the current snapshot from the server.
+When a player updates their HP just as the GM advances the turn, the server processes the two actions one at a time in that encounter’s queue. It broadcasts each accepted change over Socket.IO with a new version number. If a player’s phone loses Wi-Fi, it gets a fresh snapshot when it rejoins the encounter.
 
 ## Running locally
 
-You need Node.js 24, MySQL 8, and Docker if you plan to run the integration tests.
+Use MySQL 8 and a current Node.js 24 release (24.15.0 or later in the 24.x series).
 
 1. Install dependencies from the repository root.
 
@@ -25,7 +25,7 @@ You need Node.js 24, MySQL 8, and Docker if you plan to run the integration test
    npm run install:all
    ```
 
-2. Copy `server/.env.example` to `server/.env` and fill in your MySQL connection details. You can also set `DEV_GM_USERNAME` and `DEV_GM_PASSWORD` to seed a starter GM account, and `NOTES_VAULT_DIR` to connect a local Obsidian vault.
+2. Copy `server/.env.example` to `server/.env` and enter your MySQL connection details. Before creating the database, set `DEV_GM_USERNAME` to an unused username and choose a `DEV_GM_PASSWORD`. Registration creates player accounts, and the setup script skips existing usernames. Optionally set `NOTES_VAULT_DIR` to the absolute path of your Obsidian vault.
 
 3. Create the `core`, `dnd5e`, and `audio` schemas and audio directories.
 
@@ -39,7 +39,7 @@ You need Node.js 24, MySQL 8, and Docker if you plan to run the integration test
    npm run dev:all
    ```
 
-Vite serves the client at `http://localhost:5173` and proxies `/api`, `/audio`, `/images`, and `/socket.io` to the Express server on port 3000.
+Open `http://localhost:5173` and sign in with the GM credentials from step 2. Vite proxies API, media and Socket.IO requests to Express on port 3000.
 
 For a production build, run `npm run build:all` and then `npm start` to serve both the API and the built client from Express.
 
@@ -49,6 +49,6 @@ Linting and type checking run with `npm run lint`, `npm run typecheck:server`, a
 
 Unit tests run under Vitest via `npm test` across shared domain rules, server logic, and client components. Pass a file path or pattern to run a focused subset.
 
-Integration tests run via `npm run test:int`, which starts a disposable MySQL 8 container from `docker-compose.test.yml` on port 3307, loads the schemas from `server/db/`, builds the server, and exercises the real HTTP and Socket.IO layers. Stop and remove the test container afterward with `npm run test:db:down`.
+With Docker Compose and `flock` installed, run `npm run test:int` to test HTTP and Socket.IO against a disposable MySQL database on port 3307. Remove the test container afterward with `npm run test:db:down`.
 
 The GitHub Actions workflow in `.github/workflows/ci.yml` runs lint, type checks, and unit tests on pull requests, and adds the integration suite on pushes to `main`, manual runs, and a weekly schedule.
