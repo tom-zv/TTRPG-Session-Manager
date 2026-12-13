@@ -43,10 +43,10 @@ let summaryRequests: number[];
 let joinRequests: number[];
 
 const tokens: Record<number, string> = { [gm.id]: "gm-token", [otherGm.id]: "other-gm-token", [player.id]: "player-token" };
-/** The account a request's bearer token signs in, or none for an absent or unfamiliar token. */
+/** The account a request's `Bearer` header signs in, or none for an absent, bare or unfamiliar token. */
 const requestUser = (request: Request): User | undefined => {
-  const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-  return [gm, otherGm, player].find(({ id }) => tokens[id] === token);
+  const authorization = request.headers.get("Authorization");
+  return [gm, otherGm, player].find(({ id }) => authorization === `Bearer ${tokens[id]}`);
 };
 const notSignedIn = () => apiError(401, "Not signed in");
 
