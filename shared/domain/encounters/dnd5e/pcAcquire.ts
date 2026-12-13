@@ -293,6 +293,70 @@ export function pcProgressionGrantIds(owner: Pick<PcCatalogOptionDetail, "refere
     .map(reference => reference.option.id));
 }
 
+/** A stored progression pick its owner now grants outright, and the pick's own feature, which stays once as that grant. */
+export interface PcPickNowGranted {
+  choiceKey: string;
+  selection: PcFeatureChoiceSelection;
+  featureId?: PcFeatureId;
+  /** The grant's level, where the kept feature now sits. */
+  level?: number;
+  /** For `refreshIssues`: the answer no longer counts, and the choice is open again. */
+  message: string;
+}
+
+/**
+ * The stored progression picks of a held class or subclass that `option`, its current version, grants outright at a
+ * level the class has reached (design §1, 05-R4): a mandatory grant cannot answer a free pick. Only the owner's own
+ * answers and the features picked for them count, matched by catalog ID, never by name. A hidden or missing grant, an
+ * unreached one, another owner's pick and an independent copy name nothing.
+ */
+export function pcPicksNowGranted(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail): PcPickNowGranted[] {
+  const { kind, id } = parsePcOriginRef(ref);
+  const entry = build.classes.find(candidate => candidate.id === id);
+  const origin = kind === "class" ? entry?.origin : kind === "subclass" ? entry?.subclass : undefined;
+  if (!entry || origin?.catalogId !== option.id) return [];
+  const grantLevels = new Map<number, number | undefined>();
+  for (const { relation, option: target, level } of option.references) {
+    if (relation === "grant" && (level === undefined || level <= entry.level) && !grantLevels.has(target.id)) grantLevels.set(target.id, level);
+  }
+  const used = new Set<PcFeatureId>();
+  return (origin.choices ?? []).flatMap(choice => {
+    const definition = option.choices.find(candidate => candidate.key === choice.key);
+    const granted = definition ? pcProgressionGrantIds(option, definition) : new Set<number>();
+    return choice.selections.flatMap(selection => {
+      const catalogId = selection.catalogId;
+      if (catalogId === undefined || !granted.has(catalogId) || !grantLevels.has(catalogId)) return [];
+      const feature = build.features.find(candidate => !used.has(candidate.id) && candidate.source.catalogId === catalogId
+        && candidate.from?.ref === ref && candidate.from.choice === choice.key);
+      if (feature) used.add(feature.id);
+      const level = grantLevels.get(catalogId);
+      return [{
+        choiceKey: choice.key, selection, ...(feature ? { featureId: feature.id } : {}), ...(level !== undefined ? { level } : {}),
+        message: `${definition!.label}: ${option.name} now grants ${selection.label}, which stays as that grant and no longer counts as a pick. Choose another.`,
+      }];
+    });
+  });
+}
+
+/** `build` with those picks' answers removed from the owner (reopening the choice) and each pick's feature kept as the grant. */
+function withPicksAsGrants(build: PcBuild, ref: PcOriginRef, picks: readonly PcPickNowGranted[]): PcBuild {
+  if (picks.length === 0) return build;
+  const kept = updateOwnerOrigin(build, ref, origin => origin.choices ? {
+    ...origin, choices: origin.choices
+      .map(choice => ({ ...choice, selections: choice.selections.filter(selection => !picks.some(pick => pick.choiceKey === choice.key && pick.selection === selection)) }))
+      .filter((choice, index) => choice.selections.length > 0 || origin.choices![index].selections.length === 0),
+  } : origin);
+  return {
+    ...kept, features: kept.features.map(feature => {
+      const pick = picks.find(entry => entry.featureId === feature.id);
+      if (!pick) return feature;
+      const grant = { ...feature, ...(pick.level !== undefined ? { level: pick.level } : {}) };
+      delete grant.from;
+      return grant;
+    }),
+  };
+}
+
 /** Whether the option's spells belong to its class's own spell source. */
 function castsWithClass(option: PcCatalogOptionDetail, entry: PcClass | undefined): entry is PcClass {
   if (!entry || !CLASS_KINDS.includes(option.kind)) return false;
@@ -869,6 +933,7 @@ function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, cho
  */
 export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
   if (pcOriginAt(build, ref)?.catalogId !== option.id) return undefined;
+  const granted = pcPicksNowGranted(build, ref, option);
   const { kind, id } = parsePcOriginRef(ref);
   const { metadata } = option;
   const classId = kind === "class" || kind === "subclass" ? id : undefined;
@@ -892,7 +957,7 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
   const next = { ...build, pools, spellSources };
   if (single) return next;
   const withClasses = (classes: PcClass[]): PcBuild => {
-    const refreshed = { ...next, classes };
+    const refreshed = withPicksAsGrants({ ...next, classes }, ref, granted);
     return withoutPoolLinks(refreshed, lostBuiltInPools(build, refreshed));
   };
   switch (kind) {

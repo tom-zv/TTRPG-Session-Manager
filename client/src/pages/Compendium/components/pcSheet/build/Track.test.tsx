@@ -1167,7 +1167,7 @@ describe("a Way of the Four Elements free discipline at the finished and open st
   }
   const offered = async (panel: ReturnType<typeof within>) => {
     await panel.findByRole("checkbox", { name: /Mist Stance/ });
-    return panel.getAllByRole("checkbox").map(box => box.getAttribute("aria-label")).sort();
+    return panel.getAllByRole("checkbox").map((box: HTMLElement) => box.getAttribute("aria-label")).sort();
   };
 
   test("the finished Level 3 stop offers the family without Attunement, saves the homebrew pick, and a reload asks nothing", async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeatureId, PcPlayState } from "shared/DTO/pcSheets/types.js";
-import { pcBuildOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcBuildOrigin, refreshPcOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { initialPcPlayState, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { AcquireCatalog } from "../features/acquireDraft.js";
 import { RUNE_IDS, runeguard as runeguardOption, runeguardTamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
@@ -469,6 +469,40 @@ describe("a held Way of the Four Elements credits each free discipline to its ow
   test("at Monk 6 the level-3 pick does not answer the level-6 discipline; a level-6 pick does", () => {
     expect(openIn(atSix(fourElements(3)))).toEqual([["level:6", "Elemental Disciplines"]]);
     expect(openIn(fourElements(6, whip))).toEqual([]);
+  });
+
+  test("05-R4: a free Attunement picked before the tradition granted it is kept once as the grant after a refresh, and level 3 reopens", () => {
+    // Revision 1 granted nothing, so Attunement was a valid free pick at 3; Water Whip answers 6.
+    const before = originOption({ ...tradition, references: [] });
+    const v1 = [monk, attunement, fangs, whip, before];
+    const classes = [{ id: MONK, origin: pcBuildOrigin(monk), subclass: pcBuildOrigin(before), level: 6, hitDie: 8 as const }];
+    const empty: PcBuild = { ...build, startingClassId: MONK, classes, features: [], spellSources: [], pools: [], levels: records(6) };
+    const take = (subject: PcBuild, option: PcCatalogOptionDetail, selections: ReturnType<typeof pick>[], catalog: PcCatalogOptionDetail[]) => {
+      const context = { build: subject, entity: runeguardTamsin.entity, classId: MONK, characterLevel: 6, selections };
+      const keys = resolveAcquirePlan(option, context).lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      return acquireAsServer(subject, runeguardTamsin.entity, [{ optionId: option.id, classId: MONK, keys, selections }], new Map(catalog.map(entry => [entry.id, entry])));
+    };
+    const taken = take(empty, before, [pick("optionalfeatureProgression-1-3", attunement), pick("optionalfeatureProgression-1-6", whip)], v1);
+    // Each save numbers its new features from 1, so the earlier ones are told apart here.
+    const held = { ...taken, features: taken.features.map(feature => ({ ...feature, id: `v1-${feature.id}` as PcFeatureId })) };
+    const named = (subject: PcBuild) => subject.features.map(feature => [feature.id, feature.name, feature.from?.choice ?? "granted"]);
+    expect(openDecisions(held, runeguardTamsin.entity, catalogOf(v1)).decisions.filter(decision => decision.stop !== "level:1")).toEqual([]);
+
+    const refreshed = refreshPcOrigin(held, `subclass:${MONK}`, tradition)!;
+    expect(validatePcBuild(refreshed)).toEqual([]);
+    const [attuned, whipped] = held.features;
+    expect(named(refreshed)).toEqual([[attuned.id, "Elemental Attunement", "granted"], [whipped.id, "Water Whip", "optionalfeatureProgression-1-6"]]);
+    expect(openIn(refreshed)).toEqual([["level:3", "Elemental Disciplines"]]);
+    // A repeat refresh changes nothing.
+    expect(refreshPcOrigin(refreshed, `subclass:${MONK}`, tradition)).toEqual(refreshed);
+
+    // Another discipline then answers level 3, beside the grant and the kept level-6 answer.
+    const answered = take(refreshed, tradition, [pick("optionalfeatureProgression-1-3", fangs)], options);
+    expect(validatePcBuild(answered)).toEqual([]);
+    expect(named(answered).map(([, name, choice]) => [name, choice])).toEqual([
+      ["Elemental Attunement", "granted"], ["Water Whip", "optionalfeatureProgression-1-6"], ["Fangs of the Fire Snake", "optionalfeatureProgression-1-3"],
+    ]);
+    expect(openIn(answered)).toEqual([]);
   });
 
   test("Water Whip that the Monk's other choice picked does not answer the level-6 discipline (05-R6)", () => {

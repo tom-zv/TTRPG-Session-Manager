@@ -4,7 +4,7 @@ import type { PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference } fro
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
-  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcAcquireChoices, pcExpertiseSkills, pcOtherGrants, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
+  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcAcquireChoices, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
   resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
@@ -863,4 +863,108 @@ describe("what an owner's progression picks leave out (05)", () => {
   ])("nothing is left out for %s", (_, references, choice) => {
     expect([...pcProgressionGrantIds(tradition(references), choice)]).toEqual([]);
   });
+});
+
+// 05-R4 final ruling (design §1): an explicit refresh to a version that grants a formerly picked discipline outright keeps the
+// picked feature once as the grant, drops only that answer (reported), and reopens the free pick.
+describe("refreshing a subclass that now grants a held pick (05-R4)", () => {
+  const discipline = (id: number, name: string, families = ["ED"]) => option(id, "optionalFeature", name, { families });
+  const [attunement, whip, fangs] = [discipline(901, "Elemental Attunement"), discipline(902, "Water Whip"), discipline(903, "Fangs of the Fire Snake")];
+  const pickAt = (level: number) =>
+    ({ kind: "optionalFeature" as const, key: `optionalfeatureProgression-1-${level}`, label: "Elemental Disciplines", count: 1, filter: { families: ["ED"] }, level });
+  const tradition = (revision: number, references: PcCatalogReference[] = []) =>
+    option(900, "subclass", "Way of the Four Elements", { revision, references, choices: [pickAt(3), pickAt(6)] });
+  const granted = (level = 3, target = attunement): PcCatalogReference => ({ relation: "grant", option: target, level });
+  const SUB = `subclass:${ID}` as const;
+  const answer = (level: number, target: PcCatalogOptionDetail, key = `new-${target.id}`) =>
+    ({ key: `optionalfeatureProgression-1-${level}`, selections: [{ key, label: target.name, catalogId: target.id }] });
+  const picked = (id: string, target: PcCatalogOptionDetail, level: number, patch: Partial<PcFeature> = {}): PcFeature => ({
+    id: id as PcFeatureId, name: target.name, source: { name: target.name, catalogId: target.id, catalogRevision: 1 }, category: "class",
+    level, classId: ID, acquiredAtLevel: level, from: { ref: SUB, choice: `optionalfeatureProgression-1-${level}` }, choices: [], paragraphs: [`${target.name}.`], ...patch,
+  });
+  /** Monk 6 on revision 1, with Attunement picked at 3 (renamed and annotated by the player) and Water Whip at 6. */
+  const monk = (patch: Partial<PcClass> = {}, features: PcFeature[] = []): PcBuild => withClass(classOf({
+    level: 6, subclass: { name: "Way of the Four Elements", catalogId: 900, catalogRevision: 1, choices: [answer(3, attunement), answer(6, whip)] }, ...patch,
+  }), { features: [
+    picked("f-att", attunement, 3, { name: "Wind and Wave", paragraphs: ["My own notes."], poolIds: [] }),
+    picked("f-whip", whip, 6), ...features,
+  ] });
+  const plain = (build: PcBuild) => build.features.map(feature => [feature.id, feature.name, feature.level, feature.from?.choice ?? "grant"]);
+
+  test("the picked feature stays once as the grant with its identity and edits; only its answer goes and the free pick reopens", () => {
+    const before = monk();
+    const next = tradition(2, [granted()]);
+    expect(pcPicksNowGranted(before, SUB, next)).toEqual([{
+      choiceKey: "optionalfeatureProgression-1-3", selection: answer(3, attunement).selections[0], featureId: "f-att", level: 3,
+      message: "Elemental Disciplines: Way of the Four Elements now grants Elemental Attunement, which stays as that grant and no longer counts as a pick. Choose another.",
+    }]);
+    const after = refreshPcOrigin(before, SUB, next)!;
+    expect(after.classes[0].subclass).toMatchObject({ catalogRevision: 2, choices: [answer(6, whip)] });
+    expect(plain(after)).toEqual([["f-att", "Wind and Wave", 3, "grant"], ["f-whip", "Water Whip", 6, "optionalfeatureProgression-1-6"]]);
+    expect(after.features[0]).toEqual({ ...before.features[0], from: undefined });
+    expect(after.features[0]).not.toHaveProperty("from");
+
+    // The plan holds the grant (no second copy) and asks the level-3 pick again, without Attunement.
+    const lines = resolveAcquirePlan(next, { build: after, entity, classId: ID, characterLevel: 6, selections: after.classes[0].subclass?.choices }).lines;
+    expect(lines.find(line => line.key === "900:feature:901")).toMatchObject({ alreadyPresent: true, level: 3 });
+    expect(lines.filter(line => line.apply?.kind === "feature" && !line.alreadyPresent)).toEqual([]);
+    expect(lines.find(line => line.key === "900:feature:choice.optionalfeatureProgression-1-3")).toMatchObject({ unticked: "choice" });
+    expect(lines.find(line => line.key === "900:feature:choice.optionalfeatureProgression-1-6")).toBeUndefined();
+
+    // A repeat refresh finds nothing more to do and adds nothing.
+    expect(pcPicksNowGranted(after, SUB, next)).toEqual([]);
+    expect(refreshPcOrigin(after, SUB, next)).toEqual(after);
+
+    // A different discipline then answers level 3 as a pick of its own.
+    const answered = acquireWith(next, pcWithOriginAnswers(after, SUB, [answer(3, fangs)]), [fangs, attunement, whip]);
+    expect(plain(answered)).toEqual([["f-att", "Wind and Wave", 3, "grant"], ["f-whip", "Water Whip", 6, "optionalfeatureProgression-1-6"],
+      [expect.any(String), "Fangs of the Fire Snake", 3, "optionalfeatureProgression-1-3"]]);
+  });
+
+  test("another answer in the same choice stays, and the class's own same-keyed pick and an independent copy are untouched", () => {
+    const own = picked("f-own", attunement, 3, { from: { ref: `class:${ID}`, choice: "optionalfeatureProgression-1-3" } });
+    const loose = { ...picked("f-loose", attunement, 3), from: undefined, classId: undefined };
+    const before = monk({
+      origin: { name: "Monk", catalogId: 10, choices: [answer(3, attunement, "own")] },
+      subclass: { name: "Way of the Four Elements", catalogId: 900, catalogRevision: 1, choices: [
+        { key: "optionalfeatureProgression-1-3", selections: [answer(3, fangs).selections[0], answer(3, attunement).selections[0]] }, answer(6, whip)] },
+    }, [own, loose, picked("f-fangs", fangs, 3)]);
+    const after = refreshPcOrigin(before, SUB, { ...tradition(2, [granted()]), choices: [{ ...pickAt(3), count: 2 }, pickAt(6)] })!;
+    expect(after.classes[0].subclass?.choices).toEqual([{ key: "optionalfeatureProgression-1-3", selections: [answer(3, fangs).selections[0]] }, answer(6, whip)]);
+    expect(after.classes[0].origin.choices).toEqual([answer(3, attunement, "own")]);
+    expect(plain(after)).toEqual([["f-att", "Wind and Wave", 3, "grant"], ["f-whip", "Water Whip", 6, "optionalfeatureProgression-1-6"],
+      ["f-own", "Elemental Attunement", 3, "optionalfeatureProgression-1-3"], ["f-loose", "Elemental Attunement", 3, "grant"],
+      ["f-fangs", "Fangs of the Fire Snake", 3, "optionalfeatureProgression-1-3"]]);
+    expect(after.features.find(feature => feature.id === "f-loose")).toEqual(loose);
+  });
+
+  test.each<[string, PcCatalogReference[], Partial<PcClass>?]>([
+    ["a hidden grant", [{ ...granted(), option: { ...attunement, hidden: true } }]],
+    ["no grant (a missing target)", []],
+    ["a grant the class has not reached", [granted(11)]],
+    ["a grant of another family", [granted(3, discipline(901, "Elemental Attunement", ["MV:B"]))]],
+    ["another option of the same name", [granted(3, discipline(950, "Elemental Attunement"))]],
+    ["a feature link only", [{ relation: "feature", option: attunement, level: 3 }]],
+  ])("%s keeps the pick and its answer", (_, references) => {
+    const before = monk();
+    expect(pcPicksNowGranted(before, SUB, tradition(2, references))).toEqual([]);
+    const after = refreshPcOrigin(before, SUB, tradition(2, references))!;
+    expect(after.classes[0].subclass?.choices).toEqual(before.classes[0].subclass?.choices);
+    expect(after.features).toEqual(before.features);
+  });
+
+  test("a grant at an earlier level than the pick places the kept feature at the grant's level", () => {
+    const after = refreshPcOrigin(monk(), SUB, tradition(2, [granted(3, whip)]))!;
+    expect(after.classes[0].subclass?.choices).toEqual([answer(3, attunement)]);
+    expect(plain(after)).toEqual([["f-att", "Wind and Wave", 3, "optionalfeatureProgression-1-3"], ["f-whip", "Water Whip", 3, "grant"]]);
+  });
+
+  function acquireWith(detail: PcCatalogOptionDetail, build: PcBuild, targets: PcCatalogOptionDetail[]): PcBuild {
+    const input = { build, entity, classId: ID, characterLevel: 6, selections: build.classes[0].subclass?.choices };
+    const { lines } = resolveAcquirePlan(detail, input);
+    let next = 0;
+    return applyAcquireLines(detail, input, lines, {
+      options: new Map([detail, ...targets].map(entry => [entry.id, entry])), spells: new Map(), newId: prefix => `${prefix}-new-${next += 1}`,
+    }).build;
+  }
 });

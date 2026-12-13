@@ -229,7 +229,7 @@ export function useFeatureEditing(feature: PcFeature, onRemoved: () => void): Fe
       </Button>
     ),
     panel: editing === "details" ? (
-      <PcFeatureEditor feature={feature} definitions={definitions} onClose={close} returnFocusRef={triggerRef}
+      <PcFeatureEditor feature={feature} definitions={definitions} owner={option?.status === "ready" ? option.data : undefined} onClose={close} returnFocusRef={triggerRef}
         renderFeedback={save => <SaveFeedback save={save} />}
         removal={<RemoveSection feature={feature} onRemoved={onRemoved} />} />
     ) : editing && (

@@ -502,7 +502,8 @@ describe('05-R1: a Battle Master picks from the whole visible maneuver family at
 // Step 05-R4. The pinned 2014 Way of the Four Elements (class-monk.json: Elemental Disciplines ED 2/3/4/5 at 3/6/11/17,
 // required Elemental Attunement at 3; subclassFeature Elemental Disciplines lists the disciplines, count 2), trimmed.
 /** `disciplines`: the ED options the input has (by default all four; Elemental Attunement stays required and listed either way). */
-function fourElementsInputs(disciplines = ['Elemental Attunement', 'Fangs of the Fire Snake', 'Fist of Unbroken Air', 'Water Whip']) {
+/** `granting: false`: an earlier version of the tradition without the required Attunement, whose first pick is two free disciplines. */
+function fourElementsInputs(disciplines = ['Elemental Attunement', 'Fangs of the Fire Snake', 'Fist of Unbroken Air', 'Water Whip'], granting = true) {
   const fe = { className: 'Monk', classSource: 'PHB', subclassShortName: 'Four Elements', subclassSource: 'PHB', source: 'PHB' };
   const listed = ['Elemental Attunement', 'Fangs of the Fire Snake', 'Fist of Unbroken Air', 'Water Whip'];
   return {
@@ -511,7 +512,8 @@ function fourElementsInputs(disciplines = ['Elemental Attunement', 'Fangs of the
         classFeatures: [{ classFeature: 'Monastic Tradition|Monk||3', gainSubclassFeature: true }] }],
       subclass: [{
         name: 'Way of the Four Elements', shortName: 'Four Elements', source: 'PHB', className: 'Monk', classSource: 'PHB',
-        optionalfeatureProgression: [{ name: 'Elemental Disciplines', featureType: ['ED'], progression: { 3: 2, 6: 3, 11: 4, 17: 5 }, required: { 3: ['Elemental Attunement|PHB'] } }],
+        optionalfeatureProgression: [{ name: 'Elemental Disciplines', featureType: ['ED'], progression: { 3: 2, 6: 3, 11: 4, 17: 5 },
+          ...(granting ? { required: { 3: ['Elemental Attunement|PHB'] } } : {}) }],
         subclassFeatures: ['Way of the Four Elements|Monk||Four Elements||3'],
       }],
       classFeature: [{ name: 'Monastic Tradition', source: 'PHB', className: 'Monk', classSource: 'PHB', level: 3, entries: ['Choose a monastic tradition.'] }],
@@ -533,11 +535,15 @@ const GRANTED = 'Way of the Four Elements grants Elemental Attunement already: c
 const UNAVAILABLE = 'The option is not available.';
 
 /** The Four Elements import in a fresh campaign, a player's Monk to save (as the GM) and read back, and what a test needs around them. */
-async function fourElementsWorld(disciplines?: string[]) {
-  const plan = buildPcCatalogImportPlan(fourElementsInputs(disciplines), createSourceFilter({ exclude: [], only: ['PHB'] }));
-  expect(plan.invalid).toEqual([]);
-  const imported = await import5eToolsPcCatalog(plan, { revision: 'catalog-effects-05-r5', mode: 'upsert', continueOnError: false, force: false });
-  expect(imported.failed).toEqual([]);
+async function fourElementsWorld(disciplines?: string[], granting = true) {
+  /** An unforced upsert of the tradition as given, as a later catalog update would bring it. */
+  const importTradition = async (grants: boolean, revision: string) => {
+    const plan = buildPcCatalogImportPlan(fourElementsInputs(disciplines, grants), createSourceFilter({ exclude: [], only: ['PHB'] }));
+    expect(plan.invalid).toEqual([]);
+    const imported = await import5eToolsPcCatalog(plan, { revision, mode: 'upsert', continueOnError: false, force: false });
+    expect(imported.failed).toEqual([]);
+  };
+  await importTradition(granting, 'catalog-effects-05-r5');
 
   const http = createHttpAgent();
   const [gm, player] = await Promise.all([createGm(), createPlayer()]);
@@ -589,16 +595,16 @@ async function fourElementsWorld(disciplines?: string[]) {
     .map(feature => [feature.name, feature.from?.choice ?? 'granted']);
   const monk = await detail('class', 'Monk');
   const tradition = await detail('subclass', 'Way of the Four Elements');
-  /** The Monk at `level` with the tradition, answering `selections`: the save body for the build `from`. */
-  const atLevel = (from: PcSheet, level: number, selections: PcFeatureChoice[]) => {
+  /** The Monk at `level` with the tradition (`owner`, its current read), answering `selections`: the save body for the build `from`. */
+  const atLevel = (from: PcSheet, level: number, selections: PcFeatureChoice[], owner = tradition) => {
     const build: PcBuild = { ...from.build, startingClassId: MONK, levels: records(level),
       classes: [{ id: MONK, origin: from.build.classes[0]?.origin ?? pcBuildOrigin(monk), subclass: from.build.classes[0]?.subclass ?? pcBuildOrigin(tradition), level, hitDie: 8 }] };
     return { expectedRevision: from.revisions.build, build, acquire: [
       request(monk, build, from.entity, { classId: MONK, classLevel: level }),
-      request(tradition, build, from.entity, { classId: MONK, classLevel: level, ...(selections.length ? { selections } : {}) }),
+      request(owner, build, from.entity, { classId: MONK, classLevel: level, ...(selections.length ? { selections } : {}) }),
     ] };
   };
-  return { http, gm, player, campaign, idOf, byId, detail, hide, homebrew, discipline, read, save, refused, command, request, answer, disciplinesOf, monk, tradition, atLevel };
+  return { http, gm, player, campaign, idOf, byId, detail, hide, homebrew, discipline, read, save, refused, command, request, answer, disciplinesOf, monk, tradition, atLevel, importTradition };
 }
 
 const shapeOf = (option: PcCatalogOptionDetail) => ({
@@ -684,6 +690,98 @@ describe('05-R4/R5/R6: Way of the Four Elements grants Elemental Attunement once
     const fangs = await world.detail('optionalFeature', 'Fangs of the Fire Snake');
     const sheet = await world.save(world.atLevel(await world.read(), 3, [world.answer(3, fangs)]));
     expect(world.disciplinesOf(sheet)).toEqual([['Fangs of the Fire Snake', 'optionalfeatureProgression-1-3']]);
+  });
+
+  test('05-R4: an explicit subclass refresh to a version granting a held free Attunement keeps it once as the grant and reopens level 3', async () => {
+    // Revision 1 grants nothing: Attunement is a valid free pick at 3 (one of two), Water Whip answers 6.
+    const world = await fourElementsWorld(undefined, false);
+    const { detail, save, refused, answer, disciplinesOf, atLevel } = world;
+    const [attunement, fangs, whip] = await Promise.all(['Elemental Attunement', 'Fangs of the Fire Snake', 'Water Whip'].map(name => detail('optionalFeature', name)));
+    expect(shapeOf(world.tradition)).toEqual({ grants: [], picks: [['optionalfeatureProgression-1-3', 'optionalFeature', 2, ['ED']], ...FAMILY_PICKS.slice(1)] });
+    let sheet = await save(atLevel(await world.read(), 6, [answer(3, attunement), answer(6, whip)]));
+    expect(disciplinesOf(sheet)).toEqual([['Elemental Attunement', 'optionalfeatureProgression-1-3'], ['Water Whip', 'optionalfeatureProgression-1-6']]);
+    // Another owner's answer naming Attunement (a homebrew feat's own pick) is independent of the tradition.
+    const student = await world.homebrew({ kind: 'feat', name: 'Element Student',
+      choices: [{ kind: 'optionalFeature', key: 'optionalfeatureProgression-1-*', label: 'Elemental Disciplines', count: 1, filter: { families: ['ED'] } }] });
+    sheet = await save({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [world.request(student, sheet.build, sheet.entity, { selections: [answer('*', attunement)] })] });
+    const studentAnswers = (from: PcSheet) => from.build.features.find(feature => feature.source.catalogId === student.id)?.choices
+      .map(choice => [choice.key, choice.selections.map(selection => selection.label)]);
+    expect(studentAnswers(sheet)).toEqual([['optionalfeatureProgression-1-*', ['Elemental Attunement']]]);
+    const picked = sheet.build.features.find(feature => feature.source.catalogId === attunement.id)!;
+
+    // The catalog update: Attunement becomes the tradition's required level-3 grant, one free pick at 3.
+    await world.importTradition(true, 'catalog-effects-05-r4-final');
+    const tradition = await detail('subclass', 'Way of the Four Elements');
+    expect(shapeOf(tradition)).toEqual({ grants: [['Elemental Attunement', 3]], picks: FAMILY_PICKS });
+    sheet = await world.read();
+    expect(sheet.catalogStates?.[`subclass:${MONK}`]).toBe('changed');
+
+    const refresh = async (from: PcSheet) => {
+      const response = await world.command({ kind: 'refreshOrigin', originRef: `subclass:${MONK}`, expected: { build: from.revisions.build } });
+      expect(response.body.details ?? []).toEqual([]);
+      expect(response.status).toBe(200);
+      return response.body as PcSheet;
+    };
+    const answered = await refresh(sheet);
+    expect(answered.refreshIssues).toEqual([{ field: 'choices.optionalfeatureProgression-1-3',
+      message: 'Elemental Disciplines: Way of the Four Elements now grants Elemental Attunement, which stays as that grant and no longer counts as a pick. Choose another.' }]);
+    expect(disciplinesOf(answered)).toEqual([['Elemental Attunement', 'granted'], ['Water Whip', 'optionalfeatureProgression-1-6']]);
+
+    // The player's scoped read: one copy, the same feature, its answer gone and level 3 open again; the other owner's answer stays.
+    sheet = await world.read();
+    expect(sheet).not.toHaveProperty('refreshIssues');
+    expect(sheet.catalogStates?.[`subclass:${MONK}`]).not.toBe('changed');
+    expect(disciplinesOf(sheet)).toEqual([['Elemental Attunement', 'granted'], ['Water Whip', 'optionalfeatureProgression-1-6']]);
+    expect(sheet.build.features.find(feature => feature.id === picked.id)).toEqual({ ...picked, from: undefined });
+    expect(sheet.build.features.find(feature => feature.id === picked.id)).not.toHaveProperty('from');
+    expect(sheet.build.classes[0].subclass?.choices?.map(choice => choice.key)).toEqual(['optionalfeatureProgression-1-6']);
+    expect(studentAnswers(sheet)).toEqual([['optionalfeatureProgression-1-*', ['Elemental Attunement']]]);
+    const lines = resolveAcquirePlan(tradition, { build: sheet.build, entity: sheet.entity, classId: MONK, characterLevel: 6, selections: sheet.build.classes[0].subclass?.choices }).lines;
+    expect(lines.find(line => line.key === `${tradition.id}:feature:${attunement.id}`)).toMatchObject({ alreadyPresent: true });
+    expect(lines.filter(line => line.key.includes('choice.optionalfeatureProgression')).map(line => [line.key.split(':').pop(), line.unticked ?? line.alreadyPresent])).toEqual([
+      ['choice.optionalfeatureProgression-1-3', 'choice'], [`choice.optionalfeatureProgression-1-6.${whip.id}`, true],
+    ]);
+
+    // A repeat refresh reports and adds nothing.
+    const again = await refresh(sheet);
+    expect(again).not.toHaveProperty('refreshIssues');
+    sheet = await world.read();
+    expect(disciplinesOf(sheet)).toEqual([['Elemental Attunement', 'granted'], ['Water Whip', 'optionalfeatureProgression-1-6']]);
+
+    // Attunement cannot answer level 3 again; a different discipline can.
+    await refused(atLevel(sheet, 6, [answer(3, attunement), answer(6, whip)], tradition), GRANTED);
+    sheet = await save(atLevel(sheet, 6, [answer(3, fangs), answer(6, whip)], tradition));
+    expect(disciplinesOf(sheet)).toEqual([['Elemental Attunement', 'granted'], ['Water Whip', 'optionalfeatureProgression-1-6'], ['Fangs of the Fire Snake', 'optionalfeatureProgression-1-3']]);
+    expect(sheet.build.features.filter(feature => feature.source.catalogId === attunement.id).map(feature => feature.id)).toEqual([picked.id]);
+
+    // Grant timing: Undo to 3 keeps the grant and the level-3 pick; removing the tradition takes all of them.
+    const catalog = new Map([world.monk, tradition, attunement, fangs, whip, student,
+      ...await Promise.all([['subclassFeature', 'Way of the Four Elements'], ['subclassFeature', 'Elemental Disciplines'], ['classFeature', 'Monastic Tradition']].map(([kind, name]) => detail(kind, name)))]
+      .map(option => [option.id, option]));
+    const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 4 }, catalog);
+    sheet = await save({ expectedRevision: sheet.revisions.build, build: undo.build, entity: undo.entity });
+    expect(disciplinesOf(sheet)).toEqual([['Elemental Attunement', 'granted'], ['Fangs of the Fire Snake', 'optionalfeatureProgression-1-3']]);
+    const removed = resolveChangePlan(sheet, { kind: 'subclass', classId: MONK }, catalog);
+    sheet = await save({ expectedRevision: sheet.revisions.build, build: removed.build, entity: removed.entity });
+    expect(disciplinesOf(sheet)).toEqual([]);
+    expect(studentAnswers(sheet)).toEqual([['optionalfeatureProgression-1-*', ['Elemental Attunement']]]);
+  });
+
+  test('05-R4: when the new grant is hidden from the campaign, the refresh names nothing and keeps the pick and its answer', async () => {
+    const world = await fourElementsWorld(undefined, false);
+    const attunement = await world.detail('optionalFeature', 'Elemental Attunement');
+    let sheet = await world.save(world.atLevel(await world.read(), 3, [world.answer(3, attunement)]));
+    await world.importTradition(true, 'catalog-effects-05-r4-final');
+    await world.hide(attunement.id);
+    const response = await world.command({ kind: 'refreshOrigin', originRef: `subclass:${MONK}`, expected: { build: sheet.revisions.build } }).expect(200);
+    expect(response.body).not.toHaveProperty('refreshIssues');
+    expect(JSON.stringify(response.body)).not.toContain('now grants');
+    // The GM's read shows what is stored (a player's read redacts the hidden link).
+    sheet = (await asToken(world.http.get(`/api/dnd5e/entities/${sheet.entity.templateId}/pc-sheet?campaignId=${world.campaign.id}`), world.gm.token).expect(200)).body as PcSheet;
+    expect(world.disciplinesOf(sheet)).toEqual([['Elemental Attunement', 'optionalfeatureProgression-1-3']]);
+    expect(sheet.build.classes[0].subclass?.choices?.map(choice => [choice.key, choice.selections.map(selection => selection.catalogId)]))
+      .toEqual([['optionalfeatureProgression-1-3', [attunement.id]]]);
   });
 
   test('a refresh drops a held pick its option has since granted outright, and a new save refuses it', async () => {
