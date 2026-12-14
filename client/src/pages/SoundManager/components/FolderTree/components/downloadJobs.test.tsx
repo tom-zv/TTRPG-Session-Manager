@@ -8,13 +8,27 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
-import type { DownloadJobDTO } from "shared/DTO/audio/files.js";
+import type { AudioFileDTO, DownloadJobDTO } from "shared/DTO/audio/files.js";
 import type { DownloadEventType } from "shared/DTO/downloadEvents.js";
 import type { Folder } from "../types.js";
 import { DOWNLOAD_CLEAR_MS } from "../hooks/useDownloadProgress.js";
 import FolderTree from "./FolderTree.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+
+// Every jobs read the hook starts, so a test can wait for exactly that read to be handled.
+const tracked = vi.hoisted(() => ({ reads: [] as Promise<unknown>[] }));
+vi.mock("../../../api/files/fileApi.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../api/files/fileApi.js")>();
+  return {
+    ...actual,
+    getDownloadJobs: () => {
+      const read = actual.getDownloadJobs();
+      tracked.reads.push(read);
+      return read;
+    },
+  };
+});
 
 const folders: Folder[] = [
   { id: 1, name: "audio", type: "root", parentId: null },
@@ -23,6 +37,7 @@ const folders: Folder[] = [
 ];
 
 let jobs: DownloadJobDTO[];
+let serverFiles: AudioFileDTO[];
 let fileReads: number;
 let posts: { files: { name: string; url: string; folder_id: number }[] }[];
 let nextJob: number;
@@ -32,12 +47,14 @@ beforeEach(() => {
   installLayoutApis();
   resetFakeSockets();
   jobs = [];
+  serverFiles = [];
+  tracked.reads.length = 0;
   fileReads = 0;
   posts = [];
   nextJob = 0;
   startFailure = null;
   server.use(
-    http.get("/api/audio/files", () => { fileReads++; return json([]); }),
+    http.get("/api/audio/files", () => { fileReads++; return json(serverFiles); }),
     http.get("/api/audio/folders", () => json(folders)),
     http.get("/api/audio/downloads", () => json({ jobs })),
     http.post("/api/audio/files/download-urls", async ({ request }) => {
@@ -218,21 +235,110 @@ test("a job that finished before the first connection is marked once the socket 
   expect(await screen.findByText("Finished while disconnected")).toBeVisible();
 });
 
-test("a delayed mount answer cannot bring back a job that a later read found finished", async () => {
-  let releaseFirst!: () => void;
-  const first = new Promise<void>((resolve) => { releaseFirst = resolve; });
-  let reads = 0;
+/** Hold every jobs read until the test answers it. `gates[n]` answers the n-th read. */
+function holdJobReads() {
+  const gates: ((answer: DownloadJobDTO[]) => void)[] = [];
   server.use(http.get("/api/audio/downloads", async () => {
-    if (++reads === 1) { await first; return json({ jobs: [{ jobId: "old", folderId: 3, state: "running", index: 0, total: 1 }] }); }
-    return json({ jobs: [] });
+    const answer = await new Promise<DownloadJobDTO[]>((resolve) => { gates.push(resolve); });
+    return json({ jobs: answer });
   }));
+  return gates;
+}
+
+/** Wait until the n-th jobs read has been answered and the hook has handled it. */
+async function settleRead(n: number) {
+  await act(async () => { await Promise.allSettled([tracked.reads[n]]); });
+}
+
+const listedOnce = (index: number): DownloadJobDTO => ({ jobId: "old", folderId: 3, state: "running", index, total: 1 });
+
+test("mount and connect reads that overlap answer in order: the job is found, then marked finished", async () => {
+  const gates = holdJobReads();
+  await renderTree();
+  const socket = fakeSocket("/download");
+  socket.serverConnect();
+  await waitFor(() => expect(gates).toHaveLength(2));
+  const readsBefore = fileReads;
+
+  gates[0]([listedOnce(0)]);
+  await settleRead(0);
+  expect(screen.getByText("Downloading 0 of 1")).toBeVisible();
+  gates[1]([]);
+  await settleRead(1);
+  expect(screen.getByText("Finished while disconnected")).toBeVisible();
+  expect(screen.queryByText("Downloading 0 of 1")).toBeNull();
+  await waitFor(() => expect(fileReads).toBe(readsBefore + 1));
+});
+
+test("mount and connect reads that overlap answer reversed: the older answer is dropped", async () => {
+  const gates = holdJobReads();
   await renderTree();
   fakeSocket("/download").serverConnect();
-  await waitFor(() => expect(reads).toBe(2));
-  await act(async () => { await Promise.resolve(); });
-  releaseFirst();
-  await act(async () => { await first; await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await waitFor(() => expect(gates).toHaveLength(2));
+  const readsBefore = fileReads;
+
+  gates[1]([]);
+  await settleRead(1);
+  gates[0]([listedOnce(0)]);
+  await settleRead(0);
   expect(screen.queryByText("Downloading 0 of 1")).toBeNull();
+  expect(screen.queryByText("Finished while disconnected")).toBeNull();
+  expect(fileReads).toBe(readsBefore);
+});
+
+const fileDto = (id: number, name: string): AudioFileDTO => ({
+  id, type: "audio", name, audioType: "ambience", duration: 60, path: `audio/ambience/${name}.mp3`,
+  folderId: 3, position: id, addedAt: now,
+});
+
+/** A playlist of four at 0 whose first file (Rain) was saved while the socket was down. */
+async function missedRainWhileAway() {
+  const user = userEvent.setup();
+  await renderTree();
+  const socket = fakeSocket("/download");
+  socket.serverConnect();
+  publish("DownloadJobState", { jobId: "list", state: "running" });
+  publish("DownloadMetadata", { jobId: "list", totalFiles: 4 });
+  await screen.findByText("Downloading 0 of 4");
+  socket.serverDisconnect();
+  const rain = fileDto(11, "Rain");
+  const fog = fileDto(12, "Fog");
+  serverFiles = [rain, fog];
+  const gates = holdJobReads();
+  const readsBefore = fileReads;
+  socket.serverConnect();
+  await waitFor(() => expect(gates).toHaveLength(1));
+  const readIndex = tracked.reads.length - 1;
+  return { user, gates, fog, readsBefore, readIndex };
+}
+
+async function expectBothFiles(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(row("ambience"));
+  await user.click(await screen.findByRole("treeitem", { name: "Weather" }));
+  expect(await screen.findByText("Rain")).toBeVisible();
+  expect(screen.getByText("Fog")).toBeVisible();
+}
+
+test("a file missed while away appears when the snapshot arrives before the next socket file", async () => {
+  const { user, gates, fog, readsBefore, readIndex } = await missedRainWhileAway();
+  gates[0]([{ jobId: "list", folderId: 3, state: "running", index: 1, total: 4 }]);
+  await settleRead(readIndex);
+  await waitFor(() => expect(fileReads).toBe(readsBefore + 1));
+  publish("DownloadProgress", { jobId: "list", fileIndex: 2, totalFiles: 4, file: fog });
+  expect(await screen.findByText("Downloading 2 of 4")).toBeVisible();
+  await expectBothFiles(user);
+  expect(fileReads).toBe(readsBefore + 1);
+});
+
+test("a file missed while away appears when the next socket file beats the snapshot", async () => {
+  const { user, gates, fog, readsBefore, readIndex } = await missedRainWhileAway();
+  publish("DownloadProgress", { jobId: "list", fileIndex: 2, totalFiles: 4, file: fog });
+  await waitFor(() => expect(fileReads).toBe(readsBefore + 1));
+  gates[0]([{ jobId: "list", folderId: 3, state: "running", index: 1, total: 4 }]);
+  await settleRead(readIndex);
+  expect(screen.getByText("Downloading 2 of 4")).toBeVisible();
+  await expectBothFiles(user);
+  expect(fileReads).toBe(readsBefore + 1);
 });
 
 test("a failed jobs read is tried again without another disconnect", async () => {

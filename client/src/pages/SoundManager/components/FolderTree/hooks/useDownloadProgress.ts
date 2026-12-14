@@ -68,9 +68,14 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
   const progressRef = useRef<NestedProgressMap>({});
   // Jobs whose end event was seen, so a late jobs read cannot bring one back.
   const endedJobs = useRef(new Set<string>());
-  // The order entries were created in, to tell an entry from before a jobs read from one after it.
+  // Where each entry came from, in a counter that every local start and socket-created entry
+  // advances. An entry found by a jobs read takes that read's start, so a snapshot cannot make
+  // an old job look newer than a read that began after it.
   const entryOrder = useRef(new Map<string, number>());
   const orderCounter = useRef(0);
+  // Per job: the item numbers whose events arrived, and how far items are known to be accounted for.
+  const receivedItems = useRef(new Map<string, Set<number>>());
+  const syncedThrough = useRef(new Map<string, number>());
   const clearTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const update = useCallback((change: (current: NestedProgressMap) => NestedProgressMap) => {
@@ -79,6 +84,30 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
     progressRef.current = next;
     setFolderDownloadProgressState(next);
   }, []);
+
+  /**
+   * Note that a job is known to have reached item `reached` (1-based), from an event or a jobs
+   * read. When an item below it never arrived as an event, the library missed a file: returns true
+   * once for that gap. Works the same whichever of the two sources reports first.
+   */
+  const observeProgress = useCallback((jobId: string, reached: number): boolean => {
+    const synced = syncedThrough.current.get(jobId) ?? 0;
+    if (reached <= synced) return false;
+    syncedThrough.current.set(jobId, reached);
+    const received = receivedItems.current.get(jobId);
+    for (let item = synced + 1; item <= reached; item++) {
+      if (!received?.has(item)) return true;
+    }
+    return false;
+  }, []);
+
+  /** Record an item event, then check it against what the job is known to have reached. */
+  const noteItemEvent = useCallback((jobId: string, item: number) => {
+    const received = receivedItems.current.get(jobId) ?? new Set<number>();
+    received.add(item);
+    receivedItems.current.set(jobId, received);
+    if (observeProgress(jobId, item)) onLibraryStale();
+  }, [observeProgress, onLibraryStale]);
 
   /** Change one entry, creating it first when an event comes before the HTTP answer. */
   const patchEntry = useCallback((
@@ -111,6 +140,7 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
           const payload = event.payload as unknown as DownloadProgressDTO<AudioFileDTO>;
           // Convert DTO to UI model and notify parent
           onFileCreated(payload.file);
+          noteItemEvent(payload.jobId, payload.fileIndex);
           patchEntry(payload.file.folderId, payload.jobId, (current) => ({
             ...current,
             jobId: payload.jobId,
@@ -173,6 +203,7 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
             title: payload.title,
             url: payload.url,
           };
+          noteItemEvent(payload.jobId, payload.fileIndex);
           patchEntry(payload.folderId, payload.jobId, (current) => ({
             complete: false,
             ...current,
@@ -203,7 +234,7 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
         }
       }
     },
-    [onFileCreated, patchEntry]
+    [onFileCreated, patchEntry, noteItemEvent]
   );
 
   // Set up event listeners for download events
@@ -231,9 +262,13 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
           if (entry.complete || entry.jobError) continue;
           const job = listed.get(jobId);
           if (job) {
-            if (job.index > entry.index) missedProgress = true;
+            if (observeProgress(jobId, job.index)) missedProgress = true;
             next[Number(folderKey)][jobId] = {
-              ...entry, state: job.state, index: Math.max(entry.index, job.index), total: job.total,
+              ...entry,
+              // A snapshot taken earlier can arrive after newer events: never step back.
+              state: entry.state === "running" ? "running" : job.state,
+              index: Math.max(entry.index, job.index),
+              total: Math.max(entry.total, job.total),
             };
           } else if ((entryOrder.current.get(jobId) ?? 0) <= readStartedAfter) {
             endedWhileAway = true;
@@ -245,8 +280,9 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
       }
       for (const job of jobs) {
         if (endedJobs.current.has(job.jobId) || next[job.folderId]?.[job.jobId]) continue;
-        entryOrder.current.set(job.jobId, ++orderCounter.current);
-        if (job.index > 0) missedProgress = true;
+        // Found by a read, not started during one: it is as old as the read that found it.
+        entryOrder.current.set(job.jobId, readStartedAfter);
+        if (observeProgress(job.jobId, job.index)) missedProgress = true;
         next[job.folderId] = {
           ...next[job.folderId],
           [job.jobId]: { jobId: job.jobId, index: job.index, total: job.total, complete: false, state: job.state },
@@ -256,7 +292,7 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
     });
     // Files saved while away never arrive as events, and a playlist's end carries no file.
     if (endedWhileAway || missedProgress) onLibraryStale();
-  }, [update, onLibraryStale]);
+  }, [update, onLibraryStale, observeProgress]);
 
   // Read the jobs on mount and on every connection, the first included: events sent while the socket was down are gone.
   useEffect(() => {
