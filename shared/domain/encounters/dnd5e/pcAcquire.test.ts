@@ -7,6 +7,7 @@ import {
   applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
   pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
+  pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
@@ -1415,6 +1416,34 @@ describe("exclusive packages (14b)", () => {
     expect(next.background?.applied).toEqual(["prior.skill:investigation"]);
     expect(next.features.map(feature => feature.id)).toEqual(["feature-x"]);
   });
+
+  test("a package feat left behind goes, while one whose text the player changed stays theirs, no longer the pick (14b-R1, design §1)", () => {
+    const detail = rewarded(lucky, initiate, skilled);
+    const copy = (id: string, target: ReturnType<typeof feat>, patch: Partial<PcFeature> = {}): PcFeature => ({ id: id as PcFeatureId, name: target.name, category: "feat",
+      paragraphs: [], source: { name: target.name, catalogId: target.id }, choices: [], from: { ref: "background", choice: "feats-1" }, ...patch });
+    const held = (feature: PcFeature): PcBuild => ({ ...start(detail, [pick("branch.feats", "feats-1")]), features: [feature, { ...copy("independent", lucky), from: undefined }] });
+    const switchTo = (build: PcBuild) => {
+      const answers = [pick("branch.feats", "feats-3")];
+      return pcWithoutDisplacedBranches({ build: pcWithOriginAnswers(build, "background", answers), entity }, "background", detail,
+        pcSelectedBranches(detail, answers, build.background?.choices), { answers }).build.features;
+    };
+    expect(switchTo(held(copy("taken", lucky))).map(feature => feature.id)).toEqual(["independent"]);
+    const edited = switchTo(held(copy("taken", lucky, { paragraphs: ["My luck."], sourceParagraphs: ["Lucky rules."] })));
+    expect(edited.map(feature => [feature.id, feature.from])).toEqual([["taken", undefined], ["independent", undefined]]);
+  });
+
+  test("Another feat stands in for Rewarded's whole package and counts nothing; House Agent's quotas follow the selected house (14b-R5, R6)", () => {
+    const detail = rewarded(lucky, initiate, skilled);
+    const question = pcBranchChoices(detail)[0];
+    expect(pcChoiceReplacedByCustom(detail, question, { feat: "f" as PcFeatureId })).toBe(true);
+    expect(pcChoiceReplacedByCustom(detail, question, { skills: [] })).toBe(false);
+    const custom = { ...start(detail, [pick("branch.feats", "feats-1")]), background: { ...start(detail).background!, choices: [pick("branch.feats", "feats-1")], custom: { feat: "f" as PcFeatureId } } };
+    expect(pcAcquireChoices(detail, { build: custom, characterLevel: 1 })).toEqual([]);
+    expect(resolveAcquirePlan(detail, { build: custom, characterLevel: 1 }).lines.filter(line => line.apply?.kind === "feature")).toEqual([]);
+    expect(pcBackgroundGrantCounts(houseAgent, [pick("branch.house", "cannith")])).toEqual({ skills: 1, tools: 2 });
+    expect(pcBackgroundGrantCounts(houseAgent, [pick("branch.house", "orien")])).toEqual({ skills: 1, tools: 2 });
+    expect(pcBackgroundGrantCounts(houseAgent)).toEqual({ skills: 1, tools: 2 });
+  });
 });
 
 describe("lineage replacement (14b)", () => {
@@ -1480,6 +1509,23 @@ describe("lineage replacement (14b)", () => {
     const restored = pcWithLineageReplacement(replaced, halfElf, []);
     expect(restored.build.species?.applied).toBeUndefined();
     expect(pcAcquireChoices(halfElf, { build: restored.build, characterLevel: 1 }).map(choice => choice.key)).toEqual(["skill-1", "lineage"]);
+  });
+
+  test("a held Dragonborn whose STR was lowered to its base, or declined, records zero and gets none back (14b-R7)", () => {
+    const lowered = pcWithLineageReplacement({ build: species(dragonborn, { applied: ["fixed.str", "fixed.cha"] }), entity: { ...entity, abilityScores: { ...entity.abilityScores, str: 10, cha: 11 } } },
+      dragonborn, [draconblood]);
+    expect(lowered.build.species?.applied).toEqual(["fixed.cha", "replaced.ability-str=0"]);
+    const declined = pcWithLineageReplacement({ build: species(dragonborn, { applied: ["fixed.cha"] }), entity: { ...entity, abilityScores: { ...entity.abilityScores, str: 10, cha: 11 } } },
+      dragonborn, [draconblood]);
+    expect(declined.build.species?.applied).toEqual(["fixed.cha", "replaced.ability-str=0"]);
+    for (const replaced of [lowered, declined]) expect(pcWithLineageReplacement(replaced, dragonborn, []).entity.abilityScores.str).toBe(10);
+  });
+
+  test("a lineage the species' choice does not offer ends the chain: it replaces nothing of that species (14b-R8)", () => {
+    expect(pcLineageChain(halfElf, [descent.id, fleet.id], options).details.map(detail => detail.id)).toEqual([descent.id, fleet.id]);
+    expect(pcLineageChain(halfElf, [fleet.id], options)).toEqual({ details: [], known: true });
+    expect(pcLineageChain(dragonborn, [descent.id], options)).toEqual({ details: [], known: true });
+    expect(pcLineageChain(halfElf, [999], options).known).toBe(false);
   });
 
   test("a species taken with Draconblood records the replacement and applies CHA alone", () => {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import { toolChips } from "./BackgroundCustom.js";
+import type { PcBuild } from "shared/DTO/pcSheets/types.js";
+import { heldBesides, toolChips } from "./BackgroundCustom.js";
 
 const background = (id: number, name: string, patch: Partial<PcCatalogOptionDetail> = {}): PcCatalogOptionDetail => ({
   id, kind: "background", name, source: "IRONVALE", origin: "homebrew", sections: [], references: [], metadata: {}, choices: [], ...patch,
@@ -27,5 +28,22 @@ describe("the tools a custom tool part offers (owner's eye)", () => {
     const chips = labels(toolChips(undefined, ["Lamp oil kit"]));
     expect(chips).toEqual(expect.arrayContaining(["Smith's Tools", "Thieves' Tools", "Lamp oil kit"]));
     expect(chips.at(-1)).toBe("Lamp oil kit");
+  });
+});
+
+describe("the tools held besides a house's own (14b-R5)", () => {
+  const tool = (value: string, house: string) => ({ kind: "tool" as const, value, label: value, branch: { groupId: "house", alternativeId: house } });
+  const agent = background(90, "House Agent", { metadata: {
+    groups: [{ id: "house", label: "Your house", alternatives: [{ id: "cannith", label: "Cannith" }, { id: "phiarlan", label: "Phiarlan" }] }],
+    proficiencies: [tool("Tinker's Tools", "cannith"), tool("Disguise Kit", "phiarlan")],
+  } });
+  const build = (house: string) => ({
+    background: { name: "House Agent", catalogId: 90, choices: [{ key: "branch.house", selections: [{ key: house, label: house }] }] },
+    skills: {}, training: { tools: ["Tinker's Tools", "Disguise Kit"] },
+  }) as unknown as PcBuild;
+
+  test("only the selected house's tools are the background's: another house's held tool is the character's own", () => {
+    expect(heldBesides(build("cannith"), agent).tools).toEqual(["Disguise Kit"]);
+    expect(heldBesides(build("phiarlan"), agent).tools).toEqual(["Tinker's Tools"]);
   });
 });

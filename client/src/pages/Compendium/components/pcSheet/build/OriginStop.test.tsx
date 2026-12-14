@@ -766,6 +766,39 @@ describe("a Customize switch takes effect at once (F2)", () => {
     expect(save.acquire?.find(request => request.optionId === 85)?.keys).toEqual(expect.arrayContaining(["85:skill:performance", `85:feature:${STREET_MUSICIAN}`]));
   });
 
+  test("14b-R6: Another feat takes the place of a background's whole feat package: its question leaves the rows and Confirm acquires no package feat", async () => {
+    const user = userEvent.setup();
+    const feat = (id: number, name: string): PcCatalogOptionDetail => ({
+      id, kind: "feat", name, source: "PHB", origin: "imported", sections: [{ text: `${name} rules.` }], metadata: {}, choices: [], references: [],
+    });
+    const [lucky, skilled] = [feat(87, "Lucky"), feat(88, "Skilled")];
+    const identity = (target: PcCatalogOptionDetail) => ({ id: target.id, kind: target.kind, name: target.name, source: target.source, origin: target.origin });
+    const rewarded: PcCatalogOptionDetail = {
+      id: 89, kind: "background", name: "Rewarded", source: "BMT", origin: "imported", edition: "2024", sections: [{ text: "Fortune smiled." }],
+      metadata: { proficiencies: [{ kind: "skill", value: "insight", label: "Insight" }],
+        groups: [{ id: "feats", label: "Choose a feat", alternatives: [{ id: "feats-1", label: "Feat 1" }, { id: "feats-2", label: "Feat 2" }] }] },
+      choices: [lucky, skilled].map((target, at) => ({ kind: "catalog" as const, key: `feats-${at + 1}`, label: "Feat", count: 1, options: [identity(target)],
+        branch: { groupId: "feats", alternativeId: `feats-${at + 1}` } })),
+      references: [lucky, skilled].map(target => ({ relation: "grant" as const, option: identity(target) })),
+    };
+    const { stop, recorder } = renderOrigin({}, undefined, [rewarded, lucky, skilled]);
+    await choose(user, stop, "Background", "Rewarded");
+    expect(await stop.findByRole("listitem", { name: "Choose a feat" })).toBeVisible();
+    await switchOn(user, stop, /Another feat/);
+    expect(stop.queryByRole("listitem", { name: "Choose a feat" })).not.toBeInTheDocument();
+    await focusOn(user, stop, "Feat");
+    await user.click(await decision(stop, "Feat").findByRole("checkbox", { name: /^Cinder Ward\b/ }));
+    await focusOn(user, stop, "Ward effect");
+    await user.click(decision(stop, "Ward effect").getByRole("button", { name: /^Frost shell/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background?.custom?.feat).toBeDefined();
+    const request = save.acquire?.find(entry => entry.optionId === rewarded.id);
+    expect(request?.selections ?? []).toEqual([]);
+    expect(request?.keys.some(key => key.includes(":feature:"))).toBe(false);
+  });
+
   test("p4-U6: Any ability takes the place of the background's own increases row", async () => {
     const user = userEvent.setup();
     const { stop } = renderOrigin({}, undefined, [busker, streetMusician]);
