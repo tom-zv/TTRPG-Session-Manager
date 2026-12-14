@@ -7,6 +7,7 @@ import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
+import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
 
@@ -160,6 +161,27 @@ describe("PC option import planning", () => {
       { name: "darkness", level: 5, mode: "prepared", spellGrant: { ...each, groupId: groups[2].id, daily: { ...each.daily, uses: 2 } } },
     ]);
     expect(metadata.spellSuggestions?.[0].spellGrant).toEqual({ groupId: groups[0].id, levelBasis: "characterLevel" });
+    const [, fog, shield] = metadata.spellSuggestions ?? [];
+    const picks = choices.filter(choice => choice.kind === "spell");
+    const list = pcSharedDailyListKey(fog);
+    expect(list).toBeDefined();
+    expect(pcSharedDailyListKey(picks[0])).toBe(list);
+    expect(pcSharedDailyListKey(shield)).toBeUndefined();
+    expect(pcSharedDailyListKey(picks[1])).toBeUndefined();
+  });
+
+  test("daily counts can change at a later unlock but cannot conflict between a spell and a pick in one list", () => {
+    const plan = (innate: object) => buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [{ name: "Rites", source: "HB", additionalSpells: [{ innate }] }] },
+    }, createSourceFilter({ only: ["HB"] }));
+    const pick = { choose: "level=1|class=Druid" };
+    const { rows, invalid } = plan({ 3: { daily: { 1: ["fog cloud"] } }, 5: { daily: { 2: [pick] } } });
+    expect(invalid).toEqual([]);
+    const { metadata, choices } = byName(rows, "Rites").content;
+    expect(metadata.spellSuggestions).toMatchObject([{ level: 3, spellGrant: { daily: { uses: 1 } } }]);
+    expect(choices).toMatchObject([{ level: 5, spellGrant: { daily: { uses: 2 } } }]);
+    const conflict = plan({ 3: { daily: { 1: ["fog cloud"], 2: [pick] } } });
+    expect(conflict.invalid).toContainEqual(expect.objectContaining({ label: "feat:rites|hb", message: expect.stringContaining("daily") }));
   });
 
   test("a class gate never becomes an immediate grant, and malformed daily data never grants a use", () => {
@@ -968,6 +990,19 @@ describe("starting equipment (N21)", () => {
 
 describe("lineage rows hold only their difference from their species (P8-speed)", () => {
   const realPlan = () => buildPcCatalogImportPlan(pcBuilderRealInputs(), createSourceFilter({ only: ["XPHB", "SCAG"] }));
+
+  test("Drow unlocks Faerie Fire and Darkness with independent daily uses", () => {
+    const drow = byName(realPlan().rows, "Elf – Drow Lineage", "lineage");
+    const spells = drow.content.metadata.spellSuggestions?.filter(spell => spell.spellGrant?.daily) ?? [];
+    const daily = { uses: 1, per: "group", recovery: "long" };
+    expect(spells).toMatchObject([
+      { name: "faerie fire", level: 3, spellGrant: { daily } },
+      { name: "darkness", level: 5, spellGrant: { daily } },
+    ]);
+    const lists = spells.map(pcSharedDailyListKey);
+    expect(lists).not.toContain(undefined);
+    expect(lists[0]).not.toBe(lists[1]);
+  });
 
   test("real Dragonborn (Red) and High Elf drop every grant equal to their species while Wood Elf keeps 35 ft. and Drow keeps 120 ft. darkvision", () => {
     const { rows } = realPlan();

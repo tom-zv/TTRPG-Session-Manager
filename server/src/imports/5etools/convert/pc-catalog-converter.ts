@@ -6,6 +6,7 @@ import {
   type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcProgressionTable,
 } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
+import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { PC_COIN_VALUES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
@@ -1166,11 +1167,11 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
   if (!groups.length) return;
   const packages = spellPackages(groups, context);
   const suggestions: PcCatalogSuggestion[] = [];
+  const sharedUses = new Map<string, number>();
   const basis = CLASS_KINDS.some(kind => kind === row.kind) ? "classLevel" : "characterLevel";
   groups.forEach((group, index) => {
     const { id: groupId, label, branch } = packages[index];
     const groupName = branch ? label : text(group.name);
-    let sharedUses: number | undefined;
     for (const mode of ["known", "innate", "prepared", "expanded"] as const) {
       const levels = group[mode];
       if (!isRecord(levels)) continue;
@@ -1184,14 +1185,15 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
         for (const { value, path, daily } of spellEntries(entry, unsupported)) {
           const spellGrant: PcCatalogSpellGrant = { groupId, ...(level ? { levelBasis: basis } : {}) };
           if (daily && mode !== "expanded") {
-            if (daily.per === "group") {
-              if (sharedUses !== undefined && sharedUses !== daily.uses) {
+            spellGrant.daily = daily;
+            const list = pcSharedDailyListKey({ spellGrant, mode, level });
+            if (list !== undefined) {
+              if (sharedUses.has(list) && sharedUses.get(list) !== daily.uses) {
                 context.invalid("Shared daily spell allowances disagree.");
                 continue;
               }
-              sharedUses = daily.uses;
+              sharedUses.set(list, daily.uses);
             }
-            spellGrant.daily = daily;
             spellGrant.withSlot = false;
           }
           if (typeof value === "string") {

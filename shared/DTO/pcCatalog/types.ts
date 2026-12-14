@@ -91,6 +91,7 @@ export interface PcCatalogSpellGrant {
   /** Gate on the enclosing suggestion or choice's level. */
   levelBasis?: "characterLevel" | "classLevel";
   withSlot?: boolean;
+  /** "group" shares uses within one daily list (group ID, mode, level basis and unlock level). "spell" gives each spell its own uses. */
   daily?: { uses: number; per: "group" | "spell"; recovery: "long" };
 }
 

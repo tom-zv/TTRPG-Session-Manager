@@ -6,6 +6,7 @@ import { pcFixedIdentity, pcTrainingIdentity } from "shared/domain/encounters/dn
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
+import { pcSharedDailyListKey } from "./spellGrants.js";
 import {
   PC_CATALOG_KINDS, type PcCatalogBranch, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcCatalogMetadata,
   type PcCatalogOptionInput, type PcCatalogProficiency, type PcCatalogReferenceInput,
@@ -345,9 +346,10 @@ function checkSpells(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     if (!group || (branch && !sameBranch(group.branch, branch))) return issue(path, "Use a spell group from this branch.");
     if (!mode || (mode === "expanded" && (daily || withSlot !== undefined))) return issue(path, "Supply a mode. List expansions cannot grant casts.");
     if (levelBasis && !level) return issue(path, "A level basis requires a level gate.");
-    if (daily?.per === "group") {
-      if (sharedUses.has(groupId) && sharedUses.get(groupId) !== daily.uses) return issue(path, "Shared daily counts disagree.");
-      sharedUses.set(groupId, daily.uses);
+    const list = pcSharedDailyListKey({ spellGrant, mode, level });
+    if (daily && list !== undefined) {
+      if (sharedUses.has(list) && sharedUses.get(list) !== daily.uses) return issue(path, "Shared daily counts disagree.");
+      sharedUses.set(list, daily.uses);
     }
   };
   for (const [index, suggestion] of (metadata.spellSuggestions ?? []).entries()) {

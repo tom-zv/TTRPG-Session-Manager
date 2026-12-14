@@ -108,6 +108,22 @@ describe("catalog effect limits and packages", () => {
   const unlock = { level: 11, spellLevel: 6, count: 1 };
   const alternative = { id: "a", label: "A" };
 
+  test("a spell pick must agree with a suggestion's shared count only on the same daily list", () => {
+    const suggestion = { ...spell, level: 3, spellGrant: { ...spell.spellGrant, levelBasis: "characterLevel" } };
+    const pick = {
+      kind: "spell", key: "pick", label: "Choose a spell", count: 1, filter: { levels: [1] }, mode: "innate", level: 3,
+      spellGrant: { ...suggestion.spellGrant, daily: { ...daily, uses: 2 } },
+    };
+    const validate = (choice: object) => validatePcCatalogOption({
+      ...option({ spellGroups: [group], spellSuggestions: [suggestion] }), choices: [choice],
+    });
+    expect(validate(pick)).toMatchObject({ ok: false, issues: [{ path: "choices.0.spellGrant" }] });
+    expect(validate({ ...pick, level: 5 }).ok).toBe(true);
+    expect(validate({ ...pick, mode: "prepared" }).ok).toBe(true);
+    expect(validate({ ...pick, spellGrant: { ...pick.spellGrant, levelBasis: "classLevel" } }).ok).toBe(true);
+    expect(validate({ ...pick, level: undefined, spellGrant: { groupId: group.id, daily: pick.spellGrant.daily } }).ok).toBe(true);
+  });
+
   test.each([
     ["repeated group", { spellGroups: [group, group] }],
     ["repeated alternative", { groups: [{ id: "path", label: "Path", alternatives: [alternative, alternative] }] }],
