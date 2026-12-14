@@ -825,6 +825,33 @@ describe('training answers on save and refresh (02 fix round 2)', () => {
     expect((await read()).entity.abilityScores.str).toBe(first.entity.abilityScores.str);
     expect((await stored())?.build.background?.applied ?? []).toEqual([]);
   });
+
+  test('02-R19: a save that releases only the background\'s increase keeps the grant mark of the Lute it still holds', async () => {
+    const { save, read, stored, create, detail, owner } = await setup();
+    const minstrel = await detail((await create({ kind: 'background', name: 'Minstrel', description: 'Plays.',
+      metadata: { abilityIncreases: [{ ability: 'str', amount: 2 }], proficiencies: [{ kind: 'tool', value: 'lute', label: 'Lute', grantId: 'lute' }] },
+      choices: [{ key: 'lute-substitute', label: 'Another instrument', kind: 'proficiency', count: 1, substituteFor: 'lute', values: [{ ...typed('tool', 'flute', 'Flute'), eligibility: 'untrained' }] }],
+    })).id);
+    const first = await read();
+    const { str } = first.entity.abilityScores;
+    const taken = (await save({ expectedRevision: 0, build: { ...first.build, background: pcBuildOrigin(minstrel) },
+      acquire: [{ optionId: minstrel.id, keys: [`${minstrel.id}:abilityIncrease:fixed.str`, `${minstrel.id}:training:tool.lute`] }] }, owner.token).expect(200)).body as PcSheet;
+    expect(taken.entity.abilityScores.str).toBe(str + 2);
+    expect([...(await stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'grant.lute']);
+
+    // Marks cleared, STR back down, Lute still held: only the increase is released.
+    await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, background: { ...taken.build.background!, applied: [] } },
+      entity: { abilityScores: { ...taken.entity.abilityScores, str } } }, owner.token).expect(200);
+    const reloaded = await read();
+    expect(reloaded.entity.abilityScores.str).toBe(str);
+    expect((await stored())?.build.background?.applied).toEqual(['grant.lute']);
+    expect(reloaded.build.training.tools).toEqual(['Lute']);
+    const plan = resolveAcquirePlan(minstrel, { build: reloaded.build, entity: reloaded.entity, characterLevel: 1,
+      selections: [pick('lute-substitute', { key: 'tool:flute', label: 'Flute' })] }).lines;
+    expect(plan.some(line => line.label === 'Flute')).toBe(false);
+    // The released increase is offered again.
+    expect(plan.find(line => line.key === `${minstrel.id}:abilityIncrease:fixed.str`)?.alreadyPresent).toBeFalsy();
+  });
 });
 
 describe('a class\'s answers live on the class (10cut-A2)', () => {

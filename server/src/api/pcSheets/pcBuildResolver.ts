@@ -11,14 +11,14 @@ import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
   applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
   pcAcquireOwner, pcBackgroundCustomTakes, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
-  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcProgressionGrantIds, pcStandardIncreaseAbilities, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
+  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcWithOriginAnswers, pcWithOwnershipMarks, pcWithoutLostPicks, resolveAcquirePlan,
   type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import {
-  pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory,
+  pcHoldsTraining, pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory,
 } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { findAssignablePcOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
@@ -793,25 +793,40 @@ export class BuildResolver {
   }
 
   /**
-   * Whether a save that sends the stored background with every mark, answer and custom part cleared takes it anew (the
-   * change plan's retake, 02-R17, R18): only when it releases something the stored background attributably gave, namely
-   * its custom parts, a standard increase it gave (`lowered`: the abilities the request lowers), a feature recorded as
-   * coming from it (`from.ref`), or training it claims that the stored build held and the request no longer does. An
-   * unrelated edit (another score, another part) or a feature the background merely references is no such evidence: the
-   * stored background keeps its answers and ownership marks.
+   * What a save that sends the stored background with every mark, answer and custom part cleared gives up of it, judged
+   * per contribution (02-R17–R19, 02-Q3). It releases a standard increase whose ability the request lowers (`lowered`), a
+   * fixed grant whose value the request no longer holds, a feature recorded as coming from it (`from.ref`), and training
+   * it claims that the stored build held and the request does not. An unrelated edit or a feature the background merely
+   * references releases nothing.
+   * - `"retake"`: the change plan's retake. It releases something and keeps nothing the background gave (custom parts
+   *   always go whole), so the background is taken anew.
+   * - Otherwise the marks of what it released: the stored background stays without them, every other mark (the ownership
+   *   of a retained grant among them) and its answers kept.
    */
-  async retakesBackground(stored: PcBuild, requested: PcBuild, lowered: ReadonlySet<PcAbility>): Promise<boolean> {
+  async backgroundRelease(stored: PcBuild, requested: PcBuild, lowered: ReadonlySet<PcAbility>): Promise<"retake" | ReadonlySet<string>> {
     const held = stored.background;
-    if (!held) return false;
-    if (held.custom) return true;
+    const released = new Set<string>();
+    if (!held) return released;
+    if (held.custom) return "retake";
+    let [gave, kept] = [false, false];
+    const judge = (release: boolean, mark?: string) => {
+      if (!release) kept = true;
+      else if (mark === undefined) gave = true;
+      else released.add(mark);
+    };
     const option = held.catalogId === undefined ? null : await this.option(held.catalogId);
-    if (option && pcStandardIncreaseAbilities(held, option).some(ability => lowered.has(ability))) return true;
-    const kept = new Set(requested.features.map(feature => feature.id));
-    if (stored.features.some(feature => !kept.has(feature.id) && feature.from?.ref === "background")) return true;
+    const marks = new Set(held.applied ?? []);
+    for (const { mark, ability } of option ? pcStandardIncreaseMarks(held, option) : []) judge(lowered.has(ability), mark);
+    for (const { mark, grant } of option ? pcGrantMarks(option) : []) {
+      if (marks.has(mark)) judge(!pcHoldsTraining(requested, grant.kind, grant.value || grant.label), mark);
+    }
+    const now = new Set(requested.features.map(feature => feature.id));
+    stored.features.filter(feature => feature.from?.ref === "background").forEach(feature => judge(!now.has(feature.id)));
     const claims = await this.claimsOf(stored, owner => owner.ref === "background");
     // A build holds a training identity when releasing it would change the build.
     const holds = (build: PcBuild, identity: string) => pcWithoutReleasedTraining(build, [identity], new Set()) !== build;
-    return [...claims?.identities ?? []].some(identity => holds(stored, identity) && !holds(requested, identity));
+    [...claims?.identities ?? []].filter(identity => holds(stored, identity)).forEach(identity => judge(!holds(requested, identity)));
+    return (gave || released.size > 0) && !kept ? "retake" : released;
   }
 
   /** The answers the stored character holds for this option at this owner: none outside a build save or for a new owner. */

@@ -93,19 +93,26 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const currentDomain = dnd5eEntityDbToDomain(locked.entity);
     // The change plan explicitly clears every mark when taking the same background anew.
     // Resolve it as a fresh link, without restoring old answers or subtracting custom parts again.
-    // An ordinary edit (including Reset to standard) keeps the stored background as its baseline, and so does a resend
-    // of the same link that releases nothing the background gave: its ownership marks are the server's (02-R17, R18).
+    // An ordinary edit (including Reset to standard) keeps the stored background as its baseline. So does a save with
+    // the marks cleared that does not give up everything the background gave: it releases exactly the contributions it
+    // gives up and keeps the rest, with the ownership marks of retained grants (02-R17–R19).
     const background = save.build.background;
     let previous = locked.row.build;
     let requested = save.build;
-    if (previous?.background && background?.applied?.length === 0 && !background.custom
+    const release = previous?.background && background?.applied?.length === 0 && !background.custom
       && !background.choices?.length && patch.abilityScores
-      && await resolver.retakesBackground(previous, requested, loweredAbilities(patch.abilityScores, currentDomain.abilityScores))) {
+      ? await resolver.backgroundRelease(previous, requested, loweredAbilities(patch.abilityScores, currentDomain.abilityScores))
+      : undefined;
+    if (release === "retake" && previous && background) {
       previous = { ...previous };
       delete previous.background;
       const fresh = { ...background };
       delete fresh.applied;
       requested = { ...requested, background: fresh };
+    } else if (release && release !== "retake" && previous?.background && background) {
+      const applied = (previous.background.applied ?? []).filter(mark => !release.has(mark));
+      previous = { ...previous, background: { ...previous.background, applied } };
+      requested = { ...requested, background: { ...background, applied } };
     }
     const sent = acquireEntity({ ...currentDomain, ...patch });
     const resolved = detachRemovedClasses(locked.row.build, await resolver.build(requested, previous, sent), currentDomain);

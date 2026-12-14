@@ -1497,9 +1497,16 @@ function standardIncreases(origin: PcOrigin, option: PcCatalogOptionDetail): { m
   });
 }
 
-/** The abilities a background's standard ability marks increased (`fixed.<ability>`, `choice.<key>.<ability>`). */
-export function pcStandardIncreaseAbilities(origin: PcOrigin, option: PcCatalogOptionDetail): PcAbility[] {
-  return standardIncreases(origin, option).map(increase => increase.ability);
+/** A background's standard ability marks (`fixed.<ability>`, `choice.<key>.<ability>`) and the ability each increased. */
+export function pcStandardIncreaseMarks(origin: PcOrigin, option: PcCatalogOptionDetail): { mark: string; ability: PcAbility }[] {
+  return standardIncreases(origin, option).map(({ mark, ability }) => ({ mark, ability }));
+}
+
+/** An option's fixed grants with a `grantId`, by the ownership mark (`grant.<grantId>`) applying them leaves. */
+export function pcGrantMarks(option: PcCatalogOptionDetail): { mark: string; grant: PcCatalogProficiency }[] {
+  const { metadata } = option;
+  return [...metadata.proficiencies ?? [], ...metadata.startingProficiencies ?? [], ...metadata.multiclassProficiencies ?? []]
+    .flatMap(grant => grant.grantId ? [{ mark: `${PC_GRANT_MARK}${grant.grantId}`, grant }] : []);
 }
 
 /**
