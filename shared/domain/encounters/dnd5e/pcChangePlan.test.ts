@@ -1444,13 +1444,30 @@ describe("training an owner dropped outside a change plan (02-R5)", () => {
       skills: { stealth: { rank: "expertise" }, arcana: { rank: "proficient" } }, saves: { wis: { rank: "proficient" } },
       training: { armor: [], weapons: [], tools: ["Lute", "Smith's Tools"], languages: [] }, toolExpertise: ["Smith's Tools"],
     });
-    const next = pcWithoutReleasedTraining(held, ["skill:stealth", "skill:arcana", "save:wis", "tool:smith-s-tools", "tool:lute"], new Set(["skill:arcana", "tool:lute"]));
+    // The released owner gave Stealth and its Expertise (15-R11: Expertise no released grant gave was set by hand and stays).
+    const released = ["skill:stealth", "expertise.skill:stealth", "skill:arcana", "save:wis", "tool:smith-s-tools", "tool:lute"];
+    const next = pcWithoutReleasedTraining(held, released, new Set(["skill:arcana", "tool:lute"]));
     expect(next.skills).toEqual({ stealth: { rank: "none" }, arcana: { rank: "proficient" } });
     expect(next.saves.wis?.rank).toBe("none");
     expect(next.training.tools).toEqual(["Lute"]);
     expect(next).not.toHaveProperty("toolExpertise");
     expect(pcWithoutReleasedTraining(held, ["expertise.skill:stealth"], new Set()).skills.stealth?.rank).toBe("proficient");
     expect(pcWithoutReleasedTraining(held, ["skill:stealth"], undefined)).toBe(held);
+  });
+
+  test("15-R11: a skill's last proficiency gives back its half baseline, and Expertise set by hand above it stays", () => {
+    const ranks = new Map([["skill:insight", "half" as const]]);
+    const granted = build({ skills: { insight: { rank: "proficient" } } });
+    expect(pcWithoutReleasedTraining(granted, ["skill:insight"], new Set(), ranks).skills.insight?.rank).toBe("half");
+    expect(pcWithoutReleasedTraining(granted, ["skill:insight"], new Set()).skills.insight?.rank).toBe("none");
+    // Another owner's claim keeps the proficiency, and with it the baseline for later.
+    expect(pcWithoutReleasedTraining(granted, ["skill:insight"], new Set(["skill:insight"]), ranks)).toBe(granted);
+    const expert = build({ skills: { insight: { rank: "expertise" } } });
+    expect(pcWithoutReleasedTraining(expert, ["skill:insight"], new Set(), ranks)).toBe(expert);
+    // A released grant that gave the Expertise as well takes both, back to the baseline.
+    expect(pcWithoutReleasedTraining(expert, ["skill:insight", "expertise.skill:insight"], new Set(), ranks).skills.insight?.rank).toBe("half");
+    // A separately granted Expertise that goes leaves the proficiency, never the baseline.
+    expect(pcWithoutReleasedTraining(expert, ["expertise.skill:insight"], new Set(), ranks).skills.insight?.rank).toBe("proficient");
   });
 
   test("leaves the build as it was for a tool Expertise it does not hold (02-R21)", () => {
@@ -1773,6 +1790,36 @@ describe("keyed feature benefits leave with their owner (15)", () => {
     expect(kept.build.saves.wis?.rank).toBe("expertise");
     expect(labels(kept.keeps, "training")).toContain("WIS saving throws");
     expect(clear(withSubclass(gloom, ironMind)).build.saves.wis?.rank).toBe("none");
+  });
+
+  test("15-R11: leaving Implements of Mercy gives Insight back at half, keeps Expertise set by hand, and a declined Insight stays", () => {
+    const named = (label: string) => ({ kind: "skill" as const, value: label.toLowerCase(), label, grantId: `skill-${label.toLowerCase()}` });
+    const kit = option(1620, "subclassFeature", "Implements of Mercy", { level: 3, metadata: { proficiencies: [named("Insight"), named("Medicine")] } });
+    const mercy = option(1621, "subclass", "Mercy", { parent: identity(warden), references: [gains(3, kit)] });
+    const local = new Map([...catalog, [kit.id, kit], [mercy.id, mercy]]);
+    const leave = (state: State) => plan(state, { kind: "subclass", classId: RG }, local);
+    const take = (patch: Partial<PcBuild>) => {
+      const build = withClasses([{ id: RG, origin: pcBuildOrigin(warden), subclass: pcBuildOrigin(mercy), level: 3, hitDie: 8 }], patch);
+      const input = { build, entity: ENTITY, characterLevel: 3, classId: RG };
+      const lines = resolveAcquirePlan(mercy, input).lines.filter(line => line.apply && !line.alreadyPresent);
+      const held = applyAcquireLines(mercy, input, lines, { options: local, spells: new Map(), newId: prefix => `${prefix}-${nextId += 1}` }).build;
+      const featureId = held.features.find(entry => entry.source.catalogId === kit.id)!.id;
+      const next = { ...input, build: held, featureId };
+      const own = resolveAcquirePlan(kit, next).lines.filter(line => line.apply && !line.alreadyPresent && line.kind === "skill");
+      return { build: applyAcquireLines(kit, next, own, { options: local, spells: new Map(), newId: prefix => `${prefix}-${nextId += 1}` }).build, entity: ENTITY, play: initialPcPlayState() };
+    };
+    const half = take({ skills: { insight: { rank: "half" } } });
+    expect([half.build.skills.insight?.rank, half.build.features[0].source.applied]).toEqual(["proficient", ["grant.skill-insight=skill:insight", "grant.skill-medicine=skill:medicine", "rank.skill:insight=half"]]);
+    const left = leave(half);
+    expect([left.build.skills.insight?.rank, left.build.skills.medicine?.rank]).toEqual(["half", "none"]);
+    const expert = leave({ ...half, build: { ...half.build, skills: { ...half.build.skills, insight: { rank: "expertise" } } } });
+    expect(expert.build.skills.insight?.rank).toBe("expertise");
+    expect(labels(expert.keeps, "training")).toContain("Insight");
+    expect(leave(take({})).build.skills.insight?.rank).toBe("none");
+    // Insight held before (declined as the character's own): the grant raised nothing, so the leaving takes nothing.
+    const own = take({ skills: { insight: { rank: "proficient" } } });
+    const mark = own.build.features[0].source.applied ?? [];
+    expect(mark.filter(entry => entry.startsWith("rank."))).toEqual([]);
   });
 
   test("15-R8: a feature whose hidden source still has answers leaves its possible training to the server; one with no answers does not", () => {

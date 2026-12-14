@@ -802,11 +802,17 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
     if (kept) draft.keeps.push({ what: "training", label, ...(stays.incomplete ? { kept: "unattributed" } : {}) });
     else draft.lastRemoves.push({ what: "training", label });
   };
+  // A baseline rank rides on one claimant of its value (`pcWithCarriedRanks`), which may be a staying owner (15-R9).
+  const priorRanks = pcPriorRanks([...gone.origins, ...stays.origins]);
   for (const skill of new Set([...gone.skills, ...gone.expertise])) {
     const rank = skills[skill]?.rank;
     if (rank !== "proficient" && rank !== "expertise") continue;
     const proficient = stays.skills.has(skill) || !gone.skills.has(skill);
-    const next = stays.incomplete ? rank : !proficient ? "none" : rank === "expertise" && stays.expertise.has(skill) ? "expertise" : "proficient";
+    // When the last proficiency goes, Expertise that no answer gives (set by hand) stays; otherwise the skill returns to
+    // the half rank its grant raised, or none (15-R11). Expertise an answer gives needs a proficiency too (02).
+    const manual = rank === "expertise" && !proficient && !stays.expertise.has(skill) && !gone.expertise.has(skill);
+    const next = stays.incomplete || manual ? rank : !proficient ? priorRanks.get(`skill:${skill}`) ?? "none"
+      : rank === "expertise" && stays.expertise.has(skill) ? "expertise" : "proficient";
     if (rank !== next) skills[skill] = { ...skills[skill], rank: next };
     if (rank === "expertise" && next !== rank) record(`${titleCase(skill)} Expertise`, false);
     record(titleCase(skill), next !== "none");
@@ -829,7 +835,6 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
     return false;
   });
   const saves = { ...build.saves };
-  const priorRanks = pcPriorRanks(gone.origins);
   for (const ability of gone.saves) {
     const rank = saves[ability]?.rank;
     if (rank !== "proficient" && rank !== "expertise") continue;
@@ -849,17 +854,19 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
 
 /**
  * `build` without the training `released` names (by `pcTrainingMark`) that no owner claims any more (`claims`), for a
- * save or refresh that dropped an owner or answer without a change plan (design §1, 02-R5): a skill goes to none, a
- * proficient save to the rank `priorRanks` names (`pcPriorRanks`) or none, a skill's Expertise back to proficient, a list
- * entry or tool Expertise goes. A save at Expertise was raised by hand and stays (15-R9). What the build no longer holds,
- * and every claimed value, stays. Undefined `claims` (an owner not read) keeps everything.
+ * save or refresh that dropped an owner or answer without a change plan (design §1, 02-R5): a proficient skill or save
+ * goes to the rank `priorRanks` names (`pcPriorRanks`) or none, a skill's Expertise back to proficient, a list entry or
+ * tool Expertise goes. A save at Expertise, and a skill's Expertise no released grant gave, were raised by hand and stay
+ * (15-R9, R11). What the build no longer holds, and every claimed value, stays. Undefined `claims` (an owner not read)
+ * keeps everything.
  */
 export function pcWithoutReleasedTraining(
   build: PcBuild, released: Iterable<string>, claims: ReadonlySet<string> | undefined, priorRanks: ReadonlyMap<string, PcRank> = new Map(),
 ): PcBuild {
   if (!claims) return build;
   let next = build;
-  for (const identity of new Set(released)) {
+  const releasing = new Set(released);
+  for (const identity of releasing) {
     if (claims.has(identity)) continue;
     const expertise = identity.startsWith("expertise.");
     const [category, ...rest] = (expertise ? identity.slice("expertise.".length) : identity).split(":");
@@ -868,8 +875,10 @@ export function pcWithoutReleasedTraining(
       const skill = pcSkillOf(key);
       const rank = skill && next.skills[skill]?.rank;
       if (!skill || (expertise ? rank !== "expertise" : rank !== "proficient" && rank !== "expertise")) continue;
-      // A skill whose proficiency goes loses its Expertise too, unless another owner still claims that Expertise.
-      const kept = expertise ? "proficient" : rank === "expertise" && claims.has(`expertise.skill:${skill}`) ? "expertise" : "none";
+      // A skill whose proficiency goes loses the Expertise a released grant gave with it. Expertise another owner still
+      // claims, or that no released grant gave (set by hand), stays (15-R11). Otherwise the half rank the grant raised comes back.
+      const given = releasing.has(`expertise.skill:${skill}`) && !claims.has(`expertise.skill:${skill}`);
+      const kept = expertise ? "proficient" : rank === "expertise" && !given ? "expertise" : priorRanks.get(identity) ?? "none";
       if (kept === "expertise") continue;
       next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: kept } } };
     } else if (category === "save") {

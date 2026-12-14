@@ -151,6 +151,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     if (save.acquire?.length || replaced !== state) state = { ...replaced, build: await resolver.released(previous, replaced.build) };
     // An owner linked, levelled or answered without an acquisition records what it does not own (02-R1, R6).
     state = await resolver.settleOwners(state);
+    // A baseline rank stays with a claimant of its value until the last release (15-R9).
+    state = { ...state, build: await resolver.carriedRanks(locked.row.build, state.build) };
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch);
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
@@ -355,6 +357,8 @@ async function refreshOrigin(
     const lineageRefresh = kind === "species" || (kind === "feature" && option?.kind === "lineage");
     const replaced = await resolver.lineageReplacement(state, lineageRefresh ? undefined : build);
     if (replaced !== state) state = { ...replaced, build: build ? await resolver.released(build, replaced.build) : replaced.build };
+    // A refresh that took a grant hands its baseline rank to a surviving claimant, or drops it with the value (15-R9).
+    state = { ...state, build: await resolver.carriedRanks(build, state.build) };
     return {
       ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {}),
       issues: [...fitted?.issues ?? [], ...granted],

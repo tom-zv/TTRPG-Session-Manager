@@ -1010,23 +1010,76 @@ export function pcWithoutOwnerMarks(build: PcBuild, ref: PcOriginRef, marks: Rea
 }
 
 /**
- * `rank.<identity>=<rank>` (`rank.save:wis=half`): the rank a value had below proficiency when this owner's grant raised it
- * (15-R9). Its removal gives that rank back instead of none.
+ * `rank.<identity>=<rank>` (`rank.save:wis=half`, `rank.skill:insight=half`): the rank a save or skill had below
+ * proficiency when a grant raised it (15-R9, R11). It names the proficiency only, never a separate Expertise rank. The
+ * release of the last claim gives that rank back instead of none. While the value is held, one owner that still claims
+ * it carries the mark (`pcWithCarriedRanks`).
  */
 export const PC_RANK_MARK = "rank.";
+
+const rankMarkOf = (mark: string): { identity: string; rank: PcRank } | undefined => {
+  const at = mark.lastIndexOf("=");
+  const rank = mark.slice(at + 1);
+  return mark.startsWith(PC_RANK_MARK) && at > PC_RANK_MARK.length && rank === "half" ? { identity: mark.slice(PC_RANK_MARK.length, at), rank } : undefined;
+};
 
 /** The ranks the given owners' grants raised, by training identity (`save:wis` → `half`). */
 export function pcPriorRanks(origins: Iterable<PcOrigin | undefined>): Map<string, PcRank> {
   const ranks = new Map<string, PcRank>();
   for (const origin of origins) {
     for (const mark of origin?.applied ?? []) {
-      if (!mark.startsWith(PC_RANK_MARK)) continue;
-      const at = mark.lastIndexOf("=");
-      const rank = mark.slice(at + 1);
-      if (at > 0 && rank === "half") ranks.set(mark.slice(PC_RANK_MARK.length, at), rank);
+      const read = rankMarkOf(mark);
+      if (read) ranks.set(read.identity, read.rank);
     }
   }
   return ranks;
+}
+
+/** Whether `build` holds a save or skill identity (`save:wis`, `skill:insight`) at proficiency or above. */
+function holdsProficiency(build: PcBuild, identity: string): boolean {
+  const [category, key] = identity.split(":");
+  const rank = category === "save" ? build.saves[key as PcAbility]?.rank : category === "skill" ? build.skills[key as PcSkill]?.rank : undefined;
+  return rank === "proficient" || rank === "expertise";
+}
+
+/**
+ * `build` with each baseline rank of `stored` or `build` (`rank.` marks) on one owner that claims its value now (15-R9):
+ * an owner that leaves, or loses the grant (a changed answer, a refresh), hands it to a surviving claimant, so the last
+ * release gives the baseline back. An owner already carrying it keeps it; else the first claimant `preferred` accepts,
+ * else the first claimant. A baseline goes when no owner claims the value or the build no longer holds it at proficiency
+ * (released, or lowered or raised past it by hand and then released). `claims` is each owner's claims now (by ref);
+ * undefined when an owner cannot be read, which moves nothing.
+ */
+export function pcWithCarriedRanks(
+  stored: PcBuild | null | undefined, build: PcBuild, claims: ReadonlyMap<PcOriginRef, ReadonlySet<string>> | undefined,
+  preferred: (owner: PcTrainingOwner) => boolean = () => true,
+): PcBuild {
+  const baselines = new Map<string, string>();
+  for (const owner of [...stored ? pcTrainingOwners(stored) : [], ...pcTrainingOwners(build)]) {
+    for (const mark of owner.origin.applied ?? []) {
+      const read = rankMarkOf(mark);
+      if (read && !baselines.has(read.identity)) baselines.set(read.identity, mark);
+    }
+  }
+  if (baselines.size === 0 || !claims) return build;
+  let next = build;
+  for (const [identity, mark] of baselines) {
+    const owners = pcTrainingOwners(next);
+    const carries = (owner: PcTrainingOwner) => (owner.origin.applied ?? []).some(entry => rankMarkOf(entry)?.identity === identity);
+    const claimants = holdsProficiency(next, identity) ? owners.filter(owner => claims.get(owner.ref)?.has(identity)) : [];
+    const keeper = claimants.find(carries) ?? claimants.find(preferred) ?? claimants[0];
+    for (const owner of owners) {
+      if (owner === keeper ? carries(owner) : !carries(owner)) continue;
+      next = updateOwnerOrigin(next, owner.ref, origin => {
+        const applied = (origin.applied ?? []).filter(entry => rankMarkOf(entry)?.identity !== identity);
+        if (owner === keeper) applied.push(mark);
+        const result = { ...origin, applied };
+        if (applied.length === 0) delete (result as PcOrigin).applied;
+        return result;
+      });
+    }
+  }
+  return next;
 }
 
 /**
@@ -2059,6 +2112,8 @@ export function applyAcquireLines(
         // Expertise needs the proficiency: one the confirmed lines left out is not raised.
         const rank = build.skills[apply.skill]?.rank;
         if (apply.rank === "expertise" && rank !== "proficient" && rank !== "expertise") break;
+        // A half rank set by hand comes back when the proficiency goes (15-R11). An Expertise line raises no baseline.
+        if (!apply.rank && rank === "half") rankMarks.push(`${PC_RANK_MARK}skill:${apply.skill}=half`);
         build = { ...build, skills: { ...build.skills, [apply.skill]: { ...build.skills[apply.skill], rank: apply.rank ?? "proficient" } } };
         break;
       }

@@ -14,7 +14,7 @@ import {
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
-  pcObsoleteGrantMarks, pcPriorRanks, pcWithAttunementMark, pcWithoutOwnerMarks,
+  pcObsoleteGrantMarks, pcPriorRanks, pcWithAttunementMark, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
   isPcBranchChoice, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -30,6 +30,8 @@ import { linkScope, redactSelection, typedOrigin, type LinkScope } from "./pcShe
 
 // ─── Catalog references ───────────────────────────────────────────────────────
 
+/** Every baseline rank the stored owners carry: the last claim's release gives it back, whoever carries it (15-R9). */
+const storedRanks = (stored: PcBuild) => pcPriorRanks(pcTrainingOwners(stored).map(owner => owner.origin));
 const buildIssue = (path: string, message: string) => new ValidationError("Invalid character build.", [{ path, message }]);
 
 const LINKED_CHOICES: readonly PcCatalogChoice["kind"][] = ["lineage", "variant", "catalog", "feat", "optionalFeature"];
@@ -1034,8 +1036,8 @@ export class BuildResolver {
     if (!pcTrainingOwners(stored).some(changed)) return build;
     const [was, claims] = [await this.claimsOf(stored, changed), await this.claimsOf(build)];
     if (!was || !claims) return build;
-    // A save a released grant raised from half goes back to half (15-R9).
-    const ranks = pcPriorRanks(pcTrainingOwners(stored).filter(changed).map(owner => owner.origin));
+    // A save or skill a released grant raised from half goes back to half, whichever owner carries the baseline (15-R9, R11).
+    const ranks = storedRanks(stored);
     const next = pcWithoutReleasedTraining(build, [...was.identities].filter(identity => !claims.identities.has(identity)), claims.identities, ranks);
     // What a changed owner gave that an owner hidden from this viewer still claims stays as stored: the viewer's change
     // plan could not see that claim (15-R8). Nothing is disclosed: the value simply stays.
@@ -1054,22 +1056,45 @@ export class BuildResolver {
     if (!now) return build;
     const fromAnswers = dropped.flatMap(answer => answerTraining(answer, option.choices.find(choice => choice.key === answer.key), origin));
     const fromLines = was ? [...was.identities].filter(identity => !now.identities.has(identity)) : [];
-    return pcWithoutReleasedTraining(build, [...fromAnswers, ...fromLines], now.identities, pcPriorRanks([origin]));
+    return pcWithoutReleasedTraining(build, [...fromAnswers, ...fromLines], now.identities, storedRanks(stored));
   }
 
   /**
    * After a refresh of `ref`: the fixed grants the owner gave itself (`grant.` marks) that its option no longer has go,
    * with the training they gave unless another owner claims it (15-R4), whether or not an answer was dropped. A value
-   * the character held before the grant has no grant mark and stays. Nothing goes while an owner cannot be read.
+   * the character held before the grant has no grant mark and stays. A baseline rank the owner carries names a value it
+   * claimed (`carriedRanks`), also as a second claimant with no grant mark: one the refreshed option no longer claims
+   * goes the same way, back to that baseline (15-R9). Nothing goes while an owner cannot be read.
    */
   async releasedObsoleteGrants(stored: PcBuild, build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail): Promise<PcBuild> {
     const held = pcOriginAt(stored, ref);
     const obsolete = pcObsoleteGrantMarks(held, option);
-    if (obsolete.length === 0) return build;
+    const carried = [...pcPriorRanks([held]).keys()];
+    if (obsolete.length === 0 && carried.length === 0) return build;
     const next = pcWithoutOwnerMarks(build, ref, new Set(obsolete.map(({ mark }) => mark)));
-    const claims = await this.claimsOf(next);
-    if (!claims) return build;
-    return pcWithoutReleasedTraining(next, obsolete.map(({ identity }) => identity), claims.identities, pcPriorRanks([held]));
+    const [claims, own] = [await this.claimsOf(next), await this.claimsOf(next, owner => owner.ref === ref)];
+    if (!claims || !own) return build;
+    const lost = carried.filter(identity => !own.identities.has(identity));
+    return pcWithoutReleasedTraining(next, [...obsolete.map(({ identity }) => identity), ...lost], claims.identities, storedRanks(stored));
+  }
+
+  /**
+   * The saved build with each baseline rank (`rank.` mark) on an owner that still claims its value, as the end of a save
+   * or refresh leaves it (15-R9, `pcWithCarriedRanks`): an owner that left or lost the grant hands it to a surviving
+   * claimant, hidden or not, and a baseline whose value is no longer held at proficiency, or that no owner claims, goes.
+   * A claimant the viewer sees is preferred. Nothing moves while an owner cannot be read.
+   */
+  async carriedRanks(stored: PcBuild | null, build: PcBuild): Promise<PcBuild> {
+    const marked = (b: PcBuild | null) => !!b && pcTrainingOwners(b).some(owner => owner.origin.applied?.some(mark => mark.startsWith(PC_RANK_MARK)));
+    if (!marked(stored) && !marked(build)) return build;
+    const claims = new Map<PcOriginRef, ReadonlySet<string>>();
+    for (const { ref } of pcTrainingOwners(build)) {
+      const own = await this.claimsOf(build, owner => owner.ref === ref);
+      if (!own) return build;
+      claims.set(ref, own.identities);
+    }
+    const visible = (owner: PcTrainingOwner) => !this.scoped || owner.origin.catalogId === undefined || this.scope.options.has(owner.origin.catalogId);
+    return pcWithCarriedRanks(stored, build, claims, visible);
   }
 
   /**
@@ -1114,8 +1139,10 @@ export class BuildResolver {
     }
     const now = new Set(requested.features.map(feature => feature.id));
     stored.features.filter(feature => feature.from?.ref === "background").forEach(feature => gives(!now.has(feature.id)));
-    // A build holds a training identity when releasing it would change the build.
-    const holds = (build: PcBuild, identity: string) => pcWithoutReleasedTraining(build, [identity], new Set()) !== build;
+    // A build holds a training identity when releasing it would change the build. A skill's proficiency is released with
+    // its Expertise, which alone of the two may stay set by hand (15-R11), so a skill at Expertise still reads as held.
+    const holds = (build: PcBuild, identity: string) =>
+      pcWithoutReleasedTraining(build, identity.startsWith("skill:") ? [identity, `expertise.${identity}`] : [identity], new Set()) !== build;
     // A proficiency the background still claims apart from its answers (Q39) is judged as the line it came from.
     for (const identity of pcClaimedTraining(held)) {
       if (holds(stored, identity) && gives(!holds(requested, identity))) marks.add(`${PC_CLAIM_MARK}${identity}`);

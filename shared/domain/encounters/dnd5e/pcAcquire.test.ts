@@ -8,7 +8,7 @@ import {
   pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
   pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
-  pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims,
+  pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, validatePcBuild } from "./pcSheet.js";
@@ -1905,6 +1905,49 @@ describe("keyed feature benefits (15)", () => {
       expect(pcWithoutReleasedTraining(taken, ["save:wis"], new Set(), ranks).saves.wis?.rank).toBe("half");
       expect(pcWithoutReleasedTraining({ ...taken, saves: { wis: { rank: "expertise" } } }, ["save:wis"], new Set(), ranks).saves.wis?.rank).toBe("expertise");
       expect(pcWithoutReleasedTraining(acquire(ironMind, at(7), { classId: ID }).build, ["save:wis"], new Set()).saves.wis?.rank).toBe("none");
+    });
+
+    test("15-R11: Implements of Mercy's Insight over a half rank records it; its Medicine, held at none, records nothing", () => {
+      const named = (kind: "skill" | "tool", label: string) => ({ kind, value: label.toLowerCase(), label, grantId: `${kind}-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` });
+      const mercy = option(1506, "subclassFeature", "Implements of Mercy", { level: 3, metadata: { proficiencies: [named("skill", "Insight"), named("skill", "Medicine"), named("tool", "Herbalism Kit")] } });
+      const taken = acquire(mercy, at(3, { skills: { insight: { rank: "half" } } }), { classId: ID }).build;
+      expect([taken.skills.insight?.rank, taken.skills.medicine?.rank]).toEqual(["proficient", "proficient"]);
+      const source = taken.features[0].source;
+      expect(source.applied).toEqual(["grant.skill-insight=skill:insight", "grant.skill-medicine=skill:medicine", "grant.tool-herbalism-kit=tool:herbalism-kit", "rank.skill:insight=half"]);
+      const released = pcWithoutReleasedTraining(taken, ["skill:insight", "skill:medicine"], new Set(), pcPriorRanks([source]));
+      expect([released.skills.insight?.rank, released.skills.medicine?.rank]).toEqual(["half", "none"]);
+      // Expertise set by hand after the grant stays when the grant goes.
+      const expert = { ...taken, skills: { ...taken.skills, insight: { rank: "expertise" as const } } };
+      expect(pcWithoutReleasedTraining(expert, ["skill:insight"], new Set(), pcPriorRanks([source])).skills.insight?.rank).toBe("expertise");
+    });
+
+    test("15-R9: a baseline rank moves to a surviving claimant, prefers a visible one, and goes when its value is no longer held", () => {
+      const taken = acquire(ironMind, at(7, { saves: { wis: { rank: "half" } } }), { classId: ID }).build;
+      const first = taken.features[0];
+      const other = (id: string, name: string): PcFeature => ({ id: id as PcFeatureId, name, source: { name, catalogId: survivor.id }, category: "class", choices: [], paragraphs: [] });
+      const both: PcBuild = { ...taken, features: [...taken.features, other("f-b", "Second"), other("f-c", "Third")] };
+      const wis = new Set(["save:wis"]);
+      const [b, c] = (["f-b", "f-c"] as PcFeatureId[]).map((id): PcOriginRef => `feature:${id}`);
+      const marks = (build: PcBuild) => build.features.map(feature => [feature.name, (feature.source.applied ?? []).filter(mark => mark.startsWith("rank."))]);
+      // The first owner leaves: the second, which claims Wisdom too, carries the baseline; unchanged otherwise.
+      const left: PcBuild = { ...both, features: both.features.filter(feature => feature.id !== first.id) };
+      const claims = new Map<PcOriginRef, ReadonlySet<string>>([[b, wis], [c, wis]]);
+      const carried = pcWithCarriedRanks(both, left, claims);
+      expect(marks(carried)).toEqual([["Second", ["rank.save:wis=half"]], ["Third", []]]);
+      expect(pcWithCarriedRanks(both, carried, claims)).toBe(carried);
+      // A preferred (visible) claimant is chosen over an earlier one.
+      expect(marks(pcWithCarriedRanks(both, left, claims, owner => owner.ref === c))).toEqual([["Second", []], ["Third", ["rank.save:wis=half"]]]);
+      // An owner that stays but loses its claim (a refresh) hands it over.
+      const lost = new Map<PcOriginRef, ReadonlySet<string>>([[`feature:${first.id}`, new Set()], [b, wis], [c, new Set()]]);
+      expect(marks(pcWithCarriedRanks(both, both, lost))).toEqual([["Iron Mind", []], ["Second", ["rank.save:wis=half"]], ["Third", []]]);
+      // Released (back to half), lowered to none by hand, or claimed by nobody: the baseline goes.
+      for (const rank of ["half", "none"] as const) {
+        expect(marks(pcWithCarriedRanks(both, { ...carried, saves: { wis: { rank } } }, claims))).toEqual([["Second", []], ["Third", []]]);
+      }
+      expect(marks(pcWithCarriedRanks(both, carried, new Map()))).toEqual([["Second", []], ["Third", []]]);
+      // Expertise set by hand is still held: the claimant keeps it. An owner not read moves nothing.
+      expect(marks(pcWithCarriedRanks(both, { ...carried, saves: { wis: { rank: "expertise" } } }, claims))).toEqual([["Second", ["rank.save:wis=half"]], ["Third", []]]);
+      expect(pcWithCarriedRanks(both, left, undefined)).toBe(left);
     });
   });
 });

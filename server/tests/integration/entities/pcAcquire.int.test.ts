@@ -2,11 +2,12 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
-import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
+import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
+import { FEATURE_BENEFITS } from 'src/imports/5etools/convert/featureBenefits.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
@@ -2159,5 +2160,204 @@ describe('keyed feature benefits (15)', () => {
     const plan = resolveChangePlan(await undo.read(), { kind: 'removeLevels', fromLevel: 2 }, catalog);
     expect(plan.build.saves.wis?.rank).toBe('half');
     expect(ranks(await undoTwo(undo, catalog), 'wis')).toEqual(['half']);
+  });
+
+  // Fix round 2 (Q56). Keyed records use the grants `featureBenefits.ts` emits; the Armorer's heavy armor is 02's, named in place.
+  type Granted = { kind: 'weapon' | 'armor' | 'skill' | 'tool'; label: string };
+  const level = (sheet: PcSheet, { kind, label }: Granted) => kind === 'skill'
+    ? sheet.build.skills[label.toLowerCase() as 'insight']?.rank ?? 'none'
+    : sheet.build.training[({ weapon: 'weapons', armor: 'armor', tool: 'tools' } as const)[kind]].includes(label) ? 'proficient' : 'none';
+  const rankMarks = async (made: Made) => {
+    const build = (await made.stored())?.build;
+    return (build?.features ?? []).flatMap(entry => (entry.source.applied ?? []).filter(mark => mark.startsWith('rank.')).map(mark => `${entry.name}: ${mark}`));
+  };
+  const refreshFeature = async (made: Made, optionId: number, change: Partial<PcCatalogCreateInput>) => {
+    await made.edit(optionId, change);
+    const sheet = await made.read();
+    const feature = sheet.build.features.find(entry => entry.source.catalogId === optionId)!;
+    await made.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: sheet.revisions.build } }).expect(200);
+    return made.read();
+  };
+  const HEAVY = { kind: 'armor' as const, value: 'heavy', label: 'Heavy', grantId: 'armor-heavy' };
+  const keyed = (key: string, extra: PcCatalogProficiency[] = []): PcCatalogProficiency[] => [...extra, ...FEATURE_BENEFITS[key].fixed!.map(grant => ({ ...grant }))];
+
+  test.each([
+    ['EFA Battle Ready', keyed('subclassFeature:battle ready|artificer|efa|battle smith|efa|3|efa'), { kind: 'weapon', label: 'Martial' }, undefined],
+    ['EFA Artillerist', keyed('subclassFeature:tools of the trade|artificer|efa|artillerist|efa|3|efa'), { kind: 'weapon', label: 'Hand Crossbow' }, { kind: 'tool', label: "Woodcarver's Tools" }],
+    ['XPHB Valor', keyed('subclassFeature:martial training|bard|xphb|valor|xphb|3|xphb'), { kind: 'armor', label: 'Medium' }, { kind: 'armor', label: 'Shield' }],
+    ['XPHB Mercy', keyed('subclassFeature:implements of mercy|monk|xphb|mercy|xphb|3|xphb'), { kind: 'skill', label: 'Insight' }, { kind: 'skill', label: 'Medicine' }],
+    ['EFA Armorer', keyed('subclassFeature:tools of the trade|artificer|efa|armorer|efa|3|efa', [HEAVY]), { kind: 'armor', label: 'Heavy' }, { kind: 'tool', label: "Smith's Tools" }],
+  ] as [string, PcCatalogProficiency[], Granted, Granted | undefined][])('15-R4: %s: a refresh with no dropped answer releases its sole dropped grant and keeps manual or overlapping training', async (name, proficiencies, dropped, kept) => {
+    const without = { metadata: { proficiencies: proficiencies.filter(grant => grant.label !== dropped.label) } };
+    const markOf = (grant: PcCatalogProficiency) => `grant.${grant.grantId}=`;
+    // Sole owner: every fixed grant is marked, and the refresh releases the dropped one with its mark.
+    const sole = await setup();
+    const option = await sole.detail((await sole.create({ kind: 'feat', name, description: name, metadata: { proficiencies } })).id);
+    const fresh = await sole.read();
+    await sole.save({ expectedRevision: 0, build: fresh.build, acquire: [take(option, fresh)] }, sole.owner.token).expect(200);
+    const marks = (await sole.stored())?.build.features[0].source.applied ?? [];
+    expect(proficiencies.filter(grant => !marks.some(mark => mark.startsWith(markOf(grant))))).toEqual([]);
+    const after = await refreshFeature(sole, option.id, without);
+    expect([level(after, dropped), kept && level(after, kept)]).toEqual(['none', kept && 'proficient']);
+    const left = (await sole.stored())?.build.features[0].source.applied ?? [];
+    expect(left.filter(mark => mark.startsWith(markOf(proficiencies.find(grant => grant.label === dropped.label)!)))).toEqual([]);
+    expect(left).toHaveLength(proficiencies.length - 1);
+
+    // Held by hand before the grant: no grant mark, and it stays.
+    const manual = await setup();
+    const own = await manual.detail((await manual.create({ kind: 'feat', name, description: name, metadata: { proficiencies } })).id);
+    const blank = await manual.read();
+    const hand: PcBuild = dropped.kind === 'skill' ? { ...blank.build, skills: { insight: { rank: 'proficient' } } }
+      : { ...blank.build, training: { ...blank.build.training, [{ weapon: 'weapons', armor: 'armor', tool: 'tools' }[dropped.kind]]: [dropped.label] } };
+    const held = (await manual.save({ expectedRevision: 0, build: hand }, manual.owner.token).expect(200)).body as PcSheet;
+    await manual.save({ expectedRevision: held.revisions.build, build: held.build, acquire: [take(own, held)] }, manual.owner.token).expect(200);
+    expect(level(await refreshFeature(manual, own.id, without), dropped)).toBe('proficient');
+
+    // A second feat's overlapping grant keeps it through the refresh; that feat's removal is the final release, and no
+    // owner holds a mark for it afterwards.
+    const overlap = await setup();
+    const first = await overlap.detail((await overlap.create({ kind: 'feat', name, description: name, metadata: { proficiencies } })).id);
+    const drill = await overlap.detail((await overlap.create({ kind: 'feat', name: 'Drill', description: 'Drill.', metadata: {
+      proficiencies: proficiencies.filter(grant => grant.label === dropped.label) } })).id);
+    const start = await overlap.read();
+    await overlap.save({ expectedRevision: 0, build: start.build, acquire: [take(first, start)] }, overlap.owner.token).expect(200);
+    const one = await overlap.read();
+    await overlap.save({ expectedRevision: one.revisions.build, build: one.build, acquire: [take(drill, one)] }, overlap.owner.token).expect(200);
+    const both = await refreshFeature(overlap, first.id, without);
+    expect(level(both, dropped)).toBe('proficient');
+    await overlap.save({ expectedRevision: both.revisions.build, build: { ...both.build, features: both.build.features.filter(entry => entry.name !== 'Drill') } }, overlap.owner.token).expect(200);
+    const gone = await overlap.read();
+    expect([level(gone, dropped), kept && level(gone, kept)]).toEqual(['none', kept && 'proficient']);
+    const owned = (await overlap.stored())?.build.features.flatMap(entry => entry.source.applied ?? []) ?? [];
+    expect(owned.filter(mark => mark.includes(dropped.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')))).toEqual([]);
+  });
+
+  /** A half Wisdom save raised by a feat, then Slippery Mind at level 2 with the parent request only (Wisdom held). */
+  const overlapping = async () => {
+    const made = await setup();
+    const { feature, klass, one, catalog } = await classWith(made, { kind: 'classFeature', name: 'Slippery Mind', description: 'Slippery.', level: 2,
+      metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } }, { saves: { wis: { rank: 'half' } } });
+    const steady = await made.detail((await made.create({ kind: 'feat', name: 'Steady', description: 'Steady.', metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } })).id);
+    const withFeat = (await made.save({ expectedRevision: one.revisions.build, build: one.build, acquire: [take(steady, one)] }).expect(200)).body as PcSheet;
+    expect(await rankMarks(made)).toEqual(['Steady: rank.save:wis=half']);
+    const two = (await made.save(levelTwo(withFeat, klass, feature)).expect(200)).body as PcSheet;
+    expect(ranks(two, 'wis')).toEqual(['proficient']);
+    const dropFeat = async (token?: string) => {
+      const sheet = await made.read(token);
+      return (await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.filter(entry => entry.name !== 'Steady') } }, token)
+        .expect(200)).body as PcSheet;
+    };
+    return { made, feature, catalog, steady, dropFeat };
+  };
+
+  test.each(['Undo', 'direct removal'])('15-R9: the feat leaves first in its own save; Slippery Mind carries the half baseline through reload, and %s gives it back', async way => {
+    const { made, catalog, dropFeat } = await overlapping();
+    expect(ranks(await dropFeat(), 'wis')).toEqual(['proficient']);
+    expect(await rankMarks(made)).toEqual(['Slippery Mind: rank.save:wis=half']);
+    // The client reads the carried baseline on the visible owner; its plan sends half.
+    const reloaded = await made.read();
+    expect(reloaded.build.features.find(entry => entry.name === 'Slippery Mind')?.source.applied).toContain('rank.save:wis=half');
+    const after = way === 'Undo' ? await undoTwo(made, catalog)
+      : (await made.save({ expectedRevision: reloaded.revisions.build, build: { ...reloaded.build, features: [] } }).expect(200)).body as PcSheet;
+    expect(ranks(after, 'wis')).toEqual(['half']);
+    expect(await rankMarks(made)).toEqual([]);
+  });
+
+  test('15-R9: Slippery Mind leaves first by Undo; the feat keeps its baseline and its later removal gives half back', async () => {
+    const { made, catalog, dropFeat } = await overlapping();
+    expect(ranks(await undoTwo(made, catalog), 'wis')).toEqual(['proficient']);
+    expect(await rankMarks(made)).toEqual(['Steady: rank.save:wis=half']);
+    expect(ranks(await dropFeat(), 'wis')).toEqual(['half']);
+    expect(await rankMarks(made)).toEqual([]);
+  });
+
+  test('15-R9: a refresh that drops the last claim gives half back and clears the carried baseline', async () => {
+    const { made, feature, dropFeat } = await overlapping();
+    await dropFeat();
+    const after = await refreshFeature(made, feature.id, { metadata: { proficiencies: [] } });
+    expect(ranks(after, 'wis')).toEqual(['half']);
+    expect(await rankMarks(made)).toEqual([]);
+  });
+
+  test('15-R9: a hidden survivor carries the baseline without disclosing its link; Undo later gives half back', async () => {
+    const { made, feature, catalog, dropFeat } = await overlapping();
+    await made.hide(feature.id);
+    const player = await dropFeat(made.owner.token);
+    expect(ranks(player, 'wis')).toEqual(['proficient']);
+    const hidden = player.build.features.find(entry => entry.name === 'Slippery Mind')!;
+    expect([hidden.source.catalogId, hidden.source.applied]).toEqual([undefined, undefined]);
+    expect(JSON.stringify(await made.read())).not.toContain('rank.');
+    expect(await rankMarks(made)).toEqual(['Slippery Mind: rank.save:wis=half']);
+    await made.hide(feature.id, false);
+    expect(ranks(await undoTwo(made, catalog), 'wis')).toEqual(['half']);
+    expect(await rankMarks(made)).toEqual([]);
+  });
+
+  test.each([['expertise', 'expertise', ['Slippery Mind: rank.save:wis=half']], ['none', 'none', []]] as const)('15-R9: Wisdom set to %s by hand after the carry stays %s through Undo; the baseline goes when no longer needed', async (rank, result, marks) => {
+    const { made, catalog, dropFeat } = await overlapping();
+    const carried = await dropFeat();
+    await made.save({ expectedRevision: carried.revisions.build, build: { ...carried.build, saves: { ...carried.build.saves, wis: { rank } } } }).expect(200);
+    expect(await rankMarks(made)).toEqual(marks);
+    expect(ranks(await undoTwo(made, catalog), 'wis')).toEqual([result]);
+    expect(await rankMarks(made)).toEqual([]);
+  });
+
+  /** Implements of Mercy (its real keyed grants) at level 2, with Insight as `start` sets it; `decline` leaves Insight out. */
+  const mercy = async (start: Partial<PcBuild>, decline = false) => {
+    const made = await setup();
+    const fixed = keyed('subclassFeature:implements of mercy|monk|xphb|mercy|xphb|3|xphb');
+    const { feature, klass, one, catalog } = await classWith(made, { kind: 'classFeature', name: 'Implements of Mercy', description: 'Mercy.', level: 2, metadata: { proficiencies: fixed } }, start);
+    const keys = resolveAcquirePlan(feature, { build: one.build, entity: one.entity, classId: ID, characterLevel: 2 }).lines
+      .filter(line => line.apply && !line.alreadyPresent && line.kind !== 'feature' && !(decline && line.key.endsWith(':skill:insight'))).map(line => line.key);
+    const two = (await made.save(levelTwo(one, klass, feature, [{ optionId: feature.id, classId: ID, keys }])).expect(200)).body as PcSheet;
+    const insight = async () => (await made.read()).build.skills.insight?.rank ?? 'none';
+    return { made, feature, catalog, two, insight };
+  };
+
+  test('15-R11: Mercy\'s Insight over Half records the baseline; Undo, direct removal and a later manual Expertise each keep the right rank', async () => {
+    const undo = await mercy({ skills: { insight: { rank: 'half' } } });
+    expect([undo.two.build.skills.insight?.rank, undo.two.build.skills.medicine?.rank]).toEqual(['proficient', 'proficient']);
+    expect(await rankMarks(undo.made)).toEqual(['Implements of Mercy: rank.skill:insight=half']);
+    const plan = resolveChangePlan(await undo.made.read(), { kind: 'removeLevels', fromLevel: 2 }, undo.catalog);
+    expect([plan.build.skills.insight?.rank, plan.build.skills.medicine?.rank]).toEqual(['half', 'none']);
+    const undone = await undoTwo(undo.made, undo.catalog);
+    expect([undone.build.skills.insight?.rank, undone.build.skills.medicine?.rank]).toEqual(['half', 'none']);
+
+    const direct = await mercy({ skills: { insight: { rank: 'half' } } });
+    await direct.made.save({ expectedRevision: direct.two.revisions.build, build: { ...direct.two.build, features: [] } }).expect(200);
+    expect(await direct.insight()).toBe('half');
+    expect(await rankMarks(direct.made)).toEqual([]);
+
+    const expert = await mercy({ skills: { insight: { rank: 'half' } } });
+    await expert.made.save({ expectedRevision: expert.two.revisions.build, build: { ...expert.two.build, skills: { ...expert.two.build.skills, insight: { rank: 'expertise' } } } }).expect(200);
+    expect((await undoTwo(expert.made, expert.catalog)).build.skills.insight?.rank).toBe('expertise');
+    expect(await rankMarks(expert.made)).toEqual([]);
+  });
+
+  test('15-R11: a separately granted Insight Expertise goes back to proficient, never to the baseline; Mercy\'s own release then gives half', async () => {
+    const { made, catalog, insight } = await mercy({ skills: { insight: { rank: 'half' } } });
+    const keen = await made.detail((await made.create({ kind: 'feat', name: 'Keen', description: 'Keen.', metadata: {
+      proficiencies: [{ kind: 'skill', value: 'insight', label: 'Insight', rank: 'expertise' }] } })).id);
+    const sheet = await made.read();
+    await made.save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [take(keen, sheet)] }).expect(200);
+    expect(await insight()).toBe('expertise');
+    const keenHeld = await made.read();
+    await made.save({ expectedRevision: keenHeld.revisions.build, build: { ...keenHeld.build, features: keenHeld.build.features.filter(entry => entry.name !== 'Keen') } }).expect(200);
+    expect(await insight()).toBe('proficient');
+    expect(await rankMarks(made)).toEqual(['Implements of Mercy: rank.skill:insight=half']);
+    expect((await undoTwo(made, catalog)).build.skills.insight?.rank).toBe('half');
+  });
+
+  test('15-R11: Insight held by hand, or declined, records no baseline; Undo keeps the manual value either way', async () => {
+    const own = await mercy({ skills: { insight: { rank: 'proficient' } } });
+    expect(await rankMarks(own.made)).toEqual([]);
+    expect((await undoTwo(own.made, own.catalog)).build.skills.insight?.rank).toBe('proficient');
+
+    const declined = await mercy({ skills: { insight: { rank: 'half' } } }, true);
+    expect([await declined.insight(), await rankMarks(declined.made)]).toEqual(['half', []]);
+    const sheet = await declined.made.read();
+    await declined.made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, skills: { ...sheet.build.skills, insight: { rank: 'proficient' } } } }).expect(200);
+    const after = await undoTwo(declined.made, declined.catalog);
+    expect([after.build.skills.insight?.rank, after.build.skills.medicine?.rank]).toEqual(['proficient', 'none']);
   });
 });
