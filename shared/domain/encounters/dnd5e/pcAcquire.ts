@@ -1005,7 +1005,6 @@ export function pcUnownedLines(
   lines: readonly PcAcquireLine[], applied: ReadonlySet<string>, decided: (line: PcAcquireLine) => boolean, claimed: ReadonlySet<string>,
 ): PcAcquireLine[] {
   return lines.filter(line => {
-    if (line.apply?.kind === "sense") return !applied.has(line.key) && !line.alreadyPresent && decided(line);
     const identity = pcTrainingMark(line.apply);
     if (identity === undefined || applied.has(line.key) || !decided(line)) return false;
     return !line.alreadyPresent || !claimed.has(identity);
@@ -2069,7 +2068,7 @@ export function applyAcquireLines(
   if (owner && marks.length > 0) {
     build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], ...marks])] }));
   }
-  if (owner) build = pcWithOwnershipMarks(build, owner, prior, appliedLines.filter(line => line.kind === "sense" || pcTrainingMark(line.apply) !== undefined));
+  if (owner) build = pcWithOwnershipMarks(build, owner, prior, appliedLines.filter(line => pcTrainingMark(line.apply) !== undefined));
   // A casting ability answered after the option's own spell source was made (its spells added before the answer) reaches
   // that source, which had none: with or without lines, so the answer alone repairs it. An ability the source holds stays.
   const answered = option.choices.some(choice => isCastingAbilityChoice(choice) && selectionsOf(choice, selections).length > 0);

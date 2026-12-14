@@ -1603,6 +1603,11 @@ describe("the remaining sources of defenses and senses", () => {
     expect(last.entity.resistances).toEqual(manual.resistances);
   });
 
+  test("a matching range on a catalog option never proves an unaccepted sense was granted", () => {
+    const manual = start({ ...ENTITY, senses: ["darkvision 120 ft."] });
+    expect(plan(manual, { kind: "species" }, catalog).entity.senses).toEqual(manual.entity.senses);
+  });
+
   test("Undo releases only the level-four feature's defenses and restores the previous range", () => {
     const surge: PcCatalogOptionDetail = { ...runicSurge, metadata: { senses: { darkvision: 120 }, defenses: [
       { category: "immunities", value: "cold" }, { category: "vulnerabilities", value: "fire" },

@@ -9,7 +9,7 @@ import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shar
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
-  PC_CLAIM_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
+  PC_CLAIM_MARK, PC_REPLACED_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
   pcAcquireOwner, pcBackgroundCustomTakes, pcClaimedTraining, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
@@ -613,8 +613,14 @@ export class BuildResolver {
   refreshTraits(stored: PcBuild, state: { build: PcBuild; entity: PcAcquireEntity }, ref: PcOriginRef, option: PcCatalogOptionDetail) {
     const owner = pcTrainingOwners(state.build).find(entry => entry.ref === ref);
     if (!owner) return state;
+    // Compare even a dormant parent grant to the new printing. Its lineage still suppresses
+    // it in the real build, but clearing the lineage may restore that accepted grant.
+    const species = state.build.species;
+    const build = ref === "species" && species?.applied
+      ? { ...state.build, species: { ...species, applied: species.applied.filter(mark => !mark.startsWith(PC_REPLACED_MARK)) } }
+      : state.build;
     const { lines } = resolveAcquirePlan(option, {
-      ...state, ...owner, characterLevel: Math.max(1, pcTotalLevel(state.build)), answered: true,
+      build, entity: state.entity, ...owner, characterLevel: Math.max(1, pcTotalLevel(build)), answered: true,
     });
     return pcReconcileTraits(stored, state, { ref, lines });
   }

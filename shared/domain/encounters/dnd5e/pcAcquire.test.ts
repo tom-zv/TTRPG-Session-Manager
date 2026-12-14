@@ -665,16 +665,17 @@ describe("a background's custom parts (O6, O7)", () => {
 });
 
 describe("species and lineage walking speed marks (P8-speed)", () => {
-  const dragonborn = option(61, "species", "Dragonborn", { metadata: { speeds: { walk: 30 } } });
+  const dragonborn = option(61, "species", "Dragonborn", { metadata: { speeds: { walk: 30 }, senses: { darkvision: 60 } } });
   const dwarf = option(62, "species", "Dwarf", { metadata: { speeds: { walk: 25 } } });
-  const elf = option(63, "species", "Elf", { metadata: { speeds: { walk: 30 } } });
+  const elf = option(63, "species", "Elf", { metadata: { speeds: { walk: 30 }, senses: { darkvision: 60 } } });
+  const darkvision = expect.stringMatching(/^trait\..*darkvision/);
   const woodElf = option(64, "lineage", "Elf – Wood Elf Lineage", { metadata: { speeds: { walk: 35 } } });
 
   test("applying a species' walking speed records speed.walk.<distance> and stops re-offering it when walk is raised to 40", () => {
     const start: PcBuild = { ...initialPcBuild(entity), species: { name: "Dragonborn", catalogId: dragonborn.id, choices: [] } };
     const first = acquire(dragonborn, start, { entity: { ...entity, speeds: { walk: 25 } }, characterLevel: 1 });
     expect(first.entity.speeds.walk).toBe(30);
-    expect(first.build.species?.applied).toEqual(["speed.walk.30"]);
+    expect(first.build.species?.applied).toEqual(["speed.walk.30", darkvision]);
 
     const raised = { ...entity, speeds: { walk: 40 } };
     expect(fresh(dragonborn, first.build, { entity: raised, characterLevel: 1 }).filter(line => line.kind === "speed")).toEqual([]);
@@ -710,7 +711,7 @@ describe("species and lineage walking speed marks (P8-speed)", () => {
     const withElf = acquire(elf, { ...initialPcBuild(entity), species: { name: "Elf", catalogId: elf.id, choices: [], applied: ["speed.walk.30"] } }, { characterLevel: 1 });
     const withWoodElf = acquire(woodElf, withElf.build, { entity: withElf.entity, characterLevel: 1 });
     expect(withWoodElf.entity.speeds.walk).toBe(35);
-    expect(withWoodElf.build.species?.applied).toEqual(["speed.walk.30"]);
+    expect(withWoodElf.build.species?.applied).toEqual(["speed.walk.30", darkvision]);
     const lineageFeature = withWoodElf.build.features.find(feature => feature.source.catalogId === woodElf.id);
     expect(lineageFeature?.source.applied).toEqual(["speed.walk.35"]);
 
@@ -742,7 +743,7 @@ describe("species and lineage walking speed marks (P8-speed)", () => {
     });
     const acceptedFast = acquire(faster, refreshedFast, { entity, characterLevel: 1 });
     expect(acceptedFast.entity.speeds.walk).toBe(35);
-    expect(acceptedFast.build.species?.applied).toEqual(["fixed.str", "choice.lang.draconic", "speed.walk.35"]);
+    expect(acceptedFast.build.species?.applied).toEqual(["fixed.str", "choice.lang.draconic", "speed.walk.35", darkvision]);
     expect(acceptedFast.build.features[0]?.source.applied).toEqual(["speed.walk.35"]);
 
     const reverted = { ...dragonborn, metadata: { ...dragonborn.metadata, speeds: { walk: 30 } } };
@@ -753,7 +754,7 @@ describe("species and lineage walking speed marks (P8-speed)", () => {
     });
     const acceptedBack = acquire(reverted, refreshedBack, { entity: acceptedFast.entity, characterLevel: 1 });
     expect(acceptedBack.entity.speeds.walk).toBe(30);
-    expect(acceptedBack.build.species?.applied).toEqual(["fixed.str", "choice.lang.draconic", "speed.walk.30"]);
+    expect(acceptedBack.build.species?.applied).toEqual(["fixed.str", "choice.lang.draconic", darkvision, "speed.walk.30"]);
     expect(acceptedBack.build.features[0]?.source.applied).toEqual(["speed.walk.35"]);
   });
 
@@ -794,7 +795,7 @@ describe("species and lineage walking speed marks (P8-speed)", () => {
     const refreshedFast = refreshPcOrigin(withExtraMark, `feature:${lineageId}`, fasterLineage)!;
     const acceptedFast = acquire(fasterLineage, refreshedFast, { entity: withWoodElf.entity, characterLevel: 1 });
     expect(acceptedFast.entity.speeds.walk).toBe(40);
-    expect(acceptedFast.build.species?.applied).toEqual(["speed.walk.30"]);
+    expect(acceptedFast.build.species?.applied).toEqual(["speed.walk.30", darkvision]);
     expect(acceptedFast.build.features.find(feature => feature.id === lineageId)?.source.applied).toEqual(["fixed.wis", "speed.walk.40"]);
 
     const refreshedBack = refreshPcOrigin(acceptedFast.build, `feature:${lineageId}`, woodElf)!;

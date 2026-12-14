@@ -1613,8 +1613,37 @@ describe('accepted defenses and senses (03)', () => {
     expect(cleared.build.species?.applied ?? []).not.toContain('replaced.element');
   });
 
+  test('a held parent restores an accepted fixed defense after a lineage and a refresh, never a declined grant', async () => {
+    const { create, read, save, command, owner, edit, detail } = await setup();
+    const variant = await create({ kind: 'lineage', name: 'Ixalan', description: 'Variant.', metadata: {
+      replacesParentGrants: ['resistances-fire', 'resistances-cold'],
+    } });
+    const parent = await detail((await create({ kind: 'species', name: 'Goblin', description: 'Parent.', metadata: {
+      defenses: [
+        { category: 'resistances', value: 'fire', grantId: 'resistances-fire' },
+        { category: 'resistances', value: 'cold', grantId: 'resistances-cold' },
+      ],
+    }, choices: [{ kind: 'lineage', key: 'lineage', label: 'Variant', count: 1, optionIds: [variant.id] }] })).id);
+    const build = { ...(await read()).build, species: pcBuildOrigin(parent) };
+    await save({ expectedRevision: 0, build, acquire: [{ optionId: parent.id, keys: [`${parent.id}:defense:resistances-fire`] }] }, owner.token).expect(200);
+    const first = await read();
+    expect(first.entity.resistances?.map(entry => entry.damageType)).toEqual(['fire']);
+    const answer = [{ key: 'lineage', selections: [{ key: 'pick-1', label: variant.name, catalogId: variant.id }] }];
+    await save({ expectedRevision: first.revisions.build, build: first.build, acquire: [
+      take(parent, first.build, answer, new Map([[variant.id, variant]])),
+    ] }, owner.token).expect(200);
+    const held = await read();
+    expect(held.entity.resistances).toEqual([]);
+    await edit(parent.id, { description: 'New wording.' });
+    await command({ kind: 'refreshOrigin', originRef: 'species', expected: { build: held.revisions.build } }).expect(200);
+    const refreshed = await read();
+    expect(refreshed.entity.resistances).toEqual([]);
+    await save({ expectedRevision: refreshed.revisions.build, build: { ...refreshed.build, features: [] } }, owner.token).expect(200);
+    expect((await read()).entity.resistances?.map(entry => entry.damageType)).toEqual(['fire']);
+  });
+
   test('06-F004: save, reload, clear Dwarf, add Keenness and refresh the other range without double counting', async () => {
-    const { create, read, save, command, edit, owner, detail } = await setup();
+    const { create, read, save, command, edit, owner, detail, hide } = await setup();
     const background = await create({ kind: 'background', name: 'Scout', description: 'Night watch.', metadata: { senses: { darkvision: 60 } } });
     const dwarf = await create({ kind: 'species', name: 'Dwarf', description: 'Night vision.', metadata: { senses: { darkvision: 120 } } });
     const keen = await create({ kind: 'feat', name: 'Keenness', description: 'Sight.', metadata: { senseEffects: [{ sense: 'darkvision', mode: 'add', distance: 60 }] } });
@@ -1626,8 +1655,13 @@ describe('accepted defenses and senses (03)', () => {
     await save({ build: withDwarf, expectedRevision: one.revisions.build, acquire: [take(dwarf, withDwarf)] }, owner.token).expect(200);
     const both = await read();
     expect(both.entity.senses).toEqual(['darkvision 120 ft.']);
-    const change = resolveChangePlan(both, { kind: 'species' }, new Map([[background.id, background], [dwarf.id, dwarf]]));
+    await hide(background.id);
+    const redacted = await read();
+    expect(redacted.build.background?.applied).toBeUndefined();
+    const change = resolveChangePlan(redacted, { kind: 'species' }, new Map([[dwarf.id, dwarf]]));
+    expect(change.entity.senses).toEqual(['darkvision 120 ft.']);
     await save({ build: change.build, entity: change.entity, expectedRevision: both.revisions.build }, owner.token).expect(200);
+    await hide(background.id, false);
     const cleared = await read();
     expect(cleared.entity.senses).toEqual(['darkvision 60 ft.']);
     await save({ build: cleared.build, expectedRevision: cleared.revisions.build, acquire: [take(keen, cleared.build)] }, owner.token).expect(200);
