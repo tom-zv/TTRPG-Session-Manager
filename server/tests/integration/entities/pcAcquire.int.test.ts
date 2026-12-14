@@ -611,6 +611,14 @@ describe('training ownership on the server (02 fix round 1)', () => {
     const taken = (await save({ expectedRevision: 0, build: first.build, acquire: [{ optionId: burglar.id, selections: answer,
       keys: [`${burglar.id}:feature:${burglar.id}`, `${burglar.id}:training:tool.thieves-tools`, `${burglar.id}:training:choice.expertise-1.tool:thieves-tools`] }] }, owner.token).expect(200)).body as PcSheet;
     expect(taken.build.toolExpertise).toEqual(["Thieves' Tools"]);
+    // A resend keeps the accepted answer without judging it again.
+    const resent = (await save({ expectedRevision: taken.revisions.build, build: taken.build }, owner.token).expect(200)).body as PcSheet;
+    expect(resent.build.toolExpertise).toEqual(["Thieves' Tools"]);
+    // A feature added in the build with an answer it cannot take, and no acquire request at all, is refused too.
+    const changed: PcBuild = { ...resent.build, features: [...resent.build.features, { ...carried.features[0], choices: [pick('expertise-1', { key: 'skill:stealth', label: 'Stealth' })] }] };
+    const unasked = await save({ expectedRevision: resent.revisions.build, build: changed }, owner.token).expect(400);
+    expect(unasked.body.details).toEqual([expect.objectContaining({ message: 'Choose a skill the character is proficient in.' })]);
+    expect((await stored())?.build.features).toHaveLength(1);
   });
 
   test('02-R7: a typed skill choice for Expertise in a proficient skill refuses an untrained pick and raises a trained one', async () => {
