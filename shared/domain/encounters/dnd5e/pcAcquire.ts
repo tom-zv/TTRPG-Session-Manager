@@ -305,8 +305,10 @@ function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId 
   const linked = featureId && build.features.find(feature => feature.id === featureId)?.classId;
   if (linked || classId) return build.classes.find(entry => entry.id === (linked || classId));
   const parent = option.parent?.id;
-  return parent === undefined ? undefined
-    : build.classes.find(entry => entry.origin.catalogId === parent || entry.subclass?.catalogId === parent);
+  if (parent === undefined) return undefined;
+  const owners = build.classes.filter(entry => entry.origin.catalogId === parent || entry.subclass?.catalogId === parent);
+  if (owners.length > 1 && (option.metadata.consumes?.length || option.metadata.resources?.length)) return undefined;
+  return owners[0];
 }
 
 /** A progression heading (e.g. Champion) passes its class on to the class features it grants in turn. */

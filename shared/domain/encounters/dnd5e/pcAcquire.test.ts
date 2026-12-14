@@ -1987,6 +1987,8 @@ describe("counters on the feature's own class", () => {
     const resource = rules.resources![0];
     const consumer = option(851, "optionalFeature", "Channel", { metadata: { consumes: [{ resourceKey: resource.key, amount: 2 }] } });
     const first = acquire(runeguard, withClass(classes[0], { classes }), { classId: ID }, key => key.includes(":pool:")).build;
+    const shared = option(854, "classFeature", "Shared Strike", { parent: runeguard, metadata: consumer.metadata });
+    expect(acquire(shared, first).build.features[0].poolIds).toBeUndefined();
     const waiting = acquire(consumer, first, { classId: other }).build;
     expect(waiting.features[0].poolIds).toBeUndefined();
     const accepted = acquire(runeguard, waiting, { classId: other }, key => key.includes(":pool:")).build;
@@ -1994,6 +1996,12 @@ describe("counters on the feature's own class", () => {
     const [left, right] = accepted.pools;
     expect(accepted.features[0].poolIds).toEqual([right.id]);
     expect(refreshPcOrigin(accepted, ref, consumer)!.features[0].poolIds).toEqual([right.id]);
+    const retired = refreshPcOrigin(accepted, `class:${other}`, { ...runeguard, metadata: {} })!;
+    expect(retired.pools).toEqual([left]);
+    expect(retired.features[0].poolIds).toEqual([]);
+    const manual = { ...right, capacity: 6, scaling: undefined };
+    const customized = refreshPcOrigin({ ...accepted, pools: [left, manual] }, `class:${other}`, { ...runeguard, metadata: {} })!;
+    expect(customized.pools).toEqual([left, manual]);
     const edited = { ...accepted, features: [{ ...accepted.features[0], poolIds: [left.id, right.id] }] };
     expect(refreshPcOrigin(edited, ref, { ...consumer, metadata: {} })!.features[0].poolIds).toEqual([left.id]);
     const ambiguous = { ...waiting, pools: [...accepted.pools, { ...right, id: "duplicate" as PcManualPoolId }] };
