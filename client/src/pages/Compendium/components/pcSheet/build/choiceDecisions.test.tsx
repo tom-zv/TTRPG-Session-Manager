@@ -231,6 +231,12 @@ describe("a typed training decision is done only with its count of real values (
     expect(rowFor(two, "Drum\nHorn")).toMatchObject({ state: "done", answer: "Drum, Horn · 2 of 2" });
   });
 
+  test("Horn, horn and Viol read as two values; a line that is no skill is named and never closes the row (09-R1)", () => {
+    expect(rowFor(typedOption({ kind: "tool", count: 2 }), "Horn\nhorn\nViol")).toMatchObject({ state: "done", answer: "Horn, Viol · 2 of 2" });
+    expect(rowFor(typedOption({ kind: "tool", count: 2 }), "Horn\nhorn")).toMatchObject({ state: "open", answer: "Horn · 1 of 2" });
+    expect(rowFor(typedOption({ kind: "skill", count: 2 }), "Stealth\nBasket weaving")).toMatchObject({ state: "open", answer: "Stealth · Type a skill's name. · 1 of 2 · Check this choice" });
+  });
+
   test("a count-one answer closes with one value, and an unknown skill never closes", () => {
     expect(rowFor(typedOption({ kind: "tool", count: 1 }), "Lute")).toMatchObject({ state: "done", answer: "Lute" });
     expect(rowFor(typedOption({ kind: "skill", count: 1 }), "Basket weaving").state).toBe("open");

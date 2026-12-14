@@ -549,6 +549,14 @@ describe("a typed training answer is open until it holds its count of real value
     expect(decisionsOf(held([]), note)).toHaveLength(1);
   });
 
+  test("Horn, horn and Viol count as two values whichever way they are stored, and one Horn with a repeat of it reopens (09-R1)", () => {
+    const option = species(typedChoice({ kind: "tool", count: 2 }));
+    expect(decisionsOf(held(["choice.instruments.Horn", "choice.instruments.horn", "choice.instruments.Viol"]), option)).toEqual([]);
+    expect(decisionsOf(held(["choice.instruments.Horn", "choice.instruments.horn"]), option)).toHaveLength(1);
+    const stored = held([], { species: { name: "Minstrel", catalogId: BARD, choices: [{ key: "instruments", selections: [{ key: "horn", label: "Horn" }, { key: "horn", label: "horn" }] }] } });
+    expect(decisionsOf(stored, option)).toHaveLength(1);
+  });
+
   test("a stored answer counts through the same check: a stored value answers, a half one reopens", () => {
     const option = species(typedChoice({ kind: "tool", count: 2 }));
     const stored = (labels: string[]) => held([], { species: { name: "Minstrel", catalogId: BARD, choices: [{ key: "instruments", selections: labels.map(label => ({ key: "manual", label })) }] } });

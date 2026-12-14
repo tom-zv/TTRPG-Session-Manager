@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcOrigin, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
-import { pcAcquireChoices, pcBackgroundGrantCounts, pcBranchChoices, pcBuildOrigin, pcBuildOrigins, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcAcquireChoices, pcBackgroundGrantCounts, pcBranchChoices, pcBuildOrigin, pcBuildOrigins, pcFeatureChoiceAnswered, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
@@ -1099,3 +1099,38 @@ describe('a hidden package feat still gives back its points (14b-R12)', () => {
     });
   }
 });
+
+// 09-R6: a held feature's typed training question (the real XPHB Musician: three instruments) is closed only by its count of real
+// values: a stored partial answer reloads open, completing it closes it, and no tool named after a tick is ever stored.
+describe('a held feature\'s typed training answer after a reload (09-R6)', () => {
+  test('one of three instruments reloads open with its tool held; the full answer closes it; nothing named Done is stored', async () => {
+    const { read, save, stored, detail, request } = await setup();
+    const musician = await detail('feat', 'Musician');
+    const tools = musician.choices.find(choice => choice.kind === 'manual' && choice.training?.kind === 'tool');
+    if (tools?.kind !== 'manual' || !tools.training) throw new Error('Musician has no typed instrument choice');
+    const answer = (...names: string[]): PcFeatureChoice => ({ key: tools.key, selections: names.map(name => ({ key: name.toLowerCase(), label: name })) });
+    const answered = async () => {
+      const sheet = await read();
+      const feature = sheet.build.features.find(entry => entry.source.catalogId === musician.id)!;
+      return pcFeatureChoiceAnswered(sheet.build, musician, feature, tools);
+    };
+
+    const first = await read();
+    const partial = [answer('Lute')];
+    const keys = request(musician, first, first.build, partial).keys;
+    await save({ expectedRevision: first.revisions.build, build: first.build, acquire: [{ optionId: musician.id, selections: partial, keys }] });
+    expect((await stored()).training.tools).toEqual(['Lute']);
+    expect(await answered()).toBe(false);
+
+    const sheet = await read();
+    const feature = sheet.build.features.find(entry => entry.source.catalogId === musician.id)!;
+    const whole = [answer('Lute', 'Drum', 'Horn')];
+    const added = request(musician, sheet, sheet.build, whole, feature.id).keys;
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.map(entry => entry.id === feature.id ? { ...entry, choices: whole } : entry) },
+      acquire: [{ optionId: musician.id, featureId: feature.id, selections: whole, keys: added }] });
+    expect((await stored()).training.tools).toEqual(['Lute', 'Drum', 'Horn']);
+    expect(await answered()).toBe(true);
+    expect((await stored()).training.tools).not.toContain('Done');
+  });
+});
+

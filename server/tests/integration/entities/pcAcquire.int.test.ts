@@ -2729,3 +2729,80 @@ describe('catalog counters and recovery', () => {
     }
   });
 });
+
+// 09-R2: a feature's typed training fallback of two tools, saved the way the client sends it (one selection per real value under
+// its own stable key, every new value as a training line), applied by the real server and read back after a reload.
+describe('a feature\'s typed training answer through the real save (09-R2)', () => {
+  const field = async () => {
+    const world = await setup();
+    const kit = await world.detail((await world.create({
+      kind: 'feat', name: 'Field Kit', description: 'Two tools.',
+      choices: [
+        { key: 'tools', label: 'Field tools', kind: 'manual', text: 'Name two tools.', training: { kind: 'tool', count: 2 } },
+        { key: 'motto', label: 'Motto', kind: 'manual', text: 'Your motto.' },
+      ],
+    })).id);
+    const pick = (...values: [string, string][]): PcFeatureChoice => ({ key: 'tools', selections: values.map(([key, label]) => ({ key, label })) });
+    const keysOf = (build: PcBuild, entity: PcSheet['entity'], selections: PcFeatureChoice[], featureId?: PcFeatureId) =>
+      resolveAcquirePlan(kit, { build, entity, characterLevel: 1, selections, ...(featureId ? { featureId } : {}) }).lines
+        .filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+    /** The first save: the feature itself with its answers. */
+    const add = async (selections: PcFeatureChoice[]) => {
+      const first = await world.read();
+      const keys = keysOf({ ...first.build, features: [] }, first.entity, selections);
+      return world.save({ expectedRevision: first.revisions.build, build: first.build, acquire: [{ optionId: kit.id, selections, keys }] }, world.owner.token);
+    };
+    /** Edit choices / Edit feature: the build with the new answers and the acquire request `trainingAcquire` makes: only the new picks' lines. */
+    const edit = async (selections: PcFeatureChoice[], kept: string[]) => {
+      const sheet = await world.read();
+      const feature = sheet.build.features[0];
+      const keys = keysOf(sheet.build, sheet.entity, selections, feature.id).filter(key => !kept.some(value => key.endsWith(`.${value}`)));
+      const build = { ...sheet.build, features: [{ ...feature, choices: selections }] };
+      return world.save({ expectedRevision: sheet.revisions.build, build, acquire: keys.length === 0 ? [] : [{ optionId: kit.id, featureId: feature.id, selections, keys }] }, world.owner.token);
+    };
+    return { ...world, kit, pick, add, edit };
+  };
+
+  test('Horn and Viol typed on a new feature are two selections with their own keys, both applied and kept after a reload; the old shared key is refused', async () => {
+    const { add, pick, read, kit, owner, save } = await field();
+    const first = await read();
+    const refused = await save({ expectedRevision: first.revisions.build, build: first.build, acquire: [{
+      optionId: kit.id, selections: [{ key: 'tools', selections: [{ key: 'manual', label: 'Horn' }, { key: 'manual', label: 'Viol' }] }],
+      keys: [`${kit.id}:feature:${kit.id}`],
+    }] }, owner.token);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toMatch(/repeated/);
+
+    await add([pick(['horn', 'Horn'], ['viol', 'Viol'])]).then(response => expect(response.status).toBe(200));
+    const saved = await read();
+    expect(saved.build.training.tools).toEqual(['Horn', 'Viol']);
+    expect(saved.build.features[0].choices).toEqual([pick(['horn', 'Horn'], ['viol', 'Viol'])]);
+  });
+
+  test('Edit choices with Horn kept and Viol replacing Lute applies Viol and releases Lute; only-Viol releases Horn too; a changed note alone acquires nothing', async () => {
+    const { add, edit, pick, read } = await field();
+    expect((await add([pick(['horn', 'Horn'], ['lute', 'Lute'])])).status).toBe(200);
+    expect((await read()).build.training.tools).toEqual(['Horn', 'Lute']);
+
+    expect((await edit([pick(['horn', 'Horn'], ['viol', 'Viol'])], ['horn'])).status).toBe(200);
+    const swapped = await read();
+    expect(swapped.build.training.tools).toEqual(['Horn', 'Viol']);
+    expect(swapped.build.features[0].choices).toEqual([pick(['horn', 'Horn'], ['viol', 'Viol'])]);
+
+    expect((await edit([pick(['viol', 'Viol'])], ['viol'])).status).toBe(200);
+    expect((await read()).build.training.tools).toEqual(['Viol']);
+
+    const withNote: PcFeatureChoice[] = [pick(['viol', 'Viol']), { key: 'motto', selections: [{ key: 'manual', label: 'Steady' }] }];
+    expect((await edit(withNote, ['viol'])).status).toBe(200);
+    const noted = await read();
+    expect(noted.build.training.tools).toEqual(['Viol']);
+    expect(noted.build.features[0].choices).toEqual(withNote);
+  });
+
+  test('a value that is no destination value, or three tools for two places, is refused and nothing is stored', async () => {
+    const { add, pick, stored } = await field();
+    const before = await stored();
+    expect((await add([pick(['horn', 'Horn'], ['viol', 'Viol'], ['lute', 'Lute'])])).status).toBe(400);
+    expect(await stored()).toEqual(before);
+  });
+});
