@@ -1472,6 +1472,17 @@ describe("training an owner dropped outside a change plan (02-R5)", () => {
     expect(pcWithoutReleasedTraining(expert, ["expertise.skill:insight"], new Set(), ranks).skills.insight?.rank).toBe("proficient");
   });
 
+  test("Q58: the last proficiency's release takes an Expertise another owner still grants, back to the baseline; Expertise set by hand stays", () => {
+    const ranks = new Map([["skill:insight", "half" as const]]);
+    const expert = build({ skills: { insight: { rank: "expertise" } } });
+    // Keen still claims the Expertise, not the proficiency: the Expertise needs it, as in a change plan.
+    expect(pcWithoutReleasedTraining(expert, ["skill:insight"], new Set(["expertise.skill:insight"]), ranks).skills.insight?.rank).toBe("half");
+    expect(pcWithoutReleasedTraining(expert, ["skill:insight"], new Set(["expertise.skill:insight"])).skills.insight?.rank).toBe("none");
+    // A remaining proficiency keeps both; no Expertise claim at all is Expertise set by hand.
+    expect(pcWithoutReleasedTraining(expert, ["skill:insight"], new Set(["skill:insight", "expertise.skill:insight"]), ranks)).toBe(expert);
+    expect(pcWithoutReleasedTraining(expert, ["skill:insight"], new Set(["expertise.skill:arcana"]), ranks)).toBe(expert);
+  });
+
   test("leaves the build as it was for a tool Expertise it does not hold (02-R21)", () => {
     const held = build({ training: { armor: [], weapons: [], tools: ["Drum", "Lute"], languages: [] }, toolExpertise: ["Lute"] });
     expect(pcWithoutReleasedTraining(held, ["expertise.tool:drum"], new Set())).toBe(held);

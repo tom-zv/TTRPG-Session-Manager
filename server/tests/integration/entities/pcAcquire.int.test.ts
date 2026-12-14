@@ -2484,6 +2484,60 @@ describe('keyed feature benefits (15)', () => {
     expect([await held.insight(), await rankMarks(held.made)]).toEqual(['half', []]);
   });
 
+  /** Mercy over `start`, then Keen, whose answer gives Insight Expertise alone (no proficiency of its own). */
+  const keenAnswer: PcFeatureChoice = { key: 'expert', selections: [{ key: 'insight', label: 'Insight' }] };
+  const mercyAndKeen = async (start: Partial<PcBuild>) => {
+    const made = await mercy(start);
+    const keen = await made.made.detail((await made.made.create({ kind: 'feat', name: 'Keen', description: 'Keen.', choices: [
+      { key: 'expert', label: 'Expertise', kind: 'expertise', count: 1, values: [{ value: 'insight', label: 'Insight' }] }] })).id);
+    const sheet = await made.made.read();
+    await made.made.save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [take(keen, sheet, [keenAnswer])] }).expect(200);
+    expect(await made.insight()).toBe('expertise');
+    return { ...made, catalog: new Map([...made.catalog, [keen.id, keen]]) };
+  };
+
+  test.each(['Undo', 'direct removal'])('Q58: Mercy leaving first by %s takes Keen\'s Expertise with the last proficiency, back to Half, through reload and Keen\'s later removal', async way => {
+    const held = await mercyAndKeen({ skills: { insight: { rank: 'half' } } });
+    const keenBefore = (await held.made.stored())?.build.features.find(entry => entry.name === 'Keen');
+    expect(keenBefore?.choices).toEqual([expect.objectContaining(keenAnswer)]);
+    if (way === 'Undo') {
+      const plan = resolveChangePlan(await held.made.read(), { kind: 'removeLevels', fromLevel: 2 }, held.catalog);
+      expect(plan.build.skills.insight?.rank).toBe('half');
+      await undoTwo(held.made, held.catalog);
+    } else {
+      await dropMercy(held);
+    }
+    const reloaded = await held.made.read();
+    expect([reloaded.build.skills.insight?.rank, reloaded.build.skills.medicine?.rank]).toEqual(['half', 'none']);
+    // Keen stays as it was, its answer kept and nothing re-acquired; the baseline went with the last proficiency.
+    expect((await held.made.stored())?.build.features.map(entry => [entry.name, entry.source, entry.choices])).toEqual([['Keen', keenBefore?.source, keenBefore?.choices]]);
+    expect(await rankMarks(held.made)).toEqual([]);
+    const keenHeld = await held.made.read();
+    await held.made.save({ expectedRevision: keenHeld.revisions.build, build: { ...keenHeld.build, features: [] } }).expect(200);
+    expect(await held.insight()).toBe('half');
+  });
+
+  test('Q58: Keen leaving first returns Insight to proficient; Mercy\'s later direct removal gives Half', async () => {
+    const held = await mercyAndKeen({ skills: { insight: { rank: 'half' } } });
+    const sheet = await held.made.read();
+    await held.made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.filter(entry => entry.name !== 'Keen') } }).expect(200);
+    expect([await held.insight(), await rankMarks(held.made)]).toEqual(['proficient', ['Implements of Mercy: rank.skill:insight=half']]);
+    await dropMercy(held);
+    expect([await held.insight(), await rankMarks(held.made)]).toEqual(['half', []]);
+  });
+
+  test('Q58: Insight proficient by hand under Keen stays at Expertise when Mercy leaves directly; Expertise set by hand stays too', async () => {
+    const base = await mercyAndKeen({ skills: { insight: { rank: 'proficient' } } });
+    await dropMercy(base);
+    expect(await base.insight()).toBe('expertise');
+
+    const manual = await mercy({ skills: { insight: { rank: 'half' } } });
+    const sheet = await manual.made.read();
+    await manual.made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, skills: { ...sheet.build.skills, insight: { rank: 'expertise' } } } }).expect(200);
+    await dropMercy(manual);
+    expect(await manual.insight()).toBe('expertise');
+  });
+
   test('15-R11: Insight held by hand, or declined, records no baseline; Undo keeps the manual value either way', async () => {
     const own = await mercy({ skills: { insight: { rank: 'proficient' } } });
     expect(await rankMarks(own.made)).toEqual([]);

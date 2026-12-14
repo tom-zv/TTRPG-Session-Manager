@@ -857,8 +857,8 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
  * `build` without the training `released` names (by `pcTrainingMark`) that no owner claims any more (`claims`), for a
  * save or refresh that dropped an owner or answer without a change plan (design §1, 02-R5): a proficient skill or save
  * goes to the rank `priorRanks` names (`pcPriorRanks`) or none, a skill's Expertise back to proficient, a list entry or
- * tool Expertise goes. A save at Expertise, and a skill's Expertise no released grant gave, were raised by hand and stay
- * (15-R9, R11). What the build no longer holds, and every claimed value, stays. Undefined `claims` (an owner not read)
+ * tool Expertise goes. A save at Expertise, and a skill's Expertise no grant gives (released or claimed), were raised by
+ * hand and stay (15-R9, R11, Q58). What the build no longer holds, and every claimed value, stays. Undefined `claims` (an owner not read)
  * keeps everything.
  */
 export function pcWithoutReleasedTraining(
@@ -876,10 +876,11 @@ export function pcWithoutReleasedTraining(
       const skill = pcSkillOf(key);
       const rank = skill && next.skills[skill]?.rank;
       if (!skill || (expertise ? rank !== "expertise" : rank !== "proficient" && rank !== "expertise")) continue;
-      // A skill whose proficiency goes loses the Expertise a released grant gave with it. Expertise another owner still
-      // claims, or that no released grant gave (set by hand), stays (15-R11). Otherwise the half rank the grant raised comes back.
-      const given = releasing.has(`expertise.skill:${skill}`) && !claims.has(`expertise.skill:${skill}`);
-      const kept = expertise ? "proficient" : rank === "expertise" && !given ? "expertise" : priorRanks.get(identity) ?? "none";
+      // A skill whose last proficiency goes loses any Expertise a grant gives, released with it or still claimed by
+      // another owner: that Expertise needs the proficiency (02, Q58), as a change plan reads it. Expertise no grant gives
+      // (set by hand) stays (15-R11). Otherwise the half rank the grant raised comes back.
+      const granted = releasing.has(`expertise.skill:${skill}`) || claims.has(`expertise.skill:${skill}`);
+      const kept = expertise ? "proficient" : rank === "expertise" && !granted ? "expertise" : priorRanks.get(identity) ?? "none";
       if (kept === "expertise") continue;
       next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: kept } } };
     } else if (category === "save") {
