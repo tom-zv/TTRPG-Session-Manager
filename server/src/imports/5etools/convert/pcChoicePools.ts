@@ -58,7 +58,8 @@ export function toolPools(itemFiles: unknown[], filter: SourceFilter): ToolPools
       const key = TOOL_TYPES.get(type);
       if (!edition || !key) continue;
       const selected = !filter.reject({ ...item, source });
-      if (!selected && !(edition === "2014" && source.toUpperCase() === "PHB")) continue;
+      const classicReference = edition === "2014" && (source.toUpperCase() === "PHB" || filter.keepsSource(source));
+      if (!selected && !classicReference) continue;
       pools[key][edition].push({
         category: "tool", value: `tool:${nameKey(name)}`, label: name,
         ...(selected ? { item: { name, source } } : {}),

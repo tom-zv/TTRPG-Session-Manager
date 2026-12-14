@@ -72,3 +72,21 @@ test("including PHB restores selected tool links but does not override reprint o
   ]);
   expect(poolFor("tool", "any", { ...context("XPHB"), pools: selected })?.map(value => value.label)).toEqual(["Lute"]);
 });
+
+test("a reprinted classic instrument keeps its proficiency without an item link only when its supplement is kept", () => {
+  const instruments = [{ item: [
+    { name: "Yarting", source: "SCAG", type: "INS", reprintedAs: ["Yarting|FRHoF"] },
+    { name: "Yarting", source: "FRHoF", type: "INS|XPHB" },
+  ] }];
+  const kept = toolPools(instruments, createSourceFilter());
+  const excluded = toolPools(instruments, createSourceFilter({ only: ["FRHoF", "MOT"] }));
+  for (const key of ["anyMusicalInstrument", "any"]) {
+    expect(poolFor("tool", key, { ...context("MOT"), pools: kept })).toStrictEqual([
+      { category: "tool", value: "tool:yarting", label: "Yarting" },
+    ]);
+    expect(poolFor("tool", key, { ...context("MOT"), pools: excluded })).toEqual([]);
+  }
+  expect(poolFor("tool", "anyMusicalInstrument", { ...context("FRHoF"), pools: kept })).toMatchObject([
+    { item: { name: "Yarting", source: "FRHoF" } },
+  ]);
+});
