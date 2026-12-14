@@ -17,7 +17,8 @@ import { editionOf as poolEditionOf, poolFor as pooledValues, toolPools, type To
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { render5eToolsText, renderEntry } from "./text-renderer.js";
 import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weaponsMatching, type WeaponPools } from "./trainingGrants.js";
-import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { FEATURE_BENEFITS } from "./featureBenefits.js";
 
 export interface PcCatalogInputs {
   classFiles: Array<{ file: string; data: unknown }>;
@@ -838,7 +839,7 @@ function skillList(text: string): string[] | undefined {
  * later level's own feature. A pick that may also take a tool or another benefit stays text.
  */
 function featureSkillChoices(raw: UpstreamRecord, context: NormalizeContext): void {
-  if (Object.hasOwn(CURATED_TRAINING, context.row.key)) return;
+  if (Object.hasOwn(CURATED_TRAINING, context.row.key) || Object.hasOwn(FEATURE_BENEFITS, context.row.key)) return;
   const { choices } = context.row.content;
   let expertise = choices.some(choice => choice.kind === "expertise");
   let skillPick = choices.some(choice => choice.kind === "skill");
@@ -949,6 +950,45 @@ const CURATED_TRAINING: Readonly<Record<string, (context: NormalizeContext) => v
   // A Divine Order role: acquired only when the cleric chooses it.
   "classFeature:protector|cleric|xphb|1|xphb": context => addFixed(context, { kind: "weapon", value: "martial", label: "Martial" }, { kind: "armor", value: "heavy", label: "Heavy" }),
 };
+
+/**
+ * A reviewed feature's benefits by catalog key (`featureBenefits.ts`, 15): fixed training, a substitute for each named
+ * grant held before the option, picks in the option's edition, fixed defenses and an attunement limit. A pool that the
+ * edition cannot list leaves its pick out and says so.
+ */
+function featureBenefits(context: NormalizeContext): void {
+  const benefit = FEATURE_BENEFITS[context.row.key];
+  if (!benefit) return;
+  const { metadata, choices } = context.row.content;
+  if (benefit.fixed) addFixed(context, ...benefit.fixed.map(entry => ({ ...entry })));
+  const artisan = () => {
+    const values = poolFor("tool", "anyArtisansTool", context);
+    if (!values?.length) context.unsupported("No artisan's tools to choose from in this edition.");
+    return values ?? [];
+  };
+  for (const { grantId, key, label, from } of benefit.instead ?? []) {
+    const primary = benefit.fixed?.find(entry => entry.grantId === grantId);
+    if (!primary) continue;
+    const values = (from === "anyArtisansTool" ? artisan() : from.map(ability => ({ category: "save" as const, value: `save:${ability}`, label: ABILITY_NAMES[ability] })))
+      .filter(value => pcFixedIdentity({ kind: primary.kind, value: value.value.slice(primary.kind.length + 1), label: value.label }) !== pcFixedIdentity(primary))
+      .map(value => ({ ...value, eligibility: "untrained" as const }));
+    if (values.length) choices.push({ kind: "proficiency", key, label, count: 1, substituteFor: grantId, values });
+  }
+  if (benefit.toolPick) {
+    const values = artisan();
+    if (values.length) choices.push({ kind: "proficiency", key: benefit.toolPick.key, label: benefit.toolPick.label, count: 1, values });
+  }
+  if (benefit.skillPick) {
+    const { key, label, from } = benefit.skillPick;
+    choices.push({ kind: "skill", key, label, count: 1, values: valuesOf([...from]) });
+  }
+  for (const { category, value } of benefit.defenses ?? []) {
+    const defenses = metadata.defenses ?? [];
+    const grantId = `${category}-${pcTrainingKey(value)}`;
+    if (!defenses.some(entry => entry.grantId === grantId)) metadata.defenses = [...defenses, { category, value, grantId }];
+  }
+  if (benefit.attunementLimit !== undefined) metadata.attunementLimit = benefit.attunementLimit;
+}
 
 const COMMON: PcCatalogProficiency = { kind: "language", value: "common", label: "Common" };
 
@@ -1738,6 +1778,7 @@ function normalizeRow(
   normalizeExpertise(raw, context);
   if (row.kind === "classFeature" || row.kind === "subclassFeature") featureSkillChoices(raw, context);
   CURATED_TRAINING[row.key]?.(context);
+  featureBenefits(context);
   const equipment = normalizeEquipment(raw);
   if (equipment.length) metadata.equipmentSuggestions = equipment;
   normalizeMovement(raw, row);
