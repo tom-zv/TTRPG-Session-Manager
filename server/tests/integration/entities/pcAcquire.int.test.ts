@@ -250,7 +250,7 @@ describe('acquiring catalog options with a build save', () => {
     };
     await save({ expectedRevision: 0, build, acquire: [{ ...request, keys: [...request.keys, key('spell:forbidden rune|ironvale')] }] }).expect(400);
     const saved = (await save({ expectedRevision: 0, build, acquire: [request] }).expect(200)).body as PcSheet;
-    expect(saved.build.features).toEqual([expect.objectContaining({ name: 'Runic Gift', choices: [{ key: 'skill', selections: [{ key: 'arcana', label: 'Arcana' }] }] })]);
+    expect(saved.build.features).toEqual([expect.objectContaining({ name: 'Runic Gift', choices: [{ key: 'skill', category: 'skill', selections: [{ key: 'arcana', label: 'Arcana' }] }] })]);
     expect(saved.build.spellSources[0]).toMatchObject({ featureId: saved.build.features[0].id, spells: [{ spellId, details: { paragraphs: ['Rune Veil rules.'] } }] });
     expect(saved.calculated.skills.arcana.rank).toBe('proficient');
     expect(saved.entity.abilityScores.con).toBe(13);
@@ -382,7 +382,7 @@ describe('acquiring catalog options with a build save', () => {
 
     // Arcana: not proficient and claimed by no answer. The species' proficiency gives it and its Expertise raises it.
     const raised = (await save(species(cleared, 'arcana')).expect(200)).body as PcSheet;
-    expect(raised.build.species?.choices).toEqual([pick('skill-1', 'arcana'), { ...pick('expertise-1', 'arcana'), rank: 'expertise' }]);
+    expect(raised.build.species?.choices).toEqual([{ ...pick('skill-1', 'arcana'), category: 'skill' }, { ...pick('expertise-1', 'arcana'), rank: 'expertise' }]);
     expect((await stored())?.build.skills).toMatchObject({ arcana: { rank: 'expertise' } });
     expect((await stored())?.build.skills.insight?.rank).toBeUndefined();
   });
@@ -651,6 +651,140 @@ describe('training ownership on the server (02 fix round 1)', () => {
       expect(await stored()).toEqual(before);
     }
     await save({ expectedRevision: 0, build: { ...first.build, background: { ...pcBuildOrigin(sage), applied: ['choice.skill-other.history', 'choice.save-other.wisdom'] } } }, owner.token).expect(200);
+  });
+});
+
+describe('training answers on save and refresh (02 fix round 2)', () => {
+  const typed = (category: 'skill' | 'tool', key: string, label: string): PcCatalogValue => ({ value: `${category}:${key}`, label, category });
+  const pick = (key: string, ...values: { key: string; label: string }[]): PcFeatureChoice => ({ key, selections: values });
+  /** The lines a client ticks after its preview, for these answers. */
+  const ticked = (option: PcCatalogOptionDetail, sheet: PcSheet, selections: PcFeatureChoice[], featureId?: PcFeatureId) =>
+    resolveAcquirePlan(option, { build: sheet.build, entity: sheet.entity, characterLevel: 1, selections, ...(featureId ? { featureId } : {}) }).lines
+      .filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+
+  test('02-R14: a feature\'s carried answer is judged whatever the request sends: none, or only another answer; nothing is stored', async () => {
+    const { save, read, stored, create, detail, owner } = await setup();
+    const sneak = await detail((await create({ kind: 'feat', name: 'Sneak', description: 'Picks locks.', choices: [
+      { key: 'expertise-1', label: 'Expertise', kind: 'expertise', count: 1, values: [typed('tool', 'thieves-tools', "Thieves' Tools")] },
+      { key: 'skill-1', label: 'A skill', kind: 'skill', count: 1, values: [typed('skill', 'arcana', 'Arcana')] },
+    ] })).id);
+    const first = await read();
+    const before = await stored();
+    const featureId = 'feature-sneak' as PcFeatureId;
+    const source = { ...pcBuildOrigin(sneak) };
+    delete source.choices;
+    const arcana = pick('skill-1', { key: 'skill:arcana', label: 'Arcana' });
+    const carrying = (choices: PcFeatureChoice[]): PcBuild => ({ ...first.build,
+      features: [{ id: featureId, name: 'Sneak', category: 'feat', paragraphs: [], level: 1, acquiredAtLevel: 1, source, choices }] });
+    const carried = carrying([pick('expertise-1', { key: 'tool:thieves-tools', label: "Thieves' Tools" })]);
+    const arcanaKeys = ticked(sneak, first, [arcana], featureId).filter(key => key.includes(':choice.'));
+    expect(arcanaKeys).toHaveLength(1);
+    for (const request of [{ selections: [], keys: [] }, { selections: [arcana], keys: arcanaKeys }]) {
+      const refused = await save({ expectedRevision: 0, build: carried, acquire: [{ optionId: sneak.id, featureId, ...request }] }, owner.token).expect(400);
+      expect(refused.body.details).toEqual([{ path: 'build.features.0.choices.0.selections.0.key', message: 'Choose a tool the character is proficient with.' }]);
+      expect(await stored()).toEqual(before);
+    }
+    // The same request with a carried answer the character can take is saved.
+    const taken = (await save({ expectedRevision: 0, build: carrying([arcana]), acquire: [{ optionId: sneak.id, featureId, selections: [], keys: arcanaKeys }] }, owner.token).expect(200)).body as PcSheet;
+    expect(taken.build.skills.arcana?.rank).toBe('proficient');
+    expect(taken.build.features[0].choices).toEqual([arcana]);
+  });
+
+  /** A feat whose plain skill choice gives History or Arcana. */
+  const loreChoice = { key: 'skill-1', label: 'A lore skill', kind: 'skill' as const, count: 1, values: [{ value: 'history', label: 'History' }, { value: 'arcana', label: 'Arcana' }] };
+  const history = [pick('skill-1', { key: 'history', label: 'History' })];
+  const takeLore = async (save: (body: object, token?: string) => ReturnType<ReturnType<typeof createHttpAgent>['put']>, lore: PcCatalogOptionDetail, sheet: PcSheet, token: string) => {
+    const keys = [`${lore.id}:feature:${lore.id}`, ...resolveAcquirePlan(lore, { build: sheet.build, entity: sheet.entity, characterLevel: 1, selections: history }).lines
+      .filter(line => line.apply && !line.unticked).map(line => line.key)];
+    return (await save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [{ optionId: lore.id, selections: history, keys }] }, token).expect(200)).body as PcSheet;
+  };
+
+  test('02-R15: a refresh that removes a skill choice releases the History its answer gave', async () => {
+    const { save, read, stored, create, detail, edit, command, owner } = await setup();
+    const lore = await detail((await create({ kind: 'feat', name: 'Lore', description: 'Knows things.', choices: [loreChoice] })).id);
+    const taken = await takeLore(save, lore, await read(), owner.token);
+    expect(taken.build.skills.history?.rank).toBe('proficient');
+    // The server records where the untyped pick went.
+    expect((await stored())?.build.features[0].choices).toEqual([{ ...history[0], category: 'skill' }]);
+
+    await edit(lore.id, { choices: [] });
+    const refreshed = (await command({ kind: 'refreshOrigin', originRef: `feature:${taken.build.features[0].id}`, expected: { build: taken.revisions.build } }).expect(200)).body as PcSheet;
+    expect(refreshed.refreshIssues).toEqual([{ field: 'choices.skill-1', message: 'A choice no longer fits and was removed: History.' }]);
+    expect(refreshed.build.features[0].choices).toEqual([]);
+    expect((await read()).build.skills.history?.rank ?? 'none').toBe('none');
+  });
+
+  test('02-R15: History set by hand before the pick stays when a refresh removes the skill choice', async () => {
+    const { save, read, create, detail, edit, command, owner } = await setup();
+    const lore = await detail((await create({ kind: 'feat', name: 'Lore', description: 'Knows things.', choices: [loreChoice] })).id);
+    const blank = await read();
+    const manual = (await save({ expectedRevision: 0, build: { ...blank.build, skills: { history: { rank: 'proficient' } } } }, owner.token).expect(200)).body as PcSheet;
+    const taken = await takeLore(save, lore, manual, owner.token);
+    expect(taken.build.features[0].choices).toEqual([{ ...history[0], category: 'skill' }]);
+
+    await edit(lore.id, { choices: [] });
+    const refreshed = (await command({ kind: 'refreshOrigin', originRef: `feature:${taken.build.features[0].id}`, expected: { build: taken.revisions.build } }).expect(200)).body as PcSheet;
+    expect(refreshed.refreshIssues).toEqual([expect.objectContaining({ field: 'choices.skill-1' })]);
+    expect((await read()).build.skills.history?.rank).toBe('proficient');
+  });
+
+  test('02-R16: a refresh keeps Lute of a two-instrument answer, releases and reports only the Flute the catalog dropped, and reopens one slot', async () => {
+    const { save, read, create, detail, edit, command, owner } = await setup();
+    const instruments = (...values: PcCatalogValue[]) => [{ key: 'tool-2', label: 'Two instruments', kind: 'proficiency' as const, count: 2, values }];
+    const lute = typed('tool', 'lute', 'Lute');
+    const duet = await detail((await create({ kind: 'feat', name: 'Duet', description: 'Plays two.', choices: instruments(lute, typed('tool', 'flute', 'Flute')) })).id);
+    const first = await read();
+    const both = [pick('tool-2', { key: 'tool:lute', label: 'Lute' }, { key: 'tool:flute', label: 'Flute' })];
+    const taken = (await save({ expectedRevision: 0, build: first.build,
+      acquire: [{ optionId: duet.id, selections: both, keys: [`${duet.id}:feature:${duet.id}`, ...ticked(duet, first, both)] }] }, owner.token).expect(200)).body as PcSheet;
+    expect(taken.build.training.tools).toEqual(['Lute', 'Flute']);
+
+    await edit(duet.id, { choices: instruments(lute, typed('tool', 'drum', 'Drum')) });
+    const featureId = taken.build.features[0].id;
+    const refreshed = (await command({ kind: 'refreshOrigin', originRef: `feature:${featureId}`, expected: { build: taken.revisions.build } }).expect(200)).body as PcSheet;
+    expect(refreshed.refreshIssues).toEqual([{ field: 'choices.tool-2', message: 'Two instruments no longer fits and was removed: Flute.' }]);
+    expect(refreshed.build.features[0].choices).toEqual([pick('tool-2', { key: 'tool:lute', label: 'Lute' })]);
+    const after = await read();
+    expect(after.build.training.tools).toEqual(['Lute']);
+
+    // The freed slot takes Drum beside the kept Lute.
+    const refilled = [pick('tool-2', { key: 'tool:lute', label: 'Lute' }, { key: 'tool:drum', label: 'Drum' })];
+    const current = await detail(duet.id);
+    const drum = ticked(current, after, refilled, featureId);
+    expect(drum).toEqual([`${duet.id}:training:choice.tool-2.tool:drum`]);
+    const again = (await save({ expectedRevision: after.revisions.build, build: after.build, acquire: [{ optionId: duet.id, featureId, selections: refilled, keys: drum }] }, owner.token).expect(200)).body as PcSheet;
+    expect(again.build.training.tools).toEqual(['Lute', 'Drum']);
+  });
+
+  test('02-R17: a resend of the same background with its marks cleared keeps its grant mark; a genuine retake releases the old grant', async () => {
+    const { save, read, stored, create, detail, owner } = await setup();
+    const minstrel = await detail((await create({ kind: 'background', name: 'Minstrel', description: 'Plays.',
+      metadata: { proficiencies: [{ kind: 'tool', value: 'lute', label: 'Lute', grantId: 'lute' }] },
+      choices: [{ key: 'lute-substitute', label: 'Another instrument', kind: 'proficiency', count: 1, substituteFor: 'lute', values: [{ ...typed('tool', 'flute', 'Flute'), eligibility: 'untrained' }] }],
+    })).id);
+    const first = await read();
+    const linked = { ...first.build, background: pcBuildOrigin(minstrel) };
+    const taken = (await save({ expectedRevision: 0, build: linked, acquire: [{ optionId: minstrel.id, keys: [`${minstrel.id}:training:tool.lute`] }] }, owner.token).expect(200)).body as PcSheet;
+    expect(taken.build.training.tools).toEqual(['Lute']);
+    expect((await stored())?.build.background?.applied).toEqual(['grant.lute']);
+
+    // Same link, every mark cleared, no answers or custom parts, unchanged scores in the patch: nothing is released.
+    const resent = (await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, background: { ...taken.build.background!, applied: [] } },
+      entity: { abilityScores: taken.entity.abilityScores } }, owner.token).expect(200)).body as PcSheet;
+    expect((await stored())?.build.background?.applied).toEqual(['grant.lute']);
+    expect(resent.build.training.tools).toEqual(['Lute']);
+    // The option gave the Lute, so its substitute is still not asked.
+    const reloaded = await read();
+    expect(resolveAcquirePlan(minstrel, { build: reloaded.build, entity: reloaded.entity, characterLevel: 1,
+      selections: [pick('lute-substitute', { key: 'tool:flute', label: 'Flute' })] }).lines.some(line => line.label === 'Flute')).toBe(false);
+
+    // Taking the same background anew through the change plan releases its Lute; declining it this time leaves it out.
+    const retake = resolveChangePlan(reloaded, { kind: 'background', to: { name: minstrel.name, catalogId: minstrel.id } }, new Map([[minstrel.id, minstrel]]));
+    expect(retake.build.training.tools).toEqual([]);
+    await save({ expectedRevision: reloaded.revisions.build, build: retake.build, entity: retake.entity, acquire: [{ optionId: minstrel.id, keys: [] }] }, owner.token).expect(200);
+    const after = await read();
+    expect(after.build.training.tools).toEqual([]);
+    expect((await stored())?.build.background?.applied).toEqual(['prior.training:tool.lute']);
   });
 });
 

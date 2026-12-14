@@ -101,6 +101,7 @@ const catalogId = integer(1, PC_LIMITS.revision);
 const skillName = choices(...Object.keys(PC_SKILL_ABILITIES));
 const featureChoices = list(object<PcFeatureChoice>({
   key: id, distribution: optional(list(integer(1, PC_LIMITS.combatBonus), ABILITY_KEYS.length)), rank: optional(choices("expertise")),
+  category: optional(choices("skill", "tool", "language", "weapon", "armor", "save")),
   selections: list(object<PcFeatureChoiceSelection>({
     key: id, label, paragraphs: optional(paragraphs), catalogId: optional(catalogId), spellId: optional(catalogId),
     weight: optional(integer(1, PC_LIMITS.combatBonus)),

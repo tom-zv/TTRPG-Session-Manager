@@ -2,7 +2,7 @@ import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost } from "../../domain/dnd5e/item.js";
-import type { PcCatalogKind, PcCatalogOrigin, PcCatalogResource, PcCatalogSpellcasting } from "../pcCatalog/types.js";
+import type { PcCatalogKind, PcCatalogOrigin, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting } from "../pcCatalog/types.js";
 
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
 
@@ -210,6 +210,11 @@ export interface PcFeatureChoice {
   distribution?: number[];
   /** An `expertise` choice's answer: its skills were proficient already and got Expertise, so it gives no proficiency. */
   rank?: "expertise";
+  /**
+   * A skill or proficiency choice's answer with untyped picks: the destination the server accepted them into, so a
+   * later refresh that removes the choice can release what they gave (02-R15). Typed picks (`tool:lute`) name their own.
+   */
+  category?: PcCatalogProficiency["kind"];
   selections: PcFeatureChoiceSelection[];
 }
 

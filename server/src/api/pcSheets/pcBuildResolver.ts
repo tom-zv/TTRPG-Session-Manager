@@ -17,7 +17,9 @@ import {
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
-import { pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import {
+  pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory,
+} from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { findAssignablePcOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { samePcJson } from "./pcSheetModel.js";
@@ -62,7 +64,8 @@ function typedFallbackIssue(training: { kind: PcTrainingCategory; count: number 
 
 /**
  * The training a dropped answer's picks stood for (`pcTrainingMark`), from their keys: a typed one names its destination,
- * a plain one its choice's (a skill, or a skill's Expertise). Lines the owner marked as not its own stand for nothing.
+ * a plain one the destination the server recorded when it accepted the answer (`category`, 02-R15), else its choice's
+ * (a skill, or a skill's Expertise). Never a label. Lines the owner marked as not its own stand for nothing.
  */
 function answerTraining(answer: PcFeatureChoice, definition: PcCatalogChoice | undefined, origin: PcOrigin): string[] {
   const prior = pcPriorTraining(origin);
@@ -70,8 +73,8 @@ function answerTraining(answer: PcFeatureChoice, definition: PcCatalogChoice | u
     if ([...prior].some(mark => mark.endsWith(`:choice.${answer.key}.${pick.key}`))) return [];
     const typed = /^(skill|tool|language|weapon|armor|save):(.+)$/.exec(pick.key);
     const expertise = answer.rank === "expertise" || definition?.kind === "expertise";
-    const identity = typed ? pcTrainingIdentity(typed[1] as PcTrainingCategory, typed[2])
-      : definition?.kind === "skill" || definition?.kind === "expertise" || (!definition && expertise) ? pcTrainingIdentity("skill", pick.key) : undefined;
+    const category = answer.category ?? (definition ? pcLegacyChoiceCategory(definition) : expertise ? "skill" : undefined);
+    const identity = typed ? pcTrainingIdentity(typed[1] as PcTrainingCategory, typed[2]) : category ? pcTrainingIdentity(category, pick.key) : undefined;
     if (!identity) return [];
     return expertise && (identity.startsWith("skill:") || identity.startsWith("tool:")) ? [`expertise.${identity}`] : [identity];
   });
@@ -340,6 +343,7 @@ export class BuildResolver {
         if (weights && definition.kind === "weightedAbility" && !definition.distributions.some(entry => samePcJson(entry, weights))) {
           throw issue("distribution", "Not one of this choice's distributions.");
         }
+        let untyped = false;
         const selections = choice.selections.map((selection, s): PcFeatureChoiceSelection => {
           const value = definition.values.find(entry => entry.value === selection.key);
           if (!value || linked(selection)) throw issue(`selections.${s}.key`, "Not one of this choice's values.");
@@ -347,10 +351,14 @@ export class BuildResolver {
           if (selection.weight !== weight) {
             throw issue(`selections.${s}.weight`, weight === undefined ? "Only a weighted ability choice takes weights." : `Expected the weight ${weight}.`);
           }
+          untyped ||= !pcTypedTraining(value);
           return kept(selection) ?? { key: value.value, label: value.label, ...(weight !== undefined ? { weight } : {}) };
         });
+        // An untyped skill or proficiency pick records the destination it is accepted into (02-R15); Expertise has its rank.
+        const category = untyped && (definition.kind === "skill" || definition.kind === "proficiency") ? pcLegacyChoiceCategory(definition) : undefined;
         return {
-          key: choice.key, ...(weights ? { distribution: [...weights] } : {}), ...(definition.kind === "expertise" ? { rank: "expertise" as const } : {}), selections,
+          key: choice.key, ...(weights ? { distribution: [...weights] } : {}), ...(definition.kind === "expertise" ? { rank: "expertise" as const } : {}),
+          ...(category ? { category } : {}), selections,
         };
       }
       case "spell": {
@@ -463,12 +471,17 @@ export class BuildResolver {
   }
 
   /**
-   * A held feature's answers against the option as it is now. An answer that no longer fits is dropped
-   * and reported. A pick the campaign hides at the moment cannot be judged, so it stays.
+   * A held feature's answers against the option as it is now (design §1). An answer that no longer fits is dropped
+   * and reported. A training answer's picks are independent: the ones that still fit stay, in order and within the
+   * count, and only the others go and are reported, which reopens their slots (02-R16). A pick the campaign hides at
+   * the moment cannot be judged, so it stays. `dropped`: each answer's picks that went.
    */
-  async fitChoices(detail: PcCatalogOptionDetail, stored: PcFeatureChoice[]): Promise<{ choices: PcFeatureChoice[]; issues: PcFieldIssue[] }> {
+  async fitChoices(
+    detail: PcCatalogOptionDetail, stored: PcFeatureChoice[],
+  ): Promise<{ choices: PcFeatureChoice[]; issues: PcFieldIssue[]; dropped: PcFeatureChoice[] }> {
     const choices: PcFeatureChoice[] = [];
     const issues: PcFieldIssue[] = [];
+    const dropped: PcFeatureChoice[] = [];
     for (const choice of stored) {
       const judged: PcFeatureChoiceSelection[] = [];
       for (const selection of choice.selections) {
@@ -477,23 +490,38 @@ export class BuildResolver {
         if (!hidden) judged.push(selection);
       }
       const definition = detail.choices.find(entry => entry.key === choice.key);
-      let fits = judged.length < choice.selections.length;
-      if (definition && (judged.length > 0 || !fits)) {
+      const fit = async (selections: PcFeatureChoiceSelection[]) => {
         try {
-          await this.choice(definition, { ...choice, selections: judged }, undefined, choice.key, detail);
-          fits = true;
+          await this.choice(definition!, { ...choice, selections }, undefined, choice.key, detail);
+          return true;
         } catch (error) {
           if (!(error instanceof ValidationError)) throw error;
-          fits = false;
+          return false;
         }
+      };
+      // The picks that stay: all when the answer fits or cannot be judged, the fitting ones of a training answer, else none.
+      const hidden = judged.length < choice.selections.length;
+      let keep: PcFeatureChoiceSelection[] | undefined;
+      if (!definition) keep = hidden ? choice.selections : undefined;
+      else if ((judged.length === 0 && hidden) || await fit(judged)) keep = choice.selections;
+      else if (TRAINING_CHOICES.includes(definition.kind)) {
+        const kept: PcFeatureChoiceSelection[] = [];
+        for (const selection of judged) if (await fit([...kept, selection])) kept.push(selection);
+        if (kept.length > 0 || hidden) keep = choice.selections.filter(selection => !judged.includes(selection) || kept.includes(selection));
       }
-      if (fits) choices.push(choice);
-      else issues.push({
+      const gone = keep ? choice.selections.filter(selection => !keep.includes(selection)) : choice.selections;
+      if (keep && gone.length === 0) {
+        choices.push(choice);
+        continue;
+      }
+      if (keep) choices.push({ ...choice, selections: keep });
+      dropped.push({ ...choice, selections: gone });
+      issues.push({
         field: `choices.${choice.key}`,
-        message: `${definition?.label ?? "A choice"} no longer fits and was removed: ${choice.selections.map(selection => selection.label).join(", ") || "no selection"}.`,
+        message: `${definition?.label ?? "A choice"} no longer fits and was removed: ${gone.map(selection => selection.label).join(", ") || "no selection"}.`,
       });
     }
-    return { choices, issues };
+    return { choices, issues, dropped };
   }
 
   private spell(id: number): Promise<SpellWithTags | null> {
@@ -586,12 +614,17 @@ export class BuildResolver {
     };
     const { lines } = resolveAcquirePlan(option, context);
     // Every new training pick must make a line (design §2, 02-R6): an answer sent with the request, or one a new or
-    // changed feature carries itself. A pick the stored character already took for this option was judged then.
+    // changed feature carries itself. A feature's answers are judged as merged, whatever subset the request sends (an
+    // empty or partial list, 02-R14). A pick the stored character already took for this option was judged then.
     const taken = this.takenAnswers(option, owner);
     const featureAt = owner?.startsWith("feature:") ? build.features.findIndex(candidate => `feature:${candidate.id}` === owner) : -1;
-    const answers = request.selections ?? (featureAt >= 0 ? build.features[featureAt].choices : []);
-    const answerPath = (c: number, at: number) => request.selections
-      ? `${path ? `${path}.` : ""}selections.${c}.selections.${at}.key` : `build.features.${featureAt}.choices.${c}.selections.${at}.key`;
+    const answers = featureAt >= 0 ? build.features[featureAt].choices : selections ?? [];
+    const carried = featureAt >= 0 ? state.build.features[featureAt].choices : [];
+    const answerPath = (c: number, at: number) => {
+      const sent = request.selections?.findIndex(choice => choice.key === answers[c].key) ?? -1;
+      return sent >= 0 ? `${path ? `${path}.` : ""}selections.${sent}.selections.${at}.key`
+        : `build.features.${featureAt}.choices.${carried.findIndex(choice => choice.key === answers[c].key)}.selections.${at}.key`;
+    };
     this.refuseUnmade(option, answers, taken, lines, answerPath);
     const confirmed = new Map<string, string>();
     for (const [index, key] of keys.entries()) {
@@ -757,6 +790,28 @@ export class BuildResolver {
     const fromAnswers = dropped.flatMap(answer => answerTraining(answer, option.choices.find(choice => choice.key === answer.key), origin));
     const fromLines = was ? [...was.identities].filter(identity => !now.identities.has(identity)) : [];
     return pcWithoutReleasedTraining(build, [...fromAnswers, ...fromLines], now.identities);
+  }
+
+  /**
+   * Whether a save that sends the stored background with every mark, answer and custom part cleared takes it anew (the
+   * change plan's retake, 02-R17): it releases something the stored background gave, namely its custom parts, an
+   * ability increase (`scoresChanged`), a feature it was answered or granted with, or training it claims that the
+   * stored build held and the request no longer does. A resend of the same link that releases nothing keeps the
+   * stored background, with its answers and ownership marks.
+   */
+  async retakesBackground(stored: PcBuild, requested: PcBuild, scoresChanged: boolean): Promise<boolean> {
+    const held = stored.background;
+    if (!held) return false;
+    if (held.custom || scoresChanged) return true;
+    const option = held.catalogId === undefined ? null : await this.option(held.catalogId);
+    const granted = new Set(option?.references.map(reference => reference.option.id));
+    const kept = new Set(requested.features.map(feature => feature.id));
+    const gave = (feature: PcFeature) => feature.from?.ref === "background" || (feature.source.catalogId !== undefined && granted.has(feature.source.catalogId));
+    if (stored.features.some(feature => !kept.has(feature.id) && gave(feature))) return true;
+    const claims = await this.claimsOf(stored, owner => owner.ref === "background");
+    // A build holds a training identity when releasing it would change the build.
+    const holds = (build: PcBuild, identity: string) => pcWithoutReleasedTraining(build, [identity], new Set()) !== build;
+    return [...claims?.identities ?? []].some(identity => holds(stored, identity) && !holds(requested, identity));
   }
 
   /** The answers the stored character holds for this option at this owner: none outside a build save or for a new owner. */

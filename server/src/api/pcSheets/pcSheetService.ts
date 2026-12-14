@@ -93,12 +93,14 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const currentDomain = dnd5eEntityDbToDomain(locked.entity);
     // The change plan explicitly clears every mark when taking the same background anew.
     // Resolve it as a fresh link, without restoring old answers or subtracting custom parts again.
-    // An ordinary edit (including Reset to standard) keeps the stored background as its baseline.
+    // An ordinary edit (including Reset to standard) keeps the stored background as its baseline, and so does a resend
+    // of the same link that releases nothing the background gave: its ownership marks are the server's (02-R17).
     const background = save.build.background;
     let previous = locked.row.build;
     let requested = save.build;
     if (previous?.background && background?.applied?.length === 0 && !background.custom
-      && !background.choices?.length && patch.abilityScores) {
+      && !background.choices?.length && patch.abilityScores
+      && await resolver.retakesBackground(previous, requested, !samePcJson(patch.abilityScores, currentDomain.abilityScores))) {
       previous = { ...previous };
       delete previous.background;
       const fresh = { ...background };
@@ -281,7 +283,7 @@ async function refreshOrigin(
     const judged = stored?.map(choice => ({ ...choice, selections: choice.selections.filter(selection => !now.some(pick => pick.selection === selection)) }))
       .filter((choice, index) => choice.selections.length > 0 || stored[index].selections.length === 0);
     const fitted = option && judged ? await resolver.fitChoices(option, judged) : undefined;
-    const dropped = fitted ? (judged ?? []).filter(choice => !fitted.choices.includes(choice)) : [];
+    const dropped = fitted?.dropped ?? [];
     const outcome = applyPcSheetCommand(projectPcSheet({
       entity, build, play: locked.row.play, currentHp: locked.currentHp,
       revisions: { build: buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision }, context: locked.context,
