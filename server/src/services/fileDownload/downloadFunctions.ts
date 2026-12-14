@@ -12,7 +12,7 @@ import ytDlp, { YtResponse } from "yt-dlp-exec";
 import fileModel from "src/api/audio/files/fileModel.js";
 import fileService from "../../api/audio/files/fileService.js";
 import { toRelativePath } from "../../utils/path-utils.js";
-import { sanitizeName } from "src/utils/file-utils.js";
+import { publishStagedAudio } from "src/api/audio/files/publishAudioFile.js";
 import { ProgressMessage, ItemErrorMessage, MetadataMessage } from "./types.js";
 import { AudioType } from "shared/audio/types.js";
 
@@ -71,39 +71,14 @@ async function ingestDownloadedAudio(
   const stem = AUDIO_EXTENSIONS.has(titleExtension)
     ? title.slice(0, -titleExtension.length)
     : title;
-  const name = sanitizeName(stem, 128);
-  // Respect both the physical filename limit and files.rel_path VARCHAR(256).
-  const relativeFolder = toRelativePath(folderPath);
-  const maxNameBytes = Math.min(128, 255 - Buffer.byteLength(extension),
-    256 - Array.from(relativeFolder).length - 1 - extension.length);
-  if (maxNameBytes < 4) {
-    throw new Error("Download folder path is too long to store in the audio library");
-  }
-
-  let filepath: string;
-  let storedName: string;
-  let duplicate = 0;
   // Copy across filesystems under a non-audio extension, then atomically publish
   // a hard link in the same directory. Scans only see complete audio files.
   const pendingPath = path.join(folderPath, ".download-" + randomUUID() + ".part");
+  let filepath: string;
+  let storedName: string;
   try {
     await fs.promises.copyFile(sourcePath, pendingPath, fs.constants.COPYFILE_EXCL);
-    for (;;) {
-      const suffix = duplicate === 0 ? "" : ` (${duplicate})`;
-      if (maxNameBytes - Buffer.byteLength(suffix) < 4) {
-        throw new Error("Download folder path is too long for a unique filename");
-      }
-      storedName = sanitizeName(name, maxNameBytes - Buffer.byteLength(suffix)) + suffix;
-      filepath = path.join(folderPath, storedName + extension);
-      try {
-        // link fails with EEXIST atomically, including across worker threads.
-        await fs.promises.link(pendingPath, filepath);
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        duplicate++;
-      }
-    }
+    ({ filepath, storedName } = await publishStagedAudio(pendingPath, folderPath, stem, extension));
   } finally {
     await fs.promises.rm(pendingPath, { force: true });
   }

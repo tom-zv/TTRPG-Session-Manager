@@ -59,12 +59,12 @@ export async function updateAudioFile(
   params: {
     name?: string;
     rel_path?: string;
-    url?: string;
+    url?: string | null;
     duration?: number;
   }
 ): Promise<number> {
   const updateFields: string[] = [];
-  const fields: (string | number)[] = [];
+  const fields: (string | number | null)[] = [];
 
   if (params.name !== undefined) {
     updateFields.push("name = ?");
@@ -102,30 +102,20 @@ export async function updateAudioFile(
 }
 
 export async function deleteAudioFiles(
-  fileIds: number[]
+  fileIds: number[],
+  connection?: PoolConnection
 ): Promise<{ deletedCount: number }> {
   if (fileIds.length === 0) {
     return { deletedCount: 0 };
   }
 
-  const connection = await audioPool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const placeholders = fileIds.map(() => "?").join(", ");
-
-    const [result] = await connection.execute<ResultSetHeader>(
-      `DELETE FROM files WHERE id IN (${placeholders})`,
-      fileIds
-    );
-
-    await connection.commit();
-    return { deletedCount: result.affectedRows };
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+  const db = connection ?? audioPool;
+  const placeholders = fileIds.map(() => "?").join(", ");
+  const [result] = await db.execute<ResultSetHeader>(
+    `DELETE FROM files WHERE id IN (${placeholders})`,
+    fileIds
+  );
+  return { deletedCount: result.affectedRows };
 }
 
 export default {

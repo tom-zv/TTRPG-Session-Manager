@@ -275,7 +275,7 @@ test("conflicting name and path edits fail before touching the file", async () =
   const file = await downloadDirectUrl(request, directory);
   await assert.rejects(fileService.updateAudioFile(file.id, {
     name: "New", rel_path: "audio/another.wav",
-  }), /change its path independently/);
+  }), /only by renaming/);
   assert.deepEqual(await fs.readdir(directory), ["audio.wav"]);
 });
 

@@ -146,34 +146,30 @@ export const deleteFolders = async (req: Request, res: Response, next: NextFunct
   }
 };
 
-export const updateFolder = async (req: Request, res: Response) => {
+export const updateFolder = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const id = parseInt(String(req.params.id));
     const { name } = req.body;
 
     if (isNaN(id)) {
-      return res.status(400).json({ error: 'Invalid folder ID format' });
+      throw new ValidationError("Invalid folder ID format");
     }
     if (!name || typeof name !== 'string' || name.trim() === '') {
-      return res.status(400).json({ error: 'Folder name is required and must be a non-empty string.' });
+      throw new ValidationError("Folder name is required and must be a non-empty string");
     }
     // eslint-disable-next-line no-control-regex
     const invalidChars = /[<>:"/\\|?*\x00-\x1F]/g;
     if (invalidChars.test(name)) {
-      return res.status(400).json({ 
-        error: 'Folder name contains invalid characters. Avoid: < > : " / \\ | ? *' 
-      });
+      throw new ValidationError('Folder name contains invalid characters. Avoid: < > : " / \\ | ? *');
     }
 
     const updatedFolder = await folderService.updateFolder(id, name);
     if (!updatedFolder) {
-      return res.status(404).json({ error: 'Folder not found' });
+      throw new NotFoundError();
     }
-    const folderDTO = folderToDTO(updatedFolder);
-    res.status(200).json(folderDTO);
+    res.status(200).json(folderToDTO(updatedFolder));
   } catch (error) {
-    console.error('Error updating folder:', error);
-    res.status(500).json({ error: 'Failed to update folder' });
+    next(error);
   }
 };
 

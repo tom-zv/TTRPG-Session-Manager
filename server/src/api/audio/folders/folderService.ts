@@ -2,6 +2,8 @@ import folderModel from "./folderModel.js";
 import type { FolderDB } from "../types.js";
 import fs from "fs/promises";
 import { toAbsolutePath } from "../../../utils/path-utils.js";
+import { ValidationError } from "src/api/HttpErrors.js";
+import { FOLDERS } from "./constants.js";
 
 export async function getAllFolders(): Promise<FolderDB[]> {
   return await folderModel.getAllFolders();
@@ -18,14 +20,28 @@ export async function getSubFolders(
   return await folderModel.getSubFolders(parentFolderId);
 }
 
+/** A folder name is one directory name: `.` and `..` would resolve to another directory. */
+function assertFolderName(name: string): void {
+  if (name === "." || name === "..") {
+    throw new ValidationError("Folder name is not allowed");
+  }
+}
+
 export async function createFolder(
   name: string,
   parentFolderId?: number,
   folderType?: string
 ): Promise<FolderDB | null> {
+  assertFolderName(name);
 
   const type = folderType || "any";
-  const parent_id = parentFolderId === undefined ? 1 : parentFolderId; // Default to root folder if no parent ID is provided
+  const parent_id = parentFolderId === undefined ? FOLDERS.ROOT : parentFolderId;
+
+  // Two rows with one name under one parent would both stand for the same directory.
+  const siblings = await folderModel.getSubFolders(parent_id);
+  if (siblings.some((sibling) => sibling.name === name)) {
+    throw new ValidationError("A folder with this name already exists");
+  }
 
   // Create database record
   const insertId = await folderModel.createFolder({ name, type, parent_id });
@@ -55,50 +71,44 @@ export async function createFolder(
 export async function deleteFolders(
   folderIds: number[]
 ): Promise<{ success: boolean; deletedCount: number; errors?: string[] }> {
+  const seedIds: number[] = Object.values(FOLDERS);
+  if (folderIds.some((id) => seedIds.includes(id))) {
+    throw new ValidationError("The base library folders cannot be deleted");
+  }
+
   const errors: string[] = [];
-  let deletedCount = 0;
 
-  // First, gather all folders to delete (including children)
+  // Resolve the directories while the rows still exist. Child folders live inside them.
+  const directories: string[] = [];
   const allFolderIds = new Set<number>();
-
   for (const folderId of folderIds) {
+    if (!(await getFolderById(folderId))) {
+      errors.push(`Folder with ID ${folderId} not found`);
+      continue;
+    }
+    directories.push(toAbsolutePath(await folderModel.getFolderPath(folderId)));
     allFolderIds.add(folderId);
     const childFolders = await getAllChildFolders(folderId);
     childFolders.forEach((folder) => allFolderIds.add(folder.id));
   }
 
-  // For each folder, delete the file system folder if it exists
-  for (const folderId of Array.from(allFolderIds)) {
-    try {
-      // Get folder info
-      const folder = await getFolderById(folderId);
-      if (!folder) {
-        errors.push(`Folder with ID ${folderId} not found`);
-        continue;
-      }
-
-      // Get folder path
-      const folderPath = await folderModel.getFolderPath(folderId);
-      if (folderPath) {
-        const folderAbsolutePath = toAbsolutePath(folderPath);
-
-        // Check if folder exists before trying to delete
-        try {
-          await fs.access(folderAbsolutePath);
-          // Delete folder recursively if it exists
-          await fs.rm(folderAbsolutePath, { recursive: true, force: true });
-        } catch {
-          // Folder doesn't exist in filesystem, just continue
-        }
-      }
-    } catch {
-      // Error deleting filesystem folder - continue with next folder
+  // Rows first. A folder that still holds file rows is refused by the database (error 1451, see
+  // library.md), and then nothing on disk has been touched.
+  let deletedCount: number;
+  try {
+    ({ deletedCount } = await folderModel.deleteFolders(Array.from(allFolderIds)));
+  } catch (error) {
+    if ((error as { errno?: number }).errno === 1451) {
+      throw new ValidationError("A folder that still contains files cannot be deleted");
     }
+    throw error;
   }
 
-  // Delete folders from database
-  const result = await folderModel.deleteFolders(Array.from(allFolderIds));
-  deletedCount = result.deletedCount;
+  for (const directory of directories) {
+    await fs.rm(directory, { recursive: true, force: true }).catch((error) => {
+      errors.push(`Error deleting ${directory}: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
 
   return {
     success: errors.length === 0,
@@ -128,6 +138,7 @@ async function getAllChildFolders(folderId: number): Promise<FolderDB[]> {
 }
 
 export async function updateFolder(id: number, name: string): Promise<FolderDB | null> {
+  assertFolderName(name);
   // Only update the name, not parent or type
   const updated = await folderModel.updateFolder(id, name);
   if (!updated) return null;

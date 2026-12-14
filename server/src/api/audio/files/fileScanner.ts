@@ -12,7 +12,7 @@ import {
   FolderInfo,
 } from "src/api/audio/folders/folderPathMap.js";
 import { FolderType } from "shared/audio/types.js";
-import { audioPool } from "src/db.js";
+import { audioPool, withTransaction } from "src/db.js";
 
 import { toRelativePath } from "src/utils/path-utils.js";
 import * as mm from "music-metadata";
@@ -47,7 +47,7 @@ const AUDIO_EXTENSIONS = [
 /**
  * Checks if a file has an audio extension
  */
-function isAudioFile(filename: string): boolean {
+export function isAudioFile(filename: string): boolean {
   const ext = path.extname(filename).toLowerCase();
   return AUDIO_EXTENSIONS.includes(ext);
 }
@@ -61,93 +61,47 @@ export async function syncAudioLibrary(): Promise<{
   filesDeleted: number;
   foldersAdded: number;
   foldersDeleted: number;
+  /** Files left out because their path is too long to store. */
+  skipped: string[];
 }> {
-  try {
-    // Build a map of existing folders in the database
-    const pathToExistingFolderMap = await buildPathToFolderMap();
+  // Build maps of the folders and files the database already has
+  const pathToExistingFolderMap = await buildPathToFolderMap();
 
-    const files = await getAllAudioFiles();
-    const pathToExistingFileMap: Map<string, ExistingFileInfo> = new Map(
-      files
-        .filter((file) => file.rel_path !== null)
-        .map((file) => [file.rel_path!, { ...file, found: false }])
+  const files = await getAllAudioFiles();
+  const pathToExistingFileMap: Map<string, ExistingFileInfo> = new Map(
+    files
+      .filter((file) => file.rel_path !== null)
+      .map((file) => [file.rel_path!, { ...file, found: false }])
+  );
+
+  // Inserts and deletes share one transaction: a failed scan changes nothing.
+  return withTransaction(audioPool, async (connection) => {
+    const { fileInsertArray: fileArray, foldersAdded, skipped } = await scanFsAndBuildInsertArray(
+      serverConfig.audioDir,
+      pathToExistingFolderMap,
+      pathToExistingFileMap,
+      connection
     );
 
-    // Start a transaction for database operations
-    const connection = await audioPool.getConnection();
-    await connection.beginTransaction();
-
-    try {
-      // Scan filesystem and prepare insert arrays
-      const result = await scanFsAndBuildInsertArray(
-        serverConfig.audioDir,
-        pathToExistingFolderMap,
-        pathToExistingFileMap,
-        connection
-      );
-
-      const { fileInsertArray: fileArray, foldersAdded } = result;
-
-      // process files
-      let fileInsertResult = { affectedRows: 0 };
-      if (fileArray.length > 0) {
-        const fileInsertArray = await fetchFileDurations(fileArray);
-        fileInsertResult = await insertAudioFiles(fileInsertArray, connection);
-      }
-
-      // Delete files and folders that no longer exist
-      const foldersToDelete = Array.from(pathToExistingFolderMap.values())
-        .filter((folder) => !folder.found)
-        .map((folder) => folder.id);
-
-      const filesToDelete = Array.from(pathToExistingFileMap.values())
-        .filter((file) => !file.found)
-        .map((file) => file.id);
-
-      
-      let filesDeleteResult = { deletedCount: 0 };
-      let foldersDeleteResult = { deletedCount: 0 };
-
-      if (filesToDelete.length > 0) {
-        filesDeleteResult = await fileModel.deleteAudioFiles(filesToDelete);
-      }
-
-      if (foldersToDelete.length > 0) {
-        foldersDeleteResult = await folderModel.deleteFolders(foldersToDelete);
-      }
-
-      await connection.commit();
-
-      return {
-        filesAdded: fileInsertResult.affectedRows,
-        filesDeleted: filesDeleteResult.deletedCount,
-        foldersAdded: foldersAdded,
-        foldersDeleted: foldersDeleteResult.deletedCount,
-      };
-    } catch (error) {
-      // Rollback on error
-      await connection.rollback();
-      console.error("Error during audio library sync transaction:", error);
-      if (error instanceof Error) {
-        throw new Error(
-          `Failed to synchronize audio library: ${error.message}`
-        );
-      } else {
-        throw new Error(
-          `Failed to synchronize audio library: ${String(error)}`
-        );
-      }
-    } finally {
-      connection.release();
+    let filesAdded = 0;
+    if (fileArray.length > 0) {
+      const fileInsertArray = await fetchFileDurations(fileArray);
+      filesAdded = (await insertAudioFiles(fileInsertArray, connection)).affectedRows;
     }
-  } catch (error) {
-    console.error("Fatal error in syncAudioLibrary:", error);
-    if (error instanceof Error) {
-      throw new Error(`Audio library synchronization failed: ${error.message}`);
-    } else {
-      throw new Error(`Audio library synchronization failed: ${String(error)}`);
-    }
-  }
+
+    // Delete the rows whose path was not seen, files before folders (see library.md).
+    const filesToDelete = Array.from(pathToExistingFileMap.values())
+      .filter((file) => !file.found)
+      .map((file) => file.id);
+    const foldersToDelete = Array.from(pathToExistingFolderMap.values())
+      .filter((folder) => !folder.found)
+      .map((folder) => folder.id);
+
+    const { deletedCount: filesDeleted } = await fileModel.deleteAudioFiles(filesToDelete, connection);
+    const { deletedCount: foldersDeleted } = await folderModel.deleteFolders(foldersToDelete, connection);
+
+    return { filesAdded, filesDeleted, foldersAdded, foldersDeleted, skipped };
+  });
 }
 
 /**
@@ -163,8 +117,11 @@ async function scanFsAndBuildInsertArray(
 ): Promise<{
   fileInsertArray: FileInsertData[];
   foldersAdded: number;
+  /** Paths too long to store. */
+  skipped: string[];
 }> {
   const fileInsertArray: FileInsertData[] = [];
+  const skipped: string[] = [];
   let foldersAdded = 0;
 
   const queue: {
@@ -214,13 +171,9 @@ async function scanFsAndBuildInsertArray(
       foldersAdded++;
     }
 
-    let entries: Dirent[];
-    try {
-      entries = await fs.readdir(dirPath, { withFileTypes: true });
-    } catch (err) {
-      console.warn(`Skipping ${dirPath}:`, err);
-      continue;
-    }
+    // A directory that cannot be read aborts the scan. Skipping it would leave everything below
+    // it marked as missing, and the scan would delete those rows and their collection memberships.
+    const entries: Dirent[] = await fs.readdir(dirPath, { withFileTypes: true });
 
     for (const entry of entries) {
       const entryPath = path.join(dirPath, entry.name);
@@ -238,8 +191,13 @@ async function scanFsAndBuildInsertArray(
         if (existingFile) {
           existingFile.found = true;
         } else {
-          // new file - put into insert structure
-          const nameWithoutExt = path.parse(entry.name).name;
+          // files.rel_path is VARCHAR(256): one overlong path must not fail the whole insert.
+          if (Array.from(relEntryPath).length > 256) {
+            skipped.push(relEntryPath);
+            continue;
+          }
+          // new file - put into insert structure; files.name is VARCHAR(128)
+          const nameWithoutExt = Array.from(path.parse(entry.name).name).slice(0, 128).join("");
 
           const file: FileInsertData = {
             folder_id: folderId,
@@ -255,7 +213,7 @@ async function scanFsAndBuildInsertArray(
     }
   }
 
-  return { fileInsertArray, foldersAdded };
+  return { fileInsertArray, foldersAdded, skipped };
 }
 
 /**
