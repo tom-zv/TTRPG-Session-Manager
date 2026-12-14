@@ -191,9 +191,11 @@ export function previewAcquire(
     // A half-answered typed training choice keeps its stored values as its draft, so reopening edits them (09-R6); any other
     // unanswered choice is asked fresh.
     const stored = (feature?.choices ?? []).filter(entry => !reached.some(choice => choice.key === entry.key && !isAnswered(choice) && !(choice.kind === "manual" && choice.training)));
-    const asked = reached.filter(choice => fresh || !isAnswered(choice));
     const { choices: given, errors } = choicesFromDrafts(reached, typed);
     const selections = given.length > 0 ? answersMerged(feature?.choices ?? [], given) : undefined;
+    // A substitute kept after its trigger went is asked again, as a row to look at, though it is answered (09-R3).
+    const { review } = askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections }, reached);
+    const asked = reached.filter(choice => fresh || !isAnswered(choice) || review.includes(choice.key));
     if (feature && selections) {
       build = { ...build, features: build.features.map(entry => entry === feature ? { ...entry, choices: selections } : entry) };
     }
@@ -290,7 +292,6 @@ export function previewAcquire(
       else if (ineligible.length > 0) errors[choice.key] = "Choose skills the character is proficient in.";
       return { ...choice, values: choice.values.filter(value => offers(value.value) || picked.some(pick => pick.key === value.value)) };
     });
-    const { review } = askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: given.length > 0 ? selections : undefined }, reached);
     nodes.push({
       id, option, depth, fresh, lines, errors, review,
       choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)),

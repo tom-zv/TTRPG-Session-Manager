@@ -415,6 +415,8 @@ describe("a two-value typed training answer through the real save input (Q39, Q6
     const study = { ...minstrel.choices[0], training: { kind: "skill" as const, count: 2 } };
     expect(describeAnswer(study, { picks: [], text: "Stealth\nUnderwater basket" })).toEqual({ text: "stealth · Type a skill's name. · 1 of 2".replace("stealth", "Stealth"), done: false });
     expect(describeAnswer(study, { picks: [], text: "Stealth\nArcana" }).done).toBe(true);
+    // A full count with one invalid line left over is not done: the editors refuse that answer too.
+    expect(describeAnswer({ ...study, training: { kind: "skill", count: 1 } }, { picks: [], text: "Stealth\nUnderwater basket" }).done).toBe(false);
   });
 
   test("an unrelated typed note is kept when the training answer changes", () => {
@@ -499,3 +501,21 @@ describe("Expertise raised by a rank value or a typed tool (09-R5)", () => {
     expect(run(expert, knowledge.id, { "skills-1": { picks: [{ key: arcana.value, label: "Arcana" }], dirty: true } }).requests.flatMap(request => request.keys)).toEqual([]);
   });
 });
+
+describe("a new feature's typed training answer is requested as one pick and one line per value (09-R2)", () => {
+  const kit: PcCatalogOptionDetail = {
+    id: 1900, kind: "feat", name: "Field Kit", source: "HB", origin: "homebrew", sections: [{ text: "Tools." }], references: [], metadata: {},
+    choices: [{ kind: "manual", key: "tools", label: "Field tools", text: "Name two tools.", training: { kind: "tool", count: 2 } }],
+  };
+  const options = { options: new Map([[kit.id, kit]]), failed: new Set<number>() };
+  const request = (text: string) => previewAcquire({ build: emptyCaster.build, entity: emptyCaster.entity }, [{ optionId: kit.id, featureId: "feature-new" as PcFeatureId }],
+    { ticks: {}, choices: { [`${kit.id}@feature-new`]: { tools: { picks: [], text, dirty: true } } } }, options).requests[0];
+
+  test("Horn, horn and Viol send two selections under their own keys and a line for each", () => {
+    expect(request("Horn\nhorn\nViol")).toMatchObject({
+      selections: [{ key: "tools", selections: [{ key: "horn", label: "Horn" }, { key: "viol", label: "Viol" }] }],
+      keys: [`${kit.id}:training:choice.tools.horn`, `${kit.id}:training:choice.tools.viol`],
+    });
+  });
+});
+

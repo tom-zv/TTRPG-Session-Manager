@@ -230,6 +230,20 @@ describe("a typed training answer on both editing routes", () => {
     }]);
   });
 
+  test("Add: the new feature carries Horn and Viol under their own keys and the request holds a line for each", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options: [...catalogOptions(), kit] });
+    const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}>
+      <AcquireOptionForm detail={kit} onDone={() => {}} onCancel={() => {}} />
+    </PcCatalogAdapterContext.Provider>, { sheet: sheetWith([], []) });
+    await type(user, within(await screen.findByRole("form", { name: "Add Field Kit" })), "Horn\nhorn\nViol");
+    await user.click(screen.getByRole("button", { name: "Add to character" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const added = recorder.saves[0].build.features.at(-1)!;
+    expect(added.choices).toEqual([{ key: "tools", selections: [{ key: "horn", label: "Horn" }, { key: "viol", label: "Viol" }] }]);
+    expect(recorder.saves[0].acquire?.[0].keys).toEqual(expect.arrayContaining([`${kit.id}:training:choice.tools.horn`, `${kit.id}:training:choice.tools.viol`]));
+  });
+
   test("Edit feature: only Viol typed replaces Horn and acquires Viol, the same request", async () => {
     const user = userEvent.setup();
     const recorder = render(sheetWith([{ key: "tools", selections: stored }], ["Horn"]));

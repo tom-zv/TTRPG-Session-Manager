@@ -1342,4 +1342,37 @@ describe("a held feature's typed training choice on its finished stop (09-R6)", 
     expect(panel.getByRole("button", { name: /^Intelligence/ })).toHaveTextContent(/Already proficient/);
     expect(panel.getByRole("button", { name: /^Charisma/ })).toBeEnabled();
   });
+
+  test("a kept substitute whose trigger is gone is an open row on its stop, unchanged and not replaceable (09-R3)", async () => {
+    const user = userEvent.setup();
+    const LUTHIER = 303;
+    const tool = (key: string, label: string) => ({ category: "tool" as const, value: `tool:${key}`, label, eligibility: "untrained" as const });
+    const luthier: PcCatalogOptionDetail = {
+      ...runeWard, id: LUTHIER, kind: "subclassFeature", name: "Luthier", level: 2,
+      metadata: { proficiencies: [{ kind: "tool", value: "lute", label: "Lute", source: "XPHB", grantId: "tool-lute" }] },
+      choices: [{ kind: "proficiency", key: "instead", label: "Instead of Lute", count: 1, substituteFor: "tool-lute", values: [tool("harp", "Harp"), tool("fife", "Fife")] }],
+    };
+    const all = [...catalogOptions(), luthier];
+    const sheet = tracked();
+    const held = (tools: string[]) => reprojectSheet(sheet, { build: { ...sheet.build, training: { ...sheet.build.training, tools }, features: [...sheet.build.features, {
+      id: "feature-luthier" as PcFeatureId, name: "Luthier", source: { name: "Luthier", book: "IRONVALE", catalogId: LUTHIER, catalogRevision: 1 },
+      category: "subclass", level: 2, acquiredAtLevel: 2, classId, choices: [{ key: "instead", selections: [{ key: "tool:harp", label: "Harp" }] }], paragraphs: [],
+    }] } });
+    const first = renderTrack(held(["Harp"]), createFakeCatalog({ options: all }).adapter, all);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 2" }));
+    const rowOf = stop.getByRole("button", { name: /^Instead of Lute/ });
+    expect(rowOf).toHaveAccessibleDescription(/^To choose Harp · Needs review/);
+    await user.click(rowOf);
+    const panel = within(stop.getByRole("region", { name: /Instead of Lute/ }));
+    expect(panel.getByRole("button", { name: /^Harp/ })).toHaveAttribute("aria-pressed", "true");
+    expect(panel.getByRole("button", { name: /^Fife/ })).toBeDisabled();
+    first.unmount();
+
+    // Holding Lute again restores normal editing and the row reads done.
+    renderTrack(held(["Lute", "Harp"]), createFakeCatalog({ options: all }).adapter, all);
+    await openBuild(user);
+    expect(screen.queryByText(/Needs review/)).not.toBeInTheDocument();
+  });
 });
