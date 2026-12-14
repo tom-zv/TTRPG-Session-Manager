@@ -20,43 +20,6 @@ export function useSoundLibrary({ enabled = true } = {}) {
   };
 }
 
-type RawAudioFileUpdate = Partial<AudioFileUI> & {
-  audio_type?: AudioFileUI["audioType"];
-  folder_id?: number;
-  rel_path?: string | null;
-  added_at?: string | null;
-};
-
-const normalizeAudioFileUpdate = (
-  file: AudioFileUI,
-  existing?: AudioFileUI
-): AudioFileUI => {
-  const raw = file as RawAudioFileUpdate;
-  const hasPath = "path" in raw || "rel_path" in raw;
-  const rawPath = raw.path !== undefined ? raw.path : raw.rel_path;
-  const hasUrl = "url" in raw;
-  const hasDuration = "duration" in raw;
-  const hasAddedAt = "addedAt" in raw || "added_at" in raw;
-  const rawAddedAt = raw.addedAt !== undefined ? raw.addedAt : raw.added_at;
-
-  return {
-    ...existing,
-    id: typeof raw.id === "number" ? raw.id : existing?.id ?? file.id,
-    name: typeof raw.name === "string" ? raw.name : existing?.name ?? file.name,
-    audioType: raw.audioType ?? raw.audio_type ?? existing?.audioType ?? "any",
-    folderId:
-      typeof raw.folderId === "number"
-        ? raw.folderId
-        : typeof raw.folder_id === "number"
-          ? raw.folder_id
-          : existing?.folderId ?? 0,
-    path: hasPath ? (rawPath ?? undefined) : existing?.path,
-    url: hasUrl ? (raw.url ?? undefined) : existing?.url,
-    duration: hasDuration ? (raw.duration ?? undefined) : existing?.duration,
-    addedAt: hasAddedAt ? (rawAddedAt ?? undefined) : existing?.addedAt,
-  };
-};
-
 export async function refreshSoundLibrary(client: QueryClient) {
   const filters = { queryKey: soundLibraryKeys.all };
   await client.cancelQueries(filters);
@@ -65,26 +28,56 @@ export async function refreshSoundLibrary(client: QueryClient) {
 
 /** A write overtaking a scan must both win over the old response and pick up unrelated
  * scan changes. Restart that read after patching. Never seed an incomplete or cleared list. */
-function patchList<T extends { id: number }>(
-  client: QueryClient, queryKey: QueryKey, item: T, merge: (item: T, previous?: T) => T,
-) {
+function updateList<T>(client: QueryClient, queryKey: QueryKey, update: (list: T[]) => T[]) {
   const state = client.getQueryState<T[]>(queryKey);
   if (!state) return;
   const pending = state.fetchStatus !== "idle";
   if (pending) void client.cancelQueries({ queryKey });
-  client.setQueryData<T[]>(queryKey, current => {
-    if (!current) return;
-    const index = current.findIndex(entry => entry.id === item.id);
-    if (index < 0) return [...current, merge(item)];
-    return current.with(index, merge(item, current[index]));
-  });
+  client.setQueryData<T[]>(queryKey, current => current && update(current));
   if (pending || state.isInvalidated || !state.data) void client.invalidateQueries({ queryKey });
 }
 
+/** Replaces entries with the same id and appends new ones. Answers are whole DTOs. */
+function upsert<T extends { id: number }>(list: T[], items: readonly T[]): T[] {
+  const next = [...list];
+  for (const item of items) {
+    const index = next.findIndex(entry => entry.id === item.id);
+    if (index < 0) next.push(item);
+    else next[index] = item;
+  }
+  return next;
+}
+
+export function patchLibraryFiles(client: QueryClient, files: readonly AudioFileUI[]) {
+  if (files.length) updateList<AudioFileUI>(client, soundLibraryKeys.files(), list => upsert(list, files));
+}
+
 export function patchLibraryFile(client: QueryClient, file: AudioFileUI) {
-  patchList(client, soundLibraryKeys.files(), file, normalizeAudioFileUpdate);
+  patchLibraryFiles(client, [file]);
 }
 
 export function patchLibraryFolder(client: QueryClient, folder: Folder) {
-  patchList(client, soundLibraryKeys.folders(), folder, item => item);
+  updateList<Folder>(client, soundLibraryKeys.folders(), list => upsert(list, [folder]));
+}
+
+export function removeLibraryFiles(client: QueryClient, ids: readonly number[]) {
+  const gone = new Set(ids);
+  updateList<AudioFileUI>(client, soundLibraryKeys.files(), list => list.filter(file => !gone.has(file.id)));
+}
+
+/** Drops a folder, every folder below it and their files, as found in the cached folder list. */
+export function removeLibrarySubtree(client: QueryClient, folderId: number) {
+  const folders = client.getQueryData<Folder[]>(soundLibraryKeys.folders()) ?? [];
+  const gone = new Set([folderId]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const folder of folders) {
+      if (folder.parentId !== null && gone.has(folder.parentId) && !gone.has(folder.id)) {
+        gone.add(folder.id);
+        grew = true;
+      }
+    }
+  }
+  updateList<Folder>(client, soundLibraryKeys.folders(), list => list.filter(folder => !gone.has(folder.id)));
+  updateList<AudioFileUI>(client, soundLibraryKeys.files(), list => list.filter(file => !gone.has(file.folderId)));
 }

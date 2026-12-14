@@ -190,12 +190,10 @@ export async function updateAudioFile(
   if (audioData.name) params.name = audioData.name;
   if (audioData.url !== undefined) params.url = audioData.url;
 
-  const file = await requestJson<AudioFileDTO>(`${API_URL}/files/${id}`, "Failed to save file", {
+  return requestJson<AudioFileDTO>(`${API_URL}/files/${id}`, "Failed to save file", {
     method: "PUT",
     body: JSON.stringify(params),
   });
-  // PUT returns the whole file. An omitted URL must clear the previous value in a cache patch.
-  return { ...file, url: file.url };
 }
 
 export function moveAudioFiles(request: MoveAudioFilesRequestDTO): Promise<MoveAudioFilesResponseDTO> {

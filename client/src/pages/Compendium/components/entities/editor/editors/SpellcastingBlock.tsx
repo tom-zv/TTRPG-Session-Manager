@@ -75,7 +75,7 @@ export const SpellcastingBlock: React.FC<SpellcastingBlockProps> = ({ rowKey, id
   const liveAt = useLiveRegion();
   const fields = spellcastingFields({ key: rowKey, id, place });
   const bufferKey = (field: string) => `spellcasting[${rowKey}].${field}`;
-  const { rowRef, rowProps, arm } = useEntryDrag({ type: BLOCK_DRAG_TYPE, rowKey, name: block.name, onDropped });
+  const { rowRef, rowProps, arm } = useEntryDrag({ type: BLOCK_DRAG_TYPE, rowKey, onDropped });
   const nameLive = liveAt(fields.name.id) || edit.buffer?.restoreLive(bufferKey("name")) !== undefined;
   const addListRef = useRef<HTMLButtonElement>(null);
   useLiveTarget([`${id}.addList`], addListRef);

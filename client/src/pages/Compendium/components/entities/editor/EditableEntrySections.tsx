@@ -404,7 +404,7 @@ type EntryRowProps = {
 const EntryRow: React.FC<EntryRowProps> = ({ rowKey, id, row, place, added, menuLabel, actions, onLeftBlank, onDropped }) => {
   const edit = useActiveEdit();
   const liveAt = useLiveRegion();
-  const { rowRef, rowProps, arm } = useEntryDrag({ type: TEXT_ENTRY_DRAG_TYPE, rowKey, name: row.name, onDropped });
+  const { rowRef, rowProps, arm } = useEntryDrag({ type: TEXT_ENTRY_DRAG_TYPE, rowKey, onDropped });
   const fields = entryFields({ key: rowKey, id, place, added });
   const keys = bufferKeys(rowKey);
   // On targets an added entry's name is typed in place, like a live field, until focus leaves it.

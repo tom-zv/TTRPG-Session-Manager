@@ -31,7 +31,6 @@ type EntryDragOptions = {
   type: string;
   /** The entry's key (`entryKey`), which follows it through moves. */
   rowKey: number;
-  name: string;
   /** Another entry of the same type, by its key, was dropped on this one. */
   onDropped: (sourceKey: number) => void;
 };
