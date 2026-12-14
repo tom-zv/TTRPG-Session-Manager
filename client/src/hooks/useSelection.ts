@@ -7,8 +7,6 @@ interface SelectionOptions<T> {
   onSelectionChange?: (selectedItems: T[]) => void;
   // Optional: Whether to allow multiple items to be selected
   allowMultiSelect?: boolean;
-  // Optional: Special handling for different selection modes
-  onSingleSelect?: (item: T, selectedItems: T[]) => T[];
 }
 
 /**
@@ -33,7 +31,7 @@ export function useSelection<T>(options: SelectionOptions<T>) {
     isMultiSelect: boolean = false,
     isRangeSelect: boolean = false
   ) => {
-    const { getItemId, allowMultiSelect = true, onSelectionChange, onSingleSelect } = options;
+    const { getItemId, allowMultiSelect = true, onSelectionChange } = options;
     const itemId = getItemId(item);
     
     // Simple multi-select (Ctrl/Cmd key)
@@ -97,18 +95,7 @@ export function useSelection<T>(options: SelectionOptions<T>) {
     }
     // Single select
     else {
-      let newSelection: T[];
-      
-      if (onSingleSelect) {
-        newSelection = onSingleSelect(item, selectedItems);
-      } else {
-        // Deselect if its the only item selected
-        if (selectedItems.length === 1 && isSelected(item)) { 
-          newSelection = [];
-        }
-        else newSelection = [item];
-      }
-      
+      const newSelection = selectedItems.length === 1 && isSelected(item) ? [] : [item];
       setSelectedItems(newSelection);
       setLastSelectedId(itemId);
       

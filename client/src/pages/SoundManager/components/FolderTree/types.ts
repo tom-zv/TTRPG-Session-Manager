@@ -15,7 +15,7 @@ export interface Folder {
   id: number;
   name: string;
   type: FolderType;
-  parentId: number;
+  parentId: number | null;
   children?: Folder[];
   files?: AudioFileUI[];
 }

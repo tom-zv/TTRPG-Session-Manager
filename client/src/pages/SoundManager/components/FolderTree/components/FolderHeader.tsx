@@ -11,8 +11,6 @@ interface FolderHeaderProps {
   level: number;
   isOpen: boolean;
   hasContents: boolean;
-  onClick: (e: React.MouseEvent) => void;
-  setIsOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
 /** The visible row of a folder. The enclosing `treeitem` owns focus and the tree semantics. */
@@ -21,11 +19,9 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
   level,
   isOpen,
   hasContents,
-  onClick,
-  setIsOpen,
 }) => {
   const {
-    selectedFolderIds,
+    setExpanded,
     handleFolderDragStart,
     handleFolderDragEnd,
     handleFolderCreated,
@@ -34,14 +30,11 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
     reload,
   } = useFolderTree();
 
-  const isSelected = selectedFolderIds.includes(folder.id);
-
   return (
     <div
-      className={[styles.row, isSelected ? styles.selected : ""].filter(Boolean).join(" ")}
+      className={styles.row}
       style={{ "--tree-level": level } as React.CSSProperties}
       draggable
-      onClick={onClick}
       onDragStart={(e) => handleFolderDragStart(e, folder)}
       onDragEnd={handleFolderDragEnd}
       data-type={folder.type}
@@ -58,6 +51,7 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
 
       <span className={styles.actions}>
         <button
+          tabIndex={-1}
           type="button"
           className={styles.actionButton}
           aria-label={`New file in ${folder.name}`}
@@ -71,6 +65,7 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
         </button>
 
         <button
+          tabIndex={-1}
           type="button"
           className={styles.actionButton}
           aria-label={`New folder in ${folder.name}`}
@@ -78,7 +73,7 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
           onClick={(e) => {
             e.stopPropagation();
             openCreateFolder(folder, (created) => {
-              setIsOpen(true);
+              setExpanded(folder.id, true);
               handleFolderCreated(created);
             });
           }}

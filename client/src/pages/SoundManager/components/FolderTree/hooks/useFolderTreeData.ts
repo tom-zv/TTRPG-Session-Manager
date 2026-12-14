@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { patchLibraryFile, patchLibraryFolder, refreshSoundLibrary, useSoundLibrary } from "../../../api/files/useSoundLibrary.js";
 import type { AudioFileUI, Folder } from "../types.js";
-import { buildFolderTree } from "../utils/FolderTree.js";
+import { buildSoundLibrary } from "src/components/Picker/soundTree.js";
 import { useDownloadProgress } from "./useDownloadProgress.js";
 
 const noFiles: AudioFileUI[] = [];
@@ -15,12 +15,14 @@ export function useFolderTreeData() {
   const handleFolderCreated = useCallback((folder: Folder) => patchLibraryFolder(client, folder), [client]);
   const handleFileUpdated = useCallback((file: AudioFileUI) => patchLibraryFile(client, file), [client]);
   const downloads = useDownloadProgress({ onFileCreated: handleFileUpdated });
-  const folderTree = useMemo(() => buildFolderTree(folders, files), [folders, files]);
+  const library = useMemo(() => buildSoundLibrary(folders, files, { includeAllFolders: true }), [folders, files]);
+  const foldersById = useMemo(() => new Map(folders.map(folder => [folder.id, folder])), [folders]);
 
   return {
     flatAudioFiles: files,
     flatFolders: folders,
-    folderTree,
+    library,
+    foldersById,
     loading,
     error: error?.message ?? null,
     reload,

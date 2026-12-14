@@ -53,6 +53,7 @@ const FileScanButton: React.FC<FileScanButtonProps> = ({ onScanComplete }) => {
 
   return (
     <button
+      tabIndex={tree ? -1 : 0}
       type="button"
       className={styles.actionButton}
       onClick={handleScanClick}

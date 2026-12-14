@@ -1,15 +1,32 @@
-/* Audio library tree. The drawer panel scrolls it, so the tree sets no height of its own.
-   Row indent comes from --tree-level, set on each row. */
+.search {
+  flex: none;
+  margin: var(--spacing-sm);
+}
 
-.tree,
-.group {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.downloads {
+  max-height: 35%;
+  overflow: auto;
+  padding-inline: var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.path {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
 }
 
 .tree {
-  padding: var(--spacing-sm) var(--spacing-xs);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--spacing-xs);
 }
 
 .item {
@@ -28,7 +45,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: var(--control-h-sm);
+  height: var(--tree-row-height);
   padding-inline-start: calc(var(--tree-level) * 14px + 8px);
   padding-inline-end: var(--spacing-sm);
   border-radius: var(--radius-sm);

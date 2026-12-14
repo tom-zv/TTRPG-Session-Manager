@@ -1,7 +1,8 @@
-import React, { createContext, useCallback, useContext, useRef, useState, ReactNode } from "react";
+import React, { createContext, useCallback, useContext, useMemo, useRef, useState, ReactNode } from "react";
 import { Folder, AudioFileUI } from "../types.js";
 import { useFolderTreeData } from "../hooks/useFolderTreeData.js";
-import { useFolderTreeSelection } from "../hooks/useFolderTreeSelection.js";
+import { useSelection } from "src/hooks/useSelection.js";
+import { libraryRows, type LibraryRow } from "../utils/libraryRows.js";
 import { useFolderTreeDragDrop } from "../hooks/useFolderTreeDragDrop.js";
 import { NestedProgressMap } from "../hooks/useDownloadProgress.js";
 
@@ -21,19 +22,17 @@ interface FolderTreeContextValue {
   // Data and loading state
   flatAudioFiles: AudioFileUI[];
   flatFolders: Folder[];
-  folderTree: Folder[];
+  foldersById: ReadonlyMap<number, Folder>;
+  rows: LibraryRow[];
+  search: string;
+  setSearch: (query: string) => void;
+  setExpanded: (id: number, open: boolean) => void;
   loading: boolean;
   error: string | null;
   reload: () => Promise<void>;
 
   // Selection state and handlers
-  selectedFolderIds: number[];
   selectedFileIds: number[];
-  handleFolderSelect: (
-    folder: Folder,
-    isMultiSelect?: boolean,
-    isShiftSelect?: boolean
-  ) => void;
   handleFileSelect: (
     file: AudioFileUI,
     isMultiSelect?: boolean,
@@ -61,7 +60,7 @@ interface FolderTreeContextValue {
   dismissDownloadProgress: (jobId: string, folderId: number) => void;
   folderDownloadProgress: NestedProgressMap;
 
-  /** A short message for the GM, shown above the tree: a scan's result, a refused selection. */
+  /** A short message for the GM, shown above the tree: for example a scan result. */
   notice: FolderTreeNotice | null;
   showNotice: (text: string, isError?: boolean) => void;
   clearNotice: () => void;
@@ -81,7 +80,8 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
   const {
     flatAudioFiles,
     flatFolders,
-    folderTree,
+    library,
+    foldersById,
     folderDownloadProgress,
     loading,
     error,
@@ -102,18 +102,25 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
   );
   const clearNotice = useCallback(() => setNotice(null), []);
 
-  const {
-    selectedFolderIds,
-    selectedFileIds,
-    handleFolderSelect,
-    handleFileSelect,
-    fileSelection,
-    selectedFiles
-  } = useFolderTreeSelection({
-    flatAudioFiles,
-    flatFolders,
-    onRefused: showNotice
-  });
+  const [search, setSearch] = useState("");
+  // Top-level folders start open, including roots first seen on a later scan.
+  const [expansion, setExpansion] = useState(new Map<number, boolean>());
+  const setExpanded = useCallback((id: number, open: boolean) => {
+    setExpansion(previous => new Map(previous).set(id, open));
+  }, []);
+  const rows = useMemo(() => libraryRows(library, expansion, search), [library, expansion, search]);
+
+  const selection = useSelection<number>({ getItemId: id => id });
+  const filesById = useMemo(() => new Map(flatAudioFiles.map(file => [file.id, file])), [flatAudioFiles]);
+  const selectedFiles = selection.selectedItems.flatMap(id => filesById.get(id) ?? []);
+  const selectedFileIds = selectedFiles.map(file => file.id);
+  const handleFileSelect = (file: AudioFileUI, multi = false, shift = false) => {
+    const range = shift ? rows.flatMap(row =>
+      row.kind === "file" && (search.trim() || row.target.file.folderId === file.folderId)
+        ? [row.target.id] : []
+    ) : [];
+    selection.handleSelect(file.id, range, multi, shift);
+  };
 
   const {
     handleFolderDragStart,
@@ -150,17 +157,22 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
   const contextValue: FolderTreeContextValue = {
     flatAudioFiles,
     flatFolders,
-    folderTree,
+    foldersById,
+    rows,
+    search,
+    setSearch,
+    setExpanded,
     folderDownloadProgress,
     loading,
     error,
     reload,
-    selectedFolderIds,
     selectedFileIds,
-    handleFolderSelect,
     handleFileSelect,
-    fileSelection,
-    handleFolderDragStart,
+    fileSelection: { selectedItems: selectedFiles, clearSelection: selection.clearSelection },
+    handleFolderDragStart: (event, folder) => {
+      const files = library.targets.filter(target => target.ancestors.includes(folder.id)).map(target => target.file);
+      handleFolderDragStart(event, { ...folder, files });
+    },
     handleFolderDragEnd,
     handleFileDragStart,
     handleFileDragEnd,
