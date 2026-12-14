@@ -2089,3 +2089,82 @@ describe("keyed feature benefits (15)", () => {
     for (const found of keyed) expect([found.key, valid(found)]).toEqual([found.key, expect.objectContaining({ ok: true })]);
   });
 });
+
+describe("named counters and existing resource costs", () => {
+  test("only the reviewed printings and original owners grant counters, including the two different level bases", () => {
+    const printings = ["PHB", "XPHB"];
+    const divination = printings.flatMap(source => ["Portent", "Greater Portent"].map(name => ({
+      name, source, className: "Wizard", classSource: source, subclassShortName: source === "PHB" ? "Divination" : "Diviner",
+      subclassSource: source, level: name === "Greater Portent" ? 14 : source === "PHB" ? 2 : 3,
+    })));
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/counters.json", data: {
+        class: [...printings, "HB"].map(source => ({ name: "Wizard", source, casterProgression: "full" })),
+        classFeature: [
+          ...printings.map(source => ({ name: "Arcane Recovery", source, classSource: source, className: "Wizard", level: 1 })),
+          { name: "Uncanny Metabolism", source: "XPHB", className: "Monk", classSource: "XPHB", level: 2 },
+        ],
+        subclassFeature: [...divination, ...["Dreadnaught", "Perfected Armor"].map(name => ({
+          name, source: "EFA", className: "Artificer", classSource: "EFA", subclassShortName: "Armorer", subclassSource: "EFA",
+          level: name === "Dreadnaught" ? 3 : 15, entries: ["Giant Stature."],
+        }))],
+      } }],
+      races: { race: [
+        { name: "Dragonborn", source: "XPHB", _versions: [{ name: "Dragonborn (Red)", source: "XPHB" }] },
+        { name: "Dragonborn", source: "PHB" }, { name: "Goliath", source: "XPHB" },
+        ...["Gem", "Metallic", "Chromatic"].map(type => ({ name: `Dragonborn (${type})`, source: "FTD" })),
+      ] },
+      feats: { feat: [...printings, "HB"].map(source => ({ name: "Lucky", source })) }, backgrounds: { background: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(invalid).toEqual([]);
+    const metadata = (name: string, source = "XPHB") => byName(rows.filter(row => row.source === source), name).content.metadata;
+    for (const source of printings) {
+      expect(metadata("Wizard", source).arcaneRecovery).toBe(true);
+      expect(metadata("Arcane Recovery", source).consumes).toEqual([{ resourceKey: "arcane-recovery", amount: 1 }]);
+      expect(metadata("Arcane Recovery", source).resources).toBeUndefined();
+      expect(metadata("Portent", source).resources).toMatchObject([{ capacity: { by: "classLevel", table: [0, source === "PHB" ? 2 : 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3] } }]);
+      expect(metadata("Greater Portent", source).resources).toBeUndefined();
+    }
+    expect(metadata("Wizard", "HB").arcaneRecovery).toBeUndefined();
+    expect(metadata("Lucky", "HB").resources).toBeUndefined();
+    expect(metadata("Lucky", "PHB").resources).toMatchObject([{ capacity: { amount: 3 } }]);
+    expect(metadata("Uncanny Metabolism").resources).toMatchObject([{ capacity: { amount: 1 } }]);
+    const bonus = { capacity: { by: "proficiency", factor: 1 }, recovery: [{ on: "long", kind: "all" }] };
+    expect(metadata("Lucky").resources).toMatchObject([bonus]);
+    expect(metadata("Dragonborn").resources).toMatchObject([bonus]);
+    expect(metadata("Dragonborn (Red)").resources).toBeUndefined();
+    for (const type of ["Gem", "Metallic", "Chromatic"]) expect(metadata(`Dragonborn (${type})`, "FTD").resources).toMatchObject([bonus]);
+    expect(metadata("Dragonborn", "PHB").resources).toMatchObject([{ capacity: { amount: 1 }, recovery: [{ on: "short" }, { on: "long" }] }]);
+    expect(metadata("Goliath").resources).toMatchObject([bonus, { capacity: { by: "characterLevel", table: [0, 0, 0, 0, 1] } }]);
+    expect(metadata("Dreadnaught", "EFA").resources).toMatchObject([{ capacity: { ability: "int", factor: 0, minimum: 1 } }]);
+    expect(metadata("Perfected Armor", "EFA").resources).toBeUndefined();
+  });
+
+  test("fixed costs resolve in the owning class, with exact aliases and diagnostics for missing, ambiguous or variable costs", () => {
+    const owner = (name: string, ...colLabels: string[]) => ({
+      name, source: "XPHB", classTableGroups: [{ colLabels, rows: [colLabels.map(() => 2)] }],
+    });
+    const feature = (name: string, className: string, consumes: object) => ({ name, className, consumes, classSource: "XPHB", source: "XPHB", level: 2 });
+    const { rows, invalid, unsupported } = buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/costs.json", data: {
+        class: [owner("Monk", "Focus Points", "Ki Points"), owner("Mage", "Sorcery Points"), owner("Other", "Rages", "Rages")],
+        classFeature: [
+          feature("Strike", "Monk", { name: "Focus Point", amount: 2 }), feature("Discipline", "Monk", { name: "Ki" }),
+          feature("Wrong class", "Mage", { name: "Focus Point" }), feature("Duplicate", "Other", { name: "Rage" }),
+          feature("Range", "Mage", { name: "Sorcery Point", amountMin: 1, amountMax: 5 }),
+        ],
+      } }],
+      optionalFeatures: { optionalfeature: [{ name: "Quickened", source: "XPHB", consumes: { name: "Sorcery Point", amount: 2 } }] },
+      backgrounds: { background: [] }, races: { race: [] }, feats: { feat: [] },
+    }, createSourceFilter({ only: ["XPHB"] }));
+    expect(invalid).toEqual([]);
+    expect(byName(rows, "Strike").content.metadata.consumes).toEqual([{ resourceKey: "focus-points", amount: 2 }]);
+    expect(byName(rows, "Discipline").content.metadata.consumes).toEqual([{ resourceKey: "ki-points", amount: 1 }]);
+    expect(byName(rows, "Quickened").content.metadata.consumes).toEqual([{ resourceKey: "sorcery-points", amount: 2 }]);
+    for (const [name, problem] of [["Wrong class", /unresolved.*Focus Point/i], ["Duplicate", /ambiguous.*Rage/i], ["Range", /variable.*Sorcery Point/i]] as const) {
+      const row = byName(rows, name);
+      expect(row.content.metadata.consumes).toBeUndefined();
+      expect(unsupported).toContainEqual({ label: row.key, message: expect.stringMatching(problem) });
+    }
+  });
+});

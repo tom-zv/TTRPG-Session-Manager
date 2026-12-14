@@ -19,6 +19,7 @@ import { render5eToolsText, renderEntry } from "./text-renderer.js";
 import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weaponsMatching, type WeaponPools } from "./trainingGrants.js";
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
+import { consumption, resourceGrants } from "./resourceGrants.js";
 
 export interface PcCatalogInputs {
   classFiles: Array<{ file: string; data: unknown }>;
@@ -1780,6 +1781,7 @@ function normalizeRow(
   if (row.kind === "classFeature" || row.kind === "subclassFeature") featureSkillChoices(raw, context);
   CURATED_TRAINING[row.key]?.(context);
   featureBenefits(context);
+  resourceGrants(row.key, metadata);
   const equipment = normalizeEquipment(raw);
   if (equipment.length) metadata.equipmentSuggestions = equipment;
   normalizeMovement(raw, row);
@@ -1793,7 +1795,6 @@ function normalizeRow(
   ];
   row.content.sections = normalizeSections(entries, context);
   row.content.prerequisites = normalizePrerequisites(raw.prerequisite, context);
-  if (raw.consumes) context.unsupported("Resource consumption is described by the rules and is a manual mechanic.");
   for (const reference of row.references) {
     const target = index.get(reference.target.key);
     if (!target) plan.unresolved.push({ label: row.key, message: `Missing ${reference.relation} "${reference.target.key}".` });
@@ -2191,6 +2192,15 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   plan.unsupported = plan.unsupported.filter(issue => issue.message !== MIXED_OPTIONS || mixed.has(issue.label) || !optionLists.has(issue.label));
 
   const planned = new Map(plan.rows.map(row => [row.key, row]));
+  const classResources = plan.rows.flatMap(row => row.kind === "class" ? row.content.metadata.resources ?? [] : []);
+  for (const row of plan.rows) {
+    const raw = index.get(row.key)?.normalized;
+    if (!raw?.consumes) continue;
+    const owner = parentOf("classFeature", raw);
+    const resources = owner ? planned.get(owner.key)?.content.metadata.resources : row.kind === "optionalFeature" ? classResources : undefined;
+    const links = consumption(raw.consumes, resources ?? [], message => plan.unsupported.push({ label: row.key, message }));
+    if (links) row.content.metadata.consumes = links;
+  }
   const visiting = new Set<string>();
   const visited = new Set<string>();
   const visit = (row: PcCatalogImportRow) => {
