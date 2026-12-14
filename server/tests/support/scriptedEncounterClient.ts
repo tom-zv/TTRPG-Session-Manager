@@ -3,7 +3,7 @@ import { expect, vi } from "vitest";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import type { EncounterJoinAck, EncounterOperation, EncounterRequest } from "shared/sockets/encounters/types.js";
+import type { EncounterJoinAck, EncounterOperation } from "shared/sockets/encounters/types.js";
 import { LiveOperationQueue } from "../../../client/src/pages/EncounterManager/services/LiveOperationQueue.js";
 import { encounterRequest } from "../fixtures/encounters.js";
 import { emitWithAck, waitForEvent } from "./socket.js";
@@ -73,9 +73,9 @@ export async function scriptedEncounterClient(socket: Socket, encounterId: numbe
       await connected;
       await join();
     },
-    async send(events: DnD5eEncounterEvent | DnD5eEncounterEvent[], options: Partial<Pick<EncounterRequest, "baseVersion" | "requestId">> = {}) {
+    async send(events: DnD5eEncounterEvent | DnD5eEncounterEvent[], baseVersion = state.version) {
       const request = encounterRequest(Array.isArray(events) ? events : [events], {
-        encounterId, baseVersion: state.version, ...options,
+        encounterId, baseVersion,
       });
       const ack = await emitWithAck(socket, "encounter:request", request);
       expect(ack, `${name} sent ${JSON.stringify(request)}`).toEqual({ success: true });

@@ -6,7 +6,7 @@ import encounterService from "src/api/encounters/encounterService.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
-import { addEntity, damage, encounterRequest } from "../../fixtures/encounters.js";
+import { addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { joinEncounter, scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
@@ -55,13 +55,15 @@ async function runningTable() {
     for (const client of clients) {
       const initial = client === gm ? 0 : 1;
       const through = recovery?.client === client ? recovery.through : initial;
-      expect(client.joins, client.name).toEqual(through === initial ? [initial] : [initial, through]);
+      expect(client.joins, `${client.name} join versions`).toEqual(through === initial ? [initial] : [initial, through]);
       expect(client.applied, `${client.name} applied versions`).toEqual(
         Array.from({ length: version - through }, (_, i) => through + i + 1),
       );
-      expect(client.state, client.name).toEqual(engine);
+      expect(client.state, `${client.name} cached state`).toEqual(engine);
     }
-    expect(await joinEncounter(await connect(host.token), encounterId), "fresh join").toEqual(engine);
+    const fresh = await connect(host.token);
+    expect(await joinEncounter(fresh, encounterId), "fresh join").toEqual(engine);
+    fresh.disconnect();
     expect(await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId), "stored snapshot").toEqual(engine);
   }
 
@@ -75,12 +77,12 @@ test("GM and player hits, then two players' stale damage and healing, all count 
   await converged(3);
   expect(gm.state.entityStates[0].currentHp).toBe(75);
 
-  await Promise.all([first.send(heal(0, 7), { baseVersion }), second.send(damage(0, 11), { baseVersion })]);
+  await Promise.all([first.send(heal(0, 7), baseVersion), second.send(damage(0, 11), baseVersion)]);
   await converged(5);
   expect(gm.state.entityStates[0].currentHp).toBe(71);
 });
 
-test("a player who misses the ack and other turns rejoins and retries without taking damage twice", async () => {
+test("a player who misses the ack and other actions rejoins and retries without taking damage twice", async () => {
   const { gm, players: [player, other], encounterId, converged } = await runningTable();
   const request = encounterRequest([damage(0, 17)], { encounterId, baseVersion: player.state.version });
 
@@ -125,3 +127,52 @@ test("a missing operation triggers a rejoin and the player resumes at the next v
   await player.send(damage(0, 4));
   await converged(4, { client: player, through: 3 });
 });
+
+const seed = Number(process.env.LIVE_SYNC_SEED ?? 20261214);
+
+test(`all boards converge after 240 GM and player actions in concurrent batches (seed ${seed})`, async () => {
+  expect(Number.isSafeInteger(seed), "LIVE_SYNC_SEED must be an integer").toBe(true);
+  const { gm, players, guard, converged } = await runningTable();
+  let random = seed;
+  function roll(sides: number) {
+    random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+    return 1 + Math.floor(random / 2 ** 32 * sides);
+  }
+
+  // Every four moves include all four player actions, staggered across the table.
+  // PCs stay in play even if every hit lands before the next heal.
+  function playerMove(targetId: number, step: number): DnD5eEncounterEvent {
+    switch ((step + targetId) % 4) {
+      case 0: return { type: "setCurrentHp", values: { targetId, hp: 50 + roll(35) } };
+      case 1: return damage(targetId, roll(12));
+      case 2: return heal(targetId, roll(8));
+      default: return { type: "setInitiative", values: { targetId, initiative: roll(20) } };
+    }
+  }
+
+  // Move only the wall clock between bursts to respect the 20 requests/user/second limit.
+  // Socket deadlines and the operation queue's gap timer run in real time.
+  const now = vi.spyOn(Date, "now");
+  try {
+    for (let round = 0; round < 10; round++) {
+      now.mockReturnValue(Date.now() + 1000);
+      const targetId = gm.state.nextInstanceId;
+      const moves: DnD5eEncounterEvent[] = [
+        guard,
+        { type: "setInitiative", values: { targetId, initiative: roll(20) } },
+        { type: "nextTurn", values: {} },
+        { type: "setHidden", values: { targetId, hidden: true } },
+        { type: "setCurrentHp", values: { targetId, hp: roll(90) } },
+        removeEntity(targetId),
+      ];
+      for (const [i, move] of moves.entries()) {
+        const step = round * moves.length + i;
+        await Promise.all([gm.send(move), ...players.map((player, id) => player.send(playerMove(id, step)))]);
+      }
+    }
+  } finally {
+    now.mockRestore();
+  }
+
+  await converged(241);
+}, 20_000);
