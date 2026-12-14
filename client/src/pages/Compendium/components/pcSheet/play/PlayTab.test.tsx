@@ -190,6 +190,23 @@ describe("Play on a wide sheet", () => {
     expect(skillButtons()).toHaveLength(18);
   });
 
+  test("08-R2: the speed and other speeds are the calculated ones: an item, an accepted flight and the stat block's base", () => {
+    const owlin = { ...nerisVoss.build, species: { name: "Owlin", catalogId: 9001, choices: [], applied: ["effect.walking=fly"] } };
+    const flying = reprojectSheet(nerisVoss, { build: owlin });
+    const { unmount } = renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet: flying });
+    expect(within(region("Combat vitals")).getByText("Speed").nextElementSibling).toHaveTextContent("30 ft");
+    expect(screen.getByText("fly 30 ft")).toBeInTheDocument();
+    unmount();
+    const sheet = reprojectSheet(nerisVoss, {
+      build: owlin,
+      inventory: [{ rowId: "r-boots", name: "Boots of Striding", quantity: 1, equipped: true, rules: { effects: [{ kind: "speed", mode: "walk", value: 50 }] } }],
+    });
+    expect([sheet.entity.speeds, sheet.calculated.speeds]).toEqual([{ walk: 30 }, { walk: 50, fly: 50 }]);
+    renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet });
+    expect(within(region("Combat vitals")).getByText("Speed").nextElementSibling).toHaveTextContent("50 ft");
+    expect(screen.getByText("fly 50 ft")).toBeInTheDocument();
+  });
+
   test("item bonuses carry their item's name in the Armor Class and skill previews", async () => {
     const user = userEvent.setup();
     const sheet = reprojectSheet(nerisVoss, {
