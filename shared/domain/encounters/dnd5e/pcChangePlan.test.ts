@@ -1925,7 +1925,8 @@ describe("keyed feature benefits leave with their owner (15)", () => {
   test("15-R8: a hidden fixed or picked save is uncertain, but a typed feature is independent", () => {
     const state = withSubclass(gloom, ironMind);
     const hidden = (choices: PcFeatureChoice[]): State => ({ ...state, build: { ...state.build, features: [...state.build.features, {
-      id: "steady" as PcFeatureId, name: "Steady", source: { name: "Steady", book: "homebrew" }, category: "feat", choices, paragraphs: [],
+      // A subclass award always carries its class (09a-R2).
+      id: "steady" as PcFeatureId, name: "Steady", source: { name: "Steady", book: "homebrew" }, category: "feat", classId: RG, choices, paragraphs: [],
     }] } });
     const redacted = clear(hidden(answer("save-1", { value: "save:wis", label: "Wisdom" })));
     expect(redacted.build.saves.wis?.rank).toBe("proficient");
