@@ -3833,6 +3833,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
      },
      {
       "key": "skill-1",
+      "category": "skill",
       "selections": [
        {
         "key": "perception",
@@ -4110,6 +4111,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
      },
      {
       "key": "skill-1",
+      "category": "skill",
       "selections": [
        {
         "key": "perception",
@@ -4427,6 +4429,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "choices": [
        {
         "key": "starting-skill-1",
+        "category": "skill",
         "selections": [
          {
           "key": "deception",
@@ -4458,6 +4461,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "choices": [
      {
       "key": "skill-1",
+      "category": "skill",
       "selections": [
        {
         "key": "persuasion",
@@ -4844,6 +4848,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "choices": [
        {
         "key": "starting-skill-1",
+        "category": "skill",
         "selections": [
          {
           "key": "athletics",
@@ -4915,6 +4920,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "choices": [
      {
       "key": "skill-1",
+      "category": "skill",
       "selections": [
        {
         "key": "stealth",
