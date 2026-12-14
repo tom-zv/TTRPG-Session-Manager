@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { canDropOnFolder, isSeedFolder } from "./folderRules.js";
+import { hasActiveDownloadIn } from "./downloadMarkers.js";
 import { deleteMessage } from "./deleteMessage.js";
 import type { AudioFileUI, Folder } from "../types.js";
 
@@ -34,8 +35,18 @@ test("the folder question reports files, folders, unscanned files and collection
     usage: { folders: 3, files: 12, unscannedFiles: 1, memberships: 5 },
   };
   expect(deleteMessage(dialog)).toBe(
-    "Delete “f10” and everything in it? 12 files in 3 folders (plus 1 file not in the library) will be deleted from disk. 5 collection entries will be removed.",
+    "Delete “f10” and everything in it? 12 files in 3 folders (plus 1 file not in the library) will be deleted from disk. 5 entries in playlists and other collections will be removed.",
   );
   expect(deleteMessage({ ...dialog, usage: { folders: 1, files: 0, unscannedFiles: 0, memberships: 0 } }, true))
     .toBe("Delete “f10” and everything in it? 0 files in 1 folder will be deleted from disk. A download into this folder is still running and will fail.");
+});
+
+test("the running-download warning counts only jobs that have not ended, in the folder or below it", () => {
+  const job = (extra: object) => ({ jobId: "j", index: 0, total: 1, complete: false, ...extra }) as never;
+  const failed = { a: job({ complete: true, jobError: { message: "No route" } }) };
+  const running = { b: job({ state: "running" }) };
+  expect(hasActiveDownloadIn({ 12: failed }, folders, 10)).toBe(false);
+  expect(hasActiveDownloadIn({ 12: { ...failed, ...running } }, folders, 10)).toBe(true);
+  expect(hasActiveDownloadIn({ 12: running }, folders, 10)).toBe(true);
+  expect(hasActiveDownloadIn({ 12: running }, folders, 11)).toBe(false);
 });

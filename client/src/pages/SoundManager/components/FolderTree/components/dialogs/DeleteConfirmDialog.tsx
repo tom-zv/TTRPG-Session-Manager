@@ -1,14 +1,16 @@
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { useDeleteFiles, useDeleteFolder } from "src/pages/SoundManager/api/files/useFileMutations.js";
 import { useFolderTree } from "../../context/FolderTreeContext.js";
+import { hasActiveDownloadIn } from "../../utils/downloadMarkers.js";
 import { deleteMessage, type DeleteDialog } from "../../utils/deleteMessage.js";
 
 /** Deleting removes rows, memberships and files on disk, so it is always asked first. */
 const DeleteConfirmDialog: React.FC<{ dialog: DeleteDialog; onClose: () => void }> = ({ dialog, onClose }) => {
-  const { fileSelection, showNotice, downloadMarkers } = useFolderTree();
+  const { fileSelection, showNotice, folderDownloadProgress, foldersById } = useFolderTree();
   const deleteFiles = useDeleteFiles();
   const deleteFolder = useDeleteFolder();
-  const folderDownloading = dialog.kind === "deleteFolder" && downloadMarkers.has(dialog.folder.id);
+  const folderDownloading = dialog.kind === "deleteFolder"
+    && hasActiveDownloadIn(folderDownloadProgress, foldersById, dialog.folder.id);
 
   const confirm = async () => {
     onClose();

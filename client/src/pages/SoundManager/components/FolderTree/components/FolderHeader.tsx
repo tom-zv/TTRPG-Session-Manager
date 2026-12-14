@@ -42,14 +42,23 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
     acceptedTypes: [audioFiles],
     onDrop: payload => dropOnFolder(folder, payload),
   });
-  // A refused target stays quiet: no highlight, nothing happens on drop.
-  const dropping = isDraggingOver && canDropOn(folder);
+  // A refused target stays quiet: no highlight, no cancelled dragover, nothing happens on drop.
+  const eligible = canDropOn(folder);
+  const dropping = isDraggingOver && eligible;
+  const hover = (handler: (event: React.DragEvent) => void) => (event: React.DragEvent) => {
+    if (!eligible) return;
+    handler(event);
+    // Moving within the library, not copying into it.
+    event.dataTransfer.dropEffect = "move";
+  };
   // A folder shows its own jobs. A collapsed one also shows the jobs hidden below it.
   const markerKind = visibleMarkerKind(downloadMarkers.get(folder.id), isOpen);
 
   return (
     <div
       {...dropAreaProps}
+      onDragEnter={hover(dropAreaProps.onDragEnter)}
+      onDragOver={hover(dropAreaProps.onDragOver)}
       className={[styles.row, dropping ? styles.dropTarget : ""].filter(Boolean).join(" ")}
       style={{ "--tree-level": level } as React.CSSProperties}
       draggable

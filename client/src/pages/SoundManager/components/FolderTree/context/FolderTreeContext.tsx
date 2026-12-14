@@ -207,10 +207,14 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     []
   );
   const requestDeleteFolder = useCallback(async (folder: Folder) => {
+    // Reserve the sequence number first: any dialog opened or dismissed meanwhile supersedes this one.
+    const id = ++nextDialogId.current;
     try {
       const usage = await getFolderUsage(folder.id);
-      setDialog({ id: ++nextDialogId.current, kind: "deleteFolder", folder, usage });
+      if (id !== nextDialogId.current) return;
+      setDialog({ id, kind: "deleteFolder", folder, usage });
     } catch (error) {
+      if (id !== nextDialogId.current) return;
       showNotice(error instanceof Error ? error.message : "Could not read the folder.", true);
     }
   }, [showNotice]);

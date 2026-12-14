@@ -52,3 +52,25 @@ export function visibleMarkerKind(
   if (isOpen) return marker.own;
   return marker.own === "failed" || marker.below === "failed" ? "failed" : marker.own ?? marker.below;
 }
+
+/**
+ * True when a job that has not ended is writing into the folder or one below it. A finished job,
+ * even a failed one, writes nothing more, so it does not count.
+ */
+export function hasActiveDownloadIn(
+  progress: NestedProgressMap,
+  foldersById: ReadonlyMap<number, Folder>,
+  folderId: number
+): boolean {
+  return Object.entries(progress).some(([folderKey, jobs]) => {
+    if (!Object.values(jobs).some(entry => !entry.complete && !entry.jobError && !entry.endedWhileDisconnected)) {
+      return false;
+    }
+    const seen = new Set<number>();
+    for (let id: number | null | undefined = Number(folderKey); id != null && !seen.has(id); id = foldersById.get(id)?.parentId) {
+      if (id === folderId) return true;
+      seen.add(id);
+    }
+    return false;
+  });
+}

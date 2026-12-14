@@ -19,7 +19,7 @@ export function deleteMessage(dialog: DeleteDialog, folderDownloading = false): 
     ? ` (plus ${plural(usage.unscannedFiles, "file")} not in the library)`
     : "";
   const entries = usage.memberships > 0
-    ? ` ${plural(usage.memberships, "collection entry", "collection entries")} will be removed.`
+    ? ` ${plural(usage.memberships, "entry", "entries")} in playlists and other collections will be removed.`
     : "";
   const download = folderDownloading ? " A download into this folder is still running and will fail." : "";
   return `Delete “${folder.name}” and everything in it? ${plural(usage.files, "file")} in ${plural(usage.folders, "folder")}${unscanned} will be deleted from disk.${entries}${download}`;

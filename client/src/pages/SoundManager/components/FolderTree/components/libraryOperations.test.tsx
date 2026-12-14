@@ -138,6 +138,26 @@ describe("moving from the tree", () => {
   });
 });
 
+describe("hovering a drop", () => {
+  function hover(source: HTMLElement, target: HTMLElement) {
+    const dataTransfer = transfer();
+    fireEvent.dragStart(source, { dataTransfer });
+    fireEvent.dragEnter(target, { dataTransfer });
+    const accepted = !fireEvent.dragOver(target, { dataTransfer });
+    const effect = dataTransfer.dropEffect;
+    fireEvent.dragEnd(source, { dataTransfer });
+    return { accepted, effect };
+  }
+
+  test("a refused target leaves dragover alone, an eligible one cancels it with a move cursor", async () => {
+    const { tree } = await renderTree();
+    expect(hover(tree().getByText("Cave"), tree().getByText("Deep"))).toEqual({ accepted: false, effect: "none" });
+    expect(hover(tree().getByText("Drip"), tree().getByText("Cave"))).toEqual({ accepted: false, effect: "none" });
+    expect(hover(tree().getByText("Drip"), tree().getByText("Rain"))).toEqual({ accepted: true, effect: "move" });
+    expect(hover(tree().getByText("Cave"), tree().getByText("Rain"))).toEqual({ accepted: true, effect: "move" });
+  });
+});
+
 describe("renaming a folder", () => {
   test("shows the new name everywhere, and a refusal keeps the dialog open with the reason", async () => {
     let attempts = 0;
@@ -186,7 +206,7 @@ describe("deleting", () => {
     await user.click(tree().getByRole("button", { name: "Delete Cave", hidden: true }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("2 files in 2 folders (plus 1 file not in the library)");
-    expect(dialog).toHaveTextContent("3 collection entries will be removed");
+    expect(dialog).toHaveTextContent("3 entries in playlists and other collections will be removed");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(deletes).toEqual([]);
     expect(tree().getByText("Cave")).toBeVisible();
@@ -198,6 +218,77 @@ describe("deleting", () => {
     expect(queryClient.getQueryData<AudioFileUI[]>(soundLibraryKeys.files())).toEqual([]);
     expect(queryClient.getQueryData<Folder[]>(soundLibraryKeys.folders())!.map(f => f.id)).toEqual([1, 2, 11]);
     await waitFor(() => expect(playlistReads).toBe(2));
+  });
+
+  test("a late usage answer cannot turn an open file confirmation into a folder delete", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const requests: string[] = [];
+    server.use(
+      http.get("/api/audio/folders/10/usage", async () => {
+        await held;
+        return json({ folders: 2, files: 2, unscannedFiles: 0, memberships: 0 });
+      }),
+      http.delete("/api/audio/folders/10", () => { requests.push("folder"); return json({ success: true, deletedCount: 2 }); }),
+      http.delete("/api/audio/files", () => { requests.push("files"); return json({ success: true, deletedCount: 1 }); }),
+    );
+    const { user, tree } = await renderTree();
+
+    await user.click(tree().getByRole("button", { name: "Delete Cave", hidden: true }));
+    await user.click(tree().getByText("Drip"));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Delete “Drip”");
+
+    release();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole("dialog")).toHaveTextContent("Delete “Drip”");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(requests).toEqual(["files"]));
+  });
+
+  test("two folder requests finishing in reverse order leave the newer one's dialog", async () => {
+    const releases = new Map<number, () => void>();
+    const gate = (id: number) => new Promise<void>(resolve => releases.set(id, resolve));
+    server.use(
+      http.get("/api/audio/folders/:id/usage", async ({ params }) => {
+        const id = Number(params.id);
+        await gate(id);
+        return json({ folders: 1, files: id, unscannedFiles: 0, memberships: 0 });
+      }),
+    );
+    const { user, tree } = await renderTree();
+    await user.click(tree().getByRole("button", { name: "Delete Cave", hidden: true }));
+    await user.click(tree().getByRole("button", { name: "Delete Rain", hidden: true }));
+    await waitFor(() => expect(releases.size).toBe(2));
+
+    releases.get(11)!();
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Delete “Rain”");
+    releases.get(10)!();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole("dialog")).toHaveTextContent("Delete “Rain”");
+  });
+
+  test("cancelling the newer dialog before an older usage answer arrives keeps everything closed", async () => {
+    const releases = new Map<number, () => void>();
+    server.use(
+      http.get("/api/audio/folders/:id/usage", async ({ params }) => {
+        const id = Number(params.id);
+        await new Promise<void>(resolve => releases.set(id, resolve));
+        return json({ folders: 1, files: 1, unscannedFiles: 0, memberships: 0 });
+      }),
+    );
+    const { user, tree } = await renderTree();
+    await user.click(tree().getByRole("button", { name: "Delete Cave", hidden: true }));
+    await user.click(tree().getByRole("button", { name: "Delete Rain", hidden: true }));
+    await waitFor(() => expect(releases.size).toBe(2));
+    releases.get(11)!();
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    releases.get(10)!();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   test("the selection bar deletes the selected files after a confirmation, and Escape clears the selection", async () => {
