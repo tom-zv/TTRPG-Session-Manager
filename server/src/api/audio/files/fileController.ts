@@ -276,13 +276,14 @@ export const updateAudioFile = async (
   next: NextFunction
 ) => {
   try {
-    const id = parseInt(String(req.params.id));
-    if (isNaN(id)) {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
       throw new ValidationError("Invalid ID format");
     }
 
     const { name, rel_path, url } = req.body ?? {};
 
+    if (url !== undefined && typeof url !== "string") throw new ValidationError("Invalid URL");
     // Check if any update params provided
     if (!name && rel_path === undefined && url === undefined) {
       throw new ValidationError("No update parameters provided");
@@ -314,17 +315,13 @@ export const deleteAudioFile = async (
   next: NextFunction
 ) => {
   try {
-    const id = parseInt(String(req.params.id));
-    if (isNaN(id)) {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
       throw new ValidationError("Invalid ID format");
     }
 
     // Use the batch deletion function with a single ID
     const result = await fileService.deleteAudioFiles([id]);
-
-    if (result.deletedCount === 0) {
-      throw new NotFoundError();
-    }
 
     res.status(200).json(result);
   } catch (error) {
@@ -371,11 +368,7 @@ export const deleteAudioFiles = async (
     const fileIds = readFileIds(req.body?.fileIds);
     const result = await fileService.deleteAudioFiles(fileIds);
 
-    res.status(200).json({
-      success: result.success,
-      deletedCount: result.deletedCount,
-      errors: result.errors,
-    });
+    res.status(200).json(result);
   } catch (error) {
     next(error);
   }

@@ -110,9 +110,6 @@ async function updateAudioFileLocked(fileId: number, params: AudioFileUpdate): P
         const newAbsolutePath = path.join(path.dirname(currentAbsolutePath),
           audioFileParams.name + extension);
         newRelativePath = toRelativePath(newAbsolutePath);
-        if (Array.from(newRelativePath).length > 256) {
-          throw new ValidationError("Renamed file path is too long");
-        }
         if (newAbsolutePath !== currentAbsolutePath) {
           originalPath = currentAbsolutePath;
           renamedPath = newAbsolutePath;
@@ -129,11 +126,7 @@ async function updateAudioFileLocked(fileId: number, params: AudioFileUpdate): P
     }
 
     if (originalPath && renamedPath) {
-      // A row whose file moved on disk (not yet scanned) still owns its path: a second row for it
-      // would let deleting either one unlink the other's file.
-      if (await fileModel.isRelPathTaken(newRelativePath!, fileId)) {
-        throw new ValidationError("A file with that name already exists");
-      }
+      await assertAvailablePath(newRelativePath!, fileId);
       try {
         // Keep the original until the DB update succeeds, without overwriting a destination.
         await fs.link(originalPath, renamedPath);
@@ -157,15 +150,14 @@ async function updateAudioFileLocked(fileId: number, params: AudioFileUpdate): P
     const affectedRows = await fileModel.updateAudioFile(fileId, audioFileParams);
     if (!affectedRows) throw new NotFoundError();
   } catch (error) {
-    if (renamedPath) await fs.unlink(renamedPath);
+    if (renamedPath) await removeLinks([renamedPath]);
+    if (isDuplicateEntryError(error)) throw new ValidationError("A file with that name already exists");
     throw error;
   }
 
   if (originalPath) {
     // The committed DB row already points to the complete new file.
-    await fs.unlink(originalPath).catch((error) => {
-      console.warn("Unable to remove the old file after renaming:", error);
-    });
+    await removeLinks([originalPath]);
   }
   return getAudioFile(fileId);
 }
@@ -184,6 +176,31 @@ async function removeLinks(paths: string[]) {
   }
 }
 
+/** A folder row can outlive its directory. On failure remove only empty directories we created. */
+export async function prepareMoveDirectory(directory: string) {
+  const firstCreated = await fs.mkdir(directory, { recursive: true });
+  return async () => {
+    if (!firstCreated) return;
+    for (let dir = directory; ; dir = path.dirname(dir)) {
+      try {
+        await fs.rmdir(dir);
+      } catch (error) {
+        // A concurrent transfer may already be staging here.
+        console.warn("Unable to remove newly created directory", error);
+        break;
+      }
+      if (dir === firstCreated) break;
+    }
+  };
+}
+
+export async function writeFileMoves(files: AudioFileDB[], connection: PoolConnection) {
+  for (const file of files) {
+    const updated = await fileModel.moveAudioFile(file.id, file.rel_path, file.folder_id, connection);
+    if (!updated) throw new NotFoundError("Audio file not found");
+  }
+}
+
 export async function moveAudioFiles(fileIds: number[], folderId: number): Promise<AudioFileDB[]> {
   return libraryLockModel.withLibraryLock(async () => {
     if (!await folderModel.getFolderById(folderId)) throw new NotFoundError("Destination folder not found");
@@ -191,6 +208,7 @@ export async function moveAudioFiles(fileIds: number[], folderId: number): Promi
     const source = new Map((await fileModel.getFilesByIds(fileIds)).map((file) => [file.id, file]));
     const targets = new Set<string>();
     const files: AudioFileDB[] = [];
+    const changed: AudioFileDB[] = [];
     const links: { from: string; to: string }[] = [];
     for (const id of fileIds) {
       const file = source.get(id);
@@ -209,24 +227,23 @@ export async function moveAudioFiles(fileIds: number[], folderId: number): Promi
         }
         links.push({ from: toAbsolutePath(file.rel_path), to });
       }
-      files.push({ ...file, folder_id: folderId, rel_path: relPath });
+      const moved = { ...file, folder_id: folderId, rel_path: relPath };
+      files.push(moved);
+      if (folderId !== file.folder_id || relPath !== file.rel_path) changed.push(moved);
     }
 
+    if (!changed.length) return files;
     const created: string[] = [];
+    const undoDirectory = links.length ? await prepareMoveDirectory(toAbsolutePath(destination)) : undefined;
     try {
-      if (links.length) await fs.mkdir(toAbsolutePath(destination), { recursive: true });
       for (const { from, to } of links) {
         await fs.link(from, to);
         created.push(to);
       }
-      await withTransaction(audioPool, async (connection) => {
-        for (const file of files) {
-          if (source.get(file.id)?.folder_id === folderId && source.get(file.id)?.rel_path === file.rel_path) continue;
-          await fileModel.moveAudioFile(file.id, file.rel_path, folderId, connection);
-        }
-      });
+      await withTransaction(audioPool, (connection) => writeFileMoves(changed, connection));
     } catch (error) {
       await removeLinks(created);
+      await undoDirectory?.();
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "EEXIST" || isDuplicateEntryError(error)) {
         throw new ValidationError("A file with that name already exists");

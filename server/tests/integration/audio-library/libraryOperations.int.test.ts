@@ -56,12 +56,14 @@ test("a failed second write rolls back the first move and removes all new links"
   await writeAudio("music/b.wav");
   await scan();
   const rows = await fileRows();
+  // Its row still exists. The move must also undo the creation of the missing target directory.
+  await fs.rmdir(libraryPath("sfx"));
   vi.spyOn(fileModel, "moveAudioFile").mockImplementationOnce(fileModel.moveAudioFile)
     .mockRejectedValueOnce(new Error("write failed"));
   await asToken(agent.post(`${files}/move`), token)
     .send({ fileIds: rows.map(({ id }) => id), folderId: FOLDERS.SFX }).expect(500);
   expect(await fileRows()).toEqual(rows);
-  expect(await fs.readdir(libraryPath("sfx"))).toEqual([]);
+  await expect(fs.access(libraryPath("sfx"))).rejects.toMatchObject({ code: "ENOENT" });
   expect((await fs.readdir(libraryPath("music"))).sort()).toEqual(["a.wav", "b.wav"]);
 });
 
@@ -171,7 +173,11 @@ test("a missing directory is reported while the folder and file rows still move"
   const response = await patch({ name: "Combat" }).expect(200);
   expect(response.body.missingDirectory).toBe(true);
   expect(await folderId("Combat")).toBe(battle);
-  expect(await fileRows()).toEqual(rows.map((row) => ({ ...row, rel_path: row.rel_path.replace("Battle", "Combat") })));
+  const updated = await fileRows();
+  expect(updated).toHaveLength(rows.length);
+  for (const row of rows) {
+    expect(updated).toContainEqual({ ...row, rel_path: row.rel_path.replace("Battle", "Combat") });
+  }
 });
 
 test("usage counts the subtree and both membership kinds, then only confirmed deletion removes them", async () => {

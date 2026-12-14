@@ -3,7 +3,7 @@ import path from "node:path";
 import type { FolderUsageDTO, UpdateFolderRequestDTO } from "shared/DTO/audio/folders.js";
 import type { LibraryDeleteResponseDTO } from "shared/DTO/audio/files.js";
 import fileModel from "../files/fileModel.js";
-import { assertAvailablePath } from "../files/fileService.js";
+import { assertAvailablePath, prepareMoveDirectory, writeFileMoves } from "../files/fileService.js";
 import type { FolderDB, AudioFileDB } from "../types.js";
 import fs from "fs/promises";
 import { toAbsolutePath } from "../../../utils/path-utils.js";
@@ -241,23 +241,23 @@ export async function updateFolder(id: number, change: UpdateFolderRequestDTO) {
     if (await directoryExists(to)) throw new ValidationError(DUPLICATE_FOLDER_NAME);
 
     const missingDirectory = !await directoryExists(from);
-    if (!missingDirectory) {
-      await fs.mkdir(path.dirname(to), { recursive: true });
-      await fs.rename(from, to);
-    }
-
+    const undoDirectory = missingDirectory ? undefined : await prepareMoveDirectory(path.dirname(to));
+    let moved = false;
     let staged: string[] = [];
     try {
-      if (!missingDirectory) staged = await stagedTransfers(to);
+      if (!missingDirectory) {
+        await fs.rename(from, to);
+        moved = true;
+        staged = await stagedTransfers(to);
+      }
       await withTransaction(audioPool, async (connection) => {
         const updated = await refuseDuplicateName(() => folderModel.updateFolder(id, name, parentId, connection));
         if (!updated) throw new NotFoundError("Folder not found");
-        for (const file of files) {
-          await fileModel.moveAudioFile(file.id, file.rel_path, file.folder_id, connection);
-        }
+        await writeFileMoves(files, connection);
       });
     } catch (error) {
-      if (!missingDirectory) await fs.rename(to, from);
+      if (moved) await fs.rename(to, from);
+      await undoDirectory?.();
       if (isDuplicateEntryError(error)) throw new ValidationError("A file with that name already exists");
       throw error;
     }
