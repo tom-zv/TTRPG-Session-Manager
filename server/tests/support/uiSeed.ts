@@ -3,7 +3,7 @@
  * Run it through `npm run test:ui:seed` (uiSeed.sh), which brings the database up and holds
  * /tmp/ttrpg-3307.lock. Everything except the GM flag is created through the app's own HTTP routes
  * and encounter socket; the GM flag has no route, so it goes through authService.registerUser.
- * Every run first clears the data, so a second run ends in the same state with the same IDs.
+ * Every run first rebuilds the schemas, so a second run ends in the same state with the same IDs.
  */
 import { randomUUID } from 'node:crypto';
 import type { Test } from 'supertest';
@@ -16,7 +16,7 @@ import { testDatabaseEnv } from './env.js';
 // Set these before importing config (dotenv preserves existing environment variables).
 Object.assign(process.env, testDatabaseEnv);
 const { dbConfig } = await import('../../src/config/server-config.js');
-const { assertTestDatabase, resetData } = await import('./testDb.js');
+const { rebuildSchema } = await import('./testDb.js');
 const { registerUser } = await import('../../src/api/auth/authService.js');
 const { asToken, createHttpAgent } = await import('./http.js');
 const { closeSocketServers, emitWithAck, startSocketServer } = await import('./socket.js');
@@ -37,8 +37,8 @@ const UI_SEED = {
 const SHARED = { campaignIds: null, hidden: false };
 
 if (dbConfig.port !== 3307) throw new Error(`UI seed runs only against the :3307 test database, not :${dbConfig.port}`);
-await assertTestDatabase();
-await resetData();
+// A rebuild rather than a data reset, so edits to the create scripts' own seed rows do not survive.
+await rebuildSchema();
 
 const http = createHttpAgent();
 const created = <T>(response: { body: unknown }) => response.body as T;

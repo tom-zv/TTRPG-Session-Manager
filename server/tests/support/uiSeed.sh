@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# npm run test:ui:seed: bring up the disposable :3307 database, clear it and seed the UI-check state
+# npm run test:ui:seed: bring up the disposable :3307 database, rebuild it and seed the UI-check state
 # (uiSeed.ts). Holds /tmp/ttrpg-3307.lock while it runs. When a calling process already holds that
 # lock (a browser check that wraps its whole session in flock), it runs inside that lock instead of
 # taking it a second time, which would wait on itself.
@@ -8,25 +8,34 @@ set -euo pipefail
 LOCK=/tmp/ttrpg-3307.lock
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 
-# True when a process in this one's ancestry holds a flock on $LOCK.
-held_by_caller() {
+# Whether a process in this one's ancestry holds a flock on $LOCK: 0 exclusive, 2 shared, 1 none.
+caller_lock() {
   [[ -e $LOCK ]] || return 1
-  local file holders pid stat
+  local file locks pid stat mode
   file=$(printf '%02x:%02x:%s' "$(stat -c %Hd "$LOCK")" "$(stat -c %Ld "$LOCK")" "$(stat -c %i "$LOCK")")
   # /proc/locks: "N: FLOCK ADVISORY WRITE <pid> <maj>:<min>:<inode> 0 EOF"; waiters carry "->".
-  holders=$(awk -v file="$file" '$2 == "FLOCK" && $6 == file { print $5 }' /proc/locks)
-  [[ -n $holders ]] || return 1
+  locks=$(awk -v file="$file" '$2 == "FLOCK" && $6 == file { print $5, $4 }' /proc/locks)
+  [[ -n $locks ]] || return 1
   pid=$$
-  while [[ $pid -gt 1 ]]; do
-    grep -qx "$pid" <<<"$holders" && return 0
+  while :; do
+    mode=$(awk -v pid="$pid" '$1 == pid { print $2; exit }' <<<"$locks")
+    [[ $mode == WRITE ]] && return 0
+    [[ -n $mode ]] && return 2
+    (( pid > 1 )) || return 1
     # The parent PID is the second field after the command name, which may hold spaces.
     stat=$(<"/proc/$pid/stat") || return 1
     read -r _ pid _ <<<"${stat##*) }"
   done
-  return 1
 }
 
-if ! held_by_caller; then
+held=0
+caller_lock || held=$?
+if (( held == 2 )); then
+  # Waiting for an exclusive lock behind our own shared one would never end.
+  echo "ui-seed: the caller holds $LOCK shared; seeding needs it exclusive (flock without -s)" >&2
+  exit 1
+fi
+if (( held != 0 )); then
   # The re-run below must find the lock held; anything else is a broken lock, not a reason to wait.
   [[ ${1:-} != --locked ]] || { echo "ui-seed: $LOCK is not held; refusing to touch :3307" >&2; exit 1; }
   status=0
