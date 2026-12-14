@@ -8,9 +8,10 @@ import {
   pcAbilityIssue, pcAcquireEntity, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { pcTypedFallback } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
-import { askedSubstitutes, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
+import { askedSubstitutes, choicesFromDrafts, draftsFromChoices, typedLines, type ChoiceDrafts } from "./ChoiceFields.js";
 import type { Pick } from "./choosers/draft.js";
 import { castingText, scalingFor, scalingText } from "./rulesText.js";
 
@@ -282,7 +283,8 @@ export function previewAcquire(
       id, option, depth, fresh, lines, errors, review,
       choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)),
       drafts: {
-        ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, { picks }])),
+        // A half-answered typed training choice starts from the values it still holds, one per line.
+        ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, manualKeys.has(key) ? { picks: [], text: picks.map(pick => pick.label).join("\n") } : { picks }])),
         ...draftsFromChoices(reached, item.answered ? [] : stored), ...typed,
       },
     });
@@ -337,9 +339,16 @@ export function withTypedAnswers(build: PcBuild, preview: AcquirePreview): PcBui
     const classId = node.id.split("@")[1] as PcClassId | undefined;
     const ref = pcAcquireOwner(node.option, { build: result, classId });
     if (!ref) continue;
+    // A typed training answer is one mark per checked value (the server's `choice.<key>.<text>`, read back one value each);
+    // any other text is a single note mark.
     const marks = [...node.choices, ...node.earlierChoices].flatMap(choice => {
-      const text = choice.kind === "manual" ? node.drafts[choice.key]?.text?.trim() : undefined;
-      return text ? [{ key: choice.key, mark: typedAnswerMark(choice.key, text) }] : [];
+      if (choice.kind !== "manual") return [];
+      const text = node.drafts[choice.key]?.text?.trim();
+      if (!text) return [];
+      const { training } = choice;
+      if (!training) return [{ key: choice.key, mark: typedAnswerMark(choice.key, text) }];
+      const values = typedLines(text, Number.MAX_SAFE_INTEGER).filter(line => pcTypedFallback(training.kind, line, PC_LIMITS.label) !== undefined).slice(0, training.count);
+      return values.map(value => ({ key: choice.key, mark: typedAnswerMark(choice.key, value) }));
     });
     if (marks.length === 0) continue;
     const { kind, id } = parsePcOriginRef(ref);

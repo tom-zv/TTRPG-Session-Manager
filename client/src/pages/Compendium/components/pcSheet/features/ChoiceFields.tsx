@@ -14,6 +14,10 @@ export type { ChoiceDraft, ChoiceDrafts } from "./choosers/draft.js";
 
 const sameWeights = (a: number[], b: number[] | undefined) => !!b && a.length === b.length && a.every((weight, index) => weight === b[index]);
 
+/** The lines of a typed training answer: trimmed, blanks and repeats left out, at most `count`. */
+export const typedLines = (text: string | undefined, count: number): string[] =>
+  [...new Set((text ?? "").split(/\r?\n/).map(line => line.trim().replace(/\s+/g, " ")).filter(Boolean))].slice(0, count);
+
 /** Drafts for an existing feature's answers, so Edit choices starts from them. */
 export function draftsFromChoices(definitions: PcCatalogChoice[], answers: PcFeatureChoice[]): ChoiceDrafts {
   const drafts: ChoiceDrafts = {};
@@ -64,8 +68,11 @@ export function choicesFromDrafts(definitions: PcCatalogChoice[], drafts: Choice
     const answer = (choice: PcFeatureChoice | null) => answered.set(definition.key, choice);
     switch (definition.kind) {
       case "manual": {
+        // A typed training fallback is one selection per value, as the server reads it: one line each. Other text is one note.
+        const lines = definition.training ? typedLines(draft.text, definition.training.count) : [];
         const text = draft.text?.trim() ?? "";
-        answer(text ? { key: definition.key, selections: [{ key: "manual", label: text }] } : null);
+        answer(definition.training ? (lines.length > 0 ? { key: definition.key, selections: lines.map(label => ({ key: "manual", label })) } : null)
+          : text ? { key: definition.key, selections: [{ key: "manual", label: text }] } : null);
         break;
       }
       case "weightedAbility": {
@@ -182,8 +189,9 @@ export function ChoiceFields({ definitions: listed, value, onChange, errors = {}
               error={error}
               scores={scores}
               owner={owner}
-              // A saved pick is in the build itself: while it is being changed, nothing it gave may read as held.
-              build={initial[definition.key]?.picks.length ? undefined : sheet?.build}
+              // The chooser leaves the choice's own picks out of what reads as held, so a saved pick being changed stays pickable
+              // while every other value is still checked against the build.
+              build={sheet?.build}
             />
           </fieldset>
         );

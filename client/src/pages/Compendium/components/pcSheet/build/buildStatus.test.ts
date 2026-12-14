@@ -513,3 +513,60 @@ describe("a held Way of the Four Elements credits each free discipline to its ow
     expect(openIn(foreign)).toEqual([["level:6", "Elemental Disciplines"]]);
   });
 });
+
+// ─── Q39 / Q62: typed training answers and released Expertise through the status ───────────────
+
+describe("a typed training answer is open until it holds its count of real values (Q39)", () => {
+  const BARD = 780;
+  const typedChoice = (training: { kind: "tool" | "skill"; count: number }): PcCatalogChoice => ({ kind: "manual", key: "instruments", label: "Instruments", text: "Type them.", training });
+  const species = (choice: PcCatalogChoice) => originOption({ id: BARD, kind: "species", name: "Minstrel", choices: [choice, { kind: "manual", key: "notes", label: "Notes", text: "A note." }] });
+  const held = (applied: string[], extra: Partial<PcBuild> = {}): PcBuild => ({
+    ...build, classes: [], features: [], pools: [], spellSources: [], startingClassId: undefined as PcClassId | undefined, skills: {},
+    training: { ...build.training, languages: ["Common"] }, species: { name: "Minstrel", catalogId: BARD, choices: [], applied }, ...extra,
+  });
+  const decisionsOf = (subject: PcBuild, option: PcCatalogOptionDetail) =>
+    openDecisions(subject, runeguardTamsin.entity, catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, option])).decisions
+      .filter(decision => decision.kind === "manual" && decision.choice.key === "instruments");
+
+  test("two values answer a count-two choice, one leaves it open with the held value kept for the chooser", () => {
+    const option = species(typedChoice({ kind: "tool", count: 2 }));
+    expect(decisionsOf(held(["choice.instruments.Drum", "choice.instruments.Horn", "choice.notes.Remember"]), option)).toEqual([]);
+    const half = openDecisions(held(["choice.instruments.Horn", "choice.notes.Remember"]), runeguardTamsin.entity, catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, option]));
+    const found = half.decisions.find(decision => decision.kind === "manual" && decision.choice.key === "instruments");
+    expect(found?.item.partial).toEqual({ instruments: [{ key: "Horn", label: "Horn" }] });
+  });
+
+  test("a repeat, a blank and an unknown skill do not count, and a count-one answer or an unrelated note behaves as before", () => {
+    const twoTools = species(typedChoice({ kind: "tool", count: 2 }));
+    expect(decisionsOf(held(["choice.instruments.Drum", "choice.instruments.drum", "choice.instruments. "]), twoTools)).toHaveLength(1);
+    const skill = species(typedChoice({ kind: "skill", count: 1 }));
+    expect(decisionsOf(held(["choice.instruments.Basket weaving"]), skill)).toHaveLength(1);
+    expect(decisionsOf(held(["choice.instruments.Stealth"]), skill)).toEqual([]);
+    const one = species(typedChoice({ kind: "tool", count: 1 }));
+    expect(decisionsOf(held(["choice.instruments.Lute"]), one)).toEqual([]);
+    const note = species({ kind: "manual", key: "instruments", label: "Instruments", text: "A note." });
+    expect(decisionsOf(held(["choice.instruments.anything at all"]), note)).toEqual([]);
+    expect(decisionsOf(held([]), note)).toHaveLength(1);
+  });
+
+  test("a stored answer counts through the same check: a stored value answers, a half one reopens", () => {
+    const option = species(typedChoice({ kind: "tool", count: 2 }));
+    const stored = (labels: string[]) => held([], { species: { name: "Minstrel", catalogId: BARD, choices: [{ key: "instruments", selections: labels.map(label => ({ key: "manual", label })) }] } });
+    expect(decisionsOf(stored(["Drum", "Horn"]), option)).toEqual([]);
+    expect(decisionsOf(stored(["Drum"]), option)).toHaveLength(1);
+  });
+
+  test("a released Expertise stays open while its base proficiency is held, the retained base never completing it", () => {
+    const stealth = { value: "stealth", label: "Stealth", category: "skill" as const };
+    const background = originOption({ id: 781, kind: "background", name: "Sneak", choices: [{ kind: "expertise", key: "expertise-1", label: "Expertise", count: 1, values: [stealth] }] });
+    const subject = (selections: { key: string; label: string }[]): PcBuild => ({
+      ...build, classes: [], features: [], pools: [], spellSources: [], startingClassId: undefined as PcClassId | undefined,
+      skills: { stealth: { rank: "proficient" } }, training: { ...build.training, languages: ["Common"] },
+      background: { name: "Sneak", catalogId: 781, choices: selections.length ? [{ key: "expertise-1", rank: "expertise", selections }] : [], applied: ["claim.skill:stealth"] },
+    });
+    const open = (b: PcBuild) => openDecisions(b, runeguardTamsin.entity, catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, background])).decisions
+      .filter(decision => decision.stop === "origin" && decision.kind !== "origin");
+    expect(open(subject([])).length).toBeGreaterThan(0);
+    expect(open(subject([{ key: "skill:stealth", label: "Stealth" }]))).toEqual([]);
+  });
+});

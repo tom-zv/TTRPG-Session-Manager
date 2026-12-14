@@ -43,8 +43,9 @@ export type ChoiceChooserProps = {
 };
 
 /** Whether a value that must be untrained (`eligibility`) is held already: its destination's own check, by key or by name. */
-function holdsUntrained(build: PcBuild | undefined, { value, label, category, eligibility }: PcCatalogValue): boolean {
-  if (!build || eligibility !== "untrained" || !category || !isPcTrainingCategory(category)) return false;
+function holdsUntrained(build: PcBuild | undefined, { value, label, category, eligibility }: PcCatalogValue, own: readonly Pick[]): boolean {
+  // A pick already in the draft is the choice's own, saved or new: the build holding it is this answer, not an earlier grant.
+  if (!build || own.some(pick => pick.key === value) || eligibility !== "untrained" || !category || !isPcTrainingCategory(category)) return false;
   const key = value.startsWith(`${category}:`) ? value.slice(category.length + 1) : value;
   return pcHoldsTraining(build, category, key) || pcHoldsTraining(build, category, label);
 }
@@ -73,7 +74,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
         pick: { key: value.value, label: valueLabel(value.label, proficiencyKindOf(definition.label)) },
         hint: skills ? skillAbility(value.value, value.label) : undefined,
         item: value.item,
-        ...(has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase())) || holdsUntrained(build, value) ? { held: HELD_WORDS } : {}),
+        ...(has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase())) || holdsUntrained(build, value, draft.picks) ? { held: HELD_WORDS } : {}),
       }));
       body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun={skills ? "skills" : "proficiencies"} />;
       break;
