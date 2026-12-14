@@ -248,7 +248,8 @@ describe("a typed training answer on both editing routes", () => {
   test("09-R8: Hebrew, mixed-script and long common-prefix names are each one pick under a valid key, and the request passes validation", async () => {
     const prefix = "Ensemble ".repeat(14);
     const names = ["חליל", "תוף", "Horn חליל", `${prefix}one`, `${prefix}two`];
-    for (const pair of [names.slice(0, 2), names.slice(2, 3).concat(names.slice(1, 2)), names.slice(3)]) {
+    const longDigits = "a".repeat(200);
+    for (const pair of [names.slice(0, 2), names.slice(2, 3).concat(names.slice(1, 2)), names.slice(3), ["🎵", "🎹"], ["!!!", "🎵"], [`${longDigits}32531`, `${longDigits}3253`]]) {
       const user = userEvent.setup();
       const catalog = createFakeCatalog({ options: [...catalogOptions(), kit] });
       const { recorder, unmount } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}>

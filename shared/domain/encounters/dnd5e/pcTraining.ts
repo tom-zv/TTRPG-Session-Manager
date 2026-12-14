@@ -20,7 +20,9 @@ export const isPcTrainingCategory = (value: unknown): value is PcTrainingCategor
 
 /** The longest training key. A key is a selection ID (at most `PC_LIMITS.localId`) and part of plan and mark keys, so it stays well under it. */
 export const PC_TRAINING_KEY_MAX = 64;
-const HASHED_KEY = /^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?#[0-9a-z]{8,11}$/u;
+/** A hash suffix is always this wide, so "head" + "#" + hash reads back one way. A name with no letters or numbers has the hash alone. */
+const HASH_WIDTH = 11;
+const HASHED_KEY = new RegExp(`^(?:[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?)?#[0-9a-z]{${HASH_WIDTH}}$`, "u");
 
 /** A 53-bit hash (two 32-bit FNV/murmur-style mixes) of a string, in base 36. */
 function hashOf(text: string): string {
@@ -32,7 +34,7 @@ function hashOf(text: string): string {
   }
   a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
   b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
-  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(HASH_WIDTH, "0");
 }
 
 /**
@@ -46,9 +48,10 @@ export function pcTrainingKey(name: string): string {
   if (trimmed.length <= PC_TRAINING_KEY_MAX && HASHED_KEY.test(trimmed)) return trimmed;
   const ascii = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const wide = /\P{ASCII}/u.test(trimmed.replace(/[^\p{L}\p{N}]+/gu, ""));
-  if (!wide && ascii.length <= PC_TRAINING_KEY_MAX) return ascii;
+  if (!trimmed) return "";
+  if (!wide && ascii && ascii.length <= PC_TRAINING_KEY_MAX) return ascii;
   const full = trimmed.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
-  if (!full) return "";
+  if (!full) return `#${hashOf(trimmed.normalize("NFC").toLowerCase())}`;
   if (full.length <= PC_TRAINING_KEY_MAX) return full;
   const hash = hashOf(full);
   const room = PC_TRAINING_KEY_MAX - hash.length - 1;

@@ -60,4 +60,23 @@ describe("a typed name's key (09-R8)", () => {
     }
     expect(pcTypedAnswer("tool", names, 5).entries).toHaveLength(5);
   });
+
+  test("a name with no letters or numbers has its own bounded hash key, and nothing nonblank is empty (Q66)", () => {
+    const names = ["🎵", "🎹", "!!!", "???", `${"a".repeat(200)}32531`, `${"a".repeat(200)}32532`];
+    const keys = names.map(pcTrainingKey);
+    expect(new Set(keys).size).toBe(names.length);
+    for (const [index, key] of keys.entries()) {
+      expect(key).not.toBe("");
+      expect(key.length).toBeLessThanOrEqual(PC_TRAINING_KEY_MAX);
+      expect(pcTrainingKey(key)).toBe(key);
+      expect(key).toMatch(index < 4 ? /^#[0-9a-z]{11}$/ : /#[0-9a-z]{11}$/);
+    }
+    expect(pcTrainingKey("   ")).toBe("");
+    expect(pcTrainingKey("")).toBe("");
+    const { entries, invalid } = pcTypedAnswer("tool", ["🎵", "🎹", "!!!"], 3);
+    expect(invalid).toEqual([]);
+    expect(entries.map(entry => entry.key)).toEqual(keys.slice(0, 2).concat(keys[2]));
+    expect(new Set(["🎵", "🎹", "!!!"].map(name => pcTrainingIdentity("tool", name))).size).toBe(3);
+    expect(pcTrainingIdentity("tool", keys[0])).toBe(pcTrainingIdentity("tool", "🎵"));
+  });
 });

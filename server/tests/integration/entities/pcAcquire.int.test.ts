@@ -2828,6 +2828,20 @@ describe('a feature\'s typed training answer through the real save (09-R2)', () 
     expect((await edit([pick(['horn', 'Horn'], ['viol', 'Viol'])], [])).status).toBe(200);
     expect((await read()).build.training.tools).toEqual(['Horn', 'Viol']);
 
+    // Names without letters or numbers, and a long name ending in digits, each keep a hash key through save, reload, replacement and removal.
+    const odd = ['🎵', '🎹'];
+    const oddPick = pick([keyOf(odd[0]), odd[0]], [keyOf(odd[1]), odd[1]]);
+    expect(oddPick.selections.every(entry => /^#[0-9a-z]{11}$/.test(entry.key))).toBe(true);
+    expect((await edit([oddPick], [])).status).toBe(200);
+    expect((await read()).build.features[0].choices).toEqual([oddPick]);
+    expect((await read()).build.training.tools).toEqual(expect.arrayContaining(odd));
+    const digits = `${'a'.repeat(200)}32531`;
+    const swapped = pick([keyOf('!!!'), '!!!'], [keyOf(digits), digits]);
+    expect((await edit([swapped], oddPick.selections.map(entry => entry.key))).status).toBe(200);
+    expect((await read()).build.features[0].choices).toEqual([swapped]);
+    expect((await read()).build.training.tools).toEqual(expect.arrayContaining(['!!!', digits]));
+    expect((await read()).build.training.tools).not.toContain('🎵');
+
     // Removing the feature releases what its answer gave.
     expect((await edit([hebrew], [])).status).toBe(200);
     const sheet = await read();
