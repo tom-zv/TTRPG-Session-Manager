@@ -71,6 +71,3 @@ export function fadeVolume(howl: Howl, from: number, to: number, durationMs: num
   howl.fade(from, to, durationMs);
 }
 
-export function isYouTubeUrl(url: string | undefined): boolean {
-  return !!url && (url.includes("youtube.com") || url.includes("youtu.be"));
-}

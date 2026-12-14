@@ -1,11 +1,11 @@
 import { useContext, useState } from "react";
-import { pcDragonmarkSources, pcAcquireChoices } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcDragonmarkSources, pcAcquireChoices, pcOpenSubstitutes, pcSubstitutesForReview, type PcAcquireContext } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
-import { pcHoldsTraining } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { pcHoldsTraining, pcTypedAnswer, pcTypedLines, pcTypedMessage } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { PcSheetAdapterContext } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcFeature, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
 import { ChoiceChooser } from "./choosers/ChoiceChooser.js";
 import type { ChoiceDraft, ChoiceDrafts } from "./choosers/draft.js";
 import styles from "./FeaturesTab.module.css";
@@ -35,6 +35,19 @@ export function draftsFromChoices(definitions: PcCatalogChoice[], answers: PcFea
   return drafts;
 }
 
+/**
+ * A training substitute is asked only while its trigger holds (policy 1, 15): the character holds the primary and the option
+ * did not give it. A closed one is left out. One the owner answered whose primary was since cleared stays, listed in `review`:
+ * the pick is kept and flagged, never swapped for another.
+ */
+export function askedSubstitutes(option: PcCatalogOptionDetail, context: PcAcquireContext, choices: readonly PcCatalogChoice[]): { choices: PcCatalogChoice[]; review: string[] } {
+  const substitutes = choices.filter(choice => choice.kind === "proficiency" && choice.substituteFor);
+  if (substitutes.length === 0) return { choices: [...choices], review: [] };
+  const open = new Set(pcOpenSubstitutes(option, context));
+  const review = pcSubstitutesForReview(option, context).filter(key => !open.has(key));
+  return { choices: choices.filter(choice => !substitutes.includes(choice) || open.has(choice.key) || review.includes(choice.key)), review };
+}
+
 export type ChoiceResult = { choices: PcFeatureChoice[]; errors: Record<string, string> };
 
 /**
@@ -51,6 +64,15 @@ export function choicesFromDrafts(definitions: PcCatalogChoice[], drafts: Choice
     const answer = (choice: PcFeatureChoice | null) => answered.set(definition.key, choice);
     switch (definition.kind) {
       case "manual": {
+        // A typed training fallback is one selection per real, distinct value (09-R1, R2), each under its own stable key as the
+        // server needs (a repeated key is refused): `Horn` and `horn` are one value, and the quota counts only those.
+        // Other text is one note.
+        if (definition.training) {
+          const { entries, invalid } = pcTypedAnswer(definition.training.kind, pcTypedLines(draft.text), definition.training.count);
+          if (invalid.length > 0) errors[definition.key] = pcTypedMessage(definition.training.kind);
+          else answer(entries.length > 0 ? { key: definition.key, selections: entries.map(({ text, key }) => ({ key, label: text })) } : null);
+          break;
+        }
         const text = draft.text?.trim() ?? "";
         answer(text ? { key: definition.key, selections: [{ key: "manual", label: text }] } : null);
         break;
@@ -115,20 +137,38 @@ type ChoiceFieldsProps = {
   scores?: Partial<Record<PcAbility, number>>;
   /** The option the choices are on (`ChoiceChooser`'s `owner`). */
   owner?: PcCatalogOptionDetail;
+  /**
+   * The held feature the choices are on, for an option that can be held twice. Only an editor of a held feature passes it: its
+   * substitutes are then asked from the saved sheet. A plan's choices (acquiring, a stop) are already the preview's own.
+   */
+  feature?: Pick<PcFeature, "id" | "classId">;
+  /** The plan's substitutes kept for review (`AcquireNode.review`) when the choices come from a preview. */
+  review?: readonly string[];
 };
 
 /**
  * A catalog option's choices (surfaces U9), each under its legend as the chooser for its kind. It only
  * presents them; the save's validators and the server decide what is accepted.
  */
-export function ChoiceFields({ definitions, value, onChange, errors = {}, scores, owner }: ChoiceFieldsProps) {
+export function ChoiceFields({ definitions: listed, value, onChange, errors = {}, scores, owner, feature, review: reviewed = [] }: ChoiceFieldsProps) {
   const sheet = useContext(PcSheetAdapterContext)?.sheet;
   const catalog = usePcCatalogAdapter();
   const [initial] = useState(value);
   // Feature editors receive the raw definitions. A held answer stays selectable when editing its own award.
   const sources = owner && sheet ? pcDragonmarkSources(owner, sheet.build) : [];
   const details = catalog?.useDetails(sources);
+  // The owner is the saved copy of the feature being edited: a new copy, or a plan's own choices, were asked by the preview (09-R4).
+  const asked = owner && sheet && feature
+    ? askedSubstitutes(owner, { build: sheet.build, characterLevel: pcTotalLevel(sheet.build), classId: feature?.classId, featureId: feature?.id }, listed)
+    : { choices: listed, review: [...reviewed] };
+  const definitions = asked.choices;
   const eligible = (choice: PcCatalogChoice): PcCatalogChoice => {
+    // Two training substitutes never take the same value: what the other holds is left out of this list.
+    if (choice.kind === "proficiency" && choice.substituteFor) {
+      const taken = new Set(definitions.filter(other => other.key !== choice.key && other.kind === "proficiency" && other.substituteFor)
+        .flatMap(other => value[other.key]?.picks.map(pick => pick.key) ?? []));
+      return { ...choice, values: choice.values.filter(entry => !taken.has(entry.value)) };
+    }
     if (!sheet || choice.kind !== "ability") return choice;
     if (choice.key === "dragonmark-ability" && owner && choice.values.length > 1) {
       const choices = pcAcquireChoices(owner, { build: sheet.build, characterLevel: pcTotalLevel(sheet.build), options: details?.options });
@@ -151,7 +191,11 @@ export function ChoiceFields({ definitions, value, onChange, errors = {}, scores
               {definition.label}
               {count !== undefined && <span className={styles.muted}> · choose {count}</span>}
               {definition.level !== undefined && <span className={styles.muted}> · level {definition.level}</span>}
+              {asked.review.includes(definition.key) && <span className={styles.muted}> · needs review</span>}
             </legend>
+            {asked.review.includes(definition.key) && (
+              <p className={styles.muted}>The character no longer holds the training this replaces. The pick stays until you change or clear it.</p>
+            )}
             <ChoiceChooser
               definition={eligible(definition)}
               draft={value[definition.key] ?? { picks: [] }}
@@ -159,6 +203,12 @@ export function ChoiceFields({ definitions, value, onChange, errors = {}, scores
               error={error}
               scores={scores}
               owner={owner}
+              // A kept pick whose trigger is gone is left as it is until the trigger returns (policy 1): no replacement.
+              disabled={asked.review.includes(definition.key)}
+              // The chooser leaves the choice's own picks out of what reads as held, so a saved pick being changed stays pickable
+              // while every other value is still checked against the build.
+              build={sheet?.build}
+              saved={initial[definition.key]?.picks}
             />
           </fieldset>
         );

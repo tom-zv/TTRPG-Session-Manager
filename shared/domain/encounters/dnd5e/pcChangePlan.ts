@@ -1,11 +1,11 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcChange, PcChangeEntity, PcChangeInput, PcChangePlan, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type {
-  PcAbility, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcSkill, PcSpellId,
+  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSheet, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
-  detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcClaimedTraining, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
-  sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
+  PC_AWARD_MARK, detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcClaimedTraining, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
+  pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcPriorRanks, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutFeature, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
@@ -53,8 +53,13 @@ const inScope = (feature: PcFeature, scope: Scope) => scope === undefined ? feat
 interface GoneOption { id: number; scope: Scope; heldAsFeature: boolean }
 type FilterChoice = Extract<PcCatalogChoice, { kind: "feat" | "optionalFeature" }>;
 
+// Catalog status is keyed by local origin even when its link is redacted. Pending rows
+// belong only to the preview. They never become instructions in the build save.
+type ChangeInput = PcChangeInput & Pick<PcSheet, "catalogStates">;
+type ChangePlan = PcChangePlan & { pending: PcChangeRemoval[] };
+
 interface Draft {
-  input: PcChangeInput;
+  input: ChangeInput;
   options: ReadonlyMap<number, PcCatalogOptionDetail>;
   total: number;
   classes: PcClass[];
@@ -64,15 +69,17 @@ interface Draft {
   goneOrigins: Set<PcOrigin>;
   goneFeatures: Set<string>;
   goneOptions: GoneOption[];
-  /** Options that went, whose speeds and senses are settled once the build is. */
+  /** Options that went, whose speeds are settled once the build is. */
   goneDetails: PcCatalogOptionDetail[];
   /** The answer the change sets: the new option is not a remaining answer, its acquire runs after the plan. */
   replaced?: Extract<PcChange, { kind: "subclass" | "species" | "background" }>;
+  retakenBackground?: PcBuildOrigin;
   goneSpells: Set<string>;
   gonePools: Set<string>;
   increases: PcChangeRemoval[];
   lastRemoves: PcChangeRemoval[];
   keeps: PcChangeRemoval[];
+  pending: PcChangeRemoval[];
   touched: Set<number>;
 }
 
@@ -82,12 +89,12 @@ interface Draft {
  * whose fixed skills can sustain a remaining Expertise answer.
  */
 export function resolveChangePlan(
-  input: PcChangeInput, change: PcChange, options: ReadonlyMap<number, PcCatalogOptionDetail>,
-): PcChangePlan {
+  input: ChangeInput, change: PcChange, options: ReadonlyMap<number, PcCatalogOptionDetail>,
+): ChangePlan {
   const { build } = input;
   const draft: Draft = {
     input, options, total: pcTotalLevel(build), classes: build.classes, build, scores: { ...input.entity.abilityScores }, hp: input.entity.hp,
-    goneOrigins: new Set(), goneFeatures: new Set(), goneOptions: [], goneDetails: [], goneSpells: new Set(), gonePools: new Set(), increases: [], lastRemoves: [], keeps: [], touched: new Set(),
+    goneOrigins: new Set(), goneFeatures: new Set(), goneOptions: [], goneDetails: [], goneSpells: new Set(), gonePools: new Set(), increases: [], lastRemoves: [], keeps: [], pending: [], touched: new Set(),
   };
   switch (change.kind) {
     case "subclass": {
@@ -112,6 +119,7 @@ export function resolveChangePlan(
         // editing its custom parts. The build and scores already have the old grants removed.
         if (change.kind === "background" && old && (old.catalogId !== undefined
           ? old.catalogId === change.to.catalogId : change.to.catalogId === undefined && same(old.name, change.to.name))) {
+          draft.retakenBackground = old;
           next.background = { ...pcNewBuildOrigin(change.to), applied: [] };
         }
       }
@@ -142,6 +150,13 @@ export function resolveChangePlan(
         else if (record && !feature.classId && !feature.from && !isOutsideFeature(feature)) hold(draft, feature, "unattributed");
       }
       draft.build = { ...draft.build, levels: records.filter(record => record.level < change.fromLevel) };
+      // A species unlock follows total level, even when the lost level was in a different class.
+      const total = pcTotalLevel({ ...draft.build, classes: draft.classes });
+      for (const pool of build.pools) {
+        const { scaling } = pool;
+        if (pool.resourceKey !== undefined && scaling?.kind === "table" && scaling.by === "characterLevel"
+          && (total === 0 || scaling.table[Math.min(total, scaling.table.length) - 1] === 0)) draft.gonePools.add(pool.id);
+      }
       break;
     }
     case "class": {
@@ -169,12 +184,12 @@ export function resolveChangePlan(
 // ─── Refusals ─────────────────────────────────────────────────────────────────
 
 const entityOf = (entity: PcChangeInput["entity"]): PcChangeEntity => ({
-  abilityScores: entity.abilityScores, speeds: entity.speeds, ...(entity.senses ? { senses: entity.senses } : {}), hp: entity.hp,
+  ...pcAcquireEntity(entity), hp: entity.hp,
 });
 
 /** No change. With a reason, the plan's one `keeps` line says why the change was refused. */
-const refused = ({ build, entity }: PcChangeInput, reason?: string): PcChangePlan => ({
-  build, entity: entityOf(entity), removes: [], keeps: reason ? [{ what: "level", label: reason }] : [], touchedLevels: [],
+const refused = ({ build, entity }: PcChangeInput, reason?: string): ChangePlan => ({
+  build, entity: entityOf(entity), removes: [], pending: [], keeps: reason ? [{ what: "level", label: reason }] : [], touchedLevels: [],
   drops: { preparedSpellIds: [], spentPoolIds: [] },
 });
 
@@ -313,17 +328,81 @@ function reachedLevel(draft: Draft, option: PcCatalogOptionDetail, scope: Scope)
   return entry?.level ?? draft.total;
 }
 
+/** Only reached, direct grants. Being offered by a choice is never evidence of ownership. */
+function fixedAwards(option: PcCatalogOptionDetail, limit: number) {
+  const offered = new Set(option.choices.flatMap(choice => "options" in choice ? choice.options.map(target => target.id) : []));
+  return option.references.flatMap(reference => {
+    if (!GRANTING.has(reference.relation) || offered.has(reference.option.id)) return [];
+    const level = reference.level ?? (reference.relation === "grant" ? undefined : reference.option.level);
+    return level === undefined || level <= limit ? [{ id: reference.option.id, kind: reference.option.kind, level }] : [];
+  });
+}
+
+/**
+ * A player sends redacted features back unchanged. Only the locked copy can tie an award to
+ * the lost class level or origin. Reserve the copies still earned in that scope before releasing
+ * any, including a single copy shared by a class and its subclass.
+ */
+export function pcWithoutLostAwards(
+  before: PcBuild, next: PcBuild, candidates: ReadonlySet<PcFeatureId>, options: ReadonlyMap<number, PcCatalogOptionDetail>,
+): PcBuild {
+  const owners = pcTrainingOwners(before);
+  const removed = new Set<string>();
+  const awards = (build: PcBuild) => pcTrainingOwners(build).flatMap(({ ref, origin, classId }) => {
+    const option = origin.catalogId === undefined ? undefined : options.get(origin.catalogId);
+    if (!option) return [];
+    const entry = CLASS_KINDS.has(option.kind) && build.classes.find(row => row.id === classId);
+    return fixedAwards(option, entry ? entry.level : pcTotalLevel(build))
+      .filter(award => !(origin.custom?.feat && award.kind === "feat"))
+      .map(award => ({ ...award, ref, scope: pcGrantClassId(option.kind, award.kind, classId) }));
+  });
+  const prior = awards(before);
+  // A nested grant can lose its parent on the previous pass.
+  for (let depth = 0; depth <= DEPTH; depth++) {
+    const retained = awards(next);
+    const current = pcTrainingOwners(next);
+    const count = removed.size;
+    for (const feature of before.features) {
+      const { id, classId, source, from } = feature;
+      if (!candidates.has(id) || removed.has(id) || feature.extra || feature.sourceParagraphs || isOutsideFeature(feature)) continue;
+      if (from) {
+        const owner = owners.find(row => row.ref === from.ref);
+        if (!owner?.origin.catalogId) continue;
+        const same = owner.origin.catalogId === current.find(row => row.ref === from.ref)?.origin.catalogId;
+        const choice = options.get(owner.origin.catalogId)?.choices.find(row => row.key === from.choice);
+        const level = next.classes.find(row => row.id === owner.classId)?.level;
+        if (same && (level === undefined || choice?.level === undefined || choice.level <= level)) continue;
+      } else {
+        // An independently linked copy can even have the same class and level as the award.
+        const issued = source.applied?.find(mark => mark.startsWith(PC_AWARD_MARK))?.slice(PC_AWARD_MARK.length);
+        if (!issued) continue;
+        const matches = (award: typeof prior[number]) => award.id === source.catalogId && award.scope === classId;
+        const earned = retained.filter(matches);
+        // Check for an actual loss, even when editing a different part of the sheet or after
+        // a catalog revision. A surviving owner can also have taken over a shared copy.
+        const lost = prior.filter(matches).some(old => !earned.some(row => row.ref === old.ref && row.level === old.level));
+        const original = owners.find(row => row.ref === issued);
+        const dropped = original && !current.some(row => row.ref === issued && row.origin.catalogId === original.origin.catalogId);
+        if ((!lost && !dropped) || earned.some(award => award.level === feature.level)) continue;
+        const copies = next.features.filter(row => row.source.catalogId === source.catalogId && row.classId === classId
+          && row.source.applied?.some(mark => mark.startsWith(PC_AWARD_MARK)));
+        const reserved = Math.max(0, ...earned.map(award => earned.filter(other => other.ref === award.ref).length));
+        if (copies.length <= reserved) continue;
+      }
+      removed.add(id);
+      next = withoutFeature(next, id);
+    }
+    if (removed.size === count) break;
+  }
+  return relinkFeaturePreferences(next, removed);
+}
+
 /** How many copies of each option an option grants directly, as its acquire plan adds them. */
 function grantedCopies(draft: Draft, option: PcCatalogOptionDetail, scope: Scope): Map<number, number> {
   const limit = reachedLevel(draft, option, scope);
-  const offered = new Set(option.choices.flatMap(choice => "options" in choice ? choice.options.map(target => target.id) : []));
   const copies = new Map<number, number>();
   const count = (id: number) => copies.set(id, (copies.get(id) ?? 0) + 1);
-  for (const reference of option.references) {
-    if (!GRANTING.has(reference.relation) || offered.has(reference.option.id)) continue;
-    const level = reference.level ?? (reference.relation === "grant" ? undefined : reference.option.level);
-    if (level === undefined || level <= limit) count(reference.option.id);
-  }
+  for (const { id } of fixedAwards(option, limit)) count(id);
   // A choice pick is identified by feature.from, never by the set of options offered.
   return copies;
 }
@@ -544,10 +623,12 @@ function dropOrigin(draft: Draft, origin: PcOrigin, ref: PcOriginRef, scope?: Sc
     if (scope !== undefined) dropSuggestedSpells(draft, scope, option);
     else holdFilteredPicks(draft, origin, option);
   }
-  // A feature the player typed under this answer's name, or one of its features' names.
+  // Only the locked sheet can tie a redacted award to this origin. Names identify
+  // custom text to show in Keeps, never ownership of a hidden feature.
   const names = [origin.name, ...[...(option ? grantedCopies(draft, option, scope).keys() : [])].map(id => draft.options.get(id)?.name ?? "")];
   for (const feature of draft.input.build.features) {
-    if (feature.source.catalogId === undefined && inScope(feature, scope) && names.some(name => name && same(name, feature.source.name))) hold(draft, feature, "custom");
+    if (feature.from || feature.source.catalogId !== undefined || !inScope(feature, scope)) continue;
+    if (mayBeHiddenAward(draft, feature) || names.some(name => name && same(name, feature.source.name))) dropOrHold(draft, feature);
   }
 }
 
@@ -613,7 +694,7 @@ function holdFilteredPicks(draft: Draft, origin: PcOrigin, option: PcCatalogOpti
   }
 }
 
-const isHeld = (draft: Draft, feature: PcFeature) => draft.keeps.some(entry => entry.what === "feature" && entry.id === feature.id);
+const isHeld = (draft: Draft, feature: PcFeature) => [...draft.keeps, ...draft.pending].some(entry => entry.what === "feature" && entry.id === feature.id);
 
 /** A progression feature acquired after its own level has a class level but no character level. */
 function touchFeatureLevel(draft: Draft, feature: PcFeature) {
@@ -625,17 +706,24 @@ function touchFeatureLevel(draft: Draft, feature: PcFeature) {
   if (level !== undefined) draft.touched.add(level);
 }
 
+const mayBeHiddenAward = (draft: Draft, feature: PcFeature) => !feature.extra && !feature.sourceParagraphs
+  && feature.source.catalogId === undefined && draft.input.catalogStates?.[`feature:${feature.id}`] !== undefined;
+
 function hold(draft: Draft, feature: PcFeature, kept: PcChangeRemoval["kept"]) {
   if (isHeld(draft, feature) || draft.goneFeatures.has(feature.id)) return;
-  draft.keeps.push({ what: "feature", id: feature.id, label: feature.name, kept });
+  if (kept === "custom" && mayBeHiddenAward(draft, feature)) {
+    draft.pending.push({ what: "feature", id: feature.id, label: feature.name });
+  } else {
+    draft.keeps.push({ what: "feature", id: feature.id, label: feature.name, kept });
+  }
   touchFeatureLevel(draft, feature);
 }
 
 /** A feature goes with what it brought, unless the player wrote it or changed its text. */
 function dropOrHold(draft: Draft, feature: PcFeature, depth = 0) {
   if (draft.goneFeatures.has(feature.id) || isHeld(draft, feature)) return;
-  if (feature.source.catalogId === undefined) return hold(draft, feature, "custom");
   if (feature.sourceParagraphs) return hold(draft, feature, "customText");
+  if (feature.extra || feature.source.catalogId === undefined) return hold(draft, feature, "custom");
   draft.goneFeatures.add(feature.id);
   touchFeatureLevel(draft, feature);
   draft.goneOptions.push({ id: feature.source.catalogId, scope: feature.classId, heldAsFeature: true });
@@ -713,8 +801,11 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
     }
   };
   let incomplete = false;
+  /** The origins read: their `rank.` marks give back the rank a removed grant raised (15-R9). */
+  const origins: PcOrigin[] = [];
   // Read the same fixed grants and stored picks as acquisition. An offered but unanswered choice gives nothing.
   const read = (origin: PcOrigin, classId?: PcClassId, feature?: PcFeature, aboveLevel?: number) => {
+    origins.push(origin);
     origin.custom?.skills?.forEach(skill => skills.add(skill));
     origin.custom?.tools?.forEach(tool => add("tools", tool));
     pcClaimedTraining(origin).forEach(claim);
@@ -731,8 +822,9 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
       }
     }
     if (origin.catalogId === undefined) {
-      // A player may receive a hidden catalog origin with its answers but no link.
-      if (origin.choices !== undefined) incomplete = true;
+      // A player may receive a hidden catalog origin with its answers but no link: on a class, subclass, species or
+      // background, or on the feature itself (15-R8). Its training is left for the server to settle from the locked copy.
+      if (origin.choices !== undefined || (feature?.choices.length ?? 0) > 0) incomplete = true;
       return;
     }
     if (!option) {
@@ -744,8 +836,9 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
       if (aboveLevel !== undefined && (level ?? 0) <= aboveLevel) continue;
       // A line the answer does not own is neither the answer's to take away (06-F003) nor evidence that it stays.
       if (pcTrainingMark(apply) !== undefined && had.has(pcLineMark(key))) continue;
-      // A class's own fixed saves are never taken away here, but they keep a save another answer gave (02-R4).
-      if (apply?.kind === "save" && (!removed || key.includes(":choice.") || !CLASS_KINDS.has(option.kind))) saves.add(apply.ability);
+      // A class's own fixed saves are never taken away here, but they keep a save another answer gave (02-R4). A
+      // feature's fixed saves (Iron Mind, Disciplined Survivor) go with it like any other grant (15).
+      if (apply?.kind === "save" && (!removed || key.includes(":choice.") || option.kind !== "class")) saves.add(apply.ability);
       if (apply?.kind === "skill" && apply.rank) expertise.add(apply.skill);
       if (apply?.kind === "training" && apply.rank) toolExpertise.add(pcHeldIdentity(apply.list, apply.value));
       if (others && option.kind !== "background" && !key.includes(":choice.") &&
@@ -768,7 +861,7 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
   for (const feature of build.features) {
     if (draft.goneFeatures.has(feature.id) === removed) read(feature.source, feature.classId, feature);
   }
-  return { skills, expertise, saves, toolExpertise, lists, incomplete };
+  return { skills, expertise, saves, toolExpertise, lists, incomplete, origins };
 }
 
 function settledTraining(draft: Draft, build: PcBuild): PcBuild {
@@ -791,44 +884,59 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
   }
   const skills = { ...build.skills };
   const training = { ...build.training };
-  const record = (label: string, kept: boolean) => {
-    if (kept) draft.keeps.push({ what: "training", label, ...(stays.incomplete ? { kept: "unattributed" } : {}) });
+  // A redacted feature can have fixed training even without any choices. Keep the save's
+  // release signals (including a partial retake) separate from what the preview can prove.
+  const unknown = stays.incomplete || hasRedactedOwner(draft, build);
+  const record = (label: string, kept: boolean, certain = kept) => {
+    if (unknown && !certain) draft.pending.push({ what: "training", label });
+    else if (kept) draft.keeps.push({ what: "training", label });
     else draft.lastRemoves.push({ what: "training", label });
   };
+  // A leaving owner's baseline ranks: the server keeps each on a claimant of its value (`pcWithCarriedRanks`, 15-R9).
+  const priorRanks = pcPriorRanks(gone.origins);
   for (const skill of new Set([...gone.skills, ...gone.expertise])) {
     const rank = skills[skill]?.rank;
     if (rank !== "proficient" && rank !== "expertise") continue;
     const proficient = stays.skills.has(skill) || !gone.skills.has(skill);
-    const next = stays.incomplete ? rank : !proficient ? "none" : rank === "expertise" && stays.expertise.has(skill) ? "expertise" : "proficient";
+    // Expertise that no leaving or remaining answer gives was set by hand and stays, however many proficiencies remain
+    // (15-R11). Otherwise, when the last proficiency goes, the skill returns to the half rank its grant raised, or none.
+    // Expertise an answer gives needs a proficiency too (02).
+    const manual = rank === "expertise" && !stays.expertise.has(skill) && !gone.expertise.has(skill);
+    const next = stays.incomplete || manual ? rank : !proficient ? priorRanks.get(`skill:${skill}`) ?? "none"
+      : rank === "expertise" && stays.expertise.has(skill) ? "expertise" : "proficient";
     if (rank !== next) skills[skill] = { ...skills[skill], rank: next };
-    if (rank === "expertise" && next !== rank) record(`${titleCase(skill)} Expertise`, false);
-    record(titleCase(skill), next !== "none");
+    if (rank === "expertise" && (next !== rank || (unknown && !manual && (!proficient || !stays.expertise.has(skill))))) {
+      record(`${titleCase(skill)} Expertise`, false);
+    }
+    record(titleCase(skill), next !== "none", proficient || manual);
   }
   for (const [list, values] of gone.lists) {
     training[list] = training[list].filter(value => {
       const key = pcHeldIdentity(list, value);
       if (!values.has(key)) return true;
-      const stay = stays.incomplete || stays.lists.get(list)?.has(key) === true;
+      const stay = stays.lists.get(list)?.has(key) === true;
       record(value, stay);
-      return stay;
+      return stay || stays.incomplete;
     });
   }
   // A tool at Expertise loses the rank with its last source, and with its proficiency.
   const toolExpertise = (build.toolExpertise ?? []).filter(value => {
     const key = pcHeldIdentity("tools", value);
     const proficient = training.tools.some(held => pcHeldIdentity("tools", held) === key);
-    if (proficient && (!gone.toolExpertise.has(key) || stays.incomplete || stays.toolExpertise.has(key))) return true;
+    const knownBase = !gone.lists.get("tools")?.has(key) || stays.lists.get("tools")?.has(key);
+    if (proficient && knownBase && (!gone.toolExpertise.has(key) || stays.toolExpertise.has(key))) return true;
     record(`${value} Expertise`, false);
-    return false;
+    return proficient && stays.incomplete;
   });
   const saves = { ...build.saves };
   for (const ability of gone.saves) {
     const rank = saves[ability]?.rank;
     if (rank !== "proficient" && rank !== "expertise") continue;
-    // The conservative keep decision is the one written: a save kept while an answer cannot be read stays (02-R4).
-    const stay = stays.incomplete || stays.saves.has(ability);
+    // A missing detail keeps the submitted rank. The locked sheet settles the actual loss.
+    // A grant gives proficiency only: Expertise set by hand above it stays, and a half rank it raised comes back (15-R9).
+    const stay = stays.saves.has(ability) || rank === "expertise";
     record(`${ability.toUpperCase()} saving throws`, stay);
-    if (!stay) saves[ability] = { ...saves[ability], rank: "none" };
+    if (!stay && !stays.incomplete) saves[ability] = { ...saves[ability], rank: priorRanks.get(`save:${ability}`) ?? "none" };
   }
   // Ownership marks are the server's: no mark moves here. A value another answer claimed was never marked `prior.`
   // on it (`pcUnownedLines`), so that answer keeps it now and takes it when it goes (02-R2).
@@ -840,14 +948,19 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
 
 /**
  * `build` without the training `released` names (by `pcTrainingMark`) that no owner claims any more (`claims`), for a
- * save or refresh that dropped an owner or answer without a change plan (design §1, 02-R5): a skill or save goes to
- * none, a skill's Expertise back to proficient, a list entry or tool Expertise goes. What the build no longer holds,
- * and every claimed value, stays. Undefined `claims` (an owner not read) keeps everything.
+ * save or refresh that dropped an owner or answer without a change plan (design §1, 02-R5): a proficient skill or save
+ * goes to the rank `priorRanks` names (`pcPriorRanks`) or none, a skill's Expertise back to proficient, a list entry or
+ * tool Expertise goes. A save at Expertise, and a skill's Expertise no grant gives (released or claimed), were raised by
+ * hand and stay (15-R9, R11, Q58). What the build no longer holds, and every claimed value, stays. Undefined `claims` (an owner not read)
+ * keeps everything.
  */
-export function pcWithoutReleasedTraining(build: PcBuild, released: Iterable<string>, claims: ReadonlySet<string> | undefined): PcBuild {
+export function pcWithoutReleasedTraining(
+  build: PcBuild, released: Iterable<string>, claims: ReadonlySet<string> | undefined, priorRanks: ReadonlyMap<string, PcRank> = new Map(),
+): PcBuild {
   if (!claims) return build;
   let next = build;
-  for (const identity of new Set(released)) {
+  const releasing = new Set(released);
+  for (const identity of releasing) {
     if (claims.has(identity)) continue;
     const expertise = identity.startsWith("expertise.");
     const [category, ...rest] = (expertise ? identity.slice("expertise.".length) : identity).split(":");
@@ -856,14 +969,18 @@ export function pcWithoutReleasedTraining(build: PcBuild, released: Iterable<str
       const skill = pcSkillOf(key);
       const rank = skill && next.skills[skill]?.rank;
       if (!skill || (expertise ? rank !== "expertise" : rank !== "proficient" && rank !== "expertise")) continue;
-      // A skill whose proficiency goes loses its Expertise too, unless another owner still claims that Expertise.
-      const kept = expertise ? "proficient" : rank === "expertise" && claims.has(`expertise.skill:${skill}`) ? "expertise" : "none";
+      // A skill whose last proficiency goes loses any Expertise a grant gives, released with it or still claimed by
+      // another owner: that Expertise needs the proficiency (02, Q58), as a change plan reads it. Expertise no grant gives
+      // (set by hand) stays (15-R11). Otherwise the half rank the grant raised comes back.
+      const granted = releasing.has(`expertise.skill:${skill}`) || claims.has(`expertise.skill:${skill}`);
+      const kept = expertise ? "proficient" : rank === "expertise" && !granted ? "expertise" : priorRanks.get(identity) ?? "none";
       if (kept === "expertise") continue;
       next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: kept } } };
     } else if (category === "save") {
       const ability = ABILITY_KEYS.find(entry => entry === key);
-      if (!ability || !["proficient", "expertise"].includes(next.saves[ability]?.rank ?? "")) continue;
-      next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: "none" } } };
+      // A grant gives proficiency only: Expertise set by hand above it stays, and a half rank it raised comes back (15-R9).
+      if (!ability || next.saves[ability]?.rank !== "proficient") continue;
+      next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: priorRanks.get(identity) ?? "none" } } };
     } else if (category === "tool" && expertise) {
       const left = (next.toolExpertise ?? []).filter(name => pcHeldIdentity("tools", name) !== `tool:${key}`);
       // A tool the build does not hold at Expertise leaves the build as it was: the caller reads "unchanged" as "not held" (02-R21).
@@ -881,6 +998,40 @@ export function pcWithoutReleasedTraining(build: PcBuild, released: Iterable<str
         const left = next.toolExpertise.filter(name => pcHeldIdentity("tools", name) !== identity);
         next = { ...next, toolExpertise: left };
         if (left.length === 0) delete next.toolExpertise;
+      }
+    }
+  }
+  return next;
+}
+
+/**
+ * `build` with the training `identities` name back at the rank `stored` held, where the save lowered it (15-R8): what an
+ * owner the viewer cannot see still claims, which the viewer's change plan could not know to keep. A value the build
+ * holds at least as high, or that `stored` did not hold, stays as it is.
+ */
+export function pcWithRestoredTraining(build: PcBuild, stored: PcBuild, identities: Iterable<string>): PcBuild {
+  const order: readonly PcRank[] = ["none", "half", "proficient", "expertise"];
+  const below = (a: PcRank | undefined, b: PcRank | undefined) => order.indexOf(a ?? "none") < order.indexOf(b ?? "none");
+  let next = build;
+  for (const identity of new Set(identities)) {
+    const expertise = identity.startsWith("expertise.");
+    const [category, ...rest] = (expertise ? identity.slice("expertise.".length) : identity).split(":");
+    const key = rest.join(":");
+    if (category === "skill") {
+      const skill = pcSkillOf(key);
+      if (skill && below(next.skills[skill]?.rank, stored.skills[skill]?.rank)) next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: stored.skills[skill]!.rank } } };
+    } else if (category === "save") {
+      const ability = ABILITY_KEYS.find(entry => entry === key);
+      if (ability && below(next.saves[ability]?.rank, stored.saves[ability]?.rank)) next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: stored.saves[ability]!.rank } } };
+    } else if (category === "tool" && expertise) {
+      const held = (stored.toolExpertise ?? []).find(name => pcHeldIdentity("tools", name) === `tool:${key}`);
+      if (held !== undefined && !(next.toolExpertise ?? []).some(name => pcHeldIdentity("tools", name) === `tool:${key}`)
+        && next.training.tools.some(name => pcHeldIdentity("tools", name) === `tool:${key}`)) next = { ...next, toolExpertise: [...next.toolExpertise ?? [], held] };
+    } else {
+      const list = ({ tool: "tools", weapon: "weapons", armor: "armor", language: "languages" } as const)[category as "tool"];
+      const held = list && stored.training[list].find(name => pcHeldIdentity(list, name) === identity);
+      if (list && held !== undefined && !next.training[list].some(name => pcHeldIdentity(list, name) === identity)) {
+        next = { ...next, training: { ...next.training, [list]: [...next.training[list], held] } };
       }
     }
   }
@@ -1006,7 +1157,11 @@ function subtractMarks(
 
 // ─── Settling the build ───────────────────────────────────────────────────────
 
-function settle(draft: Draft): PcChangePlan {
+function hasRedactedOwner(draft: Draft, build: PcBuild) {
+  return pcTrainingOwners(build).some(({ ref, origin }) => origin.catalogId === undefined && draft.input.catalogStates?.[ref] !== undefined);
+}
+
+function settle(draft: Draft): ChangePlan {
   const { input } = draft;
   const before = input.build;
   const moves = settleNotes(draft);
@@ -1047,8 +1202,18 @@ function settle(draft: Draft): PcChangePlan {
   build = withoutLostPoolLinks(before, detachRemovedClasses(before, build, input.entity));
   build = settledTraining(draft, { ...build, attacks: settledAttacks(draft, build) });
 
-  const movement = settledMovement(draft, build);
-  const entity: PcChangeEntity = { ...entityOf(input.entity), ...movement.entity, abilityScores: draft.scores, hp: draft.hp };
+  // A redacted source has no visible marks. Leave its possible contribution for the server
+  // to settle from the locked copy, instead of submitting a guessed removal as a manual edit.
+  const original = pcAcquireEntity(input.entity);
+  const unknown = hasRedactedOwner(draft, build) || pcTrainingOwners(build).some(({ origin }) => origin.catalogId !== undefined && !draft.options.has(origin.catalogId));
+  // A retake sends cleared marks, but only the server knows whether the background is fully
+  // released. Keep its accepted traits in the entity until then, even when other grants go.
+  const forTraits = draft.retakenBackground ? { ...build, background: draft.retakenBackground } : build;
+  const settled = pcReconcileTraits(before, { build: forTraits, entity: original });
+  const traits = unknown ? original : settled.entity;
+  const movement = settledMovement(draft, settled.build, settled.entity, unknown);
+  build = draft.retakenBackground ? { ...settled.build, background: build.background } : settled.build;
+  const entity: PcChangeEntity = { ...traits, speeds: movement.speeds, abilityScores: draft.scores, hp: draft.hp };
   const ids = <T extends { id: string }>(list: readonly T[]) => new Set(list.map(entry => entry.id));
   const spellsOf = (of: PcBuild) => of.spellSources.flatMap(source => source.spells);
   const [featureIds, poolIds, sourceIds, spellIds] = [ids(build.features), ids(build.pools), ids(build.spellSources), ids(spellsOf(build))];
@@ -1072,63 +1237,80 @@ function settle(draft: Draft): PcChangePlan {
   const moved = moveOutsidePicks(build, moves);
   if (!moved) return refused(input, "Two custom choices would overlap. Reset one to standard before changing levels.");
   const displayed = relinkFeaturePreferences(moved, draft.goneFeatures, moves);
-  return { build: displayed, entity, removes, keeps: draft.keeps, touchedLevels: [...draft.touched].sort((a, b) => a - b), drops };
+  return { build: displayed, entity, removes, keeps: draft.keeps, pending: draft.pending, touchedLevels: [...draft.touched].sort((a, b) => a - b), drops };
 }
 
 /**
- * What the answers that stay say about speeds and senses: the modes and senses they name. Undefined when
+ * The speed modes named by the answers that stay. Undefined when
  * one of them is not in `options`, so it could name anything.
  */
-function remainingMovement(draft: Draft, build: PcBuild): { speeds: Set<string>; senses: Set<string> } | undefined {
+function remainingSpeeds(draft: Draft, build: PcBuild): Set<string> | undefined {
   const { replaced } = draft;
   const held = [
     ...build.classes.flatMap(entry => [entry.origin, ...(entry.subclass && !(replaced?.kind === "subclass" && replaced.classId === entry.id) ? [entry.subclass] : [])]),
     ...(["species", "background"] as const).flatMap(kind => build[kind] && replaced?.kind !== kind ? [build[kind]] : []),
     ...build.features.map(feature => feature.source),
   ];
-  const named = { speeds: new Set<string>(), senses: new Set<string>() };
+  const named = new Set<string>();
   for (const { catalogId } of held) {
     if (catalogId === undefined) continue;
     const option = draft.options.get(catalogId);
     if (!option) return undefined;
-    Object.keys(option.metadata.speeds ?? {}).forEach(mode => named.speeds.add(mode.toLowerCase()));
-    Object.keys(option.metadata.senses ?? {}).forEach(sense => named.senses.add(sense.toLowerCase()));
+    Object.keys(option.metadata.speeds ?? {}).forEach(mode => named.add(mode.toLowerCase()));
   }
   return named;
 }
 
 /**
- * The speeds and senses of the options that went. A sense, or a speed other than walking, at the distance
- * the option gave and that no remaining answer names goes. Any other, and the walking speed, stays, listed.
+ * Speed uses the remaining catalog modes. For senses and defenses only an accepted
+ * contribution can explain a change, even when the catalog names the same range.
  */
-function settledMovement(draft: Draft, build: PcBuild): { entity: Pick<PcChangeEntity, "speeds" | "senses">; removes: PcChangeRemoval[] } {
+function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity, unknown: boolean): { speeds: PcChangeEntity["speeds"]; removes: PcChangeRemoval[] } {
   const { entity } = draft.input;
   const speeds = { ...entity.speeds };
-  let senses = entity.senses;
   const removes: PcChangeRemoval[] = [];
-  const remaining = draft.goneDetails.some(option => option.metadata.speeds || option.metadata.senses) ? remainingMovement(draft, build) : undefined;
+  const remaining = draft.goneDetails.some(option => option.metadata.speeds) ? remainingSpeeds(draft, build) : undefined;
   const seen = new Set<string>();
-  const settle = (what: "speed" | "sense", key: string, current: number, given: number, named: Set<string> | undefined, remove: () => void) => {
-    if (seen.has(`${what}:${key}`)) return;
-    seen.add(`${what}:${key}`);
-    const label = what === "speed" ? `${titleCase(key)} speed ${current} ft.` : `${titleCase(key)} ${current} ft.`;
-    const goes = current === given && named !== undefined && !named.has(key.toLowerCase()) && (what === "sense" || key !== "walk");
-    if (!goes) return draft.keeps.push({ what, id: key, label });
-    remove();
-    removes.push({ what, id: key, label });
-  };
   for (const option of draft.goneDetails) {
     for (const [mode, distance] of Object.entries(option.metadata.speeds ?? {})) {
       const current = speeds[mode];
-      if (current !== undefined) settle("speed", mode, current, distance, remaining?.speeds, () => delete speeds[mode]);
-    }
-    for (const [sense, distance] of Object.entries(option.metadata.senses ?? {})) {
-      const text = senses?.find(entry => sensePattern(sense).test(entry));
-      const current = text === undefined ? undefined : Number(sensePattern(sense).exec(text)?.[1]);
-      if (current !== undefined) settle("sense", sense, current, distance, remaining?.senses, () => senses = senses?.filter(entry => entry !== text));
+      if (current === undefined || seen.has(`speed:${mode}`)) continue;
+      seen.add(`speed:${mode}`);
+      const goes = current === distance && remaining && !remaining.has(mode.toLowerCase()) && mode !== "walk";
+      if (goes) delete speeds[mode];
+      (goes ? removes : draft.keeps).push({ what: "speed", id: mode, label: `${titleCase(mode)} speed ${current} ft.` });
     }
   }
-  return { entity: { speeds, ...(senses ? { senses } : {}) }, removes };
+  const lost = pcAcceptedTraits(draft.input.build, build);
+  const stillGranted = pcAcceptedTraits(build);
+  for (const grant of lost) {
+    if (grant.kind === "defense") {
+      const id = `${grant.category}:${grant.value}`;
+      const label = pcTraitLabel(grant);
+      if (seen.has(label)) continue;
+      seen.add(label);
+      const rows = pcHasDefense(settled, grant) ? draft.keeps : unknown ? draft.pending : removes;
+      rows.push({ what: "defense", id, label });
+      continue;
+    }
+    if (grant.conditionNote || seen.has(grant.sense)) continue;
+    const id = grant.sense;
+    seen.add(id);
+    const range = (lines?: string[]) => lines?.map(text => sensePattern(id).exec(text)?.[1]).find(Boolean);
+    const old = range(entity.senses);
+    const next = range(settled.senses);
+    // The visible ranges alone may not explain the current total (for example a hidden
+    // bonus). Only a surviving equal or stronger base proves that losing this base costs nothing.
+    const protectedRange = grant.mode !== "add" && stillGranted.some(other =>
+      other.kind === "sense" && other.sense === id && !other.conditionNote && other.mode !== "add" && other.distance >= grant.distance);
+    if (unknown && old && (old !== next || !protectedRange)) {
+      draft.pending.push({ what: "sense", id, label: `${titleCase(id)} ${old} ft.` });
+      continue;
+    }
+    if (old && old !== next) removes.push({ what: "sense", id, label: `${titleCase(id)} ${old} ft.` });
+    if (next) draft.keeps.push({ what: "sense", id, label: `${titleCase(id)} ${next} ft.` });
+  }
+  return { speeds, removes };
 }
 
 /** The player's attacks stay. One drawn with a removed feature loses the link; one rolled with a removed spell keeps its name as text. */

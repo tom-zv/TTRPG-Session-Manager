@@ -67,17 +67,16 @@ interface FolderTreeContextValue {
   handleFolderCreated: (folder: Folder) => void;
 
   // File management
-  handleFileCreated: (file: AudioFileUI) => void;
   handleFileUpdated: (file: AudioFileUI) => void;
-  initializeDownloadProgress: (jobId: string, folderId: number, request?: AudioUrlDownloadData) => void;
   /** Starts the downloads and tracks them. Resolves to the reason one could not start, or null. */
   startDownloads: (requests: AudioUrlDownloadData[]) => Promise<string | null>;
-  handleFileDownloadError: ( jobId: string, folderId: number, error: string) => void;
   dismissDownloadProgress: (jobId: string, folderId: number) => void;
   /** Re-post a failed job's request. Resolves to the reason it could not start, or null. */
   retryDownload: (jobId: string, folderId: number) => Promise<string | null>;
   /** Download one failed playlist item again, by itself. */
   retryDownloadItem: (jobId: string, folderId: number, errorIndex: number) => Promise<string | null>;
+  /** Drops the download progress and failures of these folders (they were deleted). */
+  cleanupFolderDownloads: (folderIds: number[]) => void;
   folderDownloadProgress: NestedProgressMap;
   /** Folders that have a running or failed download, or a folder below them that does. */
   downloadMarkers: ReadonlyMap<number, FolderDownloadMarker>;
@@ -114,14 +113,12 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     error,
     reload,
     handleFolderCreated,
-    handleFileCreated,
     handleFileUpdated,
-    initializeDownloadProgress,
     startDownloads,
-    handleFileDownloadError,
     dismissDownloadProgress,
     retryDownload,
-    retryDownloadItem
+    retryDownloadItem,
+    cleanupFolderDownloads
   } = useFolderTreeData();
   const downloadMarkers = useMemo(
     () => folderDownloadMarkers(folderDownloadProgress, foldersById),
@@ -254,14 +251,12 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     canDropOn,
     dropOnFolder,
     handleFolderCreated,
-    handleFileCreated,
     handleFileUpdated,
-    initializeDownloadProgress,
     startDownloads,
-    handleFileDownloadError,
     dismissDownloadProgress,
     retryDownload,
     retryDownloadItem,
+    cleanupFolderDownloads,
     downloadMarkers,
     notice,
     showNotice,

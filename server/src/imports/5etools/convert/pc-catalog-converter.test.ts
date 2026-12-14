@@ -7,6 +7,8 @@ import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
+import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { FEATURE_BENEFITS } from "./featureBenefits.js";
 
 const plan2024 = () => buildPcCatalogImportPlan(pcCatalogFixtureInputs(), createSourceFilter({ only: ["XPHB"] }));
 
@@ -813,6 +815,8 @@ describe("lineage rows hold only their difference from their species (P8-speed)"
     expect(dragonborn.content.metadata).toMatchObject({ speeds: { walk: 30 }, senses: { darkvision: 60 } });
     expect(red.content.metadata.speeds).toBeUndefined();
     expect(red.content.metadata.senses).toBeUndefined();
+    expect(red.content.metadata.defenses).toMatchObject([{ category: "resistances", value: "fire" }]);
+    expect(red.content.metadata.replacesParentGrants).toEqual(["resist-1"]);
     expect(red.content.metadata.proficiencies).toBeUndefined();
     expect(red.content.choices).toEqual([]);
     expect(red.content.sections.length).toBeGreaterThan(0);
@@ -1626,7 +1630,7 @@ describe("restricted training by catalog key (02-R10)", () => {
       expect(shape(row(rows, `classFeature:expertise|expert sidekick|tce|${level}|tce`))).toEqual([{ kind: "expertise", key: "expertise-1", count: 2, values: expect.arrayContaining(["arcana"]) }]);
     }
     for (const key of ["subclassFeature:tools of the trade|artificer|tce|armorer|tce|3|tce", "subclassFeature:tools of the trade|artificer|efa|armorer|efa|3|efa"]) {
-      expect(row(rows, key).content.metadata.proficiencies).toContainEqual({ kind: "armor", value: "heavy", label: "Heavy" });
+      expect(row(rows, key).content.metadata.proficiencies).toContainEqual({ kind: "armor", value: "heavy", label: "Heavy", grantId: "armor-heavy" });
     }
     const protector = row(rows, "classFeature:protector|cleric|xphb|1|xphb");
     expect(protector.content.metadata.proficiencies).toEqual([{ kind: "weapon", value: "martial", label: "Martial" }, { kind: "armor", value: "heavy", label: "Heavy" }]);
@@ -1665,6 +1669,74 @@ describe("exclusive and linked feat increases", () => {
     const resilient = plan.rows.find(row => row.name === "Resilient" && row.source === source);
     expect(resilient?.content.choices).toMatchObject([{ kind: "ability", linkedSave, count: 1, amount: 1, ceiling: 20 }]);
     expect(resilient?.content.metadata.proficiencies).toBeUndefined();
+  });
+});
+
+describe("defenses and senses", () => {
+  test("Scion selects one plane for both its cantrip and resistance", () => {
+    const planes = ["Chaotic Outer Plane", "Evil Outer Plane", "Good Outer Plane", "Lawful Outer Plane", "The Outlands"];
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [{
+        name: "Scion of the Outer Planes", source: "SatO", resist: [{ choose: { from: ["poison", "necrotic", "radiant", "force", "psychic"] } }],
+        additionalSpells: planes.map(name => ({ name, known: { _: [name === "The Outlands" ? "guidance" : "light"] } })),
+      }] },
+    }, createSourceFilter({ only: ["SatO"] }));
+    const { metadata, choices } = byName(rows, "Scion of the Outer Planes").content;
+    expect(choices).toEqual([]);
+    expect(metadata.groups?.[0].alternatives).toHaveLength(5);
+    const branch = { groupId: "planar-infusion", alternativeId: "the-outlands" };
+    expect(metadata.defenses).toContainEqual({ category: "resistances", value: "psychic", branch });
+    expect(metadata.spellGroups).toContainEqual({ id: "cantrip-the-outlands", label: "The Outlands", branch });
+    expect(metadata.spellSuggestions).toContainEqual(expect.objectContaining({ group: "The Outlands", spellGrant: { groupId: "cantrip-the-outlands" } }));
+  });
+
+  test("a narrow import strips inherited defenses and sense bonuses but keeps a lineage's own element", () => {
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), races: {
+        race: [{ name: "Ancestor", source: "PHB", immune: ["poison"], bonusSenses: [{ darkvision: 60 }], resist: [{ choose: { from: ["cold", "fire"] } }] }],
+        subrace: [
+          { name: "Winter", source: "SCAG", raceName: "Ancestor", raceSource: "PHB", resist: ["cold"] },
+          { name: "Mortal", source: "SCAG", raceName: "Ancestor", raceSource: "PHB", resist: null, immune: null },
+        ],
+      },
+    }, createSourceFilter({ only: ["SCAG"] }));
+    expect(rows.some(row => row.name === "Ancestor")).toBe(false);
+    expect(byName(rows, "Winter").content.metadata).toEqual({
+      defenses: [{ category: "resistances", value: "cold", grantId: "resistances-cold" }], replacesParentGrants: ["resist-1"],
+    });
+    expect(byName(rows, "Mortal").content.metadata.replacesParentGrants).toEqual(["resist-1", "immunities-poison"]);
+  });
+
+  test("Tiefling and Chromatic Dragonborn settle a choice while a two-pick boon keeps its finite list", () => {
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), races: { race: [
+        { name: "Tiefling", source: "XPHB", resist: [{ choose: { from: ["poison", "necrotic", "fire"] } }],
+          _versions: [{ name: "Tiefling; Chthonic Legacy", source: "XPHB", resist: ["necrotic"] }] },
+        { name: "Dragonborn (Chromatic)", source: "FTD", resist: [{ choose: { from: ["fire", "cold"] } }],
+          _versions: [{ _abstract: { name: "Dragonborn (Chromatic; {{color}})" }, _implementations: [{ _variables: { color: "White", resist: ["cold"] } }] }] },
+      ] }, feats: { feat: [{ name: "Boon of Energy Resistance", source: "XPHB", resist: [{ choose: { from: ["acid", "cold", "fire"], count: 2 } }] }] },
+    }, createSourceFilter({ only: ["XPHB", "FTD"] }));
+    for (const [name, value] of [["Tiefling – Chthonic Legacy", "necrotic"], ["Dragonborn (Chromatic – White)", "cold"]]) {
+      expect(byName(rows, name).content).toMatchObject({ choices: [], metadata: { defenses: [{ category: "resistances", value }], replacesParentGrants: ["resist-1"] } });
+    }
+    expect(byName(rows, "Boon of Energy Resistance").content.choices).toEqual([{
+      kind: "proficiency", label: "Damage resistance", key: "resist-1", count: 2,
+      values: ["Acid", "Cold", "Fire"].map(label => ({ value: `resistances:${label.toLowerCase()}`, category: "resistances", label })),
+    }]);
+  });
+
+  test("Blind Fighting has a range, Keenness adds to it and Stone Rune stays conditional", () => {
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [
+        { name: "Blind Fighting", source: "XPHB", senses: [{ blindsight: 10 }] },
+        { name: "Keenness of the Stone Giant", source: "BGG", bonusSenses: [{ darkvision: 60 }] },
+      ] }, optionalFeatures: { optionalfeature: [{ name: "Stone Rune", source: "TCE", senses: [{ darkvision: 120 }] }] },
+    }, createSourceFilter({ only: ["XPHB", "BGG", "TCE"] }));
+    expect(byName(rows, "Blind Fighting").content.metadata.senses).toEqual({ blindsight: 10 });
+    expect(byName(rows, "Keenness of the Stone Giant").content.metadata.senseEffects).toEqual([{ sense: "darkvision", mode: "add", distance: 60 }]);
+    expect(byName(rows, "Stone Rune").content.metadata).toEqual({ senseEffects: [
+      { sense: "darkvision", mode: "absolute", distance: 120, conditionNote: expect.stringMatching(/wearing or carrying/) },
+    ] });
   });
 });
 
@@ -1781,5 +1853,318 @@ describe("alternative packages and lineage overwrites (14b)", () => {
     expect(byName(rows, "Dragonborn", "species").content.metadata.abilityIncreases).toEqual([{ ability: "str", amount: 2, grantId: "ability-str" }, { ability: "cha", amount: 1 }]);
     expect(byName(rows, "Half-Elf", "species").content.choices.map(choice => choice.key)).toContain("skill-1");
     expect(byName(rows, "High", "lineage").content.metadata.replacesParentGrants).toBeUndefined();
+  });
+});
+
+describe("keyed feature benefits (15)", () => {
+  // Shapes of the pinned records (class-artificer/fighter/bard/monk/ranger/rogue/cleric/barbarian.json); the text is a
+  // shortened printing. Expected values are the printed rules, never the converter's own output.
+  const feature = (name: string, className: string, classSource: string, level: number, source: string, entries: unknown[] = [name]) =>
+    ({ name, className, classSource, level, source, entries });
+  const sub = (name: string, className: string, classSource: string, subclassShortName: string, subclassSource: string, level: number, source: string, entries: unknown[] = [name]) =>
+    ({ name, className, classSource, subclassShortName, subclassSource, level, source, entries });
+  const subclass = (name: string, className: string, classSource: string, source: string, features: string[]) =>
+    ({ name, shortName: name, className, classSource, source, subclassFeatures: features });
+  const hd = { number: 1, faces: 8 };
+  const klass = (name: string, source: string, classFeatures: string[] = []) => ({ name, source, hd, classFeatures });
+  const classFiles = [
+    { file: "class/artificer.json", data: {
+      class: [klass("Artificer", "TCE", ["Magic Item Adept|Artificer|TCE|10"]), klass("Artificer", "EFA", ["Magic Item Adept|Artificer|EFA|10", "Advanced Artifice|Artificer|EFA|14"])],
+      subclass: [
+        subclass("Alchemist", "Artificer", "EFA", "EFA", ["Tools of the Trade|Artificer|EFA|Alchemist|EFA|3"]),
+        subclass("Armorer", "Artificer", "EFA", "EFA", ["Tools of the Trade|Artificer|EFA|Armorer|EFA|3"]),
+        subclass("Artillerist", "Artificer", "EFA", "EFA", ["Tools of the Trade|Artificer|EFA|Artillerist|EFA|3"]),
+        subclass("Battle Smith", "Artificer", "EFA", "EFA", ["Battle Ready|Artificer|EFA|Battle Smith|EFA|3"]),
+        subclass("Armorer", "Artificer", "TCE", "TCE", ["Tools of the Trade|Artificer|TCE|Armorer|TCE|3"]),
+      ],
+      classFeature: [
+        feature("Magic Item Adept", "Artificer", "TCE", 10, "TCE", ["You can attune to up to four magic items at once."]),
+        feature("Magic Item Adept", "Artificer", "EFA", 10, "EFA", ["You can now attune to up to four magic items at once."]),
+        feature("Advanced Artifice", "Artificer", "EFA", 14, "EFA", ["You can now attune to up to five magic items at once."]),
+      ],
+      subclassFeature: [
+        sub("Tools of the Trade", "Artificer", "EFA", "Alchemist", "EFA", 3, "EFA", ["You gain proficiency with {@item Alchemist's Supplies|XPHB} and the {@item Herbalism Kit|XPHB}."]),
+        sub("Tools of the Trade", "Artificer", "EFA", "Armorer", "EFA", 3, "EFA", [{ type: "entries", name: "Armor Training", entries: ["You gain training with Heavy armor."] }]),
+        sub("Tools of the Trade", "Artificer", "EFA", "Artillerist", "EFA", 3, "EFA", ["You gain proficiency with {@filter Martial Ranged weapons|items|type=martial weapon;ranged weapon=sand}."]),
+        sub("Battle Ready", "Artificer", "EFA", "Battle Smith", "EFA", 3, "EFA", ["You gain proficiency with {@filter Martial weapons|items|type=martial weapon}."]),
+        sub("Tools of the Trade", "Artificer", "TCE", "Armorer", "TCE", 3, "TCE", ["You gain proficiency with heavy armor. You also gain proficiency with {@item smith's tools|PHB}."]),
+      ],
+    } },
+    { file: "class/fighter.json", data: {
+      class: [klass("Fighter", "PHB"), klass("Fighter", "XPHB")],
+      subclass: [
+        subclass("Battle Master", "Fighter", "PHB", "PHB", ["Student of War|Fighter|PHB|Battle Master|PHB|3"]),
+        subclass("Battle Master", "Fighter", "XPHB", "XPHB", ["Student of War|Fighter|XPHB|Battle Master|XPHB|3"]),
+        subclass("Psi Warrior", "Fighter", "XPHB", "XPHB", ["Guarded Mind|Fighter|XPHB|Psi Warrior|XPHB|10"]),
+      ],
+      subclassFeature: [
+        sub("Student of War", "Fighter", "PHB", "Battle Master", "PHB", 3, "PHB", ["At 3rd level, you gain proficiency with one type of artisan's tools of your choice."]),
+        sub("Student of War", "Fighter", "XPHB", "Battle Master", "XPHB", 3, "XPHB", ["You gain proficiency with one type of {@item Artisan's Tools|XPHB} of your choice, and you gain proficiency in one skill of your choice from the skills available to Fighters at level 1."]),
+        { ...sub("Guarded Mind", "Fighter", "XPHB", "Psi Warrior", "XPHB", 10, "XPHB", ["You have {@variantrule Resistance|XPHB} to Psychic damage. Moreover, if you start your turn with the Charmed or Frightened condition, you can expend a Psionic Energy Die."]), consumes: { name: "Psionic Energy Die" } },
+      ],
+    } },
+    { file: "class/bard.json", data: {
+      class: [klass("Bard", "XPHB")],
+      subclass: [subclass("Valor", "Bard", "XPHB", "XPHB", ["Martial Training|Bard|XPHB|Valor|XPHB|3"])],
+      subclassFeature: [sub("Martial Training", "Bard", "XPHB", "Valor", "XPHB", 3, "XPHB", ["You gain proficiency with Martial weapons and training with Medium armor and Shields."])],
+    } },
+    { file: "class/mystic.json", data: {
+      class: [klass("Mystic", "UATheMysticClass")],
+      subclass: [subclass("Soul Knife", "Mystic", "UATheMysticClass", "UATheMysticClass", ["Martial Training|Mystic|UATheMysticClass|Soul Knife|UATheMysticClass|1"])],
+      subclassFeature: [sub("Martial Training", "Mystic", "UATheMysticClass", "Soul Knife", "UATheMysticClass", 1, "UATheMysticClass", ["At 1st level, you gain proficiency with medium armor and martial weapons."])],
+    } },
+    { file: "class/monk.json", data: {
+      class: [klass("Monk", "XPHB", ["Disciplined Survivor|Monk|XPHB|14"])],
+      subclass: [subclass("Mercy", "Monk", "XPHB", "XPHB", ["Implements of Mercy|Monk|XPHB|Mercy|XPHB|3"])],
+      classFeature: [feature("Disciplined Survivor", "Monk", "XPHB", 14, "XPHB", ["Your physical and mental discipline grant you proficiency in all saving throws."])],
+      subclassFeature: [sub("Implements of Mercy", "Monk", "XPHB", "Mercy", "XPHB", 3, "XPHB", ["You gain proficiency in the {@skill Insight|XPHB} and {@skill Medicine|XPHB} skills and proficiency with the {@item Herbalism Kit|XPHB}."])],
+    } },
+    { file: "class/ranger.json", data: {
+      class: [klass("Ranger", "XPHB")],
+      subclass: [subclass("Gloom Stalker", "Ranger", "XPHB", "XPHB", ["Iron Mind|Ranger|XPHB|Gloom Stalker|XPHB|7"])],
+      subclassFeature: [sub("Iron Mind", "Ranger", "XPHB", "Gloom Stalker", "XPHB", 7, "XPHB", ["You gain proficiency in Wisdom saving throws. If you already have this proficiency, you instead gain proficiency in Intelligence or Charisma saving throws (your choice)."])],
+    } },
+    { file: "class/cleric.json", data: {
+      class: [klass("Cleric", "XPHB")],
+      subclass: [subclass("Knowledge", "Cleric", "XPHB", "FRHoF", ["Unfettered Mind|Cleric|XPHB|Knowledge|FRHoF|6"])],
+      subclassFeature: [sub("Unfettered Mind", "Cleric", "XPHB", "Knowledge", "FRHoF", 6, "FRHoF", ["Additionally, you gain proficiency in Intelligence saving throws. If you already have this proficiency, you instead gain saving throw proficiency with one ability in which you lack it."])],
+    } },
+    { file: "class/rogue.json", data: {
+      class: [klass("Rogue", "PHB", ["Slippery Mind|Rogue|PHB|15"]), klass("Rogue", "XPHB", ["Slippery Mind|Rogue|XPHB|15"])],
+      subclass: [
+        subclass("Thief", "Rogue", "PHB", "PHB", ["Use Magic Device|Rogue|PHB|Thief|PHB|13"]),
+        subclass("Thief", "Rogue", "XPHB", "XPHB", ["Use Magic Device|Rogue|XPHB|Thief|XPHB|13"]),
+      ],
+      classFeature: [
+        feature("Slippery Mind", "Rogue", "PHB", 15, "PHB", ["By 15th level, you have acquired greater mental strength. You gain proficiency in Wisdom saving throws."]),
+        feature("Slippery Mind", "Rogue", "XPHB", 15, "XPHB", ["You gain proficiency in Wisdom and Charisma saving throws."]),
+      ],
+      subclassFeature: [
+        sub("Use Magic Device", "Rogue", "PHB", "Thief", "PHB", 13, "PHB", ["You ignore all class, race, and level requirements on the use of magic items."]),
+        sub("Use Magic Device", "Rogue", "XPHB", "Thief", "XPHB", 13, "XPHB", [{ type: "entries", name: "Attunement", entries: ["You can attune to up to four magic items at once."] }]),
+      ],
+    } },
+    { file: "class/barbarian.json", data: {
+      class: [klass("Barbarian", "XPHB", ["Rage|Barbarian|XPHB|1"])],
+      classFeature: [feature("Rage", "Barbarian", "XPHB", 1, "XPHB", ["While active, your Rage follows the rules below.", { type: "entries", name: "Damage Resistance", entries: ["You have Resistance to Bludgeoning, Piercing, and Slashing damage."] }])],
+    } },
+  ];
+  const tool = (name: string, source: "PHB" | "XPHB") => ({ name, source, type: source === "XPHB" ? "AT|XPHB" : "AT" });
+  const itemsBase = { baseitem: [
+    ...["Alchemist's Supplies", "Smith's Tools", "Woodcarver's Tools"].map(name => tool(name, "XPHB")),
+    ...["Alchemist's Supplies", "Smith's Tools"].map(name => tool(name, "PHB")),
+  ] };
+  const { rows, invalid, unsupported } = buildPcCatalogImportPlan({
+    races: { race: [], subrace: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] }, classFiles, itemsBase, items: { item: [] },
+  }, createSourceFilter({ exclude: [] }));
+  const row = (key: string) => {
+    const found = rows.find(candidate => candidate.key === key);
+    if (!found) throw new Error(`Missing ${key}`);
+    return found;
+  };
+  const values = (found: PcCatalogImportRow, key: string) => {
+    const choice = found.content.choices.find(entry => entry.key === key);
+    return choice && "values" in choice ? choice.values.map(value => value.value) : undefined;
+  };
+  const valid = (found: PcCatalogImportRow) =>
+    validatePcCatalogOption({ kind: found.kind, name: found.name, description: "Rules.", level: found.level, metadata: found.content.metadata, choices: found.content.choices } as never);
+  const ALCHEMIST = "subclassFeature:tools of the trade|artificer|efa|alchemist|efa|3|efa";
+  const ARMORER = "subclassFeature:tools of the trade|artificer|efa|armorer|efa|3|efa";
+
+  test("Artificer tools: each printing's tools, one untrained substitute per named tool, heavy armor once", () => {
+    expect(invalid).toEqual([]);
+    const alchemist = row(ALCHEMIST);
+    expect(alchemist.content.metadata.proficiencies).toEqual([
+      { kind: "tool", value: "alchemist's supplies", label: "Alchemist's Supplies", source: "XPHB", grantId: "tool-alchemist-s-supplies" },
+      { kind: "tool", value: "herbalism kit", label: "Herbalism Kit", source: "XPHB", grantId: "tool-herbalism-kit" },
+    ]);
+    expect(alchemist.content.choices).toEqual([
+      expect.objectContaining({ kind: "proficiency", key: "tool-instead-1", count: 1, substituteFor: "tool-alchemist-s-supplies" }),
+      expect.objectContaining({ kind: "proficiency", key: "tool-instead-2", count: 1, substituteFor: "tool-herbalism-kit" }),
+    ]);
+    // A substitute never offers the tool it replaces, and is judged untrained before the grant.
+    expect(values(alchemist, "tool-instead-1")).toEqual(["tool:smith-s-tools", "tool:woodcarver-s-tools"]);
+    expect(values(alchemist, "tool-instead-2")).toEqual(["tool:alchemist-s-supplies", "tool:smith-s-tools", "tool:woodcarver-s-tools"]);
+    expect(alchemist.content.choices.every(choice => "values" in choice && choice.values.every(value => value.eligibility === "untrained"))).toBe(true);
+    // EFA is a known 2024 book: its rows report no unknown edition (15-R10).
+    expect(unsupported.filter(issue => issue.message.includes("Unknown edition"))).toEqual([]);
+
+    const armorer = row(ARMORER);
+    expect(armorer.content.metadata.proficiencies).toEqual([
+      { kind: "armor", value: "heavy", label: "Heavy", grantId: "armor-heavy" },
+      { kind: "tool", value: "smith's tools", label: "Smith's Tools", source: "XPHB", grantId: "tool-smith-s-tools" },
+    ]);
+    expect(values(armorer, "tool-instead")).toEqual(["tool:alchemist-s-supplies", "tool:woodcarver-s-tools"]);
+    // TCE's printing uses the classic tool list.
+    const classic = row("subclassFeature:tools of the trade|artificer|tce|armorer|tce|3|tce");
+    expect(classic.content.metadata.proficiencies).toEqual([
+      { kind: "armor", value: "heavy", label: "Heavy", grantId: "armor-heavy" },
+      { kind: "tool", value: "smith's tools", label: "Smith's Tools", source: "PHB", grantId: "tool-smith-s-tools" },
+    ]);
+    expect(classic.content.choices).toMatchObject([{ substituteFor: "tool-smith-s-tools", values: [{ value: "tool:alchemist-s-supplies", item: { source: "PHB" } }] }]);
+  });
+
+  test("Artillerist gets the martial ranged weapons only; Battle Ready all martial weapons", () => {
+    const ranged = row("subclassFeature:tools of the trade|artificer|efa|artillerist|efa|3|efa").content.metadata.proficiencies ?? [];
+    expect(ranged.filter(entry => entry.kind === "weapon").map(entry => entry.label)).toEqual(["Blowgun", "Hand Crossbow", "Heavy Crossbow", "Longbow", "Musket", "Pistol"]);
+    expect(ranged).not.toContainEqual(expect.objectContaining({ value: "martial" }));
+    expect(ranged.filter(entry => entry.kind === "weapon").map(entry => entry.grantId))
+      .toEqual(["weapon-blowgun", "weapon-hand-crossbow", "weapon-heavy-crossbow", "weapon-longbow", "weapon-musket", "weapon-pistol"]);
+    expect(row("subclassFeature:battle ready|artificer|efa|battle smith|efa|3|efa").content.metadata.proficiencies)
+      .toEqual([{ kind: "weapon", value: "martial", label: "Martial", grantId: "weapon-martial" }]);
+  });
+
+  test("15-R4: every fixed training grant of the 38 keyed records, and the Armorer's heavy armor, has a stable grant ID", () => {
+    const records = Object.entries(FEATURE_BENEFITS);
+    expect(records).toHaveLength(38);
+    const named = records.flatMap(([key, benefit]) => (benefit.fixed ?? []).map(grant => [key, grant.grantId]));
+    expect(named.filter(([, grantId]) => !grantId)).toEqual([]);
+    // One ID per grant within a record, and the same grant keeps the same ID in every record that gives it.
+    for (const [key, benefit] of records) expect([key, new Set(benefit.fixed?.map(grant => grant.grantId)).size]).toEqual([key, benefit.fixed?.length ?? 0]);
+    const ids = new Map<string, string>();
+    for (const [, benefit] of records) for (const grant of benefit.fixed ?? []) {
+      const identity = `${grant.kind}:${grant.value}`;
+      expect([identity, ids.get(identity) ?? grant.grantId]).toEqual([identity, grant.grantId]);
+      ids.set(identity, grant.grantId);
+    }
+    expect([...ids].filter(([identity]) => /^(weapon:martial|armor:medium|armor:shield|skill:insight|skill:medicine)$/.test(identity)))
+      .toEqual([["weapon:martial", "weapon-martial"], ["skill:insight", "skill-insight"], ["skill:medicine", "skill-medicine"], ["armor:medium", "armor-medium"], ["armor:shield", "armor-shield"]]);
+    // The converted rows carry them, with 02's heavy armor on both Armorer rows edited in place.
+    const keyed = rows.filter(candidate => Object.hasOwn(FEATURE_BENEFITS, candidate.key));
+    const unnamed = keyed.flatMap(found => (found.content.metadata.proficiencies ?? []).filter(grant => !grant.rank && !grant.grantId).map(grant => `${found.key} ${grant.kind}:${grant.value}`));
+    expect(unnamed).toEqual([]);
+    for (const key of [ARMORER, "subclassFeature:tools of the trade|artificer|tce|armorer|tce|3|tce"]) {
+      expect(row(key).content.metadata.proficiencies?.filter(grant => grant.kind === "armor")).toEqual([{ kind: "armor", value: "heavy", label: "Heavy", grantId: "armor-heavy" }]);
+    }
+  });
+
+  test("Student of War adds a level-1 Fighter skill on XPHB only; Mercy, Valor and the UA Mystic by key", () => {
+    const modern = row("subclassFeature:student of war|fighter|xphb|battle master|xphb|3|xphb");
+    expect(modern.content.choices.map(choice => [choice.kind, choice.key, "count" in choice && choice.count])).toEqual([["proficiency", "tool-1", 1], ["skill", "skill-1", 1]]);
+    expect(values(modern, "tool-1")).toEqual(["tool:alchemist-s-supplies", "tool:smith-s-tools", "tool:woodcarver-s-tools"]);
+    expect(values(modern, "skill-1")).toEqual(["acrobatics", "animal handling", "athletics", "history", "insight", "intimidation", "persuasion", "perception", "survival"]);
+    const classic = row("subclassFeature:student of war|fighter|phb|battle master|phb|3|phb");
+    expect(classic.content.choices.map(choice => choice.key)).toEqual(["tool-1"]);
+    expect(values(classic, "tool-1")).toEqual(["tool:alchemist-s-supplies", "tool:smith-s-tools"]);
+    expect(row("subclassFeature:implements of mercy|monk|xphb|mercy|xphb|3|xphb").content.metadata.proficiencies?.map(entry => `${entry.kind}:${entry.label}`))
+      .toEqual(["skill:Insight", "skill:Medicine", "tool:Herbalism Kit"]);
+    expect(row("subclassFeature:martial training|bard|xphb|valor|xphb|3|xphb").content.metadata.proficiencies?.map(entry => `${entry.kind}:${entry.value}`))
+      .toEqual(["weapon:martial", "armor:medium", "armor:shield"]);
+    const mystic = row("subclassFeature:martial training|mystic|uathemysticclass|soul knife|uathemysticclass|1|uathemysticclass");
+    expect([mystic.content.metadata.proficiencies, mystic.content.choices]).toEqual([undefined, []]);
+  });
+
+  test("saving throws: all, two or one by edition, and a fallback only where the rules give one", () => {
+    expect(row("classFeature:disciplined survivor|monk|xphb|14|xphb").content.metadata.proficiencies?.map(entry => entry.value)).toEqual(["str", "dex", "con", "int", "wis", "cha"]);
+    expect(row("classFeature:slippery mind|rogue|xphb|15|xphb").content.metadata.proficiencies?.map(entry => entry.value)).toEqual(["wis", "cha"]);
+    const classic = row("classFeature:slippery mind|rogue|phb|15|phb");
+    expect([classic.content.metadata.proficiencies?.map(entry => entry.value), classic.content.choices]).toEqual([["wis"], []]);
+    const ironMind = row("subclassFeature:iron mind|ranger|xphb|gloom stalker|xphb|7|xphb");
+    expect(ironMind.content.metadata.proficiencies).toEqual([{ kind: "save", value: "wis", label: "Wisdom", grantId: "save-wis" }]);
+    expect(ironMind.content.choices).toMatchObject([{ kind: "proficiency", key: "save-instead", count: 1, substituteFor: "save-wis" }]);
+    expect(values(ironMind, "save-instead")).toEqual(["save:int", "save:cha"]);
+    const unfettered = row("subclassFeature:unfettered mind|cleric|xphb|knowledge|frhof|6|frhof");
+    expect(unfettered.content.choices).toMatchObject([{ substituteFor: "save-int" }]);
+    expect(values(unfettered, "save-instead")).toEqual(["save:str", "save:dex", "save:con", "save:wis", "save:cha"]);
+  });
+
+  test("passive psychic resistance in the stat block's vocabulary, never Rage's conditional resistance (03-R3)", () => {
+    const guarded = row("subclassFeature:guarded mind|fighter|xphb|psi warrior|xphb|10|xphb");
+    expect(guarded.content.metadata.defenses).toEqual([{ category: "resistances", value: "psychic", grantId: "resistances-psychic" }]);
+    expect(DAMAGE_TYPES).toContain(guarded.content.metadata.defenses?.[0].value);
+    expect(row("classFeature:rage|barbarian|xphb|1|xphb").content.metadata.defenses).toBeUndefined();
+  });
+
+  test("attunement limits by printing and level; PHB Thief has none", () => {
+    expect(row("classFeature:magic item adept|artificer|efa|10|efa").content.metadata.attunementLimit).toBe(4);
+    expect(row("classFeature:advanced artifice|artificer|efa|14|efa").content.metadata.attunementLimit).toBe(5);
+    expect(row("classFeature:magic item adept|artificer|tce|10|tce").content.metadata.attunementLimit).toBe(4);
+    expect(row("subclassFeature:use magic device|rogue|xphb|thief|xphb|13|xphb").content.metadata.attunementLimit).toBe(4);
+    expect(row("subclassFeature:use magic device|rogue|phb|thief|phb|13|phb").content.metadata.attunementLimit).toBeUndefined();
+  });
+
+  test("every keyed row is a valid option", () => {
+    const keyed = rows.filter(candidate => Object.hasOwn(FEATURE_BENEFITS, candidate.key));
+    expect(keyed).toHaveLength(19);
+    for (const found of keyed) expect([found.key, valid(found)]).toEqual([found.key, expect.objectContaining({ ok: true })]);
+  });
+});
+
+describe("named counters and existing resource costs", () => {
+  test("only the reviewed printings and original owners grant counters, including the two different level bases", () => {
+    const printings = ["PHB", "XPHB"];
+    const divination = printings.flatMap(source => ["Portent", "Greater Portent"].map(name => ({
+      name, source, className: "Wizard", classSource: source, subclassShortName: source === "PHB" ? "Divination" : "Diviner",
+      subclassSource: source, level: name === "Greater Portent" ? 14 : source === "PHB" ? 2 : 3,
+    })));
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/counters.json", data: {
+        class: [...printings, "HB"].map(source => ({ name: "Wizard", source, casterProgression: "full" })),
+        classFeature: [
+          ...printings.map(source => ({ name: "Arcane Recovery", source, classSource: source, className: "Wizard", level: 1 })),
+          { name: "Uncanny Metabolism", source: "XPHB", className: "Monk", classSource: "XPHB", level: 2 },
+        ],
+        subclassFeature: [...divination, ...["Dreadnaught", "Perfected Armor"].map(name => ({
+          name, source: "EFA", className: "Artificer", classSource: "EFA", subclassShortName: "Armorer", subclassSource: "EFA",
+          level: name === "Dreadnaught" ? 3 : 15, entries: ["Giant Stature."],
+        }))],
+      } }],
+      races: { race: [
+        { name: "Dragonborn", source: "XPHB", _versions: [{ name: "Dragonborn (Red)", source: "XPHB" }] },
+        { name: "Dragonborn", source: "PHB" }, { name: "Goliath", source: "XPHB" },
+        ...["Gem", "Metallic", "Chromatic"].map(type => ({ name: `Dragonborn (${type})`, source: "FTD" })),
+      ] },
+      feats: { feat: [...printings, "HB"].map(source => ({ name: "Lucky", source })) }, backgrounds: { background: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(invalid).toEqual([]);
+    const metadata = (name: string, source = "XPHB") => byName(rows.filter(row => row.source === source), name).content.metadata;
+    for (const source of printings) {
+      expect(metadata("Wizard", source).arcaneRecovery).toBe(true);
+      expect(metadata("Arcane Recovery", source).consumes).toEqual([{ resourceKey: "arcane-recovery", amount: 1 }]);
+      expect(metadata("Arcane Recovery", source).resources).toBeUndefined();
+      expect(metadata("Portent", source).resources).toMatchObject([{ capacity: { by: "classLevel", table: [0, source === "PHB" ? 2 : 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3] } }]);
+      expect(metadata("Greater Portent", source).resources).toBeUndefined();
+    }
+    expect(metadata("Wizard", "HB").arcaneRecovery).toBeUndefined();
+    expect(metadata("Lucky", "HB").resources).toBeUndefined();
+    expect(metadata("Lucky", "PHB").resources).toMatchObject([{ capacity: { amount: 3 } }]);
+    expect(metadata("Uncanny Metabolism").resources).toMatchObject([{ capacity: { amount: 1 } }]);
+    const bonus = { capacity: { by: "proficiency", factor: 1 }, recovery: [{ on: "long", kind: "all" }] };
+    expect(metadata("Lucky").resources).toMatchObject([bonus]);
+    expect(metadata("Dragonborn").resources).toMatchObject([bonus]);
+    expect(metadata("Dragonborn (Red)").resources).toBeUndefined();
+    for (const type of ["Gem", "Metallic", "Chromatic"]) expect(metadata(`Dragonborn (${type})`, "FTD").resources).toMatchObject([bonus]);
+    expect(metadata("Dragonborn", "PHB").resources).toMatchObject([{ capacity: { amount: 1 }, recovery: [{ on: "short" }, { on: "long" }] }]);
+    expect(metadata("Goliath").resources).toMatchObject([bonus, { capacity: { by: "characterLevel", table: [0, 0, 0, 0, 1] } }]);
+    expect(metadata("Dreadnaught", "EFA").resources).toMatchObject([{ capacity: { ability: "int", factor: 0, minimum: 1 } }]);
+    expect(metadata("Perfected Armor", "EFA").resources).toBeUndefined();
+  });
+
+  test("fixed costs resolve in the owning class, with exact aliases and diagnostics for missing, ambiguous or variable costs", () => {
+    const owner = (name: string, ...colLabels: string[]) => ({
+      name, source: "XPHB", classTableGroups: [{ colLabels, rows: [colLabels.map(() => 2)] }],
+    });
+    const feature = (name: string, className: string, consumes: object) => ({ name, className, consumes, classSource: "XPHB", source: "XPHB", level: 2 });
+    const { rows, invalid, unsupported } = buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/costs.json", data: {
+        class: [owner("Monk", "Focus Points", "Ki Points"), owner("Mage", "Sorcery Points"), owner("Other", "Rages", "Rages")],
+        classFeature: [
+          feature("Strike", "Monk", { name: "Focus Point", amount: 2 }), feature("Discipline", "Monk", { name: "Ki" }),
+          feature("Wrong class", "Mage", { name: "Focus Point" }), feature("Duplicate", "Other", { name: "Rage" }),
+          feature("Range", "Mage", { name: "Sorcery Point", amountMin: 1, amountMax: 5 }),
+        ],
+      } }],
+      optionalFeatures: { optionalfeature: [{ name: "Quickened", source: "XPHB", consumes: { name: "Sorcery Point", amount: 2 } }] },
+      backgrounds: { background: [] }, races: { race: [] }, feats: { feat: [] },
+    }, createSourceFilter({ only: ["XPHB"] }));
+    expect(invalid).toEqual([]);
+    expect(byName(rows, "Strike").content.metadata.consumes).toEqual([{ resourceKey: "focus-points", amount: 2 }]);
+    expect(byName(rows, "Discipline").content.metadata.consumes).toEqual([{ resourceKey: "ki-points", amount: 1 }]);
+    expect(byName(rows, "Quickened").content.metadata.consumes).toEqual([{ resourceKey: "sorcery-points", amount: 2 }]);
+    for (const [name, problem] of [["Wrong class", /unresolved.*Focus Point/i], ["Duplicate", /ambiguous.*Rage/i], ["Range", /variable.*Sorcery Point/i]] as const) {
+      const row = byName(rows, name);
+      expect(row.content.metadata.consumes).toBeUndefined();
+      expect(unsupported).toContainEqual({ label: row.key, message: expect.stringMatching(problem) });
+    }
   });
 });

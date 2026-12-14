@@ -1,6 +1,6 @@
 import {
   PC_CATALOG_KINDS,
-  type PcCatalogChoice, type PcCatalogEdition, type PcCatalogKind, type PcCatalogMetadata,
+  type PcCatalogChoice, type PcCatalogDefense, type PcCatalogEdition, type PcCatalogKind, type PcCatalogMetadata,
   type PcCatalogProficiency, type PcCatalogRelationKind, type PcCatalogResource, type PcCatalogSection,
   type PcCatalogEquipmentSuggestion, type PcCatalogSpellcasting, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogValue,
   type PcProgressionTable,
@@ -17,7 +17,9 @@ import { editionOf as poolEditionOf, poolFor as pooledValues, toolPools, type To
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { render5eToolsText, renderEntry } from "./text-renderer.js";
 import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weaponsMatching, type WeaponPools } from "./trainingGrants.js";
-import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { FEATURE_BENEFITS } from "./featureBenefits.js";
+import { consumption, resourceGrants } from "./resourceGrants.js";
 
 export interface PcCatalogInputs {
   classFiles: Array<{ file: string; data: unknown }>;
@@ -393,6 +395,10 @@ function expandVersions(row: InputRow, plan: PcCatalogImportPlan, filter: Source
       const parent = row.identity.kind === "lineage" ? row.parent : row.identity;
       const versionSource = text(data.source) ?? row.identity.source;
       const overridesWithSource = { ...data, source: versionSource };
+      // Chromatic Dragonborn puts its resistance in the template variables, unlike Gem and Metallic.
+      if (row.identity.key === "species:dragonborn (chromatic)|ftd" && data.resist === undefined && Array.isArray(variables.resist)) {
+        Object.assign(overridesWithSource, { resist: variables.resist });
+      }
       const identity = identityOf(versionKind, { ...base, ...overridesWithSource, name: data.name }, parent);
       if (!identity || identity.key === row.identity.key) {
         if (filter.keepsSource(versionSource)) plan.invalid.push({ label: row.identity.key, message: "Invalid version identity." });
@@ -834,7 +840,7 @@ function skillList(text: string): string[] | undefined {
  * later level's own feature. A pick that may also take a tool or another benefit stays text.
  */
 function featureSkillChoices(raw: UpstreamRecord, context: NormalizeContext): void {
-  if (Object.hasOwn(CURATED_TRAINING, context.row.key)) return;
+  if (Object.hasOwn(CURATED_TRAINING, context.row.key) || Object.hasOwn(FEATURE_BENEFITS, context.row.key)) return;
   const { choices } = context.row.content;
   let expertise = choices.some(choice => choice.kind === "expertise");
   let skillPick = choices.some(choice => choice.kind === "skill");
@@ -893,7 +899,8 @@ const knowledgeSkills = (context: NormalizeContext) => {
 const sidekickExpertise = (context: NormalizeContext) => {
   context.row.content.choices.push({ kind: "expertise", key: "expertise-1", label: EXPERTISE_LABEL, count: 2, values: valuesOf(skills) });
 };
-const heavyArmor = (context: NormalizeContext) => addFixed(context, { kind: "armor", value: "heavy", label: "Heavy" });
+/** The Armorer's heavy armor, named like 15's keyed grants so a refresh that drops it releases it (15-R4). */
+const heavyArmor = (context: NormalizeContext) => addFixed(context, { kind: "armor", value: "heavy", label: "Heavy", grantId: "armor-heavy" });
 
 /**
  * One rule per audited award, keyed by catalog key, that the text reader cannot state: a restricted list, a rank, a
@@ -946,6 +953,45 @@ const CURATED_TRAINING: Readonly<Record<string, (context: NormalizeContext) => v
   "classFeature:protector|cleric|xphb|1|xphb": context => addFixed(context, { kind: "weapon", value: "martial", label: "Martial" }, { kind: "armor", value: "heavy", label: "Heavy" }),
 };
 
+/**
+ * A reviewed feature's benefits by catalog key (`featureBenefits.ts`, 15): fixed training, a substitute for each named
+ * grant held before the option, picks in the option's edition, fixed defenses and an attunement limit. A pool that the
+ * edition cannot list leaves its pick out and says so.
+ */
+function featureBenefits(context: NormalizeContext): void {
+  const benefit = FEATURE_BENEFITS[context.row.key];
+  if (!benefit) return;
+  const { metadata, choices } = context.row.content;
+  if (benefit.fixed) addFixed(context, ...benefit.fixed.map(entry => ({ ...entry })));
+  const artisan = () => {
+    const values = poolFor("tool", "anyArtisansTool", context);
+    if (!values?.length) context.unsupported("No artisan's tools to choose from in this edition.");
+    return values ?? [];
+  };
+  for (const { grantId, key, label, from } of benefit.instead ?? []) {
+    const primary = benefit.fixed?.find(entry => entry.grantId === grantId);
+    if (!primary) continue;
+    const values = (from === "anyArtisansTool" ? artisan() : from.map(ability => ({ category: "save" as const, value: `save:${ability}`, label: ABILITY_NAMES[ability] })))
+      .filter(value => pcFixedIdentity({ kind: primary.kind, value: value.value.slice(primary.kind.length + 1), label: value.label }) !== pcFixedIdentity(primary))
+      .map(value => ({ ...value, eligibility: "untrained" as const }));
+    if (values.length) choices.push({ kind: "proficiency", key, label, count: 1, substituteFor: grantId, values });
+  }
+  if (benefit.toolPick) {
+    const values = artisan();
+    if (values.length) choices.push({ kind: "proficiency", key: benefit.toolPick.key, label: benefit.toolPick.label, count: 1, values });
+  }
+  if (benefit.skillPick) {
+    const { key, label, from } = benefit.skillPick;
+    choices.push({ kind: "skill", key, label, count: 1, values: valuesOf([...from]) });
+  }
+  for (const { category, value } of benefit.defenses ?? []) {
+    const defenses = metadata.defenses ?? [];
+    const grantId = `${category}-${pcTrainingKey(value)}`;
+    if (!defenses.some(entry => entry.grantId === grantId)) metadata.defenses = [...defenses, { category, value, grantId }];
+  }
+  if (benefit.attunementLimit !== undefined) metadata.attunementLimit = benefit.attunementLimit;
+}
+
 const COMMON: PcCatalogProficiency = { kind: "language", value: "common", label: "Common" };
 
 /**
@@ -962,7 +1008,64 @@ const CURATED_LANGUAGES: Readonly<Record<string, (context: NormalizeContext) => 
   "species:kor|psz": () => [COMMON, { kind: "language", value: pcTrainingKey("Kor Silent Speech"), label: "Kor Silent Speech" }],
 };
 
-function normalizeMovement(raw: UpstreamRecord, metadata: PcCatalogMetadata): void {
+const DEFENSE_FIELDS = [
+  ["resist", "resistances", "Damage resistance"], ["immune", "immunities", "Damage immunity"],
+  ["vulnerable", "vulnerabilities", "Damage vulnerability"], ["conditionImmune", "conditionImmunities", "Condition immunity"],
+] as const;
+
+/** SatO's one plane determines both the resistance and the named cantrip package. */
+const PLANAR_INFUSION: Record<string, string> = {
+  "Chaotic Outer Plane": "poison", "Evil Outer Plane": "necrotic", "Good Outer Plane": "radiant",
+  "Lawful Outer Plane": "force", "The Outlands": "psychic",
+};
+
+function normalizeDefenses(raw: UpstreamRecord, { row, unsupported }: NormalizeContext): void {
+  const { metadata, choices } = row.content;
+  const defenses: NonNullable<PcCatalogMetadata["defenses"]> = [];
+  const fixed = (category: PcCatalogDefense, value: string) => {
+    const grantId = `${category}-${pcTrainingKey(value)}`;
+    if (!defenses.some(entry => entry.grantId === grantId)) defenses.push({ category, value, grantId });
+  };
+  for (const [field, category, label] of DEFENSE_FIELDS) {
+    for (const [index, entry] of asArray(raw[field]).entries()) {
+      if (typeof entry === "string" && entry.trim()) {
+        fixed(category, entry.trim().toLowerCase());
+        continue;
+      }
+      const choose = isRecord(entry) && isRecord(entry.choose) ? entry.choose : undefined;
+      const from = [...new Set(strings(choose?.from).map(value => value.toLowerCase()))];
+      const count = integer(choose?.count ?? 1, 1, from.length);
+      if (!count) {
+        unsupported(`Unsupported ${label.toLowerCase()} selection.`);
+        continue;
+      }
+      if (row.key === "feat:scion of the outer planes|sato" && field === "resist" && count === 1) {
+        const alternatives = records(raw.additionalSpells).flatMap(group => {
+          const name = text(group.name);
+          return name && from.includes(PLANAR_INFUSION[name]) ? [{ id: pcTrainingKey(name), label: name }] : [];
+        });
+        if (alternatives.length === from.length && new Set(alternatives.map(entry => entry.id)).size === Object.keys(PLANAR_INFUSION).length) {
+          metadata.groups = [{ id: "planar-infusion", label: "Planar Infusion", alternatives }];
+          metadata.spellGroups = alternatives.map(({ id, label }) => ({
+            id: `cantrip-${id}`, label, branch: { groupId: "planar-infusion", alternativeId: id },
+          }));
+          for (const { id, label } of alternatives) {
+            defenses.push({ category, value: PLANAR_INFUSION[label], branch: { groupId: "planar-infusion", alternativeId: id } });
+          }
+          continue;
+        }
+      }
+      choices.push({
+        kind: "proficiency", key: `${field}-${index + 1}`, label, count,
+        values: from.map(value => ({ category, value: `${category}:${value}`, label: titleCase(value) })),
+      });
+    }
+  }
+  if (defenses.length) metadata.defenses = defenses;
+}
+
+function normalizeMovement(raw: UpstreamRecord, row: PcCatalogImportRow): void {
+  const { metadata } = row.content;
   const sizes = strings(raw.size).map(code => SIZE_NAMES[code]).filter(Boolean);
   if (sizes.length) metadata.sizes = sizes;
   const speeds: Record<string, number> = {};
@@ -977,9 +1080,18 @@ function normalizeMovement(raw: UpstreamRecord, metadata: PcCatalogMetadata): vo
   }
   if (Object.keys(speeds).length) metadata.speeds = speeds;
   const senses: Record<string, number> = {};
-  for (const mode of ["darkvision", "blindsight", "tremorsense", "truesight"]) {
-    const range = integer(raw[mode], 0, 999);
-    if (range !== undefined) senses[mode] = range;
+  for (const sense of ["darkvision", "blindsight", "tremorsense", "truesight"] as const) {
+    const ranges = [raw, ...records(raw.senses)].flatMap(entry => integer(entry[sense], 0, 999) ?? []);
+    if (ranges.length) {
+      const distance = Math.max(...ranges);
+      if (row.key === "optionalFeature:stone rune|tce" && sense === "darkvision") {
+        (metadata.senseEffects ??= []).push({ sense, mode: "absolute", distance, conditionNote: "While wearing or carrying an object inscribed with this rune" });
+      } else senses[sense] = distance;
+    }
+    for (const entry of records(raw.bonusSenses)) {
+      const distance = integer(entry[sense], 1, 999);
+      if (distance !== undefined) (metadata.senseEffects ??= []).push({ sense, mode: "add", distance });
+    }
   }
   if (Object.keys(senses).length) metadata.senses = senses;
 }
@@ -1016,7 +1128,8 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
   const { row } = context;
   const suggestions: PcCatalogSuggestion[] = [];
   const groups = records(raw.additionalSpells);
-  if (groups.length > 1) {
+  const planar = row.content.metadata.groups?.some(group => group.id === "planar-infusion");
+  if (groups.length > 1 && !planar) {
     context.unsupported("Alternative spell packages require their own variant or a manual selection.");
     row.content.choices.push({ kind: "manual", key: "spell-package", label: "Spell package", text: "Choose a spell package from the option's rules." });
   }
@@ -1024,7 +1137,7 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
     const groupName = text(group.name);
     const ability = text(group.ability);
     if (ability && groups.length === 1 && Object.hasOwn(ABILITY_NAMES, ability)) row.content.metadata.spellcastingAbility = ability;
-    if (isRecord(group.ability) && groups.length === 1) {
+    if (isRecord(group.ability) && (groups.length === 1 || (planar && index === 0))) {
       const values = valuesOf(strings(group.ability.choose).filter(value => Object.hasOwn(ABILITY_NAMES, value)), ABILITY_NAMES);
       if (values.length) row.content.choices.push({ kind: "ability", key: "spellcasting-ability", label: "Spellcasting ability", count: 1, values, context: "spellcasting" });
       else context.unsupported("Unsupported spellcasting ability choice.");
@@ -1037,7 +1150,8 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
         const visit = (value: unknown, path: string) => {
           if (typeof value === "string") {
             const spell = suggestion(value, "PHB");
-            if (spell) suggestions.push({ ...spell, group: groupName, level, mode });
+            const packageId = planar && row.content.metadata.spellGroups?.find(entry => entry.label === groupName)?.id;
+            if (spell) suggestions.push({ ...spell, group: groupName, level, mode, ...(packageId ? { spellGrant: { groupId: packageId } } : {}) });
           } else if (Array.isArray(value)) {
             value.forEach((child, position) => visit(child, `${path}-${position + 1}`));
           } else if (isRecord(value)) {
@@ -1628,6 +1742,7 @@ function normalizeRow(
   }
 
   const { metadata } = row.content;
+  normalizeDefenses(raw, context);
   if (!variantPositions.length || records(raw.additionalSpells).length <= 1) normalizeSpells(raw, context);
   if (isRecord(raw.hd)) {
     const count = integer(raw.hd.number, 1, 20);
@@ -1665,9 +1780,11 @@ function normalizeRow(
   normalizeExpertise(raw, context);
   if (row.kind === "classFeature" || row.kind === "subclassFeature") featureSkillChoices(raw, context);
   CURATED_TRAINING[row.key]?.(context);
+  featureBenefits(context);
+  resourceGrants(row.key, metadata);
   const equipment = normalizeEquipment(raw);
   if (equipment.length) metadata.equipmentSuggestions = equipment;
-  normalizeMovement(raw, metadata);
+  normalizeMovement(raw, row);
   abilityChoices(raw, context);
   normalizeGroups(raw, context);
   const entries = [
@@ -1678,7 +1795,6 @@ function normalizeRow(
   ];
   row.content.sections = normalizeSections(entries, context);
   row.content.prerequisites = normalizePrerequisites(raw.prerequisite, context);
-  if (raw.consumes) context.unsupported("Resource consumption is described by the rules and is a manual mechanic.");
   for (const reference of row.references) {
     const target = index.get(reference.target.key);
     if (!target) plan.unresolved.push({ label: row.key, message: `Missing ${reference.relation} "${reference.target.key}".` });
@@ -1738,6 +1854,16 @@ function stripLineageSpeciesGrants(
     if (ancestors.length === 0) continue;
 
     const metadata: PcCatalogMetadata = { ...row.content.metadata };
+    if (metadata.defenses) {
+      const kept = subtractEqual(metadata.defenses, ancestors.flatMap(ancestor => ancestor.metadata.defenses ?? []));
+      if (kept.length) metadata.defenses = kept;
+      else delete metadata.defenses;
+    }
+    if (metadata.senseEffects) {
+      const kept = subtractEqual(metadata.senseEffects, ancestors.flatMap(ancestor => ancestor.metadata.senseEffects ?? []));
+      if (kept.length) metadata.senseEffects = kept;
+      else delete metadata.senseEffects;
+    }
     if (metadata.speeds) {
       const kept = Object.entries(metadata.speeds).filter(([mode, distance]) => !ancestors.some(ancestor => ancestor.metadata.speeds?.[mode] === distance));
       if (kept.length > 0) metadata.speeds = Object.fromEntries(kept);
@@ -1849,12 +1975,29 @@ function lineageReplacements(
   };
   const found: LineageReplacement[] = [];
   for (const row of rows) {
-    const overwrite = row.kind === "lineage" ? normalized(row.key)?.overwrite : undefined;
-    if (!isRecord(overwrite)) continue;
+    if (row.kind !== "lineage") continue;
+    const raw = normalized(row.key);
+    const overwrite = isRecord(raw?.overwrite) ? raw.overwrite : {};
     const parentKey = row.references.find(reference => reference.relation === "parent")?.target.key;
     const parent = parentKey === undefined ? undefined : byKey.get(parentKey) ?? resolveAncestor(parentKey);
     if (!parent) continue;
     const replacement: LineageReplacement = { lineage: row.key, parent, increases: [], proficiencies: [], choices: [] };
+    // Compare resolved fields before stripping inheritance. A fixed element settles its parent's
+    // alternative. Explicit null (Draconblood, Ravenite, Ixalan) removes the field altogether.
+    for (const [field, category] of DEFENSE_FIELDS) {
+      const cleared = raw?.[field] === null;
+      if (cleared) {
+        for (const grant of parent.content.metadata.defenses ?? []) {
+          if (grant.category === category && grant.grantId) replacement.choices.push(grant.grantId);
+        }
+      }
+      const fixed = row.content.metadata.defenses?.some(entry => entry.category === category);
+      for (const choice of parent.content.choices) {
+        if (choice.key.startsWith(`${field}-`) && (cleared || (fixed && !row.content.choices.some(entry => entry.key === choice.key)))) {
+          replacement.choices.push(choice.key);
+        }
+      }
+    }
     for (const { field, choice, proficiency, increases } of OVERWRITTEN) {
       if (!overwrite[field]) continue;
       if (increases) replacement.increases.push(...unmatched(parent.content.metadata.abilityIncreases ?? [], row.content.metadata.abilityIncreases ?? []));
@@ -2049,6 +2192,15 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   plan.unsupported = plan.unsupported.filter(issue => issue.message !== MIXED_OPTIONS || mixed.has(issue.label) || !optionLists.has(issue.label));
 
   const planned = new Map(plan.rows.map(row => [row.key, row]));
+  const classResources = plan.rows.flatMap(row => row.kind === "class" ? row.content.metadata.resources ?? [] : []);
+  for (const row of plan.rows) {
+    const raw = index.get(row.key)?.normalized;
+    if (!raw?.consumes) continue;
+    const owner = parentOf("classFeature", raw);
+    const resources = owner ? planned.get(owner.key)?.content.metadata.resources : row.kind === "optionalFeature" ? classResources : undefined;
+    const links = consumption(raw.consumes, resources ?? [], message => plan.unsupported.push({ label: row.key, message }));
+    if (links) row.content.metadata.consumes = links;
+  }
   const visiting = new Set<string>();
   const visited = new Set<string>();
   const visit = (row: PcCatalogImportRow) => {

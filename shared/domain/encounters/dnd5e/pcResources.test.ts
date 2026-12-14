@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcBuild, PcClass, PcConditionId, PcInventoryRow, PcItemRules, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
+  PcBuild, PcClass, PcConditionId, PcFeature, PcInventoryRow, PcItemRules, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
   PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -456,6 +456,28 @@ describe("PC sheet commands", () => {
     expect(sheet).toEqual(before);
   });
 
+  test("each catalog recovery uses its own class level and a failed second slot rolls back the whole rest", () => {
+    const rules = { arcaneRecovery: true, spellcasting: { progression: "full", ability: "int", preparation: "prepared" } } as const;
+    const classes = [1, 5].map((level, i) => ({
+      ...wizard, id: (i ? "senior" : "junior") as PcClass["id"], level, origin: { name: "Scholar", catalogId: i + 1, choices: [] }, rules,
+    }));
+    const sheet = projection(["rest"], {
+      build: { ...build, classes, spellSources: [] },
+      play: { ...initialPcPlayState(), spent: { "slot:1": 2, "slot:2": 1 } },
+    });
+    const recover = (classId: PcClass["id"]) => applyPcSheetCommand(sheet, {
+      kind: "rest", expected: { build: 0, play: 0 }, rest: { kind: "short", completed: true, arcaneRecovery: {
+        classId, slots: [{ poolId: "slot:1", amount: 1 }, { poolId: "slot:2", amount: 1 }],
+      } },
+    });
+    const before = structuredClone(sheet);
+    expect(recover(classes[0].id)).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    expect(sheet).toEqual(before);
+    const rested = commit(sheet, recover(classes[1].id));
+    expect(rested.play.spent).toEqual({ "slot:1": 1, "arcane-recovery:senior": 1 });
+    expect(rested.calculated.pools.filter(pool => pool.kind === "arcaneRecovery").map(pool => pool.current)).toEqual([1, 0]);
+  });
+
   test("Arcane Recovery rounds an odd Wizard level up and caps eligible slots at level five", () => {
     const sheet = projection(["rest"], {
       build: { ...build, classes: [{ ...wizard, level: 11 }] },
@@ -615,4 +637,27 @@ test("splitting a copy out of an equipped stack leaves only the copy equipped", 
     { rowId: "rings", name: "Ring", quantity: 2 },
     { rowId: "copy", name: "Ring", quantity: 1, equipped: true, copy: { attuned: true } },
   ]);
+});
+
+describe("attunement under an accepted limit (15, policy 3)", () => {
+  const rings = (count: number): PcInventoryRow[] => Array.from({ length: count }, (_, i) => ({ rowId: `r${i}`, name: `Ring ${i}`, quantity: 1, copy: { attuned: true } }));
+  const itemRules = new Map([["new", { attunement: { identity: "new ring" } }]]);
+  const attune = { kind: "attune", expected: { build: 0, inventory: 0 }, rowId: "new", completedRest: true } as const;
+  const adept: PcBuild = { ...build, features: [{ id: "adept" as PcFeature["id"], name: "Magic Item Adept", category: "class", choices: [], paragraphs: [],
+    source: { name: "Magic Item Adept", catalogId: 10, applied: ["attunement.4"] } }] };
+  const sheet = (from: PcBuild, attuned: number) => projection(["attune"], { build: from, inventory: [...rings(attuned), { rowId: "new", name: "New ring", quantity: 1 }] });
+
+  test("a retained limit of four takes a fourth item and refuses a fifth", () => {
+    expect(applyPcSheetCommand(sheet(adept, 3), attune, { itemRules }).ok).toBe(true);
+    expect(applyPcSheetCommand(sheet(adept, 4), attune, { itemRules })).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+  });
+
+  test("after the feature goes, four attuned items stay attuned and show the overage, and no new one is allowed", () => {
+    const over = sheet({ ...adept, features: [] }, 4);
+    expect(over.calculated.attunement).toEqual({ limit: 3, used: 4, available: 0 });
+    expect(over.inventory.items.filter(item => item.copy?.attuned)).toHaveLength(4);
+    expect(applyPcSheetCommand(over, attune, { itemRules })).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    // A manual limit still wins.
+    expect(applyPcSheetCommand(sheet({ ...adept, features: [], attunementLimit: 5 }, 4), attune, { itemRules }).ok).toBe(true);
+  });
 });

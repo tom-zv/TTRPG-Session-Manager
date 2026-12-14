@@ -167,6 +167,29 @@ describe("a finished stop reads its level back", () => {
     expect(screen.getByRole("button", { name: "Maneuvers" })).toHaveAccessibleDescription("Done Trip, Parry");
   });
 
+  test("Undo lists a redacted award apart from a known removal and a player-written entry", async () => {
+    const user = userEvent.setup();
+    const sheet = tracked();
+    const award = sheet.build.features[2];
+    award.source = { name: award.name, book: award.source.book };
+    sheet.build.features.push({ ...award, id: "custom" as PcFeatureId, name: "My ward", source: { name: "Personal" } });
+    const options = catalogOptions().filter(row => row.id !== STONE_SKIN)
+      .map(row => row.id === stonebound.id ? { ...row, references: [] } : row);
+    const { recorder } = renderTrack({ ...sheet, catalogStates: { [`feature:${award.id}`]: "current" as const } }, createFakeCatalog({ options }).adapter);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: /^Level 3/ }));
+    await user.click(await screen.findByRole("button", { name: "Undo this level" }));
+    expect(await screen.findByRole("region", { name: "Checked on save" })).toHaveTextContent("Stone Skin");
+    const keeps = screen.getByRole("region", { name: "Keeps" });
+    const removes = screen.getByRole("region", { name: "Removes" });
+    expect(keeps).toHaveTextContent("My ward");
+    expect(removes).toHaveTextContent("Level 3");
+    expect(keeps).not.toHaveTextContent("Stone Skin");
+    expect(removes).not.toHaveTextContent("Stone Skin");
+    await user.click(screen.getByRole("button", { name: "Cancel change" }));
+    expect(recorder.saves).toEqual([]);
+  });
+
   test("a retained grant is listed on the level that earns it after Undo", async () => {
     const user = userEvent.setup();
     const sheet = tracked();
@@ -1255,5 +1278,124 @@ describe("a Way of the Four Elements free discipline at the finished and open st
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].acquire?.flatMap(request => request.selections ?? []).filter(answer => answer.key.startsWith("optionalfeatureProgression")))
       .toEqual([{ key: "optionalfeatureProgression-1-6", selections: [expect.objectContaining({ label: "Mist Stance", catalogId: mist.id })] }]);
+  });
+});
+
+describe("a held feature's typed training choice on its finished stop (09-R6)", () => {
+  const FIELD_KIT = 301;
+  const fieldKit: PcCatalogOptionDetail = {
+    ...runeWard, id: FIELD_KIT, kind: "subclassFeature", name: "Field Kit", level: 2,
+    choices: [{ kind: "manual", key: "tools", label: "Field tools", text: "Name two tools.", training: { kind: "tool", count: 2 } }],
+  };
+  const options = () => [...catalogOptions(), fieldKit];
+  const withKit = (choices: PcFeature["choices"] = []) => {
+    const sheet = tracked();
+    return reprojectSheet(sheet, { build: { ...sheet.build, features: [...sheet.build.features, {
+      id: "feature-field-kit" as PcFeatureId, name: "Field Kit", source: { name: "Field Kit", book: "IRONVALE", catalogId: FIELD_KIT, catalogRevision: 1 },
+      category: "subclass", level: 2, acquiredAtLevel: 2, classId, choices, paragraphs: [],
+    }] } });
+  };
+  const level2 = async (user: User) => {
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    return within(await screen.findByRole("form", { name: "Finished Level 2" }));
+  };
+
+  test("an unanswered one is asked with its text box, never ticked Done, and a typed answer closes it only at its count", async () => {
+    const user = userEvent.setup();
+    const { recorder, stored } = renderTrack(withKit(), createFakeCatalog({ options: options() }).adapter, options());
+    const stop = await level2(user);
+    await user.click(stop.getByRole("button", { name: "Field tools" }));
+    const panel = within(stop.getByRole("region", { name: "Field tools" }));
+    expect(panel.queryByRole("checkbox")).not.toBeInTheDocument();
+    await user.type(panel.getByRole("textbox"), "Horn");
+    expect(stop.getByRole("button", { name: "Field tools" })).toHaveAccessibleDescription(/^To choose Horn · 1 of 2/);
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toEqual([expect.objectContaining({
+      optionId: FIELD_KIT, featureId: "feature-field-kit", selections: [{ key: "tools", selections: [{ key: "horn", label: "Horn" }] }],
+    })]);
+    // Half answered: the build has Horn and never a tool named Done, and the question is still open and editable.
+    expect(stored.sheet?.build.training.tools).toEqual(expect.arrayContaining(["Horn"]));
+    expect(stored.sheet?.build.training.tools).not.toContain("Done");
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    const again = within(await screen.findByRole("form", { name: "Finished Level 2" }));
+    expect(again.getByRole("button", { name: "Field tools" })).toHaveAccessibleDescription(/^To choose Horn · 1 of 2/);
+    await user.click(again.getByRole("button", { name: "Field tools" }));
+    const reopened = within(again.getByRole("region", { name: "Field tools" }));
+    expect(reopened.getByRole("textbox")).toHaveValue("Horn");
+    await user.type(reopened.getByRole("textbox"), "{Enter}horn{Enter}Viol");
+    expect(again.getByRole("button", { name: "Field tools" })).toHaveAccessibleDescription(/^Done Horn, Viol · 2 of 2/);
+    await user.click(again.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(recorder.saves[1].acquire?.[0].keys).toEqual([`${FIELD_KIT}:training:choice.tools.viol`]);
+    expect(stored.sheet?.build.training.tools).toEqual(expect.arrayContaining(["Horn", "Viol"]));
+    expect(stored.sheet?.build.training.tools).not.toContain("Done");
+  });
+
+  test("a stored one-value answer to a two-value question stays open on reload", async () => {
+    const user = userEvent.setup();
+    renderTrack(withKit([{ key: "tools", selections: [{ key: "horn", label: "Horn" }] }]), createFakeCatalog({ options: options() }).adapter, options());
+    const stop = await level2(user);
+    expect(stop.getByRole("button", { name: "Field tools" })).toHaveAccessibleDescription(/^To choose Horn · 1 of 2/);
+  });
+
+  test("its substitute offers no save the character already holds, as the editors do", async () => {
+    const user = userEvent.setup();
+    const IRON_MIND = 302;
+    const save = (key: string, label: string) => ({ category: "save" as const, value: `save:${key}`, label, eligibility: "untrained" as const });
+    const ironMind: PcCatalogOptionDetail = {
+      ...runeWard, id: IRON_MIND, kind: "subclassFeature", name: "Iron Mind", level: 2,
+      metadata: { proficiencies: [{ kind: "save", value: "wis", label: "Wisdom", source: "XPHB", grantId: "save-wis" }] },
+      choices: [{ kind: "proficiency", key: "instead", label: "Instead of Wisdom", count: 1, substituteFor: "save-wis", values: [save("int", "Intelligence"), save("cha", "Charisma")] }],
+    };
+    const all = [...catalogOptions(), ironMind];
+    const sheet = tracked();
+    const held = reprojectSheet(sheet, { build: { ...sheet.build, saves: { ...sheet.build.saves, wis: { rank: "proficient" }, int: { rank: "proficient" } }, features: [...sheet.build.features, {
+      id: "feature-iron-mind" as PcFeatureId, name: "Iron Mind", source: { name: "Iron Mind", book: "IRONVALE", catalogId: IRON_MIND, catalogRevision: 1 },
+      category: "subclass", level: 2, acquiredAtLevel: 2, classId, choices: [], paragraphs: [],
+    }] } });
+    renderTrack(held, createFakeCatalog({ options: all }).adapter, all);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 2" }));
+    await user.click(stop.getByRole("button", { name: /^Instead of Wisdom/ }));
+    const panel = within(stop.getByRole("region", { name: /Instead of Wisdom/ }));
+    expect(panel.getByRole("button", { name: /^Intelligence/ })).toBeDisabled();
+    expect(panel.getByRole("button", { name: /^Intelligence/ })).toHaveTextContent(/Already proficient/);
+    expect(panel.getByRole("button", { name: /^Charisma/ })).toBeEnabled();
+  });
+
+  test("a kept substitute whose trigger is gone is an open row on its stop, unchanged and not replaceable (09-R3)", async () => {
+    const user = userEvent.setup();
+    const LUTHIER = 303;
+    const tool = (key: string, label: string) => ({ category: "tool" as const, value: `tool:${key}`, label, eligibility: "untrained" as const });
+    const luthier: PcCatalogOptionDetail = {
+      ...runeWard, id: LUTHIER, kind: "subclassFeature", name: "Luthier", level: 2,
+      metadata: { proficiencies: [{ kind: "tool", value: "lute", label: "Lute", source: "XPHB", grantId: "tool-lute" }] },
+      choices: [{ kind: "proficiency", key: "instead", label: "Instead of Lute", count: 1, substituteFor: "tool-lute", values: [tool("harp", "Harp"), tool("fife", "Fife")] }],
+    };
+    const all = [...catalogOptions(), luthier];
+    const sheet = tracked();
+    const held = (tools: string[]) => reprojectSheet(sheet, { build: { ...sheet.build, training: { ...sheet.build.training, tools }, features: [...sheet.build.features, {
+      id: "feature-luthier" as PcFeatureId, name: "Luthier", source: { name: "Luthier", book: "IRONVALE", catalogId: LUTHIER, catalogRevision: 1 },
+      category: "subclass", level: 2, acquiredAtLevel: 2, classId, choices: [{ key: "instead", selections: [{ key: "tool:harp", label: "Harp" }] }], paragraphs: [],
+    }] } });
+    const first = renderTrack(held(["Harp"]), createFakeCatalog({ options: all }).adapter, all);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 2" }));
+    const rowOf = stop.getByRole("button", { name: /^Instead of Lute/ });
+    expect(rowOf).toHaveAccessibleDescription(/^To choose Harp · Needs review/);
+    await user.click(rowOf);
+    const panel = within(stop.getByRole("region", { name: /Instead of Lute/ }));
+    expect(panel.getByRole("button", { name: /^Harp/ })).toHaveAttribute("aria-pressed", "true");
+    expect(panel.getByRole("button", { name: /^Fife/ })).toBeDisabled();
+    first.unmount();
+
+    // Holding Lute again restores normal editing and the row reads done.
+    renderTrack(held(["Lute", "Harp"]), createFakeCatalog({ options: all }).adapter, all);
+    await openBuild(user);
+    expect(screen.queryByText(/Needs review/)).not.toBeInTheDocument();
   });
 });

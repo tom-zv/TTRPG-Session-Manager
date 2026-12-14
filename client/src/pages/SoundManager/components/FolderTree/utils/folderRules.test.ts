@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { canDropOnFolder, isSeedFolder } from "./folderRules.js";
-import { hasActiveDownloadIn } from "./downloadMarkers.js";
+import { downloadFoldersIn, hasActiveDownloadIn } from "./downloadMarkers.js";
 import { deleteMessage } from "./deleteMessage.js";
 import type { AudioFileUI, Folder } from "../types.js";
 
@@ -49,4 +49,11 @@ test("the running-download warning counts only jobs that have not ended, in the 
   expect(hasActiveDownloadIn({ 12: { ...failed, ...running } }, folders, 10)).toBe(true);
   expect(hasActiveDownloadIn({ 12: running }, folders, 10)).toBe(true);
   expect(hasActiveDownloadIn({ 12: running }, folders, 11)).toBe(false);
+});
+
+test("deleting a folder drops the download progress of that folder and the folders below it", () => {
+  const job = { jobId: "j", index: 0, total: 1, complete: true, jobError: { message: "No route" } } as never;
+  const progress = { 10: { j: job }, 12: { j: job }, 2: { j: job } };
+  expect(downloadFoldersIn(progress, folders, 10).sort((a, b) => a - b)).toEqual([10, 12]);
+  expect(downloadFoldersIn(progress, folders, 11)).toEqual([]);
 });

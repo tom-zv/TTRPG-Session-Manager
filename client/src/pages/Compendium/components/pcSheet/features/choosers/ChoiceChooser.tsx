@@ -1,7 +1,8 @@
 import { useId } from "react";
-import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import type { PcAbility } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
+import { isPcTrainingCategory, pcHoldsExpertise, pcHoldsTraining, pcTypedTraining } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { RichText } from "../../../RichText/RichText.js";
 import { AbilityChooser } from "./AbilityChooser.js";
 import { ChipChooser, skillAbility, type Chip } from "./ChipChooser.js";
@@ -13,6 +14,7 @@ import { linkedOptions, type ChoiceDraft, type Pick } from "./draft.js";
 import styles from "./Choosers.module.css";
 
 const HELD_WORDS = "Already proficient";
+const EXPERT_WORDS = "Already expert";
 
 export type ChoiceChooserProps = {
   definition: PcCatalogChoice;
@@ -31,17 +33,45 @@ export type ChoiceChooserProps = {
    * "Already proficient" and cannot be pressed. Values are compared without case.
    */
   held?: { skills: ReadonlySet<string>; proficiencies: ReadonlySet<string> };
+  /**
+   * The build the choice is made on. A typed value that can only be taken untrained (a training substitute, 15) reads
+   * "Already proficient" and cannot be pressed when the build holds it, so no pick is refused on save.
+   */
+  build?: PcBuild;
+  /** The picks this choice already has saved: the build holding them is this answer, so they stay pickable after being cleared. */
+  saved?: readonly Pick[];
   disabled?: boolean;
   /** The option the choice is on: a progression pick never offers what it grants outright (`pcProgressionGrantIds`). */
   owner?: { references: PcCatalogOptionDetail["references"] };
 };
+
+/** Whether a value that must be untrained (`eligibility`) is held already: its destination's own check, by key or by name. */
+function holdsUntrained(build: PcBuild | undefined, { value, label, category, eligibility }: PcCatalogValue, own: readonly Pick[]): boolean {
+  // A pick already in the draft is the choice's own, saved or new: the build holding it is this answer, not an earlier grant.
+  if (!build || own.some(pick => pick.key === value) || eligibility !== "untrained" || !category || !isPcTrainingCategory(category)) return false;
+  const key = value.startsWith(`${category}:`) ? value.slice(category.length + 1) : value;
+  return pcHoldsTraining(build, category, key) || pcHoldsTraining(build, category, label);
+}
+
+/**
+ * Whether a value that grants Expertise (`rank`) is raised already. It raises a skill or tool the character holds at proficiency, so
+ * proficiency alone never holds it (09-R5): only Expertise in it does, unless the pick is the choice's own.
+ */
+function holdsExpertise(build: PcBuild | undefined, value: PcCatalogValue, kind: PcCatalogChoice["kind"], own: readonly Pick[]): boolean {
+  if (!build || own.some(pick => pick.key === value.value)) return false;
+  const category = pcTypedTraining(value)?.category ?? (kind === "skill" ? "skill" : value.category);
+  if (!category || !isPcTrainingCategory(category)) return false;
+  const typed = pcTypedTraining(value);
+  const key = typed?.key ?? value.value;
+  return pcHoldsExpertise(build, category, key) || pcHoldsExpertise(build, category, value.label);
+}
 
 /**
  * One choice's answer, drawn as the control that fits its kind: ability tiles, chips, a spell or
  * option list, or a text box for what the import cannot express. It presents only; the save's
  * validators and the server decide what is accepted.
  */
-export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, disabled, owner }: ChoiceChooserProps) {
+export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, saved, disabled, owner }: ChoiceChooserProps) {
   const textId = useId();
   const setPicks = (picks: Pick[]) => onChange({ ...draft, picks, dirty: true });
   let body;
@@ -55,13 +85,22 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     case "proficiency": {
       const skills = definition.kind !== "proficiency";
       // An Expertise choice raises a skill held already: only a skill or proficiency choice can be wasted on one.
-      const has = definition.kind === "skill" ? held?.skills : definition.kind === "proficiency" ? held?.proficiencies : undefined;
-      const chips: Chip[] = definition.values.map(value => ({
-        pick: { key: value.value, label: valueLabel(value.label, proficiencyKindOf(definition.label)) },
-        hint: skills ? skillAbility(value.value, value.label) : undefined,
-        item: value.item,
-        ...(has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase())) ? { held: HELD_WORDS } : {}),
-      }));
+      const holds = (category: string | undefined) => definition.kind === "skill" || (definition.kind === "proficiency" && category === "skill") ? held?.skills
+        : definition.kind === "proficiency" ? held?.proficiencies : undefined;
+      const own = [...draft.picks, ...saved ?? []];
+      const chips: Chip[] = definition.values.map(value => {
+        const has = holds(value.category);
+        // A value that raises a trained skill or tool to Expertise is not blocked by the training (09-R5): only by the Expertise.
+        const raises = value.rank === "expertise";
+        const expert = raises && holdsExpertise(build, value, definition.kind, own);
+        const trained = !raises && has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase()));
+        return {
+          pick: { key: value.value, label: valueLabel(value.label, proficiencyKindOf(definition.label)) },
+          hint: skills ? skillAbility(value.value, value.label) : undefined,
+          item: value.item,
+          ...(expert ? { held: EXPERT_WORDS } : trained || holdsUntrained(build, value, own) ? { held: HELD_WORDS } : {}),
+        };
+      });
       body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun={skills ? "skills" : "proficiencies"} />;
       break;
     }

@@ -11,7 +11,7 @@ const GROUPS: { label: string; kinds: PcAcquireLine["kind"][] }[] = [
   { label: "Spell lists", kinds: ["spellSource"] },
   { label: "Increases", kinds: ["abilityIncrease"] },
   { label: "Class rules", kinds: ["hitDie", "classRules"] },
-  { label: "Speed and senses", kinds: ["speed", "sense"] },
+  { label: "Speed, senses and defenses", kinds: ["speed", "sense", "defense"] },
 ];
 
 /** Lines a stop adds beside its preview (a Level stop's class spells), by the group they join. */

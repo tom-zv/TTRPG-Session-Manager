@@ -1,6 +1,6 @@
 import type { PcCatalogChoice, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcSkill } from "shared/DTO/pcSheets/types.js";
-import { PC_SKILL_ABILITIES } from "./pcSheet.js";
+import { PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 
 // ─── Training identities ──────────────────────────────────────────────────────
@@ -18,8 +18,46 @@ export const PC_TRAINING_LISTS = { tool: "tools", weapon: "weapons", armor: "arm
 
 export const isPcTrainingCategory = (value: unknown): value is PcTrainingCategory => CATEGORIES.includes(value as PcTrainingCategory);
 
-/** A name as a key: lower case, every run of other characters one hyphen ("Smith's Tools" → "smith-s-tools"). */
-export const pcTrainingKey = (name: string): string => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+/** The longest training key. A key is a selection ID (at most `PC_LIMITS.localId`) and part of plan and mark keys, so it stays well under it. */
+export const PC_TRAINING_KEY_MAX = 64;
+/** A hash suffix is always this wide, so "head" + "#" + hash reads back one way. A name with no letters or numbers has the hash alone. */
+const HASH_WIDTH = 11;
+const HASHED_KEY = new RegExp(`^(?:[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?)?#[0-9a-z]{${HASH_WIDTH}}$`, "u");
+
+/** A 53-bit hash (two 32-bit FNV/murmur-style mixes) of a string, in base 36. */
+function hashOf(text: string): string {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (const char of text) {
+    const code = char.codePointAt(0)!;
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(HASH_WIDTH, "0");
+}
+
+/**
+ * A name as a key: lower case, every run of other characters one hyphen ("Smith's Tools" → "smith-s-tools"). A name made of
+ * ASCII letters and digits keeps that key. A name with letters from another script keeps them ("חליל" → "חליל", so two such
+ * names never collapse to an empty key), and a key longer than `PC_TRAINING_KEY_MAX` is cut and ended by a hash of the whole
+ * name, so two long names with one start stay distinct. A key passes through unchanged, so a key of a stored pick is stable.
+ */
+export function pcTrainingKey(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length <= PC_TRAINING_KEY_MAX && HASHED_KEY.test(trimmed)) return trimmed;
+  const ascii = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const wide = /\P{ASCII}/u.test(trimmed.replace(/[^\p{L}\p{N}]+/gu, ""));
+  if (!trimmed) return "";
+  if (!wide && ascii && ascii.length <= PC_TRAINING_KEY_MAX) return ascii;
+  const full = trimmed.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+  if (!full) return `#${hashOf(trimmed.normalize("NFC").toLowerCase())}`;
+  if (full.length <= PC_TRAINING_KEY_MAX) return full;
+  const hash = hashOf(full);
+  const room = PC_TRAINING_KEY_MAX - hash.length - 1;
+  const head = [...full].reduce<string[]>((kept, char) => (kept.join("").length + char.length <= room ? [...kept, char] : kept), []).join("").replace(/-+$/g, "");
+  return `${head}#${hash}`;
+}
 
 export const pcSkillOf = (value: string | undefined): PcSkill | undefined => {
   const name = value?.trim().toLowerCase().replace(/[-_]+/g, " ");
@@ -110,3 +148,36 @@ export function pcTypedFallback(category: PcTrainingCategory, text: string, maxL
   if (category === "save") return pcSaveOf(value);
   return value;
 }
+
+// ─── Typed fallback answers ───────────────────────────────────────────────────
+
+/** The lines of a typed answer: trimmed, inner whitespace collapsed, blanks left out. */
+export const pcTypedLines = (text: string | undefined): string[] =>
+  (text ?? "").split(/\r?\n/).map(line => line.trim().replace(/\s+/g, " ")).filter(Boolean);
+
+/**
+ * What typed fallback lines hold as training (design §2): each line that is a real value of its destination, once per
+ * canonical identity (`Horn` and `horn` are one tool, `Wisdom` and `wis` one save), the first spelling kept, and at most
+ * `count` of them. The quota applies after validating and distinguishing, so a repeat or an invalid line never uses it up.
+ * `value` is what the destination stores (a skill's or save's own name), `key` the stable key (`pcTrainingKey` of its destination value), the key of its pick and plan line.
+ * `invalid` are the lines that are no value of the destination.
+ */
+export function pcTypedAnswer(category: PcTrainingCategory, lines: readonly string[], count: number): { entries: { text: string; value: string; key: string }[]; invalid: string[] } {
+  const entries: { text: string; value: string; key: string; identity: string }[] = [];
+  const invalid: string[] = [];
+  for (const raw of lines) {
+    const text = raw.trim().replace(/\s+/g, " ");
+    const value = pcTypedFallback(category, text, PC_LIMITS.label);
+    if (value === undefined) {
+      if (text) invalid.push(text);
+      continue;
+    }
+    const identity = pcTrainingIdentity(category, value);
+    if (!entries.some(entry => entry.identity === identity)) entries.push({ text, value, key: pcTrainingKey(value), identity });
+  }
+  return { entries: entries.slice(0, count).map(({ text, value, key }) => ({ text, value, key })), invalid };
+}
+
+/** What a typed answer line must be, for the destination (the server's wording). */
+export const pcTypedMessage = (category: PcTrainingCategory): string =>
+  category === "skill" ? "Type a skill's name." : category === "save" ? "Type an ability's name." : `Type the ${category}'s name.`;

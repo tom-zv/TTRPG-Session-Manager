@@ -91,6 +91,13 @@ describe("reading a character", () => {
     expect(heldIncreases(build({ species: raised }), new Map())).toEqual({ increases: NO_INCREASES, needed: [15] });
   });
 
+  test("a cost alone needs no catalog read for scores, while a cost alongside an increase still does", () => {
+    const feature = nerisVoss.build.features[0];
+    const held = (applied: string[]) => build({ features: [{ ...feature, source: { name: "Quick Step", catalogId: 16, applied } }] });
+    expect(heldIncreases(held(["consumes.focus"]), new Map()).needed).toEqual([]);
+    expect(heldIncreases(held(["consumes.focus", "fixed.dex"]), new Map()).needed).toEqual([16]);
+  });
+
   test("the increases a build applied come from its origins' marks: fixed amounts, and a split in the order it was chosen", () => {
     const acolyte = background({
       metadata: { abilityIncreases: [{ ability: "Wisdom", amount: 1 }] },

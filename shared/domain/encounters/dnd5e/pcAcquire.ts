@@ -1,17 +1,17 @@
 import type {
-  PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting, PcCatalogValue,
+  PcCatalogChoice, PcCatalogDefense, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting, PcCatalogValue,
 } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildOrigin, PcBuildPatch, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection,
-  PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
+  PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcPoolId, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { classCasting } from "./pcClassRules.js";
+import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
-import { calculatePcSheet, initialPcPlayState, PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
+import { calculatePcSheet, initialPcPlayState, PC_ATTUNEMENT_MARK, PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
 import {
   PC_TRAINING_LISTS, pcFixedIdentity, pcHeldIdentity, pcHoldsExpertise, pcHoldsTraining, pcLegacyChoiceCategory, pcSaveOf, pcSkillOf,
-  pcTrainingIdentity, pcTrainingKey, pcTypedFallback, pcTypedTraining, type PcTrainingCategory, type PcTrainingList,
+  pcTrainingIdentity, pcTrainingKey, pcTypedAnswer, pcTypedFallback, pcTypedTraining, type PcTrainingCategory, type PcTrainingList,
 } from "./pcTraining.js";
 
 // ─── Acquiring catalog options ────────────────────────────────────────────────
@@ -169,7 +169,7 @@ const withoutSubclass = (entry: PcClass): PcClass => ({ ...entry, subclass: unde
 /** A build saved before class rules, such as a Fighter that casts because its subclass is named Eldritch Knight. */
 const castsBySubclassName = (entry: PcClass) => !entry.rules && isCaster(entry) && !isCaster(withoutSubclass(entry));
 
-function hasRules(entry: PcClass, block: keyof NonNullable<PcClass["rules"]>, spellcasting: PcCatalogSpellcasting | undefined): boolean {
+function hasRules(entry: PcClass, block: "spellcasting" | "subclassSpellcasting", spellcasting: PcCatalogSpellcasting | undefined): boolean {
   if (block === "spellcasting") {
     return entry.rules ? !spellcasting || entry.rules.spellcasting !== undefined : !spellcasting && castsBySubclassName(entry);
   }
@@ -177,16 +177,87 @@ function hasRules(entry: PcClass, block: keyof NonNullable<PcClass["rules"]>, sp
   return entry.rules?.subclassSpellcasting !== undefined || (!entry.rules && isCaster(withoutSubclass(entry)));
 }
 
-function withRules(entry: PcClass, block: keyof NonNullable<PcClass["rules"]>, spellcasting: PcCatalogSpellcasting | undefined): PcClass {
+function withRules(entry: PcClass, block: "spellcasting" | "subclassSpellcasting", spellcasting: PcCatalogSpellcasting | undefined, arcaneRecovery?: boolean): PcClass {
   const rules = { ...entry.rules };
   if (spellcasting) rules[block] = spellcasting;
   else delete rules[block];
+  if (block === "spellcasting") {
+    if (arcaneRecovery) rules.arcaneRecovery = true;
+    else delete rules.arcaneRecovery;
+  }
   return { ...entry, rules };
 }
 
 // ─── Links to pools ───────────────────────────────────────────────────────────
 
 const ANY_ENTITY: Parameters<typeof calculatePcSheet>[0] = { ac: 10, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } };
+
+// A parent may be the only acquisition request. Keep the child's resource key on its own source
+// so a pool confirmed after the feature can still be linked, without matching display names.
+const CONSUMES = "consumes.";
+const UNLINKED = "unlinked.";
+export function pcWithFeatureMarks(origin: PcOrigin, detail: PcCatalogOptionDetail): PcOrigin {
+  const source = pcWithAttunementMark(origin, detail);
+  const kept = (source.applied ?? []).filter(mark => !mark.startsWith(CONSUMES));
+  const costs = detail.metadata.consumes ?? [];
+  if (!costs.length && kept.length === (source.applied ?? []).length) return source;
+  return { ...source, applied: [...kept, ...costs.map(cost => CONSUMES + cost.resourceKey)] };
+}
+
+/** Pool ID to resource key for costs borrowed from a class or species. */
+export function pcCostPools(build: PcBuild, feature: PcFeature): Map<PcPoolId, string> {
+  const entry = feature.classId && build.classes.find(candidate => candidate.id === feature.classId);
+  const species = feature.category === "species" && build.species?.catalogId;
+  const ids = new Map<PcPoolId, string>();
+  for (const mark of feature.source.applied ?? []) {
+    if (!mark.startsWith(CONSUMES)) continue;
+    const key = mark.slice(CONSUMES.length);
+    if (key === "arcane-recovery" && entry && hasArcaneRecovery(entry)) {
+      ids.set(`arcane-recovery:${entry.id}`, key);
+      continue;
+    }
+    const matches = build.pools.filter(pool => pool.resourceKey === key && pool.source.catalogId !== undefined
+      && (entry ? pool.scaling?.classId === entry.id && (pool.source.catalogId === entry.origin.catalogId || pool.source.catalogId === entry.subclass?.catalogId)
+        : species === pool.source.catalogId));
+    if (matches.length === 1) ids.set(matches[0].id, key);
+  }
+  return ids;
+}
+
+/**
+ * A first match links automatically, even when the pool is confirmed after the feature.
+ * Remember an explicit unlink by resource key so it also survives a pool going away and returning.
+ * A new feature or catalog link starts with its own marks.
+ */
+function linkCosts(previous: PcBuild | null, build: PcBuild): PcBuild {
+  const before = new Map(previous?.features.map(feature => [feature.id, feature]));
+  const hasCosts = (feature?: PcFeature) => feature?.source.applied?.some(mark => mark.startsWith(CONSUMES));
+  const features = build.features.map(feature => {
+    const held = before.get(feature.id);
+    if (!hasCosts(feature) && !hasCosts(held)) return feature;
+    const old = previous && held ? pcCostPools(previous, held) : undefined;
+    const current = pcCostPools(build, feature);
+    if (!current.size && !old?.size) return feature;
+
+    const sameSource = held?.source.catalogId === feature.source.catalogId;
+    // Drop a retired cost, but preserve a counter the player changed to manual.
+    const kept = feature.poolIds?.filter(id => !old?.has(id) || current.has(id)
+      || (sameSource && build.pools.some(pool => pool.id === id && !pool.scaling)));
+    const added: PcPoolId[] = [];
+    const unlinked: string[] = [];
+    for (const [id, key] of current) {
+      if (kept?.includes(id) || feature.source.applied?.includes(UNLINKED + key)) continue;
+      if (sameSource && old?.get(id) === key) unlinked.push(UNLINKED + key);
+      else added.push(id);
+    }
+    if (!added.length && !unlinked.length && kept?.length === feature.poolIds?.length) return feature;
+    return {
+      ...feature, poolIds: [...kept ?? [], ...added],
+      ...(unlinked.length ? { source: { ...feature.source, applied: [...feature.source.applied ?? [], ...unlinked] } } : {}),
+    };
+  });
+  return { ...build, features };
+}
 
 /** Hit Dice, spell slots and the other pools the classes bring without a definition. Which ones exist depends on the classes only. */
 const builtInPoolIds = (build: PcBuild): string[] =>
@@ -251,7 +322,8 @@ export function pcAcquireOwner(option: PcCatalogOptionDetail, { build, classId, 
     : option.kind === "species" || option.kind === "background" ? option.kind
       : undefined;
   if (isPcOriginKind(option.kind)) return ref && pcOriginAt(build, ref)?.catalogId === option.id ? ref : undefined;
-  const feature = build.features.filter(entry => entry.source.catalogId === option.id && (!featureId || entry.id === featureId)).at(-1);
+  const copies = build.features.filter(entry => entry.source.catalogId === option.id && (!featureId || entry.id === featureId));
+  const feature = classId && !featureId ? copies.filter(entry => entry.classId === classId).at(-1) ?? copies.filter(entry => !entry.classId).at(-1) : copies.at(-1);
   return feature && `feature:${feature.id}`;
 }
 
@@ -259,11 +331,14 @@ const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
   owner?.startsWith("feature:") ? build.features.find(feature => `feature:${feature.id}` === owner) : undefined;
 
 /** The class a class option belongs to: the one named, else the one that links its parent. */
-function owningClass(option: PcCatalogOptionDetail, { build, classId }: Pick<PcAcquireContext, "build" | "classId">): PcClass | undefined {
-  if (classId) return build.classes.find(entry => entry.id === classId);
+function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcClass | undefined {
+  const linked = featureId && build.features.find(feature => feature.id === featureId)?.classId;
+  if (linked || classId) return build.classes.find(entry => entry.id === (linked || classId));
   const parent = option.parent?.id;
-  return parent === undefined ? undefined
-    : build.classes.find(entry => entry.origin.catalogId === parent || entry.subclass?.catalogId === parent);
+  if (parent === undefined) return undefined;
+  const owners = build.classes.filter(entry => entry.origin.catalogId === parent || entry.subclass?.catalogId === parent);
+  if (owners.length > 1 && (option.metadata.consumes?.length || option.metadata.resources?.length)) return undefined;
+  return owners[0];
 }
 
 /** A progression heading (e.g. Champion) passes its class on to the class features it grants in turn. */
@@ -293,7 +368,13 @@ function castingAbility(option: PcCatalogOptionDetail, selections: PcFeatureChoi
  * answer then sets the source's ability (P7-origin-R1).
  */
 export function pcFeatureChoiceAnswered(build: PcBuild, option: PcCatalogOptionDetail, feature: PcFeature, choice: PcCatalogChoice): boolean {
-  if (!feature.choices.some(entry => entry.key === choice.key)) return false;
+  const stored = feature.choices.find(entry => entry.key === choice.key);
+  if (!stored) return false;
+  // A typed training answer is answered by its count of real, distinct values, not by any stored pick (09-R6).
+  if (choice.kind === "manual" && choice.training) {
+    const texts = stored.selections.flatMap(pick => (pick.label || pick.key).split(/\r?\n/));
+    return pcTypedAnswer(choice.training.kind, texts, choice.training.count).entries.length >= choice.training.count;
+  }
   if (!isCastingAbilityChoice(choice)) return true;
   return !build.spellSources.some(source => ownSource(option, `feature:${feature.id}`)(source) && source.ability === undefined);
 }
@@ -458,12 +539,15 @@ export const pcExpertiseSkillOf = (key: string): PcSkill | undefined => skillOf(
 
 /**
  * Whether an Expertise choice offers a value: a skill among `eligible` (pcExpertiseSkills), or a tool the character
- * holds or this plan gives (`toolsGiven`, by name), as the plan judges it.
+ * holds or this plan gives (`toolsGiven`, by name), as the plan judges it. `own` are the values the edited answer already
+ * holds, which stay offered.
  */
-export function pcExpertiseOffers(value: PcCatalogValue, eligible: ReadonlySet<PcSkill>, build: PcBuild, toolsGiven: readonly string[] = []): boolean {
+export function pcExpertiseOffers(value: PcCatalogValue, eligible: ReadonlySet<PcSkill>, build: PcBuild, toolsGiven: readonly string[] = [], own: readonly string[] = []): boolean {
   const typed = pcTypedTraining(value);
   if (typed?.category === "tool") {
     const identity = pcTrainingIdentity("tool", typed.key);
+    // A tool already at Expertise is not raised again, unless the answer being edited is the one that raised it (09-R5).
+    if (pcHoldsExpertise(build, "tool", typed.key) && !own.includes(value.value)) return false;
     return pcHoldsTraining(build, "tool", typed.key) || toolsGiven.some(name => pcTrainingIdentity("tool", name) === identity);
   }
   if (typed && typed.category !== "skill") return false;
@@ -740,7 +824,7 @@ export function pcWithoutDisplacedBranches(
     if (detail) ({ build, entity } = pcReleaseIncreaseMarks({ build, entity }, `feature:${feature.id}`, feature.source, detail, feature.choices, decrease));
     build = withoutFeature(build, feature.id);
   }
-  return { build, entity };
+  return pcReconcileTraits(state.build, { build, entity });
 }
 
 // ─── Lineage replacement (14b) ────────────────────────────────────────────────
@@ -910,13 +994,13 @@ export function pcWithLineageReplacement(
   // A replaced ability answer gives its points back as a removed answer does; its marks go with it.
   if (dropped.length) next = pcReleaseAbilityAnswers(next, "species", origin, species, dropped, undefined, true);
   const keys = new Set(dropped.map(answer => answer.key));
-  return keys.size === 0 ? next : {
+  return pcReconcileTraits(state.build, keys.size === 0 ? next : {
     ...next, build: updateOwnerOrigin(next.build, "species", held => {
       const kept = { ...held, applied: (held.applied ?? []).filter(mark => !markOf(mark, keys) && !isPcPriorMarkOf(mark, keys)) };
       if (kept.applied.length === 0) delete (kept as PcOrigin).applied;
       return kept;
     }),
-  };
+  });
 }
 
 /**
@@ -961,8 +1045,12 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
 // plan (its key without the option ID: `skill:perception`, `training:choice.tools-2.tool:lute`) that the owner does not
 // own: the character held that value as its own (no other catalog owner claimed it) when the line was decided, or the
 // line was declined. Removing the owner keeps such a value, and the owner is no evidence for keeping it either. A line
-// applied later loses its mark. `grant.<grantId>` says the option gave its named fixed grant itself, so a substitute
-// for it is not asked again. `claim.<identity>` (`skill:arcana`, `tool:drum`) keeps the owner's claim on a proficiency
+// applied later loses its mark. `grant.<grantId>=<identity>` says the option gave its named fixed grant itself, so a
+// substitute for it is not asked again, and names the training it gave so a refresh that drops the grant can release it.
+// `share.<grantId>=<identity>` says the owner accepted its named fixed grant while another owner already gave that value
+// (a second claim, Q57): it names the app-owned training the owner claims through the last release, so a refresh that
+// drops the grant releases it after the first owner left, and it never touches a substitute's trigger, which reads
+// `grant.` alone. `claim.<identity>` (`skill:arcana`, `tool:drum`) keeps the owner's claim on a proficiency
 // its answer gave after a partial retake reopened that answer for its Expertise alone (Q39, 02-R22): the owner's removal
 // releases it, unless another owner claims it, until the pick is acquired again. The server writes all three
 // (`BuildResolver`); a request can neither add nor drop one.
@@ -977,9 +1065,149 @@ export function pcTrainingMark(apply: PcBuildPatch | undefined): string | undefi
 export const PC_PRIOR_MARK = "prior.";
 export const PC_GRANT_MARK = "grant.";
 export const PC_CLAIM_MARK = "claim.";
+export const PC_SHARE_MARK = "share.";
+/** A fixed award, distinct from a picked feature (`from`) or an independently linked copy.
+ * Only the local owner reference is recorded. A redacted source exposes neither the mark nor a catalog ID. */
+export const PC_AWARD_MARK = "award.";
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
-  || mark.startsWith(PC_REPLACED_MARK);
+  || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED)
+  || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK);
+
+/** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
+export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;
+
+/** The mark a fixed grant accepted as a second claim leaves on its owner: `share.<grantId>=<identity>` (`share.weapon-martial=weapon:martial`). */
+export const pcShareMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_SHARE_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;
+
+/** Whether an owner's marks say its option gave the fixed grant `grantId` itself. */
+const hasGrantMark = (marks: readonly string[], grantId: string) => marks.some(mark => mark.startsWith(`${PC_GRANT_MARK}${grantId}=`));
+
+/**
+ * The grant and share marks an owner holds for fixed grants its option no longer has (15-R4, Q57): each with the training
+ * identity it names, for a refresh to release unless another owner claims it.
+ */
+export function pcObsoleteGrantMarks(origin: PcOrigin | undefined, option: PcCatalogOptionDetail): { mark: string; identity: string }[] {
+  const current = new Set(pcGrantMarks(option).flatMap(({ mark, share }) => [mark, share]));
+  return (origin?.applied ?? []).flatMap(mark => {
+    const at = mark.indexOf("=");
+    const named = mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_SHARE_MARK);
+    return named && at > 0 && !current.has(mark) ? [{ mark, identity: mark.slice(at + 1) }] : [];
+  });
+}
+
+/**
+ * `build` with a share mark on `ref` for each named fixed grant of `option` whose line is among `lines` (Q57): lines the
+ * owner accepted as a second claim (held already, another owner claiming the value). An owner that gave the grant itself
+ * keeps its grant mark alone.
+ */
+export function pcWithShareMarks(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, lines: readonly PcAcquireLine[]): PcBuild {
+  const origin = pcOriginAt(build, ref);
+  if (!origin || origin.catalogId !== option.id || lines.length === 0) return build;
+  const keys = new Set(lines.map(line => line.key));
+  const held = origin.applied ?? [];
+  const add = pcGrantMarks(option).filter(({ mark, share, grant }) => keys.has(fixedLineKey(option, grant)) && !held.includes(mark) && !held.includes(share))
+    .map(({ share }) => share);
+  if (add.length === 0) return build;
+  return updateOwnerOrigin(build, ref, entry => ({ ...entry, applied: [...entry.applied ?? [], ...add] }));
+}
+
+/** `build` with these marks gone from one owner (a refresh's obsolete grant marks, 15-R4). */
+export function pcWithoutOwnerMarks(build: PcBuild, ref: PcOriginRef, marks: ReadonlySet<string>): PcBuild {
+  if (marks.size === 0 || !pcOriginAt(build, ref)?.applied?.some(mark => marks.has(mark))) return build;
+  return updateOwnerOrigin(build, ref, origin => {
+    const next = { ...origin, applied: (origin.applied ?? []).filter(mark => !marks.has(mark)) };
+    if (next.applied.length === 0) delete (next as PcOrigin).applied;
+    return next;
+  });
+}
+
+/**
+ * `rank.<identity>=<rank>` (`rank.save:wis=half`, `rank.skill:insight=half`): the rank a save or skill had below
+ * proficiency when a grant raised it (15-R9, R11). It names the proficiency only, never a separate Expertise rank. The
+ * release of the last claim gives that rank back instead of none. While the value is held, one owner that still claims
+ * it carries the mark (`pcWithCarriedRanks`).
+ */
+export const PC_RANK_MARK = "rank.";
+
+const rankMarkOf = (mark: string): { identity: string; rank: PcRank } | undefined => {
+  const at = mark.lastIndexOf("=");
+  const rank = mark.slice(at + 1);
+  return mark.startsWith(PC_RANK_MARK) && at > PC_RANK_MARK.length && rank === "half" ? { identity: mark.slice(PC_RANK_MARK.length, at), rank } : undefined;
+};
+
+/** The ranks the given owners' grants raised, by training identity (`save:wis` → `half`). */
+export function pcPriorRanks(origins: Iterable<PcOrigin | undefined>): Map<string, PcRank> {
+  const ranks = new Map<string, PcRank>();
+  for (const origin of origins) {
+    for (const mark of origin?.applied ?? []) {
+      const read = rankMarkOf(mark);
+      if (read) ranks.set(read.identity, read.rank);
+    }
+  }
+  return ranks;
+}
+
+/** Whether `build` holds a save or skill identity (`save:wis`, `skill:insight`) at proficiency or above. */
+function holdsProficiency(build: PcBuild, identity: string): boolean {
+  const [category, key] = identity.split(":");
+  const rank = category === "save" ? build.saves[key as PcAbility]?.rank : category === "skill" ? build.skills[key as PcSkill]?.rank : undefined;
+  return rank === "proficient" || rank === "expertise";
+}
+
+/**
+ * `build` with each baseline rank of `stored` or `build` (`rank.` marks) on one owner that claims its value now (15-R9):
+ * an owner that leaves, or loses the grant (a changed answer, a refresh), hands it to a surviving claimant, so the last
+ * release gives the baseline back. An owner already carrying it keeps it; else the first claimant `preferred` accepts,
+ * else the first claimant. A baseline goes when no owner claims the value or the build no longer holds it at proficiency
+ * (released, or lowered or raised past it by hand and then released). `claims` is each owner's claims now (by ref);
+ * undefined when an owner cannot be read, which moves nothing.
+ */
+export function pcWithCarriedRanks(
+  stored: PcBuild | null | undefined, build: PcBuild, claims: ReadonlyMap<PcOriginRef, ReadonlySet<string>> | undefined,
+  preferred: (owner: PcTrainingOwner) => boolean = () => true,
+): PcBuild {
+  const baselines = new Map<string, string>();
+  for (const owner of [...stored ? pcTrainingOwners(stored) : [], ...pcTrainingOwners(build)]) {
+    for (const mark of owner.origin.applied ?? []) {
+      const read = rankMarkOf(mark);
+      if (read && !baselines.has(read.identity)) baselines.set(read.identity, mark);
+    }
+  }
+  if (baselines.size === 0 || !claims) return build;
+  let next = build;
+  for (const [identity, mark] of baselines) {
+    const owners = pcTrainingOwners(next);
+    const carries = (owner: PcTrainingOwner) => (owner.origin.applied ?? []).some(entry => rankMarkOf(entry)?.identity === identity);
+    const claimants = holdsProficiency(next, identity) ? owners.filter(owner => claims.get(owner.ref)?.has(identity)) : [];
+    const keeper = claimants.find(carries) ?? claimants.find(preferred) ?? claimants[0];
+    for (const owner of owners) {
+      if (owner === keeper ? carries(owner) : !carries(owner)) continue;
+      next = updateOwnerOrigin(next, owner.ref, origin => {
+        const applied = (origin.applied ?? []).filter(entry => rankMarkOf(entry)?.identity !== identity);
+        if (owner === keeper) applied.push(mark);
+        const result = { ...origin, applied };
+        if (applied.length === 0) delete (result as PcOrigin).applied;
+        return result;
+      });
+    }
+  }
+  return next;
+}
+
+/**
+ * An owner's origin with its option's attunement limit as its one `attunement.<limit>` mark (15), or none when the option
+ * grants no limit. The sheet reads the greatest held mark (`pcAttunementLimit`), so the limit goes with its owner.
+ */
+export function pcWithAttunementMark<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
+  const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK));
+  const { attunementLimit } = option.metadata;
+  const applied = attunementLimit === undefined ? kept : [...kept, `${PC_ATTUNEMENT_MARK}${attunementLimit}`];
+  if (applied.length === (origin.applied ?? []).length && applied.every((mark, index) => mark === origin.applied?.[index])) return origin;
+  const next: T = { ...origin, applied };
+  if (applied.length === 0) delete next.applied;
+  return next;
+}
 
 /** The training an origin still claims apart from its answers (`claim.` marks), by `pcTrainingMark`. */
 export const pcClaimedTraining = (origin: PcOrigin | undefined): string[] =>
@@ -1126,6 +1354,177 @@ export function pcTrainingOwners(build: PcBuild): PcTrainingOwner[] {
   ];
 }
 
+// ─── Accepted defenses and senses ─────────────────────────────────────────────
+// Each source records the actual grant, not a lookup into today's catalog. The first manual
+// value travels with every overlapping claim, so removal order cannot turn a grant into a
+// permanent manual entry. Item effects are calculated separately and never enter this list.
+const TRAIT_MARK = "trait.";
+
+// A sheet read can carry SQL NULL. A write accepts an omitted note or text.
+const writableDefense = <T extends { conditionNote?: string }>({ conditionNote, ...row }: T) =>
+  conditionNote == null ? row : { ...row, conditionNote };
+
+/** The only stat-block fields a plan may carry through a build write. */
+export function pcAcquireEntity({ abilityScores, speeds, senses, resistances, immunities, vulnerabilities, conditionImmunities }: PcAcquireEntity): PcAcquireEntity {
+  return {
+    abilityScores, speeds, ...(senses && { senses }),
+    ...(resistances && { resistances: resistances.map(writableDefense) }), ...(immunities && { immunities: immunities.map(writableDefense) }),
+    ...(vulnerabilities && { vulnerabilities: vulnerabilities.map(writableDefense) }),
+    ...(conditionImmunities && { conditionImmunities: conditionImmunities.map(writableDefense) }),
+  };
+}
+type Defense = Extract<PcBuildPatch, { kind: "defense" }>;
+type Sense = Extract<PcBuildPatch, { kind: "sense" }>;
+type Trait = Defense | Sense;
+type AcceptedTrait = (Defense & { prior?: true }) | (Sense & { prior?: string });
+
+const defenseLabels: Record<PcCatalogDefense, string> = {
+  resistances: "resistance", immunities: "immunity", vulnerabilities: "vulnerability", conditionImmunities: "immunity",
+};
+
+export function pcDefenseValue(value: PcCatalogValue): value is PcCatalogValue & { category: PcCatalogDefense } {
+  return value.category !== undefined && Object.hasOwn(defenseLabels, value.category)
+    && value.value.startsWith(`${value.category}:`) && value.value.length > value.category.length + 1;
+}
+
+export function pcTraitLabel(trait: Trait): string {
+  const label = trait.kind === "sense" ? `${titleCase(trait.sense)} ${trait.mode === "add" ? "+" : ""}${trait.distance} ft.`
+    : `${titleCase(trait.value)} ${defenseLabels[trait.category]}`;
+  return trait.conditionNote ? `${label} (${trait.conditionNote})` : label;
+}
+
+/** Only the server writes these marks. The wire validator bounds each applied mark. */
+function readTrait(mark: string): AcceptedTrait[] {
+  if (!mark.startsWith(TRAIT_MARK)) return [];
+  const trait: AcceptedTrait = JSON.parse(mark.slice(TRAIT_MARK.length));
+  return [trait];
+}
+
+const sameDefense = (a: Defense, b: Defense) => a.category === b.category && same(a.value, b.value) && a.conditionNote === b.conditionNote;
+function sameTrait(a: Trait, b: Trait): boolean {
+  if (a.grantId !== b.grantId) return false;
+  if (a.kind === "sense") return b.kind === "sense" && a.sense === b.sense && a.distance === b.distance && a.mode === b.mode && a.conditionNote === b.conditionNote;
+  return b.kind === "defense" && sameDefense(a, b) && a.choice === b.choice
+    && a.branch?.groupId === b.branch?.groupId && a.branch?.alternativeId === b.branch?.alternativeId;
+}
+
+export function pcHasDefense(entity: PcAcquireEntity, grant: Defense): boolean {
+  return !!entity[grant.category]?.some(entry => same("damageType" in entry ? entry.damageType : entry.conditionName, grant.value)
+    && (entry.conditionNote ?? undefined) === grant.conditionNote);
+}
+
+function setDefense(entity: PcAcquireEntity, grant: Defense, give: boolean): PcAcquireEntity {
+  const { category, value, conditionNote } = grant;
+  if (pcHasDefense(entity, grant) === give) return entity;
+  const note = conditionNote ? { conditionNote } : {};
+  if (category === "conditionImmunities") {
+    const rows = entity.conditionImmunities ?? [];
+    return { ...entity, conditionImmunities: give ? [...rows, { conditionName: value, ...note }]
+      : rows.filter(entry => !same(entry.conditionName, value) || (entry.conditionNote ?? undefined) !== conditionNote) };
+  }
+  const rows = entity[category] ?? [];
+  return { ...entity, [category]: give ? [...rows, { damageType: value, ...note }]
+    : rows.filter(entry => !same(entry.damageType, value) || (entry.conditionNote ?? undefined) !== conditionNote) };
+}
+
+export function pcAcceptedTraits(build: PcBuild, exceptHeldBy?: PcBuild): AcceptedTrait[] {
+  return pcTrainingOwners(build).flatMap(({ ref, origin }) => {
+    const marks = origin.applied ?? [];
+    const other = exceptHeldBy && pcOriginAt(exceptHeldBy, ref);
+    const retained = other?.catalogId === origin.catalogId ? other?.applied : undefined;
+    return marks.filter(mark => !retained?.includes(mark)).flatMap(readTrait)
+      .filter(grant => !grant.grantId || !marks.includes(PC_REPLACED_MARK + grant.grantId));
+  });
+}
+
+const senseText = (entity: PcAcquireEntity, sense: string) => entity.senses?.find(text => sensePattern(sense).test(text));
+
+function recordTrait(build: PcBuild, ref: PcOriginRef, entity: PcAcquireEntity, grant: Trait): PcBuild {
+  const others = pcAcceptedTraits(build);
+  let prior: true | string | undefined;
+  if (grant.kind === "defense") {
+    const held = others.find(other => other.kind === "defense" && sameDefense(grant, other));
+    prior = held ? held.prior : pcHasDefense(entity, grant) || undefined;
+  } else if (!grant.conditionNote) {
+    const held = others.find(other => other.kind === "sense" && !other.conditionNote && other.sense === grant.sense);
+    prior = held ? held.prior : senseText(entity, grant.sense);
+  }
+  const mark = TRAIT_MARK + JSON.stringify({ ...grant, prior });
+  return updateOwnerOrigin(build, ref, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], mark])] }));
+}
+
+/** An explicit refresh discards obsolete lines. Ordinary saves only release displaced answers. */
+function retainedTraits(build: PcBuild, refresh?: { ref: PcOriginRef; lines: PcAcquireLine[] }): PcBuild {
+  for (const { ref, origin, selections } of pcTrainingOwners(build)) {
+    if (!origin.applied?.some(mark => mark.startsWith(TRAIT_MARK))) continue;
+    const picked = (key: string, value: string) => selections.some(answer => answer.key === key && answer.selections.some(pick => pick.key === value));
+    const applied = origin.applied.filter(mark => {
+      const [grant] = readTrait(mark);
+      if (!grant) return true;
+      if (refresh?.ref === ref && !refresh.lines.some(({ apply }) => (apply?.kind === "sense" || apply?.kind === "defense") && sameTrait(grant, apply))) return false;
+      if (grant.kind === "sense") return true;
+      if (grant.branch && !picked(PC_BRANCH_CHOICE + grant.branch.groupId, grant.branch.alternativeId)) return false;
+      return !grant.choice || picked(grant.choice, `${grant.category}:${grant.value}`);
+    });
+    if (applied.length !== origin.applied.length) build = updateOwnerOrigin(build, ref, held => {
+      const next = { ...held, applied };
+      if (!applied.length) delete (next as PcOrigin).applied;
+      return next;
+    });
+  }
+  return build;
+}
+
+/** Restore a manual line verbatim. Only replace the range, leaving any qualifications intact. */
+function bestSense(sense: string, entries: Sense[], prior?: string): string | undefined {
+  if (!entries.length) return prior;
+  const pattern = sensePattern(sense);
+  const baseline = prior && pattern.exec(prior)?.[1];
+  let greatest = Number(baseline ?? 0);
+  let bonus = 0;
+  for (const grant of entries) {
+    if (grant.mode === "add") bonus += grant.distance;
+    else greatest = Math.max(greatest, grant.distance);
+  }
+  const range = greatest + bonus;
+  return prior && baseline ? prior.replace(pattern, match => match.slice(0, -baseline.length) + range) : `${sense} ${range} ft.`;
+}
+
+/** Settle only affected values. A changed or removed manual line is never overwritten by a release. */
+export function pcReconcileTraits(
+  before: PcBuild | null, state: { build: PcBuild; entity: PcAcquireEntity }, refresh?: { ref: PcOriginRef; lines: PcAcquireLine[] },
+): { build: PcBuild; entity: PcAcquireEntity } {
+  const build = retainedTraits(state.build, refresh);
+  let { entity } = state;
+  const was = before ? pcAcceptedTraits(before) : [];
+  const now = pcAcceptedTraits(build);
+  for (const grant of was) {
+    if (grant.kind === "defense" && !grant.prior && !now.some(other => other.kind === "defense" && sameDefense(grant, other))) {
+      entity = setDefense(entity, grant, false);
+    }
+  }
+  for (const grant of now) {
+    if (grant.kind === "defense" && !was.some(other => other.kind === "defense" && sameDefense(grant, other))) {
+      entity = setDefense(entity, grant, true);
+    }
+  }
+  const ranges = (traits: AcceptedTrait[]) => traits.filter((grant): grant is Sense & { prior?: string } => grant.kind === "sense" && !grant.conditionNote);
+  const oldRanges = ranges(was);
+  const newRanges = ranges(now);
+  for (const sense of new Set([...oldRanges, ...newRanges].map(entry => entry.sense))) {
+    const old = oldRanges.filter(entry => entry.sense === sense);
+    const next = newRanges.filter(entry => entry.sense === sense);
+    const prior = (old[0] ?? next[0]).prior;
+    const current = senseText(entity, sense);
+    const target = bestSense(sense, next, prior);
+    if (current === target || current !== bestSense(sense, old, prior)) continue;
+    const senses = entity.senses ?? [];
+    entity = { ...entity, senses: current === undefined ? [...senses, target!]
+      : senses.flatMap(text => text === current ? target ?? [] : text) };
+  }
+  return build === state.build && entity === state.entity ? state : { build, entity };
+}
+
 /** The catalog options `pcTrainingClaims` reads: every linked owner's. */
 export const pcTrainingOwnerIds = (build: PcBuild): number[] =>
   [...new Set(pcTrainingOwners(build).flatMap(owner => owner.origin.catalogId ?? []))];
@@ -1179,7 +1578,42 @@ function substitutePrimary(option: PcCatalogOptionDetail, grantId: string): PcCa
  */
 function substituteOpen(build: PcBuild, owner: PcOriginRef | undefined, primary: PcCatalogProficiency): boolean {
   const marks = (owner && pcOriginAt(build, owner)?.applied) ?? [];
-  return pcHoldsTraining(build, primary.kind, primary.value || primary.label) && !marks.includes(`${PC_GRANT_MARK}${primary.grantId}`);
+  return pcHoldsTraining(build, primary.kind, primary.value || primary.label) && !(primary.grantId && hasGrantMark(marks, primary.grantId));
+}
+
+/** Whether a substitute the owner answered stays its own while its trigger is gone: the option did not give the primary itself. */
+function keptSubstitute(build: PcBuild, owner: PcOriginRef | undefined, primary: PcCatalogProficiency): boolean {
+  const marks = (owner && pcOriginAt(build, owner)?.applied) ?? [];
+  return !(primary.grantId && hasGrantMark(marks, primary.grantId));
+}
+
+/**
+ * The substitute choices asked now, by key (policy 1, 15): one per named fixed grant the character held before this option
+ * gave it. Each takes one untrained value of its own destination, and two slots never take the same value. Step 09 shows
+ * these and leaves the closed ones out; the plan ignores an answer to a closed one.
+ */
+export function pcOpenSubstitutes(option: PcCatalogOptionDetail, context: PcAcquireContext): string[] {
+  const owner = pcAcquireOwner(option, context);
+  return pcAcquireChoices(option, context).flatMap(choice => {
+    if (choice.kind !== "proficiency" || !choice.substituteFor) return [];
+    const primary = substitutePrimary(option, choice.substituteFor);
+    return primary && substituteOpen(context.build, owner, primary) ? [choice.key] : [];
+  });
+}
+
+/**
+ * The substitute choices the owner answered whose trigger is gone (policy 1, 15-R3): the character no longer holds the
+ * primary. The accepted pick stays the owner's (claims, removal and Undo still read it) until the player changes or
+ * releases it; step 09 flags these keys for review instead of swapping the pick. A new pick still needs an open trigger.
+ */
+export function pcSubstitutesForReview(option: PcCatalogOptionDetail, context: PcAcquireContext): string[] {
+  const owner = pcAcquireOwner(option, context);
+  const answers = context.selections ?? ownerFeature(context.build, owner)?.choices ?? (isPcBuildOriginRef(owner) ? pcOriginAt(context.build, owner)?.choices : undefined) ?? [];
+  return pcAcquireChoices(option, { ...context, answered: true }).flatMap(choice => {
+    if (choice.kind !== "proficiency" || !choice.substituteFor || selectionsOf(choice, answers).length === 0) return [];
+    const primary = substitutePrimary(option, choice.substituteFor);
+    return primary && !substituteOpen(context.build, owner, primary) && keptSubstitute(context.build, owner, primary) ? [choice.key] : [];
+  });
 }
 
 /** The line key a fixed proficiency's grant has in its option's plan. */
@@ -1336,11 +1770,18 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       present: mark !== undefined ? applied.includes(mark) || current === distance : current !== undefined && current >= distance,
     });
   }
-  for (const [sense, distance] of Object.entries(metadata.senses ?? {})) {
-    add("sense", sense, `${titleCase(sense)} ${distance} ft.`, {
-      apply: { kind: "sense", sense, distance },
-      present: entity?.senses?.some(text => Number(sensePattern(sense).exec(text)?.[1] ?? -1) >= distance),
-    });
+  const traits = applied.flatMap(readTrait);
+  const addTrait = (apply: Trait, detail: string, level?: number) => {
+    if (apply.grantId && replaced.has(apply.grantId)) return;
+    add(apply.kind, detail, pcTraitLabel(apply), { apply, present: traits.some(entry => sameTrait(entry, apply)), level });
+  };
+  for (const [sense, distance] of Object.entries(metadata.senses ?? {})) addTrait({ kind: "sense", sense, distance }, `${sense}.${distance}`);
+  for (const [index, effect] of (metadata.senseEffects ?? []).entries()) {
+    const grantId = effect.grantId ?? `${effect.sense}-${effect.mode}-${index + 1}`;
+    addTrait({ kind: "sense", ...effect, grantId }, `${grantId}.${effect.distance}`);
+  }
+  for (const [index, grant] of (metadata.defenses ?? []).entries()) {
+    if (inSelected(selected)(grant)) addTrait({ kind: "defense", ...grant }, grant.grantId ?? `${grant.category}.${grant.value}.${index + 1}`);
   }
 
   const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
@@ -1367,7 +1808,10 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   const withClass = castsWithClass(option, entry);
   const sources = withClass ? classSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
-  const suggestions = (metadata.spellSuggestions ?? []).filter(spell => spell.mode !== "expanded" && reached(spell.level));
+  const suggestions = (metadata.spellSuggestions ?? []).filter(spell => {
+    const group = spell.spellGrant && metadata.spellGroups?.find(entry => entry.id === spell.spellGrant?.groupId);
+    return spell.mode !== "expanded" && reached(spell.level) && (!group || inSelected(selected)(group));
+  });
   const spellChoices = choices.filter(choice => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-"));
   const castingChoice = withClass ? undefined : choices.find(isCastingAbilityChoice);
   const grantsCasting = withClass ? metadata.spellcasting !== undefined
@@ -1404,17 +1848,19 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       // A typed fallback answer is written to its destination, trimmed and checked (design §2). Other notes grant nothing.
       if (choice.training) {
         const { kind: category } = choice.training;
-        typedAnswers(choice, selections, owner ? pcOriginAt(build, owner) : undefined).slice(0, choice.training.count).forEach(text => {
-          const value = pcTypedFallback(category, text, PC_LIMITS.label);
-          if (value) addTo(category, value, value, `choice.${choice.key}.${pcTrainingKey(value)}`, choice.level);
-        });
+        // Real, distinct values first, then the quota (09-R1): a repeat or a typo never uses up a place.
+        pcTypedAnswer(category, typedAnswers(choice, selections, owner ? pcOriginAt(build, owner) : undefined), choice.training.count).entries
+          .forEach(({ value, key }) => addTo(category, value, value, `choice.${choice.key}.${key}`, choice.level));
       }
       continue;
     }
     if (isCastingAbilityChoice(choice)) continue;
     // A substitute is asked only when the character already had its primary grant before this option gave it.
     const primary = choice.kind === "proficiency" && choice.substituteFor ? substitutePrimary(option, choice.substituteFor) : undefined;
-    if (choice.kind === "proficiency" && choice.substituteFor && (!primary || !substituteOpen(build, owner, primary))) continue;
+    // A replay of stored answers (`answered`) keeps a substitute already taken after its trigger goes (15-R3). One the
+    // option's own grant closed was never taken.
+    if (choice.kind === "proficiency" && choice.substituteFor
+      && (!primary || (!substituteOpen(build, owner, primary) && !(context.answered && keptSubstitute(build, owner, primary) && selectionsOf(choice, selections).length > 0)))) continue;
     if (choice.kind === "spell" && !spellChoices.includes(choice)) continue;
     let picks = selectionsOf(choice, selections);
     const at = (value: string | number) => `choice.${choice.key}.${value}`;
@@ -1483,9 +1929,15 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         break;
       }
       case "proficiency":
-        kind = "training";
+        kind = choice.values.length && choice.values.every(pcDefenseValue) ? "defense" : "training";
+        if (kind === "defense" && (picks.length > choice.count || new Set(picks.map(pick => pick.key)).size !== picks.length)) picks = [];
         picks = picks.filter(pick => {
           const value = choice.values.find(entry => entry.value === pick.key);
+          if (value && pcDefenseValue(value)) {
+            const { category } = value;
+            addTrait({ kind: "defense", category, value: value.value.slice(category.length + 1), choice: choice.key, branch: choice.branch }, at(pick.key), choice.level);
+            return true;
+          }
           const typed = value && pcTypedTraining(value);
           if (!typed) {
             // An older untyped value goes where its choice says: a save to saves (07-F002), anything else to its list.
@@ -1696,6 +2148,8 @@ function isPoolOf(pool: PcPoolDefinition, option: PcCatalogOptionDetail, resourc
 
 /** The catalog data a plan line names but does not hold. */
 export interface PcAcquireData {
+  /** The server records who awarded the actual copy, never a preview's temporary ID. */
+  recordAwards?: boolean;
   options: ReadonlyMap<number, PcCatalogOptionDetail>;
   /** By line key. */
   spells: ReadonlyMap<string, Omit<PcSpell, "id" | "availability">>;
@@ -1753,6 +2207,7 @@ export function applyAcquireLines(
     return id;
   };
 
+  const rankMarks: string[] = [];
   for (const { key, apply, alreadyPresent } of lines) {
     if (!apply || alreadyPresent) continue;
     switch (apply.kind) {
@@ -1760,15 +2215,19 @@ export function applyAcquireLines(
         editClass(entry => ({ ...entry, hitDie: apply.hitDie }));
         break;
       case "classRules":
-        editClass(entry => withRules(entry, apply.block, apply.spellcasting));
+        editClass(entry => withRules(entry, apply.block, apply.spellcasting, option.metadata.arcaneRecovery));
         break;
       case "save":
+        // A half rank set by hand comes back when the grant goes (15-R9).
+        if (build.saves[apply.ability]?.rank === "half") rankMarks.push(`${PC_RANK_MARK}save:${apply.ability}=half`);
         build = { ...build, saves: { ...build.saves, [apply.ability]: { ...build.saves[apply.ability], rank: "proficient" } } };
         break;
       case "skill": {
         // Expertise needs the proficiency: one the confirmed lines left out is not raised.
         const rank = build.skills[apply.skill]?.rank;
         if (apply.rank === "expertise" && rank !== "proficient" && rank !== "expertise") break;
+        // A half rank set by hand comes back when the proficiency goes (15-R11). An Expertise line raises no baseline.
+        if (!apply.rank && rank === "half") rankMarks.push(`${PC_RANK_MARK}skill:${apply.skill}=half`);
         build = { ...build, skills: { ...build.skills, [apply.skill]: { ...build.skills[apply.skill], rank: apply.rank ?? "proficient" } } };
         break;
       }
@@ -1794,10 +2253,9 @@ export function applyAcquireLines(
           });
         }
         break;
+      case "defense":
       case "sense":
-        entity = { ...entity, senses: [
-          ...(entity.senses ?? []).filter(text => !sensePattern(apply.sense).test(text)), `${apply.sense} ${apply.distance} ft.`,
-        ] };
+        if (owner) build = recordTrait(build, owner, entity, apply);
         break;
       case "abilityIncrease":
         if (!owner) break;
@@ -1816,15 +2274,20 @@ export function applyAcquireLines(
         const id = data.newId("feature") as PcFeatureId;
         const isOwner = apply.optionId === option.id;
         const grantClass = isPcOriginKind(option.kind) ? classId : ownerFeature(build, owner)?.classId;
-        const featureClassId = isOwner ? undefined : pcGrantClassId(option.kind, detail.kind, grantClass);
+        const resourceClass = detail.metadata.consumes?.length || detail.metadata.resources?.length ? (isOwner ? classId : grantClass) : undefined;
+        const featureClassId = isOwner ? resourceClass : pcGrantClassId(option.kind, detail.kind, grantClass) ?? resourceClass;
         // A pick of a class's, subclass's, species' or background's choice names that choice (10-r7).
         const pickPrefix = `${option.id}:feature:choice.`;
         const choice = isPcBuildOriginRef(owner) && key.startsWith(pickPrefix) && key.endsWith(`.${apply.optionId}`)
           ? key.slice(pickPrefix.length, key.length - `.${apply.optionId}`.length) : undefined;
         const walk = detail.kind === "lineage" ? detail.metadata.speeds?.walk : undefined;
-        const source = walk !== undefined && entity.speeds.walk === walk
+        // A granted feature carries its own option's attunement limit from creation (15-R1): no request of its own needed.
+        const source = pcWithFeatureMarks(walk !== undefined && entity.speeds.walk === walk
           ? { ...pcCatalogOrigin(detail), applied: [`speed.walk.${walk}`] }
-          : pcCatalogOrigin(detail);
+          : pcCatalogOrigin(detail), detail);
+        if (data.recordAwards && owner && !isOwner && !key.startsWith(pickPrefix)) {
+          source.applied = [...source.applied ?? [], PC_AWARD_MARK + owner];
+        }
         build = { ...build, features: [...build.features, {
           id, name: detail.name, source, category: PC_KIND_CATEGORY[detail.kind],
           ...(apply.level !== undefined ? { level: apply.level } : {}),
@@ -1866,7 +2329,7 @@ export function applyAcquireLines(
         // A class resource belongs to the feature it is named after: Rages to Rage.
         const granted = new Set(option.references.map(reference => reference.option.id));
         const feature = ownerFeature(build, owner) ?? build.features.find(candidate => candidate.source.catalogId !== undefined
-          && granted.has(candidate.source.catalogId)
+          && candidate.classId === classId && granted.has(candidate.source.catalogId)
           && (same(candidate.source.name, resource.label) || same(`${candidate.source.name}s`, resource.label)));
         build = { ...build, features: replaceWhere(build.features, candidate => candidate === feature && !candidate.poolIds?.includes(id),
           candidate => ({ ...candidate, poolIds: [...candidate.poolIds ?? [], id] })) };
@@ -1878,11 +2341,14 @@ export function applyAcquireLines(
   const appliedLines = lines.filter(line => line.apply && !line.alreadyPresent);
   const applied = new Set(appliedLines.map(line => line.key));
   const marks = [...option.metadata.proficiencies ?? [], ...option.metadata.startingProficiencies ?? [], ...option.metadata.multiclassProficiencies ?? []]
-    .flatMap(entry => entry.grantId && applied.has(fixedLineKey(option, entry)) ? [`${PC_GRANT_MARK}${entry.grantId}`] : []);
+    .flatMap(entry => entry.grantId && applied.has(fixedLineKey(option, entry)) ? [pcGrantMark({ ...entry, grantId: entry.grantId })] : []);
+  marks.push(...rankMarks);
   if (owner && marks.length > 0) {
     build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], ...marks])] }));
   }
   if (owner) build = pcWithOwnershipMarks(build, owner, prior, appliedLines.filter(line => pcTrainingMark(line.apply) !== undefined));
+  // The option's attunement limit is its owner's while held (15). An owner of another option is never marked.
+  if (owner && pcOriginAt(build, owner)?.catalogId === option.id) build = updateOwnerOrigin(build, owner, origin => pcWithAttunementMark(origin, option));
   // A casting ability answered after the option's own spell source was made (its spells added before the answer) reaches
   // that source, which had none: with or without lines, so the answer alone repairs it. An ability the source holds stays.
   const answered = option.choices.some(choice => isCastingAbilityChoice(choice) && selectionsOf(choice, selections).length > 0);
@@ -1904,7 +2370,7 @@ export function applyAcquireLines(
     const offered = !held && lines.some(line => line.apply?.kind === "abilityIncrease" && line.apply.mark.startsWith("fixed."));
     if (changed && lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details, offered));
   }
-  return { build: withoutPoolLinks(build, lostBuiltInPools(context.build, build)), entity };
+  return pcReconcileTraits(context.build, { build: linkCosts(context.build, withoutLostPoolLinks(context.build, build)), entity });
 }
 
 // ─── Refreshing an origin ─────────────────────────────────────────────────────
@@ -1915,13 +2381,13 @@ const refreshedOrigin = (option: PcCatalogOptionDetail, { applied, custom }: PcO
 
 /** A held class, subclass, species or background at its option's current version, with its stored answers or the ones that still fit (`choices`). */
 const refreshedBuildOrigin = (option: PcCatalogOptionDetail, origin: PcBuildOrigin, choices?: PcFeatureChoice[]): PcBuildOrigin =>
-  ({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: origin.catalogId === undefined ? [] : choices ?? origin.choices });
+  pcWithAttunementMark({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: origin.catalogId === undefined ? [] : choices ?? origin.choices }, option);
 
 /** The player's own text stays in `paragraphs`, beside the new acquired text. */
 function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]): PcFeature {
   const acquired = pcCatalogParagraphs(option);
   return {
-    ...feature, choices, source: refreshedOrigin(option, feature.source),
+    ...feature, choices, source: pcWithFeatureMarks(refreshedOrigin(option, feature.source), option),
     name: feature.name === feature.source.name ? option.name : feature.name,
     ...(feature.sourceParagraphs ? { sourceParagraphs: acquired } : { paragraphs: acquired }),
   };
@@ -1938,14 +2404,16 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
   const granted = pcPicksNowGranted(build, ref, option);
   const { kind, id } = parsePcOriginRef(ref);
   const { metadata } = option;
-  const classId = kind === "class" || kind === "subclass" ? id : undefined;
+  const classId = kind === "class" || kind === "subclass" ? id : ownerFeature(build, ref)?.classId;
   const single = kind === "pool" || kind === "spellSource";
   const follows = (linked: PcClassId | undefined) => linked === undefined || classId === undefined || linked === classId;
 
+  const obsolete = new Set<string>();
   const pools = build.pools.map(pool => {
     if (pool.source.catalogId !== option.id || (single ? kind !== "pool" || pool.id !== id : !follows(pool.scaling?.classId))) return pool;
     const source = refreshedOrigin(option, pool.source);
     const resource = metadata.resources?.find(entry => entry.key === pool.resourceKey);
+    if (!resource && pool.scaling && pool.resourceKey !== undefined) obsolete.add(pool.id);
     if (!resource || !pool.scaling) return { ...pool, source };
     const owner = pool.scaling.classId ?? classId as PcClassId | undefined ?? owningClass(option, { build })?.id;
     if ("by" in resource.capacity && resource.capacity.by === "classLevel" && !owner) return { ...pool, source };
@@ -1956,17 +2424,17 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
     if (source.origin.catalogId !== option.id || (single ? kind !== "spellSource" || source.id !== id : !follows(source.classId))) return source;
     return { ...source, origin: refreshedOrigin(option, source.origin), ...(ability && source.classId === undefined ? { ability } : {}) };
   });
-  const next = { ...build, pools, spellSources };
+  const next = withoutPoolLinks({ ...build, pools: pools.filter(pool => !obsolete.has(pool.id)), spellSources }, obsolete);
   if (single) return next;
   const withClasses = (classes: PcClass[]): PcBuild => {
     const refreshed = withPicksAsGrants({ ...next, classes }, ref, granted);
-    return withoutPoolLinks(refreshed, lostBuiltInPools(build, refreshed));
+    return linkCosts(build, withoutLostPoolLinks(build, refreshed));
   };
   switch (kind) {
     case "class":
       return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
         const refreshed = { ...entry, origin: refreshedBuildOrigin(option, entry.origin, choices), hitDie: metadata.hitDie?.faces ?? entry.hitDie };
-        return !metadata.spellcasting && castsBySubclassName(entry) ? refreshed : withRules(refreshed, "spellcasting", metadata.spellcasting);
+        return !metadata.spellcasting && castsBySubclassName(entry) ? refreshed : withRules(refreshed, "spellcasting", metadata.spellcasting, metadata.arcaneRecovery);
       }));
     case "subclass":
       return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
@@ -1981,11 +2449,34 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
       return held ? { ...next, [kind]: refreshedBuildOrigin(option, held, choices) } : next;
     }
     default:
-      return { ...next, features: replaceWhere(build.features, feature => feature.id === id, feature => refreshedFeature(feature, option, choices ?? feature.choices)) };
+      return linkCosts(build, { ...next, features: replaceWhere(next.features, feature => feature.id === id,
+        feature => refreshedFeature(feature, option, choices ?? feature.choices)) });
   }
 }
 
 // ─── Removing a class ─────────────────────────────────────────────────────────
+
+/** Removing a feature or untracking a hidden cost can omit its last linked pool. The class or species still owns it. */
+function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
+  const kept = new Set(next.pools.map(pool => pool.id));
+  const omitted = previous.pools.filter(pool => !kept.has(pool.id));
+  if (!omitted.length) return next;
+  const costs = new Set(previous.features.flatMap(feature => {
+    const borrowed = pcCostPools(previous, feature);
+    return feature.poolIds?.filter(id => borrowed.has(id)) ?? [];
+  }));
+  const missing = omitted.filter(pool => {
+    if (!costs.has(pool.id)) return false;
+    const entry = next.classes.find(candidate => candidate.id === pool.scaling?.classId);
+    const owner = pool.source.catalogId;
+    if (entry ? entry.origin.catalogId !== owner && entry.subclass?.catalogId !== owner : next.species?.catalogId !== owner) return false;
+    const { scaling } = pool;
+    if (scaling?.kind !== "table") return true;
+    const level = scaling.by === "classLevel" ? entry?.level : next.classes.reduce((sum, candidate) => sum + candidate.level, 0);
+    return !!level && scaling.table[Math.min(level, scaling.table.length) - 1] > 0;
+  });
+  return missing.length ? { ...next, pools: [...next.pools, ...missing] } : next;
+}
 
 /**
  * Settles what a removed class leaves behind, so the build stays valid. Uses acquired with the class (or
@@ -1995,6 +2486,8 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
  * the pools that went, also built-in ones such as spell slots, are dropped.
  */
 export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, entity: DnD5eEntityDetails): PcBuild {
+  // Settle direct Compendium links after restoring omitted counters, even on saves without acquire requests.
+  next = linkCosts(previous, previous ? keepConsumedPools(previous, next) : next);
   if (!previous) return next;
   const current = new Map(next.classes.map(entry => [entry.id, entry]));
   const before = new Map(previous.classes.map(entry => [entry.id, entry]));
@@ -2048,7 +2541,7 @@ const clampScore = (score: number) => Math.min(30, Math.max(1, score));
  * A feature with what only it owns: the spell sources it grants and manual pools nothing else refers to
  * (the shared twin of the sheet's own removal, for a part the save takes away).
  */
-function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
+export function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
   const feature = build.features.find(entry => entry.id === id);
   if (!feature) return build;
   const features = build.features.filter(entry => entry.id !== id);
@@ -2059,7 +2552,8 @@ function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
     .map(attack => attack.featureId === id ? { ...attack, featureId: undefined } : attack);
   const used = new Set<string>([...features.flatMap(entry => entry.poolIds ?? []),
     ...spellSources.flatMap(source => source.spells.flatMap(spell => spell.freeUsePoolId ? [spell.freeUsePoolId] : []))]);
-  const owned = new Set<string>(feature.poolIds ?? []);
+  const borrowed = pcCostPools(build, feature);
+  const owned = new Set<string>(feature.poolIds?.filter(id => !borrowed.has(id)) ?? []);
   return { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) };
 }
 
@@ -2213,11 +2707,14 @@ export function pcStandardIncreaseMarks(origin: PcOrigin, option: PcCatalogOptio
   return standardIncreases(origin, option);
 }
 
-/** An option's fixed grants with a `grantId`, by the ownership mark (`grant.<grantId>`) applying them leaves. */
-export function pcGrantMarks(option: PcCatalogOptionDetail): { mark: string; grant: PcCatalogProficiency }[] {
+/**
+ * An option's fixed grants with a `grantId`, by the ownership mark applying them leaves (`grant.<grantId>=<identity>`)
+ * and the one accepting them as a second claim leaves (`share.`, Q57).
+ */
+export function pcGrantMarks(option: PcCatalogOptionDetail): { mark: string; share: string; grant: PcCatalogProficiency }[] {
   const { metadata } = option;
   return [...metadata.proficiencies ?? [], ...metadata.startingProficiencies ?? [], ...metadata.multiclassProficiencies ?? []]
-    .flatMap(grant => grant.grantId ? [{ mark: `${PC_GRANT_MARK}${grant.grantId}`, grant }] : []);
+    .flatMap(grant => grant.grantId ? [{ mark: pcGrantMark({ ...grant, grantId: grant.grantId }), share: pcShareMark({ ...grant, grantId: grant.grantId }), grant }] : []);
 }
 
 /**

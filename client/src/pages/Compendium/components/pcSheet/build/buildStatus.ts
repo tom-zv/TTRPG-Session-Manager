@@ -3,6 +3,7 @@ import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcL
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { isPcOriginKind, pcAcquireOwner, pcChoiceDefinition, pcFeatureChoiceAnswered, pcManualClassPool, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { pcTypedAnswer } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { asiFeatId, pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
 import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
@@ -221,6 +222,25 @@ const storedValues = (choice: PcCatalogChoice, answer: PcFeatureChoice) => answe
 /** The kinds a half-answered stored choice reopens with its picks: those drawn as picks in a chooser. */
 const PICKED = new Set<PcCatalogChoice["kind"]>(["skill", "proficiency", "expertise", "feat", "optionalFeature", "spell", "lineage", "variant", "catalog"]);
 
+type TypedChoice = Extract<PcCatalogChoice, { kind: "manual" }> & { training: NonNullable<Extract<PcCatalogChoice, { kind: "manual" }>["training"]> };
+const isTypedTraining = (choice: PcCatalogChoice): choice is TypedChoice => choice.kind === "manual" && choice.training !== undefined;
+
+/**
+ * The values a typed training choice still holds (Q39): the checked values of its stored answer and of its `choice.<key>.<text>`
+ * marks, as the server reads them (`pcTypedFallback`, one value each, no repeats, at most the choice's count). Text that is not
+ * a real value of its destination (a skill that does not exist, a blank) holds nothing, so it never closes the choice.
+ */
+export function typedTrainingValues(option: PcCatalogOptionDetail, choice: TypedChoice, build: PcBuild): string[] {
+  const entry = option.kind === "class" ? build.classes.find(candidate => candidate.origin.catalogId === option.id)
+    : option.kind === "subclass" ? build.classes.find(candidate => candidate.subclass?.catalogId === option.id) : undefined;
+  const owner = pcAcquireOwner(option, { build, classId: entry?.id });
+  const prefix = `choice.${choice.key}.`;
+  const marks = ((owner && pcOriginAt(build, owner)?.applied) ?? []).filter(mark => mark.startsWith(prefix)).map(mark => mark.slice(prefix.length));
+  const stored = storedAnswersOf(build, option).find(answer => answer.key === choice.key)?.selections.flatMap(pick => (pick.label || pick.key).split(/\r?\n/)) ?? [];
+  // The same real, distinct values the draft and the plan count (09-R1), the quota after validating.
+  return pcTypedAnswer(choice.training.kind, [...stored, ...marks], choice.training.count).entries.map(entry => entry.text);
+}
+
 /**
  * What a held class's, subclass's, species' or background's own record answers a choice with where it stored no answer
  * (10-r7, "Stored origins with no entry for a choice"): increase and typed marks, the features that are a choice's own
@@ -276,12 +296,15 @@ const storedEntry = (build: PcBuild, option: PcCatalogOptionDetail, choice: PcCa
  */
 export function originChoiceAnswered(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build: PcBuild): boolean {
   if (outsideNoted(build, option, choice)) return false;
+  // A typed training choice is answered by its count of real values, not by any note kept under its key (Q39).
+  if (isTypedTraining(choice)) return typedTrainingValues(option, choice, build).length >= choice.training.count;
   return storedEntry(build, option, choice).filled !== undefined || recordOf(option, choice, build).answered;
 }
 
 /** What a held origin's answered choice gave, as its row reads it: the stored answer, or the record its kind keeps. */
 function originChoiceValues(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build: PcBuild): string[] {
   if (!originChoiceAnswered(option, choice, build)) return [];
+  if (isTypedTraining(choice)) return typedTrainingValues(option, choice, build);
   const { filled } = storedEntry(build, option, choice);
   return filled ? storedValues(choice, filled) : recordOf(option, choice, build).values;
 }
@@ -289,6 +312,11 @@ function originChoiceValues(option: PcCatalogOptionDetail, choice: PcCatalogChoi
 /** A held origin's choices left half answered: the picks each stored answer holds, as its chooser makes them, for the kinds drawn as picks. */
 function originPartials(option: PcCatalogOptionDetail, choices: readonly PcCatalogChoice[], build: PcBuild): Record<string, ChoicePick[]> {
   return Object.fromEntries(choices.flatMap(choice => {
+    if (isTypedTraining(choice) && !outsideNoted(build, option, choice) && !originChoiceAnswered(option, choice, build)) {
+      // The values a half-answered typed choice still holds reopen as its text, so the other answer stays across a reload (Q39).
+      const held = typedTrainingValues(option, choice, build);
+      return held.length > 0 ? [[choice.key, held.map(value => ({ key: value, label: value }))] as const] : [];
+    }
     if (!PICKED.has(choice.kind) || outsideNoted(build, option, choice) || originChoiceAnswered(option, choice, build)) return [];
     const picks = storedEntry(build, option, choice).partial?.selections ?? [];
     return picks.length > 0 ? [[choice.key, picks] as const] : [];
@@ -513,6 +541,15 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       if (ruleAside.has(key)) setAside.push(found);
       else decisions.push(found);
     }
+    // A substitute kept while the training it replaces is gone (policy 1, 09-R3) stays as picked, and stays open for review on the
+    // stop that asked it until the character holds that training again or the player takes the pick away: never done, never swapped.
+    const reviewKeys = new Set(node.review);
+    for (const choice of [...node.choices, ...node.earlierChoices]) {
+      if (!reviewKeys.has(choice.key) || choice.kind !== "proficiency") continue;
+      const stop = feature ? featureStop(feature) : option.kind === "species" || option.kind === "background" ? "origin"
+        : item.classId !== undefined ? atClassLevel(item.classId, choice.level ?? (option.kind === "class" ? 1 : ownLevel ?? 1)) : "origin";
+      decisions.push({ kind: "manual", key: `${stop}:review:${feature?.id ?? option.id}:${choice.key}`, stop, label: choice.label, source: option.name, item, choice });
+    }
     // A held class, subclass, species or background asks its typed choices too, open until the origin keeps an answer.
     if (!feature && isPcOriginKind(option.kind)) {
       for (const choice of [...node.choices, ...node.earlierChoices]) {
@@ -531,7 +568,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       const seen = new Set<string>();
       const stored = storedAnswersOf(build, option);
       for (const choice of [...node.choices, ...node.earlierChoices]) {
-        if (seen.has(choice.key) || !isAnswered(option, choice)) continue;
+        if (seen.has(choice.key) || !isAnswered(option, choice) || reviewKeys.has(choice.key)) continue;
         seen.add(choice.key);
         // A class's spells with no stored answer are one list across its levels: which level took which is not known, so
         // no level lists them. A stored answer says which choice took them.
@@ -546,7 +583,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     }
     if (feature && fromOrigin) {
       for (const choice of feature.choices) {
-        if (choice.selections.length === 0) continue;
+        if (choice.selections.length === 0 || reviewKeys.has(choice.key)) continue;
         // With its choice, so Origin names it by the rule its open row followed ("High Elf · Skill proficiency").
         const asked = [...node.choices, ...node.earlierChoices].find(entry => entry.key === choice.key);
         // An ability its spell source never took is asked again below, not answered (P7-origin-R1).

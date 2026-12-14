@@ -1,5 +1,6 @@
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
+import { pcTypedAnswer, pcTypedLines, pcTypedMessage } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import type { AcquireAnswers, AcquireNode, AcquirePreview } from "../features/acquireDraft.js";
 import type { ChoiceDraft, Pick } from "../features/choosers/draft.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
@@ -121,7 +122,16 @@ export function describeAnswer(choice: PcCatalogChoice, draft: ChoiceDraft | und
   if (!draft) return none;
   if (choice.kind === "manual") {
     const text = draft.text?.trim() ?? "";
-    return text ? { text, done: true } : none;
+    if (!text) return none;
+    // A typed training answer is done with its count of real values, one per line; any other text is one note.
+    const { training } = choice;
+    if (!training) return { text, done: true };
+    const { entries, invalid } = pcTypedAnswer(training.kind, pcTypedLines(text), training.count);
+    const shown = entries.map(entry => entry.text).join(", ");
+    return {
+      text: [shown, invalid.length > 0 ? pcTypedMessage(training.kind) : undefined, training.count > 1 && entries.length > 0 ? `${entries.length} of ${training.count}` : undefined].filter(Boolean).join(" · "),
+      done: entries.length >= training.count && invalid.length === 0,
+    };
   }
   if (choice.kind === "weightedAbility") {
     const weights = choice.distributions[Math.min(draft.distribution ?? 0, choice.distributions.length - 1)];
@@ -154,12 +164,15 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
       const error = node.errors[choice.key];
       const label = choiceRowLabel(choice, node.option.name);
       const has = heldByBuild(preview.build, draft?.picks ?? []);
+      // A substitute whose trigger is gone keeps its pick (policy 1) but asks to be looked at: no silent swap, no silent "done".
+      const review = node.review.includes(choice.key) && answer.text !== "Not chosen";
       return {
         key: `${node.id}:${choice.key}`,
         label,
         ...(label === choice.label ? { note: node.option.name } : {}),
-        answer: error && answer.text !== "Not chosen" ? `${answer.text} · Check this choice` : answer.text,
-        state: answer.done && !error ? "done" : "open",
+        answer: error && answer.text !== "Not chosen" ? `${answer.text} · Check this choice`
+          : review ? `${answer.text} · Needs review: the training this replaces is no longer held` : answer.text,
+        state: answer.done && !error && !review ? "done" : "open",
         workspace: (
           <ChoiceChooser
             definition={choice}
@@ -170,7 +183,9 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             anyAbility={anyAbility?.(choice, node)}
             heldSpells={[...heldSpells ?? [], ...has.spells]}
             held={has.held}
-            disabled={disabled}
+            build={preview.build}
+            // The kept pick waits for its trigger (policy 1): no replacement while it is gone.
+            disabled={disabled || node.review.includes(choice.key)}
             owner={node.option}
           />
         ),

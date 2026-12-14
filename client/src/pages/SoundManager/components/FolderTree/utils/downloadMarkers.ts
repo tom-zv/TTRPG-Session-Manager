@@ -62,15 +62,25 @@ export function hasActiveDownloadIn(
   foldersById: ReadonlyMap<number, Folder>,
   folderId: number
 ): boolean {
-  return Object.entries(progress).some(([folderKey, jobs]) => {
-    if (!Object.values(jobs).some(entry => !entry.complete && !entry.jobError && !entry.endedWhileDisconnected)) {
-      return false;
-    }
-    const seen = new Set<number>();
-    for (let id: number | null | undefined = Number(folderKey); id != null && !seen.has(id); id = foldersById.get(id)?.parentId) {
-      if (id === folderId) return true;
-      seen.add(id);
-    }
-    return false;
-  });
+  return Object.entries(progress).some(([folderKey, jobs]) =>
+    Object.values(jobs).some(entry => !entry.complete && !entry.jobError && !entry.endedWhileDisconnected)
+    && isWithin(foldersById, Number(folderKey), folderId));
+}
+
+/** The folders with download progress (running or failed) that are `folderId` or below it. */
+export function downloadFoldersIn(
+  progress: NestedProgressMap,
+  foldersById: ReadonlyMap<number, Folder>,
+  folderId: number
+): number[] {
+  return Object.keys(progress).map(Number).filter(id => isWithin(foldersById, id, folderId));
+}
+
+function isWithin(foldersById: ReadonlyMap<number, Folder>, start: number, folderId: number): boolean {
+  const seen = new Set<number>();
+  for (let id: number | null | undefined = start; id != null && !seen.has(id); id = foldersById.get(id)?.parentId) {
+    if (id === folderId) return true;
+    seen.add(id);
+  }
+  return false;
 }

@@ -7,10 +7,12 @@ import {
   applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
   pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
-  pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue,
+  pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
+  pcFeatureChoiceAnswered, pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks, pcWithShareMarks,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
-import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
+import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, validatePcBuild } from "./pcSheet.js";
+import { pcWithoutReleasedTraining } from "./pcChangePlan.js";
 
 const entity: DnD5eEntityDetails = {
   templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
@@ -526,6 +528,17 @@ describe("a feature and a spell that use a built-in pool the change takes away",
     expect(after.spellSources[0].spells).toEqual([{ id: "shield", name: "Shield", level: 1, availability: "preparable" }]);
   });
 
+  test("refresh takes the catalog capability even after a rename and removes only the lost tracker on revocation", () => {
+    const renamed = { ...wizard, name: "Hedge Mage", metadata: { ...wizard.metadata, arcaneRecovery: true } };
+    const learned = acquire(renamed, build, { classId: ID }).build;
+    const kept = refreshPcOrigin(learned, `class:${ID}`, renamed)!;
+    expect(kept.features[0].poolIds).toEqual([uses, "slot:1", "own"]);
+    expect(kept.spellSources[0].spells[0].freeUsePoolId).toBe(uses);
+    const lost = refreshPcOrigin(kept, `class:${ID}`, wizard)!;
+    expect(lost.features[0].poolIds).toEqual(["slot:1", "own"]);
+    expect(lost.spellSources[0].spells[0].freeUsePoolId).toBeUndefined();
+  });
+
   test("a link that was already broken is left for validation to refuse", () => {
     const broken = { ...build, features: [{ ...build.features[0], poolIds: ["slot:9" as const] }] };
     expect(validatePcBuild(refreshPcOrigin(broken, `class:${ID}`, wizard)!)).toContainEqual(expect.objectContaining({ field: "features.poolIds" }));
@@ -668,13 +681,14 @@ describe("species and lineage walking speed marks (P8-speed)", () => {
   const dragonborn = option(61, "species", "Dragonborn", { metadata: { speeds: { walk: 30 }, senses: { darkvision: 60 } } });
   const dwarf = option(62, "species", "Dwarf", { metadata: { speeds: { walk: 25 } } });
   const elf = option(63, "species", "Elf", { metadata: { speeds: { walk: 30 }, senses: { darkvision: 60 } } });
+  const darkvision = expect.stringMatching(/^trait\..*darkvision/);
   const woodElf = option(64, "lineage", "Elf – Wood Elf Lineage", { metadata: { speeds: { walk: 35 } } });
 
   test("applying a species' walking speed records speed.walk.<distance> and stops re-offering it when walk is raised to 40", () => {
     const start: PcBuild = { ...initialPcBuild(entity), species: { name: "Dragonborn", catalogId: dragonborn.id, choices: [] } };
     const first = acquire(dragonborn, start, { entity: { ...entity, speeds: { walk: 25 } }, characterLevel: 1 });
     expect(first.entity.speeds.walk).toBe(30);
-    expect(first.build.species?.applied).toEqual(["speed.walk.30"]);
+    expect(first.build.species?.applied).toEqual(["speed.walk.30", darkvision]);
 
     const raised = { ...entity, speeds: { walk: 40 } };
     expect(fresh(dragonborn, first.build, { entity: raised, characterLevel: 1 }).filter(line => line.kind === "speed")).toEqual([]);
@@ -710,7 +724,7 @@ describe("species and lineage walking speed marks (P8-speed)", () => {
     const withElf = acquire(elf, { ...initialPcBuild(entity), species: { name: "Elf", catalogId: elf.id, choices: [], applied: ["speed.walk.30"] } }, { characterLevel: 1 });
     const withWoodElf = acquire(woodElf, withElf.build, { entity: withElf.entity, characterLevel: 1 });
     expect(withWoodElf.entity.speeds.walk).toBe(35);
-    expect(withWoodElf.build.species?.applied).toEqual(["speed.walk.30"]);
+    expect(withWoodElf.build.species?.applied).toEqual(["speed.walk.30", darkvision]);
     const lineageFeature = withWoodElf.build.features.find(feature => feature.source.catalogId === woodElf.id);
     expect(lineageFeature?.source.applied).toEqual(["speed.walk.35"]);
 
@@ -742,7 +756,7 @@ describe("species and lineage walking speed marks (P8-speed)", () => {
     });
     const acceptedFast = acquire(faster, refreshedFast, { entity, characterLevel: 1 });
     expect(acceptedFast.entity.speeds.walk).toBe(35);
-    expect(acceptedFast.build.species?.applied).toEqual(["fixed.str", "choice.lang.draconic", "speed.walk.35"]);
+    expect(acceptedFast.build.species?.applied).toEqual(["fixed.str", "choice.lang.draconic", "speed.walk.35", darkvision]);
     expect(acceptedFast.build.features[0]?.source.applied).toEqual(["speed.walk.35"]);
 
     const reverted = { ...dragonborn, metadata: { ...dragonborn.metadata, speeds: { walk: 30 } } };
@@ -753,7 +767,7 @@ describe("species and lineage walking speed marks (P8-speed)", () => {
     });
     const acceptedBack = acquire(reverted, refreshedBack, { entity: acceptedFast.entity, characterLevel: 1 });
     expect(acceptedBack.entity.speeds.walk).toBe(30);
-    expect(acceptedBack.build.species?.applied).toEqual(["fixed.str", "choice.lang.draconic", "speed.walk.30"]);
+    expect(acceptedBack.build.species?.applied).toEqual(["fixed.str", "choice.lang.draconic", darkvision, "speed.walk.30"]);
     expect(acceptedBack.build.features[0]?.source.applied).toEqual(["speed.walk.35"]);
   });
 
@@ -794,7 +808,7 @@ describe("species and lineage walking speed marks (P8-speed)", () => {
     const refreshedFast = refreshPcOrigin(withExtraMark, `feature:${lineageId}`, fasterLineage)!;
     const acceptedFast = acquire(fasterLineage, refreshedFast, { entity: withWoodElf.entity, characterLevel: 1 });
     expect(acceptedFast.entity.speeds.walk).toBe(40);
-    expect(acceptedFast.build.species?.applied).toEqual(["speed.walk.30"]);
+    expect(acceptedFast.build.species?.applied).toEqual(["speed.walk.30", darkvision]);
     expect(acceptedFast.build.features.find(feature => feature.id === lineageId)?.source.applied).toEqual(["fixed.wis", "speed.walk.40"]);
 
     const refreshedBack = refreshPcOrigin(acceptedFast.build, `feature:${lineageId}`, woodElf)!;
@@ -1067,6 +1081,45 @@ describe("training by destination (02)", () => {
     expect(offered(held(rogue), ["Thieves' Tools"])).toEqual(["tool:thieves-tools"]);
   });
 
+  test("thieves' tools already at Expertise are not offered again, unless the answer being edited raised them (09-R5)", () => {
+    const thieves = typed("tool", "thieves-tools", "Thieves' Tools");
+    const rogue = option(71, "background", "Sneak 2", { choices: [{ key: "expertise-1", label: "Expertise", kind: "expertise", count: 1, values: [thieves] }] });
+    const expert = held(rogue, { training: { armor: [], weapons: [], tools: ["Thieves' Tools"], languages: [] }, toolExpertise: ["Thieves' Tools"] });
+    expect(pcExpertiseOffers(thieves, pcExpertiseSkills(expert), expert)).toBe(false);
+    expect(pcExpertiseOffers(thieves, pcExpertiseSkills(expert), expert, [], [thieves.value])).toBe(true);
+    const trained = held(rogue, { training: { armor: [], weapons: [], tools: ["Thieves' Tools"], languages: [] } });
+    expect(pcExpertiseOffers(thieves, pcExpertiseSkills(trained), trained)).toBe(true);
+  });
+
+  test("a typed answer counts real, distinct values before its quota, as the plan and the status do (09-R1)", () => {
+    const horns = option(72, "background", "Horns", { choices: [{ key: "tools", label: "Tools", kind: "manual", text: "Two tools.", training: { kind: "tool", count: 2 } }] });
+    const lines = (...labels: string[]) => resolveAcquirePlan(horns, {
+      build: held(horns), entity, characterLevel: 1, selections: [{ key: "tools", selections: labels.map(label => ({ key: label.toLowerCase(), label })) }],
+    }).lines.filter(line => line.kind === "training").map(line => line.label);
+    expect(lines("Horn", "horn", "Viol")).toEqual(["Horn", "Viol"]);
+    expect(lines("Horn", "Viol", "Lute")).toEqual(["Horn", "Viol"]);
+    // The stored marks are read the same way.
+    expect(resolveAcquirePlan(horns, { build: held(horns, {}, ["choice.tools.Horn", "choice.tools.horn", "choice.tools.Viol"]), entity, characterLevel: 1 })
+      .lines.filter(line => line.kind === "training").map(line => line.label)).toEqual(["Horn", "Viol"]);
+  });
+
+  test("a held feature's typed answer closes its question only at its count of real values (09-R6)", () => {
+    const kit = option(73, "feat", "Kit", { choices: [{ key: "tools", label: "Tools", kind: "manual", text: "Two tools.", training: { kind: "tool", count: 2 } }, { key: "note", label: "Note", kind: "manual", text: "A note." }] });
+    const [tools, note] = kit.choices;
+    const featureWith = (choices: PcFeatureChoice[]): PcFeature => ({ id: "feature-kit" as PcFeatureId, name: "Kit", source: { name: "Kit", catalogId: kit.id }, category: "feat", choices, paragraphs: [] });
+    const answered = (choices: PcFeatureChoice[], choice: PcCatalogChoice) => {
+      const feature = featureWith(choices);
+      return pcFeatureChoiceAnswered({ ...held(kit), features: [feature] }, kit, feature, choice);
+    };
+    expect(answered([], tools)).toBe(false);
+    expect(answered([{ key: "tools", selections: [{ key: "horn", label: "Horn" }] }], tools)).toBe(false);
+    expect(answered([{ key: "tools", selections: [{ key: "horn", label: "Horn" }, { key: "horn", label: "horn" }] }], tools)).toBe(false);
+    expect(answered([{ key: "tools", selections: [{ key: "horn", label: "Horn" }, { key: "viol", label: "Viol" }] }], tools)).toBe(true);
+    expect(answered([{ key: "tools", selections: [{ key: "manual", label: "Done" }] }], tools)).toBe(false);
+    // A plain note is answered by any text.
+    expect(answered([{ key: "note", selections: [{ key: "manual", label: "x" }] }], note)).toBe(true);
+  });
+
   test("a typed fallback writes a checked value from the answer or from its stored mark, and nothing for an unknown skill", () => {
     const other = option(65, "background", "Far Traveller", { choices: [
       { key: "language-other", label: "Other language", kind: "manual", text: "One other language.", training: { kind: "language", count: 1 } },
@@ -1091,7 +1144,7 @@ describe("training by destination (02)", () => {
     test("is asked only when the character held the primary before; the option's own grant leaves it closed", () => {
       const first = acquire(bard, held(bard));
       expect(first.build.training.tools).toEqual(["Lute"]);
-      expect(first.build.background?.applied).toEqual(["grant.lute"]);
+      expect(first.build.background?.applied).toEqual(["grant.lute=tool:lute"]);
       const again = fresh(bard, first.build, { selections: [pick("lute-substitute", flute)] });
       expect(again.some(line => line.label === "Flute")).toBe(false);
       expect(fresh(bard, withLute(), { selections: [pick("lute-substitute", flute)] }).map(line => line.label)).toContain("Flute");
@@ -1177,7 +1230,7 @@ describe("training by destination (02)", () => {
 describe("what a partial background retake gives up (Q39)", () => {
   const line = (key: string) => ({ key, kind: "training" as const, label: key });
   const background = {
-    name: "Minstrel", catalogId: 40, applied: ["fixed.str", "grant.lute", "prior.skill:choice.lore.history", "prior.training:choice.instruments.tool:viol"],
+    name: "Minstrel", catalogId: 40, applied: ["fixed.str", "grant.lute=tool:lute", "prior.skill:choice.lore.history", "prior.training:choice.instruments.tool:viol"],
     choices: [
       { key: "instruments", selections: [{ key: "tool:drum", label: "Drum" }, { key: "tool:horn", label: "Horn" }, { key: "tool:viol", label: "Viol" }] },
       { key: "lore", selections: [{ key: "history", label: "History" }] },
@@ -1189,7 +1242,7 @@ describe("what a partial background retake gives up (Q39)", () => {
     const released = pcWithReleasedLines(background, { lines: [
       line("40:training:tool.lute"), line("40:training:choice.instruments.tool:drum"), line("40:training:choice.instruments.tool:viol"),
       line("40:skill:choice.expert.skill:stealth.expertise"),
-    ], marks: new Set(["grant.lute"]) });
+    ], marks: new Set(["grant.lute=tool:lute"]) });
     expect(released.choices).toEqual([
       { key: "instruments", selections: [{ key: "tool:horn", label: "Horn" }] },
       { key: "lore", selections: [{ key: "history", label: "History" }] },
@@ -1640,5 +1693,390 @@ describe("points released once per decrease (14-R1, 14b)", () => {
     const once = pcReleaseIncreaseMarks({ build, entity: { ...scores, abilityScores: { ...scores.abilityScores, str: 10 } } }, BOON, build.features[0].source, boon, [answer], shared);
     expect(once.entity.abilityScores).toMatchObject({ str: 10, dex: 10 });
     expect(shared.get("str")).toBe(0);
+  });
+});
+
+describe("defenses and sense benefits", () => {
+  const elements = ["acid", "cold", "fire"].map(value => ({ category: "resistances" as const, value: `resistances:${value}`, label: value }));
+  const resistance = { kind: "proficiency" as const, key: "resist-1", count: 1, label: "Resistance", values: elements };
+  const red = option(1700, "lineage", "Red", { metadata: {
+    defenses: [{ category: "resistances", value: "fire" }], replacesParentGrants: ["resist-1"],
+  } });
+  const dragon = option(1701, "species", "Dragonborn", { choices: [
+    { kind: "lineage", key: "lineage", count: 1, options: [red], label: "Ancestor" }, resistance,
+  ] });
+  const lineage = (id: number) => ({ key: "lineage", selections: [{ key: "pick-1", label: "Red", catalogId: id }] });
+
+  test("only an offered lineage displaces a parent's element, and removal reopens the question", () => {
+    const build = withClass(classOf(), { species: pcBuildOrigin(dragon) });
+    const options = new Map([[red.id, red], [900, { ...red, id: 900 }]]);
+    const offered = (id: number) => pcAcquireChoices(dragon, { build, options, characterLevel: 1, selections: [lineage(id)] }).map(c => c.key);
+    expect(offered(900)).toContain("resist-1");
+    expect(offered(red.id)).toEqual(["lineage"]);
+    const answers = [{ key: resistance.key, selections: [{ key: "resistances:cold", label: "Wrong" }] }];
+    const taken = acquire(dragon, pcWithOriginAnswers(build, "species", answers), { selections: answers });
+    expect(taken.entity.resistances).toEqual([{ damageType: "cold" }]);
+    const replaced = pcWithLineageReplacement(taken, dragon, [red]);
+    expect(replaced.entity.resistances).toEqual([]);
+    expect(replaced.build.species?.choices).toEqual([]);
+    const restored = pcWithLineageReplacement(replaced, dragon, []);
+    expect(pcAcquireChoices(dragon, { build: restored.build, characterLevel: 1 })).toContainEqual(resistance);
+    expect(restored.entity.resistances).toEqual([]);
+  });
+
+  test("Boon of Energy Resistance counts distinct eligible keys, never user labels or extra picks", () => {
+    const boon = option(1702, "feat", "Boon of Energy Resistance", { choices: [{ ...resistance, count: 2 }] });
+    const take = (...values: string[]) => acquire(boon, withClass(), {
+      selections: [{ key: resistance.key, selections: values.map(value => ({ key: `resistances:${value}`, label: "Forged" })) }],
+    });
+    const taken = take("cold", "fire");
+    expect(taken.entity.resistances).toEqual([{ damageType: "cold" }, { damageType: "fire" }]);
+    expect(taken.build.training.tools).toEqual([]);
+    expect(take("cold", "cold").entity.resistances).toBeUndefined();
+    expect(take("acid", "cold", "fire").entity.resistances).toBeUndefined();
+    expect(take("force").entity.resistances).toBeUndefined();
+  });
+
+  test("Planar Infusion makes one branch answer determine both resistance and cantrip", () => {
+    const scion = option(1703, "feat", "Scion of the Outer Planes", { metadata: {
+      groups: [{ id: "planar-infusion", label: "Plane", alternatives: [{ id: "the-outlands", label: "The Outlands" }, { id: "evil-outer-plane", label: "Evil Outer Plane" }] }],
+      defenses: [
+        { category: "resistances", value: "psychic", branch: { groupId: "planar-infusion", alternativeId: "the-outlands" } },
+        { category: "resistances", value: "necrotic", branch: { groupId: "planar-infusion", alternativeId: "evil-outer-plane" } },
+      ],
+      spellGroups: [
+        { id: "a", label: "The Outlands", branch: { groupId: "planar-infusion", alternativeId: "the-outlands" } },
+        { id: "b", label: "Evil Outer Plane", branch: { groupId: "planar-infusion", alternativeId: "evil-outer-plane" } },
+      ],
+      spellSuggestions: [{ spellGrant: { groupId: "a" }, name: "Mage Hand", source: "PHB", mode: "known" },
+        { spellGrant: { groupId: "b" }, name: "Chill Touch", source: "PHB", mode: "known" }],
+    } });
+    const taken = acquire(scion, withClass(), { selections: [{ key: "branch.planar-infusion", selections: [{ key: "the-outlands", label: "The Outlands" }] }] });
+    expect(taken.entity.resistances).toEqual([{ damageType: "psychic" }]);
+    expect(taken.build.spellSources.flatMap(source => source.spells.map(spell => spell.name))).toEqual(["Mage Hand"]);
+  });
+
+  test("Keenness adds once to the best range and Stone Rune only describes its condition", () => {
+    const keen = option(1704, "feat", "Keenness", { metadata: { senseEffects: [{ sense: "darkvision", mode: "add", distance: 60 }] } });
+    const stone = option(1705, "optionalFeature", "Stone Rune", { metadata: {
+      senseEffects: [{ sense: "darkvision", mode: "absolute", distance: 120, conditionNote: "While wearing or carrying the rune" }],
+    } });
+    const solo = acquire(keen, withClass());
+    expect(solo.entity.senses).toEqual(["darkvision 60 ft."]);
+    const taken = acquire(keen, withClass(), { entity: { ...entity, senses: ["Darkvision 90 ft. (in water)", "blindsight 10 ft."] } });
+    expect(taken.entity.senses).toEqual(["Darkvision 150 ft. (in water)", "blindsight 10 ft."]);
+    expect(acquire(keen, taken.build, { entity: taken.entity })).toEqual(taken);
+    expect(fresh(stone, withClass()).find(line => line.kind === "sense")?.label).toContain("While wearing or carrying the rune");
+    expect(acquire(stone, solo.build, { entity: solo.entity }).entity.senses).toEqual(["darkvision 60 ft."]);
+  });
+});
+
+describe("keyed feature benefits (15)", () => {
+  // The shapes `featureBenefits.ts` writes for the reviewed records (case A, B, Iron Mind, Unfettered Mind, J).
+  const tool = (label: string): PcCatalogValue => ({ category: "tool", value: `tool:${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, label, eligibility: "untrained" });
+  const save = (ability: string, label: string): PcCatalogValue => ({ category: "save", value: `save:${ability}`, label, eligibility: "untrained" });
+  const [tinker, alchemistValue, smithValue, potter] = ["Tinker's Tools", "Alchemist's Supplies", "Smith's Tools", "Potter's Tools"].map(tool);
+  const fixedTool = (label: string) => ({ kind: "tool" as const, value: label.toLowerCase(), label, source: "XPHB", grantId: `tool-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` });
+  const armorer = option(1501, "subclassFeature", "Tools of the Trade", { level: 3, metadata: { proficiencies: [
+    { kind: "armor", value: "heavy", label: "Heavy" }, fixedTool("Smith's Tools"),
+  ] }, choices: [{ kind: "proficiency", key: "tool-instead", label: "Instead of Smith's Tools", count: 1, substituteFor: "tool-smith-s-tools", values: [alchemistValue, tinker] }] });
+  const alchemist = option(1502, "subclassFeature", "Tools of the Trade", { level: 3, metadata: { proficiencies: [fixedTool("Alchemist's Supplies"), fixedTool("Herbalism Kit")] },
+    choices: [
+      { kind: "proficiency", key: "tool-instead-1", label: "Instead of Alchemist's Supplies", count: 1, substituteFor: "tool-alchemist-s-supplies", values: [smithValue, tinker, potter] },
+      { kind: "proficiency", key: "tool-instead-2", label: "Instead of Herbalism Kit", count: 1, substituteFor: "tool-herbalism-kit", values: [alchemistValue, smithValue, tinker, potter] },
+    ] });
+  const ironMind = option(1503, "subclassFeature", "Iron Mind", { level: 7, metadata: { proficiencies: [{ kind: "save", value: "wis", label: "Wisdom", grantId: "save-wis" }] },
+    choices: [{ kind: "proficiency", key: "save-instead", label: "Instead of Wisdom", count: 1, substituteFor: "save-wis", values: [save("int", "Intelligence"), save("cha", "Charisma")] }] });
+  const unfettered = option(1504, "subclassFeature", "Unfettered Mind", { level: 6, metadata: { proficiencies: [{ kind: "save", value: "int", label: "Intelligence", grantId: "save-int" }] },
+    choices: [{ kind: "proficiency", key: "save-instead", label: "Instead of Intelligence", count: 1, substituteFor: "save-int",
+      values: [save("str", "Strength"), save("dex", "Dexterity"), save("con", "Constitution"), save("wis", "Wisdom"), save("cha", "Charisma")] }] });
+  const survivor = option(1505, "classFeature", "Disciplined Survivor", { level: 14, metadata: { proficiencies: (["str", "dex", "con", "int", "wis", "cha"] as const)
+    .map(ability => ({ kind: "save" as const, value: ability, label: ability, grantId: `save-${ability}` })) } });
+  const pick = (key: string, ...values: PcCatalogValue[]): PcFeatureChoice => ({ key, selections: values.map(value => ({ key: value.value, label: value.label })) });
+  const tools = (...names: string[]) => ({ training: { armor: [], weapons: [], tools: names, languages: [] } });
+  const at = (level: number, patch: Partial<PcBuild> = {}) => withClass(classOf({ level }), patch);
+  const subs = (detail: PcCatalogOptionDetail, build: PcBuild) => pcOpenSubstitutes(detail, { build, classId: ID, characterLevel: pcLevel(build) });
+  const pcLevel = (build: PcBuild) => build.classes.reduce((sum, entry) => sum + entry.level, 0);
+  const choiceLines = (detail: PcCatalogOptionDetail, build: PcBuild, selections: PcFeatureChoice[]) =>
+    resolveAcquirePlan(detail, { build, entity, classId: ID, characterLevel: pcLevel(build), selections }).lines.filter(line => line.apply && line.key.includes(":choice."));
+
+  test("case A: without Smith's Tools the Armorer gets them and heavy armor, and no substitute is asked", () => {
+    const build = at(3);
+    expect(subs(armorer, build)).toEqual([]);
+    expect(choiceLines(armorer, build, [pick("tool-instead", tinker)])).toEqual([]);
+    const taken = acquire(armorer, build, { classId: ID, selections: [pick("tool-instead", tinker)] });
+    expect([taken.build.training.armor, taken.build.training.tools]).toEqual([["Heavy"], ["Smith's Tools"]]);
+    const feature = taken.build.features.find(entry => entry.source.catalogId === armorer.id)!;
+    expect(feature.source.applied).toEqual(["grant.tool-smith-s-tools=tool:smith-s-tools"]);
+    // Reopening asks nothing: the option gave the tool itself.
+    expect(subs(armorer, taken.build)).toEqual([]);
+  });
+
+  test("case A: with Smith's Tools held, one different artisan's tool, and Smith's Tools listed once", () => {
+    const build = at(3, tools("Smith's Tools"));
+    expect(subs(armorer, build)).toEqual(["tool-instead"]);
+    // The primary itself is no substitute.
+    expect(choiceLines(armorer, build, [pick("tool-instead", { ...smithValue, label: "Smithing" })])).toEqual([]);
+    const taken = acquire(armorer, build, { classId: ID, selections: [pick("tool-instead", tinker)] });
+    expect([taken.build.training.armor, taken.build.training.tools]).toEqual([["Heavy"], ["Smith's Tools", "Tinker's Tools"]]);
+  });
+
+  test.each([[[], 0], [["Alchemist's Supplies"], 1], [["Alchemist's Supplies", "Herbalism Kit"], 2]] as const)(
+    "case B: with %j held, %i distinct substitute picks; both base tools are present once", (held, count) => {
+      const build = at(3, tools(...held));
+      expect(subs(alchemist, build)).toHaveLength(count);
+      const selections = [pick("tool-instead-1", tinker), pick("tool-instead-2", potter)];
+      const taken = acquire(alchemist, build, { classId: ID, selections });
+      const added = ["Tinker's Tools", "Potter's Tools"].slice(0, count);
+      expect([...taken.build.training.tools].sort()).toEqual([...new Set([...held, "Alchemist's Supplies", "Herbalism Kit", ...added])].sort());
+      // Reopening the answered feature adds no picks.
+      const owner = taken.build.features.find(entry => entry.source.catalogId === alchemist.id)!;
+      const again = resolveAcquirePlan(alchemist, { build: taken.build, entity, classId: ID, featureId: owner.id, characterLevel: 3, selections, answered: true }).lines;
+      expect(again.filter(line => line.apply && !line.alreadyPresent)).toEqual([]);
+      expect(subs(alchemist, { ...taken.build })).toHaveLength(count);
+    });
+
+  test("case B: a duplicate substitute cannot fill two slots, and a held or just-granted tool is no substitute", () => {
+    const build = at(3, tools("Alchemist's Supplies", "Herbalism Kit"));
+    expect(choiceLines(alchemist, build, [pick("tool-instead-1", tinker), pick("tool-instead-2", tinker)]).map(line => line.label)).toEqual(["Tinker's Tools"]);
+    expect(choiceLines(alchemist, build, [pick("tool-instead-2", alchemistValue)])).toEqual([]);
+    // With only Herbalism Kit held, the Alchemist's Supplies this option grants first cannot be its substitute.
+    expect(choiceLines(alchemist, at(3, tools("Herbalism Kit")), [pick("tool-instead-2", alchemistValue)])).toEqual([]);
+  });
+
+  test("Iron Mind with Wisdom saves held gives Intelligence or Charisma instead, never a second rank", () => {
+    const held = at(7, { saves: { wis: { rank: "proficient" } } });
+    expect(subs(ironMind, held)).toEqual(["save-instead"]);
+    const taken = acquire(ironMind, held, { classId: ID, selections: [pick("save-instead", save("int", "Intelligence"))] });
+    expect(taken.build.saves).toEqual({ wis: { rank: "proficient" }, int: { rank: "proficient" } });
+    const fresh7 = acquire(ironMind, at(7), { classId: ID, selections: [pick("save-instead", save("cha", "Charisma"))] });
+    expect(fresh7.build.saves).toEqual({ wis: { rank: "proficient" } });
+    expect(subs(ironMind, fresh7.build)).toEqual([]);
+  });
+
+  test("Unfettered Mind with Intelligence held takes one missing save, never one held already", () => {
+    const held = at(6, { saves: { int: { rank: "proficient" }, wis: { rank: "proficient" } } });
+    expect(choiceLines(unfettered, held, [pick("save-instead", save("wis", "Wisdom"))])).toEqual([]);
+    expect(choiceLines(unfettered, held, [pick("save-instead", save("con", "Constitution"))]).map(line => line.apply)).toEqual([{ kind: "save", ability: "con" }]);
+  });
+
+  test("Disciplined Survivor adds the missing saves and leaves held ones at their rank", () => {
+    const held = at(14, { saves: { str: { rank: "proficient" }, dex: { rank: "expertise" } } });
+    const lines = resolveAcquirePlan(survivor, { build: held, entity, classId: ID, characterLevel: 14 }).lines.filter(line => line.kind === "save");
+    expect(lines.filter(line => !line.alreadyPresent).map(line => line.label)).toEqual(["CON saving throws", "INT saving throws", "WIS saving throws", "CHA saving throws"]);
+    const taken = acquire(survivor, held, { classId: ID });
+    expect(Object.fromEntries(Object.entries(taken.build.saves).map(([ability, input]) => [ability, input?.rank])))
+      .toEqual({ str: "proficient", dex: "expertise", con: "proficient", int: "proficient", wis: "proficient", cha: "proficient" });
+  });
+
+  describe("attunement limits (case J)", () => {
+    const limit = (id: number, name: string, attunementLimit: number, level = 10) => option(id, "classFeature", name, { level, metadata: { attunementLimit } });
+    const adept = limit(1510, "Magic Item Adept", 4);
+    const artifice = limit(1511, "Advanced Artifice", 5, 14);
+    const master = limit(1512, "Magic Item Master", 6, 18);
+    const homebrew = limit(1513, "Ringbearer", 4);
+    const sheetLimit = (build: PcBuild) => calculatePcSheet(entity, build, initialPcPlayState()).attunement.limit;
+    const take = (build: PcBuild, ...details: PcCatalogOptionDetail[]) => details.reduce((next, detail) => acquire(detail, next, { classId: ID }).build, build);
+
+    test("limits 4, 5, 6 by level, then 5 without the 18th-level feature; equal limits never sum", () => {
+      const ten = take(at(10), adept);
+      expect(ten.features[0].source.applied).toEqual(["attunement.4"]);
+      expect(sheetLimit(ten)).toBe(4);
+      expect(sheetLimit(take(at(14), adept, artifice))).toBe(5);
+      const eighteen = take(at(18), adept, artifice, master);
+      expect(sheetLimit(eighteen)).toBe(6);
+      expect(sheetLimit({ ...eighteen, features: eighteen.features.filter(feature => feature.source.catalogId !== master.id) })).toBe(5);
+      expect(sheetLimit(take(at(10), adept, homebrew))).toBe(4);
+    });
+
+    test("a manual limit wins, a declined feature grants nothing, and refresh follows the catalog's limit", () => {
+      const ten = take(at(10), adept);
+      expect(sheetLimit({ ...ten, attunementLimit: 3 })).toBe(3);
+      expect(sheetLimit(acquire(adept, at(10), { classId: ID }, () => false).build)).toBe(3);
+      const feature = `feature:${ten.features[0].id}` as const;
+      const raised = refreshPcOrigin(ten, feature, { ...adept, revision: 2, metadata: { attunementLimit: 5 } })!;
+      expect(raised.features[0].source.applied).toEqual(["attunement.5"]);
+      expect(sheetLimit(refreshPcOrigin(ten, feature, { ...adept, revision: 3, metadata: {} })!)).toBe(3);
+    });
+
+    test("15-R1: a feature the class's plan grants carries its own limit from creation, with no request of its own", () => {
+      const artificer = option(1514, "class", "Artificer", { references: [gains(10, adept)] });
+      const build = withClass(classOf({ level: 10, origin: { name: "Artificer", catalogId: artificer.id, choices: [] } }));
+      const context = { build, entity, classId: ID, characterLevel: 10 };
+      const lines = resolveAcquirePlan(artificer, context).lines.filter(line => line.key === `${artificer.id}:feature:${adept.id}`);
+      const { build: next } = applyAcquireLines(artificer, context, lines, { recordAwards: true, options: new Map([[adept.id, adept]]), spells: new Map(), newId: prefix => `${prefix}-1` });
+      expect(next.features.map(feature => feature.source.applied)).toEqual([["attunement.4", `award.class:${ID}`]]);
+      expect(pcAttunementLimit(next)).toBe(4);
+    });
+  });
+
+  describe("fix round 1 (15-R3, R4, R9)", () => {
+    const held = (ironMindAnswer: string) => {
+      const start = at(7, { saves: { wis: { rank: "proficient" } } });
+      const selections = [pick("save-instead", save(ironMindAnswer, ironMindAnswer.toUpperCase()))];
+      const taken = acquire(ironMind, start, { classId: ID, selections }).build;
+      return { taken, featureId: taken.features[0].id, selections };
+    };
+    const replay = (build: PcBuild, featureId: PcFeatureId, selections: PcFeatureChoice[], answered = true) =>
+      resolveAcquirePlan(ironMind, { build, entity, classId: ID, featureId, characterLevel: 7, selections, answered }).lines.filter(line => line.kind === "save").map(line => line.key);
+
+    test("15-R3: a taken substitute stays its owner's claim after the trigger goes and is flagged; a new pick needs the trigger", () => {
+      const { taken, featureId, selections } = held("int");
+      const cleared = { ...taken, saves: { ...taken.saves, wis: { rank: "none" as const } } };
+      expect(replay(cleared, featureId, selections)).toContain(`${ironMind.id}:save:choice.save-instead.save:int`);
+      expect(pcTrainingClaims(cleared, new Map([[ironMind.id, ironMind]])).identities).toContain("save:int");
+      expect(pcSubstitutesForReview(ironMind, { build: cleared, featureId, classId: ID, characterLevel: 7 })).toEqual(["save-instead"]);
+      expect(pcSubstitutesForReview(ironMind, { build: taken, featureId, classId: ID, characterLevel: 7 })).toEqual([]);
+      // A changed answer is judged now: without the trigger, Charisma makes no line.
+      expect(replay(cleared, featureId, [pick("save-instead", save("cha", "Charisma"))], false)).not.toContain(`${ironMind.id}:save:choice.save-instead.save:cha`);
+      // A substitute the option's own grant closed was never taken: a stray answer is neither replayed nor flagged.
+      const granted = acquire(ironMind, at(7), { classId: ID }).build;
+      const own = granted.features[0].id;
+      expect(replay(granted, own, selections)).toEqual([`${ironMind.id}:save:wis`]);
+      expect(pcSubstitutesForReview(ironMind, { build: granted, featureId: own, classId: ID, characterLevel: 7, selections })).toEqual([]);
+    });
+
+    test("15-R4: a grant mark names the training it gave; one the refreshed option no longer has is obsolete", () => {
+      const granted = acquire(ironMind, at(7), { classId: ID }).build;
+      const source = granted.features[0].source;
+      expect(source.applied).toEqual(["grant.save-wis=save:wis"]);
+      expect(pcObsoleteGrantMarks(source, ironMind)).toEqual([]);
+      expect(pcObsoleteGrantMarks(source, { ...ironMind, metadata: {} })).toEqual([{ mark: "grant.save-wis=save:wis", identity: "save:wis" }]);
+      expect(pcObsoleteGrantMarks(source, { ...ironMind, metadata: { proficiencies: [{ kind: "save", value: "cha", label: "Charisma", grantId: "save-wis" }] } }))
+        .toEqual([{ mark: "grant.save-wis=save:wis", identity: "save:wis" }]);
+    });
+
+    test("15-R4 (Q57): a second claim's share mark names its fixed grant for refresh alone; the substitute's trigger still reads the grant mark", () => {
+      const { taken, featureId } = held("int");
+      const ref = `feature:${featureId}` as const;
+      const wis = resolveAcquirePlan(ironMind, { build: taken, entity, classId: ID, featureId, characterLevel: 7, answered: true }).lines.filter(line => line.key === `${ironMind.id}:save:wis`);
+      const shared = pcWithShareMarks(taken, ref, ironMind, wis);
+      expect(shared.features[0].source.applied).toEqual(["share.save-wis=save:wis"]);
+      expect(pcWithShareMarks(shared, ref, ironMind, wis)).toBe(shared);
+      expect(pcOpenSubstitutes(ironMind, { build: shared, featureId, classId: ID, characterLevel: 7 })).toEqual(["save-instead"]);
+      expect(pcSubstitutesForReview(ironMind, { build: shared, featureId, classId: ID, characterLevel: 7 })).toEqual([]);
+      expect(pcObsoleteGrantMarks(shared.features[0].source, ironMind)).toEqual([]);
+      expect(pcObsoleteGrantMarks(shared.features[0].source, { ...ironMind, metadata: {} })).toEqual([{ mark: "share.save-wis=save:wis", identity: "save:wis" }]);
+      // The owner that gave the grant itself keeps its grant mark alone, and another option's owner is never marked.
+      const granted = acquire(ironMind, at(7), { classId: ID }).build;
+      expect(pcWithShareMarks(granted, `feature:${granted.features[0].id}`, ironMind, wis)).toBe(granted);
+      expect(pcWithShareMarks(taken, ref, { ...ironMind, id: ironMind.id + 1 }, wis)).toBe(taken);
+    });
+
+    test("15-R9: a grant over a half save records the half rank; release gives it back and leaves Expertise set by hand", () => {
+      const taken = acquire(ironMind, at(7, { saves: { wis: { rank: "half" } } }), { classId: ID }).build;
+      expect(taken.saves.wis?.rank).toBe("proficient");
+      const source = taken.features[0].source;
+      expect(source.applied).toEqual(["grant.save-wis=save:wis", "rank.save:wis=half"]);
+      const ranks = pcPriorRanks([source]);
+      expect(pcWithoutReleasedTraining(taken, ["save:wis"], new Set(), ranks).saves.wis?.rank).toBe("half");
+      expect(pcWithoutReleasedTraining({ ...taken, saves: { wis: { rank: "expertise" } } }, ["save:wis"], new Set(), ranks).saves.wis?.rank).toBe("expertise");
+      expect(pcWithoutReleasedTraining(acquire(ironMind, at(7), { classId: ID }).build, ["save:wis"], new Set()).saves.wis?.rank).toBe("none");
+    });
+
+    test("15-R11: Implements of Mercy's Insight over a half rank records it; its Medicine, held at none, records nothing", () => {
+      const named = (kind: "skill" | "tool", label: string) => ({ kind, value: label.toLowerCase(), label, grantId: `${kind}-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` });
+      const mercy = option(1506, "subclassFeature", "Implements of Mercy", { level: 3, metadata: { proficiencies: [named("skill", "Insight"), named("skill", "Medicine"), named("tool", "Herbalism Kit")] } });
+      const taken = acquire(mercy, at(3, { skills: { insight: { rank: "half" } } }), { classId: ID }).build;
+      expect([taken.skills.insight?.rank, taken.skills.medicine?.rank]).toEqual(["proficient", "proficient"]);
+      const source = taken.features[0].source;
+      expect(source.applied).toEqual(["grant.skill-insight=skill:insight", "grant.skill-medicine=skill:medicine", "grant.tool-herbalism-kit=tool:herbalism-kit", "rank.skill:insight=half"]);
+      const released = pcWithoutReleasedTraining(taken, ["skill:insight", "skill:medicine"], new Set(), pcPriorRanks([source]));
+      expect([released.skills.insight?.rank, released.skills.medicine?.rank]).toEqual(["half", "none"]);
+      // Expertise set by hand after the grant stays when the grant goes.
+      const expert = { ...taken, skills: { ...taken.skills, insight: { rank: "expertise" as const } } };
+      expect(pcWithoutReleasedTraining(expert, ["skill:insight"], new Set(), pcPriorRanks([source])).skills.insight?.rank).toBe("expertise");
+    });
+
+    test("15-R9: a baseline rank moves to a surviving claimant, prefers a visible one, and goes when its value is no longer held", () => {
+      const taken = acquire(ironMind, at(7, { saves: { wis: { rank: "half" } } }), { classId: ID }).build;
+      const first = taken.features[0];
+      const other = (id: string, name: string): PcFeature => ({ id: id as PcFeatureId, name, source: { name, catalogId: survivor.id }, category: "class", choices: [], paragraphs: [] });
+      const both: PcBuild = { ...taken, features: [...taken.features, other("f-b", "Second"), other("f-c", "Third")] };
+      const wis = new Set(["save:wis"]);
+      const [b, c] = (["f-b", "f-c"] as PcFeatureId[]).map((id): PcOriginRef => `feature:${id}`);
+      const marks = (build: PcBuild) => build.features.map(feature => [feature.name, (feature.source.applied ?? []).filter(mark => mark.startsWith("rank."))]);
+      // The first owner leaves: the second, which claims Wisdom too, carries the baseline; unchanged otherwise.
+      const left: PcBuild = { ...both, features: both.features.filter(feature => feature.id !== first.id) };
+      const claims = new Map<PcOriginRef, ReadonlySet<string>>([[b, wis], [c, wis]]);
+      const carried = pcWithCarriedRanks(both, left, claims);
+      expect(marks(carried)).toEqual([["Second", ["rank.save:wis=half"]], ["Third", []]]);
+      expect(pcWithCarriedRanks(both, carried, claims)).toBe(carried);
+      // A preferred (visible) claimant is chosen over an earlier one.
+      expect(marks(pcWithCarriedRanks(both, left, claims, owner => owner.ref === c))).toEqual([["Second", []], ["Third", ["rank.save:wis=half"]]]);
+      // An owner that stays but loses its claim (a refresh) hands it over.
+      const lost = new Map<PcOriginRef, ReadonlySet<string>>([[`feature:${first.id}`, new Set()], [b, wis], [c, new Set()]]);
+      expect(marks(pcWithCarriedRanks(both, both, lost))).toEqual([["Iron Mind", []], ["Second", ["rank.save:wis=half"]], ["Third", []]]);
+      // Released (back to half), lowered to none by hand, or claimed by nobody: the baseline goes.
+      for (const rank of ["half", "none"] as const) {
+        expect(marks(pcWithCarriedRanks(both, { ...carried, saves: { wis: { rank } } }, claims))).toEqual([["Second", []], ["Third", []]]);
+      }
+      expect(marks(pcWithCarriedRanks(both, carried, new Map()))).toEqual([["Second", []], ["Third", []]]);
+      // Expertise set by hand is still held: the claimant keeps it. An owner not read moves nothing.
+      expect(marks(pcWithCarriedRanks(both, { ...carried, saves: { wis: { rank: "expertise" } } }, claims))).toEqual([["Second", ["rank.save:wis=half"]], ["Third", []]]);
+      expect(pcWithCarriedRanks(both, left, undefined)).toBe(left);
+    });
+  });
+});
+
+describe("counters on the feature's own class", () => {
+  test("a cost links only the unique pool of that class, including a pool accepted later, and refresh releases only that link", () => {
+    const other = "second" as PcClassId;
+    const classes = [classOf(), classOf({ id: other })];
+    const resource = rules.resources![0];
+    const consumer = option(851, "optionalFeature", "Channel", { metadata: { consumes: [{ resourceKey: resource.key, amount: 2 }] } });
+    const first = acquire(runeguard, withClass(classes[0], { classes }), { classId: ID }, key => key.includes(":pool:")).build;
+    const shared = option(854, "classFeature", "Shared Strike", { parent: runeguard, metadata: consumer.metadata });
+    expect(acquire(shared, first).build.features[0].poolIds).toBeUndefined();
+    const waiting = acquire(consumer, first, { classId: other }).build;
+    expect(waiting.features[0].poolIds).toBeUndefined();
+    const accepted = acquire(runeguard, waiting, { classId: other }, key => key.includes(":pool:")).build;
+    const ref = `feature:${accepted.features[0].id}` as const;
+    const [left, right] = accepted.pools;
+    expect(accepted.features[0].poolIds).toEqual([right.id]);
+    expect(refreshPcOrigin(accepted, ref, consumer)!.features[0].poolIds).toEqual([right.id]);
+    const retired = refreshPcOrigin(accepted, `class:${other}`, { ...runeguard, metadata: {} })!;
+    expect(retired.pools).toEqual([left]);
+    expect(retired.features[0].poolIds).toEqual([]);
+    const manual = { ...right, capacity: 6, scaling: undefined };
+    const changed = detachRemovedClasses(accepted, { ...accepted, pools: [left, manual] }, entity);
+    const customized = refreshPcOrigin(changed, `class:${other}`, { ...runeguard, metadata: {} })!;
+    expect(customized.pools).toEqual([left, manual]);
+    expect(customized.features[0].poolIds).toEqual([right.id]);
+    const edited = { ...accepted, features: [{ ...accepted.features[0], poolIds: [left.id, right.id] }] };
+    expect(refreshPcOrigin(edited, ref, { ...consumer, metadata: {} })!.features[0].poolIds).toEqual([left.id]);
+    const ambiguous = { ...waiting, pools: [...accepted.pools, { ...right, id: "duplicate" as PcManualPoolId }] };
+    expect(refreshPcOrigin(ambiguous, ref, consumer)!.features[0].poolIds ?? []).toEqual([]);
+  });
+
+  test("an explicit unlink survives the class pool leaving and returning, while a new consumer can use it", () => {
+    const consumer = option(851, "optionalFeature", "Channel", { metadata: { consumes: [{ resourceKey: "runes", amount: 1 }] } });
+    const first = acquire(runeguard, withClass(), { classId: ID }, key => key.includes(":pool:")).build;
+    const linked = acquire(consumer, first, { classId: ID }).build;
+    const untracked = detachRemovedClasses(linked, { ...linked, features: [{ ...linked.features[0], poolIds: [] }] }, entity);
+    const removed = refreshPcOrigin(untracked, `class:${ID}`, { ...runeguard, metadata: {} })!;
+    expect(removed.pools).toEqual([]);
+    const returned = acquire(runeguard, removed, { classId: ID }, key => key.includes(":pool:")).build;
+    const second = acquire({ ...consumer, id: 852 }, returned, { classId: ID }).build;
+    expect(second.features.map(feature => feature.poolIds)).toEqual([[], [returned.pools[0].id]]);
+  });
+
+  test("Giant Stature follows Intelligence with a minimum of one, and Portent changes at Wizard 14 even in a multiclass build", () => {
+    const wizard = classOf({ level: 13 });
+    const artificer = classOf({ id: "art" as PcClassId, level: 3, origin: { name: "Artificer" } });
+    const counter = (id: number, name: string, capacity: NonNullable<PcCatalogMetadata["resources"]>[number]["capacity"]) =>
+      option(id, "subclassFeature", name, { metadata: { resources: [{ key: "uses", label: name, capacity, recovery: [{ on: "long", kind: "all" }] }] } });
+    const portent = counter(852, "Portent", { kind: "table", by: "classLevel", table: [0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3] });
+    const giant = counter(853, "Giant Stature", { kind: "formula", by: "classLevel", factor: 0, ability: "int", minimum: 1 });
+    const base = withClass(wizard, { classes: [wizard, artificer], levels: classRecords(wizard, artificer) });
+    const before = acquire(giant, acquire(portent, base, { classId: ID }).build, { classId: artificer.id }).build;
+    const [dice, stature] = before.pools;
+    expect(before.features.map(feature => feature.poolIds)).toEqual([[dice.id], [stature.id]]);
+    const totals = (build: PcBuild, int: number) => calculatePcSheet({ ...entity, abilityScores: { ...entity.abilityScores, int } }, build,
+      { ...initialPcPlayState(), spent: { [dice.id]: 1 } }).pools.filter(pool => pool.kind === "manual").map(pool => [pool.id, pool.capacity, pool.current]);
+    expect(totals(before, 6)).toEqual([[dice.id, 2, 1], [stature.id, 1, 1]]);
+    const after = refreshPcOrigin({ ...before, classes: [{ ...wizard, level: 14 }, artificer] }, `feature:${before.features[0].id}`, portent)!;
+    expect(totals(after, 18)).toEqual([[dice.id, 3, 2], [stature.id, 4, 4]]);
+    expect(fresh(portent, after, { featureId: before.features[0].id })).toEqual([]);
   });
 });

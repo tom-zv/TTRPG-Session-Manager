@@ -5,12 +5,13 @@ import type {
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
   applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills, pcFeatureChoiceAnswered,
-  pcAbilityIssue, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, resolveAcquirePlan,
+  pcAbilityIssue, pcAcquireEntity, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
-import { choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
+import { askedSubstitutes, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import type { Pick } from "./choosers/draft.js";
 import { castingText, scalingFor, scalingText } from "./rulesText.js";
 
@@ -66,6 +67,8 @@ export type AcquireNode = {
   earlierChoices: PcCatalogChoice[];
   drafts: ChoiceDrafts;
   errors: Record<string, string>;
+  /** Training substitutes the character answered whose trigger is gone (policy 1): kept as picked and flagged for review. */
+  review: string[];
 };
 
 export type AcquirePreview = {
@@ -168,7 +171,8 @@ export function previewAcquire(
     // are asked, and the answer is kept as a mark on the origin, not sent to the server.
     for (const source of pcDragonmarkSources(option, build)) needed.add(source);
     const typed = answers.choices[id] ?? {};
-    const reachedWith = (drafted?: PcFeatureChoice[]) => pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted })
+    const reachedWith = (drafted?: PcFeatureChoice[]) => askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted },
+      pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted })).choices
       .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
     // A package or lineage drafted here decides which choices are asked (14b): the questions are read again with it.
     const first = reachedWith();
@@ -184,10 +188,14 @@ export function previewAcquire(
     const manualKeys = new Set(reached.filter(choice => choice.kind === "manual").map(choice => choice.key));
     // A spellcasting ability its spell source never took is asked again, with no answer drawn (P7-origin-R1).
     const isAnswered = (choice: PcCatalogChoice) => feature !== undefined && pcFeatureChoiceAnswered(build, option, feature, choice);
-    const stored = (feature?.choices ?? []).filter(entry => !reached.some(choice => choice.key === entry.key && !isAnswered(choice)));
-    const asked = reached.filter(choice => fresh || !isAnswered(choice));
+    // A half-answered typed training choice keeps its stored values as its draft, so reopening edits them (09-R6); any other
+    // unanswered choice is asked fresh.
+    const stored = (feature?.choices ?? []).filter(entry => !reached.some(choice => choice.key === entry.key && !isAnswered(choice) && !(choice.kind === "manual" && choice.training)));
     const { choices: given, errors } = choicesFromDrafts(reached, typed);
     const selections = given.length > 0 ? answersMerged(feature?.choices ?? [], given) : undefined;
+    // A substitute kept after its trigger went is asked again, as a row to look at, though it is answered (09-R3).
+    const { review } = askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections }, reached);
+    const asked = reached.filter(choice => fresh || !isAnswered(choice) || review.includes(choice.key));
     if (feature && selections) {
       build = { ...build, features: build.features.map(entry => entry === feature ? { ...entry, choices: selections } : entry) };
     }
@@ -258,14 +266,24 @@ export function previewAcquire(
       }
       eligibleFor.set(choice.key, eligible);
     }
+    // Two training substitutes never take the same value: what one holds is left out of the other's list.
+    const substituteKeys = new Set(reached.filter(choice => choice.kind === "proficiency" && choice.substituteFor).map(choice => choice.key));
     const offered = asked.map(choice => {
+      if (choice.kind === "proficiency" && choice.substituteFor) {
+        const taken = new Set(given.filter(answer => answer.key !== choice.key && substituteKeys.has(answer.key)).flatMap(answer => answer.selections.map(pick => pick.key)));
+        return { ...choice, values: choice.values.filter(value => !taken.has(value.value)) };
+      }
       if (choice.kind !== "expertise") return choice;
       const eligible = eligibleFor.get(choice.key) ?? new Set<PcSkill>();
       const picked = given.find(answer => answer.key === choice.key)?.selections ?? [];
+      // What the saved answer already raised stays offered; a tool already at Expertise is not offered anew (09-R5).
+      const heldAnswers = base.previous ? feature ? base.previous.features.find(entry => entry.id === feature.id)?.choices
+        : isPcBuildOriginRef(owner) ? pcOriginAt(base.previous, owner)?.choices : undefined : undefined;
+      const own = heldAnswers?.find(answer => answer.key === choice.key)?.selections.map(pick => pick.key) ?? [];
       // A typed value (`skill:stealth`, `tool:thieves-tools`) is offered as the plan judges it.
       const offers = (key: string) => {
         const value = choice.values.find(entry => entry.value === key);
-        return value ? pcExpertiseOffers(value, eligible, build, toolsHere) : eligible.has(key as PcSkill);
+        return value ? pcExpertiseOffers(value, eligible, build, toolsHere, own) : eligible.has(key as PcSkill);
       };
       const ineligible = picked.filter(pick => !offers(pick.key));
       const unticked = ineligible.filter(pick => lines.some(view => view.state === "add" && !view.ticked
@@ -275,10 +293,11 @@ export function previewAcquire(
       return { ...choice, values: choice.values.filter(value => offers(value.value) || picked.some(pick => pick.key === value.value)) };
     });
     nodes.push({
-      id, option, depth, fresh, lines, errors,
+      id, option, depth, fresh, lines, errors, review,
       choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)),
       drafts: {
-        ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, { picks }])),
+        // A half-answered typed training choice starts from the values it still holds, one per line.
+        ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, manualKeys.has(key) ? { picks: [], text: picks.map(pick => pick.label).join("\n") } : { picks }])),
         ...draftsFromChoices(reached, item.answered ? [] : stored), ...typed,
       },
     });
@@ -303,7 +322,7 @@ export function previewAcquire(
         ? [[key, { name: apply.spell.name, level: 1, ...(apply.spell.spellId !== undefined ? { spellId: apply.spell.spellId } : {}) } as Omit<PcSpell, "id" | "availability">] as const] : []));
       const next = applyAcquireLines(option, { ...context, build, entity: { ...base.entity, ...entity } }, group, { options, spells, newId: prefix => `preview-${prefix}-${++ids}`, stored: base.previous });
       build = next.build;
-      entity = { abilityScores: next.entity.abilityScores, speeds: next.entity.speeds, senses: next.entity.senses };
+      entity = pcAcquireEntity(next.entity);
       if (depth >= MAX_DEPTH) continue;
       const added = new Set(build.features.filter(entry => !before.has(entry.id)).map(entry => entry.source.catalogId));
       for (const { key, apply } of group) {
@@ -333,9 +352,16 @@ export function withTypedAnswers(build: PcBuild, preview: AcquirePreview): PcBui
     const classId = node.id.split("@")[1] as PcClassId | undefined;
     const ref = pcAcquireOwner(node.option, { build: result, classId });
     if (!ref) continue;
+    // A typed training answer is one mark per checked value (the server's `choice.<key>.<text>`, read back one value each);
+    // any other text is a single note mark.
     const marks = [...node.choices, ...node.earlierChoices].flatMap(choice => {
-      const text = choice.kind === "manual" ? node.drafts[choice.key]?.text?.trim() : undefined;
-      return text ? [{ key: choice.key, mark: typedAnswerMark(choice.key, text) }] : [];
+      if (choice.kind !== "manual") return [];
+      const text = node.drafts[choice.key]?.text?.trim();
+      if (!text) return [];
+      const { training } = choice;
+      if (!training) return [{ key: choice.key, mark: typedAnswerMark(choice.key, text) }];
+      // The same real, distinct values the plan and the saved status count (09-R1).
+      return pcTypedAnswer(training.kind, pcTypedLines(text), training.count).entries.map(({ text: value }) => ({ key: choice.key, mark: typedAnswerMark(choice.key, value) }));
     });
     if (marks.length === 0) continue;
     const { kind, id } = parsePcOriginRef(ref);
