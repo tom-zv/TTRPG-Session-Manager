@@ -208,3 +208,135 @@ test("a job started after a jobs read began is not called finished by that read"
   expect(screen.getByText("Queued")).toBeVisible();
   expect(screen.queryByText("Finished while disconnected")).toBeNull();
 });
+
+test("a job that finished before the first connection is marked once the socket connects", async () => {
+  jobs = [{ jobId: "run", folderId: 3, state: "running", index: 0, total: 1 }];
+  await renderTree();
+  expect(await screen.findByText("Downloading 0 of 1")).toBeVisible();
+  jobs = [];
+  fakeSocket("/download").serverConnect();
+  expect(await screen.findByText("Finished while disconnected")).toBeVisible();
+});
+
+test("a delayed mount answer cannot bring back a job that a later read found finished", async () => {
+  let releaseFirst!: () => void;
+  const first = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  let reads = 0;
+  server.use(http.get("/api/audio/downloads", async () => {
+    if (++reads === 1) { await first; return json({ jobs: [{ jobId: "old", folderId: 3, state: "running", index: 0, total: 1 }] }); }
+    return json({ jobs: [] });
+  }));
+  await renderTree();
+  fakeSocket("/download").serverConnect();
+  await waitFor(() => expect(reads).toBe(2));
+  await act(async () => { await Promise.resolve(); });
+  releaseFirst();
+  await act(async () => { await first; await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(screen.queryByText("Downloading 0 of 1")).toBeNull();
+});
+
+test("a failed jobs read is tried again without another disconnect", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  let reads = 0;
+  server.use(http.get("/api/audio/downloads", () => {
+    if (++reads === 1) return new Response("down", { status: 500 });
+    return json({ jobs: [{ jobId: "run", folderId: 3, state: "running", index: 1, total: 2 }] });
+  }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  renderWithProviders(<FolderTree />, { user: testUser() });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  vi.useRealTimers();
+  expect(await screen.findByText("Downloading 1 of 2")).toBeVisible();
+  expect(reads).toBe(2);
+});
+
+test("progress made while away reloads the library once", async () => {
+  await renderTree();
+  const socket = fakeSocket("/download");
+  socket.serverConnect();
+  publish("DownloadJobState", { jobId: "list", state: "running" });
+  publish("DownloadMetadata", { jobId: "list", totalFiles: 4 });
+  await screen.findByText("Downloading 0 of 4");
+  const readsBefore = fileReads;
+  jobs = [{ jobId: "list", folderId: 3, state: "running", index: 1, total: 4 }];
+  socket.serverDisconnect();
+  socket.serverConnect();
+  expect(await screen.findByText("Downloading 1 of 4")).toBeVisible();
+  await waitFor(() => expect(fileReads).toBe(readsBefore + 1));
+});
+
+test("a playlist found with finished items on load reloads the library", async () => {
+  jobs = [{ jobId: "list", folderId: 3, state: "running", index: 2, total: 4 }];
+  await renderTree();
+  await screen.findByText("Downloading 2 of 4");
+  await waitFor(() => expect(fileReads).toBeGreaterThan(1));
+});
+
+test("retrying one failed item keeps a failure that arrived while the request was out", async () => {
+  const user = userEvent.setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  server.use(http.post("/api/audio/files/download-urls", async () => {
+    await gate;
+    return json({ jobIds: ["solo"], failed: [] }, 202);
+  }));
+  await renderTree();
+  publish("DownloadMetadata", { jobId: "list", folderId: 2, totalFiles: 3 });
+  publish("DownloadItemError", { jobId: "list", folderId: 2, fileIndex: 1, totalFiles: 3, title: "Song A",
+    url: "https://example.com/a", errorMessage: "A failed" });
+  await user.click(await screen.findByRole("button", { name: "Show details" }));
+  await user.click(screen.getByRole("button", { name: "Retry this file" }));
+  publish("DownloadItemError", { jobId: "list", folderId: 2, fileIndex: 2, totalFiles: 3, title: "Song B",
+    url: "https://example.com/b", errorMessage: "B failed" });
+  release();
+  await waitFor(() => expect(screen.queryByText("Song A")).toBeNull());
+  expect(screen.getByText("Song B")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry this file" })).toBeVisible();
+});
+
+test("a slow start answer does not recreate a job that already ended and cleared", async () => {
+  const user = userEvent.setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  server.use(http.post("/api/audio/files/download-urls", async () => {
+    await gate;
+    return json({ jobIds: ["fast"], failed: [] }, 202);
+  }));
+  await renderTree();
+  await startUrlDownload(user);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  publish("DownloadJobState", { jobId: "fast", folderId: 2, state: "running" });
+  publish("DownloadComplete", { jobId: "fast", folderId: 2 });
+  act(() => { vi.advanceTimersByTime(DOWNLOAD_CLEAR_MS); });
+  expect(screen.queryByText("Download complete")).toBeNull();
+  vi.useRealTimers();
+  release();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByText("Queued")).toBeNull();
+  expect(markerOf("ambience")).toBeNull();
+});
+
+test("an early failure that is still visible keeps its request so Retry works", async () => {
+  const user = userEvent.setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  server.use(http.post("/api/audio/files/download-urls", async ({ request }) => {
+    posts.push(await request.json() as (typeof posts)[number]);
+    await gate;
+    return json({ jobIds: ["early"], failed: [] }, 202);
+  }));
+  await renderTree();
+  await startUrlDownload(user);
+  publish("DownloadJobError", { jobId: "early", folderId: 2, errorMessage: "HTTP 404" });
+  release();
+  await user.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(posts).toHaveLength(2));
+});
+
+test("a failure below wins over a running job on a collapsed folder", async () => {
+  await renderTree();
+  publish("DownloadJobState", { jobId: "own", folderId: 2, state: "running" });
+  publish("DownloadJobError", { jobId: "deep", folderId: 3, errorMessage: "No route" });
+  expect(markerOf("ambience")).toHaveAccessibleName("Download failed");
+});

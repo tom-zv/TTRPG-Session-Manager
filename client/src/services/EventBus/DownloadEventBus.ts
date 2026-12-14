@@ -38,14 +38,13 @@ const RECONNECT_RETRY_MS = 10_000;
 
 /**
  * The first Sound Manager subscriber opens the socket. GM logout closes it. Events sent while the
- * socket was down are lost, so a listener can ask to hear about every later reconnect and read the
- * server's job list again.
+ * socket was down are lost, so a listener can ask to hear about every connection, the first
+ * included, and read the server's job list again.
  */
 class DownloadEventBus {
   private socket: Socket | null = null;
   private subscribers: Subscriber[] = [];
   private reconnectListeners = new Set<() => void>();
-  private hasConnected = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly forward = (event: SocketEvent<DownloadEventType, AnyDownloadPayload>): void => {
@@ -55,7 +54,6 @@ class DownloadEventBus {
   private ensureSocket(): void {
     if (this.socket) return;
     this.socket = getDownloadSocket();
-    this.hasConnected = false;
     for (const eventType of DOWNLOAD_EVENTS) this.socket.on(eventType, this.forward);
     this.socket.on("connect", this.handleConnect);
     // Socket.IO gives up after a few attempts, which would leave unfinished entries unmarked until
@@ -68,9 +66,8 @@ class DownloadEventBus {
   private readonly handleConnect = (): void => {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    const reconnected = this.hasConnected;
-    this.hasConnected = true;
-    if (reconnected) this.reconnectListeners.forEach((listener) => listener());
+    // The first connection counts too: events sent between a listener's first read and now are lost.
+    this.reconnectListeners.forEach((listener) => listener());
   };
 
   private readonly scheduleRetry = (): void => {
@@ -81,7 +78,7 @@ class DownloadEventBus {
     }, RECONNECT_RETRY_MS);
   };
 
-  /** Runs `listener` each time the socket connects again after it was lost. Returns the unsubscribe. */
+  /** Runs `listener` each time the socket connects, the first time included. Returns the unsubscribe. */
   public onReconnect(listener: () => void): () => void {
     this.ensureSocket();
     this.reconnectListeners.add(listener);

@@ -18,6 +18,8 @@ import { SocketEvent } from "shared/sockets/types.js";
 
 /** A finished job that has nothing to report disappears after this long. */
 export const DOWNLOAD_CLEAR_MS = 6000;
+/** A failed jobs read is tried again after this long. */
+const JOBS_READ_RETRY_MS = 3000;
 
 // Types (exported for reuse)
 export type FileErrorEntry = {
@@ -220,6 +222,7 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
   const reconcileJobs = useCallback((jobs: DownloadJobDTO[], readStartedAfter: number) => {
     const listed = new Map(jobs.map((job) => [job.jobId, job]));
     let endedWhileAway = false;
+    let missedProgress = false;
     update((current) => {
       const next: NestedProgressMap = {};
       for (const [folderKey, folderJobs] of Object.entries(current)) {
@@ -228,6 +231,7 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
           if (entry.complete || entry.jobError) continue;
           const job = listed.get(jobId);
           if (job) {
+            if (job.index > entry.index) missedProgress = true;
             next[Number(folderKey)][jobId] = {
               ...entry, state: job.state, index: Math.max(entry.index, job.index), total: job.total,
             };
@@ -242,6 +246,7 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
       for (const job of jobs) {
         if (endedJobs.current.has(job.jobId) || next[job.folderId]?.[job.jobId]) continue;
         entryOrder.current.set(job.jobId, ++orderCounter.current);
+        if (job.index > 0) missedProgress = true;
         next[job.folderId] = {
           ...next[job.folderId],
           [job.jobId]: { jobId: job.jobId, index: job.index, total: job.total, complete: false, state: job.state },
@@ -249,23 +254,41 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
       }
       return next;
     });
-    if (endedWhileAway) onLibraryStale();
+    // Files saved while away never arrive as events, and a playlist's end carries no file.
+    if (endedWhileAway || missedProgress) onLibraryStale();
   }, [update, onLibraryStale]);
 
-  // Read the jobs on mount and after every reconnect: events sent while the socket was down are gone.
+  // Read the jobs on mount and on every connection, the first included: events sent while the socket was down are gone.
   useEffect(() => {
     let current = true;
+    let readCounter = 0;
+    let appliedRead = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const readJobs = () => {
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = null;
+      const sequence = ++readCounter;
       const startedAfter = orderCounter.current;
       getDownloadJobs().then(
-        (jobs) => { if (current) reconcileJobs(jobs, startedAfter); },
-        (error: unknown) => console.error("Could not read the download jobs:", error)
+        (jobs) => {
+          // An answer older than one already applied could bring back a job that has since ended.
+          if (!current || sequence < appliedRead) return;
+          appliedRead = sequence;
+          reconcileJobs(jobs, startedAfter);
+        },
+        (error: unknown) => {
+          console.error("Could not read the download jobs:", error);
+          // The socket may stay healthy, so nothing else would ask again.
+          if (!current || sequence < readCounter || retryTimer) return;
+          retryTimer = setTimeout(readJobs, JOBS_READ_RETRY_MS);
+        }
       );
     };
     readJobs();
     const unsubscribe = downloadEventBus.onReconnect(readJobs);
     return () => {
       current = false;
+      if (retryTimer) clearTimeout(retryTimer);
       unsubscribe();
     };
   }, [reconcileJobs]);
@@ -274,6 +297,8 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
   // created before the HTTP answer arrived.
   const initializeDownloadProgress = useCallback(
     (jobId: string, folderId: number, request?: AudioUrlDownloadData) => {
+      // The job already ended and its entry is gone: no event will come to close a new one.
+      if (endedJobs.current.has(jobId) && !progressRef.current[folderId]?.[jobId]) return;
       patchEntry(folderId, jobId, (current) => ({
         jobId,
         index: 0,
@@ -346,9 +371,13 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
       name: "", url: failedItem.url, folderId, audioType: entry.request?.audioType,
     }]);
     if (error) return error;
-    const remaining = (entry.fileErrors ?? []).filter((_, index) => index !== errorIndex);
-    if (remaining.length === 0 && entry.complete) removeEntry(jobId, folderId);
-    else patchEntry(folderId, jobId, (current) => ({ ...(current ?? entry), fileErrors: remaining }));
+    // The entry may have changed while the request was out: edit the latest one, and only drop the
+    // item that was retried.
+    const latest = progressRef.current[folderId]?.[jobId];
+    if (!latest) return null;
+    const remaining = (latest.fileErrors ?? []).filter((item) => item !== failedItem);
+    if (remaining.length === 0 && latest.complete && !latest.jobError) removeEntry(jobId, folderId);
+    else patchEntry(folderId, jobId, (current) => ({ ...(current ?? latest), fileErrors: remaining }));
     return null;
   }, [startDownloads, removeEntry, patchEntry]);
 

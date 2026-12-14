@@ -42,3 +42,13 @@ export function folderDownloadMarkers(
   }
   return markers;
 }
+
+/** What a row shows: its own state, plus the hidden folders' when collapsed, with failure first. */
+export function visibleMarkerKind(
+  marker: FolderDownloadMarker | undefined,
+  isOpen: boolean
+): DownloadMarkerKind | undefined {
+  if (!marker) return undefined;
+  if (isOpen) return marker.own;
+  return marker.own === "failed" || marker.below === "failed" ? "failed" : marker.own ?? marker.below;
+}

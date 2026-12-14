@@ -157,7 +157,7 @@ export const uploadAudioFiles = async (
  * @param {number} [req.body.files[].folder_id] - Folder ID to store the file in
  * @param {string} req.body.files[].url - URL of the audio file to download
  *
- * @returns {Object} 202 - Download jobs queued; returns { jobIds, failed: { index, message }[] } 
+ * @returns {Object} 202 - Download jobs queued; returns { jobIds, failed: { index, message }[] }
  * @throws {ValidationError} 400 - Invalid file data, missing required fields, or invalid URL
  */
 export const downloadAudioUrls = async (

@@ -3,6 +3,7 @@ import { Folder } from "../types.js";
 import { getFolderIcon } from "../utils/icons.js";
 import { LuChevronRight, LuFilePlus2, LuFolderPlus } from "react-icons/lu";
 import { useFolderTree } from "../context/FolderTreeContext.js";
+import { visibleMarkerKind } from "../utils/downloadMarkers.js";
 import FileScanButton from "./FileScanButton.js";
 import styles from "../FolderTree.module.css";
 
@@ -31,8 +32,7 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
     downloadMarkers,
   } = useFolderTree();
   // A folder shows its own jobs. A collapsed one also shows the jobs hidden below it.
-  const marker = downloadMarkers.get(folder.id);
-  const markerKind = marker?.own ?? (isOpen ? undefined : marker?.below);
+  const markerKind = visibleMarkerKind(downloadMarkers.get(folder.id), isOpen);
 
   return (
     <div
