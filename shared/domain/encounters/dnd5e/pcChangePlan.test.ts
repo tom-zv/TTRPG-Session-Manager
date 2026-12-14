@@ -1518,3 +1518,47 @@ describe("Undo of one linked increase", () => {
     expect(result.build.classes[0].origin).toEqual(pcBuildOrigin(award));
   });
 });
+
+// 14b: a species whose lineage replaced a grant, and a background's exclusive feat package.
+describe("replaced species grants and exclusive packages (14b)", () => {
+  const draconblood = option(470, "lineage", "Draconblood", { metadata: { abilityIncreases: [{ ability: "int", amount: 2 }], replacesParentGrants: ["ability-str"] } });
+  const dragonborn = option(471, "species", "Dragonborn", {
+    metadata: { abilityIncreases: [{ ability: "str", amount: 2, grantId: "ability-str" }, { ability: "cha", amount: 1 }] },
+    choices: [{ kind: "lineage", key: "lineage", label: "Lineage", count: 1, options: [identity(draconblood)] }],
+  });
+  const lucky = option(472, "feat", "Lucky");
+  const rewarded = option(473, "background", "Rewarded", {
+    metadata: { groups: [{ id: "feats", label: "Choose a feat", alternatives: [{ id: "feats-1", label: "Feat 1" }] }, { id: "other", label: "Other", alternatives: [] }] },
+    choices: [{ kind: "catalog", key: "feats-1", label: "Feat", count: 1, options: [identity(lucky)], branch: { groupId: "feats", alternativeId: "feats-1" } }],
+  });
+  const catalog = new Map([draconblood, dragonborn, lucky, rewarded].map(entry => [entry.id, entry]));
+  const BASE = { str: 15, dex: 14, con: 13, int: 10, wis: 12, cha: 8 };
+
+  test("changing a Dragonborn of Draconblood takes back CHA +1 and INT +2, never the STR +2 the lineage gave back", () => {
+    const state: State = {
+      build: withClasses([{ id: RG, origin: pcBuildOrigin(runeguard), level: 3, hitDie: 12 }], {
+        species: { ...pcBuildOrigin(dragonborn), applied: ["fixed.cha", "replaced.ability-str=2"] }, originScores: { method: "manual", base: BASE },
+        features: [{ id: "draconblood" as PcFeatureId, name: "Draconblood", category: "species", paragraphs: [], source: { ...pcCatalogOrigin(draconblood), applied: ["fixed.int"] }, choices: [],
+          from: { ref: "species", choice: "lineage" } }],
+      }),
+      entity: { ...ENTITY, abilityScores: { ...BASE, int: BASE.int + 2, cha: BASE.cha + 1 } }, play: initialPcPlayState(),
+    };
+    const result = plan(state, { kind: "species" }, catalog);
+    expect(result.entity.abilityScores).toEqual(BASE);
+    expect(labels(result.removes, "abilityIncrease").sort()).toEqual(["Draconblood: INT +2", "Dragonborn: CHA +1"]);
+    expect(result.build.features).toEqual([]);
+  });
+
+  test("changing Rewarded drops the feat its package gave", () => {
+    const state: State = {
+      build: withClasses([{ id: RG, origin: pcBuildOrigin(runeguard), level: 3, hitDie: 12 }], {
+        background: { ...pcBuildOrigin(rewarded), choices: [{ key: "branch.feats", selections: [{ key: "feats-1", label: "Lucky" }] }] },
+        features: [{ id: "lucky" as PcFeatureId, name: "Lucky", category: "feat", paragraphs: [], source: pcCatalogOrigin(lucky), choices: [], from: { ref: "background", choice: "feats-1" } }],
+      }),
+      entity: ENTITY, play: initialPcPlayState(),
+    };
+    const result = plan(state, { kind: "background" }, catalog);
+    expect(result.build.features).toEqual([]);
+    expect(result.build).not.toHaveProperty("background");
+  });
+});

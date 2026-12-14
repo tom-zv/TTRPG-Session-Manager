@@ -1,7 +1,6 @@
 import React from "react";
 import PlaylistPanel from "./PlaylistPanel/PlaylistPanel.js";
 import SoundCollectionsPanel from "./SoundCollectionsPanel/SoundCollectionsPanel.js";
-import { DropTargetProvider } from "src/components/DropTargetContext/DropTargetContext.js";
 import { ItemDrawerProvider } from "./ItemDrawer/ItemDrawerContext.js";
 import ItemDrawer from "./ItemDrawer/ItemDrawer.js";
 import { LibraryToggle } from "./ItemDrawer/LibraryToggle.js";
@@ -16,9 +15,16 @@ import "./sound-manager.css";
 // One element, so passing it does not defeat the memoised PlaylistPanel.
 const libraryToggle = <LibraryToggle />;
 
+function blockFileDrop(event: React.DragEvent) {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.dataTransfer.dropEffect = "none";
+}
+
 const SoundManagerContent: React.FC = () => {
   return (
-    <div className="sound-manager">
+    <div className="sound-manager" onDragOverCapture={blockFileDrop} onDropCapture={blockFileDrop}>
       <div className="sound-manager-layout">
         <div className="sound-manager-left-panel">
           <DropArea
@@ -44,13 +50,11 @@ const SoundManager: React.FC = () => {
   return (
     <AudioProvider>
       <ItemDrawerProvider>
-        <DropTargetProvider>
-          <PlaylistPanelProvider>
-            <FolderTreeProvider>
-              <SoundManagerContent />
-            </FolderTreeProvider>
-          </PlaylistPanelProvider>
-        </DropTargetProvider>
+        <PlaylistPanelProvider>
+          <FolderTreeProvider>
+            <SoundManagerContent />
+          </FolderTreeProvider>
+        </PlaylistPanelProvider>
       </ItemDrawerProvider>
     </AudioProvider>
   );

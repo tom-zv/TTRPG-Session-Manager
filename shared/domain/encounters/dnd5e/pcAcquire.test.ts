@@ -1,11 +1,13 @@
 import { classRecords } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOriginRef, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
   applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
   pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
+  pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
+  pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
@@ -1301,5 +1303,342 @@ describe("feat increases are one legal award", () => {
     expect(take(first.build, "str")).toEqual(base.abilityScores);
     expect(take(withClass(), "wis")).toEqual(base.abilityScores);
     expect(take(acquire(aberrant, first.build).build, "wis")).toEqual(base.abilityScores);
+  });
+});
+
+// 14b: the catalog details the importer and the catalog read make of the pinned records (Rewarded BMT, Haunted One RHW,
+// House Agent ERLW, Dragonborn and Draconblood, Half-Elf and Fleet of Foot, Elf and High Elf).
+describe("exclusive packages (14b)", () => {
+  const feat = (id: number, name: string, hidden?: true) => ({ id, kind: "feat" as const, name, source: "PHB", origin: "imported" as const, ...(hidden ? { hidden } : {}) });
+  const lucky = feat(201, "Lucky");
+  const initiate = feat(202, "Magic Initiate");
+  const skilled = feat(203, "Skilled");
+  const feats = { id: "feats", label: "Choose a feat", alternatives: [1, 2, 3].map(n => ({ id: `feats-${n}`, label: `Feat ${n}` })) };
+  const branch = (n: number) => ({ groupId: "feats", alternativeId: `feats-${n}` });
+  const linked = (n: number, target: ReturnType<typeof feat>): PcCatalogChoice => ({ kind: "catalog", key: `feats-${n}`, label: "Feat", count: 1, options: [target], branch: branch(n) });
+  // The catalog read leaves out a linked pick without a visible target, as with PHB not imported (`readPcCatalogOption`).
+  const rewarded = (...targets: Array<ReturnType<typeof feat> | undefined>) => option(200, "background", "Rewarded", {
+    metadata: { groups: [feats], proficiencies: [{ kind: "skill", value: "insight", label: "Insight" }] },
+    choices: targets.flatMap((target, at) => target ? [linked(at + 1, target)] : []),
+  });
+  const start = (detail: PcCatalogOptionDetail, choices: PcFeatureChoice[] = []): PcBuild =>
+    ({ ...initialPcBuild(entity), background: { name: detail.name, catalogId: detail.id, choices } });
+  const pick = (key: string, value: string): PcFeatureChoice => ({ key, selections: [{ key: value, label: value }] });
+  const take = (detail: PcCatalogOptionDetail, build: PcBuild, selections: PcFeatureChoice[]) => {
+    const { lines } = resolveAcquirePlan(detail, { build, entity, characterLevel: 1, selections });
+    return applyAcquireLines(detail, { build: pcWithOriginAnswers(build, "background", selections), entity, characterLevel: 1, selections }, lines, {
+      options: new Map([lucky, initiate, skilled].map(target => [target.id, option(target.id, "feat", target.name)])), spells: new Map(), newId: prefix => `${prefix}-1`,
+    });
+  };
+
+  test("Rewarded with PHB imported asks one question of three feats, and the pick grants that feat alone", () => {
+    const detail = rewarded(lucky, initiate, skilled);
+    const asked = pcAcquireChoices(detail, { build: start(detail), characterLevel: 1 });
+    expect(asked).toEqual([{ kind: "proficiency", key: "branch.feats", label: "Choose a feat", count: 1,
+      values: [{ value: "feats-1", label: "Lucky" }, { value: "feats-2", label: "Magic Initiate" }, { value: "feats-3", label: "Skilled" }] }]);
+    const open = resolveAcquirePlan(detail, { build: start(detail), characterLevel: 1 }).lines;
+    expect(open.filter(line => line.apply?.kind === "feature")).toEqual([]);
+    expect(open).toContainEqual(expect.objectContaining({ key: "200:feature:choice.branch.feats", unticked: "choice" }));
+    const taken = take(detail, start(detail), [pick("branch.feats", "feats-2")]);
+    expect(taken.build.features.map(entry => [entry.name, entry.from])).toEqual([["Magic Initiate", { ref: "background", choice: "feats-2" }]]);
+    expect(taken.build.background?.choices).toEqual([pick("branch.feats", "feats-2")]);
+    // The question is answered: nothing more is asked of the feats.
+    expect(pcAcquireChoices(detail, { build: taken.build, characterLevel: 1 })).toHaveLength(1);
+    expect(fresh(detail, taken.build, { characterLevel: 1 }).filter(line => line.kind === "feature" && !line.alreadyPresent)).toEqual([]);
+  });
+
+  test("Rewarded on an XPHB default import, or with its PHB feats hidden, leaves the question open with nothing to take", () => {
+    for (const detail of [rewarded(), rewarded(feat(201, "Lucky", true), feat(202, "Magic Initiate", true), feat(203, "Skilled", true))]) {
+      expect(pcBranchChoices(detail)).toEqual([expect.objectContaining({ key: "branch.feats", values: [], label: expect.stringContaining("none of its options") })]);
+      const lines = resolveAcquirePlan(detail, { build: start(detail), characterLevel: 1 }).lines;
+      expect(lines.filter(line => line.apply?.kind === "feature")).toEqual([]);
+      expect(lines).toContainEqual(expect.objectContaining({ key: "200:feature:choice.branch.feats" }));
+      // A forged answer selects nothing that grants: the plan has no feat.
+      const forged = resolveAcquirePlan(detail, { build: start(detail), characterLevel: 1, selections: [pick("branch.feats", "feats-1")] }).lines;
+      expect(forged.filter(line => line.apply?.kind === "feature")).toEqual([]);
+    }
+    // One hidden feat is not offered; the others are.
+    expect(pcBranchChoices(rewarded(lucky, feat(202, "Magic Initiate", true), skilled))[0]).toMatchObject({ values: [{ value: "feats-1" }, { value: "feats-3" }] });
+  });
+
+  test("Haunted One asks Survivor or a Dark Gift; the Dark Gift branch asks its feat and never grants Survivor", () => {
+    const survivor = { ...feat(210, "Survivor"), source: "RHW" };
+    const haunted = option(209, "background", "Haunted One", {
+      metadata: { groups: [{ id: "feats", label: "Choose a feat", alternatives: [{ id: "feats-1", label: "Feat 1" }, { id: "feats-2", label: "Dark Gift of your choice" }] }] },
+      choices: [linked(1, survivor), { kind: "feat", key: "feats-2", label: "Choose feats", count: 1, filter: { families: ["DG"] }, branch: branch(2) }],
+      references: [{ relation: "grant", option: survivor }],
+    });
+    expect(pcAcquireChoices(haunted, { build: start(haunted), characterLevel: 1 }).map(choice => choice.key)).toEqual(["branch.feats"]);
+    expect(pcBranchChoices(haunted)[0]).toMatchObject({ values: [{ value: "feats-1", label: "Survivor" }, { value: "feats-2", label: "Dark Gift of your choice" }] });
+    const gift = [pick("branch.feats", "feats-2")];
+    expect(pcAcquireChoices(haunted, { build: start(haunted), characterLevel: 1, selections: gift }).map(choice => choice.key)).toEqual(["branch.feats", "feats-2"]);
+    const lines = resolveAcquirePlan(haunted, { build: start(haunted), characterLevel: 1, selections: gift }).lines;
+    expect(lines.filter(line => line.apply?.kind === "feature")).toEqual([]);
+    expect(lines).toContainEqual(expect.objectContaining({ key: "209:feature:choice.feats-2", unticked: "choice" }));
+  });
+
+  const houseAgent = option(220, "background", "House Agent", {
+    metadata: {
+      groups: [{ id: "house", label: "Your house", alternatives: [{ id: "cannith", label: "Cannith" }, { id: "deneith", label: "Deneith" }, { id: "orien", label: "Orien" }] }],
+      proficiencies: [
+        { kind: "skill", value: "investigation", label: "Investigation" },
+        { kind: "tool", value: "alchemist's supplies", label: "Alchemist's Supplies", branch: { groupId: "house", alternativeId: "cannith" } },
+        { kind: "tool", value: "tinker's tools", label: "Tinker's Tools", branch: { groupId: "house", alternativeId: "cannith" } },
+        ...["deneith", "orien"].map(house => ({ kind: "tool" as const, value: "vehicles (land)", label: "Vehicles (Land)", branch: { groupId: "house", alternativeId: house } })),
+      ],
+    },
+    choices: ["deneith", "orien"].map(house => ({ kind: "proficiency" as const, key: `tool-${house}-anyGamingSet`, label: "Choose tool proficiencies", count: 1,
+      values: [{ value: "tool:dice-set", label: "Dice Set", category: "tool" as const }, { value: "tool:playing-cards", label: "Playing Cards", category: "tool" as const }],
+      branch: { groupId: "house", alternativeId: house } })),
+  });
+
+  test("House Agent gives one house's tools: Cannith its two, Orien Deneith's package with its own gaming set pick", () => {
+    const tools = (house: string, more: PcFeatureChoice[] = []) => resolveAcquirePlan(houseAgent, { build: start(houseAgent), characterLevel: 1, selections: [pick("branch.house", house), ...more] })
+      .lines.flatMap(line => line.apply?.kind === "training" ? [line.apply.value] : line.apply?.kind === "skill" ? [line.apply.skill] : []);
+    expect(tools("cannith")).toEqual(["investigation", "Alchemist's Supplies", "Tinker's Tools"]);
+    expect(tools("orien", [pick("tool-orien-anyGamingSet", "tool:dice-set")])).toEqual(["investigation", "Vehicles (Land)", "Dice Set"]);
+    // Deneith's pick sent with Orien selected is not Orien's: it makes no line.
+    expect(tools("orien", [pick("tool-deneith-anyGamingSet", "tool:dice-set")])).toEqual(["investigation", "Vehicles (Land)"]);
+    expect(pcAcquireChoices(houseAgent, { build: start(houseAgent), characterLevel: 1, selections: [pick("branch.house", "orien")] }).map(choice => choice.key))
+      .toEqual(["branch.house", "tool-orien-anyGamingSet"]);
+    expect(tools("nobody")).toEqual(["investigation"]);
+  });
+
+  test("switching house gives up the displaced house's answers and their marks, keeping unrelated answers and marks (Q39)", () => {
+    const held: PcBuild = {
+      ...start(houseAgent, [pick("branch.house", "deneith"), pick("tool-deneith-anyGamingSet", "tool:dice-set"), pick("notes", "kept")]),
+      features: [{ id: "feature-x" as PcFeatureId, name: "Kept", category: "feat", paragraphs: [], source: { name: "Kept" }, choices: [], from: { ref: "background", choice: "notes" } }],
+    };
+    const marked = { ...held, background: { ...held.background!, applied: ["prior.skill:investigation", "choice.tool-deneith-anyGamingSet.dice"] } };
+    const selected = pcSelectedBranches(houseAgent, [pick("branch.house", "cannith")], marked.background?.choices);
+    const next = pcWithoutDisplacedBranches({ build: pcWithOriginAnswers(marked, "background", [pick("branch.house", "cannith")]), entity }, "background", houseAgent, selected).build;
+    expect(next.background?.choices).toEqual([pick("branch.house", "cannith"), pick("notes", "kept")]);
+    expect(next.background?.applied).toEqual(["prior.skill:investigation"]);
+    expect(next.features.map(feature => feature.id)).toEqual(["feature-x"]);
+  });
+
+  test("a package feat left behind goes, while one whose text the player changed stays theirs, no longer the pick (14b-R1, design §1)", () => {
+    const detail = rewarded(lucky, initiate, skilled);
+    const copy = (id: string, target: ReturnType<typeof feat>, patch: Partial<PcFeature> = {}): PcFeature => ({ id: id as PcFeatureId, name: target.name, category: "feat",
+      paragraphs: [], source: { name: target.name, catalogId: target.id }, choices: [], from: { ref: "background", choice: "feats-1" }, ...patch });
+    const held = (feature: PcFeature): PcBuild => ({ ...start(detail, [pick("branch.feats", "feats-1")]), features: [feature, { ...copy("independent", lucky), from: undefined }] });
+    const switchTo = (build: PcBuild) => {
+      const answers = [pick("branch.feats", "feats-3")];
+      return pcWithoutDisplacedBranches({ build: pcWithOriginAnswers(build, "background", answers), entity }, "background", detail,
+        pcSelectedBranches(detail, answers, build.background?.choices), { answers }).build.features;
+    };
+    expect(switchTo(held(copy("taken", lucky))).map(feature => feature.id)).toEqual(["independent"]);
+    const edited = switchTo(held(copy("taken", lucky, { paragraphs: ["My luck."], sourceParagraphs: ["Lucky rules."] })));
+    expect(edited.map(feature => [feature.id, feature.from])).toEqual([["taken", undefined], ["independent", undefined]]);
+  });
+
+  test("Another feat stands in for Rewarded's whole package and counts nothing; House Agent's quotas follow the selected house (14b-R5, R6)", () => {
+    const detail = rewarded(lucky, initiate, skilled);
+    const question = pcBranchChoices(detail)[0];
+    expect(pcChoiceReplacedByCustom(detail, question, { feat: "f" as PcFeatureId })).toBe(true);
+    expect(pcChoiceReplacedByCustom(detail, question, { skills: [] })).toBe(false);
+    const custom = { ...start(detail, [pick("branch.feats", "feats-1")]), background: { ...start(detail).background!, choices: [pick("branch.feats", "feats-1")], custom: { feat: "f" as PcFeatureId } } };
+    expect(pcAcquireChoices(detail, { build: custom, characterLevel: 1 })).toEqual([]);
+    expect(resolveAcquirePlan(detail, { build: custom, characterLevel: 1 }).lines.filter(line => line.apply?.kind === "feature")).toEqual([]);
+    expect(pcBackgroundGrantCounts(houseAgent, [pick("branch.house", "cannith")])).toEqual({ skills: 1, tools: 2 });
+    expect(pcBackgroundGrantCounts(houseAgent, [pick("branch.house", "orien")])).toEqual({ skills: 1, tools: 2 });
+    expect(pcBackgroundGrantCounts(houseAgent)).toEqual({ skills: 1, tools: 2 });
+  });
+
+  test("a selected package's own pick whose target the full catalog read no longer names is displaced; a hidden one is not (14b-R1)", () => {
+    const taken: PcFeature = { id: "taken" as PcFeatureId, name: "Lucky", category: "feat", paragraphs: [], source: { name: "Lucky", catalogId: lucky.id }, choices: [],
+      from: { ref: "background", choice: "feats-1" } };
+    const build: PcBuild = { ...start(rewarded(lucky), [pick("branch.feats", "feats-1")]), features: [taken] };
+    const selected = new Map([["feats", "feats-1"]]);
+    const retargeted = rewarded(skilled);
+    expect(pcDisplacedFeatures(build, "background", retargeted, selected, [], true).map(feature => feature.id)).toEqual(["taken"]);
+    // A player's read cannot tell a hidden target from a removed one: only the server's full read judges.
+    expect(pcDisplacedFeatures(build, "background", retargeted, selected)).toEqual([]);
+    expect(pcDisplacedFeatures(build, "background", rewarded(feat(201, "Lucky", true)), selected, [], true)).toEqual([]);
+    expect(pcWithoutDisplacedBranches({ build, entity }, "background", retargeted, selected, { full: true }).build.features).toEqual([]);
+  });
+
+  test("taking a package pick's new target replaces its other copies of that choice only, without a repeated answer (Q54)", () => {
+    const from = { ref: "background" as const, choice: "feats-1" };
+    const held: PcFeature = { id: "held" as PcFeatureId, name: "Lucky", category: "feat", paragraphs: [], source: { name: "Lucky", catalogId: lucky.id }, choices: [], from };
+    const own: PcFeature = { ...held, id: "own" as PcFeatureId };
+    delete own.from;
+    const build: PcBuild = { ...start(rewarded(lucky), [pick("branch.feats", "feats-1")]), features: [held, own] };
+    const selected = new Map([["feats", "feats-1"]]);
+    const detail = rewarded(lucky);
+    expect(pcDisplacedFeatures(build, "background", detail, selected)).toEqual([]);
+    expect(pcDisplacedFeatures(build, "background", detail, selected, [], false, new Map([["feats-1", new Set([lucky.id])]]))).toEqual([]);
+    const accepted = new Map([["feats-1", new Set([skilled.id])]]);
+    expect(pcDisplacedFeatures(build, "background", detail, selected, [], false, accepted).map(feature => feature.id)).toEqual(["held"]);
+    expect(pcWithoutDisplacedBranches({ build, entity }, "background", detail, selected, { accepted }).build.features.map(feature => feature.id)).toEqual(["own"]);
+  });
+
+  test("Other proficiencies leaves the house question asked, and the drafted house sets the quota (14b-R5)", () => {
+    const question = pcBranchChoices(houseAgent)[0];
+    expect(pcChoiceReplacedByCustom(houseAgent, question, { tools: [] })).toBe(false);
+    const custom: PcBuild = { ...start(houseAgent), background: { ...start(houseAgent).background!, custom: { tools: ["Forgery Kit", "Lute"] } } };
+    expect(pcAcquireChoices(houseAgent, { build: custom, characterLevel: 1 }).map(choice => choice.key)).toEqual(["branch.house"]);
+    const lyrandar = option(221, "background", "Wide Agent", { ...houseAgent, id: 221, metadata: { ...houseAgent.metadata,
+      groups: [{ id: "house", label: "Your house", alternatives: [...houseAgent.metadata.groups![0].alternatives, { id: "lyrandar", label: "Lyrandar" }] }],
+      proficiencies: [...houseAgent.metadata.proficiencies!, ...["a", "b", "c"].map(value => ({ kind: "tool" as const, value, label: value, branch: { groupId: "house", alternativeId: "lyrandar" } }))] } });
+    const two = { tools: ["Forgery Kit", "Lute"] };
+    expect(pcCustomPartIssue(two, undefined, lyrandar)).toMatchObject({ part: "tools" });
+    expect(pcCustomPartIssue(two, undefined, lyrandar, [pick("branch.house", "cannith")])).toBeUndefined();
+    expect(pcCustomPartIssue(two, undefined, lyrandar, [pick("branch.house", "cannith"), pick("branch.house", "lyrandar")])).toBeUndefined();
+  });
+
+  test("Other proficiencies takes only what the house owns: a tool held before it and one learned beside an unanswered pick stay (14b-R5)", () => {
+    const held = (house: string, tools: string[], applied: string[] = []): PcBuild => ({ ...start(houseAgent, [pick("branch.house", house)]),
+      background: { ...start(houseAgent, [pick("branch.house", house)]).background!, applied }, training: { ...initialPcBuild(entity).training, tools } });
+    const customize = (stored: PcBuild) => applyPcBackgroundCustom(stored, { ...stored, background: { ...stored.background!, custom: { tools: ["Forgery Kit", "Lute"] } } },
+      entity, houseAgent).build.training.tools;
+    expect(customize(held("cannith", ["Alchemist's Supplies", "Tinker's Tools"], ["prior.training:tool.tinker's tools"]))).toEqual(["Tinker's Tools", "Forgery Kit", "Lute"]);
+    expect(customize(held("cannith", ["Alchemist's Supplies", "Tinker's Tools"]))).toEqual(["Forgery Kit", "Lute"]);
+    // Orien's gaming set was never answered: the Dice Set the character holds is not Orien's.
+    expect(customize(held("orien", ["Vehicles (Land)", "Dice Set"]))).toEqual(["Dice Set", "Forgery Kit", "Lute"]);
+  });
+});
+
+describe("lineage replacement (14b)", () => {
+  const lineageChoice = (targets: PcCatalogOptionDetail[]): PcCatalogChoice => ({ kind: "lineage", key: "lineage", label: "Lineage", count: 1,
+    options: targets.map(target => ({ id: target.id, kind: target.kind, name: target.name, source: target.source, origin: target.origin })) });
+  const draconblood = option(231, "lineage", "Draconblood", { metadata: { abilityIncreases: [{ ability: "int", amount: 2 }], replacesParentGrants: ["ability-str"] } });
+  const dragonborn = option(230, "species", "Dragonborn", {
+    metadata: { abilityIncreases: [{ ability: "str", amount: 2, grantId: "ability-str" }, { ability: "cha", amount: 1 }] }, choices: [lineageChoice([draconblood])],
+  });
+  // As imported: Fleet of Foot is a lineage of SCAG's Wood Elf Descent, itself the Half-Elf's lineage.
+  const fleet = option(241, "lineage", "Variant – Wood Elf Descent – Fleet of Foot", { metadata: { speeds: { walk: 35 }, replacesParentGrants: ["skill-1"] } });
+  const descent = option(242, "lineage", "Variant – Wood Elf Descent", { choices: [lineageChoice([fleet])] });
+  const skills = [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }, { value: "stealth", label: "Stealth" }];
+  const halfElf = option(240, "species", "Half-Elf", { choices: [{ kind: "skill", key: "skill-1", label: "Choose skill proficiencies", count: 2, values: skills }, lineageChoice([descent])] });
+  const highElf = option(251, "lineage", "High", { metadata: { abilityIncreases: [{ ability: "int", amount: 1 }] } });
+  const elf = option(250, "species", "Elf", { metadata: { abilityIncreases: [{ ability: "dex", amount: 2 }], proficiencies: [{ kind: "skill", value: "perception", label: "Perception" }] },
+    choices: [lineageChoice([highElf])] });
+  const options = new Map([draconblood, fleet, descent, highElf].map(entry => [entry.id, entry]));
+  const species = (detail: PcCatalogOptionDetail, patch: Partial<PcBuild["species"] & object> = {}): PcBuild =>
+    ({ ...initialPcBuild(entity), originScores: { method: "manual", base: { str: 10, dex: 14, con: 12, int: 10, wis: 16, cha: 10 } }, species: { name: detail.name, catalogId: detail.id, choices: [], ...patch } });
+  const lineageOf = (target: PcCatalogOptionDetail): PcFeatureChoice => ({ key: "lineage", selections: [{ key: "lineage", label: target.name, catalogId: target.id }] });
+  const increases = (detail: PcCatalogOptionDetail, build: PcBuild, context: Partial<PcAcquireContext> = {}) =>
+    resolveAcquirePlan(detail, { build, entity, characterLevel: 1, ...context }).lines.flatMap(line => line.apply?.kind === "abilityIncrease" ? [line.label] : []);
+
+  test("Dragonborn with Draconblood offers CHA +1 and not STR +2; High Elf leaves Elf's grants whole", () => {
+    expect(increases(dragonborn, species(dragonborn))).toEqual(["STR +2", "CHA +1"]);
+    expect(increases(dragonborn, species(dragonborn), { selections: [lineageOf(draconblood)], options })).toEqual(["CHA +1"]);
+    const withHigh = resolveAcquirePlan(elf, { build: species(elf), entity, characterLevel: 1, selections: [lineageOf(highElf)], options }).lines;
+    expect(withHigh.map(line => line.label)).toEqual(expect.arrayContaining(["Perception", "DEX +2", "High"]));
+  });
+
+  test("a held Dragonborn given Draconblood gives back STR +2, keeps CHA +1, and takes it again when the lineage goes", () => {
+    const held = species(dragonborn, { applied: ["fixed.str", "fixed.cha"] });
+    const scores = { ...entity.abilityScores, str: 12, cha: 11 };
+    const replaced = pcWithLineageReplacement({ build: held, entity: { ...entity, abilityScores: scores } }, dragonborn, [draconblood]);
+    expect(replaced.entity.abilityScores).toMatchObject({ str: 10, cha: 11 });
+    expect(replaced.build.species?.applied).toEqual(["fixed.cha", "replaced.ability-str=2"]);
+    // Without the lineage's detail, the marks keep STR out of the plan, its claims and its change plans.
+    expect(increases(dragonborn, { ...replaced.build, features: [{ id: "f" as PcFeatureId, name: "Draconblood", category: "species", paragraphs: [], source: { name: "Draconblood", catalogId: draconblood.id }, choices: [], from: { ref: "species", choice: "lineage" } }] }))
+      .toEqual(["CHA +1"]);
+    expect(pcWithLineageReplacement(replaced, dragonborn, [draconblood])).toBe(replaced);
+    const restored = pcWithLineageReplacement(replaced, dragonborn, []);
+    expect(restored.entity.abilityScores).toMatchObject({ str: 12, cha: 11 });
+    expect(restored.build.species?.applied).toEqual(["fixed.cha", "fixed.str"]);
+    // A score already lowered by hand is not taken below it, nor below the base.
+    const low = pcWithLineageReplacement({ build: held, entity: { ...entity, abilityScores: { ...scores, str: 9 } } }, dragonborn, [draconblood]);
+    expect(low.entity.abilityScores.str).toBe(9);
+  });
+
+  test("Fleet of Foot under Wood Elf Descent replaces Skill Versatility: the answer goes and the choice is not asked; without it it is asked again", () => {
+    const answered = species(halfElf, { choices: [{ key: "skill-1", selections: [{ key: "arcana", label: "Arcana" }, { key: "stealth", label: "Stealth" }] }] });
+    expect(pcAcquireChoices(halfElf, { build: answered, characterLevel: 1 }).map(choice => choice.key)).toEqual(["skill-1", "lineage"]);
+    // The Descent alone replaces nothing; with Fleet of Foot answered on its feature, the species' skill choice is not asked.
+    const withDescent = (choices: PcFeatureChoice[]): PcBuild => ({ ...answered, features: [{ id: "descent" as PcFeatureId, name: descent.name, category: "species", paragraphs: [],
+      source: { name: descent.name, catalogId: descent.id }, choices, from: { ref: "species", choice: "lineage" } }] });
+    expect(pcAcquireChoices(halfElf, { build: withDescent([]), characterLevel: 1, options }).map(choice => choice.key)).toEqual(["skill-1", "lineage"]);
+    expect(pcAcquireChoices(halfElf, { build: withDescent([lineageOf(fleet)]), characterLevel: 1, options }).map(choice => choice.key)).toEqual(["lineage"]);
+    // Without the details, the species' marks say the same once recorded.
+    const replaced = pcWithLineageReplacement({ build: withDescent([lineageOf(fleet)]), entity }, halfElf, [descent, fleet]);
+    expect(pcAcquireChoices(halfElf, { build: replaced.build, characterLevel: 1 }).map(choice => choice.key)).toEqual(["lineage"]);
+    expect(replaced.build.species?.choices).toEqual([]);
+    expect(replaced.build.species?.applied).toEqual(["replaced.skill-1"]);
+    const restored = pcWithLineageReplacement(replaced, halfElf, []);
+    expect(restored.build.species?.applied).toBeUndefined();
+    expect(pcAcquireChoices(halfElf, { build: restored.build, characterLevel: 1 }).map(choice => choice.key)).toEqual(["skill-1", "lineage"]);
+  });
+
+  test("a held Dragonborn whose STR was lowered to its base, or declined, records zero and gets none back (14b-R7)", () => {
+    const lowered = pcWithLineageReplacement({ build: species(dragonborn, { applied: ["fixed.str", "fixed.cha"] }), entity: { ...entity, abilityScores: { ...entity.abilityScores, str: 10, cha: 11 } } },
+      dragonborn, [draconblood]);
+    expect(lowered.build.species?.applied).toEqual(["fixed.cha", "replaced.ability-str=0"]);
+    const declined = pcWithLineageReplacement({ build: species(dragonborn, { applied: ["fixed.cha"] }), entity: { ...entity, abilityScores: { ...entity.abilityScores, str: 10, cha: 11 } } },
+      dragonborn, [draconblood]);
+    expect(declined.build.species?.applied).toEqual(["fixed.cha", "replaced.ability-str=0"]);
+    for (const replaced of [lowered, declined]) expect(pcWithLineageReplacement(replaced, dragonborn, []).entity.abilityScores.str).toBe(10);
+  });
+
+  test("a lineage the species' choice does not offer ends the chain: it replaces nothing of that species (14b-R8)", () => {
+    expect(pcLineageChain(halfElf, [descent.id, fleet.id], options).details.map(detail => detail.id)).toEqual([descent.id, fleet.id]);
+    expect(pcLineageChain(halfElf, [fleet.id], options)).toEqual({ details: [], known: true });
+    expect(pcLineageChain(dragonborn, [descent.id], options)).toEqual({ details: [], known: true });
+    expect(pcLineageChain(halfElf, [999], options).known).toBe(false);
+  });
+
+  test("a held Dragonborn that declined its increases records zero when Draconblood comes with CHA +1; an unchanged chain replays nothing (14b-R7, R9)", () => {
+    const stored = species(dragonborn);
+    const selections = [lineageOf(draconblood)];
+    const { lines } = resolveAcquirePlan(dragonborn, { build: stored, entity, characterLevel: 1, selections, options });
+    expect(lines.filter(line => line.kind === "abilityIncrease").map(line => line.label)).toEqual(["CHA +1"]);
+    const apply = (build: PcBuild, chosen: typeof lines, known: ReadonlyMap<number, PcCatalogOptionDetail>, from?: PcBuild | null) =>
+      applyAcquireLines(dragonborn, { build, entity, characterLevel: 1, selections, options: known }, chosen, { options: known, spells: new Map(), newId: prefix => `${prefix}-1`, stored: from });
+    const taken = apply(stored, lines, options, stored);
+    expect(taken.build.species?.applied).toEqual(expect.arrayContaining(["fixed.cha", "replaced.ability-str=0"]));
+    // Without the stored build (a preview with none), the species counts as new: its STR was never offered.
+    expect(apply(stored, lines, options).build.species?.applied).toContain("replaced.ability-str");
+    // The catalog stops replacing STR: replaying the held answer changes nothing until an explicit refresh.
+    const edited = new Map([...options, [draconblood.id, { ...draconblood, metadata: { ...draconblood.metadata, replacesParentGrants: [] } }]]);
+    const replayed = apply(taken.build, [], edited, taken.build);
+    expect(replayed.build.species?.applied).toEqual(taken.build.species?.applied);
+    expect(apply(taken.build, [], edited).build.species?.applied).not.toContain("replaced.ability-str=0");
+  });
+
+  test("a species taken with Draconblood records the replacement and applies CHA alone", () => {
+    const build = species(dragonborn);
+    const selections = [lineageOf(draconblood)];
+    const { lines } = resolveAcquirePlan(dragonborn, { build, entity, characterLevel: 1, selections, options });
+    const taken = applyAcquireLines(dragonborn, { build, entity, characterLevel: 1, selections, options }, lines, { options, spells: new Map(), newId: prefix => `${prefix}-1` });
+    expect(taken.entity.abilityScores).toMatchObject({ str: 10, cha: 11 });
+    expect(taken.build.species?.applied).toEqual(expect.arrayContaining(["fixed.cha", "replaced.ability-str"]));
+    expect(taken.build.features.map(feature => feature.name)).toEqual(["Draconblood"]);
+  });
+});
+
+describe("points released once per decrease (14-R1, 14b)", () => {
+  const values = ["str", "dex"].map(value => ({ value, label: value }));
+  const boon = option(260, "feat", "Plain Boon", { metadata: { abilityIncreases: [{ ability: "dex", amount: 1 }] }, choices: [
+    { key: "boost", label: "Increase", kind: "ability", count: 1, amount: 2, values },
+  ] });
+  const answer: PcFeatureChoice = { key: "boost", selections: [{ key: "str", label: "str" }] };
+  const BOON = "feature:boon" as PcOriginRef;
+  const holder = (applied: string[]): PcBuild => withClass(classOf(), {
+    originScores: { method: "manual", base: { str: 8, dex: 10, con: 12, int: 10, wis: 16, cha: 10 } },
+    features: [{ id: "boon" as PcFeatureId, name: "Plain Boon", category: "feat", paragraphs: [], source: { name: "Plain Boon", catalogId: 260, applied }, choices: [answer] }],
+  });
+  const scores = { ...entity, abilityScores: { ...entity.abilityScores, str: 12, dex: 11 } };
+
+  test("a plain ability answer without a cap or linked save gives its points back only when all answers are released", () => {
+    const build = holder(["choice.boost.str"]);
+    expect(pcReleaseAbilityAnswers({ build, entity: scores }, BOON, build.features[0].source, boon, [answer]).entity.abilityScores.str).toBe(12);
+    expect(pcReleaseAbilityAnswers({ build, entity: scores }, BOON, build.features[0].source, boon, [answer], undefined, true).entity.abilityScores.str).toBe(10);
+  });
+
+  test("an unrelated lowering of the same ability is not taken for the award: only the decrease beyond the award's points", () => {
+    const build = holder(["choice.boost.str", "fixed.dex"]);
+    const lowered = { ...scores, abilityScores: { ...scores.abilityScores, str: 11 } };
+    const decrease = new Map([["str", 1]] as const);
+    const released = pcReleaseIncreaseMarks({ build, entity: lowered }, BOON, build.features[0].source, boon, [answer], new Map(decrease));
+    expect(released.entity.abilityScores).toMatchObject({ str: 10, dex: 10 });
+    // A decrease of the whole award takes nothing more, and each point counts once across two releases.
+    const shared = new Map([["str", 2]] as const);
+    const once = pcReleaseIncreaseMarks({ build, entity: { ...scores, abilityScores: { ...scores.abilityScores, str: 10 } } }, BOON, build.features[0].source, boon, [answer], shared);
+    expect(once.entity.abilityScores).toMatchObject({ str: 10, dex: 10 });
+    expect(shared.get("str")).toBe(0);
   });
 });

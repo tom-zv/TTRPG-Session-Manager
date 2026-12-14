@@ -55,7 +55,7 @@ export function openOriginRows(build: PcBuild, options: ReadonlyMap<number, PcCa
   const rows: OriginRow[] = [];
   if (!build.background) rows.push({ key: "background", label: "Background" });
   else {
-    const parts = customPartStates(customDraftOf(build.background.custom, build), isTypedOrigin(build.background), pcBackgroundGrantCounts(backgroundOption));
+    const parts = customPartStates(customDraftOf(build.background.custom, build), isTypedOrigin(build.background), pcBackgroundGrantCounts(backgroundOption, build.background.choices));
     rows.push(...parts.filter(part => !part.done).map(({ key, label }) => ({ key, label })));
   }
   if (!build.species) rows.push({ key: "species", label: "Species" });

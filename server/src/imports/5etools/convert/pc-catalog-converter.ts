@@ -575,6 +575,10 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
     }
     if (kind === "save" && !phase && resilientSave(raw, context.row)) continue;
     const entries = asArray(raw[field] ?? raw[alternate]);
+    if (kind === "tool" && !phase && Object.hasOwn(TOOL_PACKAGES, context.row.key)) {
+      proficiencies.push(...toolPackages(entries, TOOL_PACKAGES[context.row.key], context));
+      continue;
+    }
     // Upstream lists alternatives as separate entries ("artisan's tools or a musical instrument"): one pick over their union.
     const anyPick = (entry: unknown): [string, number] | undefined => {
       const keys = isRecord(entry) ? Object.entries(entry) : [];
@@ -676,7 +680,64 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
     });
   }
   if (!phase) mixedChoices(raw, context);
-  return uniqueBy(proficiencies, ({ kind, value, source }) => `${kind}|${value}|${source ?? ""}`);
+  return uniqueBy(proficiencies, ({ kind, value, source, branch }) => `${kind}|${value}|${source ?? ""}|${branch?.alternativeId ?? ""}`);
+}
+
+/**
+ * Tool packages a background lists as alternatives, by the printed table that names each one (ERLW House Agent, p. 53:
+ * "Two proficiencies from the House Tool Proficiencies table"). Each package is matched to its row by its exact tools, never
+ * by position: Orien prints Deneith's tools, so 13 houses share 12 upstream packages.
+ */
+const TOOL_PACKAGES: Readonly<Record<string, { groupId: string; label: string; rows: ReadonlyArray<readonly [string, readonly string[]]> }>> = {
+  "background:house agent|erlw": {
+    groupId: "house", label: "Your house",
+    rows: [
+      ["Cannith", ["alchemist's supplies", "tinker's tools"]],
+      ["Deneith", ["anyGamingSet", "vehicles (land)"]],
+      ["Ghallanda", ["brewer's supplies", "cook's utensils"]],
+      ["Jorasco", ["alchemist's supplies", "herbalism kit"]],
+      ["Kundarak", ["thieves' tools", "tinker's tools"]],
+      ["Lyrandar", ["navigator's tools", "vehicles (air)", "vehicles (water)"]],
+      ["Medani", ["disguise kit", "thieves' tools"]],
+      ["Orien", ["anyGamingSet", "vehicles (land)"]],
+      ["Phiarlan", ["anyMusicalInstrument", "disguise kit"]],
+      ["Sivis", ["calligrapher's supplies", "forgery kit"]],
+      ["Tharashk", ["anyGamingSet", "thieves' tools"]],
+      ["Thuranni", ["anyMusicalInstrument", "poisoner's kit"]],
+      ["Vadalis", ["herbalism kit", "vehicles (land)"]],
+    ],
+  },
+};
+
+function toolPackages(entries: unknown[], packages: (typeof TOOL_PACKAGES)[string], context: NormalizeContext): PcCatalogProficiency[] {
+  const keysOf = (entry: unknown) => isRecord(entry) ? Object.keys(entry).sort().join("|") : "";
+  const matched = packages.rows.map(([name, tools]) => [name, entries.find(entry => keysOf(entry) === [...tools].sort().join("|"))] as const);
+  if (matched.some(([, entry]) => !isRecord(entry))) {
+    context.row.content.choices.push({ kind: "manual", key: "tool-packages", label: packages.label, text: "Choose the tools of your package." });
+    context.unsupported("A tool package does not match its printed table.");
+    return [];
+  }
+  const grants: PcCatalogProficiency[] = [];
+  const alternatives = matched.map(([name, entry]) => {
+    const id = compact(name).replace(/[^a-z0-9]+/g, "-");
+    const branch = { groupId: packages.groupId, alternativeId: id };
+    for (const [value, enabled] of Object.entries(entry as UpstreamRecord)) {
+      const count = integer(enabled);
+      const values = typeof enabled === "number" ? poolFor("tool", value, context) : undefined;
+      if (enabled === true) grants.push({ kind: "tool", value, label: titleLabel(value), branch });
+      else if (count && values && values.length >= count) {
+        context.row.content.choices.push({ kind: "proficiency", key: `tool-${id}-${value}`, label: "Choose tool proficiencies", count, values, branch });
+      } else {
+        context.row.content.choices.push({
+          kind: "manual", key: `tool-${id}-${value}`, label: titleCase(value), text: `Choose ${titleCase(value).toLowerCase()} (tool).`, training: { kind: "tool", count: count ?? 1 }, branch,
+        });
+        context.unsupported(`Manual tool proficiency choice "${value}".`);
+      }
+    }
+    return { id, label: name };
+  });
+  context.row.content.metadata.groups = [...context.row.content.metadata.groups ?? [], { id: packages.groupId, label: packages.label, alternatives }];
+  return grants;
 }
 
 const MIXED_POOLS: Readonly<Record<string, [PcCatalogProficiency["kind"], string]>> = {
@@ -1116,6 +1177,10 @@ function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext): void {
       }
     });
   }
+  if (records(raw.feats).length > 1) {
+    featPackages(records(raw.feats), context);
+    return;
+  }
   records(raw.feats).forEach((grants, index) => {
     for (const [key, value] of Object.entries(grants)) {
       if (key === "anyFromCategory" && isRecord(value)) {
@@ -1129,6 +1194,57 @@ function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext): void {
       }
     }
   });
+}
+
+/** Feat family codes in words, for an alternative that picks from one (no hidden target text). */
+const FAMILY_WORDS: Readonly<Record<string, string>> = {
+  G: "General feat", O: "Origin feat", FS: "Fighting style", EB: "Epic Boon", D: "Dragonmark", DG: "Dark Gift",
+};
+
+/** The one group a background's alternative feat packages make: `feats` (14b). */
+const FEAT_PACKAGES = "feats";
+
+/**
+ * Several `feats` entries are alternatives, one package each (Haunted One: Survivor or a Dark Gift; Rewarded: one of three
+ * PHB feats). Each becomes a branch of one group: a named feat as a linked pick of that one target, so an unavailable
+ * printing leaves its branch unavailable instead of granting it, and a family pick as a feat choice. Labels never name a
+ * target, which may be hidden: the sheet shows a visible target's own name.
+ */
+function featPackages(packages: UpstreamRecord[], context: NormalizeContext): void {
+  const { row } = context;
+  const alternatives: Array<{ id: string; label: string }> = [];
+  packages.forEach((grants, index) => {
+    const id = `feats-${index + 1}`;
+    const branch = { groupId: FEAT_PACKAGES, alternativeId: id };
+    const entries = Object.entries(grants);
+    const [key, value] = entries.length === 1 ? entries[0] : [];
+    if (key === "anyFromCategory" && isRecord(value) && strings(value.category).length) {
+      const families = strings(value.category);
+      alternatives.push({ id, label: `${families.map(family => FAMILY_WORDS[family] ?? family).join(" or ")} of your choice` });
+      row.content.choices.push({ kind: "feat", key: id, label: "Choose feats", count: integer(value.count) ?? 1, filter: { families }, branch });
+    } else if (key !== undefined && value === true) {
+      const position = context.reference("grant", "feat", key);
+      if (position === undefined) return;
+      alternatives.push({ id, label: `Feat ${index + 1}` });
+      row.content.choices.push({ kind: "catalog", key: id, label: "Feat", count: 1, positions: [position], branch });
+    } else {
+      row.content.choices.push({ kind: "manual", key: `${id}-other`, label: "Choose feats", text: "Choose feats using the option's rules." });
+      context.unsupported("Unrestricted or unsupported feat choice.");
+    }
+  });
+  if (alternatives.length > 1) {
+    row.content.metadata.groups = [...row.content.metadata.groups ?? [], { id: FEAT_PACKAGES, label: "Choose a feat", alternatives }];
+  } else {
+    // A lone package is no alternative: a named feat is granted (its link stays), a family pick stands on its own.
+    row.content.choices = row.content.choices.flatMap(choice => choice.branch?.groupId !== FEAT_PACKAGES ? [choice]
+      : choice.kind === "catalog" ? [] : [withoutBranch(choice)]);
+  }
+}
+
+function withoutBranch<T extends { branch?: unknown }>(entry: T): T {
+  const next = { ...entry };
+  delete next.branch;
+  return next;
 }
 
 const RENDERED_TAGS = new Set([
@@ -1696,6 +1812,95 @@ function stripLineageSpeciesGrants(
   }
 }
 
+/** The fields a lineage can overwrite on its parent (`overwrite`), and how the parent's grants of each are found. */
+const OVERWRITTEN: ReadonlyArray<{ field: string; choice: RegExp; proficiency?: PcCatalogProficiency["kind"]; increases?: true }> = [
+  { field: "ability", choice: /^ability-\d+$/, increases: true },
+  { field: "skillProficiencies", choice: /^skill-\d+(?:-|$)/, proficiency: "skill" },
+  { field: "languageProficiencies", choice: /^language-\d+(?:-|$)/, proficiency: "language" },
+];
+
+/** A lineage's replacement of named parent grants: indices into the parent's lists and the parent's choice keys. */
+interface LineageReplacement {
+  lineage: string;
+  parent: PcCatalogImportRow;
+  increases: number[];
+  proficiencies: number[];
+  choices: string[];
+}
+
+/**
+ * The parent grants a lineage's explicit `overwrite` replaces (14b): in each overwritten field, a parent increase,
+ * proficiency or choice the lineage's own field does not repeat. Draconblood's INT +2 / CHA +1 replaces Dragonborn's
+ * STR +2 and keeps CHA +1; Fleet of Foot's absent skills replace Skill Versatility. A field the lineage repeats in full
+ * (High Elf's Common and Elvish beside its extra language) replaces nothing: that lineage stays additive.
+ */
+function lineageReplacements(
+  rows: PcCatalogImportRow[], normalized: (key: string) => UpstreamRecord | undefined, resolveAncestor: (key: string) => PcCatalogImportRow | undefined,
+): LineageReplacement[] {
+  const byKey = new Map(rows.map(row => [row.key, row]));
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const unmatched = <T>(theirs: readonly T[], ours: readonly T[]): number[] => {
+    const pool = [...ours];
+    return theirs.flatMap((entry, index) => {
+      const at = pool.findIndex(other => same(other, entry));
+      if (at >= 0) pool.splice(at, 1);
+      return at >= 0 ? [] : [index];
+    });
+  };
+  const found: LineageReplacement[] = [];
+  for (const row of rows) {
+    const overwrite = row.kind === "lineage" ? normalized(row.key)?.overwrite : undefined;
+    if (!isRecord(overwrite)) continue;
+    const parentKey = row.references.find(reference => reference.relation === "parent")?.target.key;
+    const parent = parentKey === undefined ? undefined : byKey.get(parentKey) ?? resolveAncestor(parentKey);
+    if (!parent) continue;
+    const replacement: LineageReplacement = { lineage: row.key, parent, increases: [], proficiencies: [], choices: [] };
+    for (const { field, choice, proficiency, increases } of OVERWRITTEN) {
+      if (!overwrite[field]) continue;
+      if (increases) replacement.increases.push(...unmatched(parent.content.metadata.abilityIncreases ?? [], row.content.metadata.abilityIncreases ?? []));
+      if (proficiency) {
+        const parentList = parent.content.metadata.proficiencies ?? [];
+        const own = (row.content.metadata.proficiencies ?? []).filter(entry => entry.kind === proficiency);
+        const listed = parentList.flatMap((entry, index) => entry.kind === proficiency ? [index] : []);
+        const gone = unmatched(listed.map(index => parentList[index]), own);
+        replacement.proficiencies.push(...gone.map(at => listed[at]));
+      }
+      const asked = parent.content.choices.filter(entry => choice.test(entry.key));
+      const kept = row.content.choices.filter(entry => choice.test(entry.key));
+      replacement.choices.push(...unmatched(asked, kept).map(at => asked[at].key));
+    }
+    if (replacement.increases.length || replacement.proficiencies.length || replacement.choices.length) found.push(replacement);
+  }
+  return found;
+}
+
+/**
+ * Names the replaced parent grants (`grantId`, stable from the grant itself) and lists them, with the replaced choices,
+ * in the lineage's `replacesParentGrants`. Runs after the lineages hold only their difference, which compares grants
+ * without these IDs.
+ */
+function applyLineageReplacements(rows: PcCatalogImportRow[], replacements: readonly LineageReplacement[]): void {
+  const byKey = new Map(rows.map(row => [row.key, row]));
+  const nth = <T>(list: readonly T[], index: number, sameAs: (entry: T) => boolean) => list.slice(0, index).filter(sameAs).length;
+  for (const { lineage, parent, increases, proficiencies, choices } of replacements) {
+    const metadata = parent.content.metadata;
+    const ids = [
+      ...increases.map(index => {
+        const entry = metadata.abilityIncreases![index];
+        const repeat = nth(metadata.abilityIncreases!, index, other => other.ability === entry.ability);
+        return entry.grantId ??= `ability-${entry.ability}${repeat ? `-${repeat + 1}` : ""}`;
+      }),
+      ...proficiencies.map(index => {
+        const entry = metadata.proficiencies![index];
+        const repeat = nth(metadata.proficiencies!, index, other => other.kind === entry.kind && other.value === entry.value);
+        return entry.grantId ??= `${entry.kind}-${pcTrainingKey(entry.value)}${repeat ? `-${repeat + 1}` : ""}`;
+      }),
+    ];
+    const row = byKey.get(lineage);
+    if (row) row.content.metadata.replacesParentGrants = [...new Set([...ids, ...choices])];
+  }
+}
+
 export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: SourceFilter = createSourceFilter({})): PcCatalogImportPlan {
   const counts = Object.fromEntries(PC_CATALOG_KINDS.map(kind => [kind, 0])) as Record<PcCatalogKind, number>;
   const plan: PcCatalogImportPlan = { counts, rows: [], invalid: [], excluded: [], unresolved: [], cyclic: [], unsupported: [] };
@@ -1813,13 +2018,17 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     counts: Object.fromEntries(PC_CATALOG_KINDS.map(kind => [kind, 0])) as Record<PcCatalogKind, number>,
     rows: [], invalid: [], excluded: [], unresolved: [], cyclic: [], unsupported: [],
   });
-  stripLineageSpeciesGrants(plan.rows, parentKey => {
+  const resolveAncestor = (parentKey: string) => {
     const input = index.get(parentKey);
     if (!input || firstInvalid.has(parentKey)) return undefined;
     const scratch = emptyPlan();
     const row = normalizeRow(input, index, uniqueBy(variants.get(parentKey) ?? [], variant => variant.identity.key), scratch, pools);
     return scratch.invalid.some(issue => issue.label === parentKey) ? undefined : row;
-  });
+  };
+  // Read before the lineages are reduced to their difference: the lineage's whole field against its parent's.
+  const replacements = lineageReplacements(plan.rows, key => index.get(key)?.normalized, resolveAncestor);
+  stripLineageSpeciesGrants(plan.rows, resolveAncestor);
+  applyLineageReplacements(plan.rows, replacements);
 
   consolidateOptionalProgressions({
     rows: plan.rows,

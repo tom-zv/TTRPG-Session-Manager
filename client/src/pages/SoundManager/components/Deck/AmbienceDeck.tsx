@@ -1,3 +1,4 @@
+import { audioFiles } from "src/pages/SoundManager/services/audioDrag.js";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { PiCaretDownBold } from "react-icons/pi";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -29,7 +30,7 @@ import styles from "./Deck.module.css";
 import ambienceStyles from "./Ambience.module.css";
 
 /** Only files can be layers of an ambience scene. */
-const AMBIENCE_DROP_TYPES: string[] = ["file"];
+const AMBIENCE_DROP_TYPES = [audioFiles];
 
 type AmbienceDeckProps = AmbienceScenes & {
   onCollapse: () => void;
@@ -159,7 +160,6 @@ const AmbienceBody: React.FC<AmbienceBodyProps> = ({ collection, tabId, addSound
   const [editing, setEditing] = useState<AudioItem | null>(null);
   const { selectedItems, isSelected, selectWithModifiers, clearSelection } = useItemSelection(files);
 
-  // Stable callbacks: see SoundboardBody (the drop-zone context re-renders this component).
   const mutations = useCollectionMutations(collection.id, "ambience", { onRemoveSuccess: clearSelection });
   const latestMutations = useRef(mutations);
   const latestItems = useRef<AudioItem[] | undefined>(data?.items);
@@ -183,7 +183,6 @@ const AmbienceBody: React.FC<AmbienceBodyProps> = ({ collection, tabId, addSound
   const { dropAreaProps } = useItemDragDrop({
     items,
     selectedItemIds: [],
-    contentType: "file",
     isDropTarget: true,
     dropZoneId: DROP_ZONES.SOUND_MANAGER_AMBIENCE,
     acceptedDropTypes: AMBIENCE_DROP_TYPES,

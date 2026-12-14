@@ -6,7 +6,22 @@ dotenv.config();
 
 // Calculate base directories for the application
 export const rootDir = process.cwd();
-const publicDir = path.join(rootDir, 'public');
+
+/**
+ * The directory served as `/audio` and `/images`, which holds the audio library. `TTRPG_PUBLIC_DIR`
+ * (an absolute path) replaces it, so tests and checks can write library files to a temp directory
+ * instead of the real library under `server/public`.
+ */
+export function resolvePublicDir(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.TTRPG_PUBLIC_DIR;
+  if (!override) return path.join(rootDir, 'public');
+  if (!path.isAbsolute(override)) {
+    throw new Error(`TTRPG_PUBLIC_DIR must be an absolute path, got "${override}"`);
+  }
+  return path.normalize(override);
+}
+
+const publicDir = resolvePublicDir();
 
 
 // Database configuration
@@ -24,7 +39,9 @@ export interface ServerConfig {
   host: string;
   clientOrigin: string;
   rootDir: string;
+  /** Library root: every library path helper, multer and static `/audio` read it from here. */
   publicDir: string;
+  /** Always `publicDir/audio`: file rows store paths relative to `publicDir` that start with `audio/`. */
   audioDir: string;
 }
 
@@ -56,7 +73,7 @@ const getServerConfig = (): ServerConfig => {
     clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:3000',
     rootDir,
     publicDir,
-    audioDir: process.env.AUDIO_DIR || path.join(publicDir, 'audio'),
+    audioDir: path.join(publicDir, 'audio'),
   };
 };
 

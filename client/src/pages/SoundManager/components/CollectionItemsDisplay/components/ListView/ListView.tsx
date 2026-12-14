@@ -1,3 +1,4 @@
+import type { AudioDrag } from "src/pages/SoundManager/services/audioDrag.js";
 import React, { useCallback, useRef, useState } from "react";
 import { AudioItemActions, AudioCollection, AudioItem } from "../../types.js";
 
@@ -13,7 +14,7 @@ import { getColumns, renderCell } from "./listViewColumns.js";
 
 import styles from "./ListView.module.css";
 
-interface ListViewProps extends AudioItemActions, DragDropProps {
+interface ListViewProps extends AudioItemActions, DragDropProps<AudioDrag> {
   collection: AudioCollection;
   selectedItemIds?: number[];
   showActions?: boolean;
@@ -85,11 +86,7 @@ const ListView: React.FC<ListViewProps> = ({
     collectionId: collection.id,
     items,
     selectedItemIds,
-    // Rows are files, except in a list of collections (id -1): macros there can be dropped on an
-    // sfx deck, other collections nowhere. Dragged as "file", a playlist's id would be added to
-    // the target as the file with that id.
-    contentType:
-      collection.id !== -1 ? "file" : collection.audioType === "macro" ? "macro" : "collection",
+    collectionType: collection.audioType,
     isDragSource,
     isReorderable,
     isDropTarget,

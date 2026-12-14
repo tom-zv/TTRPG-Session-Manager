@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { afterEach, beforeEach, vi, test } from "vitest";
 import ytDlp from "yt-dlp-exec";
 import fileService from "../../../src/api/audio/files/fileService.js";
 import fileModel from "../../../src/api/audio/files/fileModel.js";
+import libraryLockModel from "../../../src/api/audio/libraryLockModel.js";
 import { audioPool } from "../../../src/db.js";
-import { getFolderPath } from "../../../src/api/audio/folders/folderModel.js";
+import folderModel, { getFolderPath } from "../../../src/api/audio/folders/folderModel.js";
 import { downloadAudioUrls } from "../../../src/api/audio/files/fileController.js";
 import { serverConfig } from "../../../src/config/server-config.js";
 import { sanitizeFilename, sanitizeName } from "../../../src/utils/file-utils.js";
@@ -20,6 +22,8 @@ import {
 import type { AudioFileDB } from "../../../src/api/audio/types.js";
 
 let directory: string;
+let libraryRoot: string;
+const originalLibrary = { publicDir: serverConfig.publicDir, audioDir: serverConfig.audioDir };
 let records: AudioFileDB[];
 let stagedDirectories: Set<string>;
 const request = { name: "", url: "https://example.com/audio.wav?token=123", folder_id: 5 };
@@ -43,8 +47,13 @@ export function wavData(): Buffer<ArrayBuffer> {
 }
 
 beforeEach(async () => {
+  // A temp library root, as TTRPG_PUBLIC_DIR would give: nothing here writes to a real library.
+  libraryRoot = await fs.mkdtemp(path.join(tmpdir(), "ttrpg-public-"));
+  Object.assign(serverConfig, { publicDir: libraryRoot, audioDir: path.join(libraryRoot, "audio") });
   await fs.mkdir(serverConfig.audioDir, { recursive: true });
   directory = await fs.mkdtemp(path.join(serverConfig.audioDir, "download-test-"));
+  // The named lock needs a database connection; these tests run without one.
+  vi.spyOn(libraryLockModel, "withLibraryLock").mockImplementation(async (task) => task());
   records = [];
   stagedDirectories = new Set();
   const mkdtemp = fs.mkdtemp;
@@ -59,6 +68,10 @@ beforeEach(async () => {
     return { insertId: id, affectedRows: 1 };
   });
   vi.spyOn(fileModel, "getAudioFile").mockImplementation((async (id: number) => records.find((file) => file.id === id)) as unknown as typeof fileModel.getAudioFile);
+  // Publishing re-reads the folder's path and the paths rows own, under the lock; no database here.
+  vi.spyOn(folderModel, "getFolderPath").mockImplementation(async () => path.relative(serverConfig.publicDir, directory));
+  vi.spyOn(fileModel, "isRelPathTaken").mockImplementation(async (relPath, excludeId) =>
+    records.some((file) => file.rel_path === relPath && file.id !== excludeId));
   vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(wavData(), {
     headers: { "content-type": "audio/wav" },
   }));
@@ -66,7 +79,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  await fs.rm(directory, { recursive: true, force: true });
+  await fs.rm(libraryRoot, { recursive: true, force: true });
+  Object.assign(serverConfig, originalLibrary);
   for (const stagedDirectory of stagedDirectories) {
     await assert.rejects(fs.access(stagedDirectory), { code: "ENOENT" });
   }
@@ -261,6 +275,26 @@ test("renaming never overwrites another file or updates the DB when the destinat
   assert.equal(update.mock.calls.length, 0);
   assert.equal(await fs.readFile(path.join(directory, "Existing.wav"), "utf8"), "existing");
   await fs.access(path.join(serverConfig.publicDir, file.rel_path!));
+});
+
+test("a path a row still owns is taken although its file is gone: downloads add a suffix, renames are refused", async () => {
+  // The row's file was moved on disk and no scan has run yet: the name is vacant on disk only.
+  const stale = path.relative(serverConfig.publicDir, path.join(directory, "audio.wav"));
+  records.push({ id: 1, name: "audio", rel_path: stale, folder_id: 5, audio_type: "any" } as AudioFileDB);
+  const file = await downloadDirectUrl(request, directory);
+  assert.equal(path.basename(file.rel_path!), "audio (1).wav");
+
+  const update = vi.spyOn(fileModel, "updateAudioFile").mockImplementation(async () => 1);
+  await assert.rejects(fileService.updateAudioFile(file.id, { name: "audio" }), /already exists/);
+  assert.equal(update.mock.calls.length, 0);
+  assert.deepEqual(await fs.readdir(directory), ["audio (1).wav"]);
+});
+
+test("a download whose folder was renamed or moved after staging is refused and leaves no file", async () => {
+  vi.spyOn(folderModel, "getFolderPath").mockImplementation(async () => "audio/Renamed");
+  await assert.rejects(downloadDirectUrl(request, directory), { statusCode: 409 });
+  assert.deepEqual(await fs.readdir(directory), []);
+  assert.equal(records.length, 0);
 });
 
 test("failed DB updates leave a renamed download at its original valid path", async () => {

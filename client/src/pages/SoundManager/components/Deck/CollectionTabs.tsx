@@ -1,6 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import { droppedItems, type AudioDrag } from "../../services/audioDrag.js";
+import { acceptsDrag, type DragType } from "src/utils/dragPayload.js";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { PiPlusBold } from "react-icons/pi";
-import { processDropEvent } from "src/utils/dragDropUtils.js";
+import { allowDrop, takeDrop } from "src/utils/dragDropUtils.js";
 import type { AudioCollection, AudioItem } from "../../types/AudioItem.js";
 import deckStyles from "./Deck.module.css";
 import styles from "./CollectionTabs.module.css";
@@ -11,8 +13,6 @@ const SPRING_LOAD_MS = 500;
 const SCROLL_MARGIN_PX = 24;
 
 export const collectionTabId = (idPrefix: string, collectionId: number) => `${idPrefix}-tab-${collectionId}`;
-
-const carriesItems = (event: React.DragEvent) => Array.from(event.dataTransfer.types).includes("application/json");
 
 type CollectionTabsProps = {
   /** Prefix of the tab ids; the deck body names its tabpanel after the selected tab. */
@@ -25,7 +25,7 @@ type CollectionTabsProps = {
   /** Extra content after a tab's name: an item count or a playing indicator. */
   renderMeta?: (collection: AudioCollection) => React.ReactNode;
   /** Drag payload types (`file`, `macro`) a drop on a tab adds to that collection. */
-  acceptedDropTypes: readonly string[];
+  acceptedDropTypes: readonly DragType<AudioDrag>[];
   onDropItems: (collection: AudioCollection, items: AudioItem[]) => void;
   /** Accessible name of the "+" button, e.g. "New soundboard collection". */
   createLabel: string;
@@ -66,8 +66,6 @@ export const CollectionTabs: React.FC<CollectionTabsProps> = ({
     else if (end > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = end - strip.clientWidth;
   }, [selectedId, collections.length]);
 
-  useEffect(() => () => window.clearTimeout(springTimer.current), []);
-
   const selectAndFocus = (index: number) => {
     const collection = collections[(index + collections.length) % collections.length];
     if (!collection) return;
@@ -96,14 +94,24 @@ export const CollectionTabs: React.FC<CollectionTabsProps> = ({
     event.preventDefault();
   };
 
-  const cancelSpring = () => {
+  const cancelSpring = useCallback(() => {
     window.clearTimeout(springTimer.current);
     springTimer.current = undefined;
     setDragOverId(null);
-  };
+  }, []);
+
+  useEffect(() => {
+    document.addEventListener("dragend", cancelSpring, true);
+    document.addEventListener("drop", cancelSpring, true);
+    return () => {
+      window.clearTimeout(springTimer.current);
+      document.removeEventListener("dragend", cancelSpring, true);
+      document.removeEventListener("drop", cancelSpring, true);
+    };
+  }, [cancelSpring]);
 
   const handleDragEnter = (event: React.DragEvent, collection: AudioCollection) => {
-    if (!carriesItems(event) || dragOverId === collection.id) return;
+    if (!allowDrop(event, acceptedDropTypes) || dragOverId === collection.id) return;
     window.clearTimeout(springTimer.current);
     setDragOverId(collection.id);
     if (collection.id === selectedId) return;
@@ -111,18 +119,16 @@ export const CollectionTabs: React.FC<CollectionTabsProps> = ({
   };
 
   const handleDragLeave = (event: React.DragEvent) => {
+    if (!acceptsDrag(event.dataTransfer, acceptedDropTypes)) return;
+    event.stopPropagation();
     // Moving onto the tab's own label is not leaving it.
     if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
     cancelSpring();
   };
 
   const handleDrop = (event: React.DragEvent, collection: AudioCollection) => {
-    cancelSpring();
-    // This tab's collection takes the drop, not the selected one behind the deck's drop area.
-    event.stopPropagation();
-    void processDropEvent<AudioItem>(event, [...acceptedDropTypes], async (items) => {
-      onDropItems(collection, items);
-    });
+    const payload = takeDrop(event, acceptedDropTypes);
+    if (payload?.items.length) onDropItems(collection, droppedItems(payload));
   };
 
   return (
@@ -154,6 +160,7 @@ export const CollectionTabs: React.FC<CollectionTabsProps> = ({
                 data-drag-over={dragOverId === collection.id || undefined}
                 onClick={() => onSelect(collection.id)}
                 onDragEnter={(event) => handleDragEnter(event, collection)}
+                onDragOver={event => allowDrop(event, acceptedDropTypes)}
                 onDragLeave={handleDragLeave}
                 onDrop={(event) => handleDrop(event, collection)}
               >

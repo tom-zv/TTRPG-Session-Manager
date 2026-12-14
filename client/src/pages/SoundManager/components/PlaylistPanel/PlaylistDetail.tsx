@@ -1,3 +1,4 @@
+import { audioFiles } from "src/pages/SoundManager/services/audioDrag.js";
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { PiCaretLeft, PiFolderOpenBold, PiMagnifyingGlass, PiMusicNotesPlus, PiX } from "react-icons/pi";
@@ -239,7 +240,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
           isReorderable
           isDropTarget
           dropZoneId={DROP_ZONES.SOUND_MANAGER_PLAYLIST}
-          acceptedDropTypes={["file"]}
+          acceptedDropTypes={[audioFiles]}
           itemFilter={itemFilter}
         />
         {isEmpty && (

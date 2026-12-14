@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import type { PcCatalogKind, PcCatalogOptionSummary } from "shared/DTO/pcCatalog/types.js";
 import { Button } from "src/components/Button/Button.js";
+import { jsonDragType } from "src/utils/dragPayload.js";
 import { useDragSource } from "src/hooks/useDragSource.js";
 import { useDropTarget } from "src/hooks/useDropTarget.js";
 import { CATALOG_KIND_LABELS } from "../../pcSheet/features/buildChanges.js";
@@ -14,7 +15,8 @@ import { TABLE_LEVELS } from "./model/progressionTable.js";
 import { linkName, useOptionEdit, useOptionLinks } from "./OptionEditContext.js";
 import styles from "./ClassTable.module.css";
 
-const FEATURE_DRAG = "class-table-feature";
+const FEATURE_DRAG = jsonDragType("application/x-ttrpg-class-table-feature",
+  (key): key is string => typeof key === "string" && key.length > 0);
 const ORDINALS = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th"];
 
 /**
@@ -35,10 +37,10 @@ type Created = { name: string; level: number; saving: boolean; error?: string };
 /** A level's features, which another feature can be dropped on. */
 function FeatureCell({ level, children }: { level: number; children: ReactNode }) {
   const edit = useOptionEdit();
-  const { dropAreaProps } = useDropTarget<{ key: string }>({
+  const { dropAreaProps } = useDropTarget({
     acceptedTypes: [FEATURE_DRAG],
-    onItemsDropped: async ([item]) => {
-      if (item && edit.claim()) edit.commit({ references: moveFeature(edit.draft.references, item.key, level) });
+    onDrop: key => {
+      if (edit.claim()) edit.commit({ references: moveFeature(edit.draft.references, key, level) });
     },
   });
   return (
@@ -67,13 +69,11 @@ function FeatureEntry({ feature, level, kind, first, last }: { feature: ClassTab
   const edit = useOptionEdit();
   const { links } = useOptionLinks();
   const name = linkName(links, feature.optionId);
-  const { handleDragStart, handleDragEnd } = useDragSource<{ key: string }>({
-    contentType: FEATURE_DRAG, mode: "reorder", getItemId: item => item.key, getItemName: () => name,
-  });
-  const { dropAreaProps } = useDropTarget<{ key: string }>({
+  const { handleDragStart, handleDragEnd } = useDragSource({ type: FEATURE_DRAG });
+  const { dropAreaProps } = useDropTarget({
     acceptedTypes: [FEATURE_DRAG],
-    onItemsDropped: async ([item]) => {
-      if (item && item.key !== feature.key && edit.claim()) edit.commit({ references: moveFeature(edit.draft.references, item.key, level, feature.key) });
+    onDrop: key => {
+      if (key !== feature.key && edit.claim()) edit.commit({ references: moveFeature(edit.draft.references, key, level, feature.key) });
     },
   });
   const change = (references: typeof edit.draft.references) => {
@@ -85,7 +85,7 @@ function FeatureEntry({ feature, level, kind, first, last }: { feature: ClassTab
       {...dropAreaProps}
       className={`${styles.feature} ${dropAreaProps.className}`}
       draggable
-      onDragStart={event => handleDragStart(event, [{ key: feature.key }])}
+      onDragStart={event => handleDragStart(event, feature.key)}
       onDragEnd={handleDragEnd}
     >
       <span className={styles.grip} aria-hidden="true">⠿</span>

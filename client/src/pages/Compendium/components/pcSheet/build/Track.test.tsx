@@ -404,6 +404,57 @@ describe("a line a held background gives outright but the build lacks (08-R2)", 
   });
 });
 
+describe("a background's exclusive feat package is one question at Origin (14b)", () => {
+  const REWARDED = 741;
+  const feat = (id: number, name: string): PcCatalogOptionDetail => ({
+    id, kind: "feat", name, source: "PHB", origin: "imported", revision: 1, sections: [{ text: `${name} rules.` }], metadata: {}, choices: [], references: [],
+  });
+  const lucky = feat(742, "Lucky");
+  const skilled = feat(743, "Skilled");
+  const branch = (n: number) => ({ groupId: "feats", alternativeId: `feats-${n}` });
+  /** Rewarded as the catalog reads it: a linked pick per printed feat, each its own alternative (BMT p. 57). */
+  const rewarded = (targets: PcCatalogOptionDetail[]): PcCatalogOptionDetail => ({
+    id: REWARDED, kind: "background", name: "Rewarded", source: "BMT", origin: "imported", revision: 1, sections: [], references: [],
+    metadata: { groups: [{ id: "feats", label: "Choose a feat", alternatives: [{ id: "feats-1", label: "Feat 1" }, { id: "feats-2", label: "Feat 2" }] }] },
+    choices: targets.map((target, at) => ({ kind: "catalog" as const, key: `feats-${at + 1}`, label: "Feat", count: 1, options: [identity(target)], branch: branch(at + 1) })),
+  });
+  const held = () => {
+    const base = tracked();
+    return reprojectSheet(base, { build: { ...base.build, background: { name: "Rewarded", catalogId: REWARDED, catalogRevision: 1, choices: [] } } });
+  };
+
+  test("with both feats imported Origin asks once; Skilled sends the package and its feat alone, and a reload asks nothing more", async () => {
+    const user = userEvent.setup();
+    const options = [...catalogOptions(), rewarded([lucky, skilled]), lucky, skilled];
+    const { recorder, stored } = renderTrack(held(), createFakeCatalog({ options }).adapter, options);
+    await openBuild(user);
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    await waitFor(() => expect(track().getByRole("button", { name: /^Origin/ })).toHaveAccessibleDescription(/\b1 open\b/));
+    await user.click(stop.getByRole("button", { name: "Choose a feat" }));
+    expect(stop.queryByRole("button", { name: /^Feat/ })).toBeNull();
+    await user.click(stop.getByRole("button", { name: /^Skilled/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toEqual([{
+      optionId: REWARDED, selections: [{ key: "branch.feats", selections: [{ key: "feats-2", label: "Skilled" }] }], keys: [`${REWARDED}:feature:choice.feats-2.${skilled.id}`],
+    }]);
+    expect(stored.sheet?.build.features.filter(feature => feature.category === "feat").map(feature => [feature.name, feature.from]))
+      .toEqual([["Skilled", { ref: "background", choice: "feats-2" }]]);
+    await waitFor(() => expect(track().getByRole("button", { name: /^Origin/ })).not.toHaveAccessibleDescription(/open/));
+  });
+
+  test("with neither feat imported the question stays open with nothing to pick, and nothing is granted", async () => {
+    const user = userEvent.setup();
+    const options = [...catalogOptions(), rewarded([])];
+    renderTrack(held(), createFakeCatalog({ options }).adapter, options);
+    await openBuild(user);
+    const stop = within(await screen.findByRole("form", { name: "Origin" }));
+    await waitFor(() => expect(track().getByRole("button", { name: /^Origin/ })).toHaveAccessibleDescription(/\b1 open\b/));
+    expect(stop.getByRole("button", { name: /none of its options is available here/ })).toBeVisible();
+    expect(stop.queryByRole("checkbox", { name: /Lucky|Skilled/ })).toBeNull();
+  });
+});
+
 describe("a finished level saved without hit points (08-R3)", () => {
   test("saving another answer there records no hit points the player did not choose", async () => {
     const user = userEvent.setup();

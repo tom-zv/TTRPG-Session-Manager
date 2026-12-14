@@ -15,10 +15,14 @@ interface FileScanButtonProps {
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
-/** "Scan: 3 files added, 1 file removed." A removal also removes the file from its collections. */
+/**
+ * "Scan: 3 files added, 1 file moved, 1 file removed." A removal also removes the file from its
+ * collections; a moved file stays in them.
+ */
 const describeScan = (result: Partial<ScanResult> = {}): string => {
   const parts = [
     result.filesAdded ? `${count(result.filesAdded, "file")} added` : "",
+    result.filesMoved ? `${count(result.filesMoved, "file")} moved` : "",
     result.filesDeleted ? `${count(result.filesDeleted, "file")} removed` : "",
     result.foldersAdded ? `${count(result.foldersAdded, "folder")} added` : "",
     result.foldersDeleted ? `${count(result.foldersDeleted, "folder")} removed` : "",
@@ -39,7 +43,7 @@ const FileScanButton: React.FC<FileScanButtonProps> = ({ onScanComplete }) => {
       const result = await AudioApi.scanAudioLibrary();
       tree?.showNotice(describeScan(result));
 
-      // A scan can remove files, and with them collection memberships.
+      // A scan can remove files, and with them collection memberships, or move them to new paths.
       await Promise.all([
         refreshCollectionQueries(queryClient, { queryKey: collectionKeys.all }),
         onScanComplete ? onScanComplete() : refreshSoundLibrary(queryClient),

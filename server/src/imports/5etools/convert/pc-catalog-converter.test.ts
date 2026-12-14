@@ -1667,3 +1667,119 @@ describe("exclusive and linked feat increases", () => {
     expect(resilient?.content.metadata.proficiencies).toBeUndefined();
   });
 });
+
+// Step 14b: alternative packages and explicit lineage overwrites. Shapes are the pinned 5etools records (01b77a4f:
+// backgrounds.json RHW Haunted One, BMT Rewarded and Ruined, ERLW House Agent; races.json PHB Dragonborn, EGW
+// Draconblood, PHB Half-Elf, SCAG Wood Elf Descent, PHB Elf and High Elf), trimmed to the fields the converter reads.
+describe("alternative packages and lineage overwrites (14b)", () => {
+  const feat = (name: string, source: string, extra: Record<string, unknown> = {}) => ({ name, source, entries: [name], ...extra });
+  const phbFeat = (name: string) => [feat(name, "PHB", { reprintedAs: [`${name}|XPHB`] }), feat(name, "XPHB", { category: "O" })];
+  const feats = [
+    ...["Lucky", "Magic Initiate", "Skilled", "Alert", "Tough"].flatMap(phbFeat),
+    feat("Survivor", "RHW", { category: "O" }), feat("Gift of the Depths", "VRGR", { category: "DG" }),
+  ];
+  const backgrounds = [
+    { name: "Haunted One", source: "RHW", edition: "one",
+      ability: [{ choose: { weighted: { from: ["con", "wis", "cha"], weights: [2, 1] } } }, { choose: { weighted: { from: ["con", "wis", "cha"], weights: [1, 1, 1] } } }],
+      feats: [{ "survivor|rhw": true }, { anyFromCategory: { category: ["DG"] } }], skillProficiencies: [{ arcana: true, survival: true }], toolProficiencies: [{ anyGamingSet: 1 }] },
+    { name: "Rewarded", source: "BMT", feats: [{ "lucky|phb": true }, { "magic initiate|phb": true }, { "skilled|phb": true }],
+      skillProficiencies: [{ insight: true, persuasion: true }], languageProficiencies: [{ anyStandard: 1 }], toolProficiencies: [{ anyGamingSet: 1 }], fromFeature: { feats: true } },
+    { name: "Ruined", source: "BMT", feats: [{ "alert|phb": true }, { "skilled|phb": true }, { "tough|phb": true }],
+      skillProficiencies: [{ stealth: true, survival: true }], languageProficiencies: [{ anyStandard: 1 }], toolProficiencies: [{ anyGamingSet: 1 }], fromFeature: { feats: true } },
+    { name: "House Agent", source: "ERLW", reprintedAs: ["House Agent|EFA"], skillProficiencies: [{ investigation: true, persuasion: true }],
+      toolProficiencies: [{ "alchemist's supplies": true, "tinker's tools": true }, { anyGamingSet: 1, "vehicles (land)": true }, { "brewer's supplies": true, "cook's utensils": true },
+        { "alchemist's supplies": true, "herbalism kit": true }, { "tinker's tools": true, "thieves' tools": true }, { "vehicles (water)": true, "vehicles (air)": true, "navigator's tools": true },
+        { "thieves' tools": true, "disguise kit": true }, { "disguise kit": true, anyMusicalInstrument: 1 }, { "calligrapher's supplies": true, "forgery kit": true },
+        { "thieves' tools": true, anyGamingSet: 1 }, { "poisoner's kit": true, anyMusicalInstrument: 1 }, { "vehicles (land)": true, "herbalism kit": true }] },
+  ];
+  const race = [
+    { name: "Dragonborn", source: "PHB", size: ["M"], speed: 30, ability: [{ str: 2, cha: 1 }], languageProficiencies: [{ common: true, draconic: true }], entries: [{ name: "Breath Weapon", entries: ["Exhale."] }] },
+    { name: "Half-Elf", source: "PHB", size: ["M"], speed: 30, ability: [{ cha: 2, choose: { from: ["str", "dex", "con", "int", "wis"], count: 2 } }], darkvision: 60,
+      skillProficiencies: [{ any: 2 }], languageProficiencies: [{ common: true, elvish: true, anyStandard: 1 }], entries: [{ name: "Fey Ancestry", entries: ["Charm."] }] },
+    { name: "Elf", source: "PHB", size: ["M"], speed: 30, ability: [{ dex: 2 }], darkvision: 60, skillProficiencies: [{ perception: true }],
+      languageProficiencies: [{ common: true, elvish: true }], entries: [{ name: "Trance", entries: ["Rest."] }] },
+  ];
+  const subrace = [
+    { name: "Draconblood", source: "EGW", raceName: "Dragonborn", raceSource: "PHB", ability: [{ int: 2, cha: 1 }], darkvision: 60, overwrite: { ability: true, traitTags: true },
+      entries: [{ name: "Forceful Presence", entries: ["Advantage."] }] },
+    { name: "Variant; Wood Elf Descent", source: "SCAG", raceName: "Half-Elf", raceSource: "PHB", skillProficiencies: [{ any: 2 }],
+      weaponProficiencies: [{ "longsword|phb": true, "shortsword|phb": true, "shortbow|phb": true, "longbow|phb": true }],
+      entries: [{ type: "inset", name: "Variant Feature (Choose 1)", entries: [{ type: "entries", name: "Skill Versatility", entries: ["Two skills."] }, { type: "entries", name: "Fleet of Foot", entries: ["35 feet."] }] }],
+      overwrite: { skillProficiencies: true },
+      _versions: [
+        { name: "Variant; Wood Elf Descent; Fleet of Foot", source: "SCAG", _mod: { entries: { mode: "replaceArr", replace: "Variant Feature (Choose 1)", items: { name: "Variant Feature; Fleet of Foot", type: "entries", entries: ["Your base walking speed increases to 35 feet."] } } }, speed: 35, skillProficiencies: null, weaponProficiencies: null },
+        { name: "Variant; Wood Elf Descent; Skill Versatility", source: "SCAG", _mod: { entries: { mode: "replaceArr", replace: "Variant Feature (Choose 1)", items: { name: "Variant Feature; Skill Versatility", type: "entries", entries: ["You gain proficiency in two skills of your choice."] } } }, weaponProficiencies: null },
+      ] },
+    { name: "High", source: "PHB", raceName: "Elf", raceSource: "PHB", speed: 30, ability: [{ int: 1 }], languageProficiencies: [{ common: true, elvish: true, anyStandard: 1 }],
+      overwrite: { languageProficiencies: true }, entries: [{ name: "Cantrip", entries: ["One wizard cantrip."] }] },
+  ];
+  const inputs = { races: { race, subrace }, backgrounds: { background: backgrounds }, feats: { feat: feats }, optionalFeatures: { optionalfeature: [] }, classFiles: [],
+    itemsBase: { baseitem: [{ name: "Lute", source: "PHB", type: "INS" }] }, items: { item: [{ name: "Dice Set", source: "PHB", type: "GS" }] } };
+  const plan = (filter: SourceFilter) => buildPcCatalogImportPlan(inputs, filter);
+  const withPhb = () => plan(createSourceFilter({ exclude: [], includeReprinted: true }));
+
+  test("Haunted One offers Survivor or a Dark Gift as one feat group, each pick on its own branch", () => {
+    const { rows, invalid } = plan(createSourceFilter({}));
+    expect(invalid).toEqual([]);
+    const haunted = byName(rows, "Haunted One", "background");
+    expect(haunted.content.metadata.groups).toEqual([{ id: "feats", label: "Choose a feat", alternatives: [{ id: "feats-1", label: "Feat 1" }, { id: "feats-2", label: "Dark Gift of your choice" }] }]);
+    const survivor = haunted.references.findIndex(ref => ref.relation === "grant" && ref.target.key === "feat:survivor|rhw");
+    expect(survivor).toBeGreaterThanOrEqual(0);
+    expect(haunted.content.choices.filter(choice => choice.branch)).toEqual([
+      { kind: "catalog", key: "feats-1", label: "Feat", count: 1, positions: [survivor], branch: { groupId: "feats", alternativeId: "feats-1" } },
+      { kind: "feat", key: "feats-2", label: "Choose feats", count: 1, filter: { families: ["DG"] }, branch: { groupId: "feats", alternativeId: "feats-2" } },
+    ]);
+      });
+
+  test.each(["Rewarded", "Ruined"])("%s keeps its three PHB feats as three linked branches whether or not PHB is imported", name => {
+    for (const filter of [createSourceFilter({}), createSourceFilter({ exclude: [], includeReprinted: true })]) {
+      const row = byName(plan(filter).rows, name, "background");
+      expect(row.content.metadata.groups?.[0].alternatives.map(alternative => alternative.id)).toEqual(["feats-1", "feats-2", "feats-3"]);
+      const linked = row.content.choices.filter(choice => choice.branch?.groupId === "feats");
+      expect(linked.map(choice => choice.kind)).toEqual(["catalog", "catalog", "catalog"]);
+      // Every branch names its PHB printing by position; no branch is granted outright.
+      const targets = linked.map(choice => choice.kind === "catalog" ? row.references[choice.positions[0]].target.key : "");
+      expect(targets.every(key => key.endsWith("|phb"))).toBe(true);
+    }
+  });
+
+  test("House Agent offers 13 houses over the 12 printed packages: Orien takes Deneith's tools, Phiarlan and Vadalis their own", () => {
+    const { rows, invalid, unsupported } = plan(createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(invalid).toEqual([]);
+    expect(unsupported.filter(issue => issue.label?.includes("house agent"))).toEqual([]);
+    const agent = byName(rows, "House Agent", "background");
+    const [group] = agent.content.metadata.groups ?? [];
+    expect(group.id).toBe("house");
+    expect(group.alternatives.map(alternative => alternative.label)).toEqual(
+      ["Cannith", "Deneith", "Ghallanda", "Jorasco", "Kundarak", "Lyrandar", "Medani", "Orien", "Phiarlan", "Sivis", "Tharashk", "Thuranni", "Vadalis"]);
+    const packageOf = (house: string) => [
+      ...(agent.content.metadata.proficiencies ?? []).filter(entry => entry.branch?.alternativeId === house).map(entry => entry.value),
+      ...agent.content.choices.filter(choice => choice.branch?.alternativeId === house).map(choice => choice.key.replace(`tool-${house}-`, "")),
+    ].sort();
+    expect(packageOf("orien")).toEqual(packageOf("deneith"));
+    expect(packageOf("deneith")).toEqual(["anyGamingSet", "vehicles (land)"]);
+    expect(packageOf("phiarlan")).toEqual(["anyMusicalInstrument", "disguise kit"]);
+    expect(packageOf("vadalis")).toEqual(["herbalism kit", "vehicles (land)"]);
+    expect(packageOf("lyrandar")).toEqual(["navigator's tools", "vehicles (air)", "vehicles (water)"]);
+    expect(packageOf("thuranni")).toEqual(["anyMusicalInstrument", "poisoner's kit"]);
+    // No unbranched tool grant: the skills stay plain, every tool belongs to one house.
+    expect((agent.content.metadata.proficiencies ?? []).filter(entry => entry.kind === "tool" && !entry.branch)).toEqual([]);
+    expect(agent.content.metadata.proficiencies?.filter(entry => entry.kind === "skill").map(entry => entry.value)).toEqual(["investigation", "persuasion"]);
+  });
+
+  test("Draconblood and Fleet of Foot name the parent grants they overwrite while High Elf stays additive", () => {
+    for (const { rows } of [withPhb(), plan(createSourceFilter({ only: ["EGW", "SCAG"], exclude: [] }))]) {
+      const draconblood = byName(rows, "Draconblood", "lineage");
+      expect(draconblood.content.metadata.replacesParentGrants).toEqual(["ability-str"]);
+      expect(draconblood.content.metadata.abilityIncreases).toEqual([{ ability: "int", amount: 2 }]);
+      const fleet = byName(rows, "Variant – Wood Elf Descent – Fleet of Foot", "lineage");
+      expect(fleet.content.metadata.replacesParentGrants).toEqual(["skill-1"]);
+      expect(fleet.content.metadata.speeds).toEqual({ walk: 35 });
+      expect(byName(rows, "Variant – Wood Elf Descent – Skill Versatility", "lineage").content.metadata.replacesParentGrants).toBeUndefined();
+    }
+    const { rows } = withPhb();
+    expect(byName(rows, "Dragonborn", "species").content.metadata.abilityIncreases).toEqual([{ ability: "str", amount: 2, grantId: "ability-str" }, { ability: "cha", amount: 1 }]);
+    expect(byName(rows, "Half-Elf", "species").content.choices.map(choice => choice.key)).toContain("skill-1");
+    expect(byName(rows, "High", "lineage").content.metadata.replacesParentGrants).toBeUndefined();
+  });
+});

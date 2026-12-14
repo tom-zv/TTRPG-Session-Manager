@@ -1,5 +1,10 @@
 import { AudioType } from "shared/audio/types.js";
 import type {
+  AudioFileDTO,
+  DeleteAudioFilesRequestDTO,
+  LibraryDeleteResponseDTO,
+  MoveAudioFilesRequestDTO,
+  MoveAudioFilesResponseDTO,
   DownloadJobDTO,
   DownloadJobsResponseDTO,
   DownloadStartFailureDTO,
@@ -177,7 +182,7 @@ export async function getDownloadJobs(): Promise<DownloadJobDTO[]> {
  * Rename a file or change its source URL. An empty `url` clears it. The stored path follows the
  * file on disk and changes only through a rename, so it is not sent.
  */
-export function updateAudioFile(
+export async function updateAudioFile(
   id: number,
   audioData: Pick<Partial<AudioFileUI>, "name" | "url">
 ): Promise<AudioFileUI> {
@@ -185,13 +190,29 @@ export function updateAudioFile(
   if (audioData.name) params.name = audioData.name;
   if (audioData.url !== undefined) params.url = audioData.url;
 
-  return requestJson<AudioFileUI>(`${API_URL}/files/${id}`, "Failed to save file", {
+  return requestJson<AudioFileDTO>(`${API_URL}/files/${id}`, "Failed to save file", {
     method: "PUT",
     body: JSON.stringify(params),
   });
 }
 
+export function moveAudioFiles(request: MoveAudioFilesRequestDTO): Promise<MoveAudioFilesResponseDTO> {
+  return requestJson(`${API_URL}/files/move`, "Failed to move files", {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
+}
+
+export function deleteAudioFiles(request: DeleteAudioFilesRequestDTO): Promise<LibraryDeleteResponseDTO> {
+  return requestJson(`${API_URL}/files`, "Failed to delete files", {
+    method: "DELETE",
+    body: JSON.stringify(request),
+  });
+}
+
 export default {
+  moveAudioFiles,
+  deleteAudioFiles,
   getAllAudioFiles,
   getAudioFile,
   uploadAudioFiles,

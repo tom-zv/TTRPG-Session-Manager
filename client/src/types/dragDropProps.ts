@@ -1,9 +1,11 @@
-export interface DragDropProps {
+import type { DragType } from "src/utils/dragPayload.js";
+
+export interface DragDropProps<T> {
   isDragSource?: boolean;
   isReorderable?: boolean;
   isDropTarget?: boolean;
   dropZoneId?: string | null;
-  acceptedDropTypes?: string[];
+  acceptedDropTypes?: readonly DragType<T>[];
 
   calculateDropTarget?: (
     e: React.DragEvent,

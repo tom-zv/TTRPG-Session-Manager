@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { audioPool } from "../../../src/db.js";
-import { getSocketIO } from "../../../src/socket/index.js";
+import { AudioEventTypes } from "shared/sockets/audio/events.js";
+import { emitAudioDownloadMetadata } from "../../../src/socket/namespaces/download/audio.js";
 import { createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { startSocketServer, waitForEvent } from "../../support/socket.js";
@@ -53,7 +54,10 @@ test("the download namespace refuses a player and a tokenless socket, and tells 
   await expect(server.connect("/download", playerToken)).rejects.toThrow(/GM only/i);
   await expect(server.connect("/download", "")).rejects.toThrow(/token required/i);
   const gm = await server.connect("/download", gmToken);
-  const received = waitForEvent(gm, "ping-from-server");
-  getSocketIO().of("/download").emit("ping-from-server", { ok: true });
-  expect(await received).toEqual([{ ok: true }]);
+  const received = waitForEvent(gm, AudioEventTypes.FILE_METADATA_FETCHED);
+  emitAudioDownloadMetadata("job-1", 5, 3);
+  expect(await received).toMatchObject([{
+    type: "DownloadMetadata",
+    payload: { jobId: "job-1", folderId: 5, totalFiles: 3 },
+  }]);
 });

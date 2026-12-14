@@ -1,3 +1,4 @@
+import { audioFiles } from "src/pages/SoundManager/services/audioDrag.js";
 // MacroEditView.tsx
 import React, {
   useState,
@@ -83,11 +84,10 @@ const MacroEditView: React.FC<MacroEditViewProps> = ({
   const { dropAreaProps, dragItemProps, isInsertionPoint } = useItemDragDrop({
     items: sortedItems,
     selectedItemIds,
-    contentType: "file",
     isDragSource: false,
     isReorderable: false,
     isDropTarget: true,
-    acceptedDropTypes: ["file"],
+    acceptedDropTypes: [audioFiles],
     containerRef: tableRef,
     addItems: addItemsMutation,
   });

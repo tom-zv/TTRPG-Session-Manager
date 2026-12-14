@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { test } from "vitest";
-import { serverConfig } from "../../../src/config/server-config.js";
-import { directory, runWorker } from "../../fixtures/downloadWorkerHelpers.js";
+import { directory, publicDir, runWorker } from "../../fixtures/downloadWorkerHelpers.js";
 
 test("development worker ingests into the default folder and exits after completion", async () => {
   const messages = await runWorker();
@@ -13,7 +12,7 @@ test("development worker ingests into the default folder and exits after complet
   if (complete.type !== "complete") return;
   assert.equal(complete.file?.folder_id, 5);
   assert.equal(path.basename(complete.file!.rel_path!), "Worker Track.mp3");
-  assert.equal(await fs.readFile(path.join(serverConfig.publicDir, complete.file!.rel_path!), "utf8"), "fixture audio");
+  assert.equal(await fs.readFile(path.join(publicDir, complete.file!.rel_path!), "utf8"), "fixture audio");
 });
 
 test("playlist progress counts completed items monotonically and reports invalid entries", async () => {

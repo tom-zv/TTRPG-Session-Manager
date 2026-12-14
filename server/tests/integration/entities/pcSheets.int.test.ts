@@ -4,11 +4,12 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eIdentifiedInventory } from 'shared/domain/encounters/dnd5e/inventory.js';
 import type { Item, ItemInput } from 'shared/domain/dnd5e/item.js';
 import type { Spell, SpellCreateRequest } from 'shared/domain/dnd5e/spell.js';
-import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
+import type { PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import campaignService from 'src/api/campaigns/campaignService.js';
 import { setPcAuthorityReader } from 'src/api/pcSheets/pcSheetAccess.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
-import { withoutPcBackgroundCustom } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { resolveAcquirePlan, withoutPcBackgroundCustom } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -953,25 +954,74 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     await saveBuild(owner.token, { expectedRevision: 0, build: { ...build, background: { ...build.background, custom: { skills: ['stealth', 'athletics'] } } } }).expect(200);
   });
 
-  test("p4e-R3: Other proficiencies on a Criminal Rogue keeps the class's Thieves' Tools, and takes only what no other source gives", async () => {
-    const { owner, read, saveBuild, allowLevels } = await setup();
-    await allowLevels();
-    const thieves = { kind: 'tool', value: 'thieves', label: "Thieves' Tools" };
-    const rogue = await catalogOption('class', 'Rogue', { metadata: { startingProficiencies: [thieves] } });
-    const criminal = await catalogOption('background', 'Criminal', { metadata: { proficiencies: [{ kind: 'skill', value: 'stealth', label: 'Stealth' }, thieves] } });
-    const base = (await read()).build;
-    const held: PcBuild = {
-      ...wizard(base, 1), classes: [{ id: WIZARD, origin: { name: 'Rogue', catalogId: rogue, choices: [] }, level: 1, hitDie: 8 }],
-      background: { name: 'Criminal', catalogId: criminal, choices: [] }, skills: { stealth: { rank: 'proficient' } }, training: { ...base.training, tools: ["Thieves' Tools"] },
-    };
-    const first = (await saveBuild(owner.token, { expectedRevision: 0, build: held }).expect(200)).body as PcSheet;
+  describe("p4e-R3: Other proficiencies on a Criminal Rogue", () => {
+    // The value as the importer writes it, so the Rogue's held Thieves' Tools are the same training as Criminal's.
+    const thieves = { kind: 'tool', value: "thieves' tools", label: "Thieves' Tools" };
     const custom = { skills: ['athletics' as const], tools: ["Navigator's Tools"] };
-    const swapped = (await saveBuild(owner.token, {
-      expectedRevision: 1, build: { ...first.build, background: { ...first.build.background!, custom } },
-    }).expect(200)).body as PcSheet;
-    expect(swapped.build.training.tools).toEqual(expect.arrayContaining(["Thieves' Tools", "Navigator's Tools"]));
-    expect(swapped.calculated.skills.stealth.rank).not.toBe('proficient');
-    expect(swapped.calculated.skills.athletics.rank).toBe('proficient');
+    /** A Rogue 1 with Criminal, both from the Compendium; `training` is what the first build sends besides. */
+    const criminalRogue = async () => {
+      const world = await setup();
+      await world.allowLevels();
+      const rogue = await catalogOption('class', 'Rogue', { metadata: { startingProficiencies: [thieves] } });
+      const criminal = await catalogOption('background', 'Criminal', { metadata: { proficiencies: [{ kind: 'skill', value: 'stealth', label: 'Stealth' }, thieves] } });
+      const base = (await world.read()).build;
+      const build: PcBuild = {
+        ...wizard(base, 1), classes: [{ id: WIZARD, origin: { name: 'Rogue', catalogId: rogue, choices: [] }, level: 1, hitDie: 8 }],
+        background: { name: 'Criminal', catalogId: criminal, choices: [] },
+      };
+      const detail = async (optionId: number) =>
+        (await asToken(world.http.get(`/api/dnd5e/pc-options/${optionId}?campaignId=${world.campaign.id}`), world.gm.token).expect(200)).body as PcCatalogOptionDetail;
+      /** The client's request: every line its plan ticks on the sheet as read. */
+      const acquire = async (optionId: number, sheet: PcSheet, at: PcBuild, classId?: PcClassId): Promise<PcAcquireRequest> => ({
+        optionId, ...(classId ? { classId, classLevel: 1 } : {}),
+        keys: resolveAcquirePlan(await detail(optionId), { build: at, entity: sheet.entity, characterLevel: 1, ...(classId ? { classId } : {}) })
+          .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
+      });
+      const switchSkills = async (sheet: PcSheet) => (await world.saveBuild(world.owner.token, {
+        expectedRevision: sheet.revisions.build, build: { ...sheet.build, background: { ...sheet.build.background!, custom } },
+      }).expect(200)).body as PcSheet;
+      return { ...world, rogue, criminal, build, acquire, switchSkills };
+    };
+    const training = (sheet: PcSheet) => ({
+      stealth: sheet.calculated.skills.stealth.rank, athletics: sheet.calculated.skills.athletics.rank,
+      thieves: sheet.build.training.tools.includes("Thieves' Tools"), navigator: sheet.build.training.tools.includes("Navigator's Tools"),
+    });
+
+    test("acquired from Criminal, Stealth goes with the standard skills; the Rogue's Thieves' Tools, which Criminal also gives, stay", async () => {
+      const { owner, read, saveBuild, rogue, criminal, build, acquire, switchSkills } = await criminalRogue();
+      const start = await read();
+      const withClass = (await saveBuild(owner.token, {
+        expectedRevision: start.revisions.build, build: { ...build, background: undefined }, acquire: [await acquire(rogue, start, build, WIZARD)],
+      }).expect(200)).body as PcSheet;
+      // Criminal's Thieves' Tools line is already held from the Rogue, so the plan ticks only Stealth.
+      const withBackground: PcBuild = { ...withClass.build, background: build.background };
+      const fromCriminal = await acquire(criminal, withClass, withBackground);
+      expect(fromCriminal.keys).toEqual([`${criminal}:skill:stealth`]);
+      await saveBuild(owner.token, { expectedRevision: withClass.revisions.build, build: withBackground, acquire: [fromCriminal] }).expect(200);
+      const acquired = await read();
+      expect(training(acquired)).toEqual({ stealth: 'proficient', athletics: 'none', thieves: true, navigator: false });
+
+      const swapped = await switchSkills(acquired);
+      const expected = { stealth: 'none', athletics: 'proficient', thieves: true, navigator: true };
+      expect(training(swapped)).toEqual(expected);
+      expect(training(await read())).toEqual(expected);
+    });
+
+    test('held by hand before Criminal was linked with no acquisition, Stealth stays when the background takes other skills', async () => {
+      const { owner, read, saveBuild, build, switchSkills } = await criminalRogue();
+      const start = await read();
+      await saveBuild(owner.token, {
+        expectedRevision: start.revisions.build,
+        build: { ...build, skills: { stealth: { rank: 'proficient' } }, training: { ...build.training, tools: ["Thieves' Tools"] } },
+      }).expect(200);
+      const held = await read();
+      expect(training(held)).toEqual({ stealth: 'proficient', athletics: 'none', thieves: true, navigator: false });
+
+      const swapped = await switchSkills(held);
+      const expected = { stealth: 'proficient', athletics: 'proficient', thieves: true, navigator: true };
+      expect(training(swapped)).toEqual(expected);
+      expect(training(await read())).toEqual(expected);
+    });
   });
 
   test('p4e-R1: updating a customized background from the Compendium keeps its custom parts, and the scores count them once', async () => {

@@ -395,3 +395,24 @@
   font-size: var(--fs-xs);
   word-break: break-all;
 }
+
+/* A folder that can take the dragged files or folder. Refused targets get no mark. */
+.dropTarget {
+  background-color: var(--selected-bg);
+  outline: 2px dashed var(--accent-text);
+  outline-offset: -2px;
+  color: var(--text-primary);
+}
+
+.selectionBar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0 var(--spacing-sm) var(--spacing-xs);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.selectionCount {
+  flex: 1;
+}

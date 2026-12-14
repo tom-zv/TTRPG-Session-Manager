@@ -1,7 +1,7 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcLevelRecord, PcOrigin, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { isPcOriginKind, pcAcquireOwner, pcFeatureChoiceAnswered, pcManualClassPool, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, pcAcquireOwner, pcChoiceDefinition, pcFeatureChoiceAnswered, pcManualClassPool, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { asiFeatId, pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
@@ -501,7 +501,8 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
         if (at && build.features.some(held => held.category === "feat" && held.id === asiFeatId(Number(at[1])))) continue;
       }
       const choiceKey = choiceKeyOf(line);
-      const choice = choiceKey === undefined ? undefined : option.choices.find(entry => entry.key === choiceKey);
+      // A package's question (14b) is the option's too.
+      const choice = choiceKey === undefined ? undefined : pcChoiceDefinition(option, choiceKey);
       const stop = stopOf(line);
       const key = `${stop}:line:${line.key}`;
       // A choice answered from outside its list is not answered (`originChoiceAnswered`): it is kept below as

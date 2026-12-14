@@ -2,6 +2,7 @@ import fileService from "./fileService.js";
 import { Request, Response, NextFunction } from "express";
 import { isAudioFile, syncAudioLibrary } from "./fileScanner.js";
 import { publishStagedAudio } from "./publishAudioFile.js";
+import libraryLockModel from "../libraryLockModel.js";
 import { toRelativePath } from "../../../utils/path-utils.js";
 import { audioFileToDTO } from "../audioTransformer.js";
 import fs from "fs";
@@ -11,7 +12,7 @@ import { FOLDERS } from "../folders/constants.js";
 import * as mm from "music-metadata";
 import { ValidationError, NotFoundError } from "src/api/HttpErrors.js";
 import { AudioType } from "shared/audio/types.js";
-import type { DownloadStartFailureDTO, DownloadUrlsResponseDTO } from "shared/DTO/audio/files.js";
+import type { MoveAudioFilesResponseDTO, DownloadStartFailureDTO, DownloadUrlsResponseDTO } from "shared/DTO/audio/files.js";
 
 const AUDIO_TYPES: AudioType[] = ["music", "sfx", "ambience", "any"];
 
@@ -92,6 +93,10 @@ export const uploadAudioFiles = async (
   // Multer staged each file in its target folder as `.upload-<uuid>.part`.
   const files = (req.files ?? []) as Express.Multer.File[];
   const published: string[] = [];
+  // These names belong to this request alone; files that were already there stay intact.
+  const removePublished = () => removeFiles(published.splice(0), "published upload");
+  // Before answering: a client that lists or rescans the folder right away sees no staged file.
+  const removeStaged = () => removeFiles(files.map((file) => file.path), "staged upload");
   try {
     if (files.length === 0) {
       throw new ValidationError("No audio files uploaded");
@@ -112,42 +117,65 @@ export const uploadAudioFiles = async (
       throw new ValidationError(`Unsupported audio file extension: ${unsupported.originalname}`);
     }
 
-    const filesData = [];
-    for (const file of files) {
-      const { filepath, storedName } = await publishStagedAudio(
-        file.path,
-        file.destination,
-        customName || path.parse(file.originalname).name,
-        path.extname(file.originalname).toLowerCase()
-      );
-      published.push(filepath);
+    // Publish and insert (or remove what was published) under the library lock, so a scan never
+    // sees a published file without its row and inserts a second row for it.
+    await libraryLockModel.withLibraryLock(async () => {
+      try {
+        const filesData = [];
+        for (const file of files) {
+          const { filepath, storedName } = await publishStagedAudio(
+            file.path,
+            folder_id,
+            customName || path.parse(file.originalname).name,
+            path.extname(file.originalname).toLowerCase()
+          );
+          published.push(filepath);
 
-      // A file without readable metadata is still stored; its length stays unknown.
-      const duration = await mm.parseFile(filepath)
-        .then((meta) => meta.format?.duration ?? null)
-        .catch(() => null);
+          // A file without readable metadata is still stored; its length stays unknown.
+          const duration = await mm.parseFile(filepath)
+            .then((meta) => meta.format?.duration ?? null)
+            .catch(() => null);
 
-      filesData.push({
-        name: storedName,
-        rel_path: toRelativePath(filepath),
-        url: url ?? null,
-        folder_id,
-        duration,
-        // Left out, the file takes its folder's type.
-        audio_type: audioType,
-      });
-    }
+          filesData.push({
+            name: storedName,
+            rel_path: toRelativePath(filepath),
+            url: url ?? null,
+            folder_id,
+            duration,
+            // Left out, the file takes its folder's type.
+            audio_type: audioType,
+          });
+        }
 
-    await fileService.insertAudioFiles(filesData);
-    return res.status(201).json();
+        await fileService.insertAudioFiles(filesData);
+      } catch (error) {
+        await removePublished();
+        throw error;
+      }
+    });
   } catch (error) {
-    // These names belong to this request alone; files that were already there stay intact.
-    await Promise.all(published.map((filepath) => fs.promises.rm(filepath, { force: true })));
-    next(error);
-  } finally {
-    await Promise.all(files.map((file) => fs.promises.rm(file.path, { force: true })));
+    await removePublished();
+    await removeStaged();
+    return next(error);
   }
+  await removeStaged();
+  return res.status(201).json();
 };
+
+/**
+ * Remove files a request created, waiting for every attempt. A failed removal is logged and never
+ * thrown: it must neither turn a committed upload into a failure nor replace the original error.
+ */
+async function removeFiles(filepaths: string[], kind: string): Promise<void> {
+  const results = await Promise.allSettled(
+    filepaths.map((filepath) => fs.promises.rm(filepath, { force: true }))
+  );
+  results.forEach((result, index) => {
+    if (result.status === "rejected") {
+      console.error(`Failed to remove ${kind} file ${filepaths[index]}:`, result.reason);
+    }
+  });
+}
 
 /**
  * Download audio files from URLs
@@ -248,13 +276,14 @@ export const updateAudioFile = async (
   next: NextFunction
 ) => {
   try {
-    const id = parseInt(String(req.params.id));
-    if (isNaN(id)) {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
       throw new ValidationError("Invalid ID format");
     }
 
-    const { name, rel_path, url } = req.body;
+    const { name, rel_path, url } = req.body ?? {};
 
+    if (url !== undefined && typeof url !== "string") throw new ValidationError("Invalid URL");
     // Check if any update params provided
     if (!name && rel_path === undefined && url === undefined) {
       throw new ValidationError("No update parameters provided");
@@ -266,7 +295,7 @@ export const updateAudioFile = async (
       url,
     });
 
-    res.status(200).json(response);
+    res.status(200).json(audioFileToDTO(response));
   } catch (error) {
     next(error);
   }
@@ -286,22 +315,35 @@ export const deleteAudioFile = async (
   next: NextFunction
 ) => {
   try {
-    const id = parseInt(String(req.params.id));
-    if (isNaN(id)) {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
       throw new ValidationError("Invalid ID format");
     }
 
     // Use the batch deletion function with a single ID
     const result = await fileService.deleteAudioFiles([id]);
 
-    if (result.deletedCount === 0) {
-      throw new NotFoundError();
-    }
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+};
 
-    res.status(200).json({
-      success: true,
-      deletedCount: result.deletedCount,
-    });
+function readFileIds(value: unknown): number[] {
+  if (!Array.isArray(value) || !value.length || !value.every((id) => Number.isSafeInteger(id) && id > 0)
+    || new Set(value).size !== value.length) {
+    throw new ValidationError("fileIds must contain distinct positive integers");
+  }
+  return value;
+}
+
+export const moveAudioFiles = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const fileIds = readFileIds(req.body?.fileIds);
+    const folderId = req.body?.folderId;
+    if (!Number.isSafeInteger(folderId) || folderId <= 0) throw new ValidationError("Invalid folder ID");
+    const files = await fileService.moveAudioFiles(fileIds, folderId);
+    res.status(200).json({ files: files.map(audioFileToDTO) } satisfies MoveAudioFilesResponseDTO);
   } catch (error) {
     next(error);
   }
@@ -323,26 +365,10 @@ export const deleteAudioFiles = async (
   next: NextFunction
 ) => {
   try {
-    const { fileIds } = req.body;
-
-    if (!Array.isArray(fileIds) || fileIds.length === 0) {
-      throw new ValidationError("fileIds must be a non-empty array");
-    }
-
-    // Validate that all IDs are numbers
-    if (
-      !fileIds.every((id) => typeof id === "number" && Number.isInteger(id))
-    ) {
-      throw new ValidationError("All file IDs must be integers");
-    }
-
+    const fileIds = readFileIds(req.body?.fileIds);
     const result = await fileService.deleteAudioFiles(fileIds);
 
-    res.status(200).json({
-      success: result.success,
-      deletedCount: result.deletedCount,
-      errors: result.errors,
-    });
+    res.status(200).json(result);
   } catch (error) {
     next(error);
   }
@@ -353,7 +379,7 @@ export const deleteAudioFiles = async (
  * Scan the file system to synchronize audio library
  * @route POST /api/audio/files/scan
  * 
- * @returns {Object} 200 - { filesAdded, filesDeleted, foldersAdded, foldersDeleted, skipped }
+ * @returns {Object} 200 - { filesAdded, filesDeleted, filesMoved, foldersAdded, foldersDeleted, skipped }
  * @throws {Error} 500 - Server error during scan
  */
 export const scan = async (
@@ -388,6 +414,7 @@ export default {
   updateAudioFile,
   deleteAudioFile,
   deleteAudioFiles,
+  moveAudioFiles,
   scan,
 };
 

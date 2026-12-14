@@ -3,12 +3,12 @@ import { describe, expect, test } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcOrigin, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
-import { pcBuildOrigin, pcBuildOrigins, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcAcquireChoices, pcBackgroundGrantCounts, pcBranchChoices, pcBuildOrigin, pcBuildOrigins, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
-import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
+import { createSourceFilter, type SourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { pcBuilderRealInputs } from '../../fixtures/5eToolsPcBuilder.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -287,4 +287,815 @@ describe('every key of a stored origin, through each place that copies one', () 
     ]);
     expect(redacted.background).toEqual(before.background);
   });
+});
+
+// Step 14b: exclusive packages and lineage overwrites, through player PUTs on the HTTP stack. The records are the pinned
+// 5etools ones (01b77a4f: backgrounds.json RHW Haunted One, BMT Rewarded, ERLW House Agent; races.json PHB Dragonborn,
+// EGW Draconblood, PHB Half-Elf, SCAG Wood Elf Descent, PHB Elf and High Elf), trimmed to the fields the importer reads.
+const feat14b = (name: string, source: string, extra: Record<string, unknown> = {}) => ({ name, source, entries: [name], ...extra });
+const inputs14b = () => ({
+  classFiles: [], optionalFeatures: { optionalfeature: [] },
+  itemsBase: { baseitem: [{ name: 'Lute', source: 'PHB', type: 'INS' }, { name: 'Drum', source: 'PHB', type: 'INS' }] },
+  items: { item: [{ name: 'Dice Set', source: 'PHB', type: 'GS' }, { name: 'Playing Card Set', source: 'PHB', type: 'GS' }] },
+  feats: { feat: [
+    ...['Lucky', 'Magic Initiate', 'Skilled', 'Alert', 'Tough'].flatMap(name => [feat14b(name, 'PHB', { reprintedAs: [`${name}|XPHB`] }), feat14b(name, 'XPHB', { category: 'O' })]),
+    feat14b('Survivor', 'RHW', { category: 'O' }), feat14b('Gift of the Depths', 'VRGR', { category: 'DG' }), feat14b('Gift of the Ether', 'VRGR', { category: 'DG' }),
+    // Synthetic (14b-O5): a package feat with a fixed increase of its own; no pinned package feat has one.
+    feat14b('Mighty Boon', 'HB', { ability: [{ str: 2 }] }),
+  ] },
+  backgrounds: { background: [
+    { name: 'Haunted One', source: 'RHW', edition: 'one', feats: [{ 'survivor|rhw': true }, { anyFromCategory: { category: ['DG'] } }],
+      skillProficiencies: [{ arcana: true, survival: true }] },
+    { name: 'Rewarded', source: 'BMT', feats: [{ 'lucky|phb': true }, { 'magic initiate|phb': true }, { 'skilled|phb': true }],
+      skillProficiencies: [{ insight: true, persuasion: true }], fromFeature: { feats: true } },
+    { name: 'Ruined', source: 'BMT', feats: [{ 'alert|phb': true }, { 'skilled|phb': true }, { 'tough|phb': true }],
+      skillProficiencies: [{ stealth: true, survival: true }], fromFeature: { feats: true } },
+    // Synthetic: two packages, one of them a feat with STR +2 (14b-O5, R2).
+    { name: 'Synthetic Patron', source: 'HB', feats: [{ 'mighty boon|hb': true }, { 'skilled|phb': true }], skillProficiencies: [{ history: true }] },
+    { name: 'House Agent', source: 'ERLW', reprintedAs: ['House Agent|EFA'], skillProficiencies: [{ investigation: true, persuasion: true }],
+      toolProficiencies: [{ "alchemist's supplies": true, "tinker's tools": true }, { anyGamingSet: 1, 'vehicles (land)': true }, { "brewer's supplies": true, "cook's utensils": true },
+        { "alchemist's supplies": true, 'herbalism kit': true }, { "tinker's tools": true, "thieves' tools": true }, { 'vehicles (water)': true, 'vehicles (air)': true, "navigator's tools": true },
+        { "thieves' tools": true, 'disguise kit': true }, { 'disguise kit': true, anyMusicalInstrument: 1 }, { "calligrapher's supplies": true, 'forgery kit': true },
+        { "thieves' tools": true, anyGamingSet: 1 }, { "poisoner's kit": true, anyMusicalInstrument: 1 }, { 'vehicles (land)': true, 'herbalism kit': true }] },
+  ] },
+  races: {
+    race: [
+      { name: 'Dragonborn', source: 'PHB', size: ['M'], speed: 30, ability: [{ str: 2, cha: 1 }], entries: [{ name: 'Breath Weapon', entries: ['Exhale.'] }] },
+      { name: 'Half-Elf', source: 'PHB', size: ['M'], speed: 30, darkvision: 60, skillProficiencies: [{ any: 2 }], entries: [{ name: 'Fey Ancestry', entries: ['Charm.'] }] },
+      { name: 'Elf', source: 'PHB', size: ['M'], speed: 30, ability: [{ dex: 2 }], skillProficiencies: [{ perception: true }], entries: [{ name: 'Trance', entries: ['Rest.'] }] },
+    ],
+    subrace: [
+      { name: 'Draconblood', source: 'EGW', raceName: 'Dragonborn', raceSource: 'PHB', ability: [{ int: 2, cha: 1 }], darkvision: 60, overwrite: { ability: true },
+        entries: [{ name: 'Forceful Presence', entries: ['Advantage.'] }] },
+      { name: 'Variant; Wood Elf Descent', source: 'SCAG', raceName: 'Half-Elf', raceSource: 'PHB', skillProficiencies: [{ any: 2 }], overwrite: { skillProficiencies: true },
+        entries: [{ type: 'inset', name: 'Variant Feature (Choose 1)', entries: [{ type: 'entries', name: 'Fleet of Foot', entries: ['35 feet.'] }] }],
+        _versions: [{ name: 'Variant; Wood Elf Descent; Fleet of Foot', source: 'SCAG', speed: 35, skillProficiencies: null,
+          _mod: { entries: { mode: 'replaceArr', replace: 'Variant Feature (Choose 1)', items: { name: 'Variant Feature; Fleet of Foot', type: 'entries', entries: ['Your base walking speed increases to 35 feet.'] } } } }] },
+      { name: 'High', source: 'PHB', raceName: 'Elf', raceSource: 'PHB', ability: [{ int: 1 }], overwrite: { languageProficiencies: true }, entries: [{ name: 'Cantrip', entries: ['A cantrip.'] }] },
+    ],
+  },
+});
+
+async function packages(filter: SourceFilter) {
+  const plan = buildPcCatalogImportPlan(inputs14b(), filter);
+  expect(plan.invalid).toEqual([]);
+  expect((await import5eToolsPcCatalog(plan, { revision: 'packages', mode: 'upsert', continueOnError: false, force: false })).failed).toEqual([]);
+  const http = createHttpAgent();
+  const [gm, player] = await Promise.all([createGm(), createPlayer()]);
+  const campaign = await createCampaign(gm.user, { members: [player.user] });
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id, kind, name FROM dnd5e.pc_catalog_options WHERE deleted_at IS NULL');
+  const idOf = (kind: string, name: string) => rows.find(entry => entry.kind === kind && entry.name === name)?.id as number | undefined;
+  const options = '/api/dnd5e/pc-options';
+  /** The option as the player reads it. */
+  const detailOf = async (optionId: number | undefined) =>
+    (await asToken(http.get(`${options}/${optionId}?campaignId=${campaign.id}`), player.token).expect(200)).body as PcCatalogOptionDetail;
+  const detail = (kind: string, name: string) => detailOf(idOf(kind, name));
+  const { templateId: id } = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+    name: 'Corrin', size: 'medium', ac: 12, hp: 8, speed: 30, imageUrl: null, abilityScores: { str: 8, dex: 14, con: 12, int: 15, wis: 13, cha: 10 },
+  }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+  const url = (path = '') => `/api/dnd5e/entities/${id}/pc-sheet${path}?campaignId=${campaign.id}`;
+  const read = async () => (await asToken(http.get(url()), player.token).expect(200)).body as PcSheet;
+  /** A player's PUT. */
+  const put = (body: object) => asToken(http.put(url('/build')), player.token).send(body);
+  const save = async (body: object) => {
+    const response = await put(body);
+    expect(response.body.details ?? []).toEqual([]);
+    expect(response.status).toBe(200);
+    return response.body as PcSheet;
+  };
+  /** What the client sends after its preview: the answers and every line they reach, increases ticked. */
+  const request = (option: PcCatalogOptionDetail, sheet: PcSheet, build: PcBuild, selections: PcFeatureChoice[], lineages: PcCatalogOptionDetail[] = []): PcAcquireRequest => ({
+    optionId: option.id, ...(selections.length ? { selections } : {}),
+    keys: resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel: 1, selections, options: new Map(lineages.map(entry => [entry.id, entry])) })
+      .lines.filter(line => line.apply && !line.alreadyPresent && (!line.unticked || line.unticked === 'abilityIncrease')).map(line => line.key),
+  });
+  const pick = (key: string, value: string, label = value): PcFeatureChoice => ({ key, selections: [{ key: value, label }] });
+  const linked = (key: string, target: PcCatalogOptionDetail): PcFeatureChoice => ({ key, selections: [{ key: `new-${target.id}`, label: target.name, catalogId: target.id }] });
+  /** Takes the background with these answers, as Origin's Confirm does. */
+  const takeBackground = async (background: PcCatalogOptionDetail, selections: PcFeatureChoice[], sheet?: PcSheet) => {
+    const first = sheet ?? await read();
+    const build: PcBuild = { ...first.build, background: first.build.background?.catalogId === background.id ? first.build.background : pcBuildOrigin(background) };
+    return put({ expectedRevision: first.revisions.build, build, acquire: [request(background, first, build, selections)] });
+  };
+  const hide = (kind: string, name: string) => asToken(http.put(`${options}/${idOf(kind, name)}/visibility`), gm.token).send({ hidden: true }).expect(200);
+  const create = async (input: object) => (await asToken(http.post(options), gm.token).send({ placement: 'global', ...input }).expect(201)).body as PcCatalogOptionDetail;
+  const show = (kind: string, name: string) => asToken(http.put(`${options}/${idOf(kind, name)}/visibility`), gm.token).send({ hidden: false }).expect(200);
+  const command = (body: object) => asToken(http.post(url('/commands')), player.token).send(body);
+  /** A GM's edit of a homebrew option, as the editor sends it whole. */
+  const replace = (id: number, input: object) => asToken(http.put(`${options}/${id}`), gm.token).send(input).expect(200);
+  return { read, put, save, request, pick, linked, detail, detailOf, takeBackground, hide, show, create, replace, command, idOf };
+}
+const XPHB_DEFAULT = () => createSourceFilter({});
+const EVERY_SOURCE = () => createSourceFilter({ exclude: [], includeReprinted: true });
+const ok = (response: { status: number; body: unknown }) => {
+  expect((response.body as { details?: unknown }).details ?? []).toEqual([]);
+  expect(response.status).toBe(200);
+  return response.body as PcSheet;
+};
+const feats = (sheet: PcSheet) => sheet.build.features.filter(feature => feature.category === 'feat').map(feature => [feature.name, feature.from]);
+
+describe('exclusive background packages (14b)', () => {
+  test('Rewarded on the XPHB default import offers no feat and grants none; a forged package is refused and writes nothing', async () => {
+    const { read, detail, takeBackground, pick } = await packages(XPHB_DEFAULT());
+    const rewarded = await detail('background', 'Rewarded');
+    expect(rewarded.choices.filter(choice => choice.branch)).toEqual([]);
+    expect(pcBranchChoices(rewarded)).toEqual([expect.objectContaining({ key: 'branch.feats', values: [] })]);
+    const taken = ok(await takeBackground(rewarded, []));
+    expect(feats(taken)).toEqual([]);
+    expect(taken.build.skills).toMatchObject({ insight: { rank: 'proficient' }, persuasion: { rank: 'proficient' } });
+
+    const forged = await takeBackground(rewarded, [pick('branch.feats', 'feats-1')], taken);
+    expect(forged.status).toBe(400);
+    expect(forged.body.details).toEqual([expect.objectContaining({ path: 'acquire.0.selections.0.selections.0.key' })]);
+    expect((await read()).revisions.build).toBe(taken.revisions.build);
+  });
+
+  test('Rewarded with PHB imported asks one question; Magic Initiate comes alone; a second package, two at once or a hidden feat are refused', async () => {
+    const { read, detail, takeBackground, pick, linked, hide } = await packages(EVERY_SOURCE());
+    const rewarded = await detail('background', 'Rewarded');
+    const sheet = await read();
+    const asked = pcAcquireChoices(rewarded, { build: { ...sheet.build, background: pcBuildOrigin(rewarded) }, characterLevel: 1 });
+    expect(asked.map(choice => [choice.key, 'values' in choice ? choice.values.map(value => value.label) : []]))
+      .toEqual([['branch.feats', ['Lucky', 'Magic Initiate', 'Skilled']]]);
+
+    const twice = await takeBackground(rewarded, [{ key: 'branch.feats', selections: [{ key: 'feats-1', label: 'Lucky' }, { key: 'feats-2', label: 'Magic Initiate' }] }]);
+    expect(twice.status).toBe(400);
+    const taken = ok(await takeBackground(rewarded, [pick('branch.feats', 'feats-2')]));
+    expect(feats(taken)).toEqual([['Magic Initiate', { ref: 'background', choice: 'feats-2' }]]);
+    expect(taken.build.background?.choices).toEqual([{ key: 'branch.feats', selections: [{ key: 'feats-2', label: 'Magic Initiate' }] }]);
+
+    // A pick of another package beside the stored one, and its feat line, are refused.
+    const lucky = await detail('feat', 'Lucky');
+    const second = await takeBackground(rewarded, [linked('feats-1', lucky)], taken);
+    expect(second.status).toBe(400);
+    expect(second.body.details).toEqual([expect.objectContaining({ path: 'acquire.0.selections.0.key', message: "Choose this option's package first." })]);
+    expect(feats(await read())).toEqual([['Magic Initiate', { ref: 'background', choice: 'feats-2' }]]);
+
+    await hide('feat', 'Lucky');
+    const seen = await detail('background', 'Rewarded');
+    expect(pcBranchChoices(seen)[0]).toMatchObject({ values: [{ value: 'feats-2' }, { value: 'feats-3' }] });
+    const hidden = await takeBackground(seen, [pick('branch.feats', 'feats-1')], await read());
+    expect(hidden.status).toBe(400);
+  });
+
+  test('Haunted One offers Survivor or a Dark Gift: the Dark Gift package asks its feat and never grants Survivor', async () => {
+    const { detail, takeBackground, pick } = await packages(XPHB_DEFAULT());
+    const haunted = await detail('background', 'Haunted One');
+    expect(pcBranchChoices(haunted)[0]).toMatchObject({ values: [{ value: 'feats-1', label: 'Survivor' }, { value: 'feats-2', label: 'Dark Gift of your choice' }] });
+    const taken = ok(await takeBackground(haunted, [pick('branch.feats', 'feats-2')]));
+    expect(feats(taken)).toEqual([]);
+    expect(pcAcquireChoices(haunted, { build: taken.build, characterLevel: 1 }).map(choice => choice.key)).toEqual(['branch.feats', 'feats-2']);
+  });
+
+  test('House Agent: Cannith gives its two tools; switching to Orien gives them up for Deneith\'s package, keeps the skills, and a reload agrees', async () => {
+    const { read, detail, takeBackground, pick } = await packages(EVERY_SOURCE());
+    const agent = await detail('background', 'House Agent');
+    expect(agent.metadata.groups?.[0].alternatives).toHaveLength(13);
+    const cannith = ok(await takeBackground(agent, [pick('branch.house', 'cannith')]));
+    expect(cannith.build.training.tools).toEqual(["Alchemist's Supplies", "Tinker's Tools"]);
+
+    const gaming = agent.choices.find(choice => choice.key === 'tool-orien-anyGamingSet');
+    const dice = gaming && 'values' in gaming ? gaming.values.find(value => value.label === 'Dice Set') : undefined;
+    expect(dice).toBeDefined();
+    const orien = ok(await takeBackground(agent, [pick('branch.house', 'orien'), pick('tool-orien-anyGamingSet', dice!.value, dice!.label)], cannith));
+    expect(orien.build.training.tools).toEqual(['Vehicles (Land)', 'Dice Set']);
+    expect(orien.build.skills).toMatchObject({ investigation: { rank: 'proficient' }, persuasion: { rank: 'proficient' } });
+    const reloaded = await read();
+    expect(reloaded.build.training.tools).toEqual(['Vehicles (Land)', 'Dice Set']);
+    expect(reloaded.build.background?.choices?.map(choice => choice.key)).toEqual(['branch.house', 'tool-orien-anyGamingSet']);
+  });
+});
+
+describe('a lineage that overwrites its species (14b)', () => {
+  test('Draconblood keeps Dragonborn\'s STR +2 out; removing the lineage gives INT +2 back and takes STR +2, while High Elf stays additive', async () => {
+    const { read, save, detail, request, linked } = await packages(EVERY_SOURCE());
+    const [dragonborn, draconblood] = [await detail('species', 'Dragonborn'), await detail('lineage', 'Draconblood')];
+    const first = await read();
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(dragonborn) };
+    const taken = await save({ expectedRevision: first.revisions.build, build, acquire: [
+      request(dragonborn, first, build, [linked('lineage', draconblood)], [draconblood]), request(draconblood, first, build, []),
+    ] });
+    expect(taken.entity.abilityScores).toMatchObject({ str: 8, int: 17, cha: 11 });
+    expect(taken.build.species?.applied).toEqual(expect.arrayContaining(['fixed.cha', 'replaced.ability-str']));
+    expect(taken.build.species?.applied).not.toContain('fixed.str');
+
+    const removed = await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: taken.build.features.filter(feature => feature.source.catalogId !== draconblood.id) } });
+    expect(removed.entity.abilityScores).toMatchObject({ str: 10, int: 15, cha: 11 });
+    expect(removed.build.species?.applied).toEqual(expect.arrayContaining(['fixed.cha', 'fixed.str']));
+    expect(removed.build.species?.applied?.some(mark => mark.startsWith('replaced.'))).toBe(false);
+
+    const [elf, high] = [await detail('species', 'Elf'), await detail('lineage', 'High')];
+    const lines = resolveAcquirePlan(elf, { build: { ...removed.build, species: pcBuildOrigin(elf) }, characterLevel: 1, selections: [linked('lineage', high)], options: new Map([[high.id, high]]) }).lines;
+    expect(lines.map(line => line.label)).toEqual(expect.arrayContaining(['DEX +2', 'Perception']));
+    expect(high.metadata.replacesParentGrants).toBeUndefined();
+  });
+
+  test('Fleet of Foot picked on a held Half-Elf\'s Wood Elf Descent gives up its Skill Versatility picks; clearing the pick asks them again', async () => {
+    const { read, save, detail, request, linked } = await packages(EVERY_SOURCE());
+    const [halfElf, descent, fleet] = [await detail('species', 'Half-Elf'), await detail('lineage', 'Variant – Wood Elf Descent'),
+      await detail('lineage', 'Variant – Wood Elf Descent – Fleet of Foot')];
+    expect(fleet.metadata.replacesParentGrants).toEqual(['skill-1']);
+    const skills: PcFeatureChoice = { key: 'skill-1', selections: [{ key: 'arcana', label: 'Arcana' }, { key: 'stealth', label: 'Stealth' }] };
+    const first = await read();
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(halfElf) };
+    const held = await save({ expectedRevision: first.revisions.build, build, acquire: [request(halfElf, first, build, [skills])] });
+    expect(held.build.skills).toMatchObject({ arcana: { rank: 'proficient' }, stealth: { rank: 'proficient' } });
+
+    // The Descent through the species' lineage choice replaces nothing; Fleet of Foot, answered on the Descent, does.
+    const descended = await save({ expectedRevision: held.revisions.build, build: held.build, acquire: [request(halfElf, held, held.build, [linked('lineage', descent)], [descent])] });
+    expect(descended.build.skills).toMatchObject({ arcana: { rank: 'proficient' }, stealth: { rank: 'proficient' } });
+    expect(descended.build.species?.applied ?? []).not.toContain('replaced.skill-1');
+    const lineaged = await save({ expectedRevision: descended.revisions.build, build: descended.build, acquire: [request(descent, descended, descended.build, [linked('lineage', fleet)], [fleet])] });
+    expect(lineaged.build.skills.arcana?.rank ?? 'none').toBe('none');
+    expect(lineaged.build.skills.stealth?.rank ?? 'none').toBe('none');
+    expect(lineaged.build.species?.choices?.map(choice => choice.key)).toEqual(['lineage']);
+    expect(lineaged.build.species?.applied).toContain('replaced.skill-1');
+    // A feature shows its own picks: Fleet of Foot is held as the Descent's answer.
+    expect(lineaged.build.features.find(feature => feature.source.catalogId === descent.id)?.choices[0]?.selections[0]?.catalogId).toBe(fleet.id);
+
+    // Clearing the Descent's pick gives the replacement back: Skill Versatility is asked again.
+    const cleared = await save({ expectedRevision: lineaged.revisions.build, build: { ...lineaged.build,
+      features: lineaged.build.features.map(feature => feature.source.catalogId === descent.id ? { ...feature, choices: [] } : feature) } });
+    expect(cleared.build.species?.applied ?? []).not.toContain('replaced.skill-1');
+    expect(pcAcquireChoices(halfElf, { build: cleared.build, characterLevel: 1 }).map(choice => choice.key)).toContain('skill-1');
+  });
+});
+
+describe('points a removed feature gave come back once (14b, 14-R1)', () => {
+  test('a direct removal gives back a fixed increase and a plain ability answer, beside an unrelated lowering in the same save', async () => {
+    const { read, save, request, create } = await packages(XPHB_DEFAULT());
+    const values = ['str', 'dex'].map(value => ({ value, label: value.toUpperCase() }));
+    const boon = await create({ kind: 'feat', name: 'Plain Boon', description: 'A boon.', metadata: { abilityIncreases: [{ ability: 'dex', amount: 1 }] },
+      choices: [{ key: 'boost', label: 'Increase', kind: 'ability', count: 1, amount: 1, values }] });
+    const first = await read();
+    const taken = await save({ expectedRevision: first.revisions.build, build: first.build, acquire: [request(boon, first, first.build, [{ key: 'boost', selections: [{ key: 'str', label: 'STR' }] }])] });
+    expect(taken.entity.abilityScores).toMatchObject({ str: 9, dex: 15, con: 12 });
+
+    const removed = await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: [] },
+      entity: { abilityScores: { ...taken.entity.abilityScores, con: 11 } } });
+    expect(removed.entity.abilityScores).toMatchObject({ str: 8, dex: 14, con: 11 });
+  });
+
+  test('an award removed with its ability lowered by less than it gave loses only the rest: 8 +2 is 10, sent as 9, saved as 8', async () => {
+    const { read, save, request, create } = await packages(XPHB_DEFAULT());
+    const values = ['str', 'dex'].map(value => ({ value, label: value.toUpperCase() }));
+    const award = await create({ kind: 'feat', name: 'Heavy Award', description: 'An award.',
+      choices: [{ key: 'boost', label: 'Increase', kind: 'ability', count: 1, amount: 2, ceiling: 20, values }] });
+    const first = await read();
+    const taken = await save({ expectedRevision: first.revisions.build, build: first.build, acquire: [request(award, first, first.build, [{ key: 'boost', selections: [{ key: 'str', label: 'STR' }] }])] });
+    expect(taken.entity.abilityScores.str).toBe(10);
+
+    const removed = await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: [] },
+      entity: { abilityScores: { ...taken.entity.abilityScores, str: 9 } } });
+    expect(removed.entity.abilityScores.str).toBe(8);
+  });
+});
+
+// Step 14b fix round 1: the review's R1–R10, each through the player's own requests.
+describe('switching and customizing a package (14b-R1–R6)', () => {
+  test('R1: a Dark Gift given anew replaces the held one', async () => {
+    const { detail, takeBackground, pick, linked } = await packages(EVERY_SOURCE());
+    const haunted = await detail('background', 'Haunted One');
+    const [depths, ether] = [await detail('feat', 'Gift of the Depths'), await detail('feat', 'Gift of the Ether')];
+    const first = ok(await takeBackground(haunted, [pick('branch.feats', 'feats-2'), linked('feats-2', depths)]));
+    expect(feats(first)).toEqual([['Gift of the Depths', { ref: 'background', choice: 'feats-2' }]]);
+    const again = ok(await takeBackground(haunted, [linked('feats-2', ether)], first));
+    expect(feats(again)).toEqual([['Gift of the Ether', { ref: 'background', choice: 'feats-2' }]]);
+    expect(again.build.background?.choices?.find(choice => choice.key === 'feats-2')?.selections.map(entry => entry.label)).toEqual(['Gift of the Ether']);
+  });
+
+  test('R1: a switch away from Lucky while the campaign hides it still drops Lucky, also once it is shown again', async () => {
+    const { read, detail, takeBackground, pick, hide, show } = await packages(EVERY_SOURCE());
+    const lucky = ok(await takeBackground(await detail('background', 'Rewarded'), [pick('branch.feats', 'feats-1')]));
+    expect(feats(lucky)).toEqual([['Lucky', { ref: 'background', choice: 'feats-1' }]]);
+    await hide('feat', 'Lucky');
+    const switched = ok(await takeBackground(await detail('background', 'Rewarded'), [pick('branch.feats', 'feats-3')], await read()));
+    expect(feats(switched)).toEqual([['Skilled', { ref: 'background', choice: 'feats-3' }]]);
+    await show('feat', 'Lucky');
+    expect(feats(await read())).toEqual([['Skilled', { ref: 'background', choice: 'feats-3' }]]);
+  });
+
+  test('R2 (O5): switching away from a package feat with STR +2 in the same background takes its points and the feat, with no score sent', async () => {
+    const { read, put, detail, takeBackground, pick } = await packages(EVERY_SOURCE());
+    const patron = await detail('background', 'Synthetic Patron');
+    const boon = ok(await takeBackground(patron, [pick('branch.feats', 'feats-1')]));
+    expect(feats(boon)).toEqual([['Mighty Boon', { ref: 'background', choice: 'feats-1' }]]);
+    // The feat's own STR +2, ticked as Origin's nested line is.
+    const feature = boon.build.features.find(entry => entry.name === 'Mighty Boon')!;
+    const mighty = await detail('feat', 'Mighty Boon');
+    const key = resolveAcquirePlan(mighty, { build: boon.build, entity: boon.entity, characterLevel: 1, featureId: feature.id }).lines
+      .find(line => line.apply?.kind === 'abilityIncrease')!.key;
+    const strong = ok(await put({ expectedRevision: boon.revisions.build, build: boon.build, acquire: [{ optionId: mighty.id, featureId: feature.id, keys: [key] }] }));
+    expect(strong.entity.abilityScores.str).toBe(10);
+
+    const switched = ok(await takeBackground(patron, [pick('branch.feats', 'feats-2')], strong));
+    expect(feats(switched)).toEqual([['Skilled', { ref: 'background', choice: 'feats-2' }]]);
+    expect(switched.entity.abilityScores.str).toBe(8);
+    expect((await read()).entity.abilityScores.str).toBe(8);
+  });
+
+  test('R3: Vehicles (Land) added by hand under Cannith stays the character\'s through a switch to Orien and back', async () => {
+    const { read, save, detail, takeBackground, pick } = await packages(EVERY_SOURCE());
+    const agent = await detail('background', 'House Agent');
+    const cannith = ok(await takeBackground(agent, [pick('branch.house', 'cannith')]));
+    const manual = await save({ expectedRevision: cannith.revisions.build, build: { ...cannith.build, training: { ...cannith.build.training, tools: [...cannith.build.training.tools, 'Vehicles (Land)'] } } });
+    const gaming = agent.choices.find(choice => choice.key === 'tool-orien-anyGamingSet');
+    const dice = gaming && 'values' in gaming ? gaming.values.find(value => value.label === 'Dice Set')! : undefined;
+    const orien = ok(await takeBackground(agent, [pick('branch.house', 'orien'), pick('tool-orien-anyGamingSet', dice!.value, dice!.label)], manual));
+    expect(orien.build.training.tools).toEqual(['Vehicles (Land)', 'Dice Set']);
+    const back = ok(await takeBackground(agent, [pick('branch.house', 'cannith')], orien));
+    expect(back.build.training.tools).toEqual(expect.arrayContaining(['Vehicles (Land)', "Alchemist's Supplies", "Tinker's Tools"]));
+    expect(back.build.training.tools).not.toContain('Dice Set');
+    expect((await read()).build.training.tools).toContain('Vehicles (Land)');
+  });
+
+  test('R4: one save that takes Cannith and then Orien is refused and writes nothing; the same house twice is fine', async () => {
+    const { read, put, request, detail, pick } = await packages(EVERY_SOURCE());
+    const agent = await detail('background', 'House Agent');
+    const first = await read();
+    const build: PcBuild = { ...first.build, background: pcBuildOrigin(agent) };
+    const twoHouses = await put({ expectedRevision: first.revisions.build, build, acquire: [
+      request(agent, first, build, [pick('branch.house', 'cannith')]), request(agent, first, build, [pick('branch.house', 'orien')]),
+    ] });
+    expect(twoHouses.status).toBe(400);
+    expect(twoHouses.body.details).toEqual([expect.objectContaining({ path: 'acquire.1.selections.0.key' })]);
+    expect((await read()).revisions.build).toBe(first.revisions.build);
+    const same = ok(await put({ expectedRevision: first.revisions.build, build, acquire: [
+      request(agent, first, build, [pick('branch.house', 'cannith')]), request(agent, first, build, [pick('branch.house', 'cannith')]),
+    ] }));
+    expect(same.build.training.tools).toEqual(["Alchemist's Supplies", "Tinker's Tools"]);
+  });
+
+  test('R5: Other proficiencies on Phiarlan asks two tools, and takes its own Drum and disguise kit but not a Lute learned apart', async () => {
+    const { save, detail, takeBackground, pick } = await packages(EVERY_SOURCE());
+    const agent = await detail('background', 'House Agent');
+    expect(pcBackgroundGrantCounts(agent, [pick('branch.house', 'phiarlan')])).toEqual({ skills: 2, tools: 2 });
+    const instrument = agent.choices.find(choice => choice.key === 'tool-phiarlan-anyMusicalInstrument');
+    const drum = instrument && 'values' in instrument ? instrument.values.find(value => value.label === 'Drum')! : undefined;
+    const phiarlan = ok(await takeBackground(agent, [pick('branch.house', 'phiarlan'), pick('tool-phiarlan-anyMusicalInstrument', drum!.value, drum!.label)]));
+    expect(phiarlan.build.training.tools).toEqual(expect.arrayContaining(['Disguise Kit', 'Drum']));
+    const lute = await save({ expectedRevision: phiarlan.revisions.build, build: { ...phiarlan.build, training: { ...phiarlan.build.training, tools: [...phiarlan.build.training.tools, 'Lute'] } } });
+    const custom = await save({ expectedRevision: lute.revisions.build, build: { ...lute.build, background: { ...lute.build.background!, custom: { tools: ["Thieves' Tools", 'Forgery Kit'] } } } });
+    expect(custom.build.training.tools).toEqual(expect.arrayContaining(['Lute', "Thieves' Tools", 'Forgery Kit']));
+    expect(custom.build.training.tools).not.toContain('Drum');
+    expect(custom.build.training.tools).not.toContain('Disguise Kit');
+  });
+
+  test('R6: Another feat in place of Rewarded\'s Lucky takes only that Lucky; an independent Skilled stays, Lucky is not offered again until reset', async () => {
+    const { put, save, request, detail, takeBackground, pick } = await packages(EVERY_SOURCE());
+    const rewarded = await detail('background', 'Rewarded');
+    const lucky = ok(await takeBackground(rewarded, [pick('branch.feats', 'feats-1')]));
+    const [skilled, initiate] = [await detail('feat', 'Skilled'), await detail('feat', 'Magic Initiate')];
+    const own = (id: string, option: PcCatalogOptionDetail) => ({ id, name: option.name, category: 'feat' as const, paragraphs: [], source: { name: option.name, catalogId: option.id }, choices: [] });
+    const held = await save({ expectedRevision: lucky.revisions.build, build: { ...lucky.build, features: [...lucky.build.features, own('feature-skilled', skilled)] } });
+    const custom = await save({ expectedRevision: held.revisions.build, build: { ...held.build,
+      background: { ...held.build.background!, custom: { feat: 'feature-initiate' } }, features: [...held.build.features, own('feature-initiate', initiate)] } });
+    expect(custom.build.features.map(feature => feature.name).sort()).toEqual([initiate.name, 'Skilled'].sort());
+    expect(pcAcquireChoices(rewarded, { build: custom.build, characterLevel: 1 }).map(choice => choice.key)).toEqual([]);
+    const target = rewarded.choices.find(choice => choice.key === 'feats-1');
+    const luckyLine = `${rewarded.id}:feature:choice.feats-1.${target && 'options' in target ? target.options[0].id : 0}`;
+    const again = await put({ expectedRevision: custom.revisions.build, build: custom.build, acquire: [{ optionId: rewarded.id, keys: [luckyLine] }] });
+    expect(again.status).toBe(400);
+
+    // Reset to standard: the feat goes with its part, and the package's Lucky is offered again.
+    const background = { ...custom.build.background! };
+    delete background.custom;
+    const reset = await save({ expectedRevision: custom.revisions.build, build: { ...custom.build, background, features: custom.build.features.filter(feature => feature.id !== 'feature-initiate') },
+      acquire: [request(rewarded, custom, { ...custom.build, background }, [])] });
+    expect(feats(reset)).toEqual(expect.arrayContaining([['Lucky', { ref: 'background', choice: 'feats-1' }], ['Skilled', undefined]]));
+  });
+
+  test('Ruined through the player API: Alert, Skilled or Tough with PHB imported', async () => {
+    const withPhb = await packages(EVERY_SOURCE());
+    const ruined = await withPhb.detail('background', 'Ruined');
+    expect(pcBranchChoices(ruined)[0]).toMatchObject({ values: [{ label: 'Alert' }, { label: 'Skilled' }, { label: 'Tough' }] });
+    const tough = ok(await withPhb.takeBackground(ruined, [withPhb.pick('branch.feats', 'feats-3')]));
+    expect(feats(tough)).toEqual([['Tough', { ref: 'background', choice: 'feats-3' }]]);
+    expect(feats(await withPhb.read())).toEqual([['Tough', { ref: 'background', choice: 'feats-3' }]]);
+  });
+
+  test('Ruined on the XPHB default import through the player API: the package stays open and a forged one is refused', async () => {
+    const xphb = await packages(XPHB_DEFAULT());
+    const plain = await xphb.detail('background', 'Ruined');
+    expect(pcBranchChoices(plain)[0]).toMatchObject({ values: [] });
+    const open = ok(await xphb.takeBackground(plain, []));
+    expect(feats(open)).toEqual([]);
+    expect((await xphb.takeBackground(plain, [xphb.pick('branch.feats', 'feats-1')], open)).status).toBe(400);
+  });
+});
+
+describe('lineage replacement and partial releases (14b-R7–R10)', () => {
+  test('R7: a Dragonborn that declined STR +2 gets none back when Draconblood comes and goes', async () => {
+    const { read, save, detail, request, linked } = await packages(EVERY_SOURCE());
+    const [dragonborn, draconblood] = [await detail('species', 'Dragonborn'), await detail('lineage', 'Draconblood')];
+    const first = await read();
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(dragonborn) };
+    const plain = request(dragonborn, first, build, []);
+    const declined = await save({ expectedRevision: first.revisions.build, build, acquire: [{ ...plain, keys: plain.keys.filter(key => !key.includes('str')) }] });
+    expect(declined.entity.abilityScores).toMatchObject({ str: 8, cha: 11 });
+    const lineaged = await save({ expectedRevision: declined.revisions.build, build: declined.build, acquire: [
+      request(dragonborn, declined, declined.build, [linked('lineage', draconblood)], [draconblood]), request(draconblood, declined, declined.build, []),
+    ] });
+    expect(lineaged.entity.abilityScores).toMatchObject({ str: 8, int: 17 });
+    expect(lineaged.build.species?.applied).toContain('replaced.ability-str=0');
+    const removed = await save({ expectedRevision: lineaged.revisions.build, build: { ...lineaged.build, features: lineaged.build.features.filter(feature => feature.source.catalogId !== draconblood.id) } });
+    expect(removed.entity.abilityScores.str).toBe(8);
+    expect(removed.build.species?.applied).not.toContain('fixed.str');
+  });
+
+  test('R8: a Half-Elf\'s Descent relinked to Fleet of Foot is no longer its lineage: Skill Versatility stays', async () => {
+    const { read, save, detail, request, linked } = await packages(EVERY_SOURCE());
+    const [halfElf, descent, fleet] = [await detail('species', 'Half-Elf'), await detail('lineage', 'Variant – Wood Elf Descent'),
+      await detail('lineage', 'Variant – Wood Elf Descent – Fleet of Foot')];
+    const skills: PcFeatureChoice = { key: 'skill-1', selections: [{ key: 'arcana', label: 'Arcana' }, { key: 'stealth', label: 'Stealth' }] };
+    const first = await read();
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(halfElf) };
+    const held = await save({ expectedRevision: first.revisions.build, build, acquire: [request(halfElf, first, build, [skills, linked('lineage', descent)], [descent])] });
+    const relinked = await save({ expectedRevision: held.revisions.build, build: { ...held.build, features: held.build.features.map(feature => feature.source.catalogId === descent.id
+      ? { ...feature, name: fleet.name, source: { name: fleet.name, catalogId: fleet.id } } : feature) } });
+    expect(relinked.build.skills).toMatchObject({ arcana: { rank: 'proficient' }, stealth: { rank: 'proficient' } });
+    expect(relinked.build.species?.applied ?? []).not.toContain('replaced.skill-1');
+    expect(relinked.build.features.find(feature => feature.source.catalogId === fleet.id)?.from).toBeUndefined();
+    expect(relinked.build.species?.choices?.find(choice => choice.key === 'skill-1')?.selections.map(entry => entry.key)).toEqual(['arcana', 'stealth']);
+  });
+
+  test('R9: a catalog change to Draconblood waits for an explicit refresh; an unrelated save keeps STR as acquired', async () => {
+    const { read, save, detail, request, linked, command } = await packages(EVERY_SOURCE());
+    const [dragonborn, draconblood] = [await detail('species', 'Dragonborn'), await detail('lineage', 'Draconblood')];
+    const first = await read();
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(dragonborn) };
+    const taken = await save({ expectedRevision: first.revisions.build, build, acquire: [
+      request(dragonborn, first, build, [linked('lineage', draconblood)], [draconblood]), request(draconblood, first, build, []),
+    ] });
+    expect(taken.entity.abilityScores.str).toBe(8);
+    // The GM's catalog no longer replaces STR +2 (a stored edit, as a reimport or editor would leave it).
+    await dnd5ePool.execute(`UPDATE dnd5e.pc_catalog_options SET content = JSON_REMOVE(content, '$.metadata.replacesParentGrants'), revision = revision + 1 WHERE id = ?`,
+      [draconblood.id]);
+    const unrelated = await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, story: { notes: 'Scales.' } } });
+    expect(unrelated.entity.abilityScores.str).toBe(8);
+    expect(unrelated.build.species?.applied).toContain('replaced.ability-str');
+    const feature = unrelated.build.features.find(entry => entry.source.catalogId === draconblood.id)!;
+    const refreshed = (await command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: unrelated.revisions.build } }).expect(200)).body as PcSheet;
+    expect(refreshed.entity.abilityScores.str).toBe(10);
+    expect(refreshed.build.species?.applied).toEqual(expect.arrayContaining(['fixed.str', 'fixed.cha']));
+    expect(refreshed.build.species?.applied?.some(mark => mark.startsWith('replaced.'))).toBe(false);
+  });
+
+  test('R10: a retake lowering STR by one of a background\'s two drops the rest before the feature\'s point: 11 sent as 10 saves 8', async () => {
+    const { read, save, request, create } = await packages(XPHB_DEFAULT());
+    const strong = await create({ kind: 'background', name: 'Strong Upbringing', description: 'Strong.', metadata: { abilityIncreases: [{ ability: 'str', amount: 2 }] } });
+    const values = ['str', 'dex'].map(value => ({ value, label: value.toUpperCase() }));
+    const boon = await create({ kind: 'feat', name: 'Small Boon', description: 'A boon.', choices: [{ key: 'boost', label: 'Increase', kind: 'ability', count: 1, amount: 1, values }] });
+    const first = await read();
+    const build: PcBuild = { ...first.build, originScores: { method: 'manual', base: first.entity.abilityScores }, background: pcBuildOrigin(strong) };
+    const taken = await save({ expectedRevision: first.revisions.build, build, acquire: [request(strong, first, build, [])] });
+    expect(taken.entity.abilityScores.str).toBe(10);
+    const boosted = await save({ expectedRevision: taken.revisions.build, build: taken.build, acquire: [request(boon, taken, taken.build, [{ key: 'boost', selections: [{ key: 'str', label: 'STR' }] }])] });
+    expect(boosted.entity.abilityScores.str).toBe(11);
+
+    const retake = await save({ expectedRevision: boosted.revisions.build, entity: { abilityScores: { ...boosted.entity.abilityScores, str: 10 } },
+      build: { ...boosted.build, background: { ...boosted.build.background!, applied: [], choices: [] }, features: [] } });
+    expect(retake.entity.abilityScores.str).toBe(8);
+  });
+});
+
+// Step 14b fix round 2: the re-check's reopened R1, R5, R7 and R9 and new R11 and R12, through the player's own requests.
+const refresh = (originRef: string, sheet: PcSheet, keys?: string[]) =>
+  ({ kind: 'refreshOrigin', originRef, expected: { build: sheet.revisions.build }, ...(keys ? { keys } : {}) });
+const tools = (sheet: PcSheet) => [...sheet.build.training.tools].sort();
+
+describe('refresh and a package\'s own pick (14b-R1, fix round 2)', () => {
+  test('a refresh keeps Rewarded\'s Lucky while the campaign hides it, with or without added keys, and shows the player nothing new', async () => {
+    const { read, save, detail, takeBackground, pick, hide, command } = await packages(EVERY_SOURCE());
+    const rewarded = await detail('background', 'Rewarded');
+    const lucky = ok(await takeBackground(rewarded, [pick('branch.feats', 'feats-1')]));
+    await hide('feat', 'Lucky');
+    const before = await read();
+    const plain = (await command(refresh('background', before)).expect(200)).body as PcSheet & { refreshIssues?: unknown[] };
+    expect(plain.build.background?.choices).toEqual(lucky.build.background?.choices);
+    expect(plain.refreshIssues ?? []).toEqual([]);
+    // The held copy reads exactly as before: no new link, name or text reaches the player.
+    expect(plain.build.features).toEqual(before.build.features);
+
+    const lost = await save({ expectedRevision: plain.revisions.build, build: { ...plain.build, skills: { ...plain.build.skills, persuasion: { rank: 'none' } } } });
+    const keyed = (await command(refresh('background', lost, [`${rewarded.id}:skill:persuasion`])).expect(200)).body as PcSheet;
+    expect(keyed.build.skills.persuasion?.rank).toBe('proficient');
+    expect(keyed.build.background?.choices).toEqual(lucky.build.background?.choices);
+    expect(keyed.build.features).toEqual(before.build.features);
+  });
+
+  /** A homebrew background whose second package is one feat, which the GM later changes to another. */
+  async function charter(world: Awaited<ReturnType<typeof packages>>) {
+    const feat = (name: string) => world.create({ kind: 'feat', name, description: `${name}.` });
+    const [keen, bright, dim] = [await feat('Keen Boon'), await feat('Bright Boon'), await feat('Dim Boon')];
+    const input = (second: number) => ({
+      kind: 'background', name: 'Synthetic Charter', description: 'A charter.',
+      metadata: { groups: [{ id: 'feats', label: 'Feat', alternatives: [{ id: 'feats-1', label: 'Keen' }, { id: 'feats-2', label: 'Other' }] }] },
+      choices: [
+        { kind: 'catalog', key: 'feats-1', label: 'Feat', count: 1, optionIds: [keen.id], branch: { groupId: 'feats', alternativeId: 'feats-1' } },
+        { kind: 'catalog', key: 'feats-2', label: 'Feat', count: 1, optionIds: [second], branch: { groupId: 'feats', alternativeId: 'feats-2' } },
+      ],
+    });
+    const background = await world.create(input(bright.id));
+    const taken = ok(await world.takeBackground(background, [world.pick('branch.feats', 'feats-2')]));
+    expect(feats(taken)).toEqual([['Bright Boon', { ref: 'background', choice: 'feats-2' }]]);
+    await world.replace(background.id, input(dim.id));
+    return { background: await world.detailOf(background.id), taken, dim };
+  }
+
+  test('a catalog edit from Bright Boon to Dim Boon: a refresh with the new line replaces the held copy, never adds a second', async () => {
+    const world = await packages(XPHB_DEFAULT());
+    const { background, taken, dim } = await charter(world);
+    const refreshed = (await world.command(refresh('background', taken, [`${background.id}:feature:choice.feats-2.${dim.id}`])).expect(200)).body as PcSheet;
+    expect(feats(refreshed)).toEqual([['Dim Boon', { ref: 'background', choice: 'feats-2' }]]);
+    expect(feats(await world.read())).toEqual([['Dim Boon', { ref: 'background', choice: 'feats-2' }]]);
+  });
+
+  test('the same edit: a refresh without keys gives up Bright Boon and offers Dim Boon; replaying the package then takes only Dim Boon', async () => {
+    const world = await packages(XPHB_DEFAULT());
+    const { background, taken } = await charter(world);
+    const refreshed = (await world.command(refresh('background', taken)).expect(200)).body as PcSheet;
+    expect(feats(refreshed)).toEqual([]);
+    expect(refreshed.build.background?.choices?.map(choice => choice.key)).toEqual(['branch.feats']);
+    const offered = resolveAcquirePlan(background, { build: refreshed.build, entity: refreshed.entity, characterLevel: 1 }).lines.filter(line => line.kind === 'feature');
+    expect(offered.map(line => [line.label, line.alreadyPresent ?? false])).toEqual([['Dim Boon', false]]);
+    const replayed = ok(await world.takeBackground(background, [world.pick('branch.feats', 'feats-2')], refreshed));
+    expect(feats(replayed)).toEqual([['Dim Boon', { ref: 'background', choice: 'feats-2' }]]);
+  });
+
+  // Q54: taking the new target replaces the slot's held copy by the accepted line, before any refresh.
+  const dimOnly = [['Dim Boon', { ref: 'background', choice: 'feats-2' }]];
+  for (const [label, selections] of [['omitted', undefined], ['empty', []]] as const) {
+    test(`the same edit: a player's keys-only acquisition of Dim Boon with selections ${label} replaces Bright Boon, never adds a second`, async () => {
+      const world = await packages(XPHB_DEFAULT());
+      const { background, taken, dim } = await charter(world);
+      const accepted = ok(await world.put({
+        expectedRevision: taken.revisions.build, build: taken.build,
+        acquire: [{ optionId: background.id, ...(selections ? { selections } : {}), keys: [`${background.id}:feature:choice.feats-2.${dim.id}`] }],
+      }));
+      expect(feats(accepted)).toEqual(dimOnly);
+      expect(accepted.build.background?.choices).toEqual(taken.build.background?.choices);
+      expect(feats(await world.read())).toEqual(dimOnly);
+    });
+  }
+
+  test('the same edit: a no-op and an unrelated save keep Bright Boon; replaying the package then takes Dim Boon alone, and an independent copy stays', async () => {
+    const world = await packages(XPHB_DEFAULT());
+    const { background, taken, dim } = await charter(world);
+    const brightId = taken.build.features.find(feature => feature.name === 'Bright Boon')!.source.catalogId;
+    const copy = { id: 'feature-own-bright', name: 'Bright Boon', category: 'feat' as const, paragraphs: ['Mine.'], source: { name: 'Bright Boon', catalogId: brightId }, choices: [] };
+    const same = ok(await world.put({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: [...taken.build.features, copy] } }));
+    const unrelated = ok(await world.put({ expectedRevision: same.revisions.build, build: { ...same.build, skills: { ...same.build.skills, arcana: { rank: 'proficient' } } } }));
+    expect(feats(unrelated)).toEqual([['Bright Boon', { ref: 'background', choice: 'feats-2' }], ['Bright Boon', undefined]]);
+    const replay = world.request(background, unrelated, unrelated.build, [world.pick('branch.feats', 'feats-2')]);
+    expect(replay.keys).toContain(`${background.id}:feature:choice.feats-2.${dim.id}`);
+    const replayed = ok(await world.put({ expectedRevision: unrelated.revisions.build, build: unrelated.build, acquire: [replay] }));
+    const expected = [['Bright Boon', undefined], ['Dim Boon', { ref: 'background', choice: 'feats-2' }]];
+    expect(feats(replayed)).toEqual(expected);
+    expect(feats(await world.read())).toEqual(expected);
+  });
+});
+
+describe('Other proficiencies follow the house the save selects (14b-R5, fix round 2)', () => {
+  test('Cannith drafted with Other proficiencies before the first save asks two tools, keeps the house through reload; Lyrandar asks three', async () => {
+    const { read, put, request, detail, pick } = await packages(EVERY_SOURCE());
+    const agent = await detail('background', 'House Agent');
+    const first = await read();
+    const custom = { tools: ["Thieves' Tools", 'Forgery Kit'] };
+    const build: PcBuild = { ...first.build, background: { ...pcBuildOrigin(agent), custom } };
+    // The house question stays asked while Other proficiencies stands in for its tools.
+    expect(pcAcquireChoices(agent, { build, characterLevel: 1 }).map(choice => choice.key)).toEqual(['branch.house']);
+    const lyrandar = await put({ expectedRevision: first.revisions.build, build, acquire: [request(agent, first, build, [pick('branch.house', 'lyrandar')])] });
+    expect(lyrandar.status).toBe(400);
+    expect(lyrandar.body.details).toEqual([expect.objectContaining({ path: 'build.background.custom.tools', message: expect.stringContaining('Choose 3 tools') })]);
+    expect((await read()).revisions.build).toBe(first.revisions.build);
+
+    const cannith = ok(await put({ expectedRevision: first.revisions.build, build, acquire: [request(agent, first, build, [pick('branch.house', 'cannith')])] }));
+    expect(tools(cannith)).toEqual(['Forgery Kit', "Thieves' Tools"]);
+    const reloaded = await read();
+    expect(reloaded.build.background?.choices).toEqual([{ key: 'branch.house', selections: [{ key: 'cannith', label: 'Cannith' }] }]);
+    expect(pcBackgroundGrantCounts(agent, reloaded.build.background?.choices)).toEqual({ skills: 2, tools: 2 });
+    // An unrelated save keeps the custom tools as they are.
+    const again = ok(await put({ expectedRevision: reloaded.revisions.build, build: { ...reloaded.build, story: { notes: 'Cannith.' } } }));
+    expect(tools(again)).toEqual(['Forgery Kit', "Thieves' Tools"]);
+  });
+
+  test('Tinker\'s Tools held before Cannith stay the character\'s when Other proficiencies replaces Cannith\'s tools', async () => {
+    const { read, save, detail, takeBackground, pick } = await packages(EVERY_SOURCE());
+    const agent = await detail('background', 'House Agent');
+    const first = await read();
+    const own = await save({ expectedRevision: first.revisions.build, build: { ...first.build, training: { ...first.build.training, tools: ["Tinker's Tools"] } } });
+    const cannith = ok(await takeBackground(agent, [pick('branch.house', 'cannith')], own));
+    expect(tools(cannith)).toEqual(["Alchemist's Supplies", "Tinker's Tools"]);
+    const custom = await save({ expectedRevision: cannith.revisions.build, build: { ...cannith.build, background: { ...cannith.build.background!, custom: { tools: ["Thieves' Tools", 'Forgery Kit'] } } } });
+    expect(tools(custom)).toEqual(['Forgery Kit', "Thieves' Tools", "Tinker's Tools"]);
+  });
+
+  test('Phiarlan with its instrument unanswered: a Lute learned apart stays when Other proficiencies replaces the house\'s tools', async () => {
+    const { save, detail, takeBackground, pick } = await packages(EVERY_SOURCE());
+    const agent = await detail('background', 'House Agent');
+    const phiarlan = ok(await takeBackground(agent, [pick('branch.house', 'phiarlan')]));
+    expect(tools(phiarlan)).toEqual(['Disguise Kit']);
+    const lute = await save({ expectedRevision: phiarlan.revisions.build, build: { ...phiarlan.build, training: { ...phiarlan.build.training, tools: [...phiarlan.build.training.tools, 'Lute'] } } });
+    const custom = await save({ expectedRevision: lute.revisions.build, build: { ...lute.build, background: { ...lute.build.background!, custom: { tools: ["Thieves' Tools", 'Forgery Kit'] } } } });
+    expect(tools(custom)).toEqual(['Forgery Kit', 'Lute', "Thieves' Tools"]);
+  });
+});
+
+describe('a held species and its lineage (14b-R7, R9, fix round 2)', () => {
+  test('R7: a held Dragonborn that declined both increases takes Draconblood with CHA +1 later; removing it gives no STR back', async () => {
+    const { read, save, detail, request, linked } = await packages(EVERY_SOURCE());
+    const [dragonborn, draconblood] = [await detail('species', 'Dragonborn'), await detail('lineage', 'Draconblood')];
+    const first = await read();
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(dragonborn) };
+    const plain = request(dragonborn, first, build, []);
+    const declined = await save({ expectedRevision: first.revisions.build, build, acquire: [{ ...plain, keys: plain.keys.filter(key => !key.includes('abilityIncrease')) }] });
+    expect(declined.entity.abilityScores).toMatchObject({ str: 8, cha: 10 });
+    const lineaged = await save({ expectedRevision: declined.revisions.build, build: declined.build, acquire: [
+      request(dragonborn, declined, declined.build, [linked('lineage', draconblood)], [draconblood]), request(draconblood, declined, declined.build, []),
+    ] });
+    expect(lineaged.entity.abilityScores).toMatchObject({ str: 8, int: 17, cha: 11 });
+    expect(lineaged.build.species?.applied).toEqual(expect.arrayContaining(['fixed.cha', 'replaced.ability-str=0']));
+    const removed = await save({ expectedRevision: lineaged.revisions.build, build: { ...lineaged.build, features: lineaged.build.features.filter(feature => feature.source.catalogId !== draconblood.id) } });
+    expect(removed.entity.abilityScores).toMatchObject({ str: 8, cha: 11 });
+    expect(removed.build.species?.applied).not.toContain('fixed.str');
+  });
+
+  /** Dragonborn taken with Draconblood and STR +2 ticked; `replacing`: whether the catalog's Draconblood replaces STR +2 then. */
+  async function dragonbornWith(replacing: boolean) {
+    const world = await packages(EVERY_SOURCE());
+    const [dragonborn, draconblood] = [await world.detail('species', 'Dragonborn'), await world.detail('lineage', 'Draconblood')];
+    const setReplacement = (on: boolean) => dnd5ePool.execute(on
+      ? `UPDATE dnd5e.pc_catalog_options SET content = JSON_SET(content, '$.metadata.replacesParentGrants', JSON_ARRAY('ability-str')), revision = revision + 1 WHERE id = ?`
+      : `UPDATE dnd5e.pc_catalog_options SET content = JSON_REMOVE(content, '$.metadata.replacesParentGrants'), revision = revision + 1 WHERE id = ?`, [draconblood.id]);
+    if (!replacing) await setReplacement(false);
+    const lineage = await world.detail('lineage', 'Draconblood');
+    const first = await world.read();
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(dragonborn) };
+    const taken = await world.save({ expectedRevision: first.revisions.build, build, acquire: [
+      world.request(dragonborn, first, build, [world.linked('lineage', lineage)], [lineage]), world.request(lineage, first, build, []),
+    ] });
+    // The GM's catalog then flips the replacement (a stored edit, as a reimport or the editor would leave it).
+    await setReplacement(!replacing);
+    /** The held lineage answer replayed in a species acquisition with no new keys. */
+    const replay = (sheet: PcSheet) => world.save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [
+      { optionId: dragonborn.id, selections: sheet.build.species!.choices!.filter(choice => choice.key === 'lineage'), keys: [] },
+    ] });
+    return { ...world, taken, replay, draconblood };
+  }
+
+  test('R9: replaying the held Draconblood answer after the catalog stops replacing STR +2 keeps STR as acquired until an explicit refresh', async () => {
+    const { taken, replay, command } = await dragonbornWith(true);
+    expect(taken.entity.abilityScores.str).toBe(8);
+    const replayed = await replay(taken);
+    expect(replayed.entity.abilityScores.str).toBe(8);
+    expect(replayed.build.species?.applied).toContain('replaced.ability-str');
+    const refreshed = (await command(refresh('species', replayed)).expect(200)).body as PcSheet;
+    expect(refreshed.entity.abilityScores.str).toBe(10);
+  });
+
+  test('R9: replaying it after the catalog starts replacing STR +2 keeps STR as acquired until an explicit refresh', async () => {
+    const { taken, replay, command } = await dragonbornWith(false);
+    expect(taken.entity.abilityScores.str).toBe(10);
+    const replayed = await replay(taken);
+    expect(replayed.entity.abilityScores.str).toBe(10);
+    expect(replayed.build.species?.applied?.some(mark => mark.startsWith('replaced.'))).toBe(false);
+    const refreshed = (await command(refresh('species', replayed)).expect(200)).body as PcSheet;
+    expect(refreshed.entity.abilityScores.str).toBe(8);
+    expect(refreshed.build.species?.applied).toContain('replaced.ability-str=2');
+  });
+
+  test('R9: a refresh that drops a nested lineage pick gives the species back the choice it replaced', async () => {
+    const { read, save, create, replace, request, linked, command } = await packages(XPHB_DEFAULT());
+    const leaf = await create({ kind: 'lineage', name: 'Synthetic Leaf', description: 'A leaf.' });
+    const twig = await create({ kind: 'lineage', name: 'Synthetic Twig', description: 'A twig.', metadata: { replacesParentGrants: ['skill-1'] } });
+    const branchInput = (target: number) => ({ kind: 'lineage', name: 'Synthetic Branch', description: 'A branch.',
+      choices: [{ kind: 'lineage', key: 'lineage', label: 'Variant', count: 1, optionIds: [target] }] });
+    const branch = await create(branchInput(twig.id));
+    const kin = await create({ kind: 'species', name: 'Synthetic Kin', description: 'Kin.', choices: [
+      { kind: 'skill', key: 'skill-1', label: 'Skill Versatility', count: 1, values: [{ value: 'arcana', label: 'Arcana' }, { value: 'stealth', label: 'Stealth' }] },
+      { kind: 'lineage', key: 'lineage', label: 'Lineage', count: 1, optionIds: [branch.id] },
+    ] });
+    const first = await read();
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(kin) };
+    const held = await save({ expectedRevision: first.revisions.build, build, acquire: [
+      request(kin, first, build, [{ key: 'skill-1', selections: [{ key: 'arcana', label: 'Arcana' }] }, linked('lineage', branch)], [branch]),
+    ] });
+    expect(held.build.skills.arcana?.rank).toBe('proficient');
+    const nested = await save({ expectedRevision: held.revisions.build, build: held.build, acquire: [request(branch, held, held.build, [linked('lineage', twig)], [twig])] });
+    expect(nested.build.species?.applied).toContain('replaced.skill-1');
+    expect(nested.build.skills.arcana?.rank ?? 'none').toBe('none');
+
+    await replace(branch.id, branchInput(leaf.id));
+    const feature = nested.build.features.find(entry => entry.source.catalogId === branch.id)!;
+    const refreshed = (await command(refresh(`feature:${feature.id}`, nested)).expect(200)).body as PcSheet & { refreshIssues?: { field: string }[] };
+    expect(refreshed.refreshIssues?.map(entry => entry.field)).toEqual(['choices.lineage']);
+    expect(refreshed.build.species?.applied ?? []).not.toContain('replaced.skill-1');
+    expect(pcAcquireChoices(kin, { build: refreshed.build, characterLevel: 1 }).map(choice => choice.key)).toContain('skill-1');
+  });
+});
+
+describe('a retake that gives up the package\'s feat reopens the package (14b-R11, Q53)', () => {
+  /** Synthetic Patron with History and its Skilled package. */
+  async function patronSkilled() {
+    const world = await packages(EVERY_SOURCE());
+    const patron = await world.detail('background', 'Synthetic Patron');
+    const taken = ok(await world.takeBackground(patron, [world.pick('branch.feats', 'feats-2')]));
+    expect(feats(taken)).toEqual([['Skilled', { ref: 'background', choice: 'feats-2' }]]);
+    expect(taken.build.skills.history?.rank).toBe('proficient');
+    return { ...world, patron, taken };
+  }
+
+  test('a partial retake keeps History and gives up Skilled: the package is asked again, Mighty Boon is taken, and a reload agrees', async () => {
+    const { read, save, takeBackground, pick, patron, taken } = await patronSkilled();
+    const retake = await save({ expectedRevision: taken.revisions.build, entity: { abilityScores: taken.entity.abilityScores },
+      build: { ...taken.build, background: { ...taken.build.background!, applied: [], choices: [] }, features: [] } });
+    expect(feats(retake)).toEqual([]);
+    expect(retake.build.skills.history?.rank).toBe('proficient');
+    expect(retake.build.background?.choices ?? []).toEqual([]);
+    expect(pcAcquireChoices(patron, { build: retake.build, characterLevel: 1 }).map(choice => choice.key)).toEqual(['branch.feats']);
+    const boon = ok(await takeBackground(patron, [pick('branch.feats', 'feats-1')], retake));
+    expect(feats(boon)).toEqual([['Mighty Boon', { ref: 'background', choice: 'feats-1' }]]);
+    const reloaded = await read();
+    expect(feats(reloaded)).toEqual([['Mighty Boon', { ref: 'background', choice: 'feats-1' }]]);
+    expect(reloaded.build.skills.history?.rank).toBe('proficient');
+  });
+
+  test('removing the package\'s Skilled outright reopens the package too, and keeps History', async () => {
+    const { save, patron, taken } = await patronSkilled();
+    const removed = await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: [] } });
+    expect(removed.build.background?.choices ?? []).toEqual([]);
+    expect(removed.build.skills.history?.rank).toBe('proficient');
+    expect(pcAcquireChoices(patron, { build: removed.build, characterLevel: 1 }).map(choice => choice.key)).toEqual(['branch.feats']);
+  });
+
+  test('a complete retake that gives up History and Skilled starts the background fresh', async () => {
+    const { save, patron, taken } = await patronSkilled();
+    const retake = await save({ expectedRevision: taken.revisions.build, entity: { abilityScores: taken.entity.abilityScores },
+      build: { ...taken.build, skills: { ...taken.build.skills, history: { rank: 'none' } }, background: { ...taken.build.background!, applied: [], choices: [] }, features: [] } });
+    expect(feats(retake)).toEqual([]);
+    expect(retake.build.background?.choices ?? []).toEqual([]);
+    expect(retake.build.skills.history?.rank ?? 'none').toBe('none');
+    expect(pcAcquireChoices(patron, { build: retake.build, characterLevel: 1 }).map(choice => choice.key)).toEqual(['branch.feats']);
+  });
+});
+
+describe('a hidden package feat still gives back its points (14b-R12)', () => {
+  /** Synthetic Patron's Mighty Boon with its STR +2 applied (STR 10), an independent copy beside it, then hidden. */
+  async function boonHidden() {
+    const world = await packages(EVERY_SOURCE());
+    const patron = await world.detail('background', 'Synthetic Patron');
+    const mighty = await world.detail('feat', 'Mighty Boon');
+    const boon = ok(await world.takeBackground(patron, [world.pick('branch.feats', 'feats-1')]));
+    const feature = boon.build.features.find(entry => entry.name === 'Mighty Boon')!;
+    const key = resolveAcquirePlan(mighty, { build: boon.build, entity: boon.entity, characterLevel: 1, featureId: feature.id }).lines
+      .find(line => line.apply?.kind === 'abilityIncrease')!.key;
+    const strong = ok(await world.put({ expectedRevision: boon.revisions.build, build: boon.build, acquire: [{ optionId: mighty.id, featureId: feature.id, keys: [key] }] }));
+    expect(strong.entity.abilityScores.str).toBe(10);
+    const copy = { id: 'feature-own-boon', name: 'Mighty Boon', category: 'feat' as const, paragraphs: ['Mine.'], source: { name: 'Mighty Boon', catalogId: mighty.id }, choices: [] };
+    await world.save({ expectedRevision: strong.revisions.build, build: { ...strong.build, features: [...strong.build.features, copy] } });
+    await world.hide('feat', 'Mighty Boon');
+    return { ...world, patron, sheet: await world.read() };
+  }
+  const switchTo = (world: Awaited<ReturnType<typeof boonHidden>>, entity?: object) => world.put({
+    expectedRevision: world.sheet.revisions.build, build: world.sheet.build, ...(entity ? { entity } : {}),
+    acquire: [world.request(world.patron, world.sheet, world.sheet.build, [world.pick('branch.feats', 'feats-2')])],
+  });
+
+  test('switching to Skilled with no score sent takes the hidden feat and its STR +2; the independent copy stays, also once it is shown', async () => {
+    const world = await boonHidden();
+    const switched = ok(await switchTo(world));
+    expect(switched.entity.abilityScores.str).toBe(8);
+    expect(switched.build.features.filter(feature => feature.from?.ref === 'background').map(feature => feature.name)).toEqual(['Skilled']);
+    expect(switched.build.features.some(feature => feature.id === 'feature-own-boon')).toBe(true);
+    await world.show('feat', 'Mighty Boon');
+    const shown = await world.read();
+    expect(shown.entity.abilityScores.str).toBe(8);
+    expect(feats(shown).map(([name]) => name).sort()).toEqual(['Mighty Boon', 'Skilled']);
+  });
+
+  test('switching with STR sent one lower takes the rest only once: 10 sent as 9 saves 8', async () => {
+    const world = await boonHidden();
+    const switched = ok(await switchTo(world, { abilityScores: { ...world.sheet.entity.abilityScores, str: 9 } }));
+    expect(switched.entity.abilityScores.str).toBe(8);
+  });
+
+  // 14b-R13: removing the hidden package feat directly, with no acquisition, gives back its points the same way.
+  for (const [label, str, saved] of [['no score sent', undefined, 8], ['STR sent one lower', 9, 8]] as const) {
+    test(`removing the hidden Mighty Boon directly with ${label} saves STR ${saved}; the independent copy stays, also once it is shown`, async () => {
+      const world = await boonHidden();
+      const { sheet } = world;
+      const removed = ok(await world.put({
+        expectedRevision: sheet.revisions.build,
+        build: { ...sheet.build, features: sheet.build.features.filter(feature => feature.from?.ref !== 'background') },
+        ...(str === undefined ? {} : { entity: { abilityScores: { ...sheet.entity.abilityScores, str } } }),
+      }));
+      expect(removed.entity.abilityScores.str).toBe(saved);
+      expect(removed.build.features.map(feature => feature.id)).toEqual(['feature-own-boon']);
+      await world.show('feat', 'Mighty Boon');
+      const shown = await world.read();
+      expect(shown.entity.abilityScores.str).toBe(saved);
+      expect(shown.build.features.map(feature => feature.id)).toEqual(['feature-own-boon']);
+    });
+  }
 });

@@ -1,3 +1,4 @@
+import { NotFoundError } from "src/api/HttpErrors.js";
 import { audioPool } from "../../../db.js";
 import { RowDataPacket, ResultSetHeader,  } from "mysql2";
 import { PoolConnection } from "mysql2/promise";
@@ -114,7 +115,7 @@ export async function getFolderPath(id: number | null): Promise<string> {
 
     const folder = await getFolderById(currentId);
     if (!folder) {
-      throw new Error(`Folder with id ${currentId} does not exist`);
+      throw new NotFoundError(`Folder with id ${currentId} does not exist`);
     }
 
     pathParts.unshift(folder.name); // Add folder name to the beginning of path
@@ -137,11 +138,13 @@ export async function getFolderType(id: number): Promise<string> {
 
 export async function updateFolder(
   id: number,
-  name: string
+  name: string,
+  parentId: number,
+  connection: PoolConnection
 ): Promise<boolean> {
-  const [result] = await audioPool.execute<ResultSetHeader>(
-    "UPDATE folders SET name = ? WHERE id = ?",
-    [name, id]
+  const [result] = await connection.execute<ResultSetHeader>(
+    "UPDATE folders SET name = ?, parent_id = ? WHERE id = ?",
+    [name, parentId, id]
   );
   return result.affectedRows > 0;
 }

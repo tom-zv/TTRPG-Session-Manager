@@ -1,7 +1,9 @@
 import { useId, useMemo, useState } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcAcquireLine, PcAcquireRequest, PcBuild, PcFeature, PcFeatureId, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
-import { isPcToolChoice, pcBackgroundGrantCounts, pcOtherGrantIds, pcOtherGrants, type PcOtherGrants } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcAbility, PcAcquireLine, PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcFeatureId, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
+import {
+  isPcBranchChoice, isPcToolChoice, pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcInSelectedBranch, pcOtherGrantIds, pcOtherGrants, type PcOtherGrants,
+} from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
@@ -93,8 +95,13 @@ export function replacedByParts(line: PcAcquireLine, parts: PcOriginCustom): boo
 export const partOfRow = (key: string): BackgroundPart | undefined =>
   key === "custom:abilities" ? "abilities" : key === "custom:feat" ? "feat" : key === "custom:skills" || key === "custom:tools" ? "proficiencies" : undefined;
 
-/** The part a background's own choice belongs to, when a switch replaces it. */
-export function partOfChoice(choice: PcCatalogChoice): BackgroundPart | undefined {
+/** The part a background's own choice belongs to, when a switch replaces it; a package's question, the part that replaces its alternatives (14b-R6). */
+export function partOfChoice(choice: PcCatalogChoice, option?: PcCatalogOptionDetail): BackgroundPart | undefined {
+  if (option && isPcBranchChoice(choice.key)) {
+    if (pcChoiceReplacedByCustom(option, choice, { feat: "" as PcFeatureId })) return "feat";
+    if (pcChoiceReplacedByCustom(option, choice, { skills: [], tools: [] })) return "proficiencies";
+    return pcChoiceReplacedByCustom(option, choice, { abilities: [] }) ? "abilities" : undefined;
+  }
   if (choice.kind === "weightedAbility" || (choice.kind === "ability" && choice.context !== "spellcasting")) return "abilities";
   if (choice.kind === "feat") return "feat";
   return choice.kind === "skill" || isPcToolChoice(choice) ? "proficiencies" : undefined;
@@ -387,11 +394,13 @@ export function heldBesides(build: PcBuild, option: PcCatalogOptionDetail | unde
   const custom = build.background?.custom;
   const ownSkills = new Set<string>(custom?.skills ?? []);
   const ownTools = [...custom?.tools ?? []];
-  for (const { kind, value, label } of option?.metadata.proficiencies ?? []) {
+  // Only the package the background selects is its own: another house's tools held are the character's (14b-R5).
+  const held = option ? pcInSelectedBranch(option, build.background?.catalogId === option.id ? build.background.choices ?? [] : []) : () => true;
+  for (const { kind, value, label } of (option?.metadata.proficiencies ?? []).filter(held)) {
     if (kind === "skill") ownSkills.add(value.trim().toLowerCase());
     else if (kind === "tool") ownTools.push(label);
   }
-  for (const choice of option?.choices ?? []) {
+  for (const choice of (option?.choices ?? []).filter(held)) {
     if (choice.kind === "skill") (choice.values.length > 0 ? choice.values.map(value => value.value) : SKILLS).forEach(value => ownSkills.add(value.trim().toLowerCase()));
     else if (choice.kind === "proficiency" && isPcToolChoice(choice)) ownTools.push(...choice.values.map(value => value.label));
   }
@@ -419,6 +428,8 @@ type CustomRowsOptions = {
   /** The id a newly chosen feat is held under. */
   newFeatId: () => PcFeatureId;
   disabled?: boolean;
+  /** The held background's answers: its selected package sets the quotas (14b-R5). */
+  answers?: readonly PcFeatureChoice[];
 };
 
 type CustomPartKey = "custom:abilities" | "custom:feat" | "custom:skills" | "custom:tools";
@@ -440,9 +451,9 @@ export function customPartStates(draft: CustomDraft, typed: boolean, counts: { s
 }
 
 /** One row per custom part: its chooser in the panel and nothing else (O9). */
-export function customDecisions({ draft, onChange, option, scores, typed, loaded, toolItems, held = { skills: [], tools: [] }, newFeatId, disabled }: CustomRowsOptions): StopDecision[] {
+export function customDecisions({ draft, onChange, option, scores, typed, loaded, toolItems, held = { skills: [], tools: [] }, newFeatId, disabled, answers }: CustomRowsOptions): StopDecision[] {
   const rows: StopDecision[] = [];
-  const counts = pcBackgroundGrantCounts(option);
+  const counts = pcBackgroundGrantCounts(option, answers);
   const parts = customPartStates(draft, typed, counts);
   const stateOf = (key: CustomPartKey) => parts.some(part => part.key === key && part.done) ? "done" as const : "open" as const;
   const missing = typed ? {} : missingParts(draft, counts);

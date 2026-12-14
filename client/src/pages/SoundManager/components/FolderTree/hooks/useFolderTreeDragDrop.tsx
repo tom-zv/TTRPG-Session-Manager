@@ -1,77 +1,47 @@
-import { useCallback } from "react";
-import { Folder, AudioFileUI } from "../types.js";
-import { useDragSource } from "../../../../../hooks/useDragSource.js";
-import { getNestedFiles } from "../utils/DragUtils.js";
+import { useEffect, useState } from "react";
+import type { Folder, AudioFileUI } from "../types.js";
+import { useDragSource } from "src/hooks/useDragSource.js";
+import { audioFiles, dragFile } from "../../../services/audioDrag.js";
+import type { DragSubject } from "../utils/folderRules.js";
 
-/**
- * Custom hook to manage folder tree drag and drop functionality
- */
-export function useFolderTreeDragDrop({
-  selectedFileIds,
-  selectedItems,
-}: {
+export function useFolderTreeDragDrop({ selectedFileIds, selectedItems, targets }: {
   selectedFileIds: number[];
   selectedItems: AudioFileUI[];
+  targets: readonly { ancestors: number[]; file: AudioFileUI }[];
 }) {
-  // Drag source for folders
-  const folderDragSource = useDragSource<Folder>({
-    contentType: "folder",
-    mode: "file-transfer",
-    getItemId: (folder) => folder.id,
+  // Only the type is readable while hovering, so the tree keeps what it is dragging itself.
+  const [subject, setSubject] = useState<DragSubject | null>(null);
+  const { handleDragStart, handleDragEnd } = useDragSource({
+    type: audioFiles,
+    onDragEnd: () => setSubject(null),
   });
-
-  // Drag source for individual files
-  const fileDragSource = useDragSource<AudioFileUI>({
-    contentType: "file",
-    mode: "file-transfer",
-    getItemId: (file) => file.id,
-    getItemName: (file) => file.name,
-  });
-
-  // Folder drag handler
-  const handleFolderDragStart = useCallback(
-    (e: React.DragEvent, folder: Folder) => {
-      // The payload is a copy: `folder` is the tree's own node, and writing the nested files into
-      // it would make the tree show every subfolder's files directly under this folder.
-      folderDragSource.handleDragStart(e, [
-        { ...folder, children: undefined, files: getNestedFiles(folder) },
-      ]);
-    },
-    [folderDragSource]
-  );
-
-  const handleFolderDragEnd = useCallback(
-    (e: React.DragEvent) => {
-      folderDragSource.handleDragEnd(e);
-    },
-    [folderDragSource]
-  );
-
-  // File drag handler - handles both single files and selections
-  const handleFileDragStart = useCallback(
-    (e: React.DragEvent, file: AudioFileUI) => {
-      // If clicking on a file that's not in the current selection,
-      // drag just that file. Otherwise, drag all selected files.
-      if (!selectedFileIds.includes(file.id)) {
-        fileDragSource.handleDragStart(e, [file]);
-      } else {
-        fileDragSource.handleDragStart(e, selectedItems);
-      }
-    },
-    [fileDragSource, selectedItems, selectedFileIds]
-  );
-
-  const handleFileDragEnd = useCallback(
-    (e: React.DragEvent) => {
-      fileDragSource.handleDragEnd(e);
-    },
-    [fileDragSource]
-  );
+  // A row that moves away mid-drag never reports its own dragend.
+  const dragging = subject !== null;
+  useEffect(() => {
+    if (!dragging) return undefined;
+    const clear = () => setSubject(null);
+    document.addEventListener("dragend", clear, true);
+    document.addEventListener("drop", clear, true);
+    return () => {
+      document.removeEventListener("dragend", clear, true);
+      document.removeEventListener("drop", clear, true);
+    };
+  }, [dragging]);
 
   return {
-    handleFolderDragStart,
-    handleFolderDragEnd,
-    handleFileDragStart,
-    handleFileDragEnd
+    subject,
+    handleFolderDragStart(event: React.DragEvent, folder: Folder) {
+      // Include collapsed descendants, even when no child row is mounted.
+      const items = targets.filter(target => target.ancestors.includes(folder.id)).map(target => dragFile(target.file));
+      handleDragStart(event, { source: { kind: "library", folderId: folder.id }, items });
+      setSubject({ folderId: folder.id });
+    },
+    handleFolderDragEnd: handleDragEnd,
+    handleFileDragStart(event: React.DragEvent, file: AudioFileUI) {
+      const files = selectedFileIds.includes(file.id) ? selectedItems : [file];
+      handleDragStart(event, { source: { kind: "library" }, items: files.map(dragFile) }, files.map(f => f.name));
+      setSubject({ fileIds: files.map(f => f.id) });
+    },
+    handleFileDragEnd: handleDragEnd,
   };
 }
