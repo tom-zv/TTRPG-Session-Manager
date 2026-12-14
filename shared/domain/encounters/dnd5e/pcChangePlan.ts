@@ -68,6 +68,7 @@ interface Draft {
   goneDetails: PcCatalogOptionDetail[];
   /** The answer the change sets: the new option is not a remaining answer, its acquire runs after the plan. */
   replaced?: Extract<PcChange, { kind: "subclass" | "species" | "background" }>;
+  retakenBackground?: PcBuildOrigin;
   goneSpells: Set<string>;
   gonePools: Set<string>;
   increases: PcChangeRemoval[];
@@ -112,6 +113,7 @@ export function resolveChangePlan(
         // editing its custom parts. The build and scores already have the old grants removed.
         if (change.kind === "background" && old && (old.catalogId !== undefined
           ? old.catalogId === change.to.catalogId : change.to.catalogId === undefined && same(old.name, change.to.name))) {
+          draft.retakenBackground = old;
           next.background = { ...pcNewBuildOrigin(change.to), applied: [] };
         }
       }
@@ -1051,10 +1053,13 @@ function settle(draft: Draft): PcChangePlan {
   // to settle from the locked copy, instead of submitting a guessed removal as a manual edit.
   const original = pcAcquireEntity(input.entity);
   const unknown = pcTrainingOwners(build).some(({ origin }) => origin.catalogId === undefined || !draft.options.has(origin.catalogId));
-  const settled = pcReconcileTraits(before, { build, entity: original });
-  build = settled.build;
+  // A retake sends cleared marks, but only the server knows whether the background is fully
+  // released. Keep its accepted traits in the entity until then, even when other grants go.
+  const forTraits = draft.retakenBackground ? { ...build, background: draft.retakenBackground } : build;
+  const settled = pcReconcileTraits(before, { build: forTraits, entity: original });
   const traits = unknown ? original : settled.entity;
-  const movement = settledMovement(draft, build, traits);
+  const movement = settledMovement(draft, settled.build, traits);
+  build = draft.retakenBackground ? { ...settled.build, background: build.background } : settled.build;
   const entity: PcChangeEntity = { ...traits, speeds: movement.speeds, abilityScores: draft.scores, hp: draft.hp };
   const ids = <T extends { id: string }>(list: readonly T[]) => new Set(list.map(entry => entry.id));
   const spellsOf = (of: PcBuild) => of.spellSources.flatMap(source => source.spells);

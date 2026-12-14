@@ -1572,6 +1572,30 @@ describe("the remaining sources of defenses and senses", () => {
     build: withClasses([], { background: pcBuildOrigin(night), species: pcBuildOrigin(dwarf) }), entity, play: initialPcPlayState(),
   });
 
+  test.each([false, true])("03-R1: retaking Scout keeps its traits in the change plan (shared Perception and released Stealth: %s)", partial => {
+    const perception = { kind: "skill" as const, value: "perception", label: "Perception" };
+    const kin = option(9004, "species", "Watch Kin", { metadata: { proficiencies: [perception] } });
+    const scout = option(9005, "background", "Scout", {
+      metadata: { senses: { darkvision: 60 }, defenses: [{ category: "resistances", value: "fire" }], proficiencies: partial ? [perception] : [] },
+      choices: partial ? [{ kind: "skill", key: "training", label: "Training", count: 1, values: [
+        { value: "skill:stealth", label: "Stealth", category: "skill" }, { value: "skill:arcana", label: "Arcana", category: "skill" },
+      ] }] : [],
+    });
+    const options = new Map([[scout.id, scout], [kin.id, kin]]);
+    const selections = partial ? [{ key: "training", selections: [{ key: "skill:stealth", label: "Stealth" }] }] : [];
+    const build = withClasses([], { background: { ...pcBuildOrigin(scout), choices: selections }, ...(partial && { species: pcBuildOrigin(kin) }) });
+    const taken = acquire(scout, { build, entity: ENTITY, play: initialPcPlayState() }, { selections }, options);
+    const held = partial ? acquire(kin, taken, {}, options) : taken;
+    const retake = plan(held, { kind: "background", to: pcCatalogOrigin(scout) }, options);
+    expect(retake.build.background).toMatchObject({ applied: [], choices: [] });
+    expect(held.build.skills.stealth?.rank ?? "none").toBe(partial ? "proficient" : "none");
+    expect(retake.build.skills.stealth?.rank ?? "none").toBe("none");
+    expect(retake.build.skills.perception?.rank ?? "none").toBe(partial ? "proficient" : "none");
+    expect(retake.entity).toMatchObject({ senses: ["darkvision 60 ft."], resistances: [{ damageType: "fire" }] });
+    expect(labels(retake.removes, "sense")).toEqual([]);
+    expect(labels(retake.removes, "defense")).toEqual([]);
+  });
+
   test.each([false, true])("06-F004: clearing Dwarf restores the background range and keeps its resistance (species first %s)", reverse => {
     const first = acquire(reverse ? dwarf : night, start(), {}, catalog);
     expect(first.entity.senses).toEqual([reverse ? "darkvision 120 ft." : "darkvision 60 ft."]);

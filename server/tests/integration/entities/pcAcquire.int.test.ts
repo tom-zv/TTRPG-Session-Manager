@@ -1546,6 +1546,40 @@ describe('accepted defenses and senses (03)', () => {
       .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
   });
 
+  test.each(['traits only', 'partial', 'full'])('03-R1: Scout keeps its accepted traits once through a same-background retake and reload (%s)', async mode => {
+    const { create, read, save, owner } = await setup();
+    const perception = { kind: 'skill' as const, value: 'perception', label: 'Perception' };
+    const kin = mode === 'partial' ? await create({ kind: 'species', name: 'Watch Kin', description: 'Alert.', metadata: { proficiencies: [perception] } }) : undefined;
+    const scout = await create({ kind: 'background', name: 'Scout', description: 'Night watch.', metadata: {
+      senses: { darkvision: 60 }, defenses: [{ category: 'resistances', value: 'fire' }], proficiencies: kin ? [perception] : [],
+    }, choices: mode === 'traits only' ? [] : [{ kind: 'skill', key: 'training', label: 'Training', count: 1, values: [
+      { value: 'skill:stealth', label: 'Stealth', category: 'skill' }, { value: 'skill:arcana', label: 'Arcana', category: 'skill' },
+    ] }] });
+    const catalog = new Map([[scout.id, scout]]);
+    if (kin) catalog.set(kin.id, kin);
+    const build = { ...(await read()).build, background: pcBuildOrigin(scout), ...(kin && { species: pcBuildOrigin(kin) }) };
+    const selections = mode === 'traits only' ? [] : [{ key: 'training', selections: [{ key: 'skill:stealth', label: 'Stealth' }] }];
+    const acquire = [take(scout, build, selections)];
+    if (kin) acquire.push(take(kin, build));
+    await save({ expectedRevision: 0, build, acquire }, owner.token).expect(200);
+    const held = await read();
+    const marks = (sheet: PcSheet) => sheet.build.background?.applied?.filter(mark => mark.startsWith('trait.'));
+    expect(marks(held)).toHaveLength(2);
+    expect(held.build.skills.stealth?.rank ?? 'none').toBe(selections.length ? 'proficient' : 'none');
+    const plan = resolveChangePlan(held, { kind: 'background', to: pcBuildOrigin(scout) }, catalog);
+    const { keys } = take(scout, plan.build);
+    expect(keys).toEqual([`${scout.id}:sense:darkvision.60`, `${scout.id}:defense:resistances.fire.1`]);
+    const saved = (await save({ expectedRevision: held.revisions.build, build: plan.build, entity: plan.entity,
+      acquire: [{ optionId: scout.id, keys }] }, owner.token).expect(200)).body as PcSheet;
+    for (const sheet of [saved, await read()]) {
+      expect(marks(sheet)).toEqual(marks(held));
+      expect(sheet.build.skills.perception?.rank ?? 'none').toBe(kin ? 'proficient' : 'none');
+      expect(sheet.build.skills.stealth?.rank ?? 'none').toBe('none');
+      expect(sheet.build.background?.choices).toEqual([]);
+      expect(sheet.entity).toMatchObject({ senses: ['darkvision 60 ft.'], resistances: [{ damageType: 'fire', conditionNote: null }] });
+    }
+  });
+
   test('a controlling player can replace and refresh two defenses without taking a manual or independent copy', async () => {
     const { create, read, save, owner, command, edit } = await setup();
     const boon = await create({ kind: 'feat', name: 'Boon of Energy Resistance', description: 'Two types.', choices: [choice('cold', 'fire', 'acid')] });
