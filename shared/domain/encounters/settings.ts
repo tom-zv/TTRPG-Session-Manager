@@ -39,9 +39,9 @@ function isValidValue(definition: SettingDefinition, value: unknown): boolean {
 export function validateSettingsPatch<S extends SettingsSchema>(schema: S, value: unknown): SettingsPatch<S> {
   if (!isPlainObject(value)) throw new Error("Settings must be an object");
   for (const [group, settings] of Object.entries(value)) {
-    const groupSchema = schema[group];
-    if (!groupSchema) throw new Error(`Unsupported settings group "${group}"`);
+    if (!Object.hasOwn(schema, group)) throw new Error(`Unsupported settings group "${group}"`);
     if (!isPlainObject(settings)) throw new Error(`Settings group "${group}" must be an object`);
+    const groupSchema = schema[group];
     for (const [key, setting] of Object.entries(settings)) {
       const definition = groupSchema[key];
       if (!definition) throw new Error(`Unsupported setting "${group}.${key}"`);
