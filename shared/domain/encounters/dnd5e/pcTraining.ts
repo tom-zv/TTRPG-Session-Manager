@@ -1,6 +1,6 @@
 import type { PcCatalogChoice, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcSkill } from "shared/DTO/pcSheets/types.js";
-import { PC_SKILL_ABILITIES } from "./pcSheet.js";
+import { PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 
 // ─── Training identities ──────────────────────────────────────────────────────
@@ -110,3 +110,36 @@ export function pcTypedFallback(category: PcTrainingCategory, text: string, maxL
   if (category === "save") return pcSaveOf(value);
   return value;
 }
+
+// ─── Typed fallback answers ───────────────────────────────────────────────────
+
+/** The lines of a typed answer: trimmed, inner whitespace collapsed, blanks left out. */
+export const pcTypedLines = (text: string | undefined): string[] =>
+  (text ?? "").split(/\r?\n/).map(line => line.trim().replace(/\s+/g, " ")).filter(Boolean);
+
+/**
+ * What typed fallback lines hold as training (design §2): each line that is a real value of its destination, once per
+ * canonical identity (`Horn` and `horn` are one tool, `Wisdom` and `wis` one save), the first spelling kept, and at most
+ * `count` of them. The quota applies after validating and distinguishing, so a repeat or an invalid line never uses it up.
+ * `value` is what the destination stores (a skill's or save's own name), `key` the stable key (`pcTrainingKey` of its destination value), the key of its pick and plan line.
+ * `invalid` are the lines that are no value of the destination.
+ */
+export function pcTypedAnswer(category: PcTrainingCategory, lines: readonly string[], count: number): { entries: { text: string; value: string; key: string }[]; invalid: string[] } {
+  const entries: { text: string; value: string; key: string; identity: string }[] = [];
+  const invalid: string[] = [];
+  for (const raw of lines) {
+    const text = raw.trim().replace(/\s+/g, " ");
+    const value = pcTypedFallback(category, text, PC_LIMITS.label);
+    if (value === undefined) {
+      if (text) invalid.push(text);
+      continue;
+    }
+    const identity = pcTrainingIdentity(category, value);
+    if (!entries.some(entry => entry.identity === identity)) entries.push({ text, value, key: pcTrainingKey(value), identity });
+  }
+  return { entries: entries.slice(0, count).map(({ text, value, key }) => ({ text, value, key })), invalid };
+}
+
+/** What a typed answer line must be, for the destination (the server's wording). */
+export const pcTypedMessage = (category: PcTrainingCategory): string =>
+  category === "skill" ? "Type a skill's name." : category === "save" ? "Type an ability's name." : `Type the ${category}'s name.`;

@@ -8,10 +8,10 @@ import {
   pcAbilityIssue, pcAcquireEntity, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { pcTypedFallback } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
-import { askedSubstitutes, choicesFromDrafts, draftsFromChoices, typedLines, type ChoiceDrafts } from "./ChoiceFields.js";
+import { askedSubstitutes, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import type { Pick } from "./choosers/draft.js";
 import { castingText, scalingFor, scalingText } from "./rulesText.js";
 
@@ -272,10 +272,14 @@ export function previewAcquire(
       if (choice.kind !== "expertise") return choice;
       const eligible = eligibleFor.get(choice.key) ?? new Set<PcSkill>();
       const picked = given.find(answer => answer.key === choice.key)?.selections ?? [];
+      // What the saved answer already raised stays offered; a tool already at Expertise is not offered anew (09-R5).
+      const heldAnswers = base.previous ? feature ? base.previous.features.find(entry => entry.id === feature.id)?.choices
+        : isPcBuildOriginRef(owner) ? pcOriginAt(base.previous, owner)?.choices : undefined : undefined;
+      const own = heldAnswers?.find(answer => answer.key === choice.key)?.selections.map(pick => pick.key) ?? [];
       // A typed value (`skill:stealth`, `tool:thieves-tools`) is offered as the plan judges it.
       const offers = (key: string) => {
         const value = choice.values.find(entry => entry.value === key);
-        return value ? pcExpertiseOffers(value, eligible, build, toolsHere) : eligible.has(key as PcSkill);
+        return value ? pcExpertiseOffers(value, eligible, build, toolsHere, own) : eligible.has(key as PcSkill);
       };
       const ineligible = picked.filter(pick => !offers(pick.key));
       const unticked = ineligible.filter(pick => lines.some(view => view.state === "add" && !view.ticked
@@ -353,8 +357,8 @@ export function withTypedAnswers(build: PcBuild, preview: AcquirePreview): PcBui
       if (!text) return [];
       const { training } = choice;
       if (!training) return [{ key: choice.key, mark: typedAnswerMark(choice.key, text) }];
-      const values = typedLines(text, Number.MAX_SAFE_INTEGER).filter(line => pcTypedFallback(training.kind, line, PC_LIMITS.label) !== undefined).slice(0, training.count);
-      return values.map(value => ({ key: choice.key, mark: typedAnswerMark(choice.key, value) }));
+      // The same real, distinct values the plan and the saved status count (09-R1).
+      return pcTypedAnswer(training.kind, pcTypedLines(text), training.count).entries.map(({ text: value }) => ({ key: choice.key, mark: typedAnswerMark(choice.key, value) }));
     });
     if (marks.length === 0) continue;
     const { kind, id } = parsePcOriginRef(ref);

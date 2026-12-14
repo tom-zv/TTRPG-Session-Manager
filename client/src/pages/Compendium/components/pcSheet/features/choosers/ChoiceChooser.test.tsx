@@ -463,12 +463,25 @@ describe("editing a saved substitute and other mixed choices (Q62)", () => {
     expect(saved().choices[0].selections.map(pick => pick.key)).toEqual(["resistances:fire", "resistances:acid"]);
   });
 
-  test("a typed training answer saves one selection per line, no blanks or repeats, and a note stays one", () => {
+  test("a typed training answer saves one selection per real, distinct value under its own key, and a note stays one (09-R1, R2)", () => {
     const typed: PcCatalogChoice = { kind: "manual", key: "instruments", label: "Instruments", text: "Two.", training: { kind: "tool", count: 2 } };
+    // Each value has its own stable key: the server refuses a repeated selection key, as the old shared "manual" key was.
     const drafts: ChoiceDrafts = { instruments: { picks: [], text: " Drum \n\nHorn\nDrum\nViol", dirty: true } };
-    expect(choicesFromDrafts([typed], drafts).choices).toEqual([{ key: "instruments", selections: [{ key: "manual", label: "Drum" }, { key: "manual", label: "Horn" }] }]);
+    expect(choicesFromDrafts([typed], drafts).choices).toEqual([{ key: "instruments", selections: [{ key: "drum", label: "Drum" }, { key: "horn", label: "Horn" }] }]);
+    // The quota counts real, distinct values: a repeat in another case does not use up a place.
+    const repeated: ChoiceDrafts = { instruments: { picks: [], text: "Horn\nhorn\nViol", dirty: true } };
+    expect(choicesFromDrafts([typed], repeated).choices).toEqual([{ key: "instruments", selections: [{ key: "horn", label: "Horn" }, { key: "viol", label: "Viol" }] }]);
     const note: PcCatalogChoice = { kind: "manual", key: "notes", label: "Notes", text: "A note." };
     expect(choicesFromDrafts([note], { notes: { picks: [], text: "one\ntwo", dirty: true } }).choices).toEqual([{ key: "notes", selections: [{ key: "manual", label: "one\ntwo" }] }]);
-    expect(draftsFromChoices([typed], [{ key: "instruments", selections: [{ key: "manual", label: "Drum" }, { key: "manual", label: "Horn" }] }]).instruments.text).toBe("Drum\nHorn");
+    expect(draftsFromChoices([typed], [{ key: "instruments", selections: [{ key: "drum", label: "Drum" }, { key: "horn", label: "Horn" }] }]).instruments.text).toBe("Drum\nHorn");
+  });
+
+  test("a typed answer that is no value of its destination is an error, not a silent drop", () => {
+    const typed: PcCatalogChoice = { kind: "manual", key: "skills", label: "Skills", text: "Two.", training: { kind: "skill", count: 2 } };
+    const result = choicesFromDrafts([typed], { skills: { picks: [], text: "Stealth\nUnderwater basket", dirty: true } });
+    expect(result.errors.skills).toBe("Type a skill's name.");
+    expect(result.choices).toEqual([]);
+    expect(choicesFromDrafts([typed], { skills: { picks: [], text: "Stealth\nstealth\nArcana", dirty: true } }).choices)
+      .toEqual([{ key: "skills", selections: [{ key: "stealth", label: "Stealth" }, { key: "arcana", label: "Arcana" }] }]);
   });
 });

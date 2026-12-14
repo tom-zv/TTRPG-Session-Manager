@@ -3,8 +3,7 @@ import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcL
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { isPcOriginKind, pcAcquireOwner, pcChoiceDefinition, pcFeatureChoiceAnswered, pcManualClassPool, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
-import { pcTrainingKey, pcTypedFallback } from "shared/domain/encounters/dnd5e/pcTraining.js";
-import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcTypedAnswer } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { asiFeatId, pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { subclassLevel } from "../../options/editor/classTableModel.js";
 import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
@@ -238,14 +237,8 @@ export function typedTrainingValues(option: PcCatalogOptionDetail, choice: Typed
   const prefix = `choice.${choice.key}.`;
   const marks = ((owner && pcOriginAt(build, owner)?.applied) ?? []).filter(mark => mark.startsWith(prefix)).map(mark => mark.slice(prefix.length));
   const stored = storedAnswersOf(build, option).find(answer => answer.key === choice.key)?.selections.flatMap(pick => (pick.label || pick.key).split(/\r?\n/)) ?? [];
-  const seen = new Set<string>();
-  return [...stored, ...marks].flatMap(text => {
-    const value = pcTypedFallback(choice.training.kind, text, PC_LIMITS.label);
-    const key = value === undefined ? undefined : pcTrainingKey(value);
-    if (value === undefined || key === undefined || seen.has(key)) return [];
-    seen.add(key);
-    return [text.trim().replace(/\s+/g, " ")];
-  }).slice(0, choice.training.count);
+  // The same real, distinct values the draft and the plan count (09-R1), the quota after validating.
+  return pcTypedAnswer(choice.training.kind, [...stored, ...marks], choice.training.count).entries.map(entry => entry.text);
 }
 
 /**
@@ -548,6 +541,15 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       if (ruleAside.has(key)) setAside.push(found);
       else decisions.push(found);
     }
+    // A substitute kept while the training it replaces is gone (policy 1, 09-R3) stays as picked, and stays open for review on the
+    // stop that asked it until the character holds that training again or the player takes the pick away: never done, never swapped.
+    const reviewKeys = new Set(node.review);
+    for (const choice of [...node.choices, ...node.earlierChoices]) {
+      if (!reviewKeys.has(choice.key) || choice.kind !== "proficiency") continue;
+      const stop = feature ? featureStop(feature) : option.kind === "species" || option.kind === "background" ? "origin"
+        : item.classId !== undefined ? atClassLevel(item.classId, choice.level ?? (option.kind === "class" ? 1 : ownLevel ?? 1)) : "origin";
+      decisions.push({ kind: "manual", key: `${stop}:review:${feature?.id ?? option.id}:${choice.key}`, stop, label: choice.label, source: option.name, item, choice });
+    }
     // A held class, subclass, species or background asks its typed choices too, open until the origin keeps an answer.
     if (!feature && isPcOriginKind(option.kind)) {
       for (const choice of [...node.choices, ...node.earlierChoices]) {
@@ -566,7 +568,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
       const seen = new Set<string>();
       const stored = storedAnswersOf(build, option);
       for (const choice of [...node.choices, ...node.earlierChoices]) {
-        if (seen.has(choice.key) || !isAnswered(option, choice)) continue;
+        if (seen.has(choice.key) || !isAnswered(option, choice) || reviewKeys.has(choice.key)) continue;
         seen.add(choice.key);
         // A class's spells with no stored answer are one list across its levels: which level took which is not known, so
         // no level lists them. A stored answer says which choice took them.
@@ -581,7 +583,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     }
     if (feature && fromOrigin) {
       for (const choice of feature.choices) {
-        if (choice.selections.length === 0) continue;
+        if (choice.selections.length === 0 || reviewKeys.has(choice.key)) continue;
         // With its choice, so Origin names it by the rule its open row followed ("High Elf · Skill proficiency").
         const asked = [...node.choices, ...node.earlierChoices].find(entry => entry.key === choice.key);
         // An ability its spell source never took is asked again below, not answered (P7-origin-R1).

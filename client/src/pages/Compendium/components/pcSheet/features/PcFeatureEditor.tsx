@@ -3,6 +3,7 @@ import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSectionInput } fr
 import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { pcAbilityAward, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -28,7 +29,9 @@ export function trainingAcquire(feature: PcFeature, option: PcCatalogOptionDetai
   const optionId = feature.source.catalogId;
   if (optionId === undefined) return undefined;
   const before = (key: string) => feature.choices.find(choice => choice.key === key);
-  const changed = answers.filter(answer => (pcAbilityAward(option, answer.key) || option.choices.some(definition => definition.key === answer.key && TRAINING_CHOICES.has(definition.kind)))
+  // A typed training fallback (a manual choice with a destination) is acquired like any pick: one line per value (09-R2).
+  const trains = (definition: PcCatalogChoice) => TRAINING_CHOICES.has(definition.kind) || (definition.kind === "manual" && definition.training !== undefined);
+  const changed = answers.filter(answer => (pcAbilityAward(option, answer.key) || option.choices.some(definition => definition.key === answer.key && trains(definition)))
     && JSON.stringify(answer) !== JSON.stringify(before(answer.key)));
   if (changed.length === 0) return undefined;
   const lines = resolveAcquirePlan(option, {
@@ -42,7 +45,9 @@ export function trainingAcquire(feature: PcFeature, option: PcCatalogOptionDetai
       `${optionId}:abilityIncrease:${prefix}${key}`,
       ...(award.kind === "ability" && award.linkedSave ? [`${optionId}:save:${prefix}${key}`] : []),
     ]);
-    const kept = new Set(before(answer.key)?.selections.map(selection => selection.key));
+    // A typed value is kept by its stable key, whichever key an older answer stored it under.
+    const typed = option.choices.some(definition => definition.key === answer.key && definition.kind === "manual");
+    const kept = new Set(before(answer.key)?.selections.flatMap(selection => typed ? [selection.key, pcTrainingKey(selection.label)] : [selection.key]));
     return lines.filter(line => line.apply && !line.alreadyPresent).flatMap(line => {
       const detail = line.key.slice(line.key.indexOf(":", String(optionId).length + 1) + 1);
       // A pick at Expertise has a second line, `<pick>.expertise`, which belongs to the same pick.

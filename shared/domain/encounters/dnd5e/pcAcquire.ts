@@ -11,7 +11,7 @@ import { ABILITY_KEYS } from "./playerCharacter.js";
 import { calculatePcSheet, initialPcPlayState, PC_ATTUNEMENT_MARK, PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
 import {
   PC_TRAINING_LISTS, pcFixedIdentity, pcHeldIdentity, pcHoldsExpertise, pcHoldsTraining, pcLegacyChoiceCategory, pcSaveOf, pcSkillOf,
-  pcTrainingIdentity, pcTrainingKey, pcTypedFallback, pcTypedTraining, type PcTrainingCategory, type PcTrainingList,
+  pcTrainingIdentity, pcTrainingKey, pcTypedAnswer, pcTypedFallback, pcTypedTraining, type PcTrainingCategory, type PcTrainingList,
 } from "./pcTraining.js";
 
 // ─── Acquiring catalog options ────────────────────────────────────────────────
@@ -368,7 +368,13 @@ function castingAbility(option: PcCatalogOptionDetail, selections: PcFeatureChoi
  * answer then sets the source's ability (P7-origin-R1).
  */
 export function pcFeatureChoiceAnswered(build: PcBuild, option: PcCatalogOptionDetail, feature: PcFeature, choice: PcCatalogChoice): boolean {
-  if (!feature.choices.some(entry => entry.key === choice.key)) return false;
+  const stored = feature.choices.find(entry => entry.key === choice.key);
+  if (!stored) return false;
+  // A typed training answer is answered by its count of real, distinct values, not by any stored pick (09-R6).
+  if (choice.kind === "manual" && choice.training) {
+    const texts = stored.selections.flatMap(pick => (pick.label || pick.key).split(/\r?\n/));
+    return pcTypedAnswer(choice.training.kind, texts, choice.training.count).entries.length >= choice.training.count;
+  }
   if (!isCastingAbilityChoice(choice)) return true;
   return !build.spellSources.some(source => ownSource(option, `feature:${feature.id}`)(source) && source.ability === undefined);
 }
@@ -533,12 +539,15 @@ export const pcExpertiseSkillOf = (key: string): PcSkill | undefined => skillOf(
 
 /**
  * Whether an Expertise choice offers a value: a skill among `eligible` (pcExpertiseSkills), or a tool the character
- * holds or this plan gives (`toolsGiven`, by name), as the plan judges it.
+ * holds or this plan gives (`toolsGiven`, by name), as the plan judges it. `own` are the values the edited answer already
+ * holds, which stay offered.
  */
-export function pcExpertiseOffers(value: PcCatalogValue, eligible: ReadonlySet<PcSkill>, build: PcBuild, toolsGiven: readonly string[] = []): boolean {
+export function pcExpertiseOffers(value: PcCatalogValue, eligible: ReadonlySet<PcSkill>, build: PcBuild, toolsGiven: readonly string[] = [], own: readonly string[] = []): boolean {
   const typed = pcTypedTraining(value);
   if (typed?.category === "tool") {
     const identity = pcTrainingIdentity("tool", typed.key);
+    // A tool already at Expertise is not raised again, unless the answer being edited is the one that raised it (09-R5).
+    if (pcHoldsExpertise(build, "tool", typed.key) && !own.includes(value.value)) return false;
     return pcHoldsTraining(build, "tool", typed.key) || toolsGiven.some(name => pcTrainingIdentity("tool", name) === identity);
   }
   if (typed && typed.category !== "skill") return false;
@@ -1836,10 +1845,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       // A typed fallback answer is written to its destination, trimmed and checked (design §2). Other notes grant nothing.
       if (choice.training) {
         const { kind: category } = choice.training;
-        typedAnswers(choice, selections, owner ? pcOriginAt(build, owner) : undefined).slice(0, choice.training.count).forEach(text => {
-          const value = pcTypedFallback(category, text, PC_LIMITS.label);
-          if (value) addTo(category, value, value, `choice.${choice.key}.${pcTrainingKey(value)}`, choice.level);
-        });
+        // Real, distinct values first, then the quota (09-R1): a repeat or a typo never uses up a place.
+        pcTypedAnswer(category, typedAnswers(choice, selections, owner ? pcOriginAt(build, owner) : undefined), choice.training.count).entries
+          .forEach(({ value, key }) => addTo(category, value, value, `choice.${choice.key}.${key}`, choice.level));
       }
       continue;
     }

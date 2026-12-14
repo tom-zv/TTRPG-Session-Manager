@@ -133,12 +133,12 @@ function PlanNode({ view, answers, onAnswers, onChoices, refused, disabled }: {
         </h5>
       </div>
       {node.choices.length > 0 && (
-        <ChoiceFields definitions={node.choices} value={node.drafts} onChange={onChoices} errors={node.errors} owner={node.option} />
+        <ChoiceFields definitions={node.choices} value={node.drafts} onChange={onChoices} errors={node.errors} owner={node.option} review={node.review} />
       )}
       {earlierChoices.length > 0 && (
         <details className={styles.earlier}>
           <summary>Open choices from earlier levels ({earlierChoices.length})</summary>
-          <ChoiceFields definitions={earlierChoices} value={node.drafts} onChange={onChoices} errors={node.errors} owner={node.option} />
+          <ChoiceFields definitions={earlierChoices} value={node.drafts} onChange={onChoices} errors={node.errors} owner={node.option} review={node.review} />
         </details>
       )}
       <div className={styles.groups}>

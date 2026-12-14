@@ -258,6 +258,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     const origin = originOf(previous, item);
     return origin && typedAnswersOf(origin).find(entry => entry.key === key)?.text;
   };
+  /** The picks a held option or feature has saved for a choice. */
+  const savedPicks = (item: AcquireItem, key: string) => {
+    const held = item.featureId === undefined ? originOf(previous, item)?.choices : previous.features.find(entry => entry.id === item.featureId)?.choices;
+    return held?.find(answer => answer.key === key)?.selections;
+  };
   /** The rows of a feat or subclass chosen here, after the row that brings it: one per choice it asks, then a tick row per typed twin. */
   const choiceRowsOf = (item: AcquireItem | undefined) => {
     if (item === undefined) return [];
@@ -303,7 +308,9 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       answered = spellPackage.done;
       answer = spellPackage.answer;
       workspace = spellPackage.workspace;
-    } else if (decision.kind === "manual" && choice?.kind === "manual" && !isPcOriginKind(node.option.kind)) {
+    } else if (decision.kind === "manual" && choice?.kind === "manual" && !choice.training && !isPcOriginKind(node.option.kind)) {
+      // A plain reminder is done by ticking it. A typed training choice has its chooser below (09-R6): ticking it would
+      // have typed "Done" as the tool.
       const draft = node.drafts[choice.key];
       answered = given(draft);
       workspace = (
@@ -325,8 +332,10 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       const draft = node.drafts[choice.key];
       // A choice reopened half answered (F2-R1), or left so here, stays open until all its picks are made.
       const described = describeAnswer(choice, draft);
-      answered = described.done && !node.errors[choice.key];
-      answer = described.text;
+      // A substitute kept after its trigger went stays open for review, unchanged (09-R3).
+      const reviewing = node.review.includes(choice.key);
+      answered = described.done && !node.errors[choice.key] && !reviewing;
+      answer = reviewing ? `${described.text} · Needs review: the training this replaces is no longer held` : described.text;
       typed = choice.kind === "manual" ? undefined : typedFor(decision.item, choice.key);
       if (answered && typed) retyped.push({ item: decision.item, key: choice.key });
       const has = heldByBuild(preview.build, draft?.picks ?? []);
@@ -339,7 +348,10 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           scores={sheet.entity.abilityScores}
           held={has.held}
           heldSpells={has.spells}
-          disabled={command.locked}
+          // The build and the saved picks, so a value the character cannot take now is not offered (09-R6).
+          build={preview.build}
+          saved={savedPicks(decision.item, choice.key)}
+          disabled={command.locked || reviewing}
           owner={node.option}
         />
       );

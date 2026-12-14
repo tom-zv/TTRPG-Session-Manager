@@ -1,8 +1,6 @@
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
-import { pcTypedFallback } from "shared/domain/encounters/dnd5e/pcTraining.js";
-import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { typedLines } from "../features/ChoiceFields.js";
+import { pcTypedAnswer, pcTypedLines, pcTypedMessage } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import type { AcquireAnswers, AcquireNode, AcquirePreview } from "../features/acquireDraft.js";
 import type { ChoiceDraft, Pick } from "../features/choosers/draft.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
@@ -128,8 +126,12 @@ export function describeAnswer(choice: PcCatalogChoice, draft: ChoiceDraft | und
     // A typed training answer is done with its count of real values, one per line; any other text is one note.
     const { training } = choice;
     if (!training) return { text, done: true };
-    const values = typedLines(text, Number.MAX_SAFE_INTEGER).filter(line => pcTypedFallback(training.kind, line, PC_LIMITS.label) !== undefined);
-    return { text: typedLines(text, Number.MAX_SAFE_INTEGER).join(", ") + (training.count > 1 ? ` · ${Math.min(values.length, training.count)} of ${training.count}` : ""), done: values.length >= training.count };
+    const { entries, invalid } = pcTypedAnswer(training.kind, pcTypedLines(text), training.count);
+    const shown = entries.map(entry => entry.text).join(", ");
+    return {
+      text: [shown, invalid.length > 0 ? pcTypedMessage(training.kind) : undefined, training.count > 1 && entries.length > 0 ? `${entries.length} of ${training.count}` : undefined].filter(Boolean).join(" · "),
+      done: entries.length >= training.count && invalid.length === 0,
+    };
   }
   if (choice.kind === "weightedAbility") {
     const weights = choice.distributions[Math.min(draft.distribution ?? 0, choice.distributions.length - 1)];
@@ -182,7 +184,8 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             heldSpells={[...heldSpells ?? [], ...has.spells]}
             held={has.held}
             build={preview.build}
-            disabled={disabled}
+            // The kept pick waits for its trigger (policy 1): no replacement while it is gone.
+            disabled={disabled || node.review.includes(choice.key)}
             owner={node.option}
           />
         ),

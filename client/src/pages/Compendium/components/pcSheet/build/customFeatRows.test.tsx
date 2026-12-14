@@ -32,12 +32,13 @@ function customMusician(): PcSheet {
   const musician = realOption("feat", "Musician");
   const feat: PcFeature = {
     id: "feature-custom-feat" as PcFeatureId, name: musician.name, source: { name: musician.name, book: "XPHB", catalogId: musician.id, catalogRevision: 1 },
-    category: "feat", paragraphs: [], choices: [{ key: "tool-1-anyMusicalInstrument", selections: [{ key: "manual", label: "Lute" }] }],
+    category: "feat", paragraphs: [], // Musician asks three instruments: an answer with fewer reopens the question (09-R6), so the stored one is whole.
+    choices: [{ key: "tool-1-anyMusicalInstrument", selections: [{ key: "lute", label: "Lute" }, { key: "drum", label: "Drum" }, { key: "horn", label: "Horn" }] }],
   };
   // Acquiring it gave the typed instrument (a typed fallback is training in its destination, 02).
   return reprojectSheet(sheet, { build: {
     ...sheet.build, background: { ...sheet.build.background!, custom: { feat: feat.id } },
-    training: { ...sheet.build.training, tools: [...sheet.build.training.tools, "Lute"] },
+    training: { ...sheet.build.training, tools: [...sheet.build.training.tools, "Lute", "Drum", "Horn"] },
     features: [...sheet.build.features.filter(feature => feature.source.catalogId !== musician.id), feat],
   } });
 }
@@ -56,16 +57,16 @@ describe("F2-R4: a stored custom feat being replaced", () => {
     const catalog = createFakeCatalog({ options: realCatalog() });
     renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet: customMusician() });
     const stop = await openOrigin(user);
-    expect(stop.getByText("Lute")).toBeInTheDocument();
+    expect(stop.getByText(/Lute/)).toBeInTheDocument();
 
     await user.click(stop.getByRole("button", { name: "Feat" }));
     const chooser = within(stop.getByRole("region", { name: "Feat" }));
     await user.click(await chooser.findByRole("checkbox", { name: /^Skilled\b/ }));
-    expect(stop.queryByText("Lute")).not.toBeInTheDocument();
+    expect(stop.queryByText(/Lute/)).not.toBeInTheDocument();
 
     // Clear answers drops the stop's draft: the stored feat is the background's again, with its answers.
     await user.click(stop.getByRole("button", { name: "Clear answers" }));
     expect(stop.getByRole("button", { name: "Feat" })).toHaveAccessibleDescription(/Musician/);
-    expect(stop.getByText("Lute")).toBeInTheDocument();
+    expect(stop.getByText(/Lute/)).toBeInTheDocument();
   });
 });
