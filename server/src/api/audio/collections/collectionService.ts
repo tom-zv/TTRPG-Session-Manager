@@ -1,6 +1,8 @@
+import { audioPool, withTransaction } from 'src/db.js';
+import { blockMove, type FileMove } from 'shared/domain/audio/blockMove.js';
 import collectionModel from './collectionModel.js';
 import macroService from '../macros/macroService.js';
-import { ValidationError, NotFoundError } from 'src/api/HttpErrors.js';
+import { ValidationError, NotFoundError, ConflictError } from 'src/api/HttpErrors.js';
 
 import type {
   CollectionDB,
@@ -209,61 +211,17 @@ async function removeFileFromCollection(
   }
 }
 
-async function updateCollectionFilePosition(
-  type: string,
-  collectionId: number,
-  fileId: number,
-  targetPosition: number
-): Promise<void> {
-  try {
-    if (typeof targetPosition !== 'number') {
-      throw new ValidationError('Invalid position');
-    }
-    
-    const affectedRows = await collectionModel.updateCollectionFilePosition(
-      type, collectionId, fileId, targetPosition
-    );
-    
-    if (!affectedRows) {
-      throw new NotFoundError(`File not found in ${type} collection`);
-    }
-  } catch (error) {
-    console.error(`Service error updating file position for ${fileId} in ${type} collection ${collectionId}:`, error);
-    throw error;
+async function reorderFiles(type: string, collectionId: number, move: FileMove): Promise<void> {
+  if (type !== 'playlist' && type !== 'ambience') {
+    throw new ValidationError('Only playlist and ambience files can be reordered');
   }
-}
-
-async function updateFileRangePosition(
-  type: string,
-  collectionId: number,
-  sourceStartPosition: number,
-  sourceEndPosition: number,
-  targetPosition: number
-): Promise<void> {
-  try {
-    if (
-      typeof sourceStartPosition !== 'number' || 
-      typeof sourceEndPosition !== 'number' || 
-      typeof targetPosition !== 'number'
-    ) {
-      throw new ValidationError('Invalid position parameters');
-    }
-    
-    if (sourceStartPosition > sourceEndPosition) {
-      throw new ValidationError('Start position must be less than or equal to end position');
-    }
-    
-    const affectedRows = await collectionModel.updateFileRangePosition(
-      type, collectionId, sourceStartPosition, sourceEndPosition, targetPosition
-    );
-    
-    if (affectedRows === 0) {
-      throw new NotFoundError(`No ${type} collection items found in the specified range`);
-    }
-  } catch (error) {
-    console.error(`Service error moving items in ${type} collection ${collectionId}:`, error);
-    throw error;
-  }
+  await withTransaction(audioPool, async connection => {
+    const files = await collectionModel.lockCollectionFiles(connection, type, collectionId);
+    if (!files) throw new NotFoundError('Collection not found');
+    const ordered = blockMove(files, move);
+    if (!ordered) throw new ConflictError('Collection membership changed');
+    await collectionModel.writeFileOrder(connection, collectionId, ordered.map(file => file.id));
+  });
 }
 
 async function updateCollectionFile(
@@ -418,8 +376,7 @@ export default {
   addFilesToCollection,
   updateCollectionFile,
   removeFileFromCollection,
-  updateCollectionFilePosition,
-  updateFileRangePosition,
+  reorderFiles,
   // Functions for handling macros in collections (kept for backward compatibility)
   addMacroToCollection,
   addMacrosToCollection,

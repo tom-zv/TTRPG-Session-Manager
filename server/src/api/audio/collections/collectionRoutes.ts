@@ -50,11 +50,7 @@ router.post('/:type/:id/files/batch', collectionController.addFilesToCollection)
 // DELETE /collections/:type/:id/files/:fileId - Remove a file from a collection
 router.delete('/:type/:id/files/:fileId', collectionController.removeFileFromCollection);
 
-// PUT /collections/:type/:id/files/:fileId/position - Update the position of a file in a collection
-router.put('/:type/:id/files/:fileId/position', collectionController.updateCollectionFilePosition);
-
-// PUT /collections/:type/:id/files/positions - Move a range of files to a new position
-router.put('/:type/:id/files/positions', collectionController.updateFileRangePosition);
+router.put('/:type/:id/files/order', collectionController.reorderFiles);
 
 // PUT /collections/:type/:id/files/:fileId - Update a file in a collection
 router.put('/:type/:id/files/:fileId', collectionController.updateFile);
