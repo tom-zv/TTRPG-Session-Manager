@@ -71,6 +71,7 @@ function typedFallbackIssue(training: { kind: PcTrainingCategory; count: number 
 function answerTraining(answer: PcFeatureChoice, definition: PcCatalogChoice | undefined, origin: PcOrigin): string[] {
   const prior = pcPriorTraining(origin);
   return answer.selections.flatMap(pick => {
+    if (/^(resistances|immunities|conditionImmunities|vulnerabilities):/.test(pick.key)) return [];
     if ([...prior].some(mark => mark.endsWith(`:choice.${answer.key}.${pick.key}`))) return [];
     const typed = /^(skill|tool|language|weapon|armor|save):(.+)$/.exec(pick.key);
     const expertise = answer.rank === "expertise" || definition?.kind === "expertise";

@@ -1132,11 +1132,18 @@ export function pcTrainingOwners(build: PcBuild): PcTrainingOwner[] {
 // value travels with every overlapping claim, so removal order cannot turn a grant into a
 // permanent manual entry. Item effects are calculated separately and never enter this list.
 const TRAIT_MARK = "trait.";
+
+// A sheet read can carry SQL NULL. A write accepts an omitted note or text.
+const writableDefense = <T extends { conditionNote?: string }>({ conditionNote, ...row }: T) =>
+  conditionNote == null ? row : { ...row, conditionNote };
+
 /** The only stat-block fields a plan may carry through a build write. */
 export function pcAcquireEntity({ abilityScores, speeds, senses, resistances, immunities, vulnerabilities, conditionImmunities }: PcAcquireEntity): PcAcquireEntity {
   return {
-    abilityScores, speeds, ...(senses && { senses }), ...(resistances && { resistances }), ...(immunities && { immunities }),
-    ...(vulnerabilities && { vulnerabilities }), ...(conditionImmunities && { conditionImmunities }),
+    abilityScores, speeds, ...(senses && { senses }),
+    ...(resistances && { resistances: resistances.map(writableDefense) }), ...(immunities && { immunities: immunities.map(writableDefense) }),
+    ...(vulnerabilities && { vulnerabilities: vulnerabilities.map(writableDefense) }),
+    ...(conditionImmunities && { conditionImmunities: conditionImmunities.map(writableDefense) }),
   };
 }
 type Defense = Extract<PcBuildPatch, { kind: "defense" }>;
@@ -1176,7 +1183,7 @@ function sameTrait(a: Trait, b: Trait): boolean {
 
 export function pcHasDefense(entity: PcAcquireEntity, grant: Defense): boolean {
   return !!entity[grant.category]?.some(entry => same("damageType" in entry ? entry.damageType : entry.conditionName, grant.value)
-    && entry.conditionNote === grant.conditionNote);
+    && (entry.conditionNote ?? undefined) === grant.conditionNote);
 }
 
 function setDefense(entity: PcAcquireEntity, grant: Defense, give: boolean): PcAcquireEntity {
@@ -1186,11 +1193,11 @@ function setDefense(entity: PcAcquireEntity, grant: Defense, give: boolean): PcA
   if (category === "conditionImmunities") {
     const rows = entity.conditionImmunities ?? [];
     return { ...entity, conditionImmunities: give ? [...rows, { conditionName: value, ...note }]
-      : rows.filter(entry => !same(entry.conditionName, value) || entry.conditionNote !== conditionNote) };
+      : rows.filter(entry => !same(entry.conditionName, value) || (entry.conditionNote ?? undefined) !== conditionNote) };
   }
   const rows = entity[category] ?? [];
   return { ...entity, [category]: give ? [...rows, { damageType: value, ...note }]
-    : rows.filter(entry => !same(entry.damageType, value) || entry.conditionNote !== conditionNote) };
+    : rows.filter(entry => !same(entry.damageType, value) || (entry.conditionNote ?? undefined) !== conditionNote) };
 }
 
 export function pcAcceptedTraits(build: PcBuild, exceptHeldBy?: PcBuild): AcceptedTrait[] {
@@ -1511,8 +1518,8 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     const grantId = effect.grantId ?? `${effect.sense}-${effect.mode}-${index + 1}`;
     addTrait({ kind: "sense", ...effect, grantId }, `${grantId}.${effect.distance}`);
   }
-  for (const grant of kept(metadata.defenses)) {
-    addTrait({ kind: "defense", ...grant }, grant.grantId ?? `${grant.category}.${grant.value}.${metadata.defenses!.indexOf(grant) + 1}`);
+  for (const [index, grant] of (metadata.defenses ?? []).entries()) {
+    if (inSelected(selected)(grant)) addTrait({ kind: "defense", ...grant }, grant.grantId ?? `${grant.category}.${grant.value}.${index + 1}`);
   }
 
   const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
@@ -1539,9 +1546,10 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   const withClass = castsWithClass(option, entry);
   const sources = withClass ? classSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
-  const planar = metadata.groups?.some(group => group.id === "planar-infusion");
-  const suggestions = (metadata.spellSuggestions ?? []).filter(spell => spell.mode !== "expanded" && reached(spell.level)
-    && (!planar || !spell.group || selected.get("planar-infusion") === pcTrainingKey(spell.group)));
+  const suggestions = (metadata.spellSuggestions ?? []).filter(spell => {
+    const group = spell.spellGrant && metadata.spellGroups?.find(entry => entry.id === spell.spellGrant?.groupId);
+    return spell.mode !== "expanded" && reached(spell.level) && (!group || inSelected(selected)(group));
+  });
   const spellChoices = choices.filter(choice => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-"));
   const castingChoice = withClass ? undefined : choices.find(isCastingAbilityChoice);
   const grantsCasting = withClass ? metadata.spellcasting !== undefined

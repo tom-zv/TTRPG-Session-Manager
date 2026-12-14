@@ -1691,7 +1691,12 @@ describe("defenses and sense benefits", () => {
         { category: "resistances", value: "psychic", branch: { groupId: "planar-infusion", alternativeId: "the-outlands" } },
         { category: "resistances", value: "necrotic", branch: { groupId: "planar-infusion", alternativeId: "evil-outer-plane" } },
       ],
-      spellSuggestions: [{ group: "The Outlands", name: "Mage Hand", source: "PHB" }, { group: "Evil Outer Plane", name: "Chill Touch", source: "PHB" }],
+      spellGroups: [
+        { id: "a", label: "The Outlands", branch: { groupId: "planar-infusion", alternativeId: "the-outlands" } },
+        { id: "b", label: "Evil Outer Plane", branch: { groupId: "planar-infusion", alternativeId: "evil-outer-plane" } },
+      ],
+      spellSuggestions: [{ spellGrant: { groupId: "a" }, name: "Mage Hand", source: "PHB", mode: "known" },
+        { spellGrant: { groupId: "b" }, name: "Chill Touch", source: "PHB", mode: "known" }],
     } });
     const taken = acquire(scion, withClass(), { selections: [{ key: "branch.planar-infusion", selections: [{ key: "the-outlands", label: "The Outlands" }] }] });
     expect(taken.entity.resistances).toEqual([{ damageType: "psychic" }]);

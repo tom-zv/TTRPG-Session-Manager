@@ -1602,4 +1602,25 @@ describe("the remaining sources of defenses and senses", () => {
     expect(last.entity.senses).toEqual(["Darkvision 120 ft. (underwater)"]);
     expect(last.entity.resistances).toEqual(manual.resistances);
   });
+
+  test("Undo releases only the level-four feature's defenses and restores the previous range", () => {
+    const surge: PcCatalogOptionDetail = { ...runicSurge, metadata: { senses: { darkvision: 120 }, defenses: [
+      { category: "immunities", value: "cold" }, { category: "vulnerabilities", value: "fire" },
+      { category: "conditionImmunities", value: "poisoned" },
+    ] } };
+    const options = new Map([...CATALOG, [surge.id, surge] as const]);
+    const state: State = {
+      build: withClasses([{ id: RG, origin: pcBuildOrigin(runeguard), level: 4, hitDie: 8 }]),
+      entity: { ...ENTITY, senses: ["darkvision 30 ft."], immunities: [{ damageType: "cold" }] }, play: initialPcPlayState(),
+    };
+    const granted = acquire(runeguard, state, { classId: RG }, options);
+    const featureId = granted.build.features.find(feature => feature.source.catalogId === surge.id)!.id;
+    const acquired = acquire(surge, granted, { classId: RG, featureId }, options);
+    expect(acquired.entity).toMatchObject({
+      senses: ["darkvision 120 ft."], immunities: [{ damageType: "cold" }], vulnerabilities: [{ damageType: "fire" }],
+      conditionImmunities: [{ conditionName: "poisoned" }],
+    });
+    const undo = plan(acquired, { kind: "removeLevels", fromLevel: 4 }, options);
+    expect(undo.entity).toMatchObject({ senses: state.entity.senses, immunities: state.entity.immunities, vulnerabilities: [], conditionImmunities: [] });
+  });
 });

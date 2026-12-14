@@ -1670,10 +1670,24 @@ describe("exclusive and linked feat increases", () => {
   });
 });
 
-// Step 14b: alternative packages and explicit lineage overwrites. Shapes are the pinned 5etools records (01b77a4f:
-// backgrounds.json RHW Haunted One, BMT Rewarded and Ruined, ERLW House Agent; races.json PHB Dragonborn, EGW
-// Draconblood, PHB Half-Elf, SCAG Wood Elf Descent, PHB Elf and High Elf), trimmed to the fields the converter reads.
 describe("defenses and senses", () => {
+  test("Scion selects one plane for both its cantrip and resistance", () => {
+    const planes = ["Chaotic Outer Plane", "Evil Outer Plane", "Good Outer Plane", "Lawful Outer Plane", "The Outlands"];
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [{
+        name: "Scion of the Outer Planes", source: "SatO", resist: [{ choose: { from: ["poison", "necrotic", "radiant", "force", "psychic"] } }],
+        additionalSpells: planes.map(name => ({ name, known: { _: [name === "The Outlands" ? "guidance" : "light"] } })),
+      }] },
+    }, createSourceFilter({ only: ["SatO"] }));
+    const { metadata, choices } = byName(rows, "Scion of the Outer Planes").content;
+    expect(choices).toEqual([]);
+    expect(metadata.groups?.[0].alternatives).toHaveLength(5);
+    const branch = { groupId: "planar-infusion", alternativeId: "the-outlands" };
+    expect(metadata.defenses).toContainEqual({ category: "resistances", value: "psychic", branch });
+    expect(metadata.spellGroups).toContainEqual({ id: "cantrip-the-outlands", label: "The Outlands", branch });
+    expect(metadata.spellSuggestions).toContainEqual(expect.objectContaining({ group: "The Outlands", spellGrant: { groupId: "cantrip-the-outlands" } }));
+  });
+
   test("a narrow import strips inherited defenses and sense bonuses but keeps a lineage's own element", () => {
     const { rows } = buildPcCatalogImportPlan({
       ...pcCatalogFixtureInputs(), races: {
@@ -1724,6 +1738,9 @@ describe("defenses and senses", () => {
   });
 });
 
+// Step 14b: alternative packages and explicit lineage overwrites. Shapes are the pinned 5etools records (01b77a4f:
+// backgrounds.json RHW Haunted One, BMT Rewarded and Ruined, ERLW House Agent; races.json PHB Dragonborn, EGW
+// Draconblood, PHB Half-Elf, SCAG Wood Elf Descent, PHB Elf and High Elf), trimmed to the fields the converter reads.
 describe("alternative packages and lineage overwrites (14b)", () => {
   const feat = (name: string, source: string, extra: Record<string, unknown> = {}) => ({ name, source, entries: [name], ...extra });
   const phbFeat = (name: string) => [feat(name, "PHB", { reprintedAs: [`${name}|XPHB`] }), feat(name, "XPHB", { category: "O" })];

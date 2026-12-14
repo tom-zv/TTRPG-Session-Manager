@@ -1533,3 +1533,116 @@ describe('one ability award per feat and owner', () => {
     expect(after.build.saves.wis?.rank).toBe('proficient');
   });
 });
+
+describe('accepted defenses and senses (03)', () => {
+  const choice = (...values: string[]) => ({
+    kind: 'proficiency' as const, key: 'element', label: 'Energy resistance', count: 2,
+    values: values.map(value => ({ category: 'resistances' as const, value: `resistances:${value}`, label: value })),
+  });
+  const picks = (...values: string[]) => [{ key: 'element', selections: values.map(value => ({ key: `resistances:${value}`, label: 'Forged' })) }];
+  const take = (option: PcCatalogOptionDetail, build: PcBuild, selections: PcFeatureChoice[] = [], options?: Map<number, PcCatalogOptionDetail>): PcAcquireRequest => ({
+    optionId: option.id, selections,
+    keys: resolveAcquirePlan(option, { build, selections, options, characterLevel: 1 }).lines
+      .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
+  });
+
+  test('a controlling player can replace and refresh two defenses without taking a manual or independent copy', async () => {
+    const { create, read, save, owner, command, edit } = await setup();
+    const boon = await create({ kind: 'feat', name: 'Boon of Energy Resistance', description: 'Two types.', choices: [choice('cold', 'fire', 'acid')] });
+    const background = await create({ kind: 'background', name: 'Firewalker', description: 'Heat.', metadata: { defenses: [{ category: 'resistances', value: 'fire' }] } });
+    const build = { ...(await read()).build, background: pcBuildOrigin(background) };
+    for (const wrong of [picks('cold', 'cold'), picks('force'), picks('acid', 'cold', 'fire')]) {
+      await save({ build, expectedRevision: 0, acquire: [take(boon, build, wrong)] }, owner.token).expect(400);
+    }
+    const manual = [{ damageType: 'cold', conditionNote: null }, { damageType: 'acid', conditionNote: 'In rain' }];
+    await save({ build, expectedRevision: 0, entity: { resistances: [{ damageType: 'cold' }, manual[1]] }, acquire: [
+      take(boon, build, picks('fire', 'cold')), take(background, build),
+    ] }, owner.token).expect(200);
+    const held = await read();
+    expect(held.entity.resistances).toEqual([...manual, { damageType: 'fire', conditionNote: null }]);
+    expect(held.build.features[0].choices[0].selections.map(pick => pick.label)).toEqual(['fire', 'cold']);
+    expect(held.build.training.tools).toEqual([]);
+    await save({ build: held.build, expectedRevision: held.revisions.build, acquire: [take(boon, held.build, picks('acid', 'cold'))] }, owner.token).expect(200);
+    const changed = await read();
+    expect(changed.entity.resistances).toEqual([...manual, { damageType: 'fire', conditionNote: null }, { damageType: 'acid', conditionNote: null }]);
+    await edit(boon.id, { choices: [choice('fire', 'cold')] });
+    const ref = `feature:${held.build.features[0].id}`;
+    const refreshed = (await command({ kind: 'refreshOrigin', originRef: ref, expected: { build: changed.revisions.build } }).expect(200)).body as PcSheet;
+    expect(refreshed.refreshIssues).toEqual([expect.objectContaining({ field: 'choices.element' })]);
+    expect(refreshed.build.features[0].choices[0].selections.map(pick => pick.key)).toEqual(['resistances:cold']);
+    expect((await read()).entity.resistances).toEqual([...manual, { damageType: 'fire', conditionNote: null }]);
+    const release = resolveChangePlan(refreshed, { kind: 'background' }, new Map([[background.id, background], [boon.id, boon]]));
+    await save({ expectedRevision: refreshed.revisions.build, build: { ...release.build, features: [] }, entity: release.entity }, owner.token).expect(200);
+    expect((await read()).entity.resistances).toEqual(manual);
+  });
+
+  test('a lineage takes over the parent element once and replays the acquired copy until explicit refresh', async () => {
+    const { create, read, save, command, owner, edit, detail } = await setup();
+    const legacy = await create({ kind: 'lineage', name: 'Infernal', description: 'Fire.', metadata: {
+      replacesParentGrants: ['element'], defenses: [{ category: 'resistances', value: 'fire' }],
+    } });
+    const parent = await detail((await create({ kind: 'species', name: 'Tiefling', description: 'Legacy.', choices: [
+      { ...choice('poison', 'fire', 'necrotic'), count: 1 }, { kind: 'lineage', key: 'lineage', label: 'Legacy', count: 1, optionIds: [legacy.id] },
+    ] })).id);
+    const build = { ...(await read()).build, species: pcBuildOrigin(parent) };
+    await save({ expectedRevision: 0, build, acquire: [take(parent, build, picks('poison'))] }, owner.token).expect(200);
+    const first = await read();
+    expect(first.entity.resistances).toEqual([{ damageType: 'poison', conditionNote: null }]);
+    const answer = [{ key: 'lineage', selections: [{ key: 'pick-1', label: legacy.name, catalogId: legacy.id }] }];
+    const options = new Map([[legacy.id, legacy]]);
+    await save({ expectedRevision: first.revisions.build, build: first.build, acquire: [
+      take(parent, first.build, answer, options), take(legacy, first.build),
+    ] }, owner.token).expect(200);
+    const held = await read();
+    expect(held.entity.resistances).toEqual([{ damageType: 'fire', conditionNote: null }]);
+    expect(held.build.species?.choices?.map(choice => choice.key)).toEqual(['lineage']);
+    expect(held.build.species?.applied).toContain('replaced.element');
+    await edit(legacy.id, { metadata: { replacesParentGrants: ['element'], defenses: [{ category: 'resistances', value: 'necrotic' }] } });
+    await save({ expectedRevision: held.revisions.build, build: held.build, acquire: [{ optionId: parent.id, selections: answer, keys: [] }] }, owner.token).expect(200);
+    const replay = await read();
+    expect(replay.entity.resistances).toEqual([{ damageType: 'fire', conditionNote: null }]);
+    const current = await detail(legacy.id);
+    await command({ kind: 'refreshOrigin', originRef: `feature:${held.build.features[0].id}`, expected: { build: replay.revisions.build },
+      keys: take(current, replay.build).keys }).expect(200);
+    const refreshed = await read();
+    expect(refreshed.entity.resistances).toEqual([{ damageType: 'necrotic', conditionNote: null }]);
+    await save({ expectedRevision: refreshed.revisions.build, build: { ...refreshed.build, features: [] } }, owner.token).expect(200);
+    const cleared = await read();
+    expect(cleared.entity.resistances).toEqual([]);
+    expect(cleared.build.species?.choices).toEqual([]);
+    expect(cleared.build.species?.applied ?? []).not.toContain('replaced.element');
+  });
+
+  test('06-F004: save, reload, clear Dwarf, add Keenness and refresh the other range without double counting', async () => {
+    const { create, read, save, command, edit, owner, detail } = await setup();
+    const background = await create({ kind: 'background', name: 'Scout', description: 'Night watch.', metadata: { senses: { darkvision: 60 } } });
+    const dwarf = await create({ kind: 'species', name: 'Dwarf', description: 'Night vision.', metadata: { senses: { darkvision: 120 } } });
+    const keen = await create({ kind: 'feat', name: 'Keenness', description: 'Sight.', metadata: { senseEffects: [{ sense: 'darkvision', mode: 'add', distance: 60 }] } });
+    const build = { ...(await read()).build, background: pcBuildOrigin(background) };
+    await save({ build, expectedRevision: 0, acquire: [take(background, build)] }, owner.token).expect(200);
+    const one = await read();
+    expect(one.entity.senses).toEqual(['darkvision 60 ft.']);
+    const withDwarf = { ...one.build, species: pcBuildOrigin(dwarf) };
+    await save({ build: withDwarf, expectedRevision: one.revisions.build, acquire: [take(dwarf, withDwarf)] }, owner.token).expect(200);
+    const both = await read();
+    expect(both.entity.senses).toEqual(['darkvision 120 ft.']);
+    const change = resolveChangePlan(both, { kind: 'species' }, new Map([[background.id, background], [dwarf.id, dwarf]]));
+    await save({ build: change.build, entity: change.entity, expectedRevision: both.revisions.build }, owner.token).expect(200);
+    const cleared = await read();
+    expect(cleared.entity.senses).toEqual(['darkvision 60 ft.']);
+    await save({ build: cleared.build, expectedRevision: cleared.revisions.build, acquire: [take(keen, cleared.build)] }, owner.token).expect(200);
+    const added = await read();
+    expect(added.entity.senses).toEqual(['darkvision 120 ft.']);
+    await edit(background.id, { metadata: { senses: { darkvision: 90 } } });
+    const forged = { ...added.build.background!, applied: ['trait.invalid'] };
+    await save({ build: { ...added.build, background: forged }, expectedRevision: added.revisions.build }, owner.token).expect(200);
+    const stored = await read();
+    expect(stored.entity.senses).toEqual(['darkvision 120 ft.']);
+    await command({ kind: 'refreshOrigin', originRef: 'background', expected: { build: stored.revisions.build },
+      keys: take(await detail(background.id), stored.build).keys }).expect(200);
+    const refreshed = await read();
+    expect(refreshed.entity.senses).toEqual(['darkvision 150 ft.']);
+    await save({ build: { ...refreshed.build, features: [] }, expectedRevision: refreshed.revisions.build }, owner.token).expect(200);
+    expect((await read()).entity.senses).toEqual(['darkvision 90 ft.']);
+  });
+});

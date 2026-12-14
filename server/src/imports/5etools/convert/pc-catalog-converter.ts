@@ -1002,8 +1002,11 @@ function normalizeDefenses(raw: UpstreamRecord, { row, unsupported }: NormalizeC
           const name = text(group.name);
           return name && from.includes(PLANAR_INFUSION[name]) ? [{ id: pcTrainingKey(name), label: name }] : [];
         });
-        if (alternatives.length === from.length && alternatives.length === Object.keys(PLANAR_INFUSION).length) {
+        if (alternatives.length === from.length && new Set(alternatives.map(entry => entry.id)).size === Object.keys(PLANAR_INFUSION).length) {
           metadata.groups = [{ id: "planar-infusion", label: "Planar Infusion", alternatives }];
+          metadata.spellGroups = alternatives.map(({ id, label }) => ({
+            id: `cantrip-${id}`, label, branch: { groupId: "planar-infusion", alternativeId: id },
+          }));
           for (const { id, label } of alternatives) {
             defenses.push({ category, value: PLANAR_INFUSION[label], branch: { groupId: "planar-infusion", alternativeId: id } });
           }
@@ -1105,7 +1108,8 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
         const visit = (value: unknown, path: string) => {
           if (typeof value === "string") {
             const spell = suggestion(value, "PHB");
-            if (spell) suggestions.push({ ...spell, group: groupName, level, mode });
+            const packageId = planar && row.content.metadata.spellGroups?.find(entry => entry.label === groupName)?.id;
+            if (spell) suggestions.push({ ...spell, group: groupName, level, mode, ...(packageId ? { spellGrant: { groupId: packageId } } : {}) });
           } else if (Array.isArray(value)) {
             value.forEach((child, position) => visit(child, `${path}-${position + 1}`));
           } else if (isRecord(value)) {
