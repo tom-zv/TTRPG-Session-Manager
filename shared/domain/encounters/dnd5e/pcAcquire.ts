@@ -676,49 +676,57 @@ export function pcParentGrants(option: PcCatalogOptionDetail): {
 }
 
 /**
- * The lineage a species plan reads: the one picked in `selections`, else the one the build holds for its choice. `known`
- * when that is none, or its detail is in `options`.
+ * The lineages a species' plan reads, for their details: the one picked in `selections`, else the one held for its lineage
+ * choice (`from`), then the lineage of a held lineage answered on its feature (SCAG's Fleet of Foot under Wood Elf
+ * Descent, which a feature's pick holds as its answer), and so on while the build holds that one as a feature too.
  */
-function speciesLineage(
-  species: PcCatalogOptionDetail, build: PcBuild, selections: readonly PcFeatureChoice[] | undefined, options: ReadonlyMap<number, PcCatalogOptionDetail> | undefined,
-): { detail?: PcCatalogOptionDetail; known: boolean } {
-  const [picked] = pcSpeciesLineageIds(species, build, selections);
-  if (picked === undefined) return { known: true };
-  const detail = options?.get(picked);
-  return detail?.kind === "lineage" ? { detail, known: true } : { known: false };
-}
-
-/** The lineage a species' plan reads, for its detail: picked in `selections`, else held for its lineage choice (`from`). */
 export function pcSpeciesLineageIds(species: PcCatalogOptionDetail, build: PcBuild, selections?: readonly PcFeatureChoice[]): number[] {
   const choice = species.choices.find(entry => entry.kind === "lineage");
   if (!choice) return [];
-  const picked = selections?.find(answer => answer.key === choice.key)?.selections[0]?.catalogId;
-  if (picked !== undefined) return [picked];
-  if (build.species?.catalogId !== species.id) return [];
-  return build.features.flatMap(feature => feature.from?.ref === "species" && feature.from.choice === choice.key && feature.source.catalogId !== undefined
-    ? [feature.source.catalogId] : []).slice(0, 1);
+  const held = build.species?.catalogId === species.id
+    ? build.features.find(feature => feature.from?.ref === "species" && feature.from.choice === choice.key && feature.source.catalogId !== undefined) : undefined;
+  const direct = selections?.find(answer => answer.key === choice.key)?.selections[0]?.catalogId ?? held?.source.catalogId;
+  if (direct === undefined) return [];
+  const ids = [direct];
+  let feature = held?.source.catalogId === direct ? held : undefined;
+  while (feature && ids.length < 4) {
+    const nested = feature.choices.find(answer => answer.key === choice.key)?.selections[0]?.catalogId;
+    if (nested === undefined || ids.includes(nested)) break;
+    ids.push(nested);
+    const parent: PcFeature = feature;
+    feature = build.features.find(entry => entry !== parent && entry.source.catalogId === nested);
+  }
+  return ids;
+}
+
+/** The lineages the species plan reads, `known` when each one's detail is in `options` (none: no lineage). */
+function speciesLineage(
+  species: PcCatalogOptionDetail, build: PcBuild, selections: readonly PcFeatureChoice[] | undefined, options: ReadonlyMap<number, PcCatalogOptionDetail> | undefined,
+): { details: PcCatalogOptionDetail[]; known: boolean } {
+  const details = pcSpeciesLineageIds(species, build, selections).map(id => options?.get(id));
+  return details.every(detail => detail?.kind === "lineage") ? { details: details as PcCatalogOptionDetail[], known: true } : { details: [], known: false };
 }
 
 /** The species grants and choices replaced for this plan: by its lineage when known, else by the species' marks. */
 function speciesReplaced(species: PcCatalogOptionDetail, context: Pick<PcAcquireContext, "build" | "selections" | "options">): Set<string> {
   const lineage = speciesLineage(species, context.build, context.selections, context.options);
-  if (lineage.known) return new Set(lineage.detail?.metadata.replacesParentGrants ?? []);
+  if (lineage.known) return new Set(lineage.details.flatMap(detail => detail.metadata.replacesParentGrants ?? []));
   const origin = context.build.species?.catalogId === species.id ? context.build.species : undefined;
   return new Set((origin?.applied ?? []).flatMap(mark => replacedMark(mark)?.id ?? []));
 }
 
 /**
- * The build with its species' replaced marks matching `lineage` (none: no lineage). A grant newly replaced gives back the
+ * The build with its species' replaced marks matching its `lineages` (the chain it holds; none: no lineage). A grant newly replaced gives back the
  * points its increase applied (never below the base score, or the score when already lower), and a replaced answer its
  * picks; a grant no longer replaced takes its points back. Training a replaced grant or answer gave is released by the
  * caller's claims. The server calls this after every save's acquisitions; the plan does on taking a lineage.
  */
 export function pcWithLineageReplacement(
-  state: { build: PcBuild; entity: PcAcquireEntity }, species: PcCatalogOptionDetail, lineage: PcCatalogOptionDetail | null,
+  state: { build: PcBuild; entity: PcAcquireEntity }, species: PcCatalogOptionDetail, lineages: readonly PcCatalogOptionDetail[],
 ): { build: PcBuild; entity: PcAcquireEntity } {
   const origin = state.build.species;
   if (!origin || origin.catalogId !== species.id) return state;
-  const now = new Set(lineage?.metadata.replacesParentGrants ?? []);
+  const now = new Set(lineages.flatMap(lineage => lineage.metadata.replacesParentGrants ?? []));
   const marks = new Map((origin.applied ?? []).flatMap(mark => {
     const parsed = replacedMark(mark);
     return parsed ? [[parsed.id, { mark, points: parsed.points }] as const] : [];
@@ -1745,7 +1753,7 @@ export function applyAcquireLines(
   // A species taken with its lineage, or given one, records what the lineage replaces (14b).
   if (option.kind === "species") {
     const lineage = speciesLineage(option, build, selections, new Map([...context.options ?? [], ...data.options]));
-    if (lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.detail ?? null));
+    if (lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details));
   }
   return { build: withoutPoolLinks(build, lostBuiltInPools(context.build, build)), entity };
 }

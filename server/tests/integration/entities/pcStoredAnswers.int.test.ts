@@ -3,12 +3,12 @@ import { describe, expect, test } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcOrigin, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
-import { pcBuildOrigin, pcBuildOrigins, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcAcquireChoices, pcBranchChoices, pcBuildOrigin, pcBuildOrigins, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
-import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
+import { createSourceFilter, type SourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { pcBuilderRealInputs } from '../../fixtures/5eToolsPcBuilder.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -286,5 +286,256 @@ describe('every key of a stored origin, through each place that copies one', () 
       { key: 'lineage', selections: [expect.not.objectContaining({ catalogId: expect.anything() })] }, accepted('perception', 'Perception'),
     ]);
     expect(redacted.background).toEqual(before.background);
+  });
+});
+
+// Step 14b: exclusive packages and lineage overwrites, through player PUTs on the HTTP stack. The records are the pinned
+// 5etools ones (01b77a4f: backgrounds.json RHW Haunted One, BMT Rewarded, ERLW House Agent; races.json PHB Dragonborn,
+// EGW Draconblood, PHB Half-Elf, SCAG Wood Elf Descent, PHB Elf and High Elf), trimmed to the fields the importer reads.
+const feat14b = (name: string, source: string, extra: Record<string, unknown> = {}) => ({ name, source, entries: [name], ...extra });
+const inputs14b = () => ({
+  classFiles: [], optionalFeatures: { optionalfeature: [] },
+  itemsBase: { baseitem: [{ name: 'Lute', source: 'PHB', type: 'INS' }] },
+  items: { item: [{ name: 'Dice Set', source: 'PHB', type: 'GS' }, { name: 'Playing Card Set', source: 'PHB', type: 'GS' }] },
+  feats: { feat: [
+    ...['Lucky', 'Magic Initiate', 'Skilled'].flatMap(name => [feat14b(name, 'PHB', { reprintedAs: [`${name}|XPHB`] }), feat14b(name, 'XPHB', { category: 'O' })]),
+    feat14b('Survivor', 'RHW', { category: 'O' }), feat14b('Gift of the Depths', 'VRGR', { category: 'DG' }),
+  ] },
+  backgrounds: { background: [
+    { name: 'Haunted One', source: 'RHW', edition: 'one', feats: [{ 'survivor|rhw': true }, { anyFromCategory: { category: ['DG'] } }],
+      skillProficiencies: [{ arcana: true, survival: true }] },
+    { name: 'Rewarded', source: 'BMT', feats: [{ 'lucky|phb': true }, { 'magic initiate|phb': true }, { 'skilled|phb': true }],
+      skillProficiencies: [{ insight: true, persuasion: true }], fromFeature: { feats: true } },
+    { name: 'House Agent', source: 'ERLW', reprintedAs: ['House Agent|EFA'], skillProficiencies: [{ investigation: true, persuasion: true }],
+      toolProficiencies: [{ "alchemist's supplies": true, "tinker's tools": true }, { anyGamingSet: 1, 'vehicles (land)': true }, { "brewer's supplies": true, "cook's utensils": true },
+        { "alchemist's supplies": true, 'herbalism kit': true }, { "tinker's tools": true, "thieves' tools": true }, { 'vehicles (water)': true, 'vehicles (air)': true, "navigator's tools": true },
+        { "thieves' tools": true, 'disguise kit': true }, { 'disguise kit': true, anyMusicalInstrument: 1 }, { "calligrapher's supplies": true, 'forgery kit': true },
+        { "thieves' tools": true, anyGamingSet: 1 }, { "poisoner's kit": true, anyMusicalInstrument: 1 }, { 'vehicles (land)': true, 'herbalism kit': true }] },
+  ] },
+  races: {
+    race: [
+      { name: 'Dragonborn', source: 'PHB', size: ['M'], speed: 30, ability: [{ str: 2, cha: 1 }], entries: [{ name: 'Breath Weapon', entries: ['Exhale.'] }] },
+      { name: 'Half-Elf', source: 'PHB', size: ['M'], speed: 30, darkvision: 60, skillProficiencies: [{ any: 2 }], entries: [{ name: 'Fey Ancestry', entries: ['Charm.'] }] },
+      { name: 'Elf', source: 'PHB', size: ['M'], speed: 30, ability: [{ dex: 2 }], skillProficiencies: [{ perception: true }], entries: [{ name: 'Trance', entries: ['Rest.'] }] },
+    ],
+    subrace: [
+      { name: 'Draconblood', source: 'EGW', raceName: 'Dragonborn', raceSource: 'PHB', ability: [{ int: 2, cha: 1 }], darkvision: 60, overwrite: { ability: true },
+        entries: [{ name: 'Forceful Presence', entries: ['Advantage.'] }] },
+      { name: 'Variant; Wood Elf Descent', source: 'SCAG', raceName: 'Half-Elf', raceSource: 'PHB', skillProficiencies: [{ any: 2 }], overwrite: { skillProficiencies: true },
+        entries: [{ type: 'inset', name: 'Variant Feature (Choose 1)', entries: [{ type: 'entries', name: 'Fleet of Foot', entries: ['35 feet.'] }] }],
+        _versions: [{ name: 'Variant; Wood Elf Descent; Fleet of Foot', source: 'SCAG', speed: 35, skillProficiencies: null,
+          _mod: { entries: { mode: 'replaceArr', replace: 'Variant Feature (Choose 1)', items: { name: 'Variant Feature; Fleet of Foot', type: 'entries', entries: ['Your base walking speed increases to 35 feet.'] } } } }] },
+      { name: 'High', source: 'PHB', raceName: 'Elf', raceSource: 'PHB', ability: [{ int: 1 }], overwrite: { languageProficiencies: true }, entries: [{ name: 'Cantrip', entries: ['A cantrip.'] }] },
+    ],
+  },
+});
+
+async function packages(filter: SourceFilter) {
+  const plan = buildPcCatalogImportPlan(inputs14b(), filter);
+  expect(plan.invalid).toEqual([]);
+  expect((await import5eToolsPcCatalog(plan, { revision: 'packages', mode: 'upsert', continueOnError: false, force: false })).failed).toEqual([]);
+  const http = createHttpAgent();
+  const [gm, player] = await Promise.all([createGm(), createPlayer()]);
+  const campaign = await createCampaign(gm.user, { members: [player.user] });
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id, kind, name FROM dnd5e.pc_catalog_options WHERE deleted_at IS NULL');
+  const idOf = (kind: string, name: string) => rows.find(entry => entry.kind === kind && entry.name === name)?.id as number | undefined;
+  const options = '/api/dnd5e/pc-options';
+  /** The option as the player reads it. */
+  const detail = async (kind: string, name: string) =>
+    (await asToken(http.get(`${options}/${idOf(kind, name)}?campaignId=${campaign.id}`), player.token).expect(200)).body as PcCatalogOptionDetail;
+  const { templateId: id } = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+    name: 'Corrin', size: 'medium', ac: 12, hp: 8, speed: 30, imageUrl: null, abilityScores: { str: 8, dex: 14, con: 12, int: 15, wis: 13, cha: 10 },
+  }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+  const url = (path = '') => `/api/dnd5e/entities/${id}/pc-sheet${path}?campaignId=${campaign.id}`;
+  const read = async () => (await asToken(http.get(url()), player.token).expect(200)).body as PcSheet;
+  /** A player's PUT. */
+  const put = (body: object) => asToken(http.put(url('/build')), player.token).send(body);
+  const save = async (body: object) => {
+    const response = await put(body);
+    expect(response.body.details ?? []).toEqual([]);
+    expect(response.status).toBe(200);
+    return response.body as PcSheet;
+  };
+  /** What the client sends after its preview: the answers and every line they reach, increases ticked. */
+  const request = (option: PcCatalogOptionDetail, sheet: PcSheet, build: PcBuild, selections: PcFeatureChoice[], lineages: PcCatalogOptionDetail[] = []): PcAcquireRequest => ({
+    optionId: option.id, ...(selections.length ? { selections } : {}),
+    keys: resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel: 1, selections, options: new Map(lineages.map(entry => [entry.id, entry])) })
+      .lines.filter(line => line.apply && !line.alreadyPresent && (!line.unticked || line.unticked === 'abilityIncrease')).map(line => line.key),
+  });
+  const pick = (key: string, value: string, label = value): PcFeatureChoice => ({ key, selections: [{ key: value, label }] });
+  const linked = (key: string, target: PcCatalogOptionDetail): PcFeatureChoice => ({ key, selections: [{ key: `new-${target.id}`, label: target.name, catalogId: target.id }] });
+  /** Takes the background with these answers, as Origin's Confirm does. */
+  const takeBackground = async (background: PcCatalogOptionDetail, selections: PcFeatureChoice[], sheet?: PcSheet) => {
+    const first = sheet ?? await read();
+    const build: PcBuild = { ...first.build, background: first.build.background?.catalogId === background.id ? first.build.background : pcBuildOrigin(background) };
+    return put({ expectedRevision: first.revisions.build, build, acquire: [request(background, first, build, selections)] });
+  };
+  const hide = (kind: string, name: string) => asToken(http.put(`${options}/${idOf(kind, name)}/visibility`), gm.token).send({ hidden: true }).expect(200);
+  const create = async (input: object) => (await asToken(http.post(options), gm.token).send({ placement: 'global', ...input }).expect(201)).body as PcCatalogOptionDetail;
+  return { read, put, save, request, pick, linked, detail, takeBackground, hide, create };
+}
+const XPHB_DEFAULT = () => createSourceFilter({});
+const EVERY_SOURCE = () => createSourceFilter({ exclude: [], includeReprinted: true });
+const ok = (response: { status: number; body: unknown }) => {
+  expect((response.body as { details?: unknown }).details ?? []).toEqual([]);
+  expect(response.status).toBe(200);
+  return response.body as PcSheet;
+};
+const feats = (sheet: PcSheet) => sheet.build.features.filter(feature => feature.category === 'feat').map(feature => [feature.name, feature.from]);
+
+describe('exclusive background packages (14b)', () => {
+  test('Rewarded on the XPHB default import offers no feat and grants none; a forged package is refused and writes nothing', async () => {
+    const { read, detail, takeBackground, pick } = await packages(XPHB_DEFAULT());
+    const rewarded = await detail('background', 'Rewarded');
+    expect(rewarded.choices.filter(choice => choice.branch)).toEqual([]);
+    expect(pcBranchChoices(rewarded)).toEqual([expect.objectContaining({ key: 'branch.feats', values: [] })]);
+    const taken = ok(await takeBackground(rewarded, []));
+    expect(feats(taken)).toEqual([]);
+    expect(taken.build.skills).toMatchObject({ insight: { rank: 'proficient' }, persuasion: { rank: 'proficient' } });
+
+    const forged = await takeBackground(rewarded, [pick('branch.feats', 'feats-1')], taken);
+    expect(forged.status).toBe(400);
+    expect(forged.body.details).toEqual([expect.objectContaining({ path: 'acquire.0.selections.0.selections.0.key' })]);
+    expect((await read()).revisions.build).toBe(taken.revisions.build);
+  });
+
+  test('Rewarded with PHB imported asks one question; Magic Initiate comes alone; a second package, two at once or a hidden feat are refused', async () => {
+    const { read, detail, takeBackground, pick, linked, hide } = await packages(EVERY_SOURCE());
+    const rewarded = await detail('background', 'Rewarded');
+    const sheet = await read();
+    const asked = pcAcquireChoices(rewarded, { build: { ...sheet.build, background: pcBuildOrigin(rewarded) }, characterLevel: 1 });
+    expect(asked.map(choice => [choice.key, 'values' in choice ? choice.values.map(value => value.label) : []]))
+      .toEqual([['branch.feats', ['Lucky', 'Magic Initiate', 'Skilled']]]);
+
+    const twice = await takeBackground(rewarded, [{ key: 'branch.feats', selections: [{ key: 'feats-1', label: 'Lucky' }, { key: 'feats-2', label: 'Magic Initiate' }] }]);
+    expect(twice.status).toBe(400);
+    const taken = ok(await takeBackground(rewarded, [pick('branch.feats', 'feats-2')]));
+    expect(feats(taken)).toEqual([['Magic Initiate', { ref: 'background', choice: 'feats-2' }]]);
+    expect(taken.build.background?.choices).toEqual([{ key: 'branch.feats', selections: [{ key: 'feats-2', label: 'Magic Initiate' }] }]);
+
+    // A pick of another package beside the stored one, and its feat line, are refused.
+    const lucky = await detail('feat', 'Lucky');
+    const second = await takeBackground(rewarded, [linked('feats-1', lucky)], taken);
+    expect(second.status).toBe(400);
+    expect(second.body.details).toEqual([expect.objectContaining({ path: 'acquire.0.selections.0.key', message: "Choose this option's package first." })]);
+    expect(feats(await read())).toEqual([['Magic Initiate', { ref: 'background', choice: 'feats-2' }]]);
+
+    await hide('feat', 'Lucky');
+    const seen = await detail('background', 'Rewarded');
+    expect(pcBranchChoices(seen)[0]).toMatchObject({ values: [{ value: 'feats-2' }, { value: 'feats-3' }] });
+    const hidden = await takeBackground(seen, [pick('branch.feats', 'feats-1')], await read());
+    expect(hidden.status).toBe(400);
+  });
+
+  test('Haunted One offers Survivor or a Dark Gift: the Dark Gift package asks its feat and never grants Survivor', async () => {
+    const { detail, takeBackground, pick } = await packages(XPHB_DEFAULT());
+    const haunted = await detail('background', 'Haunted One');
+    expect(pcBranchChoices(haunted)[0]).toMatchObject({ values: [{ value: 'feats-1', label: 'Survivor' }, { value: 'feats-2', label: 'Dark Gift of your choice' }] });
+    const taken = ok(await takeBackground(haunted, [pick('branch.feats', 'feats-2')]));
+    expect(feats(taken)).toEqual([]);
+    expect(pcAcquireChoices(haunted, { build: taken.build, characterLevel: 1 }).map(choice => choice.key)).toEqual(['branch.feats', 'feats-2']);
+  });
+
+  test('House Agent: Cannith gives its two tools; switching to Orien gives them up for Deneith\'s package, keeps the skills, and a reload agrees', async () => {
+    const { read, detail, takeBackground, pick } = await packages(EVERY_SOURCE());
+    const agent = await detail('background', 'House Agent');
+    expect(agent.metadata.groups?.[0].alternatives).toHaveLength(13);
+    const cannith = ok(await takeBackground(agent, [pick('branch.house', 'cannith')]));
+    expect(cannith.build.training.tools).toEqual(["Alchemist's Supplies", "Tinker's Tools"]);
+
+    const gaming = agent.choices.find(choice => choice.key === 'tool-orien-anyGamingSet');
+    const dice = gaming && 'values' in gaming ? gaming.values.find(value => value.label === 'Dice Set') : undefined;
+    expect(dice).toBeDefined();
+    const orien = ok(await takeBackground(agent, [pick('branch.house', 'orien'), pick('tool-orien-anyGamingSet', dice!.value, dice!.label)], cannith));
+    expect(orien.build.training.tools).toEqual(['Vehicles (Land)', 'Dice Set']);
+    expect(orien.build.skills).toMatchObject({ investigation: { rank: 'proficient' }, persuasion: { rank: 'proficient' } });
+    const reloaded = await read();
+    expect(reloaded.build.training.tools).toEqual(['Vehicles (Land)', 'Dice Set']);
+    expect(reloaded.build.background?.choices?.map(choice => choice.key)).toEqual(['branch.house', 'tool-orien-anyGamingSet']);
+  });
+});
+
+describe('a lineage that overwrites its species (14b)', () => {
+  test('Draconblood keeps Dragonborn\'s STR +2 out; removing the lineage gives INT +2 back and takes STR +2, while High Elf stays additive', async () => {
+    const { read, save, detail, request, linked } = await packages(EVERY_SOURCE());
+    const [dragonborn, draconblood] = [await detail('species', 'Dragonborn'), await detail('lineage', 'Draconblood')];
+    const first = await read();
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(dragonborn) };
+    const taken = await save({ expectedRevision: first.revisions.build, build, acquire: [
+      request(dragonborn, first, build, [linked('lineage', draconblood)], [draconblood]), request(draconblood, first, build, []),
+    ] });
+    expect(taken.entity.abilityScores).toMatchObject({ str: 8, int: 17, cha: 11 });
+    expect(taken.build.species?.applied).toEqual(expect.arrayContaining(['fixed.cha', 'replaced.ability-str']));
+    expect(taken.build.species?.applied).not.toContain('fixed.str');
+
+    const removed = await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: taken.build.features.filter(feature => feature.source.catalogId !== draconblood.id) } });
+    expect(removed.entity.abilityScores).toMatchObject({ str: 10, int: 15, cha: 11 });
+    expect(removed.build.species?.applied).toEqual(expect.arrayContaining(['fixed.cha', 'fixed.str']));
+    expect(removed.build.species?.applied?.some(mark => mark.startsWith('replaced.'))).toBe(false);
+
+    const [elf, high] = [await detail('species', 'Elf'), await detail('lineage', 'High')];
+    const lines = resolveAcquirePlan(elf, { build: { ...removed.build, species: pcBuildOrigin(elf) }, characterLevel: 1, selections: [linked('lineage', high)], options: new Map([[high.id, high]]) }).lines;
+    expect(lines.map(line => line.label)).toEqual(expect.arrayContaining(['DEX +2', 'Perception']));
+    expect(high.metadata.replacesParentGrants).toBeUndefined();
+  });
+
+  test('Fleet of Foot picked on a held Half-Elf\'s Wood Elf Descent gives up its Skill Versatility picks; clearing the pick asks them again', async () => {
+    const { read, save, detail, request, linked } = await packages(EVERY_SOURCE());
+    const [halfElf, descent, fleet] = [await detail('species', 'Half-Elf'), await detail('lineage', 'Variant – Wood Elf Descent'),
+      await detail('lineage', 'Variant – Wood Elf Descent – Fleet of Foot')];
+    expect(fleet.metadata.replacesParentGrants).toEqual(['skill-1']);
+    const skills: PcFeatureChoice = { key: 'skill-1', selections: [{ key: 'arcana', label: 'Arcana' }, { key: 'stealth', label: 'Stealth' }] };
+    const first = await read();
+    const build: PcBuild = { ...first.build, species: pcBuildOrigin(halfElf) };
+    const held = await save({ expectedRevision: first.revisions.build, build, acquire: [request(halfElf, first, build, [skills])] });
+    expect(held.build.skills).toMatchObject({ arcana: { rank: 'proficient' }, stealth: { rank: 'proficient' } });
+
+    // The Descent through the species' lineage choice replaces nothing; Fleet of Foot, answered on the Descent, does.
+    const descended = await save({ expectedRevision: held.revisions.build, build: held.build, acquire: [request(halfElf, held, held.build, [linked('lineage', descent)], [descent])] });
+    expect(descended.build.skills).toMatchObject({ arcana: { rank: 'proficient' }, stealth: { rank: 'proficient' } });
+    expect(descended.build.species?.applied ?? []).not.toContain('replaced.skill-1');
+    const lineaged = await save({ expectedRevision: descended.revisions.build, build: descended.build, acquire: [request(descent, descended, descended.build, [linked('lineage', fleet)], [fleet])] });
+    expect(lineaged.build.skills.arcana?.rank ?? 'none').toBe('none');
+    expect(lineaged.build.skills.stealth?.rank ?? 'none').toBe('none');
+    expect(lineaged.build.species?.choices?.map(choice => choice.key)).toEqual(['lineage']);
+    expect(lineaged.build.species?.applied).toContain('replaced.skill-1');
+    // A feature shows its own picks: Fleet of Foot is held as the Descent's answer.
+    expect(lineaged.build.features.find(feature => feature.source.catalogId === descent.id)?.choices[0]?.selections[0]?.catalogId).toBe(fleet.id);
+
+    // Clearing the Descent's pick gives the replacement back: Skill Versatility is asked again.
+    const cleared = await save({ expectedRevision: lineaged.revisions.build, build: { ...lineaged.build,
+      features: lineaged.build.features.map(feature => feature.source.catalogId === descent.id ? { ...feature, choices: [] } : feature) } });
+    expect(cleared.build.species?.applied ?? []).not.toContain('replaced.skill-1');
+    expect(pcAcquireChoices(halfElf, { build: cleared.build, characterLevel: 1 }).map(choice => choice.key)).toContain('skill-1');
+  });
+});
+
+describe('points a removed feature gave come back once (14b, 14-R1)', () => {
+  test('a direct removal gives back a fixed increase and a plain ability answer, beside an unrelated lowering in the same save', async () => {
+    const { read, save, request, create } = await packages(XPHB_DEFAULT());
+    const values = ['str', 'dex'].map(value => ({ value, label: value.toUpperCase() }));
+    const boon = await create({ kind: 'feat', name: 'Plain Boon', description: 'A boon.', metadata: { abilityIncreases: [{ ability: 'dex', amount: 1 }] },
+      choices: [{ key: 'boost', label: 'Increase', kind: 'ability', count: 1, amount: 1, values }] });
+    const first = await read();
+    const taken = await save({ expectedRevision: first.revisions.build, build: first.build, acquire: [request(boon, first, first.build, [{ key: 'boost', selections: [{ key: 'str', label: 'STR' }] }])] });
+    expect(taken.entity.abilityScores).toMatchObject({ str: 9, dex: 15, con: 12 });
+
+    const removed = await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: [] },
+      entity: { abilityScores: { ...taken.entity.abilityScores, con: 11 } } });
+    expect(removed.entity.abilityScores).toMatchObject({ str: 8, dex: 14, con: 11 });
+  });
+
+  test('an award removed with its ability lowered by less than it gave loses only the rest: 8 +2 is 10, sent as 9, saved as 8', async () => {
+    const { read, save, request, create } = await packages(XPHB_DEFAULT());
+    const values = ['str', 'dex'].map(value => ({ value, label: value.toUpperCase() }));
+    const award = await create({ kind: 'feat', name: 'Heavy Award', description: 'An award.',
+      choices: [{ key: 'boost', label: 'Increase', kind: 'ability', count: 1, amount: 2, ceiling: 20, values }] });
+    const first = await read();
+    const taken = await save({ expectedRevision: first.revisions.build, build: first.build, acquire: [request(award, first, first.build, [{ key: 'boost', selections: [{ key: 'str', label: 'STR' }] }])] });
+    expect(taken.entity.abilityScores.str).toBe(10);
+
+    const removed = await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: [] },
+      entity: { abilityScores: { ...taken.entity.abilityScores, str: 9 } } });
+    expect(removed.entity.abilityScores.str).toBe(8);
   });
 });

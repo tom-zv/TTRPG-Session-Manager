@@ -1424,13 +1424,15 @@ describe("lineage replacement (14b)", () => {
   const dragonborn = option(230, "species", "Dragonborn", {
     metadata: { abilityIncreases: [{ ability: "str", amount: 2, grantId: "ability-str" }, { ability: "cha", amount: 1 }] }, choices: [lineageChoice([draconblood])],
   });
+  // As imported: Fleet of Foot is a lineage of SCAG's Wood Elf Descent, itself the Half-Elf's lineage.
   const fleet = option(241, "lineage", "Variant – Wood Elf Descent – Fleet of Foot", { metadata: { speeds: { walk: 35 }, replacesParentGrants: ["skill-1"] } });
+  const descent = option(242, "lineage", "Variant – Wood Elf Descent", { choices: [lineageChoice([fleet])] });
   const skills = [{ value: "arcana", label: "Arcana" }, { value: "history", label: "History" }, { value: "stealth", label: "Stealth" }];
-  const halfElf = option(240, "species", "Half-Elf", { choices: [{ kind: "skill", key: "skill-1", label: "Choose skill proficiencies", count: 2, values: skills }, lineageChoice([fleet])] });
+  const halfElf = option(240, "species", "Half-Elf", { choices: [{ kind: "skill", key: "skill-1", label: "Choose skill proficiencies", count: 2, values: skills }, lineageChoice([descent])] });
   const highElf = option(251, "lineage", "High", { metadata: { abilityIncreases: [{ ability: "int", amount: 1 }] } });
   const elf = option(250, "species", "Elf", { metadata: { abilityIncreases: [{ ability: "dex", amount: 2 }], proficiencies: [{ kind: "skill", value: "perception", label: "Perception" }] },
     choices: [lineageChoice([highElf])] });
-  const options = new Map([draconblood, fleet, highElf].map(entry => [entry.id, entry]));
+  const options = new Map([draconblood, fleet, descent, highElf].map(entry => [entry.id, entry]));
   const species = (detail: PcCatalogOptionDetail, patch: Partial<PcBuild["species"] & object> = {}): PcBuild =>
     ({ ...initialPcBuild(entity), originScores: { method: "manual", base: { str: 10, dex: 14, con: 12, int: 10, wis: 16, cha: 10 } }, species: { name: detail.name, catalogId: detail.id, choices: [], ...patch } });
   const lineageOf = (target: PcCatalogOptionDetail): PcFeatureChoice => ({ key: "lineage", selections: [{ key: "lineage", label: target.name, catalogId: target.id }] });
@@ -1447,29 +1449,35 @@ describe("lineage replacement (14b)", () => {
   test("a held Dragonborn given Draconblood gives back STR +2, keeps CHA +1, and takes it again when the lineage goes", () => {
     const held = species(dragonborn, { applied: ["fixed.str", "fixed.cha"] });
     const scores = { ...entity.abilityScores, str: 12, cha: 11 };
-    const replaced = pcWithLineageReplacement({ build: held, entity: { ...entity, abilityScores: scores } }, dragonborn, draconblood);
+    const replaced = pcWithLineageReplacement({ build: held, entity: { ...entity, abilityScores: scores } }, dragonborn, [draconblood]);
     expect(replaced.entity.abilityScores).toMatchObject({ str: 10, cha: 11 });
     expect(replaced.build.species?.applied).toEqual(["fixed.cha", "replaced.ability-str=2"]);
     // Without the lineage's detail, the marks keep STR out of the plan, its claims and its change plans.
     expect(increases(dragonborn, { ...replaced.build, features: [{ id: "f" as PcFeatureId, name: "Draconblood", category: "species", paragraphs: [], source: { name: "Draconblood", catalogId: draconblood.id }, choices: [], from: { ref: "species", choice: "lineage" } }] }))
       .toEqual(["CHA +1"]);
-    expect(pcWithLineageReplacement(replaced, dragonborn, draconblood)).toBe(replaced);
-    const restored = pcWithLineageReplacement(replaced, dragonborn, null);
+    expect(pcWithLineageReplacement(replaced, dragonborn, [draconblood])).toBe(replaced);
+    const restored = pcWithLineageReplacement(replaced, dragonborn, []);
     expect(restored.entity.abilityScores).toMatchObject({ str: 12, cha: 11 });
     expect(restored.build.species?.applied).toEqual(["fixed.cha", "fixed.str"]);
     // A score already lowered by hand is not taken below it, nor below the base.
-    const low = pcWithLineageReplacement({ build: held, entity: { ...entity, abilityScores: { ...scores, str: 9 } } }, dragonborn, draconblood);
+    const low = pcWithLineageReplacement({ build: held, entity: { ...entity, abilityScores: { ...scores, str: 9 } } }, dragonborn, [draconblood]);
     expect(low.entity.abilityScores.str).toBe(9);
   });
 
-  test("Fleet of Foot replaces Skill Versatility: the answer goes and the choice is not asked; without the lineage it is asked again", () => {
+  test("Fleet of Foot under Wood Elf Descent replaces Skill Versatility: the answer goes and the choice is not asked; without it it is asked again", () => {
     const answered = species(halfElf, { choices: [{ key: "skill-1", selections: [{ key: "arcana", label: "Arcana" }, { key: "stealth", label: "Stealth" }] }] });
     expect(pcAcquireChoices(halfElf, { build: answered, characterLevel: 1 }).map(choice => choice.key)).toEqual(["skill-1", "lineage"]);
-    expect(pcAcquireChoices(halfElf, { build: answered, characterLevel: 1, selections: [lineageOf(fleet)], options }).map(choice => choice.key)).toEqual(["lineage"]);
-    const replaced = pcWithLineageReplacement({ build: answered, entity }, halfElf, fleet);
+    // The Descent alone replaces nothing; with Fleet of Foot answered on its feature, the species' skill choice is not asked.
+    const withDescent = (choices: PcFeatureChoice[]): PcBuild => ({ ...answered, features: [{ id: "descent" as PcFeatureId, name: descent.name, category: "species", paragraphs: [],
+      source: { name: descent.name, catalogId: descent.id }, choices, from: { ref: "species", choice: "lineage" } }] });
+    expect(pcAcquireChoices(halfElf, { build: withDescent([]), characterLevel: 1, options }).map(choice => choice.key)).toEqual(["skill-1", "lineage"]);
+    expect(pcAcquireChoices(halfElf, { build: withDescent([lineageOf(fleet)]), characterLevel: 1, options }).map(choice => choice.key)).toEqual(["lineage"]);
+    // Without the details, the species' marks say the same once recorded.
+    const replaced = pcWithLineageReplacement({ build: withDescent([lineageOf(fleet)]), entity }, halfElf, [descent, fleet]);
+    expect(pcAcquireChoices(halfElf, { build: replaced.build, characterLevel: 1 }).map(choice => choice.key)).toEqual(["lineage"]);
     expect(replaced.build.species?.choices).toEqual([]);
     expect(replaced.build.species?.applied).toEqual(["replaced.skill-1"]);
-    const restored = pcWithLineageReplacement(replaced, halfElf, null);
+    const restored = pcWithLineageReplacement(replaced, halfElf, []);
     expect(restored.build.species?.applied).toBeUndefined();
     expect(pcAcquireChoices(halfElf, { build: restored.build, characterLevel: 1 }).map(choice => choice.key)).toEqual(["skill-1", "lineage"]);
   });

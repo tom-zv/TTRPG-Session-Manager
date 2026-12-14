@@ -942,10 +942,13 @@ export class BuildResolver {
     if (speciesId === undefined) return state;
     const species = await this.option(speciesId);
     if (species?.kind !== "species") return state;
-    const [lineageId] = pcSpeciesLineageIds(species, state.build);
-    const lineage = lineageId === undefined ? null : await this.option(lineageId);
-    if (lineageId !== undefined && lineage?.kind !== "lineage") return state;
-    return pcWithLineageReplacement(state, species, lineage);
+    const lineages: PcCatalogOptionDetail[] = [];
+    for (const id of pcSpeciesLineageIds(species, state.build)) {
+      const lineage = await this.option(id);
+      if (lineage?.kind !== "lineage") return state;
+      lineages.push(lineage);
+    }
+    return pcWithLineageReplacement(state, species, lineages);
   }
 
   /** The answers the stored character holds for this option at this owner: none outside a build save or for a new owner. */
