@@ -253,6 +253,48 @@ describe("PC option import planning", () => {
     expect(new Map(again.map(row => [row.key, row]))).toEqual(new Map([...shared, ...boons].map(row => [row.key, row])));
   });
 
+  test("both Wizard and Warlock printings and resolved WoW copies retain their separate spell awards", () => {
+    const wizard = {
+      name: "Wizard", casterProgression: "full", spellsKnownProgressionFixed: [6, 2],
+      spellsKnownProgressionFixedAllowLowerLevel: true, cantripProgression: [3, 3, 3, 4],
+    };
+    const warlock = {
+      name: "Warlock", casterProgression: "pact",
+      spellsKnownProgressionFixedByLevel: { 11: { 6: 1 }, 13: { 7: 1 }, 15: { 8: 1 }, 17: { 9: 1 } },
+    };
+    const data = { class: [
+      { ...wizard, source: "PHB", preparedSpells: "<$level$> + <$int_mod$>" },
+      { ...wizard, source: "XPHB", preparedSpellsProgression: [4, 5] },
+      { name: "Mage", source: "WoW", _copy: { name: "Wizard", source: "XPHB" } },
+      { ...warlock, source: "PHB", spellsKnownProgression: [2, 3] },
+      { ...warlock, source: "XPHB", preparedSpellsProgression: [2, 3] },
+      { name: "Warlock", source: "WoW", _copy: { name: "Warlock", source: "XPHB" } },
+      { ...wizard, name: "Partial", source: "HB", spellsKnownProgressionFixed: [6, 101], preparedSpellsProgression: [4] },
+      { ...warlock, name: "Broken", source: "HB", spellsKnownProgressionFixedByLevel: { 11: { 6: 1 }, 13: { 10: 1 } } },
+    ] };
+    const plan = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), classFiles: [{ file: "class/casters.json", data }],
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(plan.invalid).toEqual([]);
+    const rules = (name: string, source: string) => byName(plan.rows.filter(row => row.source === source), name, "class").content.metadata.spellcasting;
+    for (const source of ["PHB", "XPHB", "WoW"]) {
+      expect(rules(source === "WoW" ? "Mage" : "Wizard", source)).toMatchObject({
+        bookByLevel: [6, 2], allowLowerBookLevels: true, cantripsByLevel: [3, 3, 3, 4],
+        ...(source === "PHB" ? { countFormula: { ability: "int", levelFactor: 1 } } : { countByLevel: [4, 5] }),
+      });
+      expect(rules("Warlock", source)).toMatchObject({
+        progression: "pact", preparation: source === "PHB" ? "known" : "prepared", countByLevel: [2, 3],
+        fixedUnlocks: [
+          { level: 11, spellLevel: 6, count: 1 }, { level: 13, spellLevel: 7, count: 1 },
+          { level: 15, spellLevel: 8, count: 1 }, { level: 17, spellLevel: 9, count: 1 },
+        ],
+      });
+    }
+    expect(rules("Partial", "HB")).toEqual({ progression: "full", preparation: "prepared", cantripsByLevel: [3, 3, 3, 4], countByLevel: [4] });
+    expect(rules("Broken", "HB")).toEqual({ progression: "pact", preparation: "none" });
+    expect(plan.unsupported.map(item => item.label)).toEqual(expect.arrayContaining(["class:partial|hb", "class:broken|hb"]));
+  });
+
   test("maps class and subclass spellcasting progressions, tables, formulas, and custom slot rows", () => {
     const empty = { races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] } };
     const plan = buildPcCatalogImportPlan({

@@ -2,7 +2,7 @@ import {
   PC_CATALOG_KINDS,
   type PcCatalogChoice, type PcCatalogDefense, type PcCatalogEdition, type PcCatalogKind, type PcCatalogMetadata,
   type PcCatalogProficiency, type PcCatalogRelationKind, type PcCatalogResource, type PcCatalogSection,
-  type PcCatalogEquipmentSuggestion, type PcCatalogSpellcasting, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogValue,
+  type PcCatalogEquipmentSuggestion, type PcCatalogSpellcastingRules, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogValue,
   type PcProgressionTable,
 } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
@@ -1534,13 +1534,13 @@ function abilityCode(value: unknown): PcAbility | undefined {
   return code && Object.hasOwn(ABILITY_NAMES, code) ? code as PcAbility : undefined;
 }
 
-function progressionTable(value: unknown): PcProgressionTable | undefined {
+function progressionTable(value: unknown, max = 999): PcProgressionTable | undefined {
   if (!Array.isArray(value) || value.length < 1 || value.length > 20) return undefined;
-  const numbers = value.map(entry => integer(entry, 0, 999));
+  const numbers = Array.from(value, entry => integer(entry, 0, max));
   return numbers.every(entry => entry !== undefined) ? numbers : undefined;
 }
 
-function parsePreparedFormula(value: unknown): PcCatalogSpellcasting["countFormula"] | undefined {
+function parsePreparedFormula(value: unknown): PcCatalogSpellcastingRules["countFormula"] | undefined {
   const formula = text(value);
   if (!formula) return undefined;
   const terms = formula.split("+").map(part => part.trim()).filter(Boolean);
@@ -1582,11 +1582,23 @@ function extractCustomSlots(raw: UpstreamRecord, kind: PcCatalogKind): number[][
   return undefined;
 }
 
-function normalizeClassSpellcasting(
-  raw: UpstreamRecord, kind: PcCatalogKind, edition?: PcCatalogEdition,
-): PcCatalogSpellcasting | undefined {
+function fixedSpellUnlocks(value: unknown): PcCatalogSpellcastingRules["fixedUnlocks"] {
+  if (!isRecord(value)) return undefined;
+  const unlocks: NonNullable<PcCatalogSpellcastingRules["fixedUnlocks"]> = [];
+  for (const [at, awards] of Object.entries(value)) {
+    if (!/^(?:[1-9]|1\d|20)$/.test(at) || !isRecord(awards) || !Object.keys(awards).length) return undefined;
+    for (const [spell, amount] of Object.entries(awards)) {
+      const count = integer(amount, 1, PC_CATALOG_LIMITS.entries);
+      if (!/^[1-9]$/.test(spell) || !count || unlocks.length >= PC_CATALOG_LIMITS.level) return undefined;
+      unlocks.push({ level: Number(at), spellLevel: Number(spell), count });
+    }
+  }
+  return unlocks.length ? unlocks : undefined;
+}
+
+function normalizeClassSpellcasting(raw: UpstreamRecord, { row: { kind, edition }, unsupported }: NormalizeContext): PcCatalogSpellcastingRules | undefined {
   if (kind !== "class" && kind !== "subclass") return undefined;
-  let progression: PcCatalogSpellcasting["progression"] | undefined;
+  let progression: PcCatalogSpellcastingRules["progression"] | undefined;
   let roundUp: true | undefined;
   let slotsByLevel: number[][] | undefined;
   switch (text(raw.casterProgression)) {
@@ -1613,10 +1625,16 @@ function normalizeClassSpellcasting(
   const preparedTable = progressionTable(raw.preparedSpellsProgression);
   const preparedFormula = parsePreparedFormula(raw.preparedSpells);
   const knownTable = progressionTable(raw.spellsKnownProgression);
-  const preparation: PcCatalogSpellcasting["preparation"] = preparedTable || preparedFormula
+  const preparation: PcCatalogSpellcastingRules["preparation"] = preparedTable || preparedFormula
     ? "prepared" : knownTable ? "known" : "none";
   const countByLevel = preparedTable ?? (preparedFormula ? undefined : knownTable);
   const countFormula = preparedTable ? undefined : preparedFormula;
+  const bookByLevel = progressionTable(raw.spellsKnownProgressionFixed, PC_CATALOG_LIMITS.entries);
+  const allowLowerBookLevels = raw.spellsKnownProgressionFixedAllowLowerLevel;
+  const fixedUnlocks = fixedSpellUnlocks(raw.spellsKnownProgressionFixedByLevel);
+  if (raw.spellsKnownProgressionFixed !== undefined && !bookByLevel) unsupported("Invalid spellbook progression.");
+  if (allowLowerBookLevels !== undefined && (!bookByLevel || typeof allowLowerBookLevels !== "boolean")) unsupported("Invalid spellbook level permission.");
+  if (raw.spellsKnownProgressionFixedByLevel !== undefined && !fixedUnlocks) unsupported("Invalid fixed spell unlocks.");
   return {
     ...(ability ? { ability } : {}),
     progression,
@@ -1626,6 +1644,9 @@ function normalizeClassSpellcasting(
     preparation,
     ...(countByLevel ? { countByLevel } : {}),
     ...(countFormula ? { countFormula } : {}),
+    ...(bookByLevel ? { bookByLevel } : {}),
+    ...(bookByLevel && typeof allowLowerBookLevels === "boolean" ? { allowLowerBookLevels } : {}),
+    ...(fixedUnlocks ? { fixedUnlocks } : {}),
   };
 }
 
@@ -1752,7 +1773,7 @@ function normalizeRow(
   }
   const savingThrows = strings(raw.proficiency).filter(ability => Object.hasOwn(ABILITY_NAMES, ability));
   if (savingThrows.length) metadata.savingThrows = savingThrows;
-  const spellcasting = normalizeClassSpellcasting(raw, row.kind, row.edition);
+  const spellcasting = normalizeClassSpellcasting(raw, context);
   if (spellcasting) metadata.spellcasting = spellcasting;
   else {
     const spellcastingAbility = abilityCode(raw.spellcastingAbility);
