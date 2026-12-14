@@ -292,6 +292,58 @@ describe("a transfer into a folder renamed before it publishes", () => {
   });
 });
 
+/** Make removing a staged upload (`.upload-<uuid>.part`) fail with EIO; other removals still run. */
+function failStagedRemoval() {
+  const rm = fs.rm;
+  const attempts: string[] = [];
+  vi.spyOn(fs, "rm").mockImplementation(async (target, options) => {
+    if (/^\.upload-.*\.part$/.test(path.basename(String(target)))) {
+      attempts.push(String(target));
+      throw Object.assign(new Error("EIO: i/o error, rm"), { code: "EIO" });
+    }
+    return rm(target, options);
+  });
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  return { attempts, logged };
+}
+
+describe("a staged upload that cannot be removed", () => {
+  test("a committed upload still answers 201 with one row, and the cleanup error is logged", async () => {
+    const { agent, token } = await session();
+    const { attempts, logged } = failStagedRemoval();
+    await asToken(agent.post("/api/audio/files/upload"), token)
+      .field("folder_id", String(FOLDERS.MUSIC))
+      .attach("files", wav(1), { filename: "a.wav", contentType: "audio/wav" })
+      .attach("files", wav(2), { filename: "b.wav", contentType: "audio/wav" })
+      .expect(201);
+
+    // Both staged files were attempted before the answer, not just the first to fail.
+    expect(attempts).toHaveLength(2);
+    expect(logged).toHaveBeenCalledTimes(2);
+    expect((await fileRows()).map(({ rel_path }) => rel_path)).toEqual(["audio/music/a.wav", "audio/music/b.wav"]);
+  });
+
+  test("an original failure stays the reported error", async () => {
+    const { agent, token, scan } = await session();
+    await fs.mkdir(libraryPath("music/Battle"));
+    await scan();
+    const battle = (await folderId("Battle"))!;
+    const { attempts } = failStagedRemoval();
+    // The folder is renamed just before the publish, which then refuses with 409.
+    const withLock = libraryLockModel.withLibraryLock;
+    vi.spyOn(libraryLockModel, "withLibraryLock").mockImplementationOnce(async (task, options) => {
+      await folderService.updateFolder(battle, "Combat");
+      return withLock(task, options);
+    });
+    await asToken(agent.post("/api/audio/files/upload"), token)
+      .field("folder_id", String(battle))
+      .attach("files", wav(1), { filename: "a.wav", contentType: "audio/wav" })
+      .expect(409);
+    expect(attempts).toHaveLength(1);
+    expect(await fileRows()).toEqual([]);
+  });
+});
+
 describe("the library lock", () => {
   test("overlapping holders run one after the other, and a throwing task releases it", async () => {
     const events: string[] = [];

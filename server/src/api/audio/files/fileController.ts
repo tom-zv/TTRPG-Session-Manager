@@ -94,13 +94,9 @@ export const uploadAudioFiles = async (
   const files = (req.files ?? []) as Express.Multer.File[];
   const published: string[] = [];
   // These names belong to this request alone; files that were already there stay intact.
-  const removePublished = async () => {
-    await Promise.all(published.splice(0).map((filepath) => fs.promises.rm(filepath, { force: true })));
-  };
+  const removePublished = () => removeFiles(published.splice(0), "published upload");
   // Before answering: a client that lists or rescans the folder right away sees no staged file.
-  const removeStaged = async () => {
-    await Promise.all(files.map((file) => fs.promises.rm(file.path, { force: true })));
-  };
+  const removeStaged = () => removeFiles(files.map((file) => file.path), "staged upload");
   try {
     if (files.length === 0) {
       throw new ValidationError("No audio files uploaded");
@@ -165,6 +161,21 @@ export const uploadAudioFiles = async (
   await removeStaged();
   return res.status(201).json();
 };
+
+/**
+ * Remove files a request created, waiting for every attempt. A failed removal is logged and never
+ * thrown: it must neither turn a committed upload into a failure nor replace the original error.
+ */
+async function removeFiles(filepaths: string[], kind: string): Promise<void> {
+  const results = await Promise.allSettled(
+    filepaths.map((filepath) => fs.promises.rm(filepath, { force: true }))
+  );
+  results.forEach((result, index) => {
+    if (result.status === "rejected") {
+      console.error(`Failed to remove ${kind} file ${filepaths[index]}:`, result.reason);
+    }
+  });
+}
 
 /**
  * Download audio files from URLs
