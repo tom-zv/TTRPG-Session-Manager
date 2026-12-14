@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeature, PcManualPoolId, PcPoolDefinition, PcSkill } from "shared/DTO/pcSheets/types.js";
-import { pcExpertiseSkills } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcManualPoolId, PcPoolDefinition, PcSkill } from "shared/DTO/pcSheets/types.js";
+import { pcExpertiseSkills, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -11,7 +12,7 @@ import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import { configFromPool, namesUnavailableLink, removeFeature, replaceFeature, useBuildSave, type BuildSave } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
-import { expertiseAcquire, PcFeatureEditor } from "./PcFeatureEditor.js";
+import { PcFeatureEditor } from "./PcFeatureEditor.js";
 import { applyUses, featureManualPools, poolScaling, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeaturesTab.module.css";
@@ -46,6 +47,34 @@ function RemoveSection({ feature, onRemoved }: { feature: PcFeature; onRemoved: 
   );
 }
 
+const TRAINING_CHOICES: ReadonlySet<PcCatalogChoice["kind"]> = new Set(["skill", "expertise", "proficiency"]);
+
+/**
+ * The acquire request for a feature's changed training answers (02-R5, R6): the changed answers with the plan lines of
+ * their new picks, so the save applies and judges them on the server, which releases what a replaced pick gave.
+ */
+export function trainingAcquire(feature: PcFeature, option: PcCatalogOptionDetail, build: PcBuild, answers: readonly PcFeatureChoice[]): PcAcquireRequest | undefined {
+  const optionId = feature.source.catalogId;
+  if (optionId === undefined) return undefined;
+  const before = (key: string) => feature.choices.find(choice => choice.key === key);
+  const changed = answers.filter(answer => option.choices.some(definition => definition.key === answer.key && TRAINING_CHOICES.has(definition.kind))
+    && JSON.stringify(answer) !== JSON.stringify(before(answer.key)));
+  if (changed.length === 0) return undefined;
+  const lines = resolveAcquirePlan(option, {
+    build, characterLevel: pcTotalLevel(build), classId: feature.classId, featureId: feature.id, selections: [...answers],
+  }).lines;
+  const keys = changed.flatMap(answer => {
+    const prefix = `choice.${answer.key}.`;
+    const kept = new Set(before(answer.key)?.selections.map(selection => selection.key));
+    return lines.filter(line => line.apply && !line.alreadyPresent).flatMap(line => {
+      const detail = line.key.slice(line.key.indexOf(":", String(optionId).length + 1) + 1);
+      // A pick at Expertise has a second line, `<pick>.expertise`, which belongs to the same pick.
+      return detail.startsWith(prefix) && !kept.has(detail.slice(prefix.length).replace(/\.expertise$/, "")) ? [line.key] : [];
+    });
+  });
+  return { optionId, featureId: feature.id, selections: changed, keys };
+}
+
 /** A feature's choices as Features offers them: an Expertise choice lists the skills the character is proficient in, as at a stop (N2), and what it holds already (F3-R2). */
 function eligibleChoices(definitions: readonly PcCatalogChoice[], build: PcBuild, feature: PcFeature): PcCatalogChoice[] {
   const eligible = pcExpertiseSkills(build, `feature:${feature.id}`);
@@ -73,6 +102,7 @@ function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => 
   );
   if (!load || load.status === "error") return note("The catalog entry is not available, so its choices cannot be changed here.");
   if (load.status === "loading" || !load.data) return note("Loading choices…", "status");
+  const option = load.data;
   if (definitions.length === 0) return note("This option has no choices.");
   const value = drafts ?? draftsFromChoices(definitions, feature.choices);
   return (
@@ -86,7 +116,7 @@ function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => 
         setErrors(result.errors);
         if (Object.keys(result.errors).length > 0) return;
         setUnavailable(false);
-        const raised = expertiseAcquire(feature, definitions, result.choices);
+        const raised = trainingAcquire(feature, option, sheet.build, result.choices);
         const outcome = await save.save(build => replaceFeature(build, feature.id, current => ({ ...current, choices: result.choices })), {
           describe: () => `Choices for ${feature.name} saved.`,
         }, raised ? [raised] : undefined);

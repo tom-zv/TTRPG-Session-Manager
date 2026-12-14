@@ -107,3 +107,59 @@ describe("F3-R2: Expertise edited in Features", () => {
     expect(found.decisions.filter(decision => "source" in decision && decision.source === "Expertise")).toEqual([]);
   });
 });
+
+// 02-R5/R6: a changed skill or tool answer in Features is acquired with its new pick's line, so the save grants and judges
+// it like Expertise; the server releases what the replaced pick gave (pcAcquire.int.test.ts).
+describe("02-R5: a changed proficiency answer edited in Features", () => {
+  const SKILLED = realOption("feat", "Skilled");
+  const SKILLED_FEATURE = "feature-skilled" as PcFeatureId;
+  const pick = (skill: string) => ({ key: `skill:${skill}`, label: skill[0].toUpperCase() + skill.slice(1) });
+
+  function withSkilled(): PcSheet {
+    const sheet = realSheet("humanBard");
+    const skilled: PcFeature = {
+      id: SKILLED_FEATURE, name: SKILLED.name, source: { name: SKILLED.name, book: "XPHB", catalogId: SKILLED.id, catalogRevision: 1 },
+      category: "feat", level: 1, acquiredAtLevel: 1, paragraphs: [],
+      choices: [{ key: "skill-tool-language-1", selections: [pick("arcana"), pick("athletics"), pick("history")] }],
+    };
+    return reprojectSheet(sheet, { build: {
+      ...sheet.build, features: [...sheet.build.features, skilled],
+      skills: { ...sheet.build.skills, arcana: { rank: "proficient" }, athletics: { rank: "proficient" }, history: { rank: "proficient" } },
+    } });
+  }
+
+  function SkilledControls() {
+    const { sheet } = usePcSheetAdapter();
+    const { edit, choices, panel } = useFeatureEditing(sheet.build.features.find(feature => feature.id === SKILLED_FEATURE)!, () => {});
+    return <>{edit}{choices}{panel}</>;
+  }
+
+  test("replacing History with Medicine sends the new pick's line, and the save grants Medicine", async () => {
+    const user = userEvent.setup();
+    const options = realOptions();
+    const stored: { sheet?: PcSheet } = {};
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: realCatalog() }).adapter}><SkilledControls /></PcCatalogAdapterContext.Provider>,
+      { sheet: withSkilled(), saveBuild: (change, current) => {
+        const outcome = saveLocally(current, { ...change, build: acquireAsServer(change.build, current.entity, change.acquire ?? [], options) });
+        if (outcome.kind === "ok") stored.sheet = outcome.sheet;
+        return outcome;
+      } },
+    );
+    await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    const form = within(screen.getByRole("form", { name: "Edit choices for Skilled" }));
+    await user.click(form.getByRole("button", { name: /^History/ }));
+    await user.click(form.getByRole("button", { name: /^Medicine/ }));
+    await user.click(form.getByRole("button", { name: "Save choices" }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toEqual([{
+      optionId: SKILLED.id, featureId: SKILLED_FEATURE,
+      selections: [{ key: "skill-tool-language-1", selections: [
+        expect.objectContaining({ key: "skill:arcana" }), expect.objectContaining({ key: "skill:athletics" }), expect.objectContaining({ key: "skill:medicine" }),
+      ] }],
+      keys: [`${SKILLED.id}:skill:choice.skill-tool-language-1.skill:medicine`],
+    }]);
+    expect(stored.sheet!.build.skills.medicine?.rank).toBe("proficient");
+  });
+});
