@@ -595,7 +595,8 @@ describe('training ownership on the server (02 fix round 1)', () => {
     const answer = [pick('expertise-1', { key: 'tool:thieves-tools', label: "Thieves' Tools" })];
     // The feature carries its own answer and the request sends no selections (AcquireOptionForm).
     const featureId = 'feature-sneak' as PcFeatureId;
-    const { choices: _unused, ...source } = pcBuildOrigin(sneak);
+    const source = { ...pcBuildOrigin(sneak) };
+    delete source.choices;
     const carried: PcBuild = { ...first.build, features: [{ id: featureId, name: 'Sneak', category: 'feat', paragraphs: [], level: 1, acquiredAtLevel: 1, source, choices: answer }] };
     // The preview has no line for the pick, so the client ticks none.
     const carriedRefused = await save({ expectedRevision: 0, build: carried, acquire: [{ optionId: sneak.id, featureId, keys: [] }] }, owner.token).expect(400);

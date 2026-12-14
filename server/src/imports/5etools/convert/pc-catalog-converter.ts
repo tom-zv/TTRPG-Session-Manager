@@ -427,6 +427,8 @@ type NormalizeContext = {
   poolEdition?: PcCatalogEdition;
   /** The option's rendered rules text, which names a literal "other" language. */
   paragraphs: () => string[];
+  /** Its list items with a single `entry` ("Languages: Choose one of Elvish, Giant, or Kraul"), as `name entry`. */
+  itemLines: () => string[];
   inferSpellChoices: boolean;
   unsupported: (message: string) => void;
   invalid: (message: string) => void;
@@ -533,8 +535,11 @@ function typedValue(kind: PcCatalogProficiency["kind"], entry: string, context: 
 }
 
 /** A typed fallback for training the catalog cannot list: the answer is written to `kind` (design §2). */
-function manualTraining(context: NormalizeContext, key: string, kind: PcCatalogProficiency["kind"], count: number, label: string, text: string): void {
-  context.row.content.choices.push({ kind: "manual", key, label, text, training: { kind, count } });
+function manualTraining(
+  context: NormalizeContext, key: string, kind: PcCatalogProficiency["kind"], count: number, label: string, text: string, phase?: "starting" | "multiclass",
+): void {
+  // A class's starting or multiclass training is asked only in that context (02-R12).
+  context.row.content.choices.push({ kind: "manual", key, label, text, training: { kind, count }, ...(phase ? { context: phase } : {}) });
 }
 
 const LANGUAGE_FALLBACK = "Choose the other language this option names.";
@@ -557,7 +562,7 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
       ? Object.entries(entry).flatMap(([value, enabled]) => enabled === true && value !== "other" ? [value]
         : value === "choose" && isRecord(enabled) ? strings(enabled.from).filter(name => name !== "other") : [])
       : []) : [];
-    const other = () => otherLanguage(context.paragraphs(), listedLanguages);
+    const other = () => otherLanguage([...context.paragraphs(), ...context.itemLines()], listedLanguages);
     entries.forEach((entry, index) => {
       const add = (uid: string) => {
         const [value, source] = itemUid(uid);
@@ -583,7 +588,7 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
       // An optional rule (TCE firearms) is opt-in: nothing is granted, and the player can type it.
       if (entry.optional === true) {
         const name = text(entry.proficiency) ?? kind;
-        manualTraining(context, `${prefix}-optional`, kind, 1, `Optional ${name} proficiency`, `If your table uses it, add ${name} proficiency.`);
+        manualTraining(context, `${prefix}-optional`, kind, 1, `Optional ${name} proficiency`, `If your table uses it, add ${name} proficiency.`, phase);
         return;
       }
       for (const [value, enabled] of Object.entries(entry)) {
@@ -592,7 +597,7 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
           const name = other();
           if (name) proficiencies.push({ kind, value: pcTrainingKey(name), label: name });
           else {
-            manualTraining(context, `${prefix}-other`, "language", 1, "Other language", LANGUAGE_FALLBACK);
+            manualTraining(context, `${prefix}-other`, "language", 1, "Other language", LANGUAGE_FALLBACK, phase);
             context.unsupported("The \"other\" language is not named in the rules text.");
           }
         } else if (enabled === true) {
@@ -614,7 +619,16 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
             } else context.unsupported(`Unsupported ${kind} proficiency choice.`);
             continue;
           }
-          const named = isRecord(enabled) ? strings(enabled.from).flatMap(name => name !== "other" ? [name] : kind === "language" ? other() ?? [] : []) : [];
+          const from = isRecord(enabled) ? strings(enabled.from) : [];
+          // A listed "other" the text does not name leaves the list incomplete: the player types the pick (02-R8).
+          if (kind === "language" && from.includes("other") && !other()) {
+            const named = from.filter(name => name !== "other").map(titleLabel);
+            manualTraining(context, `${prefix}-other`, "language", count ?? 1, "Choose a language",
+              `Choose ${count ?? 1} of ${[...named, "the other language this option names"].join(", ")}.`, phase);
+            context.unsupported("The \"other\" language is not named in the rules text.");
+            continue;
+          }
+          const named = from.flatMap(name => name !== "other" ? [name] : kind === "language" ? other() ?? [] : []);
           const values = uniqueBy(named.flatMap(name => typedValue(kind, name, context) ?? []), entry => entry.value);
           if (count && values.length >= count) {
             context.row.content.choices.push({ kind: "proficiency", key: prefix, label: `Choose ${kind} proficiencies`, context: phase, count, values });
@@ -627,8 +641,8 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
           const count = integer(enabled) ?? 1;
           const text = `Choose ${typeof enabled === "number" ? `${enabled} ` : ""}${label.toLowerCase()} (${kind}).`;
           // A count of a kind the lists cannot name is typed by the player into that destination.
-          if (typeof enabled === "number") manualTraining(context, `${prefix}-${value}`, kind, count, label, text);
-          else context.row.content.choices.push({ kind: "manual", key: `${prefix}-${value}`, label, text });
+          if (typeof enabled === "number") manualTraining(context, `${prefix}-${value}`, kind, count, label, text, phase);
+          else context.row.content.choices.push({ kind: "manual", key: `${prefix}-${value}`, label, text, ...(phase ? { context: phase } : {}) });
           context.unsupported(`Manual ${kind} proficiency choice "${value}".`);
         }
       }
@@ -648,7 +662,7 @@ const MIXED_POOLS: Readonly<Record<string, [PcCatalogProficiency["kind"], string
  */
 function mixedChoices(raw: UpstreamRecord, context: NormalizeContext): void {
   const entries = records(raw.skillToolLanguageProficiencies);
-  if (!entries.length) return;
+  if (!entries.length || Object.hasOwn(CURATED_TRAINING, context.row.key)) return;
   const choose = entries.length === 1 ? records(entries[0].choose) : [];
   if (!choose.length || Object.keys(entries[0]).length !== 1) {
     context.row.content.choices.push({ kind: "manual", key: "skill-tool-language", label: "Skill, tool or language proficiencies", text: "Choose the proficiencies this option offers." });
@@ -706,6 +720,13 @@ const SKILLS_LIST = /\bgain proficiency (?:with|in) (one|two|three) (?:of the fo
 /** Words that make a sentence more than a pick of skills: a tool, an alternative, a skill held already. */
 const NOT_A_SKILL_PICK = /\btools?\b|alternatively|already/i;
 
+/** Each list item with a single string `entry` as `name entry`, nested ones included: text `paragraphs` leaves out. */
+function itemLines(entries: unknown): string[] {
+  return asArray(entries).flatMap(entry => !isRecord(entry) ? []
+    : typeof entry.entry === "string" && typeof entry.name === "string" ? [`${render5eToolsText(entry.name)} ${render5eToolsText(entry.entry)}`]
+      : itemLines(entry.entries ?? entry.items));
+}
+
 /** The plain text of each paragraph, nested ones included, in order. */
 function paragraphs(entries: unknown): string[] {
   return asArray(entries).flatMap(entry => typeof entry === "string" ? [render5eToolsText(entry)]
@@ -725,6 +746,7 @@ function skillList(text: string): string[] | undefined {
  * later level's own feature. A pick that may also take a tool or another benefit stays text.
  */
 function featureSkillChoices(raw: UpstreamRecord, context: NormalizeContext): void {
+  if (Object.hasOwn(CURATED_TRAINING, context.row.key)) return;
   const { choices } = context.row.content;
   let expertise = choices.some(choice => choice.kind === "expertise");
   let skillPick = choices.some(choice => choice.kind === "skill");
@@ -757,6 +779,84 @@ function featureSkillChoices(raw: UpstreamRecord, context: NormalizeContext): vo
     }
   }
 }
+
+// ─── Training upstream states only in text, by catalog key (02-R9, R10) ─────────
+
+const BARBARIAN_SKILLS = ["animal handling", "athletics", "intimidation", "nature", "perception", "survival"];
+const KNOWLEDGE_SKILLS = ["arcana", "history", "nature", "religion"];
+const typedSkill = (skill: string, extra: Partial<PcCatalogValue> = {}): PcCatalogValue => ({ category: "skill", value: `skill:${skill}`, label: titleLabel(skill), ...extra });
+const addFixed = (context: NormalizeContext, ...grants: PcCatalogProficiency[]) => {
+  const { metadata } = context.row.content;
+  metadata.proficiencies = uniqueBy([...metadata.proficiencies ?? [], ...grants], ({ kind, value, rank }) => `${kind}|${value}|${rank ?? ""}`);
+};
+/** PHB Rogue Expertise: two of the character's skills, or one and thieves' tools. */
+const rogueExpertise = (context: NormalizeContext) => {
+  const thieves = typedValue("tool", "thieves' tools|phb", context);
+  // Typed, as one choice holds typed values or none.
+  context.row.content.choices.push({ kind: "expertise", key: "expertise-1", label: EXPERTISE_LABEL, count: 2, values: [...skills.map(skill => typedSkill(skill)), ...(thieves ? [thieves] : [])] });
+};
+const barbarianSkill = (key: string, level?: number) => (context: NormalizeContext) => {
+  context.row.content.choices.push({ kind: "skill", key, label: "Choose a skill proficiency", count: 1, values: valuesOf(BARBARIAN_SKILLS), ...(level ? { level } : {}) });
+};
+/** Knowledge Domain: two of four skills, at proficiency and then Expertise. */
+const knowledgeSkills = (context: NormalizeContext) => {
+  context.row.content.choices.push({ kind: "skill", key: "skill-1", label: "Choose skill proficiencies with Expertise", count: 2, values: KNOWLEDGE_SKILLS.map(skill => typedSkill(skill, { rank: "expertise" })) });
+};
+const sidekickExpertise = (context: NormalizeContext) => {
+  context.row.content.choices.push({ kind: "expertise", key: "expertise-1", label: EXPERTISE_LABEL, count: 2, values: valuesOf(skills) });
+};
+const heavyArmor = (context: NormalizeContext) => addFixed(context, { kind: "armor", value: "heavy", label: "Heavy" });
+
+/**
+ * One rule per audited award, keyed by catalog key, that the text reader cannot state: a restricted list, a rank, a
+ * later award of the same feature or exclusive alternatives. Each replaces inference for its row. Smith's tools and
+ * other keyed tool grants of these rows belong to step 15.
+ */
+const CURATED_TRAINING: Readonly<Record<string, (context: NormalizeContext) => void>> = {
+  // "Two of your choice": the printed rule, two from languages and tools together. The raw third alternative,
+  // `anyTool: 1`, gives one (02-D2); its separate two standard languages are the same two picks.
+  "background:custom background|phb": context => {
+    const { content } = context.row;
+    content.choices = content.choices.filter(choice => !(choice.kind === "proficiency" && choice.key.startsWith("language-")));
+    const values = uniqueBy([...poolFor("language", "any", context) ?? [], ...poolFor("tool", "any", context) ?? []], value => value.value);
+    content.choices.push({ kind: "proficiency", key: "skill-tool-language-1", label: "Choose 2 language or tool proficiencies", count: 2, values });
+  },
+  "classFeature:expertise|rogue|phb|1|phb": rogueExpertise,
+  "classFeature:expertise|rogue|phb|6|phb": rogueExpertise,
+  // TCE: at 3rd level and again at 10th, from the barbarian's level-1 list.
+  "classFeature:primal knowledge|barbarian|phb|3|tce": context => {
+    barbarianSkill("skill-1")(context);
+    barbarianSkill("skill-10", 10)(context);
+  },
+  "classFeature:primal knowledge|barbarian|xphb|3|xphb": barbarianSkill("skill-1"),
+  "subclassFeature:survivalist|rogue|phb|scout|xge|3|xge": context => addFixed(context,
+    { kind: "skill", value: "nature", label: "Nature", rank: "expertise" }, { kind: "skill", value: "survival", label: "Survival", rank: "expertise" }),
+  // The Persuasion proficiency, or held already one of four other skills instead; Persuasion at Expertise either way.
+  "subclassFeature:royal envoy|fighter|phb|purple dragon knight (banneret)|scag|7|scag": context => {
+    addFixed(context, { kind: "skill", value: "persuasion", label: "Persuasion", grantId: "royal-envoy" },
+      { kind: "skill", value: "persuasion", label: "Persuasion", rank: "expertise" });
+    context.row.content.choices.push({
+      kind: "proficiency", key: "skill-instead", label: "Choose a skill instead of Persuasion", count: 1, substituteFor: "royal-envoy",
+      values: ["animal handling", "insight", "intimidation", "performance"].map(skill => typedSkill(skill, { eligibility: "untrained" })),
+    });
+  },
+  "subclassFeature:blessings of knowledge|cleric|phb|knowledge|phb|1|phb": context => {
+    const languages = poolFor("language", "any", context);
+    if (languages) context.row.content.choices.push({ kind: "proficiency", key: "language-1", label: "Choose 2 languages", count: 2, values: languages });
+    knowledgeSkills(context);
+  },
+  "subclassFeature:blessings of knowledge|cleric|xphb|knowledge|frhof|3|frhof": context => {
+    const tools = poolFor("tool", "anyArtisansTool", context);
+    if (tools) context.row.content.choices.push({ kind: "proficiency", key: "tool-1", label: "Choose 1 artisan's tool", count: 1, values: tools });
+    knowledgeSkills(context);
+  },
+  "classFeature:expertise|expert sidekick|tce|3|tce": sidekickExpertise,
+  "classFeature:expertise|expert sidekick|tce|15|tce": sidekickExpertise,
+  "subclassFeature:tools of the trade|artificer|tce|armorer|tce|3|tce": heavyArmor,
+  "subclassFeature:tools of the trade|artificer|efa|armorer|efa|3|efa": heavyArmor,
+  // A Divine Order role: acquired only when the cleric chooses it.
+  "classFeature:protector|cleric|xphb|1|xphb": context => addFixed(context, { kind: "weapon", value: "martial", label: "Martial" }, { kind: "armor", value: "heavy", label: "Heavy" }),
+};
 
 function normalizeMovement(raw: UpstreamRecord, metadata: PcCatalogMetadata): void {
   const sizes = strings(raw.size).map(code => SIZE_NAMES[code]).filter(Boolean);
@@ -1325,6 +1425,7 @@ function normalizeRow(
     row, pools: pools.tools, weapons: pools.weapons, optionLists: [],
     poolEdition: poolEditionOf(raw, identity.source),
     paragraphs: () => (renderedParagraphs ??= paragraphs(raw.entries)),
+    itemLines: () => itemLines(raw.entries),
     inferSpellChoices: raw.additionalSpells === undefined,
     unsupported: message => unsupportedMessages.add(message),
     invalid: message => plan.invalid.push({ label: identity.key, message }),
@@ -1404,6 +1505,7 @@ function normalizeRow(
   if (proficiencies.length) metadata.proficiencies = proficiencies;
   normalizeExpertise(raw, context);
   if (row.kind === "classFeature" || row.kind === "subclassFeature") featureSkillChoices(raw, context);
+  CURATED_TRAINING[row.key]?.(context);
   const equipment = normalizeEquipment(raw);
   if (equipment.length) metadata.equipmentSuggestions = equipment;
   normalizeMovement(raw, metadata);

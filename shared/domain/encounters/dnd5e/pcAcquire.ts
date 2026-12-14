@@ -439,6 +439,24 @@ export function pcExpertiseSkills(build: PcBuild, asker?: PcOriginRef, choiceKey
   }));
 }
 
+/** The skill an Expertise answer names, plain (`stealth`) or typed (`skill:stealth`). */
+export const pcExpertiseSkillOf = (key: string): PcSkill | undefined => skillOf(key);
+
+/**
+ * Whether an Expertise choice offers a value: a skill among `eligible` (pcExpertiseSkills), or a tool the character
+ * holds or this plan gives (`toolsGiven`, by name), as the plan judges it.
+ */
+export function pcExpertiseOffers(value: PcCatalogValue, eligible: ReadonlySet<PcSkill>, build: PcBuild, toolsGiven: readonly string[] = []): boolean {
+  const typed = pcTypedTraining(value);
+  if (typed?.category === "tool") {
+    const identity = pcTrainingIdentity("tool", typed.key);
+    return pcHoldsTraining(build, "tool", typed.key) || toolsGiven.some(name => pcTrainingIdentity("tool", name) === identity);
+  }
+  if (typed && typed.category !== "skill") return false;
+  const skill = skillOf(value.value);
+  return skill !== undefined && eligible.has(skill);
+}
+
 /**
  * As many skills and tools as a background grants, fixed and chosen: what Other proficiencies replaces, so
  * its custom lists hold as many (two skills and one tool for a typed background, which has no entry).
@@ -864,7 +882,8 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       const judged = !context.answered;
       const has = holds(typed.category, typed.key);
       if (judged && value.eligibility === "untrained" && has) return false;
-      if ((value.eligibility === "proficient" || value.rank === "expertise") && !has) return false;
+      // Expertise on a value the character lacks gives the proficiency first (design §2), unless it must be held already.
+      if (value.eligibility === "proficient" && !has) return false;
       if (judged && value.rank === "expertise" && pcHoldsExpertise(build, typed.category, typed.key)) return false;
       if (primary) {
         // A substitute is a different value than its primary, untrained, and fills one slot.

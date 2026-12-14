@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcManualPoolId, PcPoolDefinition, PcSkill } from "shared/DTO/pcSheets/types.js";
-import { pcExpertiseSkills, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import { pcExpertiseOffers, pcExpertiseSkills, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
@@ -80,7 +80,7 @@ function eligibleChoices(definitions: readonly PcCatalogChoice[], build: PcBuild
   const eligible = pcExpertiseSkills(build, `feature:${feature.id}`);
   return definitions.map(definition => definition.kind !== "expertise" ? definition : {
     ...definition,
-    values: definition.values.filter(value => eligible.has(value.value as PcSkill)
+    values: definition.values.filter(value => pcExpertiseOffers(value, eligible, build)
       || feature.choices.some(choice => choice.key === definition.key && choice.selections.some(selection => selection.key === value.value))),
   });
 }

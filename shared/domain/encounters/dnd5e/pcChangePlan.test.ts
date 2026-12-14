@@ -1253,7 +1253,14 @@ describe("removing training an answer gave (02)", () => {
       { value: "save:wis", label: "Wisdom", category: "save" }, { value: "skill:arcana", label: "Arcana", category: "skill", eligibility: "untrained" },
     ] },
   ] });
-  const catalog = new Map([astral, watch, burglar, steadfast].map(entry => [entry.id, entry]));
+  // The curated 02-R10 shapes: Survivalist's fixed Expertise, Protector's weapons and armor, Blessings of Knowledge's ranked pick.
+  const scout = option(754, "background", "Scout", { metadata: { proficiencies: [
+    { kind: "skill", value: "nature", label: "Nature", rank: "expertise" }, { kind: "skill", value: "survival", label: "Survival", rank: "expertise" },
+  ] } });
+  const protector = option(755, "species", "Protector Kin", { metadata: { proficiencies: [{ kind: "weapon", value: "martial", label: "Martial" }, { kind: "armor", value: "heavy", label: "Heavy" }] } });
+  const knowing = option(756, "background", "Knowing", { choices: [{ key: "skill-1", label: "Skills with Expertise", kind: "skill", count: 2,
+    values: ["arcana", "history"].map(skill => ({ value: `skill:${skill}`, label: skill, category: "skill" as const, rank: "expertise" as const })) }] });
+  const catalog = new Map([astral, watch, burglar, steadfast, scout, protector, knowing].map(entry => [entry.id, entry]));
   const start = (patch: Partial<PcBuild> = {}): State => ({ build: withClasses([], patch), entity: ENTITY, play: initialPcPlayState() });
 
   /**
@@ -1305,6 +1312,24 @@ describe("removing training an answer gave (02)", () => {
     const arcana = take(steadfast, start(), [{ key: "proficiency-1", selections: [{ key: "skill:arcana", label: "Arcana" }] }]);
     expect(arcana.build.skills.arcana?.rank).toBe("proficient");
     expect(plan(arcana, { kind: "background" }, catalog).build.skills.arcana?.rank ?? "none").toBe("none");
+  });
+
+  test("a curated fixed or ranked grant goes with its owner, and what the character held by hand stays (02-R10)", () => {
+    const scouted = take(scout, start({ skills: { nature: { rank: "proficient" } } }));
+    expect([scouted.build.skills.nature?.rank, scouted.build.skills.survival?.rank]).toEqual(["expertise", "expertise"]);
+    const unscouted = plan(scouted, { kind: "background" }, catalog).build;
+    expect([unscouted.skills.nature?.rank, unscouted.skills.survival?.rank ?? "none"]).toEqual(["proficient", "none"]);
+
+    const guarded = take(protector, start());
+    expect([guarded.build.training.weapons, guarded.build.training.armor]).toEqual([["Martial"], ["Heavy"]]);
+    const unguarded = plan(guarded, { kind: "species" }, catalog).build;
+    expect([unguarded.training.weapons, unguarded.training.armor]).toEqual([[], []]);
+
+    const picks = [{ key: "skill-1", selections: [{ key: "skill:arcana", label: "arcana" }, { key: "skill:history", label: "history" }] }];
+    const known = take(knowing, start({ skills: { history: { rank: "proficient" } } }), picks);
+    expect([known.build.skills.arcana?.rank, known.build.skills.history?.rank]).toEqual(["expertise", "expertise"]);
+    const unknown = plan(known, { kind: "background" }, catalog).build;
+    expect([unknown.skills.arcana?.rank ?? "none", unknown.skills.history?.rank]).toEqual(["none", "proficient"]);
   });
 
   test("tool Expertise goes with the tool's last source", () => {

@@ -145,6 +145,8 @@ export function weaponsMatching(pools: WeaponPools, edition: PcCatalogEdition, f
 // ─── The literal "other" language ─────────────────────────────────────────────
 
 const SPEAKS = /\bspeak, read, and write ([^.]+)\./i;
+/** A background's "Languages:" list item ("Languages: Choose one of Elvish, Giant, or Kraul"). */
+const LANGUAGE_ITEM = /^Languages?:\s*(?:choose (?:one|two|three|four) of\s+)?([^.]+)/i;
 const NOT_A_NAME = /\b(?:choice|other|extra|additional|communicate|campaign|speech)\b/i;
 
 /**
@@ -152,12 +154,13 @@ const NOT_A_NAME = /\b(?:choice|other|extra|additional|communicate|campaign|spee
  * undefined when no sentence names them. A phrase that is a choice rather than a name is left out.
  */
 export function namedLanguages(paragraphs: readonly string[]): string[] | undefined {
-  const sentence = paragraphs.map(paragraph => SPEAKS.exec(paragraph)?.[1]).find(Boolean);
+  const sentence = paragraphs.map(paragraph => SPEAKS.exec(paragraph)?.[1] ?? LANGUAGE_ITEM.exec(paragraph)?.[1]).find(Boolean);
   if (!sentence) return undefined;
   return sentence.replace(/\([^)]*\)/g, " ")
     .split(/,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+/i)
     .map(part => part.replace(/^\s*your choice of\s+/i, "").trim())
-    .filter(part => part.length > 0 && part.length <= 40 && !NOT_A_NAME.test(part));
+    // A language's name is a proper noun: "a language of your homeland" is no name.
+    .filter(part => part.length > 0 && part.length <= 40 && /^[A-Z]/.test(part) && !NOT_A_NAME.test(part));
 }
 
 /**

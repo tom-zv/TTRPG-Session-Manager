@@ -4,7 +4,7 @@ import type { PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail, PcCatal
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
-  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
+  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
   pcUnownedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
@@ -1031,6 +1031,38 @@ describe("training by destination (02)", () => {
     expect(acquire(expert, trained, { selections }).build.toolExpertise).toEqual(["Thieves' Tools"]);
     expect(acquire(expert, held(expert), { selections }).build).not.toHaveProperty("toolExpertise");
     expect(fresh(expert, held(expert), { selections }).filter(line => line.apply)).toEqual([]);
+  });
+
+  // The curated 02-R10 shapes as the converter writes them.
+  test("Royal Envoy gives Persuasion at Expertise; held already, one other skill instead, and Persuasion still at Expertise", () => {
+    const insight = typed("skill", "insight", "Insight", { eligibility: "untrained" });
+    const envoy = option(67, "background", "Envoy", {
+      metadata: { proficiencies: [{ kind: "skill", value: "persuasion", label: "Persuasion", grantId: "royal-envoy" }, { kind: "skill", value: "persuasion", label: "Persuasion", rank: "expertise" }] },
+      choices: [{ key: "skill-instead", label: "Instead", kind: "proficiency", count: 1, substituteFor: "royal-envoy", values: [insight] }],
+    });
+    expect(acquire(envoy, held(envoy)).build.skills).toEqual({ persuasion: { rank: "expertise" } });
+    const { build } = acquire(envoy, held(envoy, { skills: { persuasion: { rank: "proficient" } } }), { selections: [pick("skill-instead", insight)] });
+    expect(build.skills).toEqual({ persuasion: { rank: "expertise" }, insight: { rank: "proficient" } });
+  });
+
+  test("a ranked skill pick (Blessings of Knowledge) gives the proficiency and then Expertise, held or not", () => {
+    const [arcanaExpert, history] = [typed("skill", "arcana", "Arcana", { rank: "expertise" }), typed("skill", "history", "History", { rank: "expertise" })];
+    const knowing = option(68, "background", "Knowing", { choices: [{ key: "skill-1", label: "Skills", kind: "skill", count: 2, values: [arcanaExpert, history] }] });
+    const { build } = acquire(knowing, held(knowing, { skills: { history: { rank: "proficient" } } }), { selections: [pick("skill-1", arcanaExpert, history)] });
+    expect(build.skills).toEqual({ arcana: { rank: "expertise" }, history: { rank: "expertise" } });
+  });
+
+  test("PHB Rogue's typed Expertise raises a proficient skill and thieves' tools, and offers only what the character holds", () => {
+    const [stealth, thieves] = [typed("skill", "stealth", "Stealth"), typed("tool", "thieves-tools", "Thieves' Tools")];
+    const rogue = option(69, "background", "Sneak", { choices: [{ key: "expertise-1", label: "Expertise", kind: "expertise", count: 2, values: [stealth, typed("skill", "arcana", "Arcana"), thieves] }] });
+    const trained = held(rogue, { skills: { stealth: { rank: "proficient" } }, training: { armor: [], weapons: [], tools: ["Thieves' Tools"], languages: [] } });
+    const { build } = acquire(rogue, trained, { selections: [{ key: "expertise-1", rank: "expertise", selections: [{ key: stealth.value, label: "Stealth" }, { key: thieves.value, label: "Thieves' Tools" }] }] });
+    expect([build.skills.stealth, build.toolExpertise]).toEqual([{ rank: "expertise" }, ["Thieves' Tools"]]);
+    const offered = (from: PcBuild, given?: string[]) => rogue.choices[0].kind === "expertise"
+      ? rogue.choices[0].values.filter(value => pcExpertiseOffers(value, pcExpertiseSkills(from), from, given)).map(value => value.value) : [];
+    expect(offered(trained)).toEqual(["skill:stealth", "tool:thieves-tools"]);
+    expect(offered(held(rogue))).toEqual([]);
+    expect(offered(held(rogue), ["Thieves' Tools"])).toEqual(["tool:thieves-tools"]);
   });
 
   test("a typed fallback writes a checked value from the answer or from its stored mark, and nothing for an unknown skill", () => {
