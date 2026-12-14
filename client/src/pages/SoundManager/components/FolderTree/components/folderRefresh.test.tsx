@@ -155,17 +155,7 @@ describe("A2 · single FolderTree owner stays synced with collection file edits"
         const body = (await request.json()) as { name?: string };
         currentName = body.name ?? currentName;
         currentPath = `audio/ambience/${currentName}.mp3`;
-        // Match the real server's raw snake_case row from PUT /api/audio/files/:id
-        return json({
-          id: 101,
-          name: currentName,
-          audio_type: "ambience",
-          rel_path: currentPath,
-          url: null,
-          folder_id: 2,
-          duration: 90,
-          added_at: "2026-01-01T00:00:00.000Z",
-        });
+        return json(stormDto({ name: currentName, path: currentPath }));
       })
     );
 
@@ -239,15 +229,7 @@ describe("A2 · single FolderTree owner stays synced with collection file edits"
         await holdPut.promise;
         const body = (await request.json()) as { name?: string };
         currentName = body.name ?? currentName;
-        return json({
-          id: 101,
-          name: currentName,
-          audio_type: "ambience",
-          rel_path: `audio/ambience/${currentName}.mp3`,
-          url: null,
-          folder_id: 2,
-          duration: 90,
-        });
+        return json(stormDto({ name: currentName, path: `audio/ambience/${currentName}.mp3` }));
       })
     );
 
@@ -325,16 +307,7 @@ describe("A2 · single FolderTree owner stays synced with collection file edits"
         const body = (await request.json()) as { name?: string };
         currentName = body.name ?? currentName;
         currentPath = `audio/ambience/${currentName}.mp3`;
-        const response = json({
-          id: 101,
-          name: currentName,
-          audio_type: "ambience",
-          rel_path: currentPath,
-          url: null,
-          folder_id: 2,
-          duration: 90,
-          added_at: "2026-01-01T00:00:00.000Z",
-        });
+        const response = json(stormDto({ name: currentName, path: currentPath }));
         putFinished.resolve();
         return response;
       })
