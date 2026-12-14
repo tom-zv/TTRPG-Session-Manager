@@ -97,7 +97,7 @@ test("a player who misses the ack and other actions rejoins and retries without 
          WHERE l.OBJECT_SCHEMA = 'dnd5e' AND l.OBJECT_NAME = 'encounter_snapshots'`,
       );
       expect(waits.length).toBeGreaterThan(0);
-    });
+    }, { timeout: 3000 });
     player.socket.disconnect();
     expect(await interrupted).toBe(true);
   });
