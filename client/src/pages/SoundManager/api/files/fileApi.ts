@@ -169,6 +169,7 @@ export async function getDownloadJobs(): Promise<DownloadJobDTO[]> {
     `${API_URL}/downloads`,
     "Failed to read the download jobs"
   );
+  if (!Array.isArray(result?.jobs)) throw new Error("Failed to read the download jobs");
   return result.jobs;
 }
 

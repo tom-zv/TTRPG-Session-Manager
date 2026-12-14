@@ -42,6 +42,10 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", NoLayoutResizeObserver);
   audioRequests = [];
   server.use(
+    http.get("/api/audio/downloads", ({ request }) => {
+      audioRequests.push(new URL(request.url).pathname);
+      return json({ jobs: [] });
+    }),
     http.all("/api/audio/*", ({ request }) => {
       audioRequests.push(new URL(request.url).pathname);
       return json([]);
