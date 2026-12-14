@@ -802,8 +802,8 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
     if (kept) draft.keeps.push({ what: "training", label, ...(stays.incomplete ? { kept: "unattributed" } : {}) });
     else draft.lastRemoves.push({ what: "training", label });
   };
-  // A baseline rank rides on one claimant of its value (`pcWithCarriedRanks`), which may be a staying owner (15-R9).
-  const priorRanks = pcPriorRanks([...gone.origins, ...stays.origins]);
+  // A leaving owner's baseline ranks: the server keeps each on a claimant of its value (`pcWithCarriedRanks`, 15-R9).
+  const priorRanks = pcPriorRanks(gone.origins);
   for (const skill of new Set([...gone.skills, ...gone.expertise])) {
     const rank = skills[skill]?.rank;
     if (rank !== "proficient" && rank !== "expertise") continue;
