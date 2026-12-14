@@ -5,7 +5,7 @@ import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
-import { pcBuildOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcBuildOrigin, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -1866,5 +1866,298 @@ describe('keyed feature benefits (15)', () => {
     expect(over.calculated.attunement).toEqual({ limit: 3, used: 4, available: 0 });
     expect(over.inventory.items.filter(item => item.copy?.attuned)).toHaveLength(4);
     expect((await attune(4, 409)).reason).toBe('eligibility');
+  });
+
+  // Fix round 1 (Q56). The requests below are the ones a client's preview sends: a feature a class level grants with no
+  // line left to add gets no request of its own (acquireDraft.test.ts proves the preview's side).
+  type Made = Awaited<ReturnType<typeof setup>>;
+  const save = (key: string, label: string) => untrained('save', key, label);
+  const fixedSave = (ability: string, label: string) => ({ kind: 'save' as const, value: ability, label, grantId: `save-${ability}` });
+  const items = (made: Made) => made.replaceInventory([1, 2, 3, 4, 5].map(n => ({ name: `Charm ${n}`, quantity: 1, requiresAttunement: true })));
+  const attune = async ({ read, command }: Made, index: number, status = 200) => {
+    const sheet = await read();
+    return (await command({ kind: 'attune', rowId: sheet.inventory.items[index].rowId, completedRest: true,
+      expected: { build: sheet.revisions.build, inventory: sheet.revisions.inventory } }).expect(status)).body as PcSheet & PcSheetConflict;
+  };
+  /** A class whose level 2 grants `granted`; the character starts at level 1 with `start` (training set by hand). */
+  const classWith = async (made: Made, granted: PcCatalogCreateInput, start: Partial<PcBuild> = {}) => {
+    const feature = await made.detail((await made.create(granted)).id);
+    const klass = await made.detail((await made.create({ kind: 'class', name: 'Vanguard', description: 'Leads.',
+      references: [{ relation: 'progression', optionId: feature.id, level: 2 }] })).id);
+    const first = await made.read();
+    const build: PcBuild = { ...first.build, ...start, startingClassId: ID,
+      classes: [{ id: ID, origin: pcBuildOrigin(klass), hitDie: 8, level: 1 }], levels: [{ level: 1, classId: ID, spells: [] }] };
+    const one = (await made.save({ expectedRevision: first.revisions.build, build, acquire: [{ optionId: klass.id, classId: ID, keys: [] }] }).expect(200)).body as PcSheet;
+    return { feature, klass, one, catalog: new Map([[klass.id, klass], [feature.id, feature]]) };
+  };
+  /** Level 2 with the parent's request, then the requests `children` adds (a granted feature's own lines). */
+  const levelTwo = (sheet: PcSheet, klass: PcCatalogOptionDetail, feature: PcCatalogOptionDetail, children: PcAcquireRequest[] = [], before: PcAcquireRequest[] = []) => ({
+    expectedRevision: sheet.revisions.build,
+    build: { ...sheet.build, classes: [{ ...sheet.build.classes[0], level: 2 }], levels: [...sheet.build.levels!, { level: 2, classId: ID, spells: [] }] },
+    acquire: [...before, { optionId: klass.id, classId: ID, classLevel: 2, keys: [`${klass.id}:feature:${feature.id}`] }, ...children],
+  });
+  const undoTwo = async (made: Made, catalog: ReadonlyMap<number, PcCatalogOptionDetail>) => {
+    const sheet = await made.read();
+    const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 2 }, catalog);
+    await made.save({ expectedRevision: sheet.revisions.build, build: undo.build, entity: undo.entity }, made.owner.token).expect(200);
+    return made.read();
+  };
+  const ranks = (sheet: PcSheet, ...abilities: ('wis' | 'cha' | 'int')[]) => abilities.map(ability => sheet.build.saves[ability]?.rank ?? 'none');
+
+  test('15-R1: a level that grants Magic Item Adept with only the parent request raises the limit; an equal owner linked without a request does not stack; Undo and loss fall back', async () => {
+    const made = await setup();
+    const { feature, klass, one, catalog } = await classWith(made, { kind: 'classFeature', name: 'Magic Item Adept', description: 'Adept.', level: 2, metadata: { attunementLimit: 4 } });
+    await made.save(levelTwo(one, klass, feature)).expect(200);
+    expect((await made.stored())?.build.features.map(entry => entry.source.applied)).toEqual([['attunement.4']]);
+    await items(made);
+    for (const index of [0, 1, 2, 3]) await attune(made, index);
+    expect((await attune(made, 4, 409)).reason).toBe('eligibility');
+    expect((await made.read()).calculated.attunement).toEqual({ limit: 4, used: 4, available: 0 });
+
+    // A background with the same limit, linked by hand with no request, holds it too: still 4, never 8.
+    const adept = await made.detail((await made.create({ kind: 'background', name: 'Collector', description: 'Collects.', metadata: { attunementLimit: 4 } })).id);
+    const held = await made.read();
+    await made.save({ expectedRevision: held.revisions.build, build: { ...held.build, background: pcBuildOrigin(adept) } }, made.owner.token).expect(200);
+    expect((await made.stored())?.build.background?.applied).toEqual(['attunement.4']);
+    expect((await made.read()).calculated.attunement.limit).toBe(4);
+    // Undo of level 2 takes the feature's limit; the background's stays.
+    expect((await undoTwo(made, catalog)).calculated.attunement).toEqual({ limit: 4, used: 4, available: 0 });
+    const kept = await made.read();
+    const clear = resolveChangePlan(kept, { kind: 'background' }, new Map([[adept.id, adept]]));
+    await made.save({ expectedRevision: kept.revisions.build, build: clear.build, entity: clear.entity }, made.owner.token).expect(200);
+    expect((await made.read()).calculated.attunement).toEqual({ limit: 3, used: 4, available: 0 });
+    expect((await attune(made, 4, 409)).reason).toBe('eligibility');
+  });
+
+  test('15-R1: a feature added to the build by hand, with no request, holds its limit until it goes', async () => {
+    const made = await setup();
+    const adept = await made.detail((await made.create({ kind: 'feat', name: 'Collector', description: 'Collects.', metadata: { attunementLimit: 5 } })).id);
+    const first = await made.read();
+    const added = { ...first.build, features: [{ id: 'feature-collector' as PcFeatureId, category: 'feat' as const, name: adept.name,
+      source: { name: adept.name, catalogId: adept.id }, paragraphs: [], choices: [] }] };
+    const saved = (await made.save({ expectedRevision: 0, build: added }, made.owner.token).expect(200)).body as PcSheet;
+    expect(saved.calculated.attunement.limit).toBe(5);
+    expect((await made.stored())?.build.features[0].source.applied).toEqual(['attunement.5']);
+    await made.save({ expectedRevision: saved.revisions.build, build: { ...saved.build, features: [] } }, made.owner.token).expect(200);
+    expect((await made.read()).calculated.attunement.limit).toBe(3);
+  });
+
+  test('15-R2: a granted Slippery Mind on a Wisdom save held by hand, saved with only the parent request, leaves the save on Undo', async () => {
+    const made = await setup();
+    const { feature, klass, one, catalog } = await classWith(made,
+      { kind: 'classFeature', name: 'Slippery Mind', description: 'Slippery.', level: 2, metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } },
+      { saves: { wis: { rank: 'proficient' } } });
+    await made.save(levelTwo(one, klass, feature)).expect(200);
+    expect((await made.stored())?.build.features[0].source.applied).toEqual(['prior.save:wis']);
+    expect(ranks(await undoTwo(made, catalog), 'wis')).toEqual(['proficient']);
+  });
+
+  test('15-R2: a declined Slippery Mind save, set by hand later, stays on Undo; one a feat of the same save gave goes with its last owner', async () => {
+    const declined = await setup();
+    const one = await classWith(declined, { kind: 'classFeature', name: 'Slippery Mind', description: 'Slippery.', level: 2, metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } });
+    const two = (await declined.save(levelTwo(one.one, one.klass, one.feature)).expect(200)).body as PcSheet;
+    expect(ranks(two, 'wis')).toEqual(['none']);
+    expect((await declined.stored())?.build.features[0].source.applied).toEqual(['prior.save:wis']);
+    await declined.save({ expectedRevision: two.revisions.build, build: { ...two.build, saves: { wis: { rank: 'proficient' } } } }, declined.owner.token).expect(200);
+    expect(ranks(await undoTwo(declined, one.catalog), 'wis')).toEqual(['proficient']);
+
+    // A feat earlier in the same save gives Wisdom: the granted feature owns it as a second claim, not as the character's.
+    const shared = await setup();
+    const made = await classWith(shared, { kind: 'classFeature', name: 'Slippery Mind', description: 'Slippery.', level: 2, metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } });
+    const steady = await shared.detail((await shared.create({ kind: 'feat', name: 'Steady', description: 'Steady.', metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } })).id);
+    const feat = { optionId: steady.id, keys: [`${steady.id}:feature:${steady.id}`, `${steady.id}:save:wis`] };
+    const both = (await shared.save(levelTwo(made.one, made.klass, made.feature, [], [feat])).expect(200)).body as PcSheet;
+    const slippery = (await shared.stored())?.build.features.find(entry => entry.name === 'Slippery Mind');
+    expect(slippery?.source.applied ?? []).not.toContain('prior.save:wis');
+    await shared.save({ expectedRevision: both.revisions.build, build: { ...both.build, features: both.build.features.filter(entry => entry.name !== 'Steady') } }, shared.owner.token).expect(200);
+    expect(ranks(await shared.read(), 'wis')).toEqual(['proficient']);
+    expect(ranks(await undoTwo(shared, made.catalog), 'wis')).toEqual(['none']);
+  });
+
+  const ironMindInput = (): PcCatalogCreateInput => ({ kind: 'feat', name: 'Iron Mind', description: 'Mind.', metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] },
+    choices: [{ kind: 'proficiency', key: 'save-instead', label: 'Instead of Wisdom', count: 1, substituteFor: 'save-wis', values: [save('int', 'Intelligence'), save('cha', 'Charisma')] }] });
+
+  test('15-R3: a taken substitute stays the owner\'s after its trigger goes: flagged for review, a new pick refused, released with its owner', async () => {
+    const made = await setup();
+    const ironMind = await made.detail((await made.create(ironMindInput())).id);
+    const first = await made.read();
+    const held = (await made.save({ expectedRevision: 0, build: { ...first.build, saves: { wis: { rank: 'proficient' } } } }, made.owner.token).expect(200)).body as PcSheet;
+    await made.save({ expectedRevision: held.revisions.build, build: held.build, acquire: [take(ironMind, held, [pick('save-instead', save('int', 'Intelligence'))])] }, made.owner.token).expect(200);
+    const taken = await made.read();
+    // Wisdom cleared by hand: Intelligence and its answer stay, and the answer is flagged.
+    const cleared = (await made.save({ expectedRevision: taken.revisions.build, build: { ...taken.build, saves: { ...taken.build.saves, wis: { rank: 'none' } } } }, made.owner.token).expect(200)).body as PcSheet;
+    expect(ranks(cleared, 'wis', 'int')).toEqual(['none', 'proficient']);
+    const featureId = cleared.build.features[0].id;
+    expect(cleared.build.features[0].choices).toEqual([pick('save-instead', save('int', 'Intelligence'))]);
+    expect(pcSubstitutesForReview(ironMind, { build: cleared.build, featureId, characterLevel: 1 })).toEqual(['save-instead']);
+    // A new pick needs the trigger: Charisma is refused and nothing is written.
+    const charisma = [pick('save-instead', save('cha', 'Charisma'))];
+    expect((await made.save({ expectedRevision: cleared.revisions.build, build: cleared.build,
+      acquire: [{ optionId: ironMind.id, featureId, selections: charisma, keys: [`${ironMind.id}:save:choice.save-instead.save:cha`] }] }, made.owner.token).expect(400)).body.details)
+      .toEqual([{ path: 'acquire.0.selections.0.selections.0.key', message: 'The character cannot take this value now.' }]);
+    expect((await made.read()).revisions.build).toBe(cleared.revisions.build);
+    await made.save({ expectedRevision: cleared.revisions.build, build: { ...cleared.build, features: [] } }, made.owner.token).expect(200);
+    expect(ranks(await made.read(), 'wis', 'int')).toEqual(['none', 'none']);
+  });
+
+  test('15-R3: Smith\'s Tools cleared by hand keeps the Armorer\'s substitute tool until the Armorer goes', async () => {
+    const made = await setup();
+    const armorer = await made.detail((await made.create(armorerInput())).id);
+    const first = await made.read();
+    const held = (await made.save({ expectedRevision: 0, build: withTools(first, "Smith's Tools") }, made.owner.token).expect(200)).body as PcSheet;
+    await made.save({ expectedRevision: held.revisions.build, build: held.build, acquire: [take(armorer, held, [pick('tool-instead', tool("Tinker's Tools"))])] }, made.owner.token).expect(200);
+    const taken = await made.read();
+    const cleared = (await made.save({ expectedRevision: taken.revisions.build, build: withTools(taken, "Tinker's Tools") }, made.owner.token).expect(200)).body as PcSheet;
+    expect([cleared.build.training.armor, cleared.build.training.tools]).toEqual([['Heavy'], ["Tinker's Tools"]]);
+    expect(pcSubstitutesForReview(armorer, { build: cleared.build, featureId: cleared.build.features[0].id, characterLevel: 1 })).toEqual(['tool-instead']);
+    await made.save({ expectedRevision: cleared.revisions.build, build: { ...cleared.build, features: [] } }, made.owner.token).expect(200);
+    const left = await made.read();
+    expect([left.build.training.armor, left.build.training.tools]).toEqual([[], []]);
+  });
+
+  test('15-R4: a refresh that drops a fixed save releases it with its grant mark; a save another feat claims, or held before, stays', async () => {
+    const slippery = (): PcCatalogCreateInput => ({ kind: 'feat', name: 'Slippery Mind', description: 'Slippery.', metadata: { proficiencies: [fixedSave('wis', 'Wisdom'), fixedSave('cha', 'Charisma')] } });
+    const refresh = async (made: Made, optionId: number) => {
+      await made.edit(optionId, { metadata: { proficiencies: [fixedSave('cha', 'Charisma')] } });
+      const sheet = await made.read();
+      const feature = sheet.build.features.find(entry => entry.source.catalogId === optionId)!;
+      await made.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: sheet.revisions.build } }).expect(200);
+      return { sheet: await made.read(), stored: (await made.stored())?.build.features.find(entry => entry.id === feature.id)?.source.applied };
+    };
+    const sole = await setup();
+    const option = await sole.detail((await sole.create(slippery())).id);
+    await sole.save({ expectedRevision: 0, build: (await sole.read()).build, acquire: [take(option, await sole.read())] }, sole.owner.token).expect(200);
+    expect((await sole.stored())?.build.features[0].source.applied).toEqual(['grant.save-wis=save:wis', 'grant.save-cha=save:cha']);
+    const after = await refresh(sole, option.id);
+    expect(ranks(after.sheet, 'wis', 'cha')).toEqual(['none', 'proficient']);
+    expect(after.stored).toEqual(['grant.save-cha=save:cha']);
+
+    // Wisdom held by hand before the feat (no grant mark), and a second feat's Wisdom: both stay.
+    const other = await setup();
+    const again = await other.detail((await other.create(slippery())).id);
+    const steady = await other.detail((await other.create({ kind: 'feat', name: 'Steady', description: 'Steady.', metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } })).id);
+    const start = await other.read();
+    await other.save({ expectedRevision: 0, build: start.build, acquire: [take(again, start), take(steady, start)] }, other.owner.token).expect(200);
+    expect(ranks((await refresh(other, again.id)).sheet, 'wis', 'cha')).toEqual(['proficient', 'proficient']);
+    const manual = await setup();
+    const third = await manual.detail((await manual.create(slippery())).id);
+    const blank = await manual.read();
+    const wise = (await manual.save({ expectedRevision: 0, build: { ...blank.build, saves: { wis: { rank: 'proficient' } } } }, manual.owner.token).expect(200)).body as PcSheet;
+    await manual.save({ expectedRevision: wise.revisions.build, build: wise.build, acquire: [take(third, wise)] }, manual.owner.token).expect(200);
+    expect(ranks((await refresh(manual, third.id)).sheet, 'wis', 'cha')).toEqual(['proficient', 'proficient']);
+  });
+
+  test('15-R5: two requests of one save cannot give one substitute slot two answers; one answer is one grant, released with its feature', async () => {
+    const made = await setup();
+    const ironMind = await made.detail((await made.create(ironMindInput())).id);
+    const first = await made.read();
+    const held = (await made.save({ expectedRevision: 0, build: { ...first.build, saves: { wis: { rank: 'proficient' } } } }, made.owner.token).expect(200)).body as PcSheet;
+    const open = (await made.save({ expectedRevision: held.revisions.build, build: held.build,
+      acquire: [{ optionId: ironMind.id, keys: [`${ironMind.id}:feature:${ironMind.id}`] }] }, made.owner.token).expect(200)).body as PcSheet;
+    const featureId = open.build.features[0].id;
+    const answer = (key: 'int' | 'cha', label: string) => ({ optionId: ironMind.id, featureId, selections: [pick('save-instead', save(key, label))],
+      keys: [`${ironMind.id}:save:choice.save-instead.save:${key}`] });
+    expect((await made.save({ expectedRevision: open.revisions.build, build: open.build, acquire: [answer('int', 'Intelligence'), answer('cha', 'Charisma')] }, made.owner.token)
+      .expect(400)).body.details).toEqual([{ path: 'acquire.1.selections.0.selections', message: 'Give one answer to this choice in a save.' }]);
+    const unchanged = await made.read();
+    expect([unchanged.revisions.build, ...ranks(unchanged, 'int', 'cha')]).toEqual([open.revisions.build, 'none', 'none']);
+    const twice = (await made.save({ expectedRevision: open.revisions.build, build: open.build, acquire: [answer('int', 'Intelligence')] }, made.owner.token)
+      .expect(200)).body as PcSheet;
+    expect(ranks(twice, 'wis', 'int', 'cha')).toEqual(['proficient', 'proficient', 'none']);
+    await made.save({ expectedRevision: twice.revisions.build, build: { ...twice.build, features: [] } }, made.owner.token).expect(200);
+    expect(ranks(await made.read(), 'wis', 'int')).toEqual(['proficient', 'none']);
+  });
+
+  test.each([
+    ['slot 1 changed to the tool slot 2 kept', "Potter's Tools", 'tool-instead-1'],
+    ['slot 2 changed to the tool slot 1 kept', "Tinker's Tools", 'tool-instead-2'],
+  ])('15-R6: %s is refused without a write', async (_, value, slot) => {
+    const made = await setup();
+    const artisans = [tool("Tinker's Tools"), tool("Potter's Tools"), tool("Smith's Tools")];
+    const alchemist = await made.detail((await made.create({ kind: 'feat', name: 'Tools of the Trade', description: 'Alchemist.', metadata: {
+      proficiencies: [fixedTool("Alchemist's Supplies"), fixedTool('Herbalism Kit')],
+    }, choices: [instead('tool-instead-1', "Alchemist's Supplies", artisans), instead('tool-instead-2', 'Herbalism Kit', artisans)] })).id);
+    const first = await made.read();
+    const held = (await made.save({ expectedRevision: 0, build: withTools(first, "Alchemist's Supplies", 'Herbalism Kit') }, made.owner.token).expect(200)).body as PcSheet;
+    await made.save({ expectedRevision: held.revisions.build, build: held.build,
+      acquire: [take(alchemist, held, [pick('tool-instead-1', tool("Tinker's Tools")), pick('tool-instead-2', tool("Potter's Tools"))])] }, made.owner.token).expect(200);
+    const taken = await made.read();
+    const tools = taken.build.training.tools.filter(name => name !== value);
+    const hand = (await made.save({ expectedRevision: taken.revisions.build, build: { ...taken.build, training: { ...taken.build.training, tools } } }, made.owner.token).expect(200)).body as PcSheet;
+    const featureId = hand.build.features[0].id;
+    const selections = [pick(slot, tool(value))];
+    const keys = [`${alchemist.id}:training:choice.${slot}.tool:${slug(value)}`];
+    expect((await made.save({ expectedRevision: hand.revisions.build, build: hand.build, acquire: [{ optionId: alchemist.id, featureId, selections, keys }] }, made.owner.token)
+      .expect(400)).body.details).toEqual([{ path: 'acquire.0.selections.0.selections.0.key', message: 'The character cannot take this value now.' }]);
+    const after = await made.read();
+    expect([after.revisions.build, after.build.training.tools, after.build.features[0].choices]).toEqual([hand.revisions.build, tools, hand.build.features[0].choices]);
+  });
+
+  test('15-R7: a player reads the limit a hidden owner holds, keeps it through an unchanged save, and the command guard agrees', async () => {
+    const made = await setup();
+    const adept = await made.detail((await made.create({ kind: 'feat', name: 'Item Adept', description: 'Adept.', metadata: { attunementLimit: 4 } })).id);
+    await items(made);
+    for (const index of [0, 1, 2]) await attune(made, index);
+    const first = await made.read();
+    await made.save({ expectedRevision: first.revisions.build, build: first.build, acquire: [take(adept, first)] }, made.owner.token).expect(200);
+    await made.hide(adept.id);
+    const player = await made.read();
+    expect(player.build.features[0].source).toEqual({ name: 'Item Adept', book: 'homebrew', applied: ['attunement.4'] });
+    expect(player.calculated.attunement).toEqual({ limit: 4, used: 3, available: 1 });
+    const resent = (await made.save({ expectedRevision: player.revisions.build, build: player.build }, made.owner.token).expect(200)).body as PcSheet;
+    expect(resent.calculated.attunement.limit).toBe(4);
+    expect((await made.stored())?.build.features[0].source).toMatchObject({ catalogId: adept.id, applied: ['attunement.4'] });
+    expect((await attune(made, 3)).calculated.attunement).toEqual({ limit: 4, used: 4, available: 0 });
+    expect((await attune(made, 4, 409)).reason).toBe('eligibility');
+    expect((await made.read()).calculated.attunement).toEqual({ limit: 4, used: 4, available: 0 });
+  });
+
+  test.each([
+    ['a Wisdom answer', { choices: [{ kind: 'proficiency' as const, key: 'save-1', label: 'A save', count: 1, values: [save('wis', 'Wisdom')] }] }, [pick('save-1', save('wis', 'Wisdom'))]],
+    ['a fixed Wisdom save', { metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } }, []],
+  ])('15-R8: Undo as a player keeps the Wisdom save of a hidden feat (%s) and takes only Charisma', async (_, steadyInput, selections) => {
+    const made = await setup();
+    const { feature, klass, one, catalog } = await classWith(made, { kind: 'classFeature', name: 'Slippery Mind', description: 'Slippery.', level: 2,
+      metadata: { proficiencies: [fixedSave('wis', 'Wisdom'), fixedSave('cha', 'Charisma')] } });
+    const steady = await made.detail((await made.create({ kind: 'feat', name: 'Steady', description: 'Steady.', ...steadyInput })).id);
+    const feat = take(steady, one, selections);
+    const withFeat = (await made.save({ expectedRevision: one.revisions.build, build: one.build, acquire: [feat] }).expect(200)).body as PcSheet;
+    expect(ranks(withFeat, 'wis')).toEqual(['proficient']);
+    const child = { optionId: feature.id, classId: ID, keys: [`${feature.id}:save:cha`] };
+    const two = (await made.save(levelTwo(withFeat, klass, feature, [child])).expect(200)).body as PcSheet;
+    expect(ranks(two, 'wis', 'cha')).toEqual(['proficient', 'proficient']);
+    await made.hide(steady.id);
+    const player = await made.read();
+    expect(player.build.features.find(entry => entry.name === 'Steady')?.source.catalogId).toBeUndefined();
+    const after = await undoTwo(made, catalog);
+    expect(ranks(after, 'wis', 'cha')).toEqual(['proficient', 'none']);
+    expect(after.build.features.map(entry => [entry.name, entry.source.catalogId])).toEqual([['Steady', undefined]]);
+    expect((await made.stored())?.build.features.map(entry => entry.source.catalogId)).toEqual([steady.id]);
+  });
+
+  test('15-R9: a half Wisdom save comes back when the grant goes, by removal or Undo; Expertise set by hand stays', async () => {
+    const slippery = { kind: 'feat' as const, name: 'Slippery Mind', description: 'Slippery.', metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } };
+    const plain = await setup();
+    const option = await plain.detail((await plain.create(slippery)).id);
+    const first = await plain.read();
+    const half = (await plain.save({ expectedRevision: 0, build: { ...first.build, saves: { wis: { rank: 'half' } } } }, plain.owner.token).expect(200)).body as PcSheet;
+    const taken = (await plain.save({ expectedRevision: half.revisions.build, build: half.build, acquire: [take(option, half)] }, plain.owner.token).expect(200)).body as PcSheet;
+    expect(ranks(taken, 'wis')).toEqual(['proficient']);
+    expect((await plain.stored())?.build.features[0].source.applied).toEqual(['grant.save-wis=save:wis', 'rank.save:wis=half']);
+    const removed = (await plain.save({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: [] } }, plain.owner.token).expect(200)).body as PcSheet;
+    expect(ranks(removed, 'wis')).toEqual(['half']);
+    // Raised to Expertise by hand after the grant: removal keeps it.
+    const again = (await plain.save({ expectedRevision: removed.revisions.build, build: removed.build, acquire: [take(option, removed)] }, plain.owner.token).expect(200)).body as PcSheet;
+    const expert = (await plain.save({ expectedRevision: again.revisions.build, build: { ...again.build, saves: { wis: { rank: 'expertise' } } } }, plain.owner.token).expect(200)).body as PcSheet;
+    await plain.save({ expectedRevision: expert.revisions.build, build: { ...expert.build, features: [] } }, plain.owner.token).expect(200);
+    expect(ranks(await plain.read(), 'wis')).toEqual(['expertise']);
+
+    const undo = await setup();
+    const { feature, klass, one, catalog } = await classWith(undo, { ...slippery, kind: 'classFeature', level: 2 }, { saves: { wis: { rank: 'half' } } });
+    const two = (await undo.save(levelTwo(one, klass, feature, [{ optionId: feature.id, classId: ID, keys: [`${feature.id}:save:wis`] }])).expect(200)).body as PcSheet;
+    expect(ranks(two, 'wis')).toEqual(['proficient']);
+    const plan = resolveChangePlan(await undo.read(), { kind: 'removeLevels', fromLevel: 2 }, catalog);
+    expect(plan.build.saves.wis?.rank).toBe('half');
+    expect(ranks(await undoTwo(undo, catalog), 'wis')).toEqual(['half']);
   });
 });
