@@ -5,7 +5,7 @@ import type {
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
   applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills, pcFeatureChoiceAnswered,
-  pcAbilityIssue, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, resolveAcquirePlan,
+  pcAbilityIssue, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -195,9 +195,15 @@ export function previewAcquire(
     // A class's, subclass's, species' or background's answers are stored on it before its plan, as the save stores them
     // (`pcBuildResolver.acquire`): a later request's Expertise sees the skill this one claims, in request order (10cut-A1).
     const originAnswers = isPcBuildOriginRef(owner) && !item.answered ? given.filter(choice => !manualKeys.has(choice.key)) : [];
-    // A package switched gives up the answers and picks of the one it replaces, as the save does (14b).
+    // A package switched gives up the answers and picks of the one it replaces, and a pick given anew its previous one,
+    // with the points they applied, as the save does (14b-R1, R2).
     if (owner && originAnswers.length > 0) {
-      build = pcWithoutDisplacedBranches(pcWithOriginAnswers(build, owner, originAnswers), owner, option, pcSelectedBranches(option, originAnswers, pcOriginAt(build, owner)?.choices));
+      const selected = pcSelectedBranches(option, originAnswers, pcOriginAt(build, owner)?.choices);
+      for (const gone of pcDisplacedFeatures(pcWithOriginAnswers(build, owner, originAnswers), owner, option, selected, originAnswers)) {
+        if (gone.source.catalogId !== undefined) needed.add(gone.source.catalogId);
+      }
+      ({ build, entity } = pcWithoutDisplacedBranches({ build: pcWithOriginAnswers(build, owner, originAnswers), entity }, owner, option, selected,
+        { answers: originAnswers, options: catalog.options }));
     }
 
     const context = { build, entity, classId, featureId, characterLevel, selections, options: catalog.options };

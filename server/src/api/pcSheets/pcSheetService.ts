@@ -103,11 +103,13 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // What the request lowers each score by, from the locked scores: each point counts once, first for the background's
     // increases, then for the feature answers and features the save drops (14-R1, Q51).
     const decrease = scoreDecrease(patch.abilityScores, currentDomain.abilityScores);
+    // A background increase the request lowered only in part is released whole: the rest is taken before the features' (14b-R10).
+    const owed: PcScoreDecrease = new Map();
     let previous = locked.row.build;
     let requested = save.build;
     const release = previous?.background && background?.applied?.length === 0 && !background.custom
       && !background.choices?.length && patch.abilityScores
-      ? await resolver.backgroundRelease(previous, requested, decrease)
+      ? await resolver.backgroundRelease(previous, requested, decrease, owed)
       : undefined;
     if (release === "retake" && previous && background) {
       previous = { ...previous };
@@ -120,6 +122,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       requested = { ...requested, background: { ...background, applied: release.applied ?? [] } };
     }
     const sent = acquireEntity({ ...currentDomain, ...patch });
+    const lowered = owedLowered(sent, owed, previous?.originScores?.base);
     const resolved = detachRemovedClasses(locked.row.build, await resolver.build(requested, previous, sent), currentDomain);
     // Held answers are server-owned. A lower class must not regain its old higher-level picks.
     for (const entry of resolved.classes) {
@@ -131,15 +134,15 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       if (entry.subclass) entry.subclass = await retained(entry.subclass);
     }
     // An owner or answer the save dropped outside a change plan releases the training it gave (02-R5).
-    let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: sent });
+    let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: lowered });
     state = await resolver.releasedIncreases(state, decrease);
     for (const [index, request] of (save.acquire ?? []).entries()) {
       const moved = requested.levels?.find(record => record.classId === request.classId
         && previous?.levels?.some(old => old.level === record.level && old.classId !== record.classId));
-      state = await resolver.acquire(state, request, `acquire.${index}`, moved?.level);
+      state = await resolver.acquire(state, request, `acquire.${index}`, moved?.level, decrease);
     }
-    // A lineage taken or gone gives back or restores the species grants it replaces (14b).
-    const replaced = await resolver.lineageReplacement(state);
+    // A lineage taken or gone gives back or restores the species grants it replaces (14b); an unchanged one keeps them (R9).
+    const replaced = await resolver.lineageReplacement(state, previous);
     // An acquisition that replaced a held owner's answers releases what the replaced picks gave (02-R5).
     if (save.acquire?.length || replaced !== state) state = { ...replaced, build: await resolver.released(previous, replaced.build) };
     // An owner linked, levelled or answered without an acquisition records what it does not own (02-R1, R6).
@@ -148,6 +151,17 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;
+}
+
+/** `sent` less the points still `owed` for released increases, never below the base score (or the score when lower). */
+function owedLowered(sent: PcAcquireEntity, owed: PcScoreDecrease, base: PcAcquireEntity["abilityScores"] | undefined): PcAcquireEntity {
+  if (owed.size === 0) return sent;
+  const abilityScores = { ...sent.abilityScores };
+  for (const [ability, amount] of owed) {
+    const score = abilityScores[ability];
+    abilityScores[ability] = Math.max(Math.min(base?.[ability] ?? 1, score), score - amount);
+  }
+  return { ...sent, abilityScores };
 }
 
 /** How far a save lowers each score below the held one (`held − sent`), for the releases to consume. */
@@ -325,6 +339,11 @@ async function refreshOrigin(
         ...(kind === "feature" ? { featureId: id as PcFeatureId } : {}),
       }, "");
     }
+    // Refreshing the species or a lineage reconciles what the lineage replaces with the catalog as it is now; another
+    // refresh only when it changed the chain, as a dropped nested pick does (14b-R9). Its released training goes.
+    const lineageRefresh = kind === "species" || (kind === "feature" && option?.kind === "lineage");
+    const replaced = await resolver.lineageReplacement(state, lineageRefresh ? undefined : build);
+    if (replaced !== state) state = { ...replaced, build: build ? await resolver.released(build, replaced.build) : replaced.build };
     return {
       ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity.abilityScores !== entity.abilityScores ? state.entity : {}),
       issues: [...fitted?.issues ?? [], ...granted],

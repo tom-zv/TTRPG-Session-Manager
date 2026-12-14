@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useMemo, useState } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureId, PcCustomNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { applyPcBackgroundCustom, PC_KIND_CATEGORY, pcBackgroundGrantCounts, pcBuildOrigin, pcReplacedByCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { applyPcBackgroundCustom, PC_KIND_CATEGORY, pcBackgroundGrantCounts, pcBuildOrigin, pcChoiceReplacedByCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -184,8 +184,11 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   // The background's custom parts: stored, or as switched and answered here.
   const storedCustom = useMemo(() => customDraftOf(previous.background?.custom, previous), [previous]);
   const customDraft = state.custom ?? (previous.background ? storedCustom : {});
+  // The quotas follow the package the held background selects (14b-R5).
+  const heldAnswers = backgroundOption && previous.background?.catalogId === backgroundOption.id ? previous.background.choices : undefined;
+  const grantCounts = pcBackgroundGrantCounts(backgroundOption, heldAnswers);
   const { custom, problem: customProblem } = background
-    ? customOf(customDraft, typedBackground, pcBackgroundGrantCounts(backgroundOption), previous.background?.custom) : {};
+    ? customOf(customDraft, typedBackground, grantCounts, previous.background?.custom) : {};
   const customChanged = background !== undefined && !sameJson(background.custom, custom);
   const backgroundOut = background && (customChanged || newBackground) ? withCustomParts(background, custom) : undefined;
 
@@ -332,7 +335,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   ], !changing);
 
   // A switched-on part that is not complete is not saved: the foot says so before Confirm, and the note after it (R8).
-  const leftOut = background && !typedBackground ? leftOutNote(customDraft, pcBackgroundGrantCounts(backgroundOption)) : undefined;
+  const leftOut = background && !typedBackground ? leftOutNote(customDraft, grantCounts) : undefined;
 
   const submit = async () => {
     if (!changed || loading || command.locked || blocked || scoresWaiting) return;
@@ -379,7 +382,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     return choiceDecisions({
       preview: part, answers: state.answers, onAnswers: answers => update({ answers }), scores: before, disabled: command.locked,
       // A background's choice its switched-on part stands in for is not asked, even before that part is complete.
-      keep: (choice, node, earlier) => !(standsIn(node) && pcReplacedByCustom(choice, drafted))
+      keep: (choice, node, earlier) => !(standsIn(node) && pcChoiceReplacedByCustom(node.option, choice, drafted))
         && (isHeld(node) ? asks(node, choice.key) : !earlier),
     }).map(row => {
       const found = choiceOf.get(row.key);
@@ -457,7 +460,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const answeredRows = (kind: "background" | "species" | "feature"): StopDecision[] => answered.flatMap((entry): StopDecision[] => {
     const owner = kind === "feature" ? entry.featureId !== undefined
       : entry.optionId !== undefined && entry.optionId === previous[kind]?.catalogId && !(kind === "background" ? newBackground : newSpecies);
-    if (!owner || (kind === "background" && entry.choice && pcReplacedByCustom(entry.choice, drafted))) return [];
+    if (!owner || (kind === "background" && entry.choice && backgroundOption && pcChoiceReplacedByCustom(backgroundOption, entry.choice, drafted))) return [];
     // A stored custom feat being replaced here leaves with its answers, and they come back if the change is undone (F2-R4).
     if (kind === "feature" && !withOutside.features.some(feature => feature.id === entry.featureId)) return [];
     const shown = entry.values.join(", ") || "Answered";
@@ -533,7 +536,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const heldBackground = previous.background ? backgroundIncreases(previous, details.options) : undefined;
   const customScores = heldBackground ? mapScores(ability => before[ability] - heldBackground[ability]) : before;
   const customRows = background ? customDecisions({
-    draft: customDraft, onChange: next => update({ custom: next }), option: backgroundOption, scores: customScores, typed: typedBackground, held: heldBesides(previous, backgroundOption),
+    draft: customDraft, onChange: next => update({ custom: next }), option: backgroundOption, scores: customScores, typed: typedBackground, held: heldBesides(previous, backgroundOption), answers: heldAnswers,
     loaded: [...details.options.values(), ...otherOptions.values()], toolItems,
     newFeatId: () => newLocalId("feature") as PcFeatureId, disabled: command.locked,
   }) : [];
@@ -559,7 +562,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     for (const choice of node?.choices ?? []) {
       const ownRow = own.find(row => row.key === `${node?.id}:${choice.key}`);
       if (ownRow) push(ownRow);
-      const part = pcReplacedByCustom(choice, drafted) ? partOfChoice(choice) : undefined;
+      const part = node && pcChoiceReplacedByCustom(node.option, choice, drafted) ? partOfChoice(choice, node.option) : undefined;
       if (part) custom.filter(row => partOfRow(row.key) === part || (part === "feat" && featRowKeys.has(row.key))).forEach(push);
     }
     own.forEach(push);

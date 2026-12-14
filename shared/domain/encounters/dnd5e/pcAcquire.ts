@@ -103,7 +103,7 @@ export function pcWithOriginAnswers(build: PcBuild, ref: PcOriginRef, answers: r
 
 /**
  * `next`, a save of `previous`, without the stored picks whose feature or spell it no longer holds (10r7-R1): a feature
- * acquired for a choice (`from`) or a spell a choice gave, removed from the build, no longer answers that choice, which
+ * acquired for a choice (`from`) or a spell a choice gave, removed from the build or relinked, no longer answers that choice, which
  * reopens; the answer's other picks stay. Only while the origin links the same option on both sides: a replaced origin
  * starts again with no answers.
  */
@@ -117,10 +117,11 @@ export function pcWithoutLostPicks(previous: PcBuild, next: PcBuild): PcBuild {
     const before = lost.get(ref);
     lost.set(ref, before ? (choice, selection) => before(choice, selection) || test(choice, selection) : test);
   };
-  const held = new Set(next.features.map(feature => feature.id));
+  // A feature relinked to another option no longer holds its pick either (14b-R8).
+  const held = new Map(next.features.map(feature => [feature.id, feature.source.catalogId]));
   for (const feature of previous.features) {
     const { from } = feature;
-    if (!from || held.has(feature.id) || !same(from.ref)) continue;
+    if (!from || (held.has(feature.id) && held.get(feature.id) === feature.source.catalogId) || !same(from.ref)) continue;
     drop(from.ref, (choice, selection) => choice === from.choice && selection.catalogId !== undefined && selection.catalogId === feature.source.catalogId);
   }
   // A spell a class's, subclass's, species' or background's choice gave sits on its own source or, for a class, the class's.
@@ -463,12 +464,21 @@ export function pcExpertiseOffers(value: PcCatalogValue, eligible: ReadonlySet<P
  * As many skills and tools as a background grants, fixed and chosen: what Other proficiencies replaces, so
  * its custom lists hold as many (two skills and one tool for a typed background, which has no entry).
  */
-export function pcBackgroundGrantCounts(option: PcCatalogOptionDetail | undefined): { skills: number; tools: number } {
+export function pcBackgroundGrantCounts(option: PcCatalogOptionDetail | undefined, answers: readonly PcFeatureChoice[] = []): { skills: number; tools: number } {
   if (!option) return { skills: 2, tools: 1 };
-  const fixed = (kind: "skill" | "tool") => (option.metadata.proficiencies ?? []).filter(entry => entry.kind === kind).length;
-  const chosen = (test: (choice: PcCatalogChoice) => boolean) => option.choices.filter(test)
-    .reduce((sum, choice) => sum + ("count" in choice ? choice.count : 1), 0);
-  return { skills: fixed("skill") + chosen(choice => choice.kind === "skill"), tools: fixed("tool") + chosen(isPcToolChoice) };
+  // Only one alternative of a group is held (14b-R5): the selected one counts, else the largest while none is chosen.
+  const selected = pcSelectedBranches(option, answers);
+  const count = (kind: "skill" | "tool", member: (entry: Branched) => boolean) =>
+    (option.metadata.proficiencies ?? []).filter(entry => entry.kind === kind && member(entry)).length
+    + option.choices.filter(choice => member(choice) && (kind === "skill" ? choice.kind === "skill" : isPcToolChoice(choice)))
+      .reduce((sum, choice) => sum + ("count" in choice ? choice.count : 1), 0);
+  const total = (kind: "skill" | "tool") => count(kind, entry => entry.branch === undefined)
+    + (option.metadata.groups ?? []).reduce((sum, group) => {
+      const of = (alternativeId: string) => count(kind, entry => entry.branch?.groupId === group.id && entry.branch.alternativeId === alternativeId);
+      const picked = selected.get(group.id);
+      return sum + (picked !== undefined ? of(picked) : Math.max(0, ...group.alternatives.map(alternative => of(alternative.id))));
+    }, 0);
+  return { skills: total("skill"), tools: total("tool") };
 }
 
 /**
@@ -477,11 +487,11 @@ export function pcBackgroundGrantCounts(option: PcCatalogOptionDetail | undefine
  * changed from the stored one is checked, so a later change to the background refuses no unrelated save.
  */
 export function pcCustomPartIssue(
-  custom: PcOriginCustom, stored: PcOriginCustom | undefined, option: PcCatalogOptionDetail,
+  custom: PcOriginCustom, stored: PcOriginCustom | undefined, option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[] = [],
 ): { part: "abilities" | "skills" | "tools"; message: string } | undefined {
   const changed = (part: "abilities" | "skills" | "tools") => custom[part] !== undefined && JSON.stringify(custom[part]) !== JSON.stringify(stored?.[part]);
   if (changed("abilities") && custom.abilities?.length === 0) return { part: "abilities", message: "Place the increases, or turn Any ability off." };
-  const counts = pcBackgroundGrantCounts(option);
+  const counts = pcBackgroundGrantCounts(option, answers);
   for (const part of ["skills", "tools"] as const) {
     const count = counts[part];
     if (changed(part) && custom[part]?.length !== count) {
@@ -494,7 +504,7 @@ export function pcCustomPartIssue(
 /** Whether a background's choice is one of the standard parts its custom parts replace (a present key replaces). */
 export function pcReplacedByCustom(choice: PcCatalogChoice, custom: PcOriginCustom): boolean {
   return (custom.abilities !== undefined && (choice.kind === "weightedAbility" || (choice.kind === "ability" && !isCastingAbilityChoice(choice))))
-    || (custom.feat !== undefined && choice.kind === "feat")
+    || (custom.feat !== undefined && (choice.kind === "feat" || (choice.kind === "catalog" && choice.options.every(target => target.kind === "feat"))))
     || (custom.skills !== undefined && choice.kind === "skill")
     || (custom.tools !== undefined && isPcToolChoice(choice));
 }
@@ -531,6 +541,8 @@ type Branched = { branch?: { groupId: string; alternativeId: string } };
 const LINKED_KINDS = new Set<PcCatalogChoice["kind"]>(["lineage", "variant", "catalog"]);
 type LinkedChoice = Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }>;
 const isLinkedChoice = (choice: PcCatalogChoice): choice is LinkedChoice => LINKED_KINDS.has(choice.kind);
+/** The choices whose picks the build holds as features (`from`). */
+const PICKED_FEATURE_KINDS = new Set<PcCatalogChoice["kind"]>(["lineage", "variant", "catalog", "feat", "optionalFeature"]);
 /** The targets a player may take: a GM's read marks the hidden ones. */
 const visibleTargets = (choice: LinkedChoice) => choice.options.filter(target => !target.hidden);
 
@@ -569,6 +581,32 @@ export function pcBranchChoices(option: PcCatalogOptionDetail): PcCatalogChoice[
     };
   });
 }
+
+/**
+ * Whether a background's custom parts stand in for everything each alternative of a group holds (14b-R6): Another feat
+ * for a feat package, Other proficiencies for a house's tools. Its question is not asked and none of it is planned.
+ */
+function groupReplacedByCustom(option: PcCatalogOptionDetail, groupId: string, custom: PcOriginCustom | undefined): boolean {
+  if (!custom) return false;
+  const inGroup = (entry: Branched) => entry.branch?.groupId === groupId;
+  const { metadata } = option;
+  const proficiencies = (metadata.proficiencies ?? []).filter(inGroup);
+  const increases = (metadata.abilityIncreases ?? []).filter(inGroup);
+  const choices = option.choices.filter(inGroup);
+  if ([...metadata.defenses ?? [], ...metadata.spellGroups ?? []].some(inGroup)) return false;
+  if (proficiencies.length + increases.length + choices.length === 0) return false;
+  return proficiencies.every(({ kind }) => (kind === "skill" && custom.skills !== undefined) || (kind === "tool" && custom.tools !== undefined))
+    && (increases.length === 0 || custom.abilities !== undefined)
+    && choices.every(choice => pcReplacedByCustom(choice, custom));
+}
+
+/** Whether a background's custom parts stand in for this choice of it: its own (`pcReplacedByCustom`), or a group's question whose alternatives they replace whole. */
+export function pcChoiceReplacedByCustom(option: PcCatalogOptionDetail, choice: PcCatalogChoice, custom: PcOriginCustom): boolean {
+  return isPcBranchChoice(choice.key) ? groupReplacedByCustom(option, choice.key.slice(PC_BRANCH_CHOICE.length), custom) : pcReplacedByCustom(choice, custom);
+}
+
+/** Whether a grant or choice of the option is held by its answers: unbranched, or in its group's selected alternative (14b-R5). */
+export const pcInSelectedBranch = (option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[]) => inSelected(pcSelectedBranches(option, answers));
 
 /** A choice of the option by key: its own, or the question one of its groups asks. */
 export function pcChoiceDefinition(option: PcCatalogOptionDetail, key: string): PcCatalogChoice | undefined {
@@ -614,25 +652,65 @@ export function pcDisplacedBranchKeys(option: PcCatalogOptionDetail, selected: R
 }
 
 /**
- * `build` without what the owner's displaced alternatives gave by answer: their stored answers, typed answer marks and
- * the features their picks made (`from`). Unrelated answers, marks and contributions stay (Q39). Training the dropped
+ * The features the owner's picks made (`from`) that these answers leave behind (14b-R1): a displaced alternative's, and
+ * a linked answer's previous picks when `answers` gives that answer anew without them. `option` names every choice's
+ * alternative, hidden targets included, so a pick whose choice the campaign now hides is still known.
+ */
+export function pcDisplacedFeatures(
+  build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>, answers: readonly PcFeatureChoice[] = [],
+): PcFeature[] {
+  if (!isPcBuildOriginRef(owner) || pcOriginAt(build, owner)?.catalogId !== option.id) return [];
+  const keys = pcDisplacedBranchKeys(option, selected);
+  const linkedKeys = new Set(option.choices.filter(choice => PICKED_FEATURE_KINDS.has(choice.kind)).map(choice => choice.key));
+  return build.features.filter(feature => {
+    const { from } = feature;
+    if (from?.ref !== owner) return false;
+    if (keys.has(from.choice)) return true;
+    const answer = linkedKeys.has(from.choice) ? answers.find(entry => entry.key === from.choice) : undefined;
+    return answer !== undefined && !answer.selections.some(pick => pick.catalogId !== undefined && pick.catalogId === feature.source.catalogId);
+  });
+}
+
+/**
+ * `state` without what the owner's displaced alternatives gave by answer (14b, Q39): their stored answers and typed
+ * answer marks, and the features left behind (`pcDisplacedFeatures`) by the normal removal rules (design §1). A feature
+ * the player wrote or whose text they changed stays as their own, no longer the choice's pick. Any other goes with its
+ * pools and spells, and gives back the points it applied (`pcReleaseIncreaseMarks`, its option in `options`), less
+ * what the save's `decrease` already took. Unrelated answers, marks and contributions stay. Training the dropped
  * features and answers gave is released by the caller's claims (`BuildResolver.released`).
  */
-export function pcWithoutDisplacedBranches(build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>): PcBuild {
+export function pcWithoutDisplacedBranches(
+  state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>,
+  { answers = [], options, decrease }: { answers?: readonly PcFeatureChoice[]; options?: ReadonlyMap<number, PcCatalogOptionDetail>; decrease?: PcScoreDecrease } = {},
+): { build: PcBuild; entity: PcAcquireEntity } {
+  if (!isPcBuildOriginRef(owner)) return state;
+  const origin = pcOriginAt(state.build, owner);
+  if (!origin || origin.catalogId !== option.id) return state;
   const keys = pcDisplacedBranchKeys(option, selected);
-  if (keys.size === 0 || !isPcBuildOriginRef(owner)) return build;
-  const origin = pcOriginAt(build, owner);
-  if (!origin || origin.catalogId !== option.id) return build;
-  const answered = (origin.choices ?? []).some(answer => keys.has(answer.key)) || (origin.applied ?? []).some(mark => markOf(mark, keys))
-    || build.features.some(feature => feature.from?.ref === owner && keys.has(feature.from.choice));
-  if (!answered) return build;
-  const next = updateOwnerOrigin(build, owner, held => {
+  const features = pcDisplacedFeatures(state.build, owner, option, selected, answers);
+  const answered = (origin.choices ?? []).some(answer => keys.has(answer.key)) || (origin.applied ?? []).some(mark => markOf(mark, keys));
+  if (!answered && features.length === 0) return state;
+  let build = !answered ? state.build : updateOwnerOrigin(state.build, owner, held => {
     const kept: typeof held = { ...held, applied: (held.applied ?? []).filter(mark => !markOf(mark, keys)) };
     if (held.choices) kept.choices = held.choices.filter(answer => !keys.has(answer.key));
     if (kept.applied?.length === 0) delete kept.applied;
     return kept;
   });
-  return { ...next, features: next.features.filter(feature => !(feature.from?.ref === owner && keys.has(feature.from.choice))) };
+  let { entity } = state;
+  for (const feature of features) {
+    if (feature.source.catalogId === undefined || feature.sourceParagraphs) {
+      build = { ...build, features: replaceWhere(build.features, entry => entry.id === feature.id, entry => {
+        const kept = { ...entry };
+        delete kept.from;
+        return kept;
+      }) };
+      continue;
+    }
+    const detail = options?.get(feature.source.catalogId);
+    if (detail) ({ build, entity } = pcReleaseIncreaseMarks({ build, entity }, `feature:${feature.id}`, feature.source, detail, feature.choices, decrease));
+    build = withoutFeature(build, feature.id);
+  }
+  return { build, entity };
 }
 
 // ─── Lineage replacement (14b) ────────────────────────────────────────────────
@@ -676,35 +754,57 @@ export function pcParentGrants(option: PcCatalogOptionDetail): {
 }
 
 /**
- * The lineages a species' plan reads, for their details: the one picked in `selections`, else the one held for its lineage
- * choice (`from`), then the lineage of a held lineage answered on its feature (SCAG's Fleet of Foot under Wood Elf
- * Descent, which a feature's pick holds as its answer), and so on while the build holds that one as a feature too.
+ * The lineages a species' plan reads, for their details: the one picked in `selections`, else the one its stored answer
+ * names (the feature held for that answer), then the lineage answered on that lineage's feature (SCAG's Fleet of Foot
+ * under Wood Elf Descent, which a feature's pick holds as its answer), and so on while the build holds that one as a
+ * feature of its parent's pick too. A second feature held for the same choice is not the current one (14b-R8).
  */
 export function pcSpeciesLineageIds(species: PcCatalogOptionDetail, build: PcBuild, selections?: readonly PcFeatureChoice[]): number[] {
   const choice = species.choices.find(entry => entry.kind === "lineage");
   if (!choice) return [];
-  const held = build.species?.catalogId === species.id
-    ? build.features.find(feature => feature.from?.ref === "species" && feature.from.choice === choice.key && feature.source.catalogId !== undefined) : undefined;
-  const direct = selections?.find(answer => answer.key === choice.key)?.selections[0]?.catalogId ?? held?.source.catalogId;
+  const origin = build.species?.catalogId === species.id ? build.species : undefined;
+  const answer = (answers: readonly PcFeatureChoice[] | undefined) => answers?.find(entry => entry.key === choice.key)?.selections[0]?.catalogId;
+  const picked = (ref: string, catalogId?: number) => build.features.filter(feature => feature.from?.ref === ref && feature.from.choice === choice.key
+    && feature.source.catalogId !== undefined && (catalogId === undefined || feature.source.catalogId === catalogId));
+  const direct = answer(selections) ?? answer(origin?.choices) ?? (origin ? picked("species")[0]?.source.catalogId : undefined);
   if (direct === undefined) return [];
   const ids = [direct];
-  let feature = held?.source.catalogId === direct ? held : undefined;
+  let feature = origin ? picked("species", direct)[0] : undefined;
   while (feature && ids.length < 4) {
-    const nested = feature.choices.find(answer => answer.key === choice.key)?.selections[0]?.catalogId;
+    const nested = answer(feature.choices);
     if (nested === undefined || ids.includes(nested)) break;
     ids.push(nested);
-    const parent: PcFeature = feature;
-    feature = build.features.find(entry => entry !== parent && entry.source.catalogId === nested);
+    feature = picked(`feature:${feature.id}`, nested)[0];
   }
   return ids;
+}
+
+/**
+ * The lineages of `ids` (`pcSpeciesLineageIds`) the species really holds, `known` when each one's detail is in `options`:
+ * each must be a target of its parent's lineage choice, the species' for the first (14b-R8). A lineage relinked to
+ * another species' ends the chain: it replaces nothing here.
+ */
+export function pcLineageChain(
+  species: PcCatalogOptionDetail, ids: readonly number[], options: ReadonlyMap<number, PcCatalogOptionDetail> | undefined,
+): { details: PcCatalogOptionDetail[]; known: boolean } {
+  const details: PcCatalogOptionDetail[] = [];
+  let parent = species;
+  for (const id of ids) {
+    const detail = options?.get(id);
+    if (detail?.kind !== "lineage") return { details: [], known: false };
+    const offered = parent.choices.some(choice => choice.kind === "lineage" && choice.options.some(target => target.id === id));
+    if (!offered) break;
+    details.push(detail);
+    parent = detail;
+  }
+  return { details, known: true };
 }
 
 /** The lineages the species plan reads, `known` when each one's detail is in `options` (none: no lineage). */
 function speciesLineage(
   species: PcCatalogOptionDetail, build: PcBuild, selections: readonly PcFeatureChoice[] | undefined, options: ReadonlyMap<number, PcCatalogOptionDetail> | undefined,
 ): { details: PcCatalogOptionDetail[]; known: boolean } {
-  const details = pcSpeciesLineageIds(species, build, selections).map(id => options?.get(id));
-  return details.every(detail => detail?.kind === "lineage") ? { details: details as PcCatalogOptionDetail[], known: true } : { details: [], known: false };
+  return pcLineageChain(species, pcSpeciesLineageIds(species, build, selections), options);
 }
 
 /** The species grants and choices replaced for this plan: by its lineage when known, else by the species' marks. */
@@ -716,13 +816,17 @@ function speciesReplaced(species: PcCatalogOptionDetail, context: Pick<PcAcquire
 }
 
 /**
- * The build with its species' replaced marks matching its `lineages` (the chain it holds; none: no lineage). A grant newly replaced gives back the
- * points its increase applied (never below the base score, or the score when already lower), and a replaced answer its
- * picks; a grant no longer replaced takes its points back. Training a replaced grant or answer gave is released by the
- * caller's claims. The server calls this after every save's acquisitions; the plan does on taking a lineage.
+ * The build with its species' replaced marks matching its `lineages` (the chain it holds; none: no lineage). A grant
+ * newly replaced gives back the points its increase applied (never below the base score, or the score when already
+ * lower) and records them, zero included (`replaced.<id>=<points>`), and a replaced answer gives up its picks; a grant
+ * no longer replaced takes back only the points it recorded (14b-R7). `offered`: the species' increases were decided in
+ * this same acquisition, with the replaced ones never offered (a species taken with its lineage): those record no
+ * points and come back with the species' other increases. Training a replaced grant or answer gave is released by the
+ * caller's claims. The server calls this when the lineage chain changes and on an explicit refresh; the plan does on
+ * taking a lineage.
  */
 export function pcWithLineageReplacement(
-  state: { build: PcBuild; entity: PcAcquireEntity }, species: PcCatalogOptionDetail, lineages: readonly PcCatalogOptionDetail[],
+  state: { build: PcBuild; entity: PcAcquireEntity }, species: PcCatalogOptionDetail, lineages: readonly PcCatalogOptionDetail[], offered = false,
 ): { build: PcBuild; entity: PcAcquireEntity } {
   const origin = state.build.species;
   if (!origin || origin.catalogId !== species.id) return state;
@@ -743,7 +847,8 @@ export function pcWithLineageReplacement(
   for (const [id, { mark, points }] of marks) {
     if (now.has(id)) continue;
     applied = applied.filter(entry => entry !== mark);
-    // Points given back come back; a grant replaced before it was applied comes with the species' other increases.
+    // Points given back come back, none when it gave none back; a grant replaced before it was offered comes with the
+    // species' other increases.
     const increase = increases.find(entry => entry.id === id);
     const restored = points ?? (increase && (origin.applied ?? []).some(entry => entry.startsWith("fixed.")) ? increase.amount : 0);
     if (!increase || !restored) continue;
@@ -754,20 +859,20 @@ export function pcWithLineageReplacement(
   for (const id of now) {
     if (marks.has(id)) continue;
     const increase = increases.find(entry => entry.id === id);
-    let points = 0;
+    let points: number | undefined;
     if (increase && applied.includes(`fixed.${increase.ability}`)) {
       const score = abilityScores[increase.ability];
       const floor = Math.min(base?.[increase.ability] ?? 1, score);
       abilityScores[increase.ability] = Math.max(floor, score - increase.amount);
       points = score - abilityScores[increase.ability];
       if (!stillGiven(increase.ability, now)) applied = applied.filter(entry => entry !== `fixed.${increase.ability}`);
-    }
+    } else if (increase && !offered) points = 0;
     if (!increase) {
       const answer = choices?.find(entry => entry.key === id);
       if (answer) dropped.push(answer);
       choices = choices?.filter(entry => entry.key !== id);
     }
-    applied.push(`${PC_REPLACED_MARK}${id}${points ? `=${points}` : ""}`);
+    applied.push(`${PC_REPLACED_MARK}${id}${points !== undefined ? `=${points}` : ""}`);
   }
   const held: PcBuildOrigin = { ...origin, applied, ...(choices ? { choices } : {}) };
   if (applied.length === 0) delete held.applied;
@@ -800,7 +905,7 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   const own = option.choices.filter(choice => inSelected(selected)(choice) && !autoPicked(choice) && !replaced?.has(choice.key));
   // A catalog imported before expanded spell lists were dropped still holds them as typed "Choose spells".
   const reached = [...pcBranchChoices(option), ...own].filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
-    && !(custom && pcReplacedByCustom(choice, custom))
+    && !(custom && pcChoiceReplacedByCustom(option, choice, custom))
     && (choice.level === undefined || choice.level <= limit)
     && !("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting));
   if (context.answered) return reached;
@@ -1417,7 +1522,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   // The selected alternative's linked pick of exactly its visible targets comes with it, as a pick of its choice would.
   if (!held && isPcOriginKind(option.kind)) {
     for (const choice of option.choices) {
-      if (!autoPicked(choice) || !inSelected(selected)(choice) || !reached(choice.level)) continue;
+      if (!autoPicked(choice) || !inSelected(selected)(choice) || !reached(choice.level) || (custom && pcReplacedByCustom(choice, custom))) continue;
       for (const target of visibleTargets(choice)) addFeature(target, choice.level, `choice.${choice.key}.${target.id}`);
     }
   }
@@ -1750,10 +1855,13 @@ export function applyAcquireLines(
     build = { ...build, spellSources: replaceWhere(build.spellSources, source => ownSource(option, owner)(source) && source.ability === undefined,
       source => ({ ...source, ability })) };
   }
-  // A species taken with its lineage, or given one, records what the lineage replaces (14b).
-  if (option.kind === "species") {
+  // A species taken with its lineage, or given one by its answer here, records what the lineage replaces (14b). Its
+  // increases decided here never offered the replaced ones (14b-R7).
+  const lineageKey = option.kind === "species" ? option.choices.find(choice => choice.kind === "lineage")?.key : undefined;
+  if (lineageKey !== undefined && selections?.some(answer => answer.key === lineageKey)) {
     const lineage = speciesLineage(option, build, selections, new Map([...context.options ?? [], ...data.options]));
-    if (lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details));
+    const offered = lines.some(line => line.apply?.kind === "abilityIncrease" && line.apply.mark.startsWith("fixed."));
+    if (lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details, offered));
   }
   return { build: withoutPoolLinks(build, lostBuiltInPools(context.build, build)), entity };
 }
@@ -2111,8 +2219,10 @@ export function applyPcBackgroundCustom(
 
   // A skill or tool another held source still gives stays (`others`). A part saved again adds only what it did not
   // have before, so a skill or tool the player took away in Details stays away (p4e-R4).
+  // Only the selected alternative of a group gave anything (14b-R5).
+  const held = standard && now ? inSelected(pcSelectedBranches(standard, [], now.choices ?? [])) : () => true;
   if (standard && next.skills && !was.skills) {
-    for (const { kind, value } of standard.metadata.proficiencies ?? []) {
+    for (const { kind, value } of (standard.metadata.proficiencies ?? []).filter(held)) {
       const skill = skillOf(value);
       if (kind === "skill" && skill) result = withSkill(result, skill, false, others);
     }
@@ -2121,11 +2231,20 @@ export function applyPcBackgroundCustom(
   for (const skill of next.skills ?? []) if (!was.skills?.includes(skill)) result = withSkill(result, skill, true);
 
   if (standard && next.tools && !was.tools) {
-    for (const { kind, label } of standard.metadata.proficiencies ?? []) if (kind === "tool") result = withoutTool(result, label, others);
-    const choices = standard.choices.filter(isPcToolChoice);
+    for (const { kind, label } of (standard.metadata.proficiencies ?? []).filter(held)) if (kind === "tool") result = withoutTool(result, label, others);
+    const choices = standard.choices.filter(choice => isPcToolChoice(choice) && held(choice));
     for (const choice of choices) {
       if (choice.kind !== "proficiency") continue;
-      // The build keeps which values the choice gave only as tools: as many of its held values go as it asks, none another source needs.
+      // The picks its stored answer names go, none another source needs.
+      const answer = now?.choices?.find(entry => entry.key === choice.key);
+      if (answer) {
+        for (const pick of answer.selections) {
+          const value = choice.values.find(entry => entry.value === pick.key);
+          if (value) result = withoutTool(result, value.label, others);
+        }
+        continue;
+      }
+      // Without one, the build keeps which values the choice gave only as tools: as many of its held values go as it asks, none another source needs.
       let taken = 0;
       for (const value of choice.values) {
         if (taken >= choice.count || !holdsTool(result, value.label)) continue;
@@ -2147,10 +2266,25 @@ export function applyPcBackgroundCustom(
   for (const tool of next.tools ?? []) if (!was.tools?.some(entry => same(entry, tool))) result = withTool(result, tool);
 
   if (standard && next.feat !== undefined && was.feat === undefined) {
-    const granted = standard.references.filter(reference => GIVEN.has(reference.relation) && reference.option.kind === "feat").map(reference => reference.option.id);
+    // A package's feat is a pick of its choice (14b-R6): only the copy the background took for it goes, never another copy.
+    const picked = new Set(standard.choices.flatMap(choice => choice.branch !== undefined && "options" in choice ? choice.options.map(target => target.id) : []));
+    const granted = standard.references.filter(reference => GIVEN.has(reference.relation) && reference.option.kind === "feat" && !picked.has(reference.option.id))
+      .map(reference => reference.option.id);
     for (const id of granted) {
-      const copy = result.features.find(feature => feature.source.catalogId === id && feature.id !== next.feat && feature.classId === undefined);
+      const copy = result.features.find(feature => feature.source.catalogId === id && feature.id !== next.feat && feature.classId === undefined && !feature.from);
       if (copy) result = withoutFeature(result, copy.id);
+    }
+    for (const feature of result.features.filter(entry => entry.from?.ref === "background" && entry.id !== next.feat)) {
+      const choice = standard.choices.find(entry => entry.key === feature.from!.choice);
+      // A pick whose choice the campaign now hides is still the package's feat.
+      const replaced = choice ? choice.branch !== undefined && pcReplacedByCustom(choice, next) : Boolean(standard.metadata.groups?.length) && feature.category === "feat";
+      if (!replaced) continue;
+      // One whose text the player changed stays as theirs, as a removal keeps it (design §1).
+      result = feature.sourceParagraphs ? { ...result, features: replaceWhere(result.features, entry => entry.id === feature.id, entry => {
+        const kept = { ...entry };
+        delete kept.from;
+        return kept;
+      }) } : withoutFeature(result, feature.id);
     }
   }
   if (was.feat !== undefined && was.feat !== next.feat) result = withoutFeature(result, was.feat);

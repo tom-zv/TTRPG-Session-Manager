@@ -14,14 +14,14 @@ import {
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
-  isPcBranchChoice, pcChoiceDefinition, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
+  isPcBranchChoice, pcChoiceDefinition, pcDisplacedFeatures, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import {
   pcHoldsTraining, pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory,
 } from "shared/domain/encounters/dnd5e/pcTraining.js";
-import { findAssignablePcOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { findAssignablePcOption, readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { samePcJson } from "./pcSheetModel.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
@@ -188,6 +188,8 @@ export class BuildResolver {
   private readonly acquired = new Set<PcOriginRef>();
   /** One distribution per answer across all requests in this save, even when an earlier request created the feat. */
   private readonly awarded = new Map<PcOriginRef, Map<string, PcFeatureChoice>>();
+  /** One alternative per owner's group across all requests in this save (14b-R4), by `<owner> <groupId>`. */
+  private readonly branches = new Map<string, string>();
 
   constructor(private readonly connection: PoolConnection, private readonly viewer: PcSheetViewer) {}
 
@@ -198,6 +200,16 @@ export class BuildResolver {
       this.cache.set(optionId, found);
     }
     return found;
+  }
+
+  /**
+   * The option with every choice its groups hold, hidden targets included (marked): which alternative a held pick
+   * belongs to, when the campaign hides its target now (14b-R1). Read only for that, never sent to the viewer.
+   */
+  private branchDetail(option: PcCatalogOptionDetail): Promise<PcCatalogOptionDetail> {
+    if (!option.metadata.groups?.length) return Promise.resolve(option);
+    return readPcCatalogOption({ campaignId: this.viewer.campaignId, optionId: option.id, includeHidden: true }, this.connection)
+      .then(detail => detail ?? option);
   }
 
   async require(optionId: number, path: string, kinds?: readonly PcCatalogKind[]): Promise<PcCatalogOptionDetail> {
@@ -451,7 +463,8 @@ export class BuildResolver {
     const resolved = await this.featureLinks(feature, previous, path, entity);
     const next = { ...resolved };
     delete next.from;
-    return previous?.from ? { ...next, from: previous.from } : next;
+    // The pick it was acquired for stays only while it links the same option: one relinked is no longer that pick (14b-R8).
+    return previous?.from && resolved.source.catalogId === previous.source.catalogId ? { ...next, from: previous.from } : next;
   }
 
   private async featureLinks(feature: PcFeature, previous: PcFeature | undefined, path: string, entity?: PcAcquireEntity): Promise<PcFeature> {
@@ -587,7 +600,7 @@ export class BuildResolver {
    * key, option or owner is a 400 on its path.
    */
   async acquire(
-    state: { build: PcBuild; entity: PcAcquireEntity }, request: PcAcquireRequest, path: string, movedLevel?: number,
+    state: { build: PcBuild; entity: PcAcquireEntity }, request: PcAcquireRequest, path: string, movedLevel?: number, decrease?: PcScoreDecrease,
   ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
     const issue = (field: string, message: string) => buildIssue(path ? `${path}.${field}` : field, message);
     const { classId, featureId, keys } = request;
@@ -605,6 +618,7 @@ export class BuildResolver {
     if (!owner && featureId !== undefined) throw issue("featureId", "The character does not have this feature.");
 
     let selections: PcFeatureChoice[] | undefined;
+    let entity = state.entity;
     if (request.selections) {
       const feature = build.features.find(candidate => `feature:${candidate.id}` === owner);
       const stored = feature?.choices ?? (isPcBuildOriginRef(owner) ? pcOriginAt(build, owner)?.choices : undefined) ?? [];
@@ -620,14 +634,31 @@ export class BuildResolver {
         const at = request.selections.findIndex(answer => answer.key === selections![stray].key);
         throw issue(`selections.${at}.key`, "Choose this option's package first.");
       }
+      // Two requests of one save may not select different alternatives of a group (14b-R4); the same one again is fine.
+      for (const [groupId, alternativeId] of selected) {
+        const answered = selections.some(answer => answer.key === `branch.${groupId}`);
+        const earlier = owner && this.branches.get(`${owner} ${groupId}`);
+        if (answered && earlier !== undefined && earlier !== alternativeId) {
+          throw issue(`selections.${request.selections.findIndex(answer => answer.key === `branch.${groupId}`)}.key`, "Choose one package for this save.");
+        }
+        if (owner && answered) this.branches.set(`${owner} ${groupId}`, alternativeId);
+      }
       if (feature) {
         const answered = new Map([...feature.choices, ...selections].map(choice => [choice.key, choice]));
         selections = [...answered.values()];
         build = { ...build, features: build.features.map(candidate => candidate === feature ? { ...feature, choices: [...answered.values()] } : candidate) };
       } else if (isPcBuildOriginRef(owner)) {
         // A class's, subclass's, species' or background's answers are stored on it, per choice key (10-r7). A package
-        // switched gives up the answers and picks of the one it replaces (14b, Q39).
-        build = pcWithoutDisplacedBranches(pcWithOriginAnswers(build, owner, selections), owner, option, selected);
+        // switched gives up the answers and picks of the one it replaces, and a pick given anew its previous one, by the
+        // removal rules, its points less the save's decrease (14b-R1, R2, Q39).
+        const full = await this.branchDetail(option);
+        const answered = pcWithOriginAnswers(build, owner, selections);
+        const options = new Map<number, PcCatalogOptionDetail>();
+        for (const feature of pcDisplacedFeatures(answered, owner, full, selected, selections)) {
+          const detail = feature.source.catalogId === undefined ? null : await this.option(feature.source.catalogId);
+          if (detail) options.set(detail.id, detail);
+        }
+        ({ build, entity } = pcWithoutDisplacedBranches({ build: answered, entity }, owner, full, selected, { answers: selections, options, decrease }));
       }
     }
 
@@ -641,7 +672,6 @@ export class BuildResolver {
       if (earlier && !samePcJson(earlier, answer)) throw issue("selections", "Choose one distribution per award.");
       return !earlier && !taken.some(old => samePcJson(old, answer));
     });
-    let entity = state.entity;
     if (owner && changed.length) {
       const replaced = taken.filter(old => changed.some(answer => old.key === answer.key));
       const origin = pcOriginAt(build, owner);
@@ -769,8 +799,13 @@ export class BuildResolver {
     if (!stored || !owner || held?.catalogId !== option.id) return () => true;
     const entry = classId !== undefined ? stored.classes.find(candidate => candidate.id === classId) : undefined;
     const reached = CLASS_OPTION_KINDS.includes(option.kind) && entry ? entry.level : pcTotalLevel(stored);
+    // A line the stored owner's plan did not have arrives now: a newly selected alternative's fixed grant (14b-R3).
+    const before = option.metadata.groups?.length ? new Set(resolveAcquirePlan(option, {
+      build: stored, characterLevel: Math.max(1, pcTotalLevel(stored)), classId, selections: held.choices ?? [], answered: true,
+    }).lines.map(line => line.key)) : undefined;
     return (line: PcAcquireLine) => {
       if (line.level !== undefined && line.level > reached) return true;
+      if (before && !before.has(line.key)) return true;
       const choice = /:choice\.(.+)$/.exec(line.key)?.[1];
       if (choice === undefined) return false;
       return !taken.some(answer => answer.selections.some(pick => choice === `${answer.key}.${pick.key}` || choice === `${answer.key}.${pick.key}.expertise`));
@@ -855,7 +890,7 @@ export class BuildResolver {
 
   /**
    * What a save that sends the stored background with every mark, answer and custom part cleared gives up of it, judged
-   * per contribution (02-R17–R19, 02-Q3). It releases a standard increase whose ability the request lowers (`lowered`), a
+   * per contribution (02-R17–R19, 02-Q3). It releases a standard increase whose ability the request lowers (`decrease`), a
    * fixed grant whose value the request no longer holds, a feature recorded as coming from it (`from.ref`), and a training
    * line it owns whose value the stored build held and the request does not. An unrelated edit or a feature the
    * background merely references releases nothing.
@@ -864,7 +899,9 @@ export class BuildResolver {
    * - Otherwise the stored background less what it released (Q39, `pcWithReleasedLines`): a released pick reopens its
    *   slot, released fixed training is declined, and every other answer and mark (a retained grant's among them) stays.
    */
-  async backgroundRelease(stored: PcBuild, requested: PcBuild, decrease: PcScoreDecrease): Promise<"retake" | PcBuildOrigin | undefined> {
+  async backgroundRelease(
+    stored: PcBuild, requested: PcBuild, decrease: PcScoreDecrease, owed: PcScoreDecrease = new Map(),
+  ): Promise<"retake" | PcBuildOrigin | undefined> {
     const held = stored.background;
     if (!held) return undefined;
     if (held.custom) return "retake";
@@ -879,11 +916,14 @@ export class BuildResolver {
     const option = held.catalogId === undefined ? null : await this.option(held.catalogId);
     const applied = new Set(held.applied ?? []);
     // The request's lowering of an ability stands for the increase, and each point of it for one increase only (14-R1).
+    // A lowering short of the increase releases it whole: the rest is `owed`, for the caller to take (14b-R10).
     for (const { mark, ability, amount } of option ? pcStandardIncreaseMarks(held, option) : []) {
       const lowered = decrease.get(ability) ?? 0;
       if (!gives(lowered > 0)) continue;
       marks.add(mark);
-      decrease.set(ability, lowered - Math.min(amount, lowered));
+      const taken = Math.min(amount, lowered);
+      decrease.set(ability, lowered - taken);
+      if (amount > taken) owed.set(ability, (owed.get(ability) ?? 0) + amount - taken);
     }
     for (const { mark, grant } of option ? pcGrantMarks(option) : []) {
       if (applied.has(mark) && gives(!pcHoldsTraining(requested, grant.kind, grant.value || grant.label))) marks.add(mark);
@@ -934,21 +974,25 @@ export class BuildResolver {
   }
 
   /**
-   * The species' replaced marks matched to the lineage the build holds now (`pcWithLineageReplacement`): a lineage taken
-   * gives back what it replaces, one that went restores it. Nothing changes while either option cannot be read.
+   * The species' replaced marks matched to the lineage chain the build holds now (`pcWithLineageReplacement`): a lineage
+   * taken gives back what it replaces, one that went restores it. With `stored`, only when the save changed the species
+   * or its chain: an unchanged save keeps what was acquired, whatever the catalog says now; an explicit refresh passes
+   * none (14b-R9). Nothing changes while an option cannot be read.
    */
-  async lineageReplacement(state: { build: PcBuild; entity: PcAcquireEntity }): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+  async lineageReplacement(state: { build: PcBuild; entity: PcAcquireEntity }, stored?: PcBuild | null): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
     const speciesId = state.build.species?.catalogId;
     if (speciesId === undefined) return state;
     const species = await this.option(speciesId);
     if (species?.kind !== "species") return state;
-    const lineages: PcCatalogOptionDetail[] = [];
-    for (const id of pcSpeciesLineageIds(species, state.build)) {
+    const ids = pcSpeciesLineageIds(species, state.build);
+    if (stored !== undefined && stored?.species?.catalogId === speciesId && samePcJson(pcSpeciesLineageIds(species, stored), ids)) return state;
+    const options = new Map<number, PcCatalogOptionDetail>();
+    for (const id of ids) {
       const lineage = await this.option(id);
-      if (lineage?.kind !== "lineage") return state;
-      lineages.push(lineage);
+      if (lineage) options.set(id, lineage);
     }
-    return pcWithLineageReplacement(state, species, lineages);
+    const chain = pcLineageChain(species, ids, options);
+    return chain.known ? pcWithLineageReplacement(state, species, chain.details) : state;
   }
 
   /** The answers the stored character holds for this option at this owner: none outside a build save or for a new owner. */
@@ -969,6 +1013,7 @@ export class BuildResolver {
     this.appliedTraining.clear();
     this.acquired.clear();
     this.awarded.clear();
+    this.branches.clear();
   }
 
   async build(build: PcBuild, stored: PcBuild | null, entity?: PcAcquireEntity): Promise<PcBuild> {

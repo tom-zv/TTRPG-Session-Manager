@@ -1410,7 +1410,7 @@ describe("exclusive packages (14b)", () => {
     };
     const marked = { ...held, background: { ...held.background!, applied: ["prior.skill:investigation", "choice.tool-deneith-anyGamingSet.dice"] } };
     const selected = pcSelectedBranches(houseAgent, [pick("branch.house", "cannith")], marked.background?.choices);
-    const next = pcWithoutDisplacedBranches(pcWithOriginAnswers(marked, "background", [pick("branch.house", "cannith")]), "background", houseAgent, selected);
+    const next = pcWithoutDisplacedBranches({ build: pcWithOriginAnswers(marked, "background", [pick("branch.house", "cannith")]), entity }, "background", houseAgent, selected).build;
     expect(next.background?.choices).toEqual([pick("branch.house", "cannith"), pick("notes", "kept")]);
     expect(next.background?.applied).toEqual(["prior.skill:investigation"]);
     expect(next.features.map(feature => feature.id)).toEqual(["feature-x"]);
