@@ -646,7 +646,9 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "text": "Does your Bard beat a drum while chanting the deeds of ancient heroes? Strum a lute while crooning romantic tunes? Perform arias of stirring power? Recite dramatic monologues from classic tragedies? Use the rhythm of a folk dance to coordinate the movement of allies in battle? Compose naughty limericks?\nWhen you play a Bard, consider the style of artistic performance you favor, the moods you might invoke, and the themes that inspire your own creations. Are your poems inspired by moments of natural beauty, or are they brooding reflections on loss? Do you prefer lofty hymns or rowdy tavern songs? Are you drawn to laments for the fallen or celebrations of joy? Do you dance merry jigs or perform elaborate interpretive choreography? Do you focus on one style of performance or strive to master them all?"
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "jackOfAllTrades": "skills"
+  },
   "choices": [],
   "references": [
    {
@@ -1705,6 +1707,28 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
      "label": "Simple",
      "value": "simple"
     }
+   ],
+   "unarmoredMovementByLevel": [
+    0,
+    10,
+    10,
+    10,
+    10,
+    15,
+    15,
+    15,
+    15,
+    20,
+    20,
+    20,
+    20,
+    25,
+    25,
+    25,
+    25,
+    30,
+    30,
+    30
    ]
   },
   "choices": [
@@ -1896,7 +1920,9 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "text": "Immediately after you roll Initiative, you can swap your Initiative with the Initiative of one willing ally in the same combat. You can't make this swap if you or the ally has the Incapacitated condition."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "initiative": "proficiency"
+  },
   "choices": [],
   "references": [],
   "revision": 1
@@ -4822,6 +4848,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Alert",
       "page": 200,
+      "applied": [
+       "effect.initiative=proficiency"
+      ],
       "catalogId": 9023,
       "catalogRevision": 1
      },
@@ -5169,7 +5198,30 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     {
      "id": "class-1",
      "level": 1,
-     "rules": {},
+     "rules": {
+      "unarmoredMovementByLevel": [
+       0,
+       10,
+       10,
+       10,
+       10,
+       15,
+       15,
+       15,
+       15,
+       20,
+       20,
+       20,
+       20,
+       25,
+       25,
+       25,
+       25,
+       30,
+       30,
+       30
+      ]
+     },
      "hitDie": 8,
      "origin": {
       "book": "XPHB",
