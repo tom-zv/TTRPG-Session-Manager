@@ -333,6 +333,8 @@ async function refreshOrigin(
       state = pcReleaseAbilityAnswers(state, command.originRef, held, option, dropped);
     }
     resolver.useStored(build);
+    // A fixed grant the option no longer has goes with what it gave, even when no answer was dropped (15-R4).
+    if (build && option) state = { ...state, build: await resolver.releasedObsoleteGrants(build, state.build, command.originRef, option) };
     if (build && option) state = resolver.refreshTraits(build, state, command.originRef, option);
     // A package's pick the refresh no longer names, as the catalog holds it now, goes by the removal rules, with the
     // points and training it gave; a hidden pick, an edited copy and an independent copy stay (14b-R1, R12).

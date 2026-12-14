@@ -3,7 +3,7 @@ import type {
 } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildOrigin, PcBuildPatch, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection,
-  PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
+  PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { classCasting } from "./pcClassRules.js";
@@ -961,8 +961,8 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
 // plan (its key without the option ID: `skill:perception`, `training:choice.tools-2.tool:lute`) that the owner does not
 // own: the character held that value as its own (no other catalog owner claimed it) when the line was decided, or the
 // line was declined. Removing the owner keeps such a value, and the owner is no evidence for keeping it either. A line
-// applied later loses its mark. `grant.<grantId>` says the option gave its named fixed grant itself, so a substitute
-// for it is not asked again. `claim.<identity>` (`skill:arcana`, `tool:drum`) keeps the owner's claim on a proficiency
+// applied later loses its mark. `grant.<grantId>=<identity>` says the option gave its named fixed grant itself, so a
+// substitute for it is not asked again, and names the training it gave so a refresh that drops the grant can release it. `claim.<identity>` (`skill:arcana`, `tool:drum`) keeps the owner's claim on a proficiency
 // its answer gave after a partial retake reopened that answer for its Expertise alone (Q39, 02-R22): the owner's removal
 // releases it, unless another owner claims it, until the pick is acquired again. The server writes all three
 // (`BuildResolver`); a request can neither add nor drop one.
@@ -979,7 +979,55 @@ export const PC_GRANT_MARK = "grant.";
 export const PC_CLAIM_MARK = "claim.";
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
-  || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK);
+  || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK);
+
+/** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
+export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;
+
+/** Whether an owner's marks say its option gave the fixed grant `grantId` itself. */
+const hasGrantMark = (marks: readonly string[], grantId: string) => marks.some(mark => mark.startsWith(`${PC_GRANT_MARK}${grantId}=`));
+
+/**
+ * The grant marks an owner holds for fixed grants its option no longer has (15-R4): each with the training identity it
+ * gave, for a refresh to release unless another owner claims it.
+ */
+export function pcObsoleteGrantMarks(origin: PcOrigin | undefined, option: PcCatalogOptionDetail): { mark: string; identity: string }[] {
+  const current = new Set(pcGrantMarks(option).map(({ mark }) => mark));
+  return (origin?.applied ?? []).flatMap(mark => {
+    const at = mark.indexOf("=");
+    return mark.startsWith(PC_GRANT_MARK) && at > 0 && !current.has(mark) ? [{ mark, identity: mark.slice(at + 1) }] : [];
+  });
+}
+
+/** `build` with these marks gone from one owner (a refresh's obsolete grant marks, 15-R4). */
+export function pcWithoutOwnerMarks(build: PcBuild, ref: PcOriginRef, marks: ReadonlySet<string>): PcBuild {
+  if (marks.size === 0 || !pcOriginAt(build, ref)?.applied?.some(mark => marks.has(mark))) return build;
+  return updateOwnerOrigin(build, ref, origin => {
+    const next = { ...origin, applied: (origin.applied ?? []).filter(mark => !marks.has(mark)) };
+    if (next.applied.length === 0) delete (next as PcOrigin).applied;
+    return next;
+  });
+}
+
+/**
+ * `rank.<identity>=<rank>` (`rank.save:wis=half`): the rank a value had below proficiency when this owner's grant raised it
+ * (15-R9). Its removal gives that rank back instead of none.
+ */
+export const PC_RANK_MARK = "rank.";
+
+/** The ranks the given owners' grants raised, by training identity (`save:wis` → `half`). */
+export function pcPriorRanks(origins: Iterable<PcOrigin | undefined>): Map<string, PcRank> {
+  const ranks = new Map<string, PcRank>();
+  for (const origin of origins) {
+    for (const mark of origin?.applied ?? []) {
+      if (!mark.startsWith(PC_RANK_MARK)) continue;
+      const at = mark.lastIndexOf("=");
+      const rank = mark.slice(at + 1);
+      if (at > 0 && rank === "half") ranks.set(mark.slice(PC_RANK_MARK.length, at), rank);
+    }
+  }
+  return ranks;
+}
 
 /**
  * An owner's origin with its option's attunement limit as its one `attunement.<limit>` mark (15), or none when the option
@@ -1364,7 +1412,13 @@ function substitutePrimary(option: PcCatalogOptionDetail, grantId: string): PcCa
  */
 function substituteOpen(build: PcBuild, owner: PcOriginRef | undefined, primary: PcCatalogProficiency): boolean {
   const marks = (owner && pcOriginAt(build, owner)?.applied) ?? [];
-  return pcHoldsTraining(build, primary.kind, primary.value || primary.label) && !marks.includes(`${PC_GRANT_MARK}${primary.grantId}`);
+  return pcHoldsTraining(build, primary.kind, primary.value || primary.label) && !(primary.grantId && hasGrantMark(marks, primary.grantId));
+}
+
+/** Whether a substitute the owner answered stays its own while its trigger is gone: the option did not give the primary itself. */
+function keptSubstitute(build: PcBuild, owner: PcOriginRef | undefined, primary: PcCatalogProficiency): boolean {
+  const marks = (owner && pcOriginAt(build, owner)?.applied) ?? [];
+  return !(primary.grantId && hasGrantMark(marks, primary.grantId));
 }
 
 /**
@@ -1378,6 +1432,21 @@ export function pcOpenSubstitutes(option: PcCatalogOptionDetail, context: PcAcqu
     if (choice.kind !== "proficiency" || !choice.substituteFor) return [];
     const primary = substitutePrimary(option, choice.substituteFor);
     return primary && substituteOpen(context.build, owner, primary) ? [choice.key] : [];
+  });
+}
+
+/**
+ * The substitute choices the owner answered whose trigger is gone (policy 1, 15-R3): the character no longer holds the
+ * primary. The accepted pick stays the owner's (claims, removal and Undo still read it) until the player changes or
+ * releases it; step 09 flags these keys for review instead of swapping the pick. A new pick still needs an open trigger.
+ */
+export function pcSubstitutesForReview(option: PcCatalogOptionDetail, context: PcAcquireContext): string[] {
+  const owner = pcAcquireOwner(option, context);
+  const answers = context.selections ?? ownerFeature(context.build, owner)?.choices ?? (isPcBuildOriginRef(owner) ? pcOriginAt(context.build, owner)?.choices : undefined) ?? [];
+  return pcAcquireChoices(option, { ...context, answered: true }).flatMap(choice => {
+    if (choice.kind !== "proficiency" || !choice.substituteFor || selectionsOf(choice, answers).length === 0) return [];
+    const primary = substitutePrimary(option, choice.substituteFor);
+    return primary && !substituteOpen(context.build, owner, primary) && keptSubstitute(context.build, owner, primary) ? [choice.key] : [];
   });
 }
 
@@ -1623,7 +1692,10 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     if (isCastingAbilityChoice(choice)) continue;
     // A substitute is asked only when the character already had its primary grant before this option gave it.
     const primary = choice.kind === "proficiency" && choice.substituteFor ? substitutePrimary(option, choice.substituteFor) : undefined;
-    if (choice.kind === "proficiency" && choice.substituteFor && (!primary || !substituteOpen(build, owner, primary))) continue;
+    // A replay of stored answers (`answered`) keeps a substitute already taken after its trigger goes (15-R3). One the
+    // option's own grant closed was never taken.
+    if (choice.kind === "proficiency" && choice.substituteFor
+      && (!primary || (!substituteOpen(build, owner, primary) && !(context.answered && keptSubstitute(build, owner, primary) && selectionsOf(choice, selections).length > 0)))) continue;
     if (choice.kind === "spell" && !spellChoices.includes(choice)) continue;
     let picks = selectionsOf(choice, selections);
     const at = (value: string | number) => `choice.${choice.key}.${value}`;
@@ -1968,6 +2040,7 @@ export function applyAcquireLines(
     return id;
   };
 
+  const rankMarks: string[] = [];
   for (const { key, apply, alreadyPresent } of lines) {
     if (!apply || alreadyPresent) continue;
     switch (apply.kind) {
@@ -1978,6 +2051,8 @@ export function applyAcquireLines(
         editClass(entry => withRules(entry, apply.block, apply.spellcasting));
         break;
       case "save":
+        // A half rank set by hand comes back when the grant goes (15-R9).
+        if (build.saves[apply.ability]?.rank === "half") rankMarks.push(`${PC_RANK_MARK}save:${apply.ability}=half`);
         build = { ...build, saves: { ...build.saves, [apply.ability]: { ...build.saves[apply.ability], rank: "proficient" } } };
         break;
       case "skill": {
@@ -2036,9 +2111,10 @@ export function applyAcquireLines(
         const choice = isPcBuildOriginRef(owner) && key.startsWith(pickPrefix) && key.endsWith(`.${apply.optionId}`)
           ? key.slice(pickPrefix.length, key.length - `.${apply.optionId}`.length) : undefined;
         const walk = detail.kind === "lineage" ? detail.metadata.speeds?.walk : undefined;
-        const source = walk !== undefined && entity.speeds.walk === walk
+        // A granted feature carries its own option's attunement limit from creation (15-R1): no request of its own needed.
+        const source = pcWithAttunementMark(walk !== undefined && entity.speeds.walk === walk
           ? { ...pcCatalogOrigin(detail), applied: [`speed.walk.${walk}`] }
-          : pcCatalogOrigin(detail);
+          : pcCatalogOrigin(detail), detail);
         build = { ...build, features: [...build.features, {
           id, name: detail.name, source, category: PC_KIND_CATEGORY[detail.kind],
           ...(apply.level !== undefined ? { level: apply.level } : {}),
@@ -2092,7 +2168,8 @@ export function applyAcquireLines(
   const appliedLines = lines.filter(line => line.apply && !line.alreadyPresent);
   const applied = new Set(appliedLines.map(line => line.key));
   const marks = [...option.metadata.proficiencies ?? [], ...option.metadata.startingProficiencies ?? [], ...option.metadata.multiclassProficiencies ?? []]
-    .flatMap(entry => entry.grantId && applied.has(fixedLineKey(option, entry)) ? [`${PC_GRANT_MARK}${entry.grantId}`] : []);
+    .flatMap(entry => entry.grantId && applied.has(fixedLineKey(option, entry)) ? [pcGrantMark({ ...entry, grantId: entry.grantId })] : []);
+  marks.push(...rankMarks);
   if (owner && marks.length > 0) {
     build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], ...marks])] }));
   }
@@ -2429,11 +2506,11 @@ export function pcStandardIncreaseMarks(origin: PcOrigin, option: PcCatalogOptio
   return standardIncreases(origin, option);
 }
 
-/** An option's fixed grants with a `grantId`, by the ownership mark (`grant.<grantId>`) applying them leaves. */
+/** An option's fixed grants with a `grantId`, by the ownership mark (`grant.<grantId>=<identity>`) applying them leaves. */
 export function pcGrantMarks(option: PcCatalogOptionDetail): { mark: string; grant: PcCatalogProficiency }[] {
   const { metadata } = option;
   return [...metadata.proficiencies ?? [], ...metadata.startingProficiencies ?? [], ...metadata.multiclassProficiencies ?? []]
-    .flatMap(grant => grant.grantId ? [{ mark: `${PC_GRANT_MARK}${grant.grantId}`, grant }] : []);
+    .flatMap(grant => grant.grantId ? [{ mark: pcGrantMark({ ...grant, grantId: grant.grantId }), grant }] : []);
 }
 
 /**

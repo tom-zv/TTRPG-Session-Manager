@@ -1092,7 +1092,7 @@ describe("training by destination (02)", () => {
     test("is asked only when the character held the primary before; the option's own grant leaves it closed", () => {
       const first = acquire(bard, held(bard));
       expect(first.build.training.tools).toEqual(["Lute"]);
-      expect(first.build.background?.applied).toEqual(["grant.lute"]);
+      expect(first.build.background?.applied).toEqual(["grant.lute=tool:lute"]);
       const again = fresh(bard, first.build, { selections: [pick("lute-substitute", flute)] });
       expect(again.some(line => line.label === "Flute")).toBe(false);
       expect(fresh(bard, withLute(), { selections: [pick("lute-substitute", flute)] }).map(line => line.label)).toContain("Flute");
@@ -1178,7 +1178,7 @@ describe("training by destination (02)", () => {
 describe("what a partial background retake gives up (Q39)", () => {
   const line = (key: string) => ({ key, kind: "training" as const, label: key });
   const background = {
-    name: "Minstrel", catalogId: 40, applied: ["fixed.str", "grant.lute", "prior.skill:choice.lore.history", "prior.training:choice.instruments.tool:viol"],
+    name: "Minstrel", catalogId: 40, applied: ["fixed.str", "grant.lute=tool:lute", "prior.skill:choice.lore.history", "prior.training:choice.instruments.tool:viol"],
     choices: [
       { key: "instruments", selections: [{ key: "tool:drum", label: "Drum" }, { key: "tool:horn", label: "Horn" }, { key: "tool:viol", label: "Viol" }] },
       { key: "lore", selections: [{ key: "history", label: "History" }] },
@@ -1190,7 +1190,7 @@ describe("what a partial background retake gives up (Q39)", () => {
     const released = pcWithReleasedLines(background, { lines: [
       line("40:training:tool.lute"), line("40:training:choice.instruments.tool:drum"), line("40:training:choice.instruments.tool:viol"),
       line("40:skill:choice.expert.skill:stealth.expertise"),
-    ], marks: new Set(["grant.lute"]) });
+    ], marks: new Set(["grant.lute=tool:lute"]) });
     expect(released.choices).toEqual([
       { key: "instruments", selections: [{ key: "tool:horn", label: "Horn" }] },
       { key: "lore", selections: [{ key: "history", label: "History" }] },
@@ -1755,7 +1755,7 @@ describe("keyed feature benefits (15)", () => {
     const taken = acquire(armorer, build, { classId: ID, selections: [pick("tool-instead", tinker)] });
     expect([taken.build.training.armor, taken.build.training.tools]).toEqual([["Heavy"], ["Smith's Tools"]]);
     const feature = taken.build.features.find(entry => entry.source.catalogId === armorer.id)!;
-    expect(feature.source.applied).toEqual(["grant.tool-smith-s-tools"]);
+    expect(feature.source.applied).toEqual(["grant.tool-smith-s-tools=tool:smith-s-tools"]);
     // Reopening asks nothing: the option gave the tool itself.
     expect(subs(armorer, taken.build)).toEqual([]);
   });

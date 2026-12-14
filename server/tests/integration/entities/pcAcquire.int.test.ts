@@ -768,12 +768,12 @@ describe('training answers on save and refresh (02 fix round 2)', () => {
     const linked = { ...first.build, background: pcBuildOrigin(minstrel) };
     const taken = (await save({ expectedRevision: 0, build: linked, acquire: [{ optionId: minstrel.id, keys: [`${minstrel.id}:training:tool.lute`] }] }, owner.token).expect(200)).body as PcSheet;
     expect(taken.build.training.tools).toEqual(['Lute']);
-    expect((await stored())?.build.background?.applied).toEqual(['grant.lute']);
+    expect((await stored())?.build.background?.applied).toEqual(['grant.lute=tool:lute']);
 
     // Same link, every mark cleared, no answers or custom parts, unchanged scores in the patch: nothing is released.
     const resent = (await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, background: { ...taken.build.background!, applied: [] } },
       entity: { abilityScores: taken.entity.abilityScores } }, owner.token).expect(200)).body as PcSheet;
-    expect((await stored())?.build.background?.applied).toEqual(['grant.lute']);
+    expect((await stored())?.build.background?.applied).toEqual(['grant.lute=tool:lute']);
     expect(resent.build.training.tools).toEqual(['Lute']);
     // The option gave the Lute, so its substitute is still not asked.
     const reloaded = await read();
@@ -806,7 +806,7 @@ describe('training answers on save and refresh (02 fix round 2)', () => {
         entity: { abilityScores: { ...current.entity.abilityScores, str: score } } }, owner.token).expect(200);
       const reloaded = await read();
       expect(reloaded.entity.abilityScores.str).toBe(score);
-      expect((await stored())?.build.background?.applied).toEqual(['grant.lute']);
+      expect((await stored())?.build.background?.applied).toEqual(['grant.lute=tool:lute']);
       expect(reloaded.build.training.tools).toEqual(['Lute']);
       expect(resolveAcquirePlan(minstrel, { build: reloaded.build, entity: reloaded.entity, characterLevel: 1,
         selections: [pick('lute-substitute', { key: 'tool:flute', label: 'Flute' })] }).lines.some(line => line.label === 'Flute')).toBe(false);
@@ -839,14 +839,14 @@ describe('training answers on save and refresh (02 fix round 2)', () => {
     const taken = (await save({ expectedRevision: 0, build: { ...first.build, background: pcBuildOrigin(minstrel) },
       acquire: [{ optionId: minstrel.id, keys: [`${minstrel.id}:abilityIncrease:fixed.str`, `${minstrel.id}:training:tool.lute`] }] }, owner.token).expect(200)).body as PcSheet;
     expect(taken.entity.abilityScores.str).toBe(str + 2);
-    expect([...(await stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'grant.lute']);
+    expect([...(await stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'grant.lute=tool:lute']);
 
     // Marks cleared, STR back down, Lute still held: only the increase is released.
     await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, background: { ...taken.build.background!, applied: [] } },
       entity: { abilityScores: { ...taken.entity.abilityScores, str } } }, owner.token).expect(200);
     const reloaded = await read();
     expect(reloaded.entity.abilityScores.str).toBe(str);
-    expect((await stored())?.build.background?.applied).toEqual(['grant.lute']);
+    expect((await stored())?.build.background?.applied).toEqual(['grant.lute=tool:lute']);
     expect(reloaded.build.training.tools).toEqual(['Lute']);
     const plan = resolveAcquirePlan(minstrel, { build: reloaded.build, entity: reloaded.entity, characterLevel: 1,
       selections: [pick('lute-substitute', { key: 'tool:flute', label: 'Flute' })] }).lines;
@@ -875,7 +875,7 @@ describe('a partial background retake (Q39)', () => {
     const sheet = (await made.save({ expectedRevision: 0, build: { ...first.build, background: pcBuildOrigin(option) }, acquire: [{ optionId: option.id, selections: both,
       keys: [`${option.id}:abilityIncrease:fixed.str`, `${option.id}:training:tool.lute`, `${option.id}:training:choice.instruments.tool:drum`, `${option.id}:training:choice.instruments.tool:horn`] }] }, made.owner.token).expect(200)).body as PcSheet;
     expect(sheet.build.training.tools).toEqual(['Lute', 'Drum', 'Horn']);
-    expect([...(await made.stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'grant.lute']);
+    expect([...(await made.stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'grant.lute=tool:lute']);
     return { str: first.entity.abilityScores.str, sheet };
   };
   /** A save of the same background with its marks and answers cleared: the scores and tools it keeps. */
@@ -926,7 +926,7 @@ describe('a partial background retake (Q39)', () => {
     await cleared(made, sheet, ['Lute', 'Horn'], str);
     const released = await made.read();
     expect(released.entity.abilityScores.str).toBe(str);
-    expect((await made.stored())?.build.background?.applied).toEqual(['grant.lute']);
+    expect((await made.stored())?.build.background?.applied).toEqual(['grant.lute=tool:lute']);
     expect(released.build.background?.choices).toEqual([pick('instruments', horn)]);
     expect(released.build.training.tools).toEqual(['Lute', 'Horn']);
     // One slot is open again, and the substitute stays closed.
@@ -957,7 +957,7 @@ describe('a partial background retake (Q39)', () => {
       keys: [`${option.id}:training:tool.lute`, `${option.id}:training:choice.instruments.tool:drum`] }] }, made.owner.token).expect(200);
     const reacquired = await made.read();
     expect(reacquired.build.training.tools).toEqual(['Horn', 'Lute', 'Drum']);
-    expect([...(await made.stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'grant.lute']);
+    expect([...(await made.stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'grant.lute=tool:lute']);
     expect(reacquired.build.background?.choices).toEqual(again);
     expect((await clear(made, option)).build.training.tools).toEqual([]);
   });
@@ -1019,19 +1019,19 @@ describe('a partial background retake judges each contribution (Q39, 02-R20–R2
     const option = await busker(made);
     const taken = await take(made, option, await made.read(), { typed: 'Drum' });
     expect(tools(taken)).toEqual(['Drum', 'Lute']);
-    expect(await marks(made)).toEqual(['choice.other.Drum', note, 'fixed.str', 'grant.lute']);
+    expect(await marks(made)).toEqual(['choice.other.Drum', note, 'fixed.str', 'grant.lute=tool:lute']);
 
     const released = await cleared(made, taken, { training: { ...taken.build.training, tools: ['Lute'] } });
     expect(tools(released)).toEqual(['Lute']);
     // No answer and no decline: the typed choice is open again, and the note and the retained grants stay.
-    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute']);
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute=tool:lute']);
     // Unchanged and cleared-marks resends change nothing.
     await made.save({ expectedRevision: released.revisions.build, build: released.build }, made.owner.token).expect(200);
     const resent = await cleared(made, await made.read(), {});
-    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute']);
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute=tool:lute']);
 
     const manual = await edit(made, resent, { training: { ...resent.build.training, tools: ['Lute', 'Drum'] } });
-    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute']);
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute=tool:lute']);
     expect(manual.build.background?.applied ?? []).not.toContain('choice.other.Drum');
     expect(tools(await clear(made, 'background', option))).toEqual(['Drum']);
   });
@@ -1043,14 +1043,14 @@ describe('a partial background retake judges each contribution (Q39, 02-R20–R2
     const own = await edit(made, blank, { training: { ...blank.build.training, tools: ['Drum'] } });
     const taken = await take(made, option, own, { expert: drum });
     expect(taken.build.toolExpertise).toEqual(['Drum']);
-    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute', 'prior.training:choice.expert.tool:drum']);
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute=tool:lute', 'prior.training:choice.expert.tool:drum']);
 
     const released = await cleared(made, taken, {});
     expect(tools(released)).toEqual(['Drum', 'Lute']);
     expect(released.build.toolExpertise).toBeUndefined();
     expect(released.build.background?.choices).toEqual([]);
     // The Drum is the character's own: no decline, no claim.
-    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute']);
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute=tool:lute']);
     expect(expertOpen(option, released)).toBe(true);
 
     const manual = await edit(made, released, { toolExpertise: ['Drum'] });
@@ -1067,7 +1067,7 @@ describe('a partial background retake judges each contribution (Q39, 02-R20–R2
     expect(tools(taken)).toEqual(['Drum', 'Lute']);
     const released = await cleared(made, taken, {});
     expect(released.build.background?.choices).toEqual([]);
-    expect(await marks(made)).toEqual([note, 'claim.tool:drum', 'fixed.str', 'grant.lute']);
+    expect(await marks(made)).toEqual([note, 'claim.tool:drum', 'fixed.str', 'grant.lute=tool:lute']);
     expect(expertOpen(option, released)).toBe(true);
     expect(tools(await clear(made, 'background', option))).toEqual([]);
   });
@@ -1084,11 +1084,11 @@ describe('a partial background retake judges each contribution (Q39, 02-R20–R2
       const released = await cleared(made, taken, { skills: { ...taken.build.skills, arcana: { rank: 'proficient' } } });
       expect(released.build.skills.arcana?.rank).toBe('proficient');
       expect(released.build.background?.choices).toEqual([]);
-      expect(await marks(made)).toEqual([note, ...before ? [] : ['claim.skill:arcana'], 'fixed.str', 'grant.lute']);
+      expect(await marks(made)).toEqual([note, ...before ? [] : ['claim.skill:arcana'], 'fixed.str', 'grant.lute=tool:lute']);
       expect(expertOpen(option, released)).toBe(true);
       // An unchanged resend keeps the claim.
       await made.save({ expectedRevision: released.revisions.build, build: released.build }, made.owner.token).expect(200);
-      expect(await marks(made)).toEqual([note, ...before ? [] : ['claim.skill:arcana'], 'fixed.str', 'grant.lute']);
+      expect(await marks(made)).toEqual([note, ...before ? [] : ['claim.skill:arcana'], 'fixed.str', 'grant.lute=tool:lute']);
 
       const after = await clear(made, 'background', option);
       expect(after.build.skills.arcana?.rank ?? 'none').toBe(before ? 'proficient' : 'none');
@@ -1100,7 +1100,7 @@ describe('a partial background retake judges each contribution (Q39, 02-R20–R2
     const [option, species] = [await busker(made), await loreborn(made)];
     const arcaneTaken = await take(made, option, await made.read(), { expert: arcana });
     const released = await cleared(made, arcaneTaken, { skills: { ...arcaneTaken.build.skills, arcana: { rank: 'proficient' } } });
-    expect(await marks(made)).toEqual([note, 'claim.skill:arcana', 'fixed.str', 'grant.lute']);
+    expect(await marks(made)).toEqual([note, 'claim.skill:arcana', 'fixed.str', 'grant.lute=tool:lute']);
     // Loreborn adds Drum and finds Arcana claimed by the background: both are its own too.
     const both = await acquire(made, species, released, { ...released.build, species: pcBuildOrigin(species) });
     expect(both.build.species?.applied ?? []).toEqual([]);
@@ -1124,7 +1124,7 @@ describe('a partial background retake judges each contribution (Q39, 02-R20–R2
     const again = await acquire(made, option, released, released.build, [pick('expert', arcana)]);
     expect(again.build.skills.arcana?.rank).toBe('expertise');
     expect(again.build.background?.choices).toEqual([pick('expert', arcana)]);
-    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute']);
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute=tool:lute']);
     expect((await clear(made, 'background', option)).build.skills.arcana?.rank ?? 'none').toBe('none');
   });
 });
@@ -1755,7 +1755,7 @@ describe('keyed feature benefits (15)', () => {
     await save({ expectedRevision: 0, build: fresh.build, acquire: [take(armorer, fresh)] }, owner.token).expect(200);
     const given = await read();
     expect([given.build.training.armor, given.build.training.tools]).toEqual([['Heavy'], ["Smith's Tools"]]);
-    expect((await stored())?.build.features[0].source.applied).toEqual(['grant.tool-smith-s-tools']);
+    expect((await stored())?.build.features[0].source.applied).toEqual(['grant.tool-smith-s-tools=tool:smith-s-tools']);
     await save({ expectedRevision: given.revisions.build, build: { ...given.build, features: [] } }, owner.token).expect(200);
     const left = await read();
     expect([left.build.training.armor, left.build.training.tools]).toEqual([[], []]);

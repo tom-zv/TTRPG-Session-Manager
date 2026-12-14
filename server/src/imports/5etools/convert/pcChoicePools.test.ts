@@ -33,6 +33,10 @@ test("a SCAG standard language excludes Draconic and Common Sign Language while 
   expect(modern).toEqual(expect.arrayContaining(["Draconic", "Common Sign Language"]));
   expect(standard("WBtW")).toEqual(classic);
   expect(standard("FRHoF")).toEqual(modern);
+  // EFA is a 2024 book: known, so no unknown-edition fallback (15-R10). An explicit edition still wins.
+  expect(editionOf({}, "EFA")).toBe("2024");
+  expect(editionOf({ edition: "classic" }, "EFA")).toBe("2014");
+  expect(standard("EFA")).toEqual(modern);
   expect(standard("SCAG", "one")).toEqual(modern);
   expect(standard("XPHB", "classic")).toEqual(classic);
   expect(editionOf({}, "Unknown")).toBeUndefined();

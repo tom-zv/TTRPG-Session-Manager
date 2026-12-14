@@ -1,11 +1,11 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcChange, PcChangeEntity, PcChangeInput, PcChangePlan, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type {
-  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcSkill, PcSpellId,
+  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
   detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcClaimedTraining, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
-  pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
+  pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcPriorRanks, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
@@ -715,8 +715,11 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
     }
   };
   let incomplete = false;
+  /** The origins read: their `rank.` marks give back the rank a removed grant raised (15-R9). */
+  const origins: PcOrigin[] = [];
   // Read the same fixed grants and stored picks as acquisition. An offered but unanswered choice gives nothing.
   const read = (origin: PcOrigin, classId?: PcClassId, feature?: PcFeature, aboveLevel?: number) => {
+    origins.push(origin);
     origin.custom?.skills?.forEach(skill => skills.add(skill));
     origin.custom?.tools?.forEach(tool => add("tools", tool));
     pcClaimedTraining(origin).forEach(claim);
@@ -733,8 +736,9 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
       }
     }
     if (origin.catalogId === undefined) {
-      // A player may receive a hidden catalog origin with its answers but no link.
-      if (origin.choices !== undefined) incomplete = true;
+      // A player may receive a hidden catalog origin with its answers but no link: on a class, subclass, species or
+      // background, or on the feature itself (15-R8). Its training is left for the server to settle from the locked copy.
+      if (origin.choices !== undefined || (feature?.choices.length ?? 0) > 0) incomplete = true;
       return;
     }
     if (!option) {
@@ -771,7 +775,7 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
   for (const feature of build.features) {
     if (draft.goneFeatures.has(feature.id) === removed) read(feature.source, feature.classId, feature);
   }
-  return { skills, expertise, saves, toolExpertise, lists, incomplete };
+  return { skills, expertise, saves, toolExpertise, lists, incomplete, origins };
 }
 
 function settledTraining(draft: Draft, build: PcBuild): PcBuild {
@@ -825,13 +829,15 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
     return false;
   });
   const saves = { ...build.saves };
+  const priorRanks = pcPriorRanks(gone.origins);
   for (const ability of gone.saves) {
     const rank = saves[ability]?.rank;
     if (rank !== "proficient" && rank !== "expertise") continue;
     // The conservative keep decision is the one written: a save kept while an answer cannot be read stays (02-R4).
-    const stay = stays.incomplete || stays.saves.has(ability);
+    // A grant gives proficiency only: Expertise set by hand above it stays, and a half rank it raised comes back (15-R9).
+    const stay = stays.incomplete || stays.saves.has(ability) || rank === "expertise";
     record(`${ability.toUpperCase()} saving throws`, stay);
-    if (!stay) saves[ability] = { ...saves[ability], rank: "none" };
+    if (!stay) saves[ability] = { ...saves[ability], rank: priorRanks.get(`save:${ability}`) ?? "none" };
   }
   // Ownership marks are the server's: no mark moves here. A value another answer claimed was never marked `prior.`
   // on it (`pcUnownedLines`), so that answer keeps it now and takes it when it goes (02-R2).
@@ -843,11 +849,14 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
 
 /**
  * `build` without the training `released` names (by `pcTrainingMark`) that no owner claims any more (`claims`), for a
- * save or refresh that dropped an owner or answer without a change plan (design §1, 02-R5): a skill or save goes to
- * none, a skill's Expertise back to proficient, a list entry or tool Expertise goes. What the build no longer holds,
+ * save or refresh that dropped an owner or answer without a change plan (design §1, 02-R5): a skill goes to none, a
+ * proficient save to the rank `priorRanks` names (`pcPriorRanks`) or none, a skill's Expertise back to proficient, a list
+ * entry or tool Expertise goes. A save at Expertise was raised by hand and stays (15-R9). What the build no longer holds,
  * and every claimed value, stays. Undefined `claims` (an owner not read) keeps everything.
  */
-export function pcWithoutReleasedTraining(build: PcBuild, released: Iterable<string>, claims: ReadonlySet<string> | undefined): PcBuild {
+export function pcWithoutReleasedTraining(
+  build: PcBuild, released: Iterable<string>, claims: ReadonlySet<string> | undefined, priorRanks: ReadonlyMap<string, PcRank> = new Map(),
+): PcBuild {
   if (!claims) return build;
   let next = build;
   for (const identity of new Set(released)) {
@@ -865,8 +874,9 @@ export function pcWithoutReleasedTraining(build: PcBuild, released: Iterable<str
       next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: kept } } };
     } else if (category === "save") {
       const ability = ABILITY_KEYS.find(entry => entry === key);
-      if (!ability || !["proficient", "expertise"].includes(next.saves[ability]?.rank ?? "")) continue;
-      next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: "none" } } };
+      // A grant gives proficiency only: Expertise set by hand above it stays, and a half rank it raised comes back (15-R9).
+      if (!ability || next.saves[ability]?.rank !== "proficient") continue;
+      next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: priorRanks.get(identity) ?? "none" } } };
     } else if (category === "tool" && expertise) {
       const left = (next.toolExpertise ?? []).filter(name => pcHeldIdentity("tools", name) !== `tool:${key}`);
       // A tool the build does not hold at Expertise leaves the build as it was: the caller reads "unchanged" as "not held" (02-R21).
@@ -884,6 +894,40 @@ export function pcWithoutReleasedTraining(build: PcBuild, released: Iterable<str
         const left = next.toolExpertise.filter(name => pcHeldIdentity("tools", name) !== identity);
         next = { ...next, toolExpertise: left };
         if (left.length === 0) delete next.toolExpertise;
+      }
+    }
+  }
+  return next;
+}
+
+/**
+ * `build` with the training `identities` name back at the rank `stored` held, where the save lowered it (15-R8): what an
+ * owner the viewer cannot see still claims, which the viewer's change plan could not know to keep. A value the build
+ * holds at least as high, or that `stored` did not hold, stays as it is.
+ */
+export function pcWithRestoredTraining(build: PcBuild, stored: PcBuild, identities: Iterable<string>): PcBuild {
+  const order: readonly PcRank[] = ["none", "half", "proficient", "expertise"];
+  const below = (a: PcRank | undefined, b: PcRank | undefined) => order.indexOf(a ?? "none") < order.indexOf(b ?? "none");
+  let next = build;
+  for (const identity of new Set(identities)) {
+    const expertise = identity.startsWith("expertise.");
+    const [category, ...rest] = (expertise ? identity.slice("expertise.".length) : identity).split(":");
+    const key = rest.join(":");
+    if (category === "skill") {
+      const skill = pcSkillOf(key);
+      if (skill && below(next.skills[skill]?.rank, stored.skills[skill]?.rank)) next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: stored.skills[skill]!.rank } } };
+    } else if (category === "save") {
+      const ability = ABILITY_KEYS.find(entry => entry === key);
+      if (ability && below(next.saves[ability]?.rank, stored.saves[ability]?.rank)) next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: stored.saves[ability]!.rank } } };
+    } else if (category === "tool" && expertise) {
+      const held = (stored.toolExpertise ?? []).find(name => pcHeldIdentity("tools", name) === `tool:${key}`);
+      if (held !== undefined && !(next.toolExpertise ?? []).some(name => pcHeldIdentity("tools", name) === `tool:${key}`)
+        && next.training.tools.some(name => pcHeldIdentity("tools", name) === `tool:${key}`)) next = { ...next, toolExpertise: [...next.toolExpertise ?? [], held] };
+    } else {
+      const list = ({ tool: "tools", weapon: "weapons", armor: "armor", language: "languages" } as const)[category as "tool"];
+      const held = list && stored.training[list].find(name => pcHeldIdentity(list, name) === identity);
+      if (list && held !== undefined && !next.training[list].some(name => pcHeldIdentity(list, name) === identity)) {
+        next = { ...next, training: { ...next.training, [list]: [...next.training[list], held] } };
       }
     }
   }

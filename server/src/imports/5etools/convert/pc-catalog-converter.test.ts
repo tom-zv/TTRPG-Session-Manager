@@ -1954,7 +1954,7 @@ describe("keyed feature benefits (15)", () => {
     ...["Alchemist's Supplies", "Smith's Tools", "Woodcarver's Tools"].map(name => tool(name, "XPHB")),
     ...["Alchemist's Supplies", "Smith's Tools"].map(name => tool(name, "PHB")),
   ] };
-  const { rows, invalid } = buildPcCatalogImportPlan({
+  const { rows, invalid, unsupported } = buildPcCatalogImportPlan({
     races: { race: [], subrace: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] }, classFiles, itemsBase, items: { item: [] },
   }, createSourceFilter({ exclude: [] }));
   const row = (key: string) => {
@@ -1986,6 +1986,8 @@ describe("keyed feature benefits (15)", () => {
     expect(values(alchemist, "tool-instead-1")).toEqual(["tool:smith-s-tools", "tool:woodcarver-s-tools"]);
     expect(values(alchemist, "tool-instead-2")).toEqual(["tool:alchemist-s-supplies", "tool:smith-s-tools", "tool:woodcarver-s-tools"]);
     expect(alchemist.content.choices.every(choice => "values" in choice && choice.values.every(value => value.eligibility === "untrained"))).toBe(true);
+    // EFA is a known 2024 book: its rows report no unknown edition (15-R10).
+    expect(unsupported.filter(issue => issue.message.includes("Unknown edition"))).toEqual([]);
 
     const armorer = row(ARMORER);
     expect(armorer.content.metadata.proficiencies).toEqual([

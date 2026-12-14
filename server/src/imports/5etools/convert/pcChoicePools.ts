@@ -7,7 +7,8 @@ const classic = new Set([
   "PHB", "DMG", "MM", "AAG", "TCE", "MPMM", "GGR", "AI", "SCAG", "TOA", "MOT", "EGW", "BGDIA",
   "WBTW", "GOS", "SATO", "BGG", "DSOTDQ", "SCC", "BMT", "XGE", "PSK", "ERLW", "PSI", "PSX", "PSZ", "VGM", "PSA", "VRGR",
 ]);
-const modern = new Set(["XPHB", "XDMG", "XMM", "FRHOF", "RHW"]);
+// EFA (Eberron: Forge of the Artificer) prints 2024 rules (15-R10).
+const modern = new Set(["XPHB", "XDMG", "XMM", "FRHOF", "RHW", "EFA"]);
 const text = (value: unknown) => typeof value === "string" ? value.trim() || undefined : undefined;
 
 export function editionOf(record: UpstreamRecord, source: string): PcCatalogEdition | undefined {
