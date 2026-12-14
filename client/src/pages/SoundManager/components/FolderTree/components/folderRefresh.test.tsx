@@ -1,12 +1,17 @@
-import { useState } from "react";
-import { screen, waitFor } from "@testing-library/react";
+import { audioCollection } from "src/test/audio.js";
+import { installLayoutApis } from "src/test/fakes/matchMedia.js";
+import { downloadEventBus } from "src/services/EventBus/DownloadEventBus.js";
+import { SoundPicker } from "../../SoundPicker/SoundPicker.js";
+import { soundLibraryKeys } from "../../../api/files/useSoundLibrary.js";
+import { useRef, useState } from "react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders } from "src/test/render.js";
+import { renderWithProviders, testUser } from "src/test/render.js";
 import type { AudioFileDTO } from "shared/DTO/audio/files.js";
 import type { AudioFile } from "../../../types/AudioItem.js";
 import type { AudioFileUI, Folder } from "../types.js";
@@ -19,6 +24,7 @@ import FileScanButton from "./FileScanButton.js";
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
 beforeEach(() => {
+  installLayoutApis();
   resetFakeSockets();
 });
 
@@ -37,7 +43,7 @@ function deferred<T = void>() {
 }
 
 const foldersFixture: Folder[] = [
-  { id: 1, name: "audio", type: "root", parentId: null as unknown as number },
+  { id: 1, name: "audio", type: "root", parentId: null },
   { id: 2, name: "ambience", type: "ambience", parentId: 1 },
 ];
 
@@ -73,6 +79,21 @@ const stormDto = (overrides: Partial<AudioFileDTO> = {}): AudioFileDTO => ({
   addedAt: "2026-01-01T00:00:00.000Z",
   ...overrides,
 });
+
+// Keep the real picker mounted through outside presses so both views observe each write.
+function MountedPicker() {
+  const anchor = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button ref={anchor}>Anchor</button>
+      <SoundPicker type="ambience" collection={audioCollection(2, "ambience", [])}
+        anchorRef={anchor} returnFocusRef={anchor} onClose={() => {}} />
+    </>
+  );
+}
+
+const picker = () => within(screen.getByRole("tree", { name: "Sounds" }));
+const library = () => within(screen.getByRole("tree", { name: "Audio library" }));
 
 function AmbienceObserver() {
   const { data } = useCollectionQuery("ambience", 2);
@@ -153,6 +174,7 @@ describe("A2 · single FolderTree owner stays synced with collection file edits"
         <FolderTreeProvider>
           <FolderTree />
           <AmbienceObserver />
+          <MountedPicker />
           <button type="button" onClick={() => setOpen(true)}>
             Edit playlist file
           </button>
@@ -169,18 +191,18 @@ describe("A2 · single FolderTree owner stays synced with collection file edits"
       );
     }
 
-    renderWithProviders(<Harness />);
+    renderWithProviders(<Harness />, { user: testUser() });
 
     await waitFor(() => {
       expect(screen.getByRole("tree", { name: "Audio library" })).toBeInTheDocument();
-      expect(screen.getByText("Storm")).toBeInTheDocument();
+      expect(picker().getByRole("treeitem", { name: /Storm/ })).toBeVisible();
     });
     expect(filesGetCount).toBe(1);
     expect(foldersGetCount).toBe(1);
 
     // Expand the ambience folder in the tree so the file row is visible
-    await user.click(screen.getByText("ambience"));
-    await waitFor(() => expect(screen.getAllByText("Storm").length).toBeGreaterThanOrEqual(2));
+    await user.click(library().getByText("ambience"));
+    await waitFor(() => expect(library().getByText("Storm")).toBeVisible());
 
     await user.click(screen.getByRole("button", { name: "Edit playlist file" }));
     const nameInput = screen.getByLabelText("Name");
@@ -189,9 +211,9 @@ describe("A2 · single FolderTree owner stays synced with collection file edits"
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
       // Both the ambience observer and the folder tree display the renamed file
-      expect(screen.getAllByText("Thunderstorm")).toHaveLength(2);
+      expect(screen.getAllByText("Thunderstorm")).toHaveLength(3);
     });
     expect(filesGetCount).toBe(1);
   });
@@ -582,4 +604,142 @@ describe("A5 · library scan refreshes collections alongside the folder tree", (
     expect(screen.getByText("playlist:Storm")).toBeInTheDocument();
     expect(screen.getByText("macro:Storm")).toBeInTheDocument();
   });
+});
+
+function serveLibrary(files: AudioFileUI[]) {
+  server.use(
+    http.get("/api/audio/files", () => json(files)),
+    http.get("/api/audio/folders", () => json(foldersFixture)),
+    http.get("/api/audio/collections/ambience/2", () => json(audioCollection(2, "ambience", []))),
+  );
+}
+
+test("A fresh tree shares reads with a later picker, and a rename overtaking a refetch wins in both", async () => {
+  const user = userEvent.setup();
+  let file = initialFileUI;
+  let reads = 0;
+  let folders = 0;
+  const pending = deferred();
+  const release = deferred();
+  serveLibrary([]);
+  server.use(
+    http.get("/api/audio/files", async () => {
+      const snapshot = file;
+      if (++reads === 2) {
+        pending.resolve();
+        await release.promise;
+      }
+      return json([snapshot]);
+    }),
+    http.get("/api/audio/folders", () => {
+      folders++;
+      return json(foldersFixture);
+    }),
+    http.put("/api/audio/files/101", () => {
+      file = { ...file, name: "Thunder" };
+      return json(file);
+    }),
+  );
+  function Harness() {
+    const [open, setOpen] = useState(false);
+    return <><FolderTree /><button onClick={() => setOpen(true)}>Pick</button>{open && <MountedPicker />}</>;
+  }
+  const { queryClient } = renderWithProviders(<Harness />, { user: testUser() });
+  await user.click(await screen.findByText("ambience"));
+  await user.click(screen.getByText("Pick"));
+  expect(picker().getByText("Storm")).toBeVisible();
+  expect([reads, folders]).toEqual([1, 1]);
+
+  const refetch = queryClient.refetchQueries({ queryKey: soundLibraryKeys.files() });
+  await pending.promise;
+  await user.click(library().getByRole("button", { name: "Edit Storm" }));
+  const name = screen.getByLabelText("Name");
+  await user.clear(name);
+  await user.type(name, "Thunder");
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(library().getByText("Thunder")).toBeVisible());
+  release.resolve();
+  await act(async () => { await refetch; });
+  expect(queryClient.getQueryData<AudioFileUI[]>(soundLibraryKeys.files())?.[0].name).toBe("Thunder");
+  await waitFor(() => {
+    expect(queryClient.isFetching()).toBe(0);
+    expect(picker().getByText("Thunder")).toBeVisible();
+    expect(library().getByText("Thunder")).toBeVisible();
+  });
+});
+
+test("An empty folder becomes a picker destination on upload, then a live search sees downloads and a scan", async () => {
+  const user = userEvent.setup();
+  const files = [initialFileUI];
+  const folders = [...foldersFixture];
+  const newFolder: Folder = { id: 3, name: "Weather", parentId: 2, type: "ambience" };
+  serveLibrary(files);
+  server.use(
+    http.get("/api/audio/folders", () => json(folders)),
+    http.post("/api/audio/folders", () => {
+      folders.push(newFolder);
+      return json(newFolder);
+    }),
+    http.post("/api/audio/files/upload", () => {
+      files.push({ ...initialFileUI, id: 102, folderId: 3, name: "Rainstorm" });
+      return json({});
+    }),
+    http.post("/api/audio/files/scan", () => {
+      files[0] = { ...initialFileUI, name: "Wind" };
+      return json({});
+    }),
+  );
+  renderWithProviders(<><FolderTree /><MountedPicker /></>, { user: testUser() });
+  await user.click(await screen.findByRole("button", { name: "New folder in ambience" }));
+  await user.type(screen.getByLabelText("Folder name"), "Weather");
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "New file in Weather" }));
+  await user.upload(screen.getByLabelText("Audio files"), new File(["a"], "Rainstorm.mp3", { type: "audio/mpeg" }));
+  // jsdom does not count a user-event FileList for native required validation.
+  fireEvent.submit(screen.getByRole("button", { name: "Add file" }).closest("form")!);
+  await waitFor(() => expect(picker().getByText("Weather")).toBeVisible());
+  expect(library().queryByText("Rainstorm")).toBeNull();
+  await user.click(library().getByText("Weather"));
+  expect(library().getByText("Rainstorm")).toBeVisible();
+  await user.click(library().getByText("Storm"));
+
+  const search = screen.getByRole("searchbox");
+  await user.type(search, "storm");
+  const file = stormDto({ id: 103, name: "Storm front" });
+  files.push(file);
+  act(() => downloadEventBus.publish({
+    type: "DownloadProgress",
+    payload: { jobId: "rain", fileIndex: 1, totalFiles: 2, downloadType: "audio", timestamp: file.addedAt, file },
+  }));
+  await waitFor(() => expect(picker().getByText("Storm front")).toBeVisible());
+  expect(library().getAllByRole("treeitem").map(row => row.getAttribute("aria-label"))).toEqual([
+    "audio / ambience / Storm", "audio / ambience / Storm front", "audio / ambience / Weather / Rainstorm",
+  ]);
+  await user.clear(search);
+  await user.click(screen.getByRole("button", { name: /Scan library/ }));
+  await waitFor(() => expect(picker().getByText("Wind")).toBeVisible());
+  expect(library().getByRole("treeitem", { name: "Wind", selected: true })).toBeVisible();
+  expect(library().getByText("Rainstorm")).toBeVisible();
+});
+
+test("Keyboard focus crosses the window, survives scrolling and selects mixed types with one tree tab stop", async () => {
+  const user = userEvent.setup();
+  serveLibrary(Array.from({ length: 3000 }, (_, id) => ({
+    ...initialFileUI, id, name: String(id).padStart(4, "0"), audioType: id % 2 ? "music" : "sfx",
+  })));
+  renderWithProviders(<FolderTree />);
+  await user.click(await screen.findByText("ambience"));
+  const tree = screen.getByRole("tree");
+  expect(library().getAllByRole("treeitem").length).toBeLessThan(100);
+  await user.keyboard("{ArrowRight}{ArrowDown>50} {ArrowDown}{Control>} {/Control}");
+  fireEvent.scroll(tree, { target: { scrollTop: 1400 } });
+  expect(library().getByRole("treeitem", { name: "0050", selected: true })).toBeInTheDocument();
+  const focused = library().getByRole("treeitem", { name: "0051", selected: true });
+  expect(focused).toHaveFocus();
+  fireEvent.scroll(tree, { target: { scrollTop: 70000 } });
+  expect(library().getByText("2500")).toBeVisible();
+  expect(focused).toHaveFocus();
+  expect(tree.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+  await user.keyboard("{ArrowLeft}{F2}");
+  expect(library().getByRole("button", { name: "New file in ambience" })).toHaveFocus();
 });
