@@ -3,10 +3,12 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { parsePcOriginRef, pcBuildOrigins, pcPicksNowGranted, refreshPcOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { calculatePcSheet, pcJackOfAllTrades } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
+import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { useCommand } from "../useCommand.js";
 import { useSheetReread } from "../useSheetReread.js";
 import { characterLevelOf, keepRules, lostRules, type LostRule } from "./acquireDraft.js";
@@ -101,7 +103,10 @@ function DriftRow({ drift, catalog, settled, onHold }: {
 /** `long`: whole texts, shown on request rather than inline. */
 type Difference = { label: string; before: string; after: string; long?: boolean };
 
-function differences(before: PcBuild, after: PcBuild, ref: PcOriginRef): Difference[] {
+const JACK_TEXT = { skills: "on skills", skillsAndInitiative: "on skills and initiative" } as const;
+
+function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Difference[] {
+  const before = sheet.build;
   const changes: Difference[] = [];
   const add = (label: string, was: string | undefined, now: string | undefined) => {
     if ((was ?? "") !== (now ?? "")) changes.push({ label, before: was || "none", after: now || "none" });
@@ -142,6 +147,20 @@ function differences(before: PcBuild, after: PcBuild, ref: PcOriginRef): Differe
     const was = before.spellSources.find(entry => entry.id === source.id);
     if (was && was !== source) add(`${source.origin.name} spell ability`, was.ability?.toUpperCase(), source.ability?.toUpperCase());
   }
+  // What the sheet calculates from the owner's effects (initiative, Jack of All Trades, speeds; 08-R7).
+  const effects = (build: PcBuild) => {
+    const calculated = calculatePcSheet(sheet.entity, build, sheet.play, sheet.inventory.items);
+    const jack = pcJackOfAllTrades(build);
+    return {
+      initiative: formatModifier(calculated.initiative.total),
+      jack: jack ? JACK_TEXT[jack] : undefined,
+      speeds: Object.entries(calculated.speeds).flatMap(([mode, feet]) => feet ? [`${mode} ${feet} ft`] : []).join(", "),
+    };
+  };
+  const [was, now] = [effects(before), effects(after)];
+  add("Initiative", was.initiative, now.initiative);
+  add("Jack of All Trades", was.jack, now.jack);
+  add("Speed", was.speeds, now.speeds);
   return changes;
 }
 
@@ -207,7 +226,7 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
   if (!refreshed) return <div id={id} className={styles.review} role="status">This entry no longer links the option.</div>;
 
   const { kind, id: localId } = parsePcOriginRef(drift.ref);
-  const changes = differences(sheet.build, refreshed, drift.ref);
+  const changes = differences(sheet, refreshed, drift.ref);
   // Picks the update turns into outright grants: the feature stays, the answer goes (the server reports the same).
   const regranted = pcPicksNowGranted(sheet.build, drift.ref, option);
   const lost = lostRules(sheet.entity, sheet.build, refreshed);

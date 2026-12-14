@@ -947,6 +947,26 @@ describe("Compendium drift (design §2 step 8)", () => {
     expect(review.getByText(/^Now:/).closest("p")).toHaveTextContent("Rune Ward: carved deeper.");
   });
 
+  test("08-R7: a feature whose initiative rule changed lists the initiative change, though its text is the same", async () => {
+    const user = userEvent.setup();
+    const [runeguardRow, sight, ward, surge] = runeguardCatalog();
+    const catalog = createFakeCatalog({ options: [runeguardRow, sight, { ...ward, revision: 2, metadata: { ...ward.metadata, initiative: "proficiency" } }, surge] });
+    const build = { ...runeguardTamsin.build, features: runeguardTamsin.build.features.map(entry => entry.id === RUNE_IDS.wardFeature
+      ? { ...entry, source: { ...entry.source, applied: ["effect.initiative=plusFive"] } } : entry) };
+    const sheet = reprojectSheet(runeguardTamsin, { build });
+    const was = sheet.calculated.initiative.total as number;
+    const now = was - 5 + sheet.calculated.proficiency;
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...sheet, catalogStates: { [`feature:${RUNE_IDS.wardFeature}`]: "changed" as const } } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Rune Ward" }));
+    const sign = (value: number) => value < 0 ? `−${-value}` : `+${value}`;
+    expect(review.getByText("Initiative").closest("li")).toHaveTextContent(`Initiative ${sign(was)} → ${sign(now)}`);
+    expect(review.queryByText(/Only details the sheet does not show changed/)).not.toBeInTheDocument();
+  });
+
   test("a change made in the Compendium elsewhere shows once the Features tab opens or the page is looked at again", async () => {
     const ref = `class:${RUNE_IDS.classId}` as const;
     let server: PcSheet = { ...runeguardTamsin, catalogStates: { [ref]: "current" } };

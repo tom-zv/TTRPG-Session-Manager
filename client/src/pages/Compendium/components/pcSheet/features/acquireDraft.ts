@@ -7,9 +7,11 @@ import {
   applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills, pcFeatureChoiceAnswered,
   pcAbilityIssue, pcAcquireEntity, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
-import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import {
+  calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS, pcGrantedEffects, pcJackOfAllTrades,
+} from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
 import { askedSubstitutes, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import type { Pick } from "./choosers/draft.js";
@@ -419,10 +421,12 @@ export type LostRule = { label: string; poolId?: PcPoolId; classId?: PcClassId }
 export function lostRules(entity: DnD5eEntityDetails, before: PcBuild, after: PcBuild): LostRule[] {
   const pools = (build: PcBuild) => calculatePcSheet(entity, build, initialPcPlayState()).pools.filter(pool => pool.kind === "arcaneRecovery");
   const left = new Set(pools(after).map(pool => pool.id));
-  const jack = (build: PcBuild) => build.jackOfAllTrades ?? build.classes.some(entry => entry.level >= 2 && pcRulesClass(entry) === "bard");
+  // Jack of All Trades is lost only where the class name gave it and nothing gives it after: an accepted feature's mark
+  // or the player's own setting keeps it, so keeping it as a setting is offered only for the name fallback (08-R6).
+  const byName = (build: PcBuild) => build.jackOfAllTrades === undefined && pcGrantedEffects(build).jack.size === 0 && pcJackOfAllTrades(build) !== undefined;
   return [
     ...pools(before).filter(pool => !left.has(pool.id)).map(pool => ({ label: pool.label, poolId: pool.id, classId: pool.classId })),
-    ...(jack(before) && !jack(after) ? [{ label: "Jack of All Trades" }] : []),
+    ...(byName(before) && pcJackOfAllTrades(after) === undefined ? [{ label: "Jack of All Trades" }] : []),
   ];
 }
 

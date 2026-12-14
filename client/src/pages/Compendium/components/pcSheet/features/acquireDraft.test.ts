@@ -6,7 +6,7 @@ import { emptyCaster } from "../testSupport/fixtures.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
 import { pcWithReleasedLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { openDecisions } from "../build/buildStatus.js";
-import { previewAcquire, withTypedAnswers, type AcquireAnswers } from "./acquireDraft.js";
+import { keepRules, lostRules, previewAcquire, withTypedAnswers, type AcquireAnswers } from "./acquireDraft.js";
 
 const SKILLS = ["arcana", "history", "insight", "stealth"].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
 const skillExpert: PcCatalogOptionDetail = {
@@ -516,5 +516,26 @@ describe("a new feature's typed training answer is requested as one pick and one
       selections: [{ key: "tools", selections: [{ key: "horn", label: "Horn" }, { key: "viol", label: "Viol" }] }],
       keys: [`${kit.id}:training:choice.tools.horn`, `${kit.id}:training:choice.tools.viol`],
     });
+  });
+});
+
+describe("Jack of All Trades from the class name (08-R6)", () => {
+  const bardId = "bard" as PcClassId;
+  /** A Bard 2 linked to the Compendium; without a rules block the class name still gives Jack. */
+  const bard = (rules: PcBuild["classes"][number]["rules"], features: PcBuild["features"] = [], patch: Partial<PcBuild> = {}): PcBuild => ({
+    ...emptyCaster.build, startingClassId: bardId, classes: [{ id: bardId, origin: { name: "Bard", catalogId: 700, choices: [] }, level: 2, hitDie: 8, rules }],
+    levels: [1, 2].map(level => ({ level, classId: bardId, spells: [] })), features, ...patch,
+  });
+  const jack = { id: "feature-jack" as PcFeatureId, name: "Jack of All Trades", category: "class" as const, classId: bardId, level: 2, choices: [], paragraphs: [],
+    source: { name: "Jack of All Trades", catalogId: 701, applied: ["effect.jack=skills"] } };
+
+  test("is offered to keep only when the name rule gave it and nothing gives it after", () => {
+    expect(lostRules(emptyCaster.entity, bard(undefined), bard({}))).toEqual([{ label: "Jack of All Trades" }]);
+    // The accepted feature still gives it after the refresh: nothing is lost, and no setting would outlive the feature.
+    expect(lostRules(emptyCaster.entity, bard(undefined, [jack]), bard({}, [jack]))).toEqual([]);
+    // Neither a feature's mark nor the player's own setting came from the name.
+    expect(lostRules(emptyCaster.entity, bard({}, [jack]), bard({}))).toEqual([]);
+    expect(lostRules(emptyCaster.entity, bard(undefined, [], { jackOfAllTrades: true }), bard({}, [], { jackOfAllTrades: true }))).toEqual([]);
+    expect(keepRules(bard({}), [{ label: "Jack of All Trades" }]).jackOfAllTrades).toBe(true);
   });
 });
