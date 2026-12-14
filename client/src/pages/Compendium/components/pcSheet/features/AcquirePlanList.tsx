@@ -11,7 +11,7 @@ const GROUPS: { label: string; kinds: PcAcquireLine["kind"][] }[] = [
   { label: "Spells", kinds: ["spellSource", "spell"] },
   { label: "Proficiencies", kinds: ["save", "skill", "training"] },
   { label: "Ability scores", kinds: ["abilityIncrease"] },
-  { label: "Speed and senses", kinds: ["speed", "sense"] },
+  { label: "Speed, senses and defenses", kinds: ["speed", "sense", "defense"] },
 ];
 
 type AcquirePlanListProps = {

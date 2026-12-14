@@ -10,7 +10,7 @@ import {
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
-import { choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
+import { askedSubstitutes, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import type { Pick } from "./choosers/draft.js";
 import { castingText, scalingFor, scalingText } from "./rulesText.js";
 
@@ -66,6 +66,8 @@ export type AcquireNode = {
   earlierChoices: PcCatalogChoice[];
   drafts: ChoiceDrafts;
   errors: Record<string, string>;
+  /** Training substitutes the character answered whose trigger is gone (policy 1): kept as picked and flagged for review. */
+  review: string[];
 };
 
 export type AcquirePreview = {
@@ -168,7 +170,8 @@ export function previewAcquire(
     // are asked, and the answer is kept as a mark on the origin, not sent to the server.
     for (const source of pcDragonmarkSources(option, build)) needed.add(source);
     const typed = answers.choices[id] ?? {};
-    const reachedWith = (drafted?: PcFeatureChoice[]) => pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted })
+    const reachedWith = (drafted?: PcFeatureChoice[]) => askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted },
+      pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted })).choices
       .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
     // A package or lineage drafted here decides which choices are asked (14b): the questions are read again with it.
     const first = reachedWith();
@@ -274,8 +277,9 @@ export function previewAcquire(
       else if (ineligible.length > 0) errors[choice.key] = "Choose skills the character is proficient in.";
       return { ...choice, values: choice.values.filter(value => offers(value.value) || picked.some(pick => pick.key === value.value)) };
     });
+    const { review } = askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: given.length > 0 ? selections : undefined }, reached);
     nodes.push({
-      id, option, depth, fresh, lines, errors,
+      id, option, depth, fresh, lines, errors, review,
       choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)),
       drafts: {
         ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, { picks }])),

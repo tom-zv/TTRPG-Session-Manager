@@ -1,7 +1,8 @@
 import { useId } from "react";
-import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import type { PcAbility } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
+import { isPcTrainingCategory, pcHoldsTraining } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { RichText } from "../../../RichText/RichText.js";
 import { AbilityChooser } from "./AbilityChooser.js";
 import { ChipChooser, skillAbility, type Chip } from "./ChipChooser.js";
@@ -31,17 +32,29 @@ export type ChoiceChooserProps = {
    * "Already proficient" and cannot be pressed. Values are compared without case.
    */
   held?: { skills: ReadonlySet<string>; proficiencies: ReadonlySet<string> };
+  /**
+   * The build the choice is made on. A typed value that can only be taken untrained (a training substitute, 15) reads
+   * "Already proficient" and cannot be pressed when the build holds it, so no pick is refused on save.
+   */
+  build?: PcBuild;
   disabled?: boolean;
   /** The option the choice is on: a progression pick never offers what it grants outright (`pcProgressionGrantIds`). */
   owner?: { references: PcCatalogOptionDetail["references"] };
 };
+
+/** Whether a value that must be untrained (`eligibility`) is held already: its destination's own check, by key or by name. */
+function holdsUntrained(build: PcBuild | undefined, { value, label, category, eligibility }: PcCatalogValue): boolean {
+  if (!build || eligibility !== "untrained" || !category || !isPcTrainingCategory(category)) return false;
+  const key = value.startsWith(`${category}:`) ? value.slice(category.length + 1) : value;
+  return pcHoldsTraining(build, category, key) || pcHoldsTraining(build, category, label);
+}
 
 /**
  * One choice's answer, drawn as the control that fits its kind: ability tiles, chips, a spell or
  * option list, or a text box for what the import cannot express. It presents only; the save's
  * validators and the server decide what is accepted.
  */
-export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, disabled, owner }: ChoiceChooserProps) {
+export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, disabled, owner }: ChoiceChooserProps) {
   const textId = useId();
   const setPicks = (picks: Pick[]) => onChange({ ...draft, picks, dirty: true });
   let body;
@@ -60,7 +73,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
         pick: { key: value.value, label: valueLabel(value.label, proficiencyKindOf(definition.label)) },
         hint: skills ? skillAbility(value.value, value.label) : undefined,
         item: value.item,
-        ...(has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase())) ? { held: HELD_WORDS } : {}),
+        ...(has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase())) || holdsUntrained(build, value) ? { held: HELD_WORDS } : {}),
       }));
       body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun={skills ? "skills" : "proficiencies"} />;
       break;

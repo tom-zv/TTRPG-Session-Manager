@@ -261,7 +261,7 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
           <fieldset className={styles.group}>
             <legend>Choices</legend>
             {choosing ? (
-              <ChoiceFields definitions={choosing.definitions} value={choosing.drafts} errors={choiceErrors} owner={choosing.owner}
+              <ChoiceFields definitions={choosing.definitions} value={choosing.drafts} errors={choiceErrors} owner={choosing.owner} feature={feature}
                 onChange={drafts => setChoosing({ ...choosing, drafts })} />
             ) : (
               <div className={styles.discard}>

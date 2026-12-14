@@ -154,12 +154,15 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
       const error = node.errors[choice.key];
       const label = choiceRowLabel(choice, node.option.name);
       const has = heldByBuild(preview.build, draft?.picks ?? []);
+      // A substitute whose trigger is gone keeps its pick (policy 1) but asks to be looked at: no silent swap, no silent "done".
+      const review = node.review.includes(choice.key) && answer.text !== "Not chosen";
       return {
         key: `${node.id}:${choice.key}`,
         label,
         ...(label === choice.label ? { note: node.option.name } : {}),
-        answer: error && answer.text !== "Not chosen" ? `${answer.text} · Check this choice` : answer.text,
-        state: answer.done && !error ? "done" : "open",
+        answer: error && answer.text !== "Not chosen" ? `${answer.text} · Check this choice`
+          : review ? `${answer.text} · Needs review: the training this replaces is no longer held` : answer.text,
+        state: answer.done && !error && !review ? "done" : "open",
         workspace: (
           <ChoiceChooser
             definition={choice}
@@ -170,6 +173,7 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             anyAbility={anyAbility?.(choice, node)}
             heldSpells={[...heldSpells ?? [], ...has.spells]}
             held={has.held}
+            build={preview.build}
             disabled={disabled}
             owner={node.option}
           />

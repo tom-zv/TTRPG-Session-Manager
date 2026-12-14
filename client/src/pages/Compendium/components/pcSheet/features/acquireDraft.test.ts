@@ -3,6 +3,7 @@ import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalo
 import type { PcBuild, PcClassId, PcFeatureChoice, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { pcAttunementLimit } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
+import { choiceDecisions } from "../build/choiceDecisions.js";
 import { previewAcquire, type AcquireAnswers } from "./acquireDraft.js";
 
 const SKILLS = ["arcana", "history", "insight", "stealth"].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
@@ -239,5 +240,63 @@ describe("a granted feature with nothing left to add gets no request of its own"
     const slippery = feature(302, "Slippery Mind", { proficiencies: [{ kind: "save", value: "wis", label: "Wisdom", grantId: "save-wis" }] });
     expect(levelTwo(slippery, { saves: { wis: { rank: "proficient" } } }).requests).toEqual([{ optionId: 300, classId, keys: ["300:feature:302"] }]);
     expect(levelTwo(slippery).requests).toEqual([{ optionId: 300, classId, keys: ["300:feature:302"] }, { optionId: 302, classId, keys: ["302:save:wis"] }]);
+  });
+});
+
+describe("training substitutes are asked only while their primary is held (15, policy 1)", () => {
+  const tool = (label: string) => ({ category: "tool" as const, value: `tool:${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, label, eligibility: "untrained" as const });
+  const [tinker, alchemist, potter] = ["Tinker's Tools", "Alchemist's Supplies", "Potter's Tools"].map(tool);
+  const fixed = (label: string) => ({ kind: "tool" as const, value: label.toLowerCase(), label, source: "XPHB", grantId: `tool-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` });
+  const trades: PcCatalogOptionDetail = {
+    id: 1502, kind: "subclassFeature", name: "Tools of the Trade", source: "EFA", origin: "imported", sections: [{ text: "Tools." }], references: [], level: 3,
+    metadata: { proficiencies: [fixed("Alchemist's Supplies"), fixed("Herbalism Kit")] },
+    choices: [
+      { kind: "proficiency", key: "alchemist-instead", label: "Instead of Alchemist's Supplies", count: 1, substituteFor: "tool-alchemist-s-supplies", values: [tinker, potter] },
+      { kind: "proficiency", key: "herbalism-instead", label: "Instead of Herbalism Kit", count: 1, substituteFor: "tool-herbalism-kit", values: [tinker, potter] },
+    ],
+  };
+  const tools = (...names: string[]): PcBuild => ({ ...emptyCaster.build, training: { armor: [], weapons: [], tools: names, languages: [] } });
+  const preview = (base: PcBuild) => previewAcquire({ build: base, entity: emptyCaster.entity }, [{ optionId: trades.id }], { ticks: {}, choices: {} },
+    { options: new Map([[trades.id, trades]]), failed: new Set<number>() });
+  const asked = (base: PcBuild) => preview(base).nodes[0].choices.map(choice => choice.key);
+
+  test("neither, one and both primaries held ask none, one and both substitutes", () => {
+    expect(asked(tools())).toEqual([]);
+    expect(asked(tools("Alchemist's Supplies"))).toEqual(["alchemist-instead"]);
+    expect(asked(tools("Herbalism Kit"))).toEqual(["herbalism-instead"]);
+    expect(asked(tools("Alchemist's Supplies", "Herbalism Kit"))).toEqual(["alchemist-instead", "herbalism-instead"]);
+  });
+
+  test("a fixed grant with no primary held asks nothing and leaves nothing open", () => {
+    const node = preview(tools()).nodes[0];
+    expect(node.choices).toEqual([]);
+    expect(node.review).toEqual([]);
+    expect(preview(tools()).invalid).toBe(false);
+  });
+
+  test("a held substitute whose primary was cleared stays as picked and is flagged for review, never replaced", () => {
+    const held: PcBuild = {
+      ...tools("Alchemist's Supplies", "Tinker's Tools"),
+      features: [{ id: "feat-1" as PcFeatureId, name: "Tools of the Trade", source: { name: "Tools of the Trade", book: "EFA", catalogId: trades.id }, category: "subclass", choices: [
+        { key: "alchemist-instead", selections: [{ key: tinker.value, label: tinker.label }] },
+      ] }],
+    };
+    const base = { build: held, entity: emptyCaster.entity };
+    const catalog = { options: new Map([[trades.id, trades]]), failed: new Set<number>() };
+    const open = previewAcquire(base, [{ optionId: trades.id, answered: false }], { ticks: {}, choices: {} }, catalog).nodes[0];
+    expect(open.review).toEqual([]);
+    expect(open.drafts["alchemist-instead"].picks.map(pick => pick.key)).toEqual([tinker.value]);
+
+    const cleared = previewAcquire({ build: { ...held, training: { ...held.training, tools: ["Tinker's Tools"] } }, entity: emptyCaster.entity },
+      [{ optionId: trades.id }], { ticks: {}, choices: {} }, catalog).nodes[0];
+    expect(cleared.review).toEqual(["alchemist-instead"]);
+    expect(cleared.drafts["alchemist-instead"].picks.map(pick => pick.key)).toEqual([tinker.value]);
+    const [row] = choiceDecisions({
+      preview: previewAcquire({ build: { ...held, training: { ...held.training, tools: ["Tinker's Tools"] } }, entity: emptyCaster.entity },
+        [{ optionId: trades.id }], { ticks: {}, choices: {} }, catalog),
+      answers: { ticks: {}, choices: {} }, onAnswers: () => {},
+    });
+    expect(row.state).toBe("open");
+    expect(row.answer).toMatch(/Tinker's Tools · Needs review/);
   });
 });
