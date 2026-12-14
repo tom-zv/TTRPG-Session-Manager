@@ -420,7 +420,8 @@ test("a slow start answer does not recreate a job that already ended and cleared
   release();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.queryByText("Queued")).toBeNull();
-  expect(markerOf("ambience")).toBeNull();
+  const ambience = await screen.findByRole("treeitem", { name: "ambience" });
+  expect(within(ambience).queryByRole("img", { name: /^Download / })).toBeNull();
 });
 
 test("an early failure that is still visible keeps its request so Retry works", async () => {
