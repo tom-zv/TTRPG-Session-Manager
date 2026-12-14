@@ -385,7 +385,14 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "text": "If you reduce the damage to 0, you can expend 1 Focus Point to redirect some of the attack's force. If you do so, choose a creature you can see within 5 feet of yourself if the attack was a melee attack or a creature you can see within 60 feet of yourself that isn't behind Total Cover if the attack was a ranged attack. That creature must succeed on a Dexterity saving throw or take damage equal to two rolls of your Martial Arts die plus your Dexterity modifier. The damage is the same type dealt by the attack."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "consumes": [
+    {
+     "amount": 1,
+     "resourceKey": "focus-points"
+    }
+   ]
+  },
   "choices": [],
   "references": [
    {
@@ -586,7 +593,14 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "text": "You can expend 1 Focus Point to make two Unarmed Strikes as a Bonus Action."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "consumes": [
+    {
+     "amount": 1,
+     "resourceKey": "focus-points"
+    }
+   ]
+  },
   "choices": [],
   "references": [
    {
@@ -914,7 +928,14 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "text": "You can take the Disengage action as a Bonus Action. Alternatively, you can expend 1 Focus Point to take both the Disengage and the Dodge actions as a Bonus Action."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "consumes": [
+    {
+     "amount": 1,
+     "resourceKey": "focus-points"
+    }
+   ]
+  },
   "choices": [],
   "references": [
    {
@@ -995,7 +1016,14 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "text": "You can take the Dash action as a Bonus Action. Alternatively, you can expend 1 Focus Point to take both the Disengage and Dash actions as a Bonus Action, and your jump distance is doubled for the turn."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "consumes": [
+    {
+     "amount": 1,
+     "resourceKey": "focus-points"
+    }
+   ]
+  },
   "choices": [],
   "references": [
    {
@@ -1115,7 +1143,24 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "text": "Once you use this feature, you can't use it again until you finish a Long Rest."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "resources": [
+    {
+     "key": "uncanny-metabolism",
+     "label": "Uncanny Metabolism",
+     "capacity": {
+      "kind": "fixed",
+      "amount": 1
+     },
+     "recovery": [
+      {
+       "on": "long",
+       "kind": "all"
+      }
+     ]
+    }
+   ]
+  },
   "choices": [],
   "references": [
    {
@@ -3013,7 +3058,24 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    },
    "speeds": {
     "walk": 30
-   }
+   },
+   "resources": [
+    {
+     "key": "breath-weapon",
+     "label": "Breath Weapon",
+     "capacity": {
+      "by": "proficiency",
+      "kind": "formula",
+      "factor": 1
+     },
+     "recovery": [
+      {
+       "on": "long",
+       "kind": "all"
+      }
+     ]
+    }
+   ]
   },
   "choices": [
    {
@@ -5179,7 +5241,32 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "armor": {
     "options": []
    },
-   "pools": [],
+   "pools": [
+    {
+     "id": "pool-1",
+     "label": "Breath Weapon",
+     "source": {
+      "book": "XPHB",
+      "name": "Dragonborn",
+      "page": 187,
+      "catalogId": 9039,
+      "catalogRevision": 1
+     },
+     "scaling": {
+      "by": "proficiency",
+      "kind": "formula",
+      "factor": 1
+     },
+     "capacity": 0,
+     "recovery": [
+      {
+       "on": "long",
+       "kind": "all"
+      }
+     ],
+     "resourceKey": "breath-weapon"
+    }
+   ],
    "saves": {
     "cha": {
      "totalOverride": null
@@ -5406,7 +5493,8 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
   },
   "catalogStates": {
    "species": "current",
-   "feature:feature-8": "current"
+   "feature:feature-8": "current",
+   "pool:pool-1": "current"
   }
  }
 };
