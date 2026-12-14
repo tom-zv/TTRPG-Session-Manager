@@ -4716,6 +4716,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Musician",
       "page": 201,
+      "applied": [
+       "award.background"
+      ],
       "catalogId": 9024,
       "catalogRevision": 1
      },
@@ -4735,6 +4738,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Bardic Inspiration",
       "page": 59,
+      "applied": [
+       "award.class:class-1"
+      ],
       "catalogId": 9004,
       "catalogRevision": 1
      },
@@ -4755,6 +4761,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Spellcasting",
       "page": 59,
+      "applied": [
+       "award.class:class-1"
+      ],
       "catalogId": 9016,
       "catalogRevision": 1
      },
@@ -5069,6 +5078,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Martial Arts",
       "page": 101,
+      "applied": [
+       "award.class:class-1"
+      ],
       "catalogId": 9012,
       "catalogRevision": 1
      },
@@ -5090,6 +5102,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Unarmored Defense",
       "page": 101,
+      "applied": [
+       "award.class:class-1"
+      ],
       "catalogId": 9018,
       "catalogRevision": 1
      },
