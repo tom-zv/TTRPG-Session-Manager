@@ -5,7 +5,7 @@ import type {
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
   applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills, pcFeatureChoiceAnswered,
-  pcWithOriginAnswers, resolveAcquirePlan,
+  pcAbilityIssue, pcDragonmarkSources, pcWithOriginAnswers, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -166,7 +166,8 @@ export function previewAcquire(
 
     // A class, species or background stores its answers on itself (10-r7), but not free text: its typed (manual) choices
     // are asked, and the answer is kept as a mark on the origin, not sent to the server.
-    const reached = pcAcquireChoices(option, { build, classId, characterLevel })
+    for (const source of pcDragonmarkSources(option, build)) needed.add(source);
+    const reached = pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options })
       .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
     const manualKeys = new Set(reached.filter(choice => choice.kind === "manual").map(choice => choice.key));
     const typed = answers.choices[id] ?? {};
@@ -185,7 +186,7 @@ export function previewAcquire(
     const originAnswers = isPcBuildOriginRef(owner) && !item.answered ? given.filter(choice => !manualKeys.has(choice.key)) : [];
     if (owner && originAnswers.length > 0) build = pcWithOriginAnswers(build, owner, originAnswers);
 
-    const context = { build, entity, classId, featureId, characterLevel, selections };
+    const context = { build, entity, classId, featureId, characterLevel, selections, options: catalog.options };
     const ownLine = `${option.id}:feature:${option.id}`;
     const lines = resolveAcquirePlan(option, context).lines.filter(line => line.key !== ownLine).map((line): AcquireLineView => {
       const view = { id: `${id}|${line.key}`, line };
@@ -223,6 +224,8 @@ export function previewAcquire(
     // As the plan judges them: in order, a skill an earlier Expertise choice of this option took is not offered to a later
     // one (10cut-A3).
     const planned = context.selections ?? feature?.choices ?? [];
+    const issue = pcAbilityIssue(option, given, lines.map(view => view.line), new Set(lines.filter(view => view.ticked).map(view => view.line.key)));
+    if (issue) errors[issue.key] = issue.message;
     const reserved = new Set<PcSkill>();
     const eligibleFor = new Map<string, Set<PcSkill>>();
     for (const choice of reached) {
@@ -260,6 +263,7 @@ export function previewAcquire(
       },
     });
 
+    if (issue) return;
     for (const group of batches(lines.filter(view => view.state === "add" && view.ticked).map(view => view.line))) {
       const own = isPcOriginKind(option.kind) ? given.filter(choice => !manualKeys.has(choice.key)) : given;
       const sent = item.answered || own.length === 0 ? undefined : own;

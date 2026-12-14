@@ -76,6 +76,10 @@ export function choicesFromDrafts(definitions: PcCatalogChoice[], drafts: Choice
             break;
           }
         }
+        if (definition.kind === "ability" && draft.picks.some(pick => !definition.values.some(value => value.value === pick.key))) {
+          errors[definition.key] = "Choose an eligible ability.";
+          break;
+        }
         if (draft.picks.length > definition.count) errors[definition.key] = `Choose at most ${definition.count}.`;
         else answer(draft.picks.length > 0 ? { key: definition.key, ...(definition.kind === "expertise" ? { rank: "expertise" as const } : {}), selections: draft.picks } : null);
       }
