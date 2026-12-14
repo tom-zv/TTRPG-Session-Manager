@@ -808,9 +808,10 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
     const rank = skills[skill]?.rank;
     if (rank !== "proficient" && rank !== "expertise") continue;
     const proficient = stays.skills.has(skill) || !gone.skills.has(skill);
-    // When the last proficiency goes, Expertise that no answer gives (set by hand) stays; otherwise the skill returns to
-    // the half rank its grant raised, or none (15-R11). Expertise an answer gives needs a proficiency too (02).
-    const manual = rank === "expertise" && !proficient && !stays.expertise.has(skill) && !gone.expertise.has(skill);
+    // Expertise that no leaving or remaining answer gives was set by hand and stays, however many proficiencies remain
+    // (15-R11). Otherwise, when the last proficiency goes, the skill returns to the half rank its grant raised, or none.
+    // Expertise an answer gives needs a proficiency too (02).
+    const manual = rank === "expertise" && !stays.expertise.has(skill) && !gone.expertise.has(skill);
     const next = stays.incomplete || manual ? rank : !proficient ? priorRanks.get(`skill:${skill}`) ?? "none"
       : rank === "expertise" && stays.expertise.has(skill) ? "expertise" : "proficient";
     if (rank !== next) skills[skill] = { ...skills[skill], rank: next };

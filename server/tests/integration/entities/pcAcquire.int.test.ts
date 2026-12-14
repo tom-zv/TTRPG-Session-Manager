@@ -2436,6 +2436,54 @@ describe('keyed feature benefits (15)', () => {
     expect((await undoTwo(made, catalog)).build.skills.insight?.rank).toBe('half');
   });
 
+  /** Mercy over Half Insight, then a feat that also gives Insight (a visible second proficiency), then `insight` set by hand. */
+  const mercyAndFeat = async (insight?: 'expertise') => {
+    const made = await mercy({ skills: { insight: { rank: 'half' } } });
+    const feat = await made.made.detail((await made.made.create({ kind: 'feat', name: 'Insightful', description: 'Insightful.', metadata: {
+      proficiencies: [{ kind: 'skill', value: 'insight', label: 'Insight', grantId: 'skill-insight' }] } })).id);
+    const sheet = await made.made.read();
+    await made.made.save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [take(feat, sheet)] }).expect(200);
+    if (insight) {
+      const held = await made.made.read();
+      await made.made.save({ expectedRevision: held.revisions.build, build: { ...held.build, skills: { ...held.build.skills, insight: { rank: insight } } } }).expect(200);
+    }
+    return { ...made, catalog: new Map([...made.catalog, [feat.id, feat]]) };
+  };
+  const dropMercy = async ({ made }: Awaited<ReturnType<typeof mercy>>) => {
+    const sheet = await made.read();
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.filter(entry => entry.name !== 'Implements of Mercy') } }).expect(200);
+  };
+  const dropInsightful = async ({ made }: Awaited<ReturnType<typeof mercy>>) => {
+    const sheet = await made.read();
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.filter(entry => entry.name !== 'Insightful') } }).expect(200);
+  };
+
+  test.each(['Undo', 'direct removal'])('15-R11: manual Insight Expertise beside a second visible proficiency stays when Mercy leaves by %s, through reload and the feat\'s later removal', async way => {
+    const held = await mercyAndFeat('expertise');
+    if (way === 'Undo') {
+      const plan = resolveChangePlan(await held.made.read(), { kind: 'removeLevels', fromLevel: 2 }, held.catalog);
+      expect([plan.build.skills.insight?.rank, plan.build.skills.medicine?.rank]).toEqual(['expertise', 'none']);
+      await undoTwo(held.made, held.catalog);
+    } else {
+      await dropMercy(held);
+    }
+    const reloaded = await held.made.read();
+    expect([reloaded.build.skills.insight?.rank, reloaded.build.skills.medicine?.rank]).toEqual(['expertise', 'none']);
+    // The feat carries the baseline while it claims Insight; its removal leaves the manual Expertise and the baseline goes.
+    expect(await rankMarks(held.made)).toEqual(['Insightful: rank.skill:insight=half']);
+    await dropInsightful(held);
+    expect([await held.insight(), await rankMarks(held.made)]).toEqual(['expertise', []]);
+  });
+
+  test.each(['Undo', 'direct removal'])('15-R11: without manual Expertise, Mercy leaving by %s keeps Insight proficient on the feat, which carries Half back on its removal', async way => {
+    const held = await mercyAndFeat();
+    if (way === 'Undo') await undoTwo(held.made, held.catalog);
+    else await dropMercy(held);
+    expect([await held.insight(), await rankMarks(held.made)]).toEqual(['proficient', ['Insightful: rank.skill:insight=half']]);
+    await dropInsightful(held);
+    expect([await held.insight(), await rankMarks(held.made)]).toEqual(['half', []]);
+  });
+
   test('15-R11: Insight held by hand, or declined, records no baseline; Undo keeps the manual value either way', async () => {
     const own = await mercy({ skills: { insight: { rank: 'proficient' } } });
     expect(await rankMarks(own.made)).toEqual([]);

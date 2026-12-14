@@ -712,7 +712,9 @@ test("remaining grants protect skills, tools and languages, and Expertise needs 
   });
   const state = { entity: ENTITY, play: initialPcPlayState(), build };
   const result = plan(state, { kind: "species" }, new Map([[kin.id, kin], [guard.id, guard]]));
-  expect(result.build.skills).toMatchObject({ insight: { rank: "expertise" }, arcana: { rank: "none" }, history: { rank: "proficient" }, religion: { rank: "proficient" } });
+  // History's Expertise no answer gives (the species and background give only proficiency) was set by hand and stays
+  // (15-R11); Religion's Expertise the species' answer gave goes back to proficient.
+  expect(result.build.skills).toMatchObject({ insight: { rank: "expertise" }, arcana: { rank: "none" }, history: { rank: "expertise" }, religion: { rank: "proficient" } });
   expect(result.build.training).toMatchObject({ languages: ["Elvish"], tools: ["Lute"] });
   expect(labels(result.keeps, "training")).toEqual(expect.arrayContaining(["Insight", "Lute", "Elvish"]));
   const partial = plan(state, { kind: "species" }, new Map([[kin.id, kin]]));
@@ -1815,6 +1817,12 @@ describe("keyed feature benefits leave with their owner (15)", () => {
     const expert = leave({ ...half, build: { ...half.build, skills: { ...half.build.skills, insight: { rank: "expertise" } } } });
     expect(expert.build.skills.insight?.rank).toBe("expertise");
     expect(labels(expert.keeps, "training")).toContain("Insight");
+    // Another visible owner still gives Insight proficiency: Expertise set by hand stays all the same, and without it Insight stays proficient (15-R11).
+    const sage = { name: "Sage", custom: { skills: ["insight" as const] } };
+    const shared = leave({ ...half, build: { ...half.build, background: sage, skills: { ...half.build.skills, insight: { rank: "expertise" } } } });
+    expect([shared.build.skills.insight?.rank, shared.build.skills.medicine?.rank]).toEqual(["expertise", "none"]);
+    expect(labels(shared.removes, "training")).not.toContain("Insight Expertise");
+    expect(leave({ ...half, build: { ...half.build, background: sage } }).build.skills.insight?.rank).toBe("proficient");
     expect(leave(take({})).build.skills.insight?.rank).toBe("none");
     // Insight held before (declined as the character's own): the grant raised nothing, so the leaving takes nothing.
     const own = take({ skills: { insight: { rank: "proficient" } } });
