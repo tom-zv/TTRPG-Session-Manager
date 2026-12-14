@@ -2,12 +2,15 @@ import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { RowDataPacket } from "mysql2";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AudioCollectionDTO } from "shared/DTO/audio/collections.js";
+import fileModel from "../../../src/api/audio/files/fileModel.js";
 import { FOLDERS } from "../../../src/api/audio/folders/constants.js";
-import { withLibraryLock } from "../../../src/api/audio/libraryLockModel.js";
+import folderService from "../../../src/api/audio/folders/folderService.js";
+import libraryLockModel, { withLibraryLock } from "../../../src/api/audio/libraryLockModel.js";
 import { resolvePublicDir, rootDir, serverConfig } from "../../../src/config/server-config.js";
 import { audioPool } from "../../../src/db.js";
+import { downloadDirectUrl } from "../../../src/services/fileDownload/downloadFunctions.js";
 import { createGm } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 
@@ -26,6 +29,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   Object.assign(serverConfig, realLibrary);
   await fs.rm(libraryRoot, { recursive: true, force: true });
 });
@@ -152,6 +156,34 @@ describe("scanning keeps the identity of moved files", () => {
     expect(await members()).toEqual([]);
   });
 
+  test("two rows that store one path both stay unpaired when its file moves", async () => {
+    const { scan, createPlaylist } = await session();
+    await writeAudio("music/a.wav");
+    await scan();
+    // A library from before uq_files_rel_path: a second row for the same path, with its own
+    // membership. The key refuses a real duplicate, so the file list reports it at that path.
+    await audioPool.execute(
+      "INSERT INTO files (name, audio_type, rel_path, folder_id, duration) VALUES ('a', 'music', ?, ?, 2)",
+      ["audio/music/stale-a.wav", FOLDERS.MUSIC],
+    );
+    const [a, twin] = await fileRows();
+    expect(twin.rel_path).toBe("audio/music/stale-a.wav");
+    const members = await createPlaylist([a.id, twin.id]);
+    const readRows = fileModel.getAllAudioFiles;
+    vi.spyOn(fileModel, "getAllAudioFiles").mockImplementation(async () => (await readRows()).map(
+      (row) => row.id === twin.id ? { ...row, rel_path: a.rel_path } : row,
+    ));
+
+    await moveAudio("music/a.wav", "music/Camp/a.wav");
+    expect(await scan()).toMatchObject({ filesAdded: 1, filesDeleted: 2, filesMoved: 0 });
+
+    // Neither row inherits the file: picking one would hand it the other's memberships.
+    const rows = await fileRows();
+    expect(rows.map((row) => row.rel_path)).toEqual(["audio/music/Camp/a.wav"]);
+    expect([a.id, twin.id]).not.toContain(rows[0].id);
+    expect(await members()).toEqual([]);
+  });
+
   test.skipIf(process.getuid?.() === 0)("a scan that cannot read a directory changes nothing", async () => {
     const { scan, agent, token, createPlaylist } = await session();
     await writeAudio("music/Battle/a.wav");
@@ -182,6 +214,81 @@ describe("scanning keeps the identity of moved files", () => {
     expect(results.map((result) => result.filesAdded).sort()).toEqual([0, 4]);
     expect(results.map((result) => result.foldersAdded).sort()).toEqual([0, 1]);
     expect(await fileRows()).toHaveLength(4);
+  });
+});
+
+describe("a row owns its path until a scan pairs its moved file", () => {
+  test("upload and rename do not reuse the path, and the rescan moves the original row", async () => {
+    const { agent, token, scan, createPlaylist } = await session();
+    await writeAudio("music/a.wav");
+    await writeAudio("music/b.wav", wav(3));
+    await scan();
+    const [a, b] = await fileRows();
+    const members = await createPlaylist([a.id]);
+
+    // Moved on disk and not yet scanned: `music/a.wav` is vacant on disk, but row a owns it.
+    await moveAudio("music/a.wav", "music/Camp/a.wav");
+    await asToken(agent.post("/api/audio/files/upload"), token)
+      .field("folder_id", String(FOLDERS.MUSIC))
+      .attach("files", wav(4), { filename: "a.wav", contentType: "audio/wav" })
+      .expect(201);
+    await asToken(agent.put(`/api/audio/files/${b.id}`), token).send({ name: "a" }).expect(400);
+    await expect(fs.access(libraryPath("music/a.wav"))).rejects.toMatchObject({ code: "ENOENT" });
+    await fs.access(libraryPath("music/b.wav"));
+
+    expect(await scan()).toMatchObject({ filesAdded: 0, filesDeleted: 0, filesMoved: 1 });
+    const rows = await fileRows();
+    expect(rows.map(({ id, rel_path }) => ({ id, rel_path }))).toEqual([
+      { id: a.id, rel_path: "audio/music/Camp/a.wav" },
+      { id: expect.any(Number), rel_path: "audio/music/a (1).wav" },
+      { id: b.id, rel_path: "audio/music/b.wav" },
+    ]);
+    expect(await members()).toEqual([{ id: a.id, position: 0 }]);
+  });
+});
+
+describe("a transfer into a folder renamed before it publishes", () => {
+  async function battleFolder(scan: () => Promise<unknown>): Promise<number> {
+    await fs.mkdir(libraryPath("music/Battle"));
+    await scan();
+    return (await folderId("Battle"))!;
+  }
+
+  /** Rename the folder's row as PATCH /folders/:id does today (the directory stays) just before the
+   *  next lock holder, the transfer's publish, runs. */
+  function renameBeforeNextPublish(id: number) {
+    const withLock = libraryLockModel.withLibraryLock;
+    vi.spyOn(libraryLockModel, "withLibraryLock").mockImplementationOnce(async (task, options) => {
+      await folderService.updateFolder(id, "Combat");
+      return withLock(task, options);
+    });
+  }
+
+  test("an upload is refused with 409 and leaves no file or row", async () => {
+    const { agent, token, scan } = await session();
+    const battle = await battleFolder(scan);
+    renameBeforeNextPublish(battle);
+    await asToken(agent.post("/api/audio/files/upload"), token)
+      .field("folder_id", String(battle))
+      .attach("files", wav(1), { filename: "a.wav", contentType: "audio/wav" })
+      .expect(409);
+    expect(await fs.readdir(libraryPath("music/Battle"))).toEqual([]);
+    expect(await fileRows()).toEqual([]);
+  });
+
+  test("a download is refused and leaves no file or row", async () => {
+    const { scan } = await session();
+    const battle = await battleFolder(scan);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(new Uint8Array(wav(1)), {
+      headers: { "content-type": "audio/wav" },
+    }));
+    renameBeforeNextPublish(battle);
+    await expect(downloadDirectUrl(
+      { name: "Track", url: "https://example.com/track.wav", folder_id: battle },
+      libraryPath("music/Battle"),
+    )).rejects.toMatchObject({ statusCode: 409 });
+    expect(await fs.readdir(libraryPath("music/Battle"))).toEqual([]);
+    expect(await fileRows()).toEqual([]);
   });
 });
 

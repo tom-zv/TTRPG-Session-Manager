@@ -97,6 +97,10 @@ export const uploadAudioFiles = async (
   const removePublished = async () => {
     await Promise.all(published.splice(0).map((filepath) => fs.promises.rm(filepath, { force: true })));
   };
+  // Before answering: a client that lists or rescans the folder right away sees no staged file.
+  const removeStaged = async () => {
+    await Promise.all(files.map((file) => fs.promises.rm(file.path, { force: true })));
+  };
   try {
     if (files.length === 0) {
       throw new ValidationError("No audio files uploaded");
@@ -153,13 +157,13 @@ export const uploadAudioFiles = async (
         throw error;
       }
     });
-    return res.status(201).json();
   } catch (error) {
     await removePublished();
-    next(error);
-  } finally {
-    await Promise.all(files.map((file) => fs.promises.rm(file.path, { force: true })));
+    await removeStaged();
+    return next(error);
   }
+  await removeStaged();
+  return res.status(201).json();
 };
 
 /**
