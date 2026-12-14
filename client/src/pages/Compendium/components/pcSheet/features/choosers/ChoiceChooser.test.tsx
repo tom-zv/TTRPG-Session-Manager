@@ -407,3 +407,68 @@ describe("a training substitute (15, policy 1)", () => {
     expect(screen.getByRole("button", { name: /Tinker's Tools/ })).toBeEnabled();
   });
 });
+
+describe("editing a saved substitute and other mixed choices (Q62)", () => {
+  const substitute: PcCatalogChoice = {
+    kind: "proficiency", key: "tool-instead", label: "Instead of Smith's Tools", count: 1, substituteFor: "tool-smith-s-tools",
+    values: [
+      { category: "tool", value: "tool:tinker-s-tools", label: "Tinker's Tools", eligibility: "untrained" },
+      { category: "tool", value: "tool:potter-s-tools", label: "Potter's Tools", eligibility: "untrained" },
+      { category: "tool", value: "tool:glassblower-s-tools", label: "Glassblower's Tools", eligibility: "untrained" },
+    ],
+  };
+  const holding = { ...emptyCaster.build, training: { armor: [], weapons: [], tools: ["Tinker's Tools", "Glassblower's Tools"], languages: [] } };
+
+  test("the saved pick stays pressable and every other held value is still refused", async () => {
+    const user = userEvent.setup();
+    const answers = [{ key: "tool-instead", selections: [{ key: "tool:tinker-s-tools", label: "Tinker's Tools" }] }];
+    renderChooser(substitute, { build: holding, answers, saved: answers[0].selections });
+    expect(screen.getByRole("button", { name: /Tinker's Tools/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Tinker's Tools/ })).not.toHaveTextContent("Already proficient");
+    expect(screen.getByRole("button", { name: /Glassblower's Tools/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Potter's Tools/ })).toBeEnabled();
+    // Cleared and taken again, the saved pick is still its own, not a held value.
+    await user.click(screen.getByRole("button", { name: /Tinker's Tools/ }));
+    expect(screen.getByRole("button", { name: /Tinker's Tools/ })).toBeEnabled();
+  });
+
+  test("Skilled's mixed skill and tool values save each with its own key, up to the count", async () => {
+    const user = userEvent.setup();
+    const skilled: PcCatalogChoice = {
+      kind: "proficiency", key: "skilled", label: "Choose proficiencies", count: 3,
+      values: [
+        { category: "skill", value: "skill:arcana", label: "Arcana" }, { category: "skill", value: "skill:stealth", label: "Stealth" },
+        { category: "tool", value: "tool:thieves-tools", label: "Thieves' Tools" }, { category: "tool", value: "tool:lute", label: "Lute" },
+      ],
+    };
+    const { saved } = renderChooser(skilled, { held: { skills: new Set(["arcana"]), proficiencies: new Set(["lute"]) } });
+    expect(screen.getByRole("button", { name: /Lute/ })).toBeDisabled();
+    // A held skill is refused in the same mixed list, and a held tool is not mistaken for one.
+    expect(screen.getByRole("button", { name: /Arcana/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Thieves' Tools/ })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: /Stealth/ }));
+    await user.click(screen.getByRole("button", { name: /Thieves' Tools/ }));
+    expect(saved().choices[0].selections.map(pick => pick.key)).toEqual(["skill:stealth", "tool:thieves-tools"]);
+  });
+
+  test("two resistances of a defense choice save as two picks", async () => {
+    const user = userEvent.setup();
+    const resist: PcCatalogChoice = {
+      kind: "proficiency", key: "resist-1", label: "Resistances", count: 2,
+      values: [{ category: "resistances", value: "resistances:fire", label: "Fire" }, { category: "resistances", value: "resistances:cold", label: "Cold" }, { category: "resistances", value: "resistances:acid", label: "Acid" }],
+    };
+    const { saved } = renderChooser(resist);
+    await user.click(screen.getByRole("button", { name: /Fire/ }));
+    await user.click(screen.getByRole("button", { name: /Acid/ }));
+    expect(saved().choices[0].selections.map(pick => pick.key)).toEqual(["resistances:fire", "resistances:acid"]);
+  });
+
+  test("a typed training answer saves one selection per line, no blanks or repeats, and a note stays one", () => {
+    const typed: PcCatalogChoice = { kind: "manual", key: "instruments", label: "Instruments", text: "Two.", training: { kind: "tool", count: 2 } };
+    const drafts: ChoiceDrafts = { instruments: { picks: [], text: " Drum \n\nHorn\nDrum\nViol", dirty: true } };
+    expect(choicesFromDrafts([typed], drafts).choices).toEqual([{ key: "instruments", selections: [{ key: "manual", label: "Drum" }, { key: "manual", label: "Horn" }] }]);
+    const note: PcCatalogChoice = { kind: "manual", key: "notes", label: "Notes", text: "A note." };
+    expect(choicesFromDrafts([note], { notes: { picks: [], text: "one\ntwo", dirty: true } }).choices).toEqual([{ key: "notes", selections: [{ key: "manual", label: "one\ntwo" }] }]);
+    expect(draftsFromChoices([typed], [{ key: "instruments", selections: [{ key: "manual", label: "Drum" }, { key: "manual", label: "Horn" }] }]).instruments.text).toBe("Drum\nHorn");
+  });
+});

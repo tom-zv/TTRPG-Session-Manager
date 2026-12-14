@@ -213,3 +213,47 @@ describe("defenses in a stop's summary (03-H09)", () => {
     expect(lines.join("|")).toMatch(/poison.*while raging|while raging.*poison/i);
   });
 });
+
+describe("a typed training decision is done only with its count of real values (Q39)", () => {
+  const typedOption = (training: { kind: "tool" | "skill"; count: number }): PcCatalogOptionDetail => ({
+    id: 4501, kind: "species", name: "Minstrel", source: "IRONVALE", origin: "homebrew", revision: 1, sections: [{ text: "Songs." }], references: [], metadata: {},
+    choices: [{ kind: "manual", key: "instruments", label: "Instruments", text: "Type them.", training }],
+  });
+  const rowFor = (option: PcCatalogOptionDetail, text: string) => {
+    const preview = previewAcquire({ build: { ...emptyCaster.build, species: undefined }, entity: emptyCaster.entity }, [{ optionId: option.id }],
+      { ticks: {}, choices: { [`${option.id}`]: { instruments: { picks: [], text, dirty: true } } } }, { options: new Map([[option.id, option]]), failed: new Set<number>() });
+    return choiceDecisions({ preview, answers: NO_ANSWERS, onAnswers: () => {} })[0];
+  };
+
+  test("one of two typed values stays open and says so, two close it", () => {
+    const two = typedOption({ kind: "tool", count: 2 });
+    expect(rowFor(two, "Drum")).toMatchObject({ state: "open", answer: "Drum · 1 of 2" });
+    expect(rowFor(two, "Drum\nHorn")).toMatchObject({ state: "done", answer: "Drum, Horn · 2 of 2" });
+  });
+
+  test("a count-one answer closes with one value, and an unknown skill never closes", () => {
+    expect(rowFor(typedOption({ kind: "tool", count: 1 }), "Lute")).toMatchObject({ state: "done", answer: "Lute" });
+    expect(rowFor(typedOption({ kind: "skill", count: 1 }), "Basket weaving").state).toBe("open");
+    expect(rowFor(typedOption({ kind: "skill", count: 1 }), "Stealth").state).toBe("done");
+  });
+});
+
+describe("a defense choice's row reads its picks and stays open until the count is met (03-H09, Q62)", () => {
+  const resist: PcCatalogOptionDetail = {
+    id: 4502, kind: "species", name: "Warded", source: "IRONVALE", origin: "homebrew", revision: 1, sections: [{ text: "Warded." }], references: [], metadata: {},
+    choices: [{ kind: "proficiency", key: "resist-1", label: "Resistances", count: 2, values: [
+      { category: "resistances", value: "resistances:fire", label: "Fire" }, { category: "resistances", value: "resistances:cold", label: "Cold" }, { category: "resistances", value: "resistances:acid", label: "Acid" },
+    ] }],
+  };
+  const rowWith = (...keys: string[]) => choiceDecisions({
+    preview: previewAcquire({ build: { ...emptyCaster.build, species: undefined }, entity: emptyCaster.entity }, [{ optionId: resist.id }],
+      { ticks: {}, choices: { [`${resist.id}`]: { "resist-1": { picks: keys.map(key => ({ key: `resistances:${key}`, label: key[0].toUpperCase() + key.slice(1) })), dirty: true } } } },
+      { options: new Map([[resist.id, resist]]), failed: new Set<number>() }),
+    answers: NO_ANSWERS, onAnswers: () => {},
+  })[0];
+
+  test("one resistance of two is open, two are done", () => {
+    expect(rowWith("fire")).toMatchObject({ state: "open", answer: "Fire · 1 of 2" });
+    expect(rowWith("fire", "acid")).toMatchObject({ state: "done", answer: "Fire, Acid · 2 of 2" });
+  });
+});

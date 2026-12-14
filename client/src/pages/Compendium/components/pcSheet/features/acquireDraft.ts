@@ -262,7 +262,13 @@ export function previewAcquire(
       }
       eligibleFor.set(choice.key, eligible);
     }
+    // Two training substitutes never take the same value: what one holds is left out of the other's list.
+    const substituteKeys = new Set(reached.filter(choice => choice.kind === "proficiency" && choice.substituteFor).map(choice => choice.key));
     const offered = asked.map(choice => {
+      if (choice.kind === "proficiency" && choice.substituteFor) {
+        const taken = new Set(given.filter(answer => answer.key !== choice.key && substituteKeys.has(answer.key)).flatMap(answer => answer.selections.map(pick => pick.key)));
+        return { ...choice, values: choice.values.filter(value => !taken.has(value.value)) };
+      }
       if (choice.kind !== "expertise") return choice;
       const eligible = eligibleFor.get(choice.key) ?? new Set<PcSkill>();
       const picked = given.find(answer => answer.key === choice.key)?.selections ?? [];

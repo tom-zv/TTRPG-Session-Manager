@@ -1,5 +1,8 @@
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
+import { pcTypedFallback } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { typedLines } from "../features/ChoiceFields.js";
 import type { AcquireAnswers, AcquireNode, AcquirePreview } from "../features/acquireDraft.js";
 import type { ChoiceDraft, Pick } from "../features/choosers/draft.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
@@ -121,7 +124,12 @@ export function describeAnswer(choice: PcCatalogChoice, draft: ChoiceDraft | und
   if (!draft) return none;
   if (choice.kind === "manual") {
     const text = draft.text?.trim() ?? "";
-    return text ? { text, done: true } : none;
+    if (!text) return none;
+    // A typed training answer is done with its count of real values, one per line; any other text is one note.
+    const { training } = choice;
+    if (!training) return { text, done: true };
+    const values = typedLines(text, Number.MAX_SAFE_INTEGER).filter(line => pcTypedFallback(training.kind, line, PC_LIMITS.label) !== undefined);
+    return { text: typedLines(text, Number.MAX_SAFE_INTEGER).join(", ") + (training.count > 1 ? ` · ${Math.min(values.length, training.count)} of ${training.count}` : ""), done: values.length >= training.count };
   }
   if (choice.kind === "weightedAbility") {
     const weights = choice.distributions[Math.min(draft.distribution ?? 0, choice.distributions.length - 1)];

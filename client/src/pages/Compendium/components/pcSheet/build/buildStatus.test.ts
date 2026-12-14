@@ -533,7 +533,7 @@ describe("a typed training answer is open until it holds its count of real value
     expect(decisionsOf(held(["choice.instruments.Drum", "choice.instruments.Horn", "choice.notes.Remember"]), option)).toEqual([]);
     const half = openDecisions(held(["choice.instruments.Horn", "choice.notes.Remember"]), runeguardTamsin.entity, catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, option]));
     const found = half.decisions.find(decision => decision.kind === "manual" && decision.choice.key === "instruments");
-    expect(found?.item.partial).toEqual({ instruments: [{ key: "Horn", label: "Horn" }] });
+    expect(found?.kind === "manual" ? found.item.partial : undefined).toEqual({ instruments: [{ key: "Horn", label: "Horn" }] });
   });
 
   test("a repeat, a blank and an unknown skill do not count, and a count-one answer or an unrelated note behaves as before", () => {

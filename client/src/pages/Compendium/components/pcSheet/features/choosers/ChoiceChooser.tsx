@@ -37,6 +37,8 @@ export type ChoiceChooserProps = {
    * "Already proficient" and cannot be pressed when the build holds it, so no pick is refused on save.
    */
   build?: PcBuild;
+  /** The picks this choice already has saved: the build holding them is this answer, so they stay pickable after being cleared. */
+  saved?: readonly Pick[];
   disabled?: boolean;
   /** The option the choice is on: a progression pick never offers what it grants outright (`pcProgressionGrantIds`). */
   owner?: { references: PcCatalogOptionDetail["references"] };
@@ -55,7 +57,7 @@ function holdsUntrained(build: PcBuild | undefined, { value, label, category, el
  * option list, or a text box for what the import cannot express. It presents only; the save's
  * validators and the server decide what is accepted.
  */
-export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, disabled, owner }: ChoiceChooserProps) {
+export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, saved, disabled, owner }: ChoiceChooserProps) {
   const textId = useId();
   const setPicks = (picks: Pick[]) => onChange({ ...draft, picks, dirty: true });
   let body;
@@ -69,13 +71,14 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     case "proficiency": {
       const skills = definition.kind !== "proficiency";
       // An Expertise choice raises a skill held already: only a skill or proficiency choice can be wasted on one.
-      const has = definition.kind === "skill" ? held?.skills : definition.kind === "proficiency" ? held?.proficiencies : undefined;
-      const chips: Chip[] = definition.values.map(value => ({
+      const holds = (category: string | undefined) => definition.kind === "skill" || (definition.kind === "proficiency" && category === "skill") ? held?.skills
+        : definition.kind === "proficiency" ? held?.proficiencies : undefined;
+      const chips: Chip[] = definition.values.map(value => { const has = holds(value.category); return ({
         pick: { key: value.value, label: valueLabel(value.label, proficiencyKindOf(definition.label)) },
         hint: skills ? skillAbility(value.value, value.label) : undefined,
         item: value.item,
-        ...(has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase())) || holdsUntrained(build, value, draft.picks) ? { held: HELD_WORDS } : {}),
-      }));
+        ...(has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase())) || holdsUntrained(build, value, [...draft.picks, ...saved ?? []]) ? { held: HELD_WORDS } : {}),
+      }); });
       body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun={skills ? "skills" : "proficiencies"} />;
       break;
     }

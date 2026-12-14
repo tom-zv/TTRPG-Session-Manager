@@ -155,6 +155,12 @@ export function ChoiceFields({ definitions: listed, value, onChange, errors = {}
     : { choices: listed, review: [] as string[] };
   const definitions = asked.choices;
   const eligible = (choice: PcCatalogChoice): PcCatalogChoice => {
+    // Two training substitutes never take the same value: what the other holds is left out of this list.
+    if (choice.kind === "proficiency" && choice.substituteFor) {
+      const taken = new Set(definitions.filter(other => other.key !== choice.key && other.kind === "proficiency" && other.substituteFor)
+        .flatMap(other => value[other.key]?.picks.map(pick => pick.key) ?? []));
+      return { ...choice, values: choice.values.filter(entry => !taken.has(entry.value)) };
+    }
     if (!sheet || choice.kind !== "ability") return choice;
     if (choice.key === "dragonmark-ability" && owner && choice.values.length > 1) {
       const choices = pcAcquireChoices(owner, { build: sheet.build, characterLevel: pcTotalLevel(sheet.build), options: details?.options });
@@ -192,6 +198,7 @@ export function ChoiceFields({ definitions: listed, value, onChange, errors = {}
               // The chooser leaves the choice's own picks out of what reads as held, so a saved pick being changed stays pickable
               // while every other value is still checked against the build.
               build={sheet?.build}
+              saved={initial[definition.key]?.picks}
             />
           </fieldset>
         );

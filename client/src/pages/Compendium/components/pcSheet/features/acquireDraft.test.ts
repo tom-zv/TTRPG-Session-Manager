@@ -4,7 +4,9 @@ import type { PcBuild, PcClassId, PcFeatureChoice, PcFeatureId } from "shared/DT
 import { pcAttunementLimit } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
 import { choiceDecisions } from "../build/choiceDecisions.js";
-import { previewAcquire, type AcquireAnswers } from "./acquireDraft.js";
+import { pcWithReleasedLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { openDecisions } from "../build/buildStatus.js";
+import { previewAcquire, withTypedAnswers, type AcquireAnswers } from "./acquireDraft.js";
 
 const SKILLS = ["arcana", "history", "insight", "stealth"].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
 const skillExpert: PcCatalogOptionDetail = {
@@ -298,5 +300,103 @@ describe("training substitutes are asked only while their primary is held (15, p
     });
     expect(row.state).toBe("open");
     expect(row.answer).toMatch(/Tinker's Tools · Needs review/);
+  });
+});
+
+describe("both training substitute slots while an answer is edited (Q62)", () => {
+  const tool = (label: string) => ({ category: "tool" as const, value: `tool:${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, label, eligibility: "untrained" as const });
+  const [tinker, potter, glass] = ["Tinker's Tools", "Potter's Tools", "Glassblower's Tools"].map(tool);
+  const fixed = (label: string) => ({ kind: "tool" as const, value: label.toLowerCase(), label, source: "XPHB", grantId: `tool-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` });
+  const trades: PcCatalogOptionDetail = {
+    id: 1503, kind: "subclassFeature", name: "Tools of the Trade", source: "EFA", origin: "imported", sections: [{ text: "Tools." }], references: [], level: 3,
+    metadata: { proficiencies: [fixed("Alchemist's Supplies"), fixed("Herbalism Kit")] },
+    choices: [
+      { kind: "proficiency", key: "alchemist-instead", label: "Instead of Alchemist's Supplies", count: 1, substituteFor: "tool-alchemist-s-supplies", values: [tinker, potter, glass] },
+      { kind: "proficiency", key: "herbalism-instead", label: "Instead of Herbalism Kit", count: 1, substituteFor: "tool-herbalism-kit", values: [tinker, potter, glass] },
+    ],
+  };
+  const catalog = { options: new Map([[trades.id, trades]]), failed: new Set<number>() };
+  const held = (...names: string[]): PcBuild => ({
+    ...emptyCaster.build, training: { armor: [], weapons: [], tools: names, languages: [] },
+    features: [{ id: "feat-1" as PcFeatureId, name: "Tools of the Trade", source: { name: "Tools of the Trade", book: "EFA", catalogId: trades.id }, category: "subclass", paragraphs: [], choices: [
+      { key: "alchemist-instead", selections: [{ key: tinker.value, label: tinker.label }] },
+      { key: "herbalism-instead", selections: [{ key: potter.value, label: potter.label }] },
+    ] }],
+  });
+  const edit = (build: PcBuild, picks: Record<string, string[]> = {}) => previewAcquire({ build, entity: emptyCaster.entity }, [{ optionId: trades.id }],
+    { ticks: {}, choices: { [trades.id]: Object.fromEntries(Object.entries(picks).map(([key, keys]) => [key, { picks: keys.map(value => ({ key: value, label: value })), dirty: true }])) } }, catalog).nodes[0];
+
+  test("both primaries held with both picks saved: both slots are asked, answered with their own picks, nothing flagged", () => {
+    const node = edit(held("Alchemist's Supplies", "Herbalism Kit", "Tinker's Tools", "Potter's Tools"));
+    expect(node.choices.map(choice => choice.key)).toEqual(["alchemist-instead", "herbalism-instead"]);
+    expect(node.review).toEqual([]);
+  });
+
+  test("a value the other slot holds is not offered, while each slot keeps its own pick", () => {
+    const node = edit(held("Alchemist's Supplies", "Herbalism Kit"), { "alchemist-instead": [tinker.value], "herbalism-instead": [potter.value] });
+    const values = (key: string) => {
+      const choice = node.choices.find(entry => entry.key === key);
+      return choice?.kind === "proficiency" ? choice.values.map(value => value.value) : [];
+    };
+    expect(values("alchemist-instead")).toEqual([tinker.value, glass.value]);
+    expect(values("herbalism-instead")).toEqual([potter.value, glass.value]);
+  });
+
+  test("one primary cleared keeps its pick flagged for review while the other slot stays open", () => {
+    const node = edit(held("Herbalism Kit", "Tinker's Tools", "Potter's Tools"));
+    expect(node.review).toEqual(["alchemist-instead"]);
+    expect(node.choices.map(choice => choice.key)).toEqual(["alchemist-instead", "herbalism-instead"]);
+    const both = edit(held("Tinker's Tools", "Potter's Tools"));
+    expect(both.review).toEqual(["alchemist-instead", "herbalism-instead"]);
+  });
+});
+
+describe("a two-value typed training answer through the real save input (Q39, Q62)", () => {
+  const minstrel: PcCatalogOptionDetail = {
+    id: 1600, kind: "species", name: "Minstrel", source: "EFA", origin: "imported", sections: [{ text: "Songs." }], references: [], metadata: {},
+    choices: [
+      { kind: "manual", key: "instruments", label: "Instruments", text: "Two instruments.", training: { kind: "tool", count: 2 } },
+      { kind: "manual", key: "notes", label: "Notes", text: "A note." },
+    ],
+  };
+  const catalog = { options: new Map([[minstrel.id, minstrel]]), failed: new Set<number>() };
+  const species = (applied: string[]): PcBuild => ({ ...emptyCaster.build, classes: [], startingClassId: undefined as PcClassId | undefined, species: { name: "Minstrel", catalogId: minstrel.id, choices: [], applied } });
+  const typed = (text: string, notes = ""): AcquireAnswers => ({ ticks: {}, choices: { [minstrel.id]: { instruments: { picks: [], text, dirty: true }, ...(notes ? { notes: { picks: [], text: notes, dirty: true } } : {}) } } });
+  const save = (build: PcBuild, answers: AcquireAnswers, partial?: Record<string, { key: string; label: string }[]>) => {
+    const preview = previewAcquire({ build, entity: emptyCaster.entity }, [{ optionId: minstrel.id, ...(partial ? { partial } : {}) }], answers, catalog);
+    return { preview, saved: withTypedAnswers(build, preview) };
+  };
+  const marks = (build: PcBuild) => build.species?.applied ?? [];
+  const toolLines = (build: PcBuild) => resolveAcquirePlan(minstrel, { build, entity: emptyCaster.entity, characterLevel: 1 }).lines.filter(line => line.kind === "training");
+
+  test("each line becomes its own mark and its own training line, and a third is left out", () => {
+    const { saved } = save(species([]), typed("Drum\n Horn \nViol", "Remember"));
+    expect(marks(saved)).toEqual(["choice.instruments.Drum", "choice.instruments.Horn", "choice.notes.Remember"]);
+    expect(toolLines(saved).map(line => line.label)).toEqual(["Drum", "Horn"]);
+  });
+
+  test("giving up one value releases only its mark, reopens one pick with the other as its draft, and a replacement keeps it", () => {
+    const { saved } = save(species([]), typed("Drum\nHorn", "Remember"));
+    const drum = toolLines(saved).filter(line => line.label === "Drum");
+    const released = pcWithReleasedLines(saved.species!, { lines: drum, option: minstrel });
+    expect(released.applied).toEqual(expect.arrayContaining(["choice.instruments.Horn", "choice.notes.Remember"]));
+    expect(released.applied).not.toContain("choice.instruments.Drum");
+    const afterGiveUp = { ...saved, species: released };
+    const status = openDecisions(afterGiveUp, emptyCaster.entity, catalog).decisions.filter(decision => decision.kind === "manual" && decision.choice.key === "instruments");
+    expect(status).toHaveLength(1);
+    const reopened = status[0].kind === "manual" ? status[0].item : undefined;
+    expect(reopened?.partial).toEqual({ instruments: [{ key: "Horn", label: "Horn" }] });
+    // The chooser starts from the kept value; typing the replacement on a second line saves both.
+    const node = previewAcquire({ build: afterGiveUp, entity: emptyCaster.entity }, [reopened!], { ticks: {}, choices: {} }, catalog).nodes[0];
+    expect(node.drafts.instruments?.text).toBe("Horn");
+    const replaced = save(afterGiveUp, typed("Horn\nViol"), reopened?.partial);
+    expect(marks(replaced.saved)).toEqual(expect.arrayContaining(["choice.instruments.Horn", "choice.instruments.Viol", "choice.notes.Remember"]));
+    expect(marks(replaced.saved).filter(mark => mark.startsWith("choice.instruments."))).toHaveLength(2);
+    expect(openDecisions(replaced.saved, emptyCaster.entity, catalog).decisions.filter(decision => decision.kind === "manual")).toEqual([]);
+  });
+
+  test("an unrelated typed note is kept when the training answer changes", () => {
+    const { saved } = save(species(["choice.notes.Remember"]), typed("Lute"));
+    expect(marks(saved)).toEqual(["choice.notes.Remember", "choice.instruments.Lute"]);
   });
 });
