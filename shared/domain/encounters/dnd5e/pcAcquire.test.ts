@@ -999,10 +999,10 @@ describe("training by destination (02)", () => {
   test("a fabricated key, a value already held under its untrained rule, and a repeat are not answers", () => {
     const untrained = option(61, "background", "Wanderer", { choices: [{ ...skilled.choices[0], values: [{ ...arcana, eligibility: "untrained" }, lute] } as PcCatalogChoice] });
     const build = held(untrained, { skills: { arcana: { rank: "proficient" } } });
-    const lines = fresh(untrained, build, { selections: [{ key: "skill-tool-language-1", selections: [
+    const { lines } = resolveAcquirePlan(untrained, { build, entity, characterLevel: 3, selections: [{ key: "skill-tool-language-1", selections: [
       { key: "tool:made-up", label: "Made-up Kit" }, { key: arcana.value, label: "Arcana" }, { key: lute.value, label: "Lute" }, { key: lute.value, label: "Lute" },
     ] }] });
-    expect(lines.filter(line => line.apply).map(line => line.label)).toEqual(["Lute"]);
+    expect(lines.filter(line => line.apply && line.key.includes(":choice.")).map(line => line.label)).toEqual(["Lute"]);
   });
 
   test("an older untyped saving-throw choice gives a save, never a tool (07-F002)", () => {
@@ -1063,9 +1063,10 @@ describe("training by destination (02)", () => {
     });
 
     test("never offers the primary itself, by identity, whether its value is typed or not", () => {
-      expect(fresh(bard, withLute(), { selections: [pick("lute-substitute", lute)] }).filter(line => line.apply)).toEqual([]);
-      const upper = { ...bard, metadata: { proficiencies: [{ kind: "tool" as const, value: "LUTE", label: "Lute", grantId: "lute" }] } };
-      expect(fresh(upper, withLute(), { selections: [pick("lute-substitute", lute)] }).filter(line => line.apply)).toEqual([]);
+      const chosen = (detail: PcCatalogOptionDetail) => resolveAcquirePlan(detail, { build: withLute(), entity, characterLevel: 3, selections: [pick("lute-substitute", lute)] })
+        .lines.filter(line => line.apply && line.key.includes(":choice."));
+      expect(chosen(bard)).toEqual([]);
+      expect(chosen({ ...bard, metadata: { proficiencies: [{ kind: "tool", value: "LUTE", label: "Lute", grantId: "lute" }] } })).toEqual([]);
     });
   });
 
