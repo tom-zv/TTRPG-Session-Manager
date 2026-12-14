@@ -343,6 +343,22 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
       expect(calculate(build([], { species: restricted, classes: [monk] })).speeds).toEqual({ walk: 40, fly: 40 });
     });
 
+    test("follows the walking speed an item raises, keeps an item's own faster mode and a manual value, and returns on removal (08-R3)", () => {
+      const boots = (effects: ItemEffect[], equipped = true): PcInventoryRow =>
+        ({ rowId: "boots", name: "Boots", quantity: 1, equipped, rules: { category: "wondrous item", effects } });
+      const striding = boots([{ kind: "speed", mode: "walk", value: 50 }]);
+      const of = build([], { species: restricted });
+      expect(calculate(of, [striding]).speeds).toEqual({ walk: 50, fly: 50 });
+      expect(calculate(of, [boots([{ kind: "speed", mode: "walk", value: 50 }], false)]).speeds).toEqual({ walk: 30, fly: 30 });
+      expect(calculate(of, []).speeds).toEqual({ walk: 30, fly: 30 });
+      // An item's own flying speed is independent: the faster of the two counts.
+      expect(calculate(of, [boots([{ kind: "speed", mode: "walk", value: 50 }, { kind: "speed", mode: "fly", value: 60 }])]).speeds).toEqual({ walk: 50, fly: 60 });
+      expect(calculate(of, [boots([{ kind: "speed", mode: "fly", value: 20 }])]).speeds).toEqual({ walk: 30, fly: 30 });
+      // The player's corrected flying speed still wins; the stat block is never changed.
+      expect(calculate(of, [striding], { ...entity, speeds: { walk: 30, fly: 25 } }).speeds).toEqual({ walk: 50, fly: 25 });
+      expect(entity.speeds).toEqual({ walk: 30 });
+    });
+
     test("its restriction bars medium and heavy armor only; an unrestricted grant from another owner is not barred", () => {
       const speeds = (of: PcBuild, category: string) => calculate(of, [armor(category)]).speeds;
       expect(speeds(build([], { species: restricted }), "light armor")).toEqual({ walk: 30, fly: 30 });

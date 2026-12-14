@@ -1,6 +1,6 @@
 import type {
   PcAbility, PcAttack, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
-  PcFeature, PcFieldIssue, PcInventoryRow, PcItemBonus, PcModifierInput, PcPlayState,
+  PcFeature, PcFieldIssue, PcInventoryRow, PcItemBonus, PcItemModifier, PcModifierInput, PcPlayState,
   PcOrigin, PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
   PcWalkingSpeed,
 } from "shared/DTO/pcSheets/types.js";
@@ -327,7 +327,7 @@ export function calculatePcSheet(
       .map(attack => ({ ...attack, rowId: attack.id.slice("item:".length) })),
     itemModifiers,
     itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack, dc: 8 + itemCast + itemCasting.dc }),
-    speeds: itemSpeeds(itemModifiers, pcOwnSpeeds(build, entity.speeds ?? {}, effects.walking, items, ownShield > 0)),
+    speeds: pcSpeeds(build, entity.speeds ?? {}, effects.walking, items, itemModifiers, ownShield > 0),
     defenses: itemDefenses(itemModifiers, entity),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
     pools: [...pools, ...itemSpellPools(itemSpells)].map(pool => {
@@ -404,23 +404,26 @@ export function pcJackOfAllTrades(build: PcBuild, effects = pcGrantedEffects(bui
 const atLevel = (table: readonly number[], level: number) => level >= 1 && table.length > 0 ? table[Math.min(level, table.length) - 1] : 0;
 
 /**
- * The character's own speeds before items. The stat block's values are the player's and never change here. Unarmored
- * Movement adds its class's bonus for that class's own level (never the character level) to the walking speed while no
- * armor is worn and no shield held, an item or the build's own shield. An accepted walking-relative speed then equals that
- * walking speed, unless the stat block has its own value for the mode or the character wears armor its restriction bars.
+ * The character's speeds. The stat block's values are the player's and never change here. Unarmored Movement adds its
+ * class's bonus for that class's own level (never the character level) to the walking speed while no armor is worn and no
+ * shield held, an item or the build's own shield. Items then raise a speed to their minimum. An accepted walking-relative
+ * speed equals the walking speed that results (08-R3), unless the stat block has its own value for the mode or the
+ * character wears armor its restriction bars; an item's own grant of that mode still counts where it is faster.
  */
-export function pcOwnSpeeds(
-  build: PcBuild, own: DnD5eEntityDetails["speeds"], walking: readonly PcWalkingSpeed[], items: readonly PcInventoryRow[], ownShield: boolean,
+export function pcSpeeds(
+  build: PcBuild, own: DnD5eEntityDetails["speeds"], walking: readonly PcWalkingSpeed[], items: readonly PcInventoryRow[],
+  modifiers: readonly PcItemModifier[], ownShield: boolean,
 ): DnD5eEntityDetails["speeds"] {
-  const speeds = { ...own };
+  const base = { ...own };
   const worn = pcWornArmor(items);
   const bonus = Math.max(0, ...build.classes.map(entry => atLevel(entry.rules?.unarmoredMovementByLevel ?? [], entry.level)));
-  if (bonus > 0 && speeds.walk !== undefined && worn.armor.size === 0 && !worn.shield && !ownShield) speeds.walk += bonus;
+  if (bonus > 0 && base.walk !== undefined && worn.armor.size === 0 && !worn.shield && !ownShield) base.walk += bonus;
+  const speeds = itemSpeeds(modifiers, base);
   const walk = speeds.walk ?? 0;
   for (const { mode, restriction } of walking) {
     if (own[mode] !== undefined || walk <= 0) continue;
     if (restriction && (worn.armor.has("heavy") || (restriction === "noMediumOrHeavyArmor" && worn.armor.has("medium")))) continue;
-    speeds[mode] = walk;
+    speeds[mode] = Math.max(speeds[mode] ?? 0, walk);
   }
   return speeds;
 }

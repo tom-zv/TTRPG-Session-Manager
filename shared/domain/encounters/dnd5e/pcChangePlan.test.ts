@@ -218,6 +218,38 @@ describe("replacing a subclass", () => {
     expect(labels(result.keeps)).toEqual([]);
   });
 
+  test("08-R4: clearing a subclass checks a hidden feat its feature granted in turn, which the save removes", () => {
+    const alert = option(241, "feat", "Alert");
+    const readiness = option(242, "subclassFeature", "Readiness", { level: 3, references: [{ relation: "grant", option: identity(alert) }] });
+    const vigil = option(243, "subclass", "Vigil", { parent: identity(runeguard), references: [gains(3, readiness)] });
+    const full = new Map([...CATALOG, ...[alert, readiness, vigil].map(entry => [entry.id, entry] as const)]);
+    const start: State = { build: withClasses([{ id: RG, origin: pcBuildOrigin(runeguard), level: 3, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
+    const withClass = acquire(runeguard, start, { classId: RG }, full);
+    const subclassed = acquire(vigil, { ...withClass, build: { ...withClass.build, classes: withClass.build.classes.map(entry => ({ ...entry, subclass: pcBuildOrigin(vigil) })) } },
+      { classId: RG }, full);
+    // Readiness's own plan grants Alert, as the server records it: the award names Readiness, and Alert carries no class.
+    const ready = subclassed.build.features.find(entry => entry.name === "Readiness")!;
+    const context = { build: subclassed.build, entity: subclassed.entity, featureId: ready.id, characterLevel: 3 };
+    const lines = resolveAcquirePlan(readiness, context).lines.filter(line => line.apply?.kind === "feature" && line.apply.optionId === alert.id);
+    const stored = applyAcquireLines(readiness, context, lines, { recordAwards: true, options: full, spells: new Map(), newId: () => "feature-alert" }).build;
+    const held = stored.features.find(entry => entry.name === "Alert")!;
+    expect([ready.classId, held.classId, held.source.applied]).toEqual([RG, undefined, [`award.feature:${ready.id}`]]);
+
+    // The player reads Alert hidden: no link, no marks, and Readiness's detail without the hidden grant.
+    const redacted = { ...held, source: { name: "Alert" } };
+    const visible = new Map([...full].filter(([id]) => id !== alert.id).map(([id, detail]) =>
+      [id, id === readiness.id ? { ...detail, references: [] } : detail] as const));
+    const state = { ...subclassed, build: { ...stored, features: stored.features.map(entry => entry.id === held.id ? redacted : entry) },
+      catalogStates: { [`feature:${held.id}`]: "current" as const } };
+    const result = plan(state, { kind: "subclass", classId: RG }, visible);
+    expect(labels(result.removes, "feature")).toEqual(["Readiness"]);
+    expect(result.pending).toEqual([{ what: "feature", id: held.id, label: "Alert" }]);
+    // The save, judged on the locked sheet, removes it too.
+    const saved = pcWithoutLostAwards(stored, { ...result.build, features: result.build.features.map(entry => entry.id === held.id ? held : entry) },
+      new Set(stored.features.map(entry => entry.id)), full);
+    expect(featureNames(saved)).not.toContain("Alert");
+  });
+
   test("a subclass that made its class cast takes its spell list, its casting and the slots with it", () => {
     const ironclad = option(301, "class", "Ironclad", { metadata: { hitDie: { count: 1, faces: 10 } } });
     const runeKnight = option(302, "subclass", "Rune Knight", { metadata: {

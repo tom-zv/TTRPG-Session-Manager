@@ -2385,8 +2385,14 @@ export function applyAcquireLines(
     build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], ...marks])] }));
   }
   if (owner) build = pcWithOwnershipMarks(build, owner, prior, appliedLines.filter(line => pcTrainingMark(line.apply) !== undefined));
-  // The option's attunement limit is its owner's while held (15). An owner of another option is never marked.
-  if (owner && pcOriginAt(build, owner)?.catalogId === option.id) build = updateOwnerOrigin(build, owner, origin => pcWithOptionMarks(origin, option));
+  // The option's attunement limit and effects are its owner's while held (15, 08). An owner of another option is never
+  // marked. Only a first link takes them from the catalog as it is now: an owner the stored build already held for this
+  // option keeps what it accepted through an acquisition of other lines, and only an explicit refresh
+  // (`refreshPcOrigin`) reconciles them, with its revision (08-R5). A speed line accepted here still sets its own mark.
+  const heldBefore = owner !== undefined && data.stored != null && pcOriginAt(data.stored, owner)?.catalogId === option.id;
+  if (owner && !heldBefore && pcOriginAt(build, owner)?.catalogId === option.id) {
+    build = updateOwnerOrigin(build, owner, origin => pcWithOptionMarks(origin, option));
+  }
   // A casting ability answered after the option's own spell source was made (its spells added before the answer) reaches
   // that source, which had none: with or without lines, so the answer alone repairs it. An ability the source holds stays.
   const answered = castingChoice && selectionsOf(castingChoice, selections).length > 0;

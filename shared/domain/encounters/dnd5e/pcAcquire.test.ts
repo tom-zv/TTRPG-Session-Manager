@@ -2192,6 +2192,30 @@ describe("initiative, Jack of All Trades and movement go with their accepted own
     expect(acquire(free, refreshed, { characterLevel: 1 }).build.species?.applied).toEqual(["speed.walk.30", "effect.walking=fly"]);
   });
 
+  test("another line taken on a held owner keeps the effects it accepted; only an explicit refresh takes the catalog's (08-R5)", () => {
+    const taken = acquire(owlin, withSpecies(owlin), slow).build;
+    const species = { ...taken.species!, catalogRevision: 1 };
+    const held = { ...taken, species };
+    // Revision 2 drops the flight, grants initiative and raises the walk: the player takes only the new walk.
+    const revised = { ...owlin, revision: 2, metadata: { speeds: { walk: 35 }, initiative: "proficiency" as const } };
+    const context = { build: held, entity: { ...entity, speeds: { walk: 30 } }, characterLevel: 1 };
+    const walk = resolveAcquirePlan(revised, context).lines.filter(line => line.key === `${owlin.id}:speed:walk`);
+    expect(walk).toHaveLength(1);
+    const data = { options: new Map(), spells: new Map(), newId: () => "unused", stored: held };
+    const next = applyAcquireLines(revised, context, walk, data);
+    expect(next.entity.speeds).toEqual({ walk: 35 });
+    expect(next.build.species).toMatchObject({ catalogRevision: 1, applied: ["effect.walking=fly/noMediumOrHeavyArmor", "speed.walk.35"] });
+    expect(sheet(next.build, { ...entity, ...next.entity })).toMatchObject({ speeds: { walk: 35, fly: 35 }, initiative: { rank: "none" } });
+    // An explicitly accepted replacement relation still replaces the held one.
+    const free = { ...owlin, revision: 2, metadata: { ...owlin.metadata, walkingSpeeds: [{ mode: "fly" as const }] } };
+    const relation = resolveAcquirePlan(free, context).lines.filter(line => line.key === `${owlin.id}:speed:fly.walking`);
+    expect(applyAcquireLines(free, context, relation, data).build.species?.applied).toEqual(["speed.walk.30", "effect.walking=fly"]);
+    // The explicit refresh reconciles the revision and the marks together, and offers nothing it dropped silently.
+    const refreshed = refreshPcOrigin(next.build, "species", revised)!;
+    expect(refreshed.species).toMatchObject({ catalogRevision: 2, applied: ["speed.walk.35", "effect.initiative=proficiency"] });
+    expect(sheet(refreshed, { ...entity, ...next.entity })).toMatchObject({ speeds: { walk: 35 }, initiative: { rank: "proficient" } });
+  });
+
   test("a Monk's movement table is copied onto its class rules, kept through refresh and replaced with the catalog's", () => {
     const build = withClass(classOf({ level: 6, origin: { name: "Monk", catalogId: monk.id, choices: [] } }));
     const taken = acquire(monk, build, { classId: ID, characterLevel: 6 }).build;

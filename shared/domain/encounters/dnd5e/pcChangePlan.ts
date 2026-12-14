@@ -626,10 +626,15 @@ function dropOrigin(draft: Draft, origin: PcOrigin, ref: PcOriginRef, scope?: Sc
   // Only the locked sheet can tie a redacted award to this origin. Names identify
   // custom text to show in Keeps, never ownership of a hidden feature.
   const names = [origin.name, ...[...(option ? grantedCopies(draft, option, scope).keys() : [])].map(id => draft.options.get(id)?.name ?? "")];
+  // A linked feature of the class that goes can have granted a hidden one in turn, which carries no class (a subclass's
+  // Readiness granting Alert, 08-R4). Only the locked sheet ties that award to its granter, so it is checked on save.
+  const granterGoes = scope !== undefined && draft.input.build.features
+    .some(feature => feature.classId === scope && feature.source.catalogId !== undefined && draft.goneFeatures.has(feature.id));
   for (const feature of draft.input.build.features) {
     if (feature.from || feature.source.catalogId !== undefined || !inScope(feature, scope)) continue;
-    // A class or subclass award always carries its class (09a-R2): a hidden feature with no class link is another owner's.
-    const award = mayBeHiddenAward(draft, feature) && (scope === undefined || feature.classId === scope);
+    // A class or subclass award always carries its class (09a-R2): with no linked feature of the class going, a hidden
+    // feature with no class link is another owner's.
+    const award = mayBeHiddenAward(draft, feature) && (scope === undefined || feature.classId === scope || (granterGoes && feature.classId === undefined));
     if (award || names.some(name => name && same(name, feature.source.name))) dropOrHold(draft, feature);
   }
 }
