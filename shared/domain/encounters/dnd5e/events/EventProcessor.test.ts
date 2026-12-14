@@ -337,7 +337,7 @@ test("Valid event sequences preserve HP bounds, initiative membership, unique in
       expect(s.nextInstanceId).toBeGreaterThanOrEqual(watermark); watermark = s.nextInstanceId;
       expect(s.currentTurn).toBeGreaterThanOrEqual(0);
       expect(s.currentTurn).toBeLessThanOrEqual(Math.max(0, active.length - 1));
-      if (['setInitiative', 'startCombat', 'resetEncounter'].includes(event.type) || (event.type === 'restoreFromGrave' && wasBuried)) {
+      if (['addEntity', 'setInitiative', 'startCombat', 'resetEncounter'].includes(event.type) || (event.type === 'restoreFromGrave' && wasBuried)) {
         assertSorted(s);
       }
     }
@@ -345,4 +345,12 @@ test("Valid event sequences preserve HP bounds, initiative membership, unique in
 });
 
 
-test.todo('01-F001: Adding an entity during combat inserts it by initiative without changing the current actor');
+test('01-F001: Adding an entity during combat inserts it by initiative without changing the current actor', () => {
+  for (const turn of [0, 1]) {
+    const s = state(2, { currentTurn: turn }); s.entityStates[0].initiative = 10; s.entityStates[1].initiative = -1;
+    const acting = actor(s);
+    apply(s, add());
+    expect(s.initiativeOrder).toEqual([0, 2, 1]);
+    expect(actor(s)).toBe(acting); expect(s.currentRound).toBe(1);
+  }
+});
