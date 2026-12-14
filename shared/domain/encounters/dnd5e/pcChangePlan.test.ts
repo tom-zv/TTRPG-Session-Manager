@@ -1763,4 +1763,26 @@ describe("keyed feature benefits leave with their owner (15)", () => {
     expect(labels(undo.removes, "feature")).toEqual(["Magic Item Adept"]);
     expect(calculatePcSheet(state.entity, undo.build, state.play, items).attunement).toEqual({ limit: 3, used: 4, available: 0 });
   });
+
+  test("15-R9: leaving Iron Mind gives back a half Wisdom save its grant raised, and keeps Expertise set by hand", () => {
+    const state = withSubclass(gloom, ironMind, { saves: { wis: { rank: "half" } } });
+    expect(state.build.saves.wis?.rank).toBe("proficient");
+    expect(clear(state).build.saves.wis?.rank).toBe("half");
+    const expert = { ...state, build: { ...state.build, saves: { wis: { rank: "expertise" as const } } } };
+    const kept = clear(expert);
+    expect(kept.build.saves.wis?.rank).toBe("expertise");
+    expect(labels(kept.keeps, "training")).toContain("WIS saving throws");
+    expect(clear(withSubclass(gloom, ironMind)).build.saves.wis?.rank).toBe("none");
+  });
+
+  test("15-R8: a feature whose hidden source still has answers leaves its possible training to the server; one with no answers does not", () => {
+    const state = withSubclass(gloom, ironMind);
+    const hidden = (choices: PcFeatureChoice[]): State => ({ ...state, build: { ...state.build, features: [...state.build.features, {
+      id: "steady" as PcFeatureId, name: "Steady", source: { name: "Steady", book: "homebrew" }, category: "feat", choices, paragraphs: [],
+    }] } });
+    const redacted = clear(hidden(answer("save-1", { value: "save:wis", label: "Wisdom" })));
+    expect(redacted.build.saves.wis?.rank).toBe("proficient");
+    expect(redacted.keeps).toContainEqual({ what: "training", label: "WIS saving throws", kept: "unattributed" });
+    expect(clear(hidden([])).build.saves.wis?.rank).toBe("none");
+  });
 });

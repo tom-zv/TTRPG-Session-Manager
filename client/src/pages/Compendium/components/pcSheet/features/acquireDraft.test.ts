@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeatureChoice, PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeatureChoice, PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import { pcAttunementLimit } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
 import { previewAcquire, type AcquireAnswers } from "./acquireDraft.js";
 
@@ -205,5 +206,38 @@ describe("one answer for the whole feat award", () => {
     expect(preview.entity.abilityScores.wis).toBe(14);
     expect(run(choice, pick("dex"))).toMatchObject({ invalid: true, requests: [] });
     expect(run(choice, pick("wis"), 10, { "90|90:save:choice.boost.wis": false })).toMatchObject({ invalid: true, requests: [] });
+  });
+});
+
+// 15-R1, R2: a level that grants a feature with no line of its own left sends only the parent's request. The server must
+// stamp and settle that feature itself (pcAcquire.int.test.ts proves it with these requests).
+describe("a granted feature with nothing left to add gets no request of its own", () => {
+  const classId = "vanguard" as PcClassId;
+  const grantedAt2 = (granted: PcCatalogOptionDetail): PcCatalogOptionDetail => ({
+    id: 300, kind: "class", name: "Vanguard", source: "XPHB", origin: "imported", sections: [{ text: "Vanguard rules." }], metadata: {}, choices: [],
+    references: [{ relation: "progression", level: 2, option: { id: granted.id, name: granted.name, kind: granted.kind, source: granted.source, origin: granted.origin } }],
+  });
+  const feature = (id: number, name: string, metadata: PcCatalogOptionDetail["metadata"]): PcCatalogOptionDetail =>
+    ({ id, kind: "classFeature", name, source: "XPHB", origin: "imported", level: 2, sections: [{ text: `${name} rules.` }], metadata, choices: [], references: [] });
+  const levelTwo = (granted: PcCatalogOptionDetail, patch: Partial<PcBuild> = {}) => {
+    const klass = grantedAt2(granted);
+    const level = (n: number): PcBuild => ({ ...emptyCaster.build, ...patch, startingClassId: classId,
+      classes: [{ id: classId, origin: { name: klass.name, catalogId: klass.id, choices: [] }, level: n, hitDie: 8 }],
+      levels: Array.from({ length: n }, (_, i) => ({ level: i + 1, classId, spells: [] })) });
+    return previewAcquire({ build: level(2), entity: emptyCaster.entity, previous: level(1) }, [{ optionId: klass.id, classId }], { ticks: {}, choices: {} },
+      { options: new Map([[klass.id, klass], [granted.id, granted]]), failed: new Set() });
+  };
+
+  test("Magic Item Adept: the parent's request alone, and the preview's feature already holds the limit", () => {
+    const preview = levelTwo(feature(301, "Magic Item Adept", { attunementLimit: 4 }));
+    expect(preview.requests).toEqual([{ optionId: 300, classId, keys: ["300:feature:301"] }]);
+    expect(preview.build.features.map(entry => entry.source.applied)).toEqual([["attunement.4"]]);
+    expect(pcAttunementLimit(preview.build)).toBe(4);
+  });
+
+  test("Slippery Mind with Wisdom held: the parent's request alone; without Wisdom the feature asks for its save", () => {
+    const slippery = feature(302, "Slippery Mind", { proficiencies: [{ kind: "save", value: "wis", label: "Wisdom", grantId: "save-wis" }] });
+    expect(levelTwo(slippery, { saves: { wis: { rank: "proficient" } } }).requests).toEqual([{ optionId: 300, classId, keys: ["300:feature:302"] }]);
+    expect(levelTwo(slippery).requests).toEqual([{ optionId: 300, classId, keys: ["300:feature:302"] }, { optionId: 302, classId, keys: ["302:save:wis"] }]);
   });
 });

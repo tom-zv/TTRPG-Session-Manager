@@ -8,9 +8,11 @@ import {
   pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
   pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
+  pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
-import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
+import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, validatePcBuild } from "./pcSheet.js";
+import { pcWithoutReleasedTraining } from "./pcChangePlan.js";
 
 const entity: DnD5eEntityDetails = {
   templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
@@ -1845,6 +1847,64 @@ describe("keyed feature benefits (15)", () => {
       const raised = refreshPcOrigin(ten, feature, { ...adept, revision: 2, metadata: { attunementLimit: 5 } })!;
       expect(raised.features[0].source.applied).toEqual(["attunement.5"]);
       expect(sheetLimit(refreshPcOrigin(ten, feature, { ...adept, revision: 3, metadata: {} })!)).toBe(3);
+    });
+
+    test("15-R1: a feature the class's plan grants carries its own limit from creation, with no request of its own", () => {
+      const artificer = option(1514, "class", "Artificer", { references: [gains(10, adept)] });
+      const build = withClass(classOf({ level: 10, origin: { name: "Artificer", catalogId: artificer.id, choices: [] } }));
+      const context = { build, entity, classId: ID, characterLevel: 10 };
+      const lines = resolveAcquirePlan(artificer, context).lines.filter(line => line.key === `${artificer.id}:feature:${adept.id}`);
+      const { build: next } = applyAcquireLines(artificer, context, lines, { options: new Map([[adept.id, adept]]), spells: new Map(), newId: prefix => `${prefix}-1` });
+      expect(next.features.map(feature => feature.source.applied)).toEqual([["attunement.4"]]);
+      expect(pcAttunementLimit(next)).toBe(4);
+    });
+  });
+
+  describe("fix round 1 (15-R3, R4, R9)", () => {
+    const held = (ironMindAnswer: string) => {
+      const start = at(7, { saves: { wis: { rank: "proficient" } } });
+      const selections = [pick("save-instead", save(ironMindAnswer, ironMindAnswer.toUpperCase()))];
+      const taken = acquire(ironMind, start, { classId: ID, selections }).build;
+      return { taken, featureId: taken.features[0].id, selections };
+    };
+    const replay = (build: PcBuild, featureId: PcFeatureId, selections: PcFeatureChoice[], answered = true) =>
+      resolveAcquirePlan(ironMind, { build, entity, classId: ID, featureId, characterLevel: 7, selections, answered }).lines.filter(line => line.kind === "save").map(line => line.key);
+
+    test("15-R3: a taken substitute stays its owner's claim after the trigger goes and is flagged; a new pick needs the trigger", () => {
+      const { taken, featureId, selections } = held("int");
+      const cleared = { ...taken, saves: { ...taken.saves, wis: { rank: "none" as const } } };
+      expect(replay(cleared, featureId, selections)).toContain(`${ironMind.id}:save:choice.save-instead.save:int`);
+      expect(pcTrainingClaims(cleared, new Map([[ironMind.id, ironMind]])).identities).toContain("save:int");
+      expect(pcSubstitutesForReview(ironMind, { build: cleared, featureId, classId: ID, characterLevel: 7 })).toEqual(["save-instead"]);
+      expect(pcSubstitutesForReview(ironMind, { build: taken, featureId, classId: ID, characterLevel: 7 })).toEqual([]);
+      // A changed answer is judged now: without the trigger, Charisma makes no line.
+      expect(replay(cleared, featureId, [pick("save-instead", save("cha", "Charisma"))], false)).not.toContain(`${ironMind.id}:save:choice.save-instead.save:cha`);
+      // A substitute the option's own grant closed was never taken: a stray answer is neither replayed nor flagged.
+      const granted = acquire(ironMind, at(7), { classId: ID }).build;
+      const own = granted.features[0].id;
+      expect(replay(granted, own, selections)).toEqual([`${ironMind.id}:save:wis`]);
+      expect(pcSubstitutesForReview(ironMind, { build: granted, featureId: own, classId: ID, characterLevel: 7, selections })).toEqual([]);
+    });
+
+    test("15-R4: a grant mark names the training it gave; one the refreshed option no longer has is obsolete", () => {
+      const granted = acquire(ironMind, at(7), { classId: ID }).build;
+      const source = granted.features[0].source;
+      expect(source.applied).toEqual(["grant.save-wis=save:wis"]);
+      expect(pcObsoleteGrantMarks(source, ironMind)).toEqual([]);
+      expect(pcObsoleteGrantMarks(source, { ...ironMind, metadata: {} })).toEqual([{ mark: "grant.save-wis=save:wis", identity: "save:wis" }]);
+      expect(pcObsoleteGrantMarks(source, { ...ironMind, metadata: { proficiencies: [{ kind: "save", value: "cha", label: "Charisma", grantId: "save-wis" }] } }))
+        .toEqual([{ mark: "grant.save-wis=save:wis", identity: "save:wis" }]);
+    });
+
+    test("15-R9: a grant over a half save records the half rank; release gives it back and leaves Expertise set by hand", () => {
+      const taken = acquire(ironMind, at(7, { saves: { wis: { rank: "half" } } }), { classId: ID }).build;
+      expect(taken.saves.wis?.rank).toBe("proficient");
+      const source = taken.features[0].source;
+      expect(source.applied).toEqual(["grant.save-wis=save:wis", "rank.save:wis=half"]);
+      const ranks = pcPriorRanks([source]);
+      expect(pcWithoutReleasedTraining(taken, ["save:wis"], new Set(), ranks).saves.wis?.rank).toBe("half");
+      expect(pcWithoutReleasedTraining({ ...taken, saves: { wis: { rank: "expertise" } } }, ["save:wis"], new Set(), ranks).saves.wis?.rank).toBe("expertise");
+      expect(pcWithoutReleasedTraining(acquire(ironMind, at(7), { classId: ID }).build, ["save:wis"], new Set()).saves.wis?.rank).toBe("none");
     });
   });
 });
