@@ -1718,7 +1718,7 @@ describe('accepted defenses and senses (03)', () => {
 });
 
 // The shapes `featureBenefits.ts` imports by catalog key, taken in build saves: substitutes, saves, psychic resistance and
-// the attunement limit (15). The owner kind does not change the server's checks, so each is a feat here.
+// the attunement limit (15). The owner kind does not change these checks, so most are feats here.
 describe('keyed feature benefits (15)', () => {
   const slug = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   const untrained = (category: 'tool' | 'save', key: string, label: string): PcCatalogValue => ({ category, value: `${category}:${key}`, label, eligibility: 'untrained' });
@@ -1833,9 +1833,10 @@ describe('keyed feature benefits (15)', () => {
     expect((await read()).entity.resistances ?? []).toEqual([]);
   });
 
-  test('case J and policy 3: a limit of 4 admits a fourth attunement, a forged mark is not kept, and after the feature goes the overage stays and new attunement is refused', async () => {
+  test('case J and policy 3: a limit of 4 admits a fourth attunement, a forged mark is not kept, and after its owner goes the overage stays and new attunement is refused', async () => {
     const { create, detail, read, save, stored, command, owner, replaceInventory } = await setup();
-    const adept = await detail((await create({ kind: 'feat', name: 'Magic Item Adept', description: 'Adept.', metadata: { attunementLimit: 4 } })).id);
+    // A background owner: its marks pass through the request's origin, where only the server writes an ownership mark.
+    const adept = await detail((await create({ kind: 'background', name: 'Item Adept', description: 'Adept.', metadata: { attunementLimit: 4 } })).id);
     await replaceInventory([1, 2, 3, 4, 5].map(n => ({ name: `Charm ${n}`, quantity: 1, requiresAttunement: true })));
     const attune = async (index: number, status = 200) => {
       const sheet = await read();
@@ -1846,19 +1847,21 @@ describe('keyed feature benefits (15)', () => {
     expect((await attune(3, 409)).reason).toBe('eligibility');
 
     const first = await read();
-    await save({ expectedRevision: first.revisions.build, build: first.build, acquire: [take(adept, first)] }, owner.token).expect(200);
+    const linked = { ...first, build: { ...first.build, background: pcBuildOrigin(adept) } };
+    await save({ expectedRevision: first.revisions.build, build: linked.build, acquire: [take(adept, linked)] }, owner.token).expect(200);
     const taken = await read();
     expect(taken.calculated.attunement).toEqual({ limit: 4, used: 3, available: 1 });
-    expect((await stored())?.build.features[0].source.applied).toEqual(['attunement.4']);
-    // A request cannot raise the limit by writing the mark itself.
-    const forged = { ...taken.build, features: taken.build.features.map(entry => ({ ...entry, source: { ...entry.source, applied: ['attunement.6'] } })) };
+    expect((await stored())?.build.background?.applied).toEqual(['attunement.4']);
+    // A request can neither raise the limit by writing the mark itself nor drop the server's.
+    const forged = { ...taken.build, background: { ...taken.build.background!, applied: ['attunement.6'] } };
     await save({ expectedRevision: taken.revisions.build, build: forged }, owner.token).expect(200);
-    expect((await stored())?.build.features[0].source.applied).toEqual(['attunement.4']);
+    expect((await stored())?.build.background?.applied).toEqual(['attunement.4']);
     expect((await attune(3)).calculated.attunement).toEqual({ limit: 4, used: 4, available: 0 });
     expect((await attune(4, 409)).reason).toBe('eligibility');
 
     const full = await read();
-    await save({ expectedRevision: full.revisions.build, build: { ...full.build, features: [] } }, owner.token).expect(200);
+    const clear = resolveChangePlan(full, { kind: 'background' }, new Map([[adept.id, adept]]));
+    await save({ expectedRevision: full.revisions.build, build: clear.build, entity: clear.entity }, owner.token).expect(200);
     const over = await read();
     expect(over.calculated.attunement).toEqual({ limit: 3, used: 4, available: 0 });
     expect(over.inventory.items.filter(item => item.copy?.attuned)).toHaveLength(4);
