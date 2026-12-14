@@ -962,7 +962,11 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
 // own: the character held that value as its own (no other catalog owner claimed it) when the line was decided, or the
 // line was declined. Removing the owner keeps such a value, and the owner is no evidence for keeping it either. A line
 // applied later loses its mark. `grant.<grantId>=<identity>` says the option gave its named fixed grant itself, so a
-// substitute for it is not asked again, and names the training it gave so a refresh that drops the grant can release it. `claim.<identity>` (`skill:arcana`, `tool:drum`) keeps the owner's claim on a proficiency
+// substitute for it is not asked again, and names the training it gave so a refresh that drops the grant can release it.
+// `share.<grantId>=<identity>` says the owner accepted its named fixed grant while another owner already gave that value
+// (a second claim, Q57): it names the app-owned training the owner claims through the last release, so a refresh that
+// drops the grant releases it after the first owner left, and it never touches a substitute's trigger, which reads
+// `grant.` alone. `claim.<identity>` (`skill:arcana`, `tool:drum`) keeps the owner's claim on a proficiency
 // its answer gave after a partial retake reopened that answer for its Expertise alone (Q39, 02-R22): the owner's removal
 // releases it, unless another owner claims it, until the pick is acquired again. The server writes all three
 // (`BuildResolver`); a request can neither add nor drop one.
@@ -977,26 +981,48 @@ export function pcTrainingMark(apply: PcBuildPatch | undefined): string | undefi
 export const PC_PRIOR_MARK = "prior.";
 export const PC_GRANT_MARK = "grant.";
 export const PC_CLAIM_MARK = "claim.";
+export const PC_SHARE_MARK = "share.";
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
+  || mark.startsWith(PC_SHARE_MARK)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
 export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;
 
+/** The mark a fixed grant accepted as a second claim leaves on its owner: `share.<grantId>=<identity>` (`share.weapon-martial=weapon:martial`). */
+export const pcShareMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_SHARE_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;
+
 /** Whether an owner's marks say its option gave the fixed grant `grantId` itself. */
 const hasGrantMark = (marks: readonly string[], grantId: string) => marks.some(mark => mark.startsWith(`${PC_GRANT_MARK}${grantId}=`));
 
 /**
- * The grant marks an owner holds for fixed grants its option no longer has (15-R4): each with the training identity it
- * gave, for a refresh to release unless another owner claims it.
+ * The grant and share marks an owner holds for fixed grants its option no longer has (15-R4, Q57): each with the training
+ * identity it names, for a refresh to release unless another owner claims it.
  */
 export function pcObsoleteGrantMarks(origin: PcOrigin | undefined, option: PcCatalogOptionDetail): { mark: string; identity: string }[] {
-  const current = new Set(pcGrantMarks(option).map(({ mark }) => mark));
+  const current = new Set(pcGrantMarks(option).flatMap(({ mark, share }) => [mark, share]));
   return (origin?.applied ?? []).flatMap(mark => {
     const at = mark.indexOf("=");
-    return mark.startsWith(PC_GRANT_MARK) && at > 0 && !current.has(mark) ? [{ mark, identity: mark.slice(at + 1) }] : [];
+    const named = mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_SHARE_MARK);
+    return named && at > 0 && !current.has(mark) ? [{ mark, identity: mark.slice(at + 1) }] : [];
   });
+}
+
+/**
+ * `build` with a share mark on `ref` for each named fixed grant of `option` whose line is among `lines` (Q57): lines the
+ * owner accepted as a second claim (held already, another owner claiming the value). An owner that gave the grant itself
+ * keeps its grant mark alone.
+ */
+export function pcWithShareMarks(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, lines: readonly PcAcquireLine[]): PcBuild {
+  const origin = pcOriginAt(build, ref);
+  if (!origin || origin.catalogId !== option.id || lines.length === 0) return build;
+  const keys = new Set(lines.map(line => line.key));
+  const held = origin.applied ?? [];
+  const add = pcGrantMarks(option).filter(({ mark, share, grant }) => keys.has(fixedLineKey(option, grant)) && !held.includes(mark) && !held.includes(share))
+    .map(({ share }) => share);
+  if (add.length === 0) return build;
+  return updateOwnerOrigin(build, ref, entry => ({ ...entry, applied: [...entry.applied ?? [], ...add] }));
 }
 
 /** `build` with these marks gone from one owner (a refresh's obsolete grant marks, 15-R4). */
@@ -2561,11 +2587,14 @@ export function pcStandardIncreaseMarks(origin: PcOrigin, option: PcCatalogOptio
   return standardIncreases(origin, option);
 }
 
-/** An option's fixed grants with a `grantId`, by the ownership mark (`grant.<grantId>=<identity>`) applying them leaves. */
-export function pcGrantMarks(option: PcCatalogOptionDetail): { mark: string; grant: PcCatalogProficiency }[] {
+/**
+ * An option's fixed grants with a `grantId`, by the ownership mark applying them leaves (`grant.<grantId>=<identity>`)
+ * and the one accepting them as a second claim leaves (`share.`, Q57).
+ */
+export function pcGrantMarks(option: PcCatalogOptionDetail): { mark: string; share: string; grant: PcCatalogProficiency }[] {
   const { metadata } = option;
   return [...metadata.proficiencies ?? [], ...metadata.startingProficiencies ?? [], ...metadata.multiclassProficiencies ?? []]
-    .flatMap(grant => grant.grantId ? [{ mark: pcGrantMark({ ...grant, grantId: grant.grantId }), grant }] : []);
+    .flatMap(grant => grant.grantId ? [{ mark: pcGrantMark({ ...grant, grantId: grant.grantId }), share: pcShareMark({ ...grant, grantId: grant.grantId }), grant }] : []);
 }
 
 /**

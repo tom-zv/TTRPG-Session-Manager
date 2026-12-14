@@ -5,7 +5,7 @@ import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
-import { pcBuildOrigin, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
 import { FEATURE_BENEFITS } from 'src/imports/5etools/convert/featureBenefits.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
@@ -2230,6 +2230,94 @@ describe('keyed feature benefits (15)', () => {
     expect([level(gone, dropped), kept && level(gone, kept)]).toEqual(['none', kept && 'proficient']);
     const owned = (await overlap.stored())?.build.features.flatMap(entry => entry.source.applied ?? []) ?? [];
     expect(owned.filter(mark => mark.includes(dropped.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')))).toEqual([]);
+  });
+
+  // Q57: a second claimant records its accepted fixed grant (`share.`), apart from the `grant.` mark a substitute reads.
+  const marksNaming = async (made: Made, identity: string) => ((await made.stored())?.build.features ?? [])
+    .flatMap(entry => (entry.source.applied ?? []).filter(mark => mark.endsWith(`=${identity}`) || mark.endsWith(`.${identity}=half`)).map(mark => `${entry.name}: ${mark}`));
+  const leave = async (made: Made, name: string, optionId: number, way: 'removal' | 'refresh', without: Partial<PcCatalogCreateInput>) => {
+    if (way === 'refresh') return refreshFeature(made, optionId, without);
+    const sheet = await made.read();
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.filter(entry => entry.name !== name) } }).expect(200);
+    return made.read();
+  };
+
+  test.each(['removal', 'refresh'] as const)('15-R4 (Q57): Battle Ready leaves by %s; Drill\'s second claim keeps Martial through reload, and its refresh with no dropped pick is the final release', async way => {
+    const made = await setup();
+    const proficiencies = keyed('subclassFeature:battle ready|artificer|efa|battle smith|efa|3|efa');
+    const martial = proficiencies.find(grant => grant.label === 'Martial')!;
+    const ready = await made.detail((await made.create({ kind: 'feat', name: 'Battle Ready', description: 'Ready.', metadata: { proficiencies } })).id);
+    const drill = await made.detail((await made.create({ kind: 'feat', name: 'Drill', description: 'Drill.', metadata: { proficiencies: [martial] } })).id);
+    const start = await made.read();
+    await made.save({ expectedRevision: 0, build: start.build, acquire: [take(ready, start)] }).expect(200);
+    const one = await made.read();
+    // Martial is held: Drill's request applies nothing, so its line earns no grant mark, only the share mark.
+    expect(take(drill, one).keys).toEqual([`${drill.id}:feature:${drill.id}`]);
+    await made.save({ expectedRevision: one.revisions.build, build: one.build, acquire: [take(drill, one)] }).expect(200);
+    expect(await marksNaming(made, 'weapon:martial')).toEqual(['Battle Ready: grant.weapon-martial=weapon:martial', 'Drill: share.weapon-martial=weapon:martial']);
+
+    await leave(made, 'Battle Ready', ready.id, way, { metadata: { proficiencies: proficiencies.filter(grant => grant !== martial) } });
+    const reloaded = await made.read();
+    expect(level(reloaded, { kind: 'weapon', label: 'Martial' })).toBe('proficient');
+    expect(await marksNaming(made, 'weapon:martial')).toEqual(['Drill: share.weapon-martial=weapon:martial']);
+    // A player's request can neither forge nor drop the mark.
+    await made.save({ expectedRevision: reloaded.revisions.build, build: reloaded.build }, made.owner.token).expect(200);
+    expect(await marksNaming(made, 'weapon:martial')).toEqual(['Drill: share.weapon-martial=weapon:martial']);
+
+    const after = await refreshFeature(made, drill.id, { metadata: { proficiencies: [] } });
+    expect(level(after, { kind: 'weapon', label: 'Martial' })).toBe('none');
+    expect(after.build.features.find(entry => entry.name === 'Drill')?.choices).toEqual([]);
+    expect(await marksNaming(made, 'weapon:martial')).toEqual([]);
+  });
+
+  test.each([
+    ['removal', 'none', 'none'], ['refresh', 'none', 'none'], ['removal', 'half', 'half'], ['refresh', 'half', 'half'], ['refresh', 'proficient', 'proficient'],
+  ] as const)('15-R4 (Q57): a parent-only Slippery Mind beside a WIS feat that leaves by %s; from %s, its final refresh gives %s with no mark left', async (way, start, result) => {
+    const made = await setup();
+    const { feature, klass, one } = await classWith(made, { kind: 'classFeature', name: 'Slippery Mind', description: 'Slippery.', level: 2,
+      metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } }, start === 'none' ? {} : { saves: { wis: { rank: start } } });
+    const steady = await made.detail((await made.create({ kind: 'feat', name: 'Steady', description: 'Steady.', metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } })).id);
+    const withFeat = (await made.save({ expectedRevision: one.revisions.build, build: one.build, acquire: [take(steady, one)] }).expect(200)).body as PcSheet;
+    // Only the parent's request: the granted feature is settled as a second claim (or, from a value held by hand, as not its own).
+    await made.save(levelTwo(withFeat, klass, feature)).expect(200);
+    expect(await marksNaming(made, 'save:wis')).toEqual(start === 'proficient' ? [] : [
+      'Steady: grant.save-wis=save:wis', ...start === 'half' ? ['Steady: rank.save:wis=half'] : [], 'Slippery Mind: share.save-wis=save:wis',
+    ]);
+
+    await leave(made, 'Steady', steady.id, way, { metadata: { proficiencies: [] } });
+    const reloaded = await made.read();
+    expect(ranks(reloaded, 'wis')).toEqual(['proficient']);
+    expect(await marksNaming(made, 'save:wis')).toEqual(start === 'proficient' ? [] : [
+      'Slippery Mind: share.save-wis=save:wis', ...start === 'half' ? ['Slippery Mind: rank.save:wis=half'] : [],
+    ]);
+    expect(ranks(await refreshFeature(made, feature.id, { metadata: { proficiencies: [] } }), 'wis')).toEqual([result]);
+    expect(await marksNaming(made, 'save:wis')).toEqual([]);
+  });
+
+  test('15-R4 (Q57): Iron Mind beside a WIS feat keeps its open substitute and answer as ownership changes; the feat\'s exit adds no trigger', async () => {
+    const made = await setup();
+    const ironMind = await made.detail((await made.create(ironMindInput())).id);
+    const steady = await made.detail((await made.create({ kind: 'feat', name: 'Steady', description: 'Steady.', metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } })).id);
+    const first = await made.read();
+    await made.save({ expectedRevision: 0, build: first.build, acquire: [take(steady, first)] }).expect(200);
+    const held = await made.read();
+    const answer = [pick('save-instead', save('int', 'Intelligence'))];
+    await made.save({ expectedRevision: held.revisions.build, build: held.build, acquire: [take(ironMind, held, answer)] }).expect(200);
+    expect(await marksNaming(made, 'save:wis')).toEqual(['Steady: grant.save-wis=save:wis', 'Iron Mind: share.save-wis=save:wis']);
+    const substitutes = (sheet: PcSheet) => {
+      const featureId = sheet.build.features.find(entry => entry.name === 'Iron Mind')!.id;
+      return [pcOpenSubstitutes(ironMind, { build: sheet.build, featureId, characterLevel: 1 }), pcSubstitutesForReview(ironMind, { build: sheet.build, featureId, characterLevel: 1 })];
+    };
+    expect(substitutes(await made.read())).toEqual([['save-instead'], []]);
+
+    const after = await leave(made, 'Steady', steady.id, 'removal', {});
+    expect(ranks(after, 'wis', 'int')).toEqual(['proficient', 'proficient']);
+    expect(substitutes(after)).toEqual([['save-instead'], []]);
+    expect(after.build.features.map(entry => [entry.name, entry.choices])).toEqual([['Iron Mind', answer]]);
+    // An unchanged refresh keeps the answer and adds no second substitute.
+    const refreshed = await refreshFeature(made, ironMind.id, {});
+    expect([ranks(refreshed, 'wis', 'int'), refreshed.build.features[0].choices, substitutes(refreshed)]).toEqual([['proficient', 'proficient'], answer, [['save-instead'], []]]);
+    expect(await marksNaming(made, 'save:wis')).toEqual(['Iron Mind: share.save-wis=save:wis']);
   });
 
   /** A half Wisdom save raised by a feat, then Slippery Mind at level 2 with the parent request only (Wisdom held). */

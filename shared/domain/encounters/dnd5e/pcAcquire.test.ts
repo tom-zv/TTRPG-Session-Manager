@@ -8,7 +8,7 @@ import {
   pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
   pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
-  pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks,
+  pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks, pcWithShareMarks,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, validatePcBuild } from "./pcSheet.js";
@@ -1894,6 +1894,23 @@ describe("keyed feature benefits (15)", () => {
       expect(pcObsoleteGrantMarks(source, { ...ironMind, metadata: {} })).toEqual([{ mark: "grant.save-wis=save:wis", identity: "save:wis" }]);
       expect(pcObsoleteGrantMarks(source, { ...ironMind, metadata: { proficiencies: [{ kind: "save", value: "cha", label: "Charisma", grantId: "save-wis" }] } }))
         .toEqual([{ mark: "grant.save-wis=save:wis", identity: "save:wis" }]);
+    });
+
+    test("15-R4 (Q57): a second claim's share mark names its fixed grant for refresh alone; the substitute's trigger still reads the grant mark", () => {
+      const { taken, featureId } = held("int");
+      const ref = `feature:${featureId}` as const;
+      const wis = resolveAcquirePlan(ironMind, { build: taken, entity, classId: ID, featureId, characterLevel: 7, answered: true }).lines.filter(line => line.key === `${ironMind.id}:save:wis`);
+      const shared = pcWithShareMarks(taken, ref, ironMind, wis);
+      expect(shared.features[0].source.applied).toEqual(["share.save-wis=save:wis"]);
+      expect(pcWithShareMarks(shared, ref, ironMind, wis)).toBe(shared);
+      expect(pcOpenSubstitutes(ironMind, { build: shared, featureId, classId: ID, characterLevel: 7 })).toEqual(["save-instead"]);
+      expect(pcSubstitutesForReview(ironMind, { build: shared, featureId, classId: ID, characterLevel: 7 })).toEqual([]);
+      expect(pcObsoleteGrantMarks(shared.features[0].source, ironMind)).toEqual([]);
+      expect(pcObsoleteGrantMarks(shared.features[0].source, { ...ironMind, metadata: {} })).toEqual([{ mark: "share.save-wis=save:wis", identity: "save:wis" }]);
+      // The owner that gave the grant itself keeps its grant mark alone, and another option's owner is never marked.
+      const granted = acquire(ironMind, at(7), { classId: ID }).build;
+      expect(pcWithShareMarks(granted, `feature:${granted.features[0].id}`, ironMind, wis)).toBe(granted);
+      expect(pcWithShareMarks(taken, ref, { ...ironMind, id: ironMind.id + 1 }, wis)).toBe(taken);
     });
 
     test("15-R9: a grant over a half save records the half rank; release gives it back and leaves Expertise set by hand", () => {

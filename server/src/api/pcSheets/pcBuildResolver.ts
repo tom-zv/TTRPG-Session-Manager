@@ -14,7 +14,7 @@ import {
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
-  pcObsoleteGrantMarks, pcPriorRanks, pcWithAttunementMark, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
+  pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithAttunementMark, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
   isPcBranchChoice, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -896,6 +896,8 @@ export class BuildResolver {
     made.forEach(feature => this.acquired.add(`feature:${feature.id}`));
     const ref = owner ?? (made.length > 0 ? `feature:${made[0].id}` as const : undefined);
     if (ref) sentSubstitutes.forEach(({ answer }) => this.substitutes.set(`${ref} ${answer.key}`, answer));
+    // A held fixed grant another owner gives is this owner's second claim: recorded for a later refresh (Q57).
+    if (ref) applied.build = pcWithShareMarks(applied.build, ref, option, reclaimed);
     return applied;
   }
 
@@ -1014,6 +1016,9 @@ export class BuildResolver {
       }
       const unowned = pcUnownedLines(lines, new Set(), decided, claimed);
       if (unowned.length > 0) build = pcWithOwnershipMarks(build, ref, unowned);
+      // A held fixed grant another owner gives is this owner's second claim, as in `acquire` (Q57).
+      const shared = lines.filter(line => line.alreadyPresent && pcTrainingMark(line.apply) !== undefined && decided(line) && !unowned.includes(line));
+      build = pcWithShareMarks(build, ref, option, shared);
     }
     return { ...state, build };
   }
@@ -1060,9 +1065,10 @@ export class BuildResolver {
   }
 
   /**
-   * After a refresh of `ref`: the fixed grants the owner gave itself (`grant.` marks) that its option no longer has go,
-   * with the training they gave unless another owner claims it (15-R4), whether or not an answer was dropped. A value
-   * the character held before the grant has no grant mark and stays. A baseline rank the owner carries names a value it
+   * After a refresh of `ref`: the fixed grants the owner gave itself (`grant.` marks) or accepted as a second claim
+   * (`share.` marks, Q57) that its option no longer has go, with the training they gave unless another owner claims it
+   * (15-R4), whether or not an answer was dropped. A value the character held as its own before the grant has neither
+   * mark and stays. A baseline rank the owner carries names a value it
    * claimed (`carriedRanks`), also as a second claimant with no grant mark: one the refreshed option no longer claims
    * goes the same way, back to that baseline (15-R9). Nothing goes while an owner cannot be read.
    */
@@ -1134,8 +1140,10 @@ export class BuildResolver {
       decrease.set(ability, lowered - taken);
       if (amount > taken) owed.set(ability, (owed.get(ability) ?? 0) + amount - taken);
     }
-    for (const { mark, grant } of option ? pcGrantMarks(option) : []) {
-      if (applied.has(mark) && gives(!pcHoldsTraining(requested, grant.kind, grant.value || grant.label))) marks.add(mark);
+    for (const { mark, share, grant } of option ? pcGrantMarks(option) : []) {
+      for (const held of [mark, share]) {
+        if (applied.has(held) && gives(!pcHoldsTraining(requested, grant.kind, grant.value || grant.label))) marks.add(held);
+      }
     }
     const now = new Set(requested.features.map(feature => feature.id));
     stored.features.filter(feature => feature.from?.ref === "background").forEach(feature => gives(!now.has(feature.id)));
