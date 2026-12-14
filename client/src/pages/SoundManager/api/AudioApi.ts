@@ -1,18 +1,8 @@
-
+import type { ScanResult } from "shared/DTO/audio/files.js";
+export type { ScanResult } from "shared/DTO/audio/files.js";
 import { requestJson, send } from 'src/api/request.js';
 
 const API_URL = '/api/audio';
-
-export interface ScanResult {
-  filesAdded: number;
-  filesDeleted: number;
-  /** Files found at a new path: they keep their id, name and collection memberships. */
-  filesMoved: number;
-  foldersAdded: number;
-  foldersDeleted: number;
-  /** Files left out because their path is too long to store. */
-  skipped: string[];
-}
 
 /** Rejects with the server's message when the scan fails. */
 function scanAudioLibrary(): Promise<ScanResult> {

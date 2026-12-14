@@ -1,111 +1,21 @@
 import fs from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import type { RowDataPacket } from "mysql2";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { AudioCollectionDTO } from "shared/DTO/audio/collections.js";
+import { describe, expect, test, vi } from "vitest";
 import fileModel from "../../../src/api/audio/files/fileModel.js";
 import { FOLDERS } from "../../../src/api/audio/folders/constants.js";
 import folderService from "../../../src/api/audio/folders/folderService.js";
 import libraryLockModel, { withLibraryLock } from "../../../src/api/audio/libraryLockModel.js";
-import { resolvePublicDir, rootDir, serverConfig } from "../../../src/config/server-config.js";
+import { resolvePublicDir, rootDir } from "../../../src/config/server-config.js";
 import { audioPool } from "../../../src/db.js";
 import { downloadDirectUrl } from "../../../src/services/fileDownload/downloadFunctions.js";
-import { createGm } from "../../support/factories.js";
-import { asToken, createHttpAgent } from "../../support/http.js";
+import { asToken } from "../../support/http.js";
+import { fileRows, folderId, libraryPath, session, useTempLibrary, wav, writeAudio } from "../../support/audioLibrary.js";
 
-// Every test runs on its own temp library, as TTRPG_PUBLIC_DIR gives a server or a browser check.
-const realLibrary = { publicDir: serverConfig.publicDir, audioDir: serverConfig.audioDir };
-let libraryRoot: string;
-
-beforeEach(async () => {
-  libraryRoot = await fs.mkdtemp(path.join(tmpdir(), "ttrpg-public-"));
-  const publicDir = resolvePublicDir({ TTRPG_PUBLIC_DIR: libraryRoot });
-  Object.assign(serverConfig, { publicDir, audioDir: path.join(publicDir, "audio") });
-  // The seed folders' directories: a scan deletes a seed row whose directory is missing.
-  for (const folder of ["music", "sfx", "ambience", "upload"]) {
-    await fs.mkdir(path.join(serverConfig.audioDir, folder), { recursive: true });
-  }
-});
-
-afterEach(async () => {
-  vi.restoreAllMocks();
-  Object.assign(serverConfig, realLibrary);
-  await fs.rm(libraryRoot, { recursive: true, force: true });
-});
-
-/** A real PCM WAV of whole seconds, so the scan reads a known duration. */
-function wav(seconds: number): Buffer {
-  const bytes = seconds * 16000;
-  const data = Buffer.alloc(44 + bytes);
-  data.write("RIFF", 0);
-  data.writeUInt32LE(data.length - 8, 4);
-  data.write("WAVEfmt ", 8);
-  data.writeUInt32LE(16, 16);
-  data.writeUInt16LE(1, 20);
-  data.writeUInt16LE(1, 22);
-  data.writeUInt32LE(8000, 24);
-  data.writeUInt32LE(16000, 28);
-  data.writeUInt16LE(2, 32);
-  data.writeUInt16LE(16, 34);
-  data.write("data", 36);
-  data.writeUInt32LE(bytes, 40);
-  return data;
-}
-
-const libraryPath = (relPath: string) => path.join(serverConfig.audioDir, relPath);
-
-async function writeAudio(relPath: string, content: Buffer | string = wav(2)) {
-  await fs.mkdir(path.dirname(libraryPath(relPath)), { recursive: true });
-  await fs.writeFile(libraryPath(relPath), content);
-}
+const realLibrary = useTempLibrary();
 
 async function moveAudio(from: string, to: string) {
   await fs.mkdir(path.dirname(libraryPath(to)), { recursive: true });
   await fs.rename(libraryPath(from), libraryPath(to));
-}
-
-interface FileRow extends RowDataPacket {
-  id: number;
-  name: string;
-  rel_path: string;
-  folder_id: number;
-  duration: number | null;
-}
-
-async function fileRows(): Promise<FileRow[]> {
-  const [rows] = await audioPool.execute<FileRow[]>(
-    "SELECT id, name, rel_path, folder_id, duration FROM files ORDER BY rel_path",
-  );
-  return rows;
-}
-
-async function folderId(name: string): Promise<number | undefined> {
-  const [rows] = await audioPool.execute<RowDataPacket[]>("SELECT id FROM folders WHERE name = ?", [name]);
-  return rows[0]?.id;
-}
-
-async function session() {
-  const agent = createHttpAgent();
-  const { token } = await createGm();
-  const scan = async () => {
-    const response = await asToken(agent.post("/api/audio/files/scan"), token).expect(200);
-    return response.body;
-  };
-  const createPlaylist = async (fileIds: number[]) => {
-    const playlists = "/api/audio/collections/playlist";
-    const created = await asToken(agent.post(playlists), token).send({ name: "Combat" }).expect(201);
-    const url = `${playlists}/${created.body.id}`;
-    for (const fileId of fileIds) {
-      await asToken(agent.post(`${url}/files`), token).send({ fileId }).expect(201);
-    }
-    return async () => {
-      const response = await asToken(agent.get(`${url}?includeFiles=true`), token).expect(200);
-      const playlist: AudioCollectionDTO = response.body;
-      return playlist.items?.map(({ id, position }) => ({ id, position }));
-    };
-  };
-  return { agent, token, scan, createPlaylist };
 }
 
 describe("scanning keeps the identity of moved files", () => {

@@ -61,3 +61,15 @@ export interface DownloadUrlsResponseDTO {
 export interface DownloadJobsResponseDTO {
   jobs: DownloadJobDTO[];
 }
+
+/** The answer of `POST /api/audio/files/scan`. */
+export interface ScanResult {
+  filesAdded: number;
+  filesDeleted: number;
+  /** Rows whose file was found at a new path; they keep their id and memberships. */
+  filesMoved: number;
+  foldersAdded: number;
+  foldersDeleted: number;
+  /** Files left out because their path is too long to store. */
+  skipped: string[];
+}
