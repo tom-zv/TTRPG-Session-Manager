@@ -354,11 +354,12 @@ const signed = (amount: number) => amount >= 0 ? `+${amount}` : String(amount);
 const selectionsOf = (choice: Pick<PcCatalogChoice, "key">, selections: PcFeatureChoice[]) =>
   selections.find(entry => entry.key === choice.key)?.selections ?? [];
 const isCastingAbilityChoice = (choice: PcCatalogChoice) => choice.kind === "ability" && choice.context === "spellcasting";
+const selectedCastingChoice = (option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>) =>
+  option.choices.find(choice => isCastingAbilityChoice(choice) && inSelected(selected)(choice));
 
 /** The ability of a spell source that follows no class. */
-function castingAbility(option: PcCatalogOptionDetail, selections: PcFeatureChoice[]): PcAbility | undefined {
+function castingAbility(option: PcCatalogOptionDetail, selections: PcFeatureChoice[], choice: PcCatalogChoice | undefined): PcAbility | undefined {
   const fixed = option.metadata.spellcasting?.ability ?? abilityOf(option.metadata.spellcastingAbility);
-  const choice = option.choices.find(isCastingAbilityChoice);
   return fixed ?? (choice && abilityOf(selectionsOf(choice, selections)[0]?.key));
 }
 
@@ -616,7 +617,8 @@ function dragonmarkAbility({ build, options }: PcAcquireContext): PcAbility | un
   for (const feature of build.features) {
     const mark = feature.source.catalogId === undefined ? undefined : options?.get(feature.source.catalogId);
     if (mark?.kind !== "feat" || !mark.families?.includes("D")) continue;
-    abilities.add(castingAbility(mark, feature.choices));
+    const choice = selectedCastingChoice(mark, pcSelectedBranches(mark, feature.choices));
+    abilities.add(castingAbility(mark, feature.choices, choice));
   }
   return abilities.size === 1 ? [...abilities][0] : undefined;
 }
@@ -1820,7 +1822,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   if (grantsCasting) {
     add("spellSource", withClass ? "class" : "own", `${option.name} spells`, {
       apply: { kind: "spellSource" }, present: sources.some(source => !withClass || source.classId !== undefined),
-      unticked: castingChoice && !castingAbility(option, selections) ? "choice" : undefined,
+      unticked: castingChoice && !castingAbility(option, selections, castingChoice) ? "choice" : undefined,
     });
   }
   const addSpell = (spell: Extract<PcBuildPatch, { kind: "spell" }>["spell"], detail: string, unticked?: "choice", level?: number) => add("spell", detail, spell.name, {
@@ -2178,6 +2180,7 @@ export function applyAcquireLines(
   };
   let owner = pcAcquireOwner(option, context);
   const selections = context.selections ?? ownerFeature(build, owner)?.choices ?? [];
+  const castingChoice = selectedCastingChoice(option, selectedBranches(option, context));
 
   // Preview and direct callers also apply a subset of the plan. Never apply half a linked award.
   if (selections.some(answer => pcAbilityAward(option, answer.key)) && lines.some(line => line.kind === "abilityIncrease" || line.kind === "save")) {
@@ -2196,7 +2199,7 @@ export function applyAcquireLines(
       return existing.id;
     }
     const id = data.newId("source") as PcSpellSourceId;
-    const ability = withClass ? undefined : castingAbility(option, selections);
+    const ability = withClass ? undefined : castingAbility(option, selections, castingChoice);
     const featureId = withClass ? undefined : ownerFeature(build, owner)?.id;
     // A class feature's spells go to the class's source, which is named after the class. The class's marks and answers
     // stay on the class alone: a copy here would be read past the class's redaction (10cut-A2).
@@ -2351,8 +2354,8 @@ export function applyAcquireLines(
   if (owner && pcOriginAt(build, owner)?.catalogId === option.id) build = updateOwnerOrigin(build, owner, origin => pcWithAttunementMark(origin, option));
   // A casting ability answered after the option's own spell source was made (its spells added before the answer) reaches
   // that source, which had none: with or without lines, so the answer alone repairs it. An ability the source holds stays.
-  const answered = option.choices.some(choice => isCastingAbilityChoice(choice) && selectionsOf(choice, selections).length > 0);
-  const ability = answered && !castsWithClass(option, classEntry()) ? castingAbility(option, selections) : undefined;
+  const answered = castingChoice && selectionsOf(castingChoice, selections).length > 0;
+  const ability = answered && !castsWithClass(option, classEntry()) ? castingAbility(option, selections, castingChoice) : undefined;
   if (ability) {
     build = { ...build, spellSources: replaceWhere(build.spellSources, source => ownSource(option, owner)(source) && source.ability === undefined,
       source => ({ ...source, ability })) };

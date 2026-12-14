@@ -1737,23 +1737,54 @@ describe("defenses and sense benefits", () => {
     expect(take("force").entity.resistances).toBeUndefined();
   });
 
-  test("Planar Infusion makes one branch answer determine both resistance and cantrip", () => {
+  describe("Scion's Planar Infusion", () => {
+    const planes = [{ id: "the-outlands", label: "The Outlands" }, { id: "evil-outer-plane", label: "Evil Outer Plane" }];
+    const spellGroups = planes.map(({ id, label }) => ({
+      id: `cantrip-${id}`, label, branch: { groupId: "planar-infusion", alternativeId: id }, abilityChoiceKey: `spellcasting-ability-cantrip-${id}`,
+    }));
     const scion = option(1703, "feat", "Scion of the Outer Planes", { metadata: {
-      groups: [{ id: "planar-infusion", label: "Plane", alternatives: [{ id: "the-outlands", label: "The Outlands" }, { id: "evil-outer-plane", label: "Evil Outer Plane" }] }],
+      groups: [{ id: "planar-infusion", label: "Plane", alternatives: planes }],
       defenses: [
-        { category: "resistances", value: "psychic", branch: { groupId: "planar-infusion", alternativeId: "the-outlands" } },
-        { category: "resistances", value: "necrotic", branch: { groupId: "planar-infusion", alternativeId: "evil-outer-plane" } },
+        { category: "resistances", value: "psychic", branch: spellGroups[0].branch },
+        { category: "resistances", value: "necrotic", branch: spellGroups[1].branch },
       ],
-      spellGroups: [
-        { id: "a", label: "The Outlands", branch: { groupId: "planar-infusion", alternativeId: "the-outlands" } },
-        { id: "b", label: "Evil Outer Plane", branch: { groupId: "planar-infusion", alternativeId: "evil-outer-plane" } },
-      ],
-      spellSuggestions: [{ spellGrant: { groupId: "a" }, name: "Mage Hand", source: "PHB", mode: "known" },
-        { spellGrant: { groupId: "b" }, name: "Chill Touch", source: "PHB", mode: "known" }],
-    } });
-    const taken = acquire(scion, withClass(), { selections: [{ key: "branch.planar-infusion", selections: [{ key: "the-outlands", label: "The Outlands" }] }] });
-    expect(taken.entity.resistances).toEqual([{ damageType: "psychic" }]);
-    expect(taken.build.spellSources.flatMap(source => source.spells.map(spell => spell.name))).toEqual(["Mage Hand"]);
+      spellGroups,
+      spellSuggestions: [{ spellGrant: { groupId: "cantrip-the-outlands" }, name: "Mage Hand", source: "PHB", mode: "known" },
+        { spellGrant: { groupId: "cantrip-evil-outer-plane" }, name: "Chill Touch", source: "PHB", mode: "known" }],
+    }, choices: spellGroups.map(({ abilityChoiceKey, branch }) => ({
+      kind: "ability", key: abilityChoiceKey, label: "Spellcasting ability", count: 1, context: "spellcasting", branch,
+      values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }, { value: "cha", label: "Charisma" }],
+    })) });
+    const evil = { key: "branch.planar-infusion", selections: [{ key: "evil-outer-plane", label: "Evil Outer Plane" }] };
+    const wisdom = { key: "spellcasting-ability-cantrip-evil-outer-plane", selections: [{ key: "wis", label: "Wisdom" }] };
+
+    test("one branch answer determines both resistance and cantrip before the ability is chosen", () => {
+      const selections = [{ key: "branch.planar-infusion", selections: [{ key: "the-outlands", label: "The Outlands" }] }];
+      const taken = acquire(scion, withClass(), { selections });
+      expect(taken.entity.resistances).toEqual([{ damageType: "psychic" }]);
+      expect(taken.build.spellSources.flatMap(source => source.spells.map(spell => spell.name))).toEqual(["Mage Hand"]);
+    });
+
+    test("a non-first plane grants its resistance and cantrip with its chosen casting ability", () => {
+      const selections = [evil, wisdom];
+      const source = fresh(scion, withClass(), { selections }).find(line => line.kind === "spellSource");
+      expect(source).toBeDefined();
+      expect(source?.unticked).toBeUndefined();
+      const taken = acquire(scion, withClass(), { selections });
+      expect(taken.entity.resistances).toEqual([{ damageType: "necrotic" }]);
+      expect(taken.build.spellSources).toMatchObject([{ ability: "wis", spells: [{ name: "Chill Touch" }] }]);
+    });
+
+    test("an inactive plane cannot answer for the selected one, which can still be answered later", () => {
+      const selections = [evil, { key: "spellcasting-ability-cantrip-the-outlands", selections: [{ key: "int", label: "Intelligence" }] }];
+      expect(fresh(scion, withClass(), { selections }).find(line => line.kind === "spellSource")?.unticked).toBe("choice");
+      const { build } = acquire(scion, withClass(), { selections });
+      expect(build.spellSources[0]).not.toHaveProperty("ability");
+      const [feature] = build.features;
+      const held = { ...build, features: [{ ...feature, choices: [evil] }] };
+      const after = acquire(scion, held, { featureId: feature.id, selections: [wisdom] }, () => false);
+      expect(after.build.spellSources).toEqual([{ ...build.spellSources[0], ability: "wis" }]);
+    });
   });
 
   test("Keenness adds once to the best range and Stone Rune only describes its condition", () => {
