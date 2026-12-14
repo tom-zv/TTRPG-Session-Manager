@@ -2460,13 +2460,10 @@ describe('keyed feature benefits (15)', () => {
 
   test.each(['Undo', 'direct removal'])('15-R11: manual Insight Expertise beside a second visible proficiency stays when Mercy leaves by %s, through reload and the feat\'s later removal', async way => {
     const held = await mercyAndFeat('expertise');
-    if (way === 'Undo') {
-      const plan = resolveChangePlan(await held.made.read(), { kind: 'removeLevels', fromLevel: 2 }, held.catalog);
-      expect([plan.build.skills.insight?.rank, plan.build.skills.medicine?.rank]).toEqual(['expertise', 'none']);
-      await undoTwo(held.made, held.catalog);
-    } else {
-      await dropMercy(held);
-    }
+    // The Undo plan, read either way, agrees with the saved result of both paths.
+    const plan = resolveChangePlan(await held.made.read(), { kind: 'removeLevels', fromLevel: 2 }, held.catalog);
+    expect([plan.build.skills.insight?.rank, plan.build.skills.medicine?.rank]).toEqual(['expertise', 'none']);
+    await (way === 'Undo' ? undoTwo(held.made, held.catalog) : dropMercy(held));
     const reloaded = await held.made.read();
     expect([reloaded.build.skills.insight?.rank, reloaded.build.skills.medicine?.rank]).toEqual(['expertise', 'none']);
     // The feat carries the baseline while it claims Insight; its removal leaves the manual Expertise and the baseline goes.
@@ -2500,13 +2497,9 @@ describe('keyed feature benefits (15)', () => {
     const held = await mercyAndKeen({ skills: { insight: { rank: 'half' } } });
     const keenBefore = (await held.made.stored())?.build.features.find(entry => entry.name === 'Keen');
     expect(keenBefore?.choices).toEqual([expect.objectContaining(keenAnswer)]);
-    if (way === 'Undo') {
-      const plan = resolveChangePlan(await held.made.read(), { kind: 'removeLevels', fromLevel: 2 }, held.catalog);
-      expect(plan.build.skills.insight?.rank).toBe('half');
-      await undoTwo(held.made, held.catalog);
-    } else {
-      await dropMercy(held);
-    }
+    const plan = resolveChangePlan(await held.made.read(), { kind: 'removeLevels', fromLevel: 2 }, held.catalog);
+    expect(plan.build.skills.insight?.rank).toBe('half');
+    await (way === 'Undo' ? undoTwo(held.made, held.catalog) : dropMercy(held));
     const reloaded = await held.made.read();
     expect([reloaded.build.skills.insight?.rank, reloaded.build.skills.medicine?.rank]).toEqual(['half', 'none']);
     // Keen stays as it was, its answer kept and nothing re-acquired; the baseline went with the last proficiency.
