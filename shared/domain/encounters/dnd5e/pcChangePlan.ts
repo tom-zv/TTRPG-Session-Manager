@@ -259,6 +259,8 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
       dropOrHold(draft, feature);
     }
   }
+  // Undo can take a granting feature while its origin stays (Readiness at 4 of a subclass entered at 3, 08-R8).
+  holdHiddenNestedAwards(draft, classId);
   if (level <= 0) {
     dropOrigin(draft, entry.origin, `class:${classId}`, classId);
     if (entry.subclass) dropSubclass(draft, entry);
@@ -626,16 +628,27 @@ function dropOrigin(draft: Draft, origin: PcOrigin, ref: PcOriginRef, scope?: Sc
   // Only the locked sheet can tie a redacted award to this origin. Names identify
   // custom text to show in Keeps, never ownership of a hidden feature.
   const names = [origin.name, ...[...(option ? grantedCopies(draft, option, scope).keys() : [])].map(id => draft.options.get(id)?.name ?? "")];
-  // A linked feature of the class that goes can have granted a hidden one in turn, which carries no class (a subclass's
-  // Readiness granting Alert, 08-R4). Only the locked sheet ties that award to its granter, so it is checked on save.
-  const granterGoes = scope !== undefined && draft.input.build.features
-    .some(feature => feature.classId === scope && feature.source.catalogId !== undefined && draft.goneFeatures.has(feature.id));
   for (const feature of draft.input.build.features) {
     if (feature.from || feature.source.catalogId !== undefined || !inScope(feature, scope)) continue;
-    // A class or subclass award always carries its class (09a-R2): with no linked feature of the class going, a hidden
-    // feature with no class link is another owner's.
-    const award = mayBeHiddenAward(draft, feature) && (scope === undefined || feature.classId === scope || (granterGoes && feature.classId === undefined));
+    // A class or subclass award always carries its class (09a-R2). A hidden feature with no class link is
+    // another owner's, unless a granting feature of the class goes (holdHiddenNestedAwards).
+    const award = mayBeHiddenAward(draft, feature) && (scope === undefined || feature.classId === scope);
     if (award || names.some(name => name && same(name, feature.source.name))) dropOrHold(draft, feature);
+  }
+  if (scope !== undefined) holdHiddenNestedAwards(draft, scope);
+}
+
+/**
+ * A linked feature of the class that goes can have granted a hidden one in turn, which carries no class (a subclass's
+ * Readiness granting Alert, 08-R4 and 08-R8). The redaction strips its award mark, so only the locked sheet ties it to
+ * its granter: it is checked on save. Names are never evidence. With no linked feature of the class going, it stays quiet.
+ */
+function holdHiddenNestedAwards(draft: Draft, classId: PcClassId) {
+  const granterGoes = draft.input.build.features
+    .some(feature => feature.classId === classId && feature.source.catalogId !== undefined && draft.goneFeatures.has(feature.id));
+  if (!granterGoes) return;
+  for (const feature of draft.input.build.features) {
+    if (!feature.from && feature.classId === undefined && mayBeHiddenAward(draft, feature)) dropOrHold(draft, feature);
   }
 }
 

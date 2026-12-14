@@ -248,6 +248,47 @@ describe("replacing a subclass", () => {
     const saved = pcWithoutLostAwards(stored, { ...result.build, features: result.build.features.map(entry => entry.id === held.id ? held : entry) },
       new Set(stored.features.map(entry => entry.id)), full);
     expect(featureNames(saved)).not.toContain("Alert");
+    // Undo 3 → 2 takes the subclass with Readiness: the same check.
+    const undo = plan(state, { kind: "removeLevels", fromLevel: 3 }, visible);
+    expect(undo.build.classes[0].subclass).toBeUndefined();
+    expect(undo.pending).toEqual([{ what: "feature", id: held.id, label: "Alert" }]);
+  });
+
+  test("08-R8: Undo of the level that brought a granting feature checks its hidden award while the subclass stays", () => {
+    const alert = option(244, "feat", "Alert");
+    const readiness = option(245, "subclassFeature", "Readiness", { level: 4, references: [{ relation: "grant", option: identity(alert) }] });
+    const vigil = option(246, "subclass", "Vigil", { parent: identity(runeguard), references: [gains(4, readiness)] });
+    const full = new Map([...CATALOG, ...[alert, readiness, vigil].map(entry => [entry.id, entry] as const)]);
+    const start: State = { build: withClasses([{ id: RG, origin: pcBuildOrigin(runeguard), level: 5, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
+    const withClass = acquire(runeguard, start, { classId: RG }, full);
+    const subclassed = acquire(vigil, { ...withClass, build: { ...withClass.build, classes: withClass.build.classes.map(entry => ({ ...entry, subclass: pcBuildOrigin(vigil) })) } },
+      { classId: RG }, full);
+    const ready = subclassed.build.features.find(entry => entry.name === "Readiness")!;
+    const context = { build: subclassed.build, entity: subclassed.entity, featureId: ready.id, characterLevel: 5 };
+    const lines = resolveAcquirePlan(readiness, context).lines.filter(line => line.apply?.kind === "feature" && line.apply.optionId === alert.id);
+    const stored = applyAcquireLines(readiness, context, lines, { recordAwards: true, options: full, spells: new Map(), newId: () => "feature-alert" }).build;
+    const held = stored.features.find(entry => entry.name === "Alert")!;
+    expect([ready.classId, held.classId, held.source.applied]).toEqual([RG, undefined, [`award.feature:${ready.id}`]]);
+
+    const redacted = { ...held, source: { name: "Alert" } };
+    const visible = new Map([...full].filter(([id]) => id !== alert.id).map(([id, detail]) =>
+      [id, id === readiness.id ? { ...detail, references: [] } : detail] as const));
+    const state = { ...subclassed, build: { ...stored, features: stored.features.map(entry => entry.id === held.id ? redacted : entry) },
+      catalogStates: { [`feature:${held.id}`]: "current" as const } };
+    const settle = (build: PcBuild) => pcWithoutLostAwards(stored, { ...build, features: build.features.map(entry => entry.id === held.id ? held : entry) },
+      new Set(stored.features.map(entry => entry.id)), full);
+
+    // 5 → 4: no linked feature leaves, so the hidden feat stays quiet, and the save keeps it.
+    const quiet = plan(state, { kind: "removeLevels", fromLevel: 5 }, visible);
+    expect([labels(quiet.removes, "feature"), quiet.pending, quiet.keeps]).toEqual([[], [], []]);
+    expect(featureNames(settle(quiet.build))).toContain("Alert");
+
+    // 4 → 3: Readiness and Runic Surge leave while Vigil stays at 3. Alert is checked on save, and the locked save removes it.
+    const result = plan(state, { kind: "removeLevels", fromLevel: 4 }, visible);
+    expect(labels(result.removes, "feature")).toEqual(["Runic Surge", "Readiness"]);
+    expect(result.build.classes[0].subclass).toEqual(subclassed.build.classes[0].subclass);
+    expect(result.pending).toEqual([{ what: "feature", id: held.id, label: "Alert" }]);
+    expect(featureNames(settle(result.build))).not.toContain("Alert");
   });
 
   test("a subclass that made its class cast takes its spell list, its casting and the slots with it", () => {
