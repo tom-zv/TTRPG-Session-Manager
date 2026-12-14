@@ -1,5 +1,5 @@
 import type { FileMove } from "shared/domain/audio/blockMove.js";
-import { requestJson } from "src/api/request.js";
+import { requestJson, send } from "src/api/request.js";
 import {
   AudioFile,
   AudioCollection,
@@ -15,6 +15,18 @@ import {
   MacroApiResponse,
   CollectionApiResponse
 } from "./transformers.js";
+
+/** Keeps the "Status: N" message that `audioCommands` reads to tell a missing item. */
+async function statusError(response: Response): Promise<Error> {
+  return new Error(`HTTP error! Status: ${response.status}`);
+}
+
+/** `send`, then throws the status error on a failed answer. */
+async function sendChecked(url: string, init?: RequestInit): Promise<Response> {
+  const response = await send(url, init);
+  if (!response.ok) throw await statusError(response);
+  return response;
+}
 
 // ----------------------
 // COLLECTION API FACTORY
@@ -105,10 +117,7 @@ function createCollectionApi(
   > => {
     try {
       const url = `${API_URL}?includeFiles=true`;
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(`HTTP error! Status: ${response.status}`);
-      }
+      const response = await sendChecked(url);
       const items: (CollectionApiResponse | MacroApiResponse)[] =
         await response.json();
 
@@ -133,12 +142,7 @@ function createCollectionApi(
     includeFiles: boolean = true
   ): Promise<AudioCollection | AudioMacro> => {
     try {
-      const response = await fetch(
-        `${API_URL}/${id}?includeFiles=${includeFiles}`
-      );
-      if (!response.ok) {
-        throw new Error(`HTTP error! Status: ${response.status}`);
-      }
+      const response = await sendChecked(`${API_URL}/${id}?includeFiles=${includeFiles}`);
       const data: CollectionApiResponse | MacroApiResponse =
         await response.json();
 
@@ -167,14 +171,10 @@ function createCollectionApi(
     description?: string
   ): Promise<number> => {
     try {
-      const response = await fetch(API_URL, {
+      const response = await sendChecked(API_URL, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, description }),
       });
-      if (!response.ok) {
-        throw new Error(`HTTP error! Status: ${response.status}`);
-      }
       const result = await response.json();
       return result.id;
     } catch (error) {
@@ -209,14 +209,10 @@ function createCollectionApi(
         throw new Error("No update parameters provided");
       }
 
-      const response = await fetch(`${API_URL}/${id}`, {
+      await sendChecked(`${API_URL}/${id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!response.ok) {
-        throw new Error(`HTTP error! Status: ${response.status}`);
-      }
       return true;
     } catch (error) {
       console.error(`Error updating ${collectionType} ${id}:`, error);
@@ -229,12 +225,7 @@ function createCollectionApi(
   // ----------------------
   api.deleteCollection = async (id: number): Promise<boolean> => {
     try {
-      const response = await fetch(`${API_URL}/${id}`, {
-        method: "DELETE",
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP error! Status: ${response.status}`);
-      }
+      await sendChecked(`${API_URL}/${id}`, { method: "DELETE" });
       return true;
     } catch (error) {
       console.error(`Error deleting ${collectionType} ${id}:`, error);
@@ -272,17 +263,13 @@ function createCollectionApi(
     position?: number
   ): Promise<boolean> => {
     try {
-      const response = await fetch(`${API_URL}/${collectionId}/files`, {
+      await sendChecked(`${API_URL}/${collectionId}/files`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           fileId,
           position: position !== undefined ? position : null,
         }),
       });
-      if (!response.ok) {
-        throw new Error(`HTTP error! Status: ${response.status}`);
-      }
       return true;
     } catch (error) {
       console.error(
@@ -302,17 +289,13 @@ function createCollectionApi(
     startPosition?: number
   ): Promise<boolean> => {
     try {
-      const response = await fetch(`${API_URL}/${collectionId}/files/batch`, {
+      await sendChecked(`${API_URL}/${collectionId}/files/batch`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           fileIds: fileIds,
           startPosition: startPosition !== undefined ? startPosition : null,
         }),
       });
-      if (!response.ok) {
-        throw new Error(`HTTP error! Status: ${response.status}`);
-      }
       return true;
     } catch (error) {
       console.error(
@@ -343,35 +326,23 @@ function createCollectionApi(
         console.warn("Macros can only be added to SFX collections");
       } else {
         if (macroItems.length === 1) {
-          const response = await fetch(
-            `/api/audio/collections/sfx/${collectionId}/macros`,
+          await sendChecked(`/api/audio/collections/sfx/${collectionId}/macros`,
             {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 macroId: macroItems[0].id,
                 position,
               }),
-            }
-          );
-          if (!response.ok) {
-            throw new Error(`HTTP error! Status: ${response.status}`);
-          }
+            });
         } else {
-          const response = await fetch(
-            `/api/audio/collections/sfx/${collectionId}/macros/batch`,
+          await sendChecked(`/api/audio/collections/sfx/${collectionId}/macros/batch`,
             {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 macroIds: macroItems.map((item) => item.id),
                 startPosition: position,
               }),
-            }
-          );
-          if (!response.ok) {
-            throw new Error(`HTTP error! Status: ${response.status}`);
-          }
+            });
         }
       }
     }
@@ -405,17 +376,11 @@ function createCollectionApi(
     params: UpdateFileParams
   ): Promise<boolean> => {
     try {
-      const response = await fetch(
-        `${API_URL}/${collectionId}/files/${fileId}`,
+      await sendChecked(`${API_URL}/${collectionId}/files/${fileId}`,
         {
           method: "PUT",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify(params),
-        }
-      );
-      if (!response.ok) {
-        throw new Error(`HTTP error! Status: ${response.status}`);
-      }
+        });
       return true;
     } catch (error) {
       console.error(`Error editing ${collectionType} ${collectionId}:`, error);
@@ -432,15 +397,8 @@ function createCollectionApi(
       macroId: number
     ): Promise<boolean> => {
       try {
-        const response = await fetch(
-          `/api/audio/collections/sfx/${collectionId}/macros/${macroId}`,
-          {
-            method: "DELETE",
-          }
-        );
-        if (!response.ok) {
-          throw new Error(`HTTP error! Status: ${response.status}`);
-        }
+        await sendChecked(`/api/audio/collections/sfx/${collectionId}/macros/${macroId}`,
+          { method: "DELETE" });
         return true;
       } catch (error) {
         console.error(
@@ -468,15 +426,8 @@ function createCollectionApi(
         ) {
           await api.removeMacroFromCollection(collectionId, file.id);
         } else {
-          const response = await fetch(
-            `${API_URL}/${collectionId}/files/${file.id}`,
-            {
-              method: "DELETE",
-            }
-          );
-          if (!response.ok) {
-            throw new Error(`HTTP error! Status: ${response.status}`);
-          }
+          await sendChecked(`${API_URL}/${collectionId}/files/${file.id}`,
+            { method: "DELETE" });
         }
       } catch (error) {
         console.error(

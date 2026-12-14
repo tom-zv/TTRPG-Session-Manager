@@ -20,7 +20,9 @@ export const initSocketServer = (httpServer: HttpServer): Server => {
     }
   });
   
-  io.of('/download');
+  const downloadNamespace = io.of('/download');
+  downloadNamespace.use(socketAuth);
+  downloadNamespace.use(requireGmSocket);
 
   const encounterNamespace = io.of('/encounter');
   encounterNamespace.use(socketAuth);
@@ -39,6 +41,12 @@ export const getSocketIO = (): Server => {
     throw new Error('Socket.IO not initialized. Call initSocketServer first.');
   }
   return io;
+};
+
+/** Refuses a socket whose user is not a GM; runs after `socketAuth`. */
+export const requireGmSocket = (socket: Socket, next: (err?: ExtendedError) => void) => {
+  if (!socket.data.user?.is_gm) return next(new Error('Forbidden: GM only'));
+  next();
 };
 
 export const socketAuth = async (socket: Socket, next: (err?: ExtendedError) => void) => {

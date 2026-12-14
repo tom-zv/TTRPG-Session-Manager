@@ -1,5 +1,5 @@
 
-import { requestJson } from 'src/api/request.js';
+import { requestJson, send } from 'src/api/request.js';
 
 const API_URL = '/api/audio';
 
@@ -19,7 +19,7 @@ function scanAudioLibrary(): Promise<ScanResult> {
 
 export async function getYTAudioURL(videoUrl: string): Promise<string> {
   try {
-    const response = await fetch(`${API_URL}/youtube-audio?url=${encodeURIComponent(videoUrl)}`);
+    const response = await send(`${API_URL}/youtube-audio?url=${encodeURIComponent(videoUrl)}`);
     if (!response.ok) {
       throw new Error(`HTTP error! Status: ${response.status}`);
     }
