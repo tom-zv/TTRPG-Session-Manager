@@ -9,7 +9,7 @@ import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shar
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
-  PC_CLAIM_MARK, PC_REPLACED_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
+  PC_AWARD_MARK, PC_CLAIM_MARK, PC_REPLACED_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
   pcAcquireOwner, pcBackgroundCustomTakes, pcClaimedTraining, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
@@ -1282,7 +1282,10 @@ export class BuildResolver {
       pools,
     };
     if (stored) {
-      const hidden = new Set(stored.features.filter(({ id, source }) => source.catalogId !== undefined
+      // Restore the player's unchanged links first. Before stripping a lost choice link or
+      // detaching a removed class, settle only actual awards the player could not resolve.
+      const hidden = new Set(stored.features.filter(({ id, source, from }) => source.catalogId !== undefined
+        && (from || source.applied?.some(mark => mark.startsWith(PC_AWARD_MARK)))
         && !this.scope.options.has(source.catalogId)
         && resolved.features.some(row => row.id === id && row.source.catalogId === source.catalogId && !row.sourceParagraphs)).map(row => row.id));
       if (hidden.size) {

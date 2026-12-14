@@ -1949,7 +1949,7 @@ describe('keyed feature benefits (15)', () => {
     const build = { ...taken.build, features: [award, manual] };
     if (mode === 'edited text') build.features[0] = { ...award, paragraphs: ['My wording.'], sourceParagraphs: award.paragraphs };
     // Direct link to the same option, with the same class and level. Echoing the award's marks cannot confer ownership.
-    if (mode === 'independent copy') build.features.push({ ...award, id: 'direct' as PcFeatureId });
+    if (mode === 'independent copy') build.features.unshift({ ...award, id: 'direct' as PcFeatureId });
     if (mode === 'extra copy') build.features.push({ ...award, id: 'extra' as PcFeatureId, extra: true });
     if (mode === 'manual limit') build.attunementLimit = 5;
     if (mode === 'equal source') build.background = pcBuildOrigin(await create({
@@ -1966,8 +1966,9 @@ describe('keyed feature benefits (15)', () => {
     const options = new Map([[visible.id, visible]]);
     if (mode === 'visible') options.set(adept.id, adept);
     expect(visible.references.map(row => row.option.id)).toEqual(mode === 'visible' ? [adept.id] : []);
-    expect(sheet.build.features[0].source.catalogId).toBe(mode === 'visible' ? adept.id : undefined);
-    expect(sheet.build.features[0].source.applied).toEqual(mode === 'visible' ? ['attunement.4', 'award.class:rune'] : ['attunement.4']);
+    const projected = sheet.build.features.find(row => row.id === award.id)!;
+    expect(projected.source.catalogId).toBe(mode === 'visible' ? adept.id : undefined);
+    expect(projected.source.applied).toEqual(mode === 'visible' ? ['attunement.4', 'award.class:rune'] : ['attunement.4']);
     const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 10 }, options);
     expect(undo.keeps.map(row => row.id)).toContain('independent');
     const outcome = [undo.keeps, undo.removes, undo.pending].map(rows => rows.some(row => row.id === award.id));
@@ -1976,7 +1977,8 @@ describe('keyed feature benefits (15)', () => {
     const after = await read();
     expect(after.build.classes[0].level).toBe(9);
     expect(after.build.features.map(row => row.id)).toEqual([
-      ...(mode === 'edited text' ? [award.id] : []), 'independent', ...(mode === 'extra copy' ? ['extra'] : []), ...(mode === 'independent copy' ? ['direct'] : []),
+      ...(mode === 'edited text' ? [award.id] : []), ...(mode === 'independent copy' ? ['direct'] : []),
+      'independent', ...(mode === 'extra copy' ? ['extra'] : []),
     ]);
     return { made, after };
   };

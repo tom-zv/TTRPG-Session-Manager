@@ -10,7 +10,7 @@ import type { DnD5eEntityDetails } from "./entity.js";
 import {
   applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, pcReconcileTraits, pcTrainingClaims, pcUnownedLines, pcWithOriginAnswers, resolveAcquirePlan, type PcAcquireContext,
 } from "./pcAcquire.js";
-import { answersThroughLevel, outsideFeatureId, pcWithoutReleasedTraining, resolveChangePlan } from "./pcChangePlan.js";
+import { answersThroughLevel, outsideFeatureId, pcWithoutLostAwards, pcWithoutReleasedTraining, resolveChangePlan } from "./pcChangePlan.js";
 import { pcTotalLevel } from "./pcLevels.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
@@ -1798,6 +1798,22 @@ describe("keyed feature benefits leave with their owner (15)", () => {
     const ranks = (saves: PcBuild["saves"]) => (["str", "dex", "con", "int", "wis", "cha"] as const).map(ability => saves[ability]?.rank ?? "none");
     expect(ranks(state.build.saves)).toEqual(Array(6).fill("proficient"));
     expect(ranks(plan(state, { kind: "removeLevels", fromLevel: 14 }, catalog).build.saves)).toEqual(["proficient", "proficient", "none", "none", "none", "none"]);
+  });
+
+  test("09-R7: one award shared by class and subclass stays until the last owner goes", () => {
+    const other = option(1630, "subclass", "Artisan", { references: [gains(3, adept)] });
+    const options = new Map([...catalog, [other.id, other]]);
+    const build = withClasses([{ id: RG, origin: pcBuildOrigin(artificer), level: 4, hitDie: 8, subclass: pcBuildOrigin(other) }]);
+    const context = { build, entity: ENTITY, classId: RG, characterLevel: 4 };
+    const { lines } = resolveAcquirePlan(artificer, context);
+    const { build: held } = applyAcquireLines(artificer, context, lines, {
+      options, spells: new Map(), newId: () => "adept", recordAwards: true,
+    });
+    const hidden = new Set([held.features[0].id]);
+    const three = pcWithoutLostAwards(held, { ...held, classes: [{ ...build.classes[0], level: 3 }] }, hidden, options);
+    expect(three.features).toEqual(held.features);
+    const last = pcWithoutLostAwards(three, { ...three, classes: [withoutKey(three.classes[0], "subclass")] }, hidden, options);
+    expect(last.features).toEqual([]);
   });
 
   test("case J: Undo of the level that gave Magic Item Adept returns the limit to three; attuned items are not touched", () => {

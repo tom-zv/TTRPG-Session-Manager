@@ -374,10 +374,16 @@ export function pcWithoutLostAwards(
         if (same && (level === undefined || choice?.level === undefined || choice.level <= level)) continue;
       } else {
         // An independently linked copy can even have the same class and level as the award.
-        if (!source.applied?.some(mark => mark.startsWith(PC_AWARD_MARK))) continue;
+        const issued = source.applied?.find(mark => mark.startsWith(PC_AWARD_MARK))?.slice(PC_AWARD_MARK.length);
+        if (!issued) continue;
         const matches = (award: typeof prior[number]) => award.id === source.catalogId && award.scope === classId;
         const earned = retained.filter(matches);
-        if (!prior.some(matches) || earned.some(award => award.level === feature.level)) continue;
+        // Check for an actual loss, even when editing a different part of the sheet or after
+        // a catalog revision. A surviving owner can also have taken over a shared copy.
+        const lost = prior.filter(matches).some(old => !earned.some(row => row.ref === old.ref && row.level === old.level));
+        const original = owners.find(row => row.ref === issued);
+        const dropped = original && !current.some(row => row.ref === issued && row.origin.catalogId === original.origin.catalogId);
+        if ((!lost && !dropped) || earned.some(award => award.level === feature.level)) continue;
         const copies = next.features.filter(row => row.source.catalogId === source.catalogId && row.classId === classId
           && row.source.applied?.some(mark => mark.startsWith(PC_AWARD_MARK)));
         const reserved = Math.max(0, ...earned.map(award => earned.filter(other => other.ref === award.ref).length));
@@ -904,7 +910,7 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
       const key = pcHeldIdentity(list, value);
       if (!values.has(key)) return true;
       const stay = stays.lists.get(list)?.has(key) === true;
-      record(value, stay, stay);
+      record(value, stay);
       return stay || stays.incomplete;
     });
   }
@@ -921,7 +927,7 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
   for (const ability of gone.saves) {
     const rank = saves[ability]?.rank;
     if (rank !== "proficient" && rank !== "expertise") continue;
-    // The conservative keep decision is the one written: a save kept while an answer cannot be read stays (02-R4).
+    // A missing detail keeps the submitted rank. The locked sheet settles the actual loss.
     // A grant gives proficiency only: Expertise set by hand above it stays, and a half rank it raised comes back (15-R9).
     const stay = stays.saves.has(ability) || rank === "expertise";
     record(`${ability.toUpperCase()} saving throws`, stay);
@@ -1271,6 +1277,7 @@ function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity,
     }
   }
   const lost = pcAcceptedTraits(draft.input.build, build);
+  const stillGranted = pcAcceptedTraits(build);
   for (const grant of lost) {
     if (grant.kind === "defense") {
       const id = `${grant.category}:${grant.value}`;
@@ -1287,7 +1294,11 @@ function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity,
     const range = (lines?: string[]) => lines?.map(text => sensePattern(id).exec(text)?.[1]).find(Boolean);
     const old = range(entity.senses);
     const next = range(settled.senses);
-    if (unknown && old && old !== next) {
+    // The visible ranges alone may not explain the current total (for example a hidden
+    // bonus). Only a surviving equal or stronger base proves that losing this base costs nothing.
+    const protectedRange = grant.mode !== "add" && stillGranted.some(other =>
+      other.kind === "sense" && other.sense === id && !other.conditionNote && other.mode !== "add" && other.distance >= grant.distance);
+    if (unknown && old && (old !== next || !protectedRange)) {
       draft.pending.push({ what: "sense", id, label: `${titleCase(id)} ${old} ft.` });
       continue;
     }
