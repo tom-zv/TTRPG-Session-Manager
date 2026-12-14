@@ -12,8 +12,7 @@ import styles from "../FolderTree.module.css";
 const FolderTreeContent: React.FC = () => {
   const { flatFolders, folderDownloadProgress, search, setSearch, loading, error, reload, notice, clearNotice } = useFolderTree();
 
-  // Only the first load replaces the tree. A reload keeps it mounted: unmounting would collapse
-  // every folder the GM had open and lose the scroll position.
+  // Background refreshes keep the scroll container and active row mounted.
   if (loading && flatFolders.length === 0)
     return (
       <div className={styles.status} role="status">

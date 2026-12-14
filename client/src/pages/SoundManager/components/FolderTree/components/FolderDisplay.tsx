@@ -14,13 +14,17 @@ export default function FolderDisplay() {
   const { rows, foldersById, selectedFileIds, setExpanded, handleFileSelect, search } = useFolderTree();
   const list = useRef<HTMLUListElement>(null);
   const help = useId();
-  const [active, setActive] = useState<string>();
+  const [treeActive, setTreeActive] = useState<string>();
+  const [resultActive, setResultActive] = useState<string>();
+  const searching = Boolean(search.trim());
+  const active = searching ? resultActive : treeActive;
+  const setActive = searching ? setResultActive : setTreeActive;
+  const treeScroll = useRef(0);
   const [dragged, setDragged] = useState<string>();
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(0);
-  const pendingFocus = useRef<string | null>(null);
+  const pendingFocus = useRef(false);
   const activeIndex = Math.max(0, rows.findIndex(row => row.id === active));
-  const searching = Boolean(search.trim());
 
   useLayoutEffect(() => {
     const element = list.current!;
@@ -32,16 +36,17 @@ export default function FolderDisplay() {
 
   useLayoutEffect(() => {
     const element = list.current!;
-    element.scrollTop = 0;
-    setScrollTop(0);
-  }, [search]);
+    if (searching) setResultActive(undefined);
+    element.scrollTop = searching ? 0 : treeScroll.current;
+    setScrollTop(element.scrollTop);
+  }, [search, searching]);
 
   useLayoutEffect(() => {
     if (!pendingFocus.current) return;
     const item = list.current?.querySelector<HTMLElement>('[tabindex="0"]');
     item?.focus();
     item?.scrollIntoView?.({ block: "nearest" });
-    pendingFocus.current = null;
+    pendingFocus.current = false;
   }, [active]);
 
   function activate(event: MouseEvent | KeyboardEvent, row: LibraryRow) {
@@ -67,7 +72,7 @@ export default function FolderDisplay() {
     function move(next: number) {
       const target = rows[next];
       if (!target) return;
-      pendingFocus.current = target.id;
+      pendingFocus.current = true;
       setActive(target.id);
     }
 
@@ -97,8 +102,10 @@ export default function FolderDisplay() {
 
   // Keep the focus and native drag source alive even when the viewport scrolls away.
   const windowed = rows.length > WINDOW_THRESHOLD;
-  const first = windowed ? Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN) : 0;
-  const end = windowed ? Math.min(rows.length, Math.ceil((scrollTop + (height || 840)) / ROW_HEIGHT) + OVERSCAN) : rows.length;
+  const page = height || 30 * ROW_HEIGHT;
+  const top = Math.min(scrollTop, Math.max(0, rows.length * ROW_HEIGHT - page));
+  const first = windowed ? Math.max(0, Math.floor(top / ROW_HEIGHT) - OVERSCAN) : 0;
+  const end = windowed ? Math.min(rows.length, Math.ceil((top + page) / ROW_HEIGHT) + OVERSCAN) : rows.length;
   const indices = new Set<number>();
   for (let i = first; i < end; i++) indices.add(i);
   if (rows.length) indices.add(activeIndex);
@@ -112,7 +119,10 @@ export default function FolderDisplay() {
       {searching && !rows.length && <p role="status">No matches.</p>}
       <ul ref={list} role="tree" aria-label="Audio library" aria-multiselectable="true" aria-describedby={help}
         className={styles.tree} style={{ "--tree-row-height": ROW_HEIGHT + "px" } as CSSProperties}
-        onScroll={event => setScrollTop(event.currentTarget.scrollTop)}>
+        onScroll={event => {
+          if (!searching) treeScroll.current = event.currentTarget.scrollTop;
+          setScrollTop(event.currentTarget.scrollTop);
+        }}>
         {visible.map((index, position) => {
           const row = rows[index];
           const folder = row.kind === "folder";

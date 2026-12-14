@@ -736,9 +736,22 @@ test("Keyboard focus crosses the window, survives scrolling and selects mixed ty
   expect(library().getByRole("treeitem", { name: "0050", selected: true })).toBeInTheDocument();
   const focused = library().getByRole("treeitem", { name: "0051", selected: true });
   expect(focused).toHaveFocus();
+  const source = library().getByText("0050").closest("[draggable]")!;
+  const dataTransfer = { setData: vi.fn(), setDragImage: vi.fn() };
+  // Finish the drag image cleanup before jsdom tears down the document.
+  vi.useFakeTimers();
+  try {
+    fireEvent.dragStart(source, { dataTransfer });
+    act(() => { vi.runOnlyPendingTimers(); });
+  } finally {
+    vi.useRealTimers();
+  }
   fireEvent.scroll(tree, { target: { scrollTop: 70000 } });
   expect(library().getByText("2500")).toBeVisible();
   expect(focused).toHaveFocus();
+  expect(source).toBeInTheDocument();
+  fireEvent.dragEnd(source);
+  expect(source).not.toBeInTheDocument();
   expect(tree.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
   await user.keyboard("{ArrowLeft}{F2}");
   expect(library().getByRole("button", { name: "New file in ambience" })).toHaveFocus();

@@ -23,6 +23,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   scrollbar-width: thin;
   list-style: none;
   margin: 0;
@@ -264,7 +265,7 @@
   color: var(--danger-text);
 }
 
-/* === Download jobs, under their folder === */
+/* === Download jobs, grouped by folder === */
 .job {
   display: flex;
   flex-direction: column;
