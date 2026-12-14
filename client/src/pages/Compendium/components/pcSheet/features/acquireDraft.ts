@@ -188,7 +188,9 @@ export function previewAcquire(
     const manualKeys = new Set(reached.filter(choice => choice.kind === "manual").map(choice => choice.key));
     // A spellcasting ability its spell source never took is asked again, with no answer drawn (P7-origin-R1).
     const isAnswered = (choice: PcCatalogChoice) => feature !== undefined && pcFeatureChoiceAnswered(build, option, feature, choice);
-    const stored = (feature?.choices ?? []).filter(entry => !reached.some(choice => choice.key === entry.key && !isAnswered(choice)));
+    // A half-answered typed training choice keeps its stored values as its draft, so reopening edits them (09-R6); any other
+    // unanswered choice is asked fresh.
+    const stored = (feature?.choices ?? []).filter(entry => !reached.some(choice => choice.key === entry.key && !isAnswered(choice) && !(choice.kind === "manual" && choice.training)));
     const asked = reached.filter(choice => fresh || !isAnswered(choice));
     const { choices: given, errors } = choicesFromDrafts(reached, typed);
     const selections = given.length > 0 ? answersMerged(feature?.choices ?? [], given) : undefined;

@@ -3,7 +3,7 @@ import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalo
 import type { PcBuild, PcClassId, PcFeatureChoice, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { pcAttunementLimit } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
-import { choiceDecisions } from "../build/choiceDecisions.js";
+import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
 import { pcWithReleasedLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { openDecisions } from "../build/buildStatus.js";
 import { previewAcquire, withTypedAnswers, type AcquireAnswers } from "./acquireDraft.js";
@@ -395,8 +395,107 @@ describe("a two-value typed training answer through the real save input (Q39, Q6
     expect(openDecisions(replaced.saved, emptyCaster.entity, catalog).decisions.filter(decision => decision.kind === "manual")).toEqual([]);
   });
 
+  test("Horn kept, then Horn, horn and Viol typed: one Horn, one Viol, counted the same by draft, marks, plan and status (09-R1)", () => {
+    const base = species(["choice.instruments.Horn", "choice.notes.Remember"]);
+    const text = "Horn\nhorn\nViol";
+    expect(describeAnswer(minstrel.choices[0], { picks: [], text })).toEqual({ text: "Horn, Viol · 2 of 2", done: true });
+    const { preview, saved } = save(base, typed(text));
+    expect(preview.invalid).toBe(false);
+    expect(marks(saved)).toEqual(["choice.notes.Remember", "choice.instruments.Horn", "choice.instruments.Viol"]);
+    expect(toolLines(saved).map(line => line.label)).toEqual(["Horn", "Viol"]);
+    // Only Viol is new: Horn is already held by the build, so the plan has one line to tick.
+    const held = { ...base, training: { ...base.training, tools: ["Horn"] } };
+    const added = save(held, typed(text)).preview.nodes[0].lines.filter(view => view.state === "add" && view.line.kind === "training").map(view => view.line.label);
+    expect(added).toEqual(["Viol"]);
+    // The saved status counts the same two values and leaves nothing open.
+    expect(openDecisions(saved, emptyCaster.entity, catalog).decisions.filter(decision => decision.kind === "manual")).toEqual([]);
+  });
+
+  test("a line that is no value of a skill destination is an error row, never counted as the answer (09-R1)", () => {
+    const study = { ...minstrel.choices[0], training: { kind: "skill" as const, count: 2 } };
+    expect(describeAnswer(study, { picks: [], text: "Stealth\nUnderwater basket" })).toEqual({ text: "stealth · Type a skill's name. · 1 of 2".replace("stealth", "Stealth"), done: false });
+    expect(describeAnswer(study, { picks: [], text: "Stealth\nArcana" }).done).toBe(true);
+  });
+
   test("an unrelated typed note is kept when the training answer changes", () => {
     const { saved } = save(species(["choice.notes.Remember"]), typed("Lute"));
     expect(marks(saved)).toEqual(["choice.notes.Remember", "choice.instruments.Lute"]);
+  });
+});
+
+
+describe("a substitute kept after its trigger went is open for review in the saved status (09-R3)", () => {
+  const tool = (label: string) => ({ category: "tool" as const, value: `tool:${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, label, eligibility: "untrained" as const });
+  const [harp, viol] = ["Harp", "Viol"].map(tool);
+  const fixed = (label: string) => ({ kind: "tool" as const, value: label.toLowerCase(), label, source: "XPHB", grantId: `tool-${label.toLowerCase()}` });
+  const feat: PcCatalogOptionDetail = {
+    id: 1700, kind: "feat", name: "Luthier", source: "EFA", origin: "imported", sections: [{ text: "Strings." }], references: [], level: 1,
+    metadata: { proficiencies: [fixed("Lute"), fixed("Drum")] },
+    choices: [
+      { kind: "proficiency", key: "lute-instead", label: "Instead of Lute", count: 1, substituteFor: "tool-lute", values: [harp, viol] },
+      { kind: "proficiency", key: "drum-instead", label: "Instead of Drum", count: 1, substituteFor: "tool-drum", values: [harp, viol] },
+    ],
+  };
+  const catalog = { options: new Map([[feat.id, feat]]), failed: new Set<number>() };
+  const sheet = (...tools: string[]): PcBuild => ({
+    ...emptyCaster.build, training: { armor: [], weapons: [], tools, languages: [] },
+    features: [{ id: "feat-1" as PcFeatureId, name: "Luthier", source: { name: "Luthier", catalogId: feat.id }, category: "feat", paragraphs: [], choices: [
+      { key: "lute-instead", selections: [{ key: harp.value, label: harp.label }] },
+    ] }],
+  });
+  const reviewing = (build: PcBuild) => openDecisions(build, emptyCaster.entity, catalog).decisions.filter(decision => decision.kind === "manual").map(decision => decision.choice.key);
+
+  test("clearing Lute keeps Harp and lists it open on its stop; holding Lute again closes it", () => {
+    expect(reviewing(sheet("Harp"))).toEqual(["lute-instead"]);
+    expect(reviewing(sheet("Lute", "Harp"))).toEqual([]);
+  });
+
+  test("the other slot is not flagged, and a saved pick is not replaced by the review", () => {
+    const build = sheet("Drum", "Harp");
+    expect(reviewing(build)).toEqual(["lute-instead"]);
+    const node = previewAcquire({ build, entity: emptyCaster.entity }, [{ optionId: feat.id, featureId: "feat-1" as PcFeatureId }], { ticks: {}, choices: {} }, catalog).nodes[0];
+    expect(node.review).toEqual(["lute-instead"]);
+    expect(node.drafts["lute-instead"].picks.map(pick => pick.key)).toEqual([harp.value]);
+    const [row] = choiceDecisions({ preview: previewAcquire({ build, entity: emptyCaster.entity }, [{ optionId: feat.id, featureId: "feat-1" as PcFeatureId }], { ticks: {}, choices: {} }, catalog), answers: { ticks: {}, choices: {} }, onAnswers: () => {}, disabled: false });
+    expect(row.state).toBe("open");
+  });
+});
+
+describe("Expertise raised by a rank value or a typed tool (09-R5)", () => {
+  const thieves = { category: "tool" as const, value: "tool:thieves-tools", label: "Thieves' Tools" };
+  const rogue: PcCatalogOptionDetail = {
+    id: 1800, kind: "feat", name: "Cunning", source: "PHB", origin: "imported", sections: [{ text: "x" }], references: [], metadata: {},
+    choices: [{ kind: "expertise", key: "expertise-1", label: "Expertise", count: 1, values: [thieves, { value: "stealth", label: "Stealth" }] }],
+  };
+  const arcana = { value: "skill:arcana", label: "Arcana", category: "skill" as const, rank: "expertise" as const };
+  const knowledge: PcCatalogOptionDetail = {
+    id: 1801, kind: "feat", name: "Blessings of Knowledge", source: "XPHB", origin: "imported", sections: [{ text: "x" }], references: [], metadata: {},
+    choices: [{ kind: "skill", key: "skills-1", label: "Blessings of Knowledge", count: 1, values: [arcana] }],
+  };
+  const options = { options: new Map([[rogue.id, rogue], [knowledge.id, knowledge]]), failed: new Set<number>() };
+  const tools = (...names: string[]) => ({ armor: [], weapons: [], tools: names, languages: [] });
+  const run = (build: PcBuild, id: number, picks: AcquireAnswers["choices"][string] = {}, featureId?: PcFeatureId) =>
+    previewAcquire({ build, entity: emptyCaster.entity }, [{ optionId: id, ...(featureId ? { featureId } : {}) }], { ticks: {}, choices: { [featureId ? `${id}@${featureId}` : String(id)]: picks } }, options);
+
+  test("thieves' tools already at Expertise are not offered at level 6, and a pick of them is an error", () => {
+    const expert: PcBuild = { ...emptyCaster.build, training: tools("Thieves' Tools"), toolExpertise: ["Thieves' Tools"], skills: { stealth: { rank: "proficient" } } };
+    const values = (build: PcBuild) => {
+      const choice = run(build, rogue.id).nodes[0].choices[0];
+      return choice.kind === "expertise" ? choice.values.map(value => value.value) : [];
+    };
+    expect(values(expert)).toEqual(["stealth"]);
+    expect(values({ ...expert, toolExpertise: [] })).toEqual(["tool:thieves-tools", "stealth"]);
+    const refused = run(expert, rogue.id, { "expertise-1": { picks: [{ key: thieves.value, label: thieves.label }], dirty: true } });
+    expect(refused.invalid).toBe(true);
+    expect(refused.requests.flatMap(request => request.keys)).toEqual([]);
+  });
+
+  test("Blessings of Knowledge raises a trained Arcana to Expertise with a line, and one already expert adds nothing", () => {
+    const trained: PcBuild = { ...emptyCaster.build, skills: { arcana: { rank: "proficient" } } };
+    const sent = run(trained, knowledge.id, { "skills-1": { picks: [{ key: arcana.value, label: "Arcana" }], dirty: true } });
+    expect(sent.invalid).toBe(false);
+    expect(sent.requests[0].keys.join(",")).toMatch(/expertise/);
+    const expert: PcBuild = { ...emptyCaster.build, skills: { arcana: { rank: "expertise" } } };
+    expect(run(expert, knowledge.id, { "skills-1": { picks: [{ key: arcana.value, label: "Arcana" }], dirty: true } }).requests.flatMap(request => request.keys)).toEqual([]);
   });
 });

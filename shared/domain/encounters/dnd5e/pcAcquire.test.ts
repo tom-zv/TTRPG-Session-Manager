@@ -8,7 +8,7 @@ import {
   pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
   pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
-  pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks, pcWithShareMarks,
+  pcFeatureChoiceAnswered, pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks, pcWithShareMarks,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, validatePcBuild } from "./pcSheet.js";
@@ -1079,6 +1079,45 @@ describe("training by destination (02)", () => {
     expect(offered(trained)).toEqual(["skill:stealth", "tool:thieves-tools"]);
     expect(offered(held(rogue))).toEqual([]);
     expect(offered(held(rogue), ["Thieves' Tools"])).toEqual(["tool:thieves-tools"]);
+  });
+
+  test("thieves' tools already at Expertise are not offered again, unless the answer being edited raised them (09-R5)", () => {
+    const thieves = typed("tool", "thieves-tools", "Thieves' Tools");
+    const rogue = option(71, "background", "Sneak 2", { choices: [{ key: "expertise-1", label: "Expertise", kind: "expertise", count: 1, values: [thieves] }] });
+    const expert = held(rogue, { training: { armor: [], weapons: [], tools: ["Thieves' Tools"], languages: [] }, toolExpertise: ["Thieves' Tools"] });
+    expect(pcExpertiseOffers(thieves, pcExpertiseSkills(expert), expert)).toBe(false);
+    expect(pcExpertiseOffers(thieves, pcExpertiseSkills(expert), expert, [], [thieves.value])).toBe(true);
+    const trained = held(rogue, { training: { armor: [], weapons: [], tools: ["Thieves' Tools"], languages: [] } });
+    expect(pcExpertiseOffers(thieves, pcExpertiseSkills(trained), trained)).toBe(true);
+  });
+
+  test("a typed answer counts real, distinct values before its quota, as the plan and the status do (09-R1)", () => {
+    const horns = option(72, "background", "Horns", { choices: [{ key: "tools", label: "Tools", kind: "manual", text: "Two tools.", training: { kind: "tool", count: 2 } }] });
+    const lines = (...labels: string[]) => resolveAcquirePlan(horns, {
+      build: held(horns), entity, characterLevel: 1, selections: [{ key: "tools", selections: labels.map(label => ({ key: label.toLowerCase(), label })) }],
+    }).lines.filter(line => line.kind === "training").map(line => line.label);
+    expect(lines("Horn", "horn", "Viol")).toEqual(["Horn", "Viol"]);
+    expect(lines("Horn", "Viol", "Lute")).toEqual(["Horn", "Viol"]);
+    // The stored marks are read the same way.
+    expect(resolveAcquirePlan(horns, { build: held(horns, {}, ["choice.tools.Horn", "choice.tools.horn", "choice.tools.Viol"]), entity, characterLevel: 1 })
+      .lines.filter(line => line.kind === "training").map(line => line.label)).toEqual(["Horn", "Viol"]);
+  });
+
+  test("a held feature's typed answer closes its question only at its count of real values (09-R6)", () => {
+    const kit = option(73, "feat", "Kit", { choices: [{ key: "tools", label: "Tools", kind: "manual", text: "Two tools.", training: { kind: "tool", count: 2 } }, { key: "note", label: "Note", kind: "manual", text: "A note." }] });
+    const [tools, note] = kit.choices;
+    const featureWith = (choices: PcFeatureChoice[]): PcFeature => ({ id: "feature-kit" as PcFeatureId, name: "Kit", source: { name: "Kit", catalogId: kit.id }, category: "feat", choices, paragraphs: [] });
+    const answered = (choices: PcFeatureChoice[], choice: PcCatalogChoice) => {
+      const feature = featureWith(choices);
+      return pcFeatureChoiceAnswered({ ...held(kit), features: [feature] }, kit, feature, choice);
+    };
+    expect(answered([], tools)).toBe(false);
+    expect(answered([{ key: "tools", selections: [{ key: "horn", label: "Horn" }] }], tools)).toBe(false);
+    expect(answered([{ key: "tools", selections: [{ key: "horn", label: "Horn" }, { key: "horn", label: "horn" }] }], tools)).toBe(false);
+    expect(answered([{ key: "tools", selections: [{ key: "horn", label: "Horn" }, { key: "viol", label: "Viol" }] }], tools)).toBe(true);
+    expect(answered([{ key: "tools", selections: [{ key: "manual", label: "Done" }] }], tools)).toBe(false);
+    // A plain note is answered by any text.
+    expect(answered([{ key: "note", selections: [{ key: "manual", label: "x" }] }], note)).toBe(true);
   });
 
   test("a typed fallback writes a checked value from the answer or from its stored mark, and nothing for an unknown skill", () => {

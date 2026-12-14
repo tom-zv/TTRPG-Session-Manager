@@ -485,3 +485,36 @@ describe("editing a saved substitute and other mixed choices (Q62)", () => {
       .toEqual([{ key: "skills", selections: [{ key: "stealth", label: "Stealth" }, { key: "arcana", label: "Arcana" }] }]);
   });
 });
+
+// 09-R5: a value that raises a skill or tool to Expertise is held only when the Expertise is, not the training it raises.
+describe("a value that grants Expertise (09-R5)", () => {
+  const arcana = { value: "skill:arcana", label: "Arcana", category: "skill" as const, rank: "expertise" as const };
+  const history = { value: "skill:history", label: "History", category: "skill" as const, rank: "expertise" as const };
+  const blessing: PcCatalogChoice = { kind: "skill", key: "blessing", label: "Blessings of Knowledge", count: 1, values: [arcana, history] };
+  const trained = { ...emptyCaster.build, skills: { arcana: { rank: "proficient" as const } } };
+  const heldSkills = { skills: new Set(["arcana"]), proficiencies: new Set<string>() };
+
+  test("a trained skill stays pickable and is raised to Expertise; one already at Expertise is held", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser(blessing, { held: heldSkills, build: trained });
+    expect(screen.getByRole("button", { name: /^Arcana/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Arcana/ })).not.toHaveTextContent(/Already/);
+    await user.click(screen.getByRole("button", { name: /^Arcana/ }));
+    expect(saved().choices[0].selections.map(pick => pick.key)).toEqual(["skill:arcana"]);
+  });
+
+  test("a skill the character already holds at Expertise is disabled, unless it is the answer being edited", () => {
+    const expert = { ...emptyCaster.build, skills: { arcana: { rank: "expertise" as const } } };
+    renderChooser(blessing, { held: heldSkills, build: expert });
+    expect(screen.getByRole("button", { name: /^Arcana/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Arcana/ })).toHaveTextContent("Already expert");
+    expect(screen.getByRole("button", { name: /^History/ })).toBeEnabled();
+  });
+
+  test("the saved pick of an edited answer stays selectable", () => {
+    const expert = { ...emptyCaster.build, skills: { arcana: { rank: "expertise" as const } } };
+    renderChooser(blessing, { held: { skills: new Set<string>(), proficiencies: new Set<string>() }, build: expert, saved: [{ key: "skill:arcana", label: "Arcana" }], answers: [{ key: "blessing", selections: [{ key: "skill:arcana", label: "Arcana" }] }] });
+    expect(screen.getByRole("button", { name: /^Arcana/ })).toBeEnabled();
+  });
+});
+

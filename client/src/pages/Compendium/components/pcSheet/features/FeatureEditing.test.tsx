@@ -9,6 +9,7 @@ import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { CATALOG_IDS, catalogOption, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { CATALOG_FEATURE_IDS, catalogNeris, NERIS_IDS, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
+import { AcquireOptionForm } from "./AcquireOptionForm.js";
 import { useFeatureEditing } from "./FeatureEditing.js";
 
 beforeEach(() => {
@@ -182,5 +183,201 @@ describe("a held option's progression pick leaves out its own grant on both edit
     const dialog = await open(user);
     await user.click(await dialog.findByRole("button", { name: "Edit choices" }));
     expect(await offered(dialog)).toEqual(["Elemental Attunement", "Fangs of the Fire Snake"]);
+  });
+});
+
+// 09-R2: a feature's typed training answer (a catalog manual fallback of two tools) saves through Edit choices and Edit feature
+// with one stable key per value, and every new value is acquired as a training line the server applies and judges.
+describe("a typed training answer on both editing routes", () => {
+  const kit = catalogOption({
+    id: 940, kind: "feat", name: "Field Kit", source: "HB", origin: "homebrew", placement: { campaignId: 1, hidden: false }, sections: [{ text: "Two tools." }],
+    choices: [
+      { kind: "manual", key: "tools", label: "Field tools", text: "Name two tools.", training: { kind: "tool", count: 2 } },
+      { kind: "manual", key: "motto", label: "Motto", text: "Your motto." },
+    ],
+  });
+  const KIT = "feature-kit" as PcFeatureId;
+  const held = (choices: PcFeature["choices"]): PcFeature => ({
+    id: KIT, name: "Field Kit", source: { name: "Field Kit", catalogId: kit.id, catalogRevision: 1 }, category: "feat", choices, paragraphs: ["Two tools."],
+  });
+  const sheetWith = (choices: PcFeature["choices"], tools: string[]) => reprojectSheet(nerisVoss, { build: {
+    ...nerisVoss.build, training: { ...nerisVoss.build.training, tools }, features: [...nerisVoss.build.features, held(choices)],
+  } });
+  const render = (sheet: PcSheet) => {
+    const catalog = createFakeCatalog({ options: [...catalogOptions(), kit] });
+    return renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={KIT} /></PcCatalogAdapterContext.Provider>, { sheet }).recorder;
+  };
+  const stored = [{ key: "horn", label: "Horn" }];
+  const type = async (user: ReturnType<typeof userEvent.setup>, scope: ReturnType<typeof within>, text: string) => {
+    const box = await scope.findByRole("textbox", { name: "Name two tools." });
+    await user.clear(box);
+    await user.type(box, text.replace(/\n/g, "{Enter}"));
+  };
+
+  test("Edit choices: Horn and Viol save under their own keys and only Viol is acquired", async () => {
+    const user = userEvent.setup();
+    const recorder = render(sheetWith([{ key: "tools", selections: stored }], ["Horn"]));
+    await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    const form = within(screen.getByRole("form", { name: "Edit choices for Field Kit" }));
+    await type(user, form, "Horn\nhorn\nViol");
+    await user.click(form.getByRole("button", { name: "Save choices" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.features.find(entry => entry.id === KIT)?.choices)
+      .toEqual([{ key: "tools", selections: [{ key: "horn", label: "Horn" }, { key: "viol", label: "Viol" }] }]);
+    expect(recorder.saves[0].acquire).toEqual([{
+      optionId: kit.id, featureId: KIT, selections: [{ key: "tools", selections: [{ key: "horn", label: "Horn" }, { key: "viol", label: "Viol" }] }],
+      keys: [`${kit.id}:training:choice.tools.viol`],
+    }]);
+  });
+
+  test("Edit feature: only Viol typed replaces Horn and acquires Viol, the same request", async () => {
+    const user = userEvent.setup();
+    const recorder = render(sheetWith([{ key: "tools", selections: stored }], ["Horn"]));
+    const dialog = await open(user);
+    await user.click(await dialog.findByRole("button", { name: "Edit choices" }));
+    await type(user, dialog, "Viol");
+    await user.click(dialog.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toEqual([expect.objectContaining({
+      optionId: kit.id, featureId: KIT, selections: [{ key: "tools", selections: [{ key: "viol", label: "Viol" }] }], keys: [`${kit.id}:training:choice.tools.viol`],
+    })]);
+  });
+
+  test("a first answer of two values through Edit feature is acquired whole", async () => {
+    const user = userEvent.setup();
+    const recorder = render(sheetWith([], []));
+    const dialog = await open(user);
+    await user.click(await dialog.findByRole("button", { name: "Edit choices" }));
+    await type(user, dialog, "Horn\nViol");
+    await user.click(dialog.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire?.[0].keys).toEqual([`${kit.id}:training:choice.tools.horn`, `${kit.id}:training:choice.tools.viol`]);
+  });
+
+  test("an invalid typed skill is refused with its destination's message and nothing saves", async () => {
+    const user = userEvent.setup();
+    const skills = catalogOption({
+      id: 941, kind: "feat", name: "Quick Study", source: "HB", origin: "homebrew", placement: { campaignId: 1, hidden: false }, sections: [{ text: "A skill." }],
+      choices: [{ kind: "manual", key: "skill", label: "Study", text: "Name a skill.", training: { kind: "skill", count: 1 } }],
+    });
+    const study: PcFeature = { id: KIT, name: "Quick Study", source: { name: "Quick Study", catalogId: skills.id, catalogRevision: 1 }, category: "feat", choices: [], paragraphs: [] };
+    const sheet = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, features: [...nerisVoss.build.features, study] } });
+    const catalog = createFakeCatalog({ options: [...catalogOptions(), skills] });
+    const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={KIT} /></PcCatalogAdapterContext.Provider>, { sheet });
+    await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    const form = within(screen.getByRole("form", { name: "Edit choices for Quick Study" }));
+    await user.type(await form.findByRole("textbox", { name: "Name a skill." }), "Underwater basket");
+    await user.click(form.getByRole("button", { name: "Save choices" }));
+    expect(await form.findByText("Type a skill's name.")).toBeVisible();
+    expect(recorder.saves).toHaveLength(0);
+  });
+
+  test("a plain note changed beside the tools is no acquisition", async () => {
+    const user = userEvent.setup();
+    const recorder = render(sheetWith([{ key: "tools", selections: stored }, { key: "motto", selections: [{ key: "manual", label: "Old" }] }], ["Horn"]));
+    await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    const form = within(screen.getByRole("form", { name: "Edit choices for Field Kit" }));
+    const note = await form.findByRole("textbox", { name: "Your motto." });
+    await user.clear(note);
+    await user.type(note, "New");
+    await user.click(form.getByRole("button", { name: "Save choices" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toBeUndefined();
+    expect(recorder.saves[0].build.features.find(entry => entry.id === KIT)?.choices)
+      .toEqual([{ key: "tools", selections: stored }, { key: "motto", selections: [{ key: "manual", label: "New" }] }]);
+  });
+});
+
+// 09-R4, R3: a training substitute is asked of the copy being acquired or edited, never of another copy of the same option, and a kept
+// pick whose trigger is gone is left as it is on both editing routes (policy 1).
+describe("training substitutes by owner and by trigger", () => {
+  const tool = (label: string) => ({ category: "tool" as const, value: `tool:${label.toLowerCase()}`, label, eligibility: "untrained" as const });
+  const luthier = catalogOption({
+    id: 950, kind: "feat", name: "Luthier", source: "HB", origin: "homebrew", placement: { campaignId: 1, hidden: false }, sections: [{ text: "Strings." }],
+    metadata: { proficiencies: [{ kind: "tool", value: "lute", label: "Lute", source: "HB", grantId: "tool-lute" }, { kind: "tool", value: "drum", label: "Drum", source: "HB", grantId: "tool-drum" }] },
+    choices: [
+      { kind: "proficiency", key: "lute-instead", label: "Instead of Lute", count: 1, substituteFor: "tool-lute", values: [tool("Harp"), tool("Viol"), tool("Fife")] },
+      { kind: "proficiency", key: "drum-instead", label: "Instead of Drum", count: 1, substituteFor: "tool-drum", values: [tool("Harp"), tool("Viol"), tool("Fife")] },
+    ],
+  });
+  const FIRST = "feature-first" as PcFeatureId;
+  const SECOND = "feature-second" as PcFeatureId;
+  const copy = (id: PcFeatureId, applied: string[], choices: PcFeature["choices"]): PcFeature => ({
+    id, name: "Luthier", source: { name: "Luthier", catalogId: luthier.id, catalogRevision: 1, applied }, category: "feat", choices, paragraphs: [],
+  });
+  const sheetOf = (features: PcFeature[], tools: string[]) => reprojectSheet(nerisVoss, { build: {
+    ...nerisVoss.build, training: { ...nerisVoss.build.training, tools }, features: [...nerisVoss.build.features, ...features],
+  } });
+  const catalogFor = () => createFakeCatalog({ options: [...catalogOptions(), luthier] });
+  const asked = () => screen.queryAllByRole("group").map(group => group.querySelector("legend")?.textContent ?? "").filter(text => text.startsWith("Instead of"));
+
+  test("a second copy is asked its substitute while the first copy's own grant holds the same value (09-R4)", async () => {
+    // The first copy gave Lute and Drum itself; the character holds both. A second copy finds both held and asks both.
+    const first = copy(FIRST, ["grant.tool-lute=tool:lute", "grant.tool-drum=tool:drum"], []);
+    const catalog = catalogFor();
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}>
+      <AcquireOptionForm detail={luthier} onDone={() => {}} onCancel={() => {}} />
+    </PcCatalogAdapterContext.Provider>, { sheet: sheetOf([first], ["Lute", "Drum"]) });
+    expect(await screen.findByRole("group", { name: /Instead of Lute/ })).toBeVisible();
+    expect(screen.getByRole("group", { name: /Instead of Drum/ })).toBeVisible();
+  });
+
+  test("a second copy with neither primary held asks nothing, and the first copy's answers are left alone", async () => {
+    const first = copy(FIRST, ["grant.tool-lute=tool:lute", "grant.tool-drum=tool:drum"], []);
+    const catalog = catalogFor();
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}>
+      <AcquireOptionForm detail={luthier} onDone={() => {}} onCancel={() => {}} />
+    </PcCatalogAdapterContext.Provider>, { sheet: sheetOf([first], []) });
+    await screen.findByRole("heading", { name: "Add Luthier" });
+    expect(asked()).toEqual([]);
+  });
+
+  test("editing the first copy asks its own slots: none while its own grant is held, as before", async () => {
+    const first = copy(FIRST, ["grant.tool-lute=tool:lute", "grant.tool-drum=tool:drum"], []);
+    const second = copy(SECOND, [], []);
+    const catalog = catalogFor();
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={SECOND} /></PcCatalogAdapterContext.Provider>, { sheet: sheetOf([first, second], ["Lute", "Drum"]) });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Edit choices" }));
+    expect(await screen.findByRole("group", { name: /Instead of Lute/ })).toBeVisible();
+  });
+
+  describe("a kept pick whose trigger is gone (09-R3)", () => {
+    // Harp was chosen for Lute while the character held Lute; the other slot's Drum is still held with its own Viol.
+    const kept = [{ key: "lute-instead", selections: [{ key: "tool:harp", label: "Harp" }] }, { key: "drum-instead", selections: [{ key: "tool:viol", label: "Viol" }] }];
+    const sheet = (tools: string[]) => sheetOf([copy(SECOND, [], kept)], tools);
+    const render = (tools: string[]) => renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalogFor().adapter}><Controls id={SECOND} /></PcCatalogAdapterContext.Provider>, { sheet: sheet(tools) },
+    ).recorder;
+
+    test("Edit choices flags the pick, offers no replacement, and keeps the other slot editable", async () => {
+      const user = userEvent.setup();
+      render(["Drum", "Harp", "Viol"]);
+      await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+      const lute = within(await screen.findByRole("group", { name: /Instead of Lute/ }));
+      expect(lute.getByText(/needs review/)).toBeVisible();
+      expect(lute.getByRole("button", { name: /^Fife/ })).toBeDisabled();
+      expect(lute.getByRole("button", { name: /^Harp/ })).toHaveAttribute("aria-pressed", "true");
+      const drum = within(screen.getByRole("group", { name: /Instead of Drum/ }));
+      expect(drum.queryByText(/needs review/)).not.toBeInTheDocument();
+      expect(drum.getByRole("button", { name: /^Fife/ })).toBeEnabled();
+    });
+
+    test("Edit feature does the same, and the flag clears when the primary is held again", async () => {
+      const user = userEvent.setup();
+      const first = render(["Drum", "Harp", "Viol"]);
+      const dialog = await open(user);
+      await user.click(await dialog.findByRole("button", { name: "Edit choices" }));
+      expect(within(await dialog.findByRole("group", { name: /Instead of Lute/ })).getByRole("button", { name: /^Fife/ })).toBeDisabled();
+      expect(first.saves).toHaveLength(0);
+    });
+
+    test("with the primary held again the slot edits normally", async () => {
+      const user = userEvent.setup();
+      render(["Lute", "Drum", "Harp", "Viol"]);
+      await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+      const lute = within(await screen.findByRole("group", { name: /Instead of Lute/ }));
+      expect(lute.queryByText(/needs review/)).not.toBeInTheDocument();
+      expect(lute.getByRole("button", { name: /^Fife/ })).toBeEnabled();
+    });
   });
 });

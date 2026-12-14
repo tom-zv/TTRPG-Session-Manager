@@ -1257,3 +1257,89 @@ describe("a Way of the Four Elements free discipline at the finished and open st
       .toEqual([{ key: "optionalfeatureProgression-1-6", selections: [expect.objectContaining({ label: "Mist Stance", catalogId: mist.id })] }]);
   });
 });
+
+describe("a held feature's typed training choice on its finished stop (09-R6)", () => {
+  const FIELD_KIT = 301;
+  const fieldKit: PcCatalogOptionDetail = {
+    ...runeWard, id: FIELD_KIT, kind: "subclassFeature", name: "Field Kit", level: 2,
+    choices: [{ kind: "manual", key: "tools", label: "Field tools", text: "Name two tools.", training: { kind: "tool", count: 2 } }],
+  };
+  const options = () => [...catalogOptions(), fieldKit];
+  const withKit = (choices: PcFeature["choices"] = []) => {
+    const sheet = tracked();
+    return reprojectSheet(sheet, { build: { ...sheet.build, features: [...sheet.build.features, {
+      id: "feature-field-kit" as PcFeatureId, name: "Field Kit", source: { name: "Field Kit", book: "IRONVALE", catalogId: FIELD_KIT, catalogRevision: 1 },
+      category: "subclass", level: 2, acquiredAtLevel: 2, classId, choices, paragraphs: [],
+    }] } });
+  };
+  const level2 = async (user: User) => {
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    return within(await screen.findByRole("form", { name: "Finished Level 2" }));
+  };
+
+  test("an unanswered one is asked with its text box, never ticked Done, and a typed answer closes it only at its count", async () => {
+    const user = userEvent.setup();
+    const { recorder, stored } = renderTrack(withKit(), createFakeCatalog({ options: options() }).adapter, options());
+    const stop = await level2(user);
+    await user.click(stop.getByRole("button", { name: "Field tools" }));
+    const panel = within(stop.getByRole("region", { name: "Field tools" }));
+    expect(panel.queryByRole("checkbox")).not.toBeInTheDocument();
+    await user.type(panel.getByRole("textbox"), "Horn");
+    expect(stop.getByRole("button", { name: "Field tools" })).toHaveAccessibleDescription(/^To choose Horn · 1 of 2/);
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toEqual([expect.objectContaining({
+      optionId: FIELD_KIT, featureId: "feature-field-kit", selections: [{ key: "tools", selections: [{ key: "horn", label: "Horn" }] }],
+    })]);
+    // Half answered: the build has Horn and never a tool named Done, and the question is still open and editable.
+    expect(stored.sheet?.build.training.tools).toEqual(expect.arrayContaining(["Horn"]));
+    expect(stored.sheet?.build.training.tools).not.toContain("Done");
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    const again = within(await screen.findByRole("form", { name: "Finished Level 2" }));
+    expect(again.getByRole("button", { name: "Field tools" })).toHaveAccessibleDescription(/^To choose Horn · 1 of 2/);
+    await user.click(again.getByRole("button", { name: "Field tools" }));
+    const reopened = within(again.getByRole("region", { name: "Field tools" }));
+    expect(reopened.getByRole("textbox")).toHaveValue("Horn");
+    await user.type(reopened.getByRole("textbox"), "{Enter}horn{Enter}Viol");
+    expect(again.getByRole("button", { name: "Field tools" })).toHaveAccessibleDescription(/^Done Horn, Viol · 2 of 2/);
+    await user.click(again.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(recorder.saves[1].acquire?.[0].keys).toEqual([`${FIELD_KIT}:training:choice.tools.viol`]);
+    expect(stored.sheet?.build.training.tools).toEqual(expect.arrayContaining(["Horn", "Viol"]));
+    expect(stored.sheet?.build.training.tools).not.toContain("Done");
+  });
+
+  test("a stored one-value answer to a two-value question stays open on reload", async () => {
+    const user = userEvent.setup();
+    renderTrack(withKit([{ key: "tools", selections: [{ key: "horn", label: "Horn" }] }]), createFakeCatalog({ options: options() }).adapter, options());
+    const stop = await level2(user);
+    expect(stop.getByRole("button", { name: "Field tools" })).toHaveAccessibleDescription(/^To choose Horn · 1 of 2/);
+  });
+
+  test("its substitute offers no save the character already holds, as the editors do", async () => {
+    const user = userEvent.setup();
+    const IRON_MIND = 302;
+    const save = (key: string, label: string) => ({ category: "save" as const, value: `save:${key}`, label, eligibility: "untrained" as const });
+    const ironMind: PcCatalogOptionDetail = {
+      ...runeWard, id: IRON_MIND, kind: "subclassFeature", name: "Iron Mind", level: 2,
+      metadata: { proficiencies: [{ kind: "save", value: "wis", label: "Wisdom", source: "XPHB", grantId: "save-wis" }] },
+      choices: [{ kind: "proficiency", key: "instead", label: "Instead of Wisdom", count: 1, substituteFor: "save-wis", values: [save("int", "Intelligence"), save("cha", "Charisma")] }],
+    };
+    const all = [...catalogOptions(), ironMind];
+    const sheet = tracked();
+    const held = reprojectSheet(sheet, { build: { ...sheet.build, saves: { ...sheet.build.saves, wis: { rank: "proficient" }, int: { rank: "proficient" } }, features: [...sheet.build.features, {
+      id: "feature-iron-mind" as PcFeatureId, name: "Iron Mind", source: { name: "Iron Mind", book: "IRONVALE", catalogId: IRON_MIND, catalogRevision: 1 },
+      category: "subclass", level: 2, acquiredAtLevel: 2, classId, choices: [], paragraphs: [],
+    }] } });
+    renderTrack(held, createFakeCatalog({ options: all }).adapter, all);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 2" }));
+    await user.click(stop.getByRole("button", { name: /^Instead of Wisdom/ }));
+    const panel = within(stop.getByRole("region", { name: /Instead of Wisdom/ }));
+    expect(panel.getByRole("button", { name: /^Intelligence/ })).toBeDisabled();
+    expect(panel.getByRole("button", { name: /^Intelligence/ })).toHaveTextContent(/Already proficient/);
+    expect(panel.getByRole("button", { name: /^Charisma/ })).toBeEnabled();
+  });
+});
