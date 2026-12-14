@@ -169,7 +169,7 @@ const withoutSubclass = (entry: PcClass): PcClass => ({ ...entry, subclass: unde
 /** A build saved before class rules, such as a Fighter that casts because its subclass is named Eldritch Knight. */
 const castsBySubclassName = (entry: PcClass) => !entry.rules && isCaster(entry) && !isCaster(withoutSubclass(entry));
 
-function hasRules(entry: PcClass, block: keyof NonNullable<PcClass["rules"]>, spellcasting: PcCatalogSpellcasting | undefined): boolean {
+function hasRules(entry: PcClass, block: "spellcasting" | "subclassSpellcasting", spellcasting: PcCatalogSpellcasting | undefined): boolean {
   if (block === "spellcasting") {
     return entry.rules ? !spellcasting || entry.rules.spellcasting !== undefined : !spellcasting && castsBySubclassName(entry);
   }
@@ -177,10 +177,14 @@ function hasRules(entry: PcClass, block: keyof NonNullable<PcClass["rules"]>, sp
   return entry.rules?.subclassSpellcasting !== undefined || (!entry.rules && isCaster(withoutSubclass(entry)));
 }
 
-function withRules(entry: PcClass, block: keyof NonNullable<PcClass["rules"]>, spellcasting: PcCatalogSpellcasting | undefined): PcClass {
+function withRules(entry: PcClass, block: "spellcasting" | "subclassSpellcasting", spellcasting: PcCatalogSpellcasting | undefined, arcaneRecovery?: boolean): PcClass {
   const rules = { ...entry.rules };
   if (spellcasting) rules[block] = spellcasting;
   else delete rules[block];
+  if (block === "spellcasting") {
+    if (arcaneRecovery) rules.arcaneRecovery = true;
+    else delete rules.arcaneRecovery;
+  }
   return { ...entry, rules };
 }
 
@@ -2127,7 +2131,7 @@ export function applyAcquireLines(
         editClass(entry => ({ ...entry, hitDie: apply.hitDie }));
         break;
       case "classRules":
-        editClass(entry => withRules(entry, apply.block, apply.spellcasting));
+        editClass(entry => withRules(entry, apply.block, apply.spellcasting, option.metadata.arcaneRecovery));
         break;
       case "save":
         // A half rank set by hand comes back when the grant goes (15-R9).
@@ -2340,7 +2344,7 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
     case "class":
       return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
         const refreshed = { ...entry, origin: refreshedBuildOrigin(option, entry.origin, choices), hitDie: metadata.hitDie?.faces ?? entry.hitDie };
-        return !metadata.spellcasting && castsBySubclassName(entry) ? refreshed : withRules(refreshed, "spellcasting", metadata.spellcasting);
+        return !metadata.spellcasting && castsBySubclassName(entry) ? refreshed : withRules(refreshed, "spellcasting", metadata.spellcasting, metadata.arcaneRecovery);
       }));
     case "subclass":
       return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {

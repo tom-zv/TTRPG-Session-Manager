@@ -456,6 +456,28 @@ describe("PC sheet commands", () => {
     expect(sheet).toEqual(before);
   });
 
+  test("each catalog recovery uses its own class level and a failed second slot rolls back the whole rest", () => {
+    const rules = { arcaneRecovery: true, spellcasting: { progression: "full", ability: "int", preparation: "prepared" } } as const;
+    const classes = [1, 5].map((level, i) => ({
+      ...wizard, id: (i ? "senior" : "junior") as PcClass["id"], level, origin: { name: "Scholar", catalogId: i + 1 }, rules,
+    }));
+    const sheet = projection(["rest"], {
+      build: { ...build, classes, spellSources: [] },
+      play: { ...initialPcPlayState(), spent: { "slot:1": 2, "slot:2": 1 } },
+    });
+    const recover = (classId: PcClass["id"]) => applyPcSheetCommand(sheet, {
+      kind: "rest", expected: { build: 0, play: 0 }, rest: { kind: "short", completed: true, arcaneRecovery: {
+        classId, slots: [{ poolId: "slot:1", amount: 1 }, { poolId: "slot:2", amount: 1 }],
+      } },
+    });
+    const before = structuredClone(sheet);
+    expect(recover(classes[0].id)).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    expect(sheet).toEqual(before);
+    const rested = commit(sheet, recover(classes[1].id));
+    expect(rested.play.spent).toEqual({ "slot:1": 1, "arcane-recovery:senior": 1 });
+    expect(rested.calculated.pools.filter(pool => pool.kind === "arcaneRecovery").map(pool => pool.current)).toEqual([1, 0]);
+  });
+
   test("Arcane Recovery rounds an odd Wizard level up and caps eligible slots at level five", () => {
     const sheet = projection(["rest"], {
       build: { ...build, classes: [{ ...wizard, level: 11 }] },

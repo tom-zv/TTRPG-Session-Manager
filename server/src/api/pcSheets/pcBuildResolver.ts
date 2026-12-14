@@ -170,12 +170,14 @@ function withOwnedRules(entry: PcClass, previous: PcClass | undefined): PcClass 
   };
   const spellcasting = block("spellcasting", entry.origin, previous?.origin);
   const subclassSpellcasting = block("subclassSpellcasting", entry.subclass, previous?.subclass);
+  const arcaneRecovery = entry.origin.catalogId === undefined ? entry.rules?.arcaneRecovery
+    : previous?.origin.catalogId === entry.origin.catalogId && previous.rules?.arcaneRecovery;
   const ruled = entry.origin.catalogId === undefined ? entry.rules !== undefined
     : previous?.origin.catalogId === entry.origin.catalogId && previous.rules !== undefined;
   const next = { ...entry };
   delete next.rules;
   return ruled || subclassSpellcasting
-    ? { ...next, rules: { ...(spellcasting ? { spellcasting } : {}), ...(subclassSpellcasting ? { subclassSpellcasting } : {}) } }
+    ? { ...next, rules: { ...(spellcasting ? { spellcasting } : {}), ...(subclassSpellcasting ? { subclassSpellcasting } : {}), ...(arcaneRecovery ? { arcaneRecovery } : {}) } }
     : next;
 }
 

@@ -89,7 +89,7 @@ export interface PcClass {
    * `rulesClass` decide nothing. Each block is server-owned while its class or subclass links the
    * catalog; a custom one is typed by the user.
    */
-  rules?: { spellcasting?: PcCatalogSpellcasting; subclassSpellcasting?: PcCatalogSpellcasting };
+  rules?: { spellcasting?: PcCatalogSpellcasting; subclassSpellcasting?: PcCatalogSpellcasting; arcaneRecovery?: boolean };
   rulesClass?: PcRulesClass;
   /** Class/subclass table, indexed by level minus one. */
   preparedByLevel?: number[];
@@ -618,7 +618,7 @@ export type PcAcquireEntity = Pick<DnD5eEntityDetails, "abilityScores" | "speeds
 /** What one acquire-plan line adds. IDs, rules text and spell details are filled in when it is applied. */
 export type PcBuildPatch =
   | { kind: "hitDie"; hitDie: PcClass["hitDie"] }
-  | { kind: "classRules"; block: keyof NonNullable<PcClass["rules"]>; spellcasting?: PcCatalogSpellcasting }
+  | { kind: "classRules"; block: "spellcasting" | "subclassSpellcasting"; spellcasting?: PcCatalogSpellcasting }
   | { kind: "save"; ability: PcAbility }
   /** `rank`: Expertise in a skill the character is proficient in, else proficiency. */
   | { kind: "skill"; skill: PcSkill; rank?: "expertise" }

@@ -528,6 +528,17 @@ describe("a feature and a spell that use a built-in pool the change takes away",
     expect(after.spellSources[0].spells).toEqual([{ id: "shield", name: "Shield", level: 1, availability: "preparable" }]);
   });
 
+  test("refresh takes the catalog capability even after a rename and removes only the lost tracker on revocation", () => {
+    const renamed = { ...wizard, name: "Hedge Mage", metadata: { ...wizard.metadata, arcaneRecovery: true } };
+    const learned = acquire(renamed, build, { classId: ID }).build;
+    const kept = refreshPcOrigin(learned, `class:${ID}`, renamed)!;
+    expect(kept.features[0].poolIds).toEqual([uses, "slot:1", "own"]);
+    expect(kept.spellSources[0].spells[0].freeUsePoolId).toBe(uses);
+    const lost = refreshPcOrigin(kept, `class:${ID}`, wizard)!;
+    expect(lost.features[0].poolIds).toEqual(["slot:1", "own"]);
+    expect(lost.spellSources[0].spells[0].freeUsePoolId).toBeUndefined();
+  });
+
   test("a link that was already broken is left for validation to refuse", () => {
     const broken = { ...build, features: [{ ...build.features[0], poolIds: ["slot:9" as const] }] };
     expect(validatePcBuild(refreshPcOrigin(broken, `class:${ID}`, wizard)!)).toContainEqual(expect.objectContaining({ field: "features.poolIds" }));

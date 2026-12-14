@@ -93,6 +93,7 @@ function legacyProgression(entry: PcClass): NonNullable<PcClass["spellcasting"]>
 }
 
 export function hasArcaneRecovery(entry: PcClass): boolean {
+  if (entry.rules) return entry.rules.arcaneRecovery === true;
   return pcRulesClass(entry) === "wizard" && legacyProgression(entry) === "full";
 }
 
