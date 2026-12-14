@@ -10,6 +10,7 @@ import {
   DownloadSocketEvent,
   DownloadMetadataDTO,
   DownloadCompleteDTO,
+  DownloadJobStateDTO,
 } from "shared/DTO/downloadEvents.js";
 
 // Utility functions for emitting events from outside socket handlers
@@ -137,4 +138,17 @@ export const emitAudioDownloadFailed = (
   };
 
   io.of("/download").emit(AudioEventTypes.FILE_DOWNLOAD_STATUS, event);
+};
+
+export const emitAudioDownloadJobState = (
+  jobId: string,
+  folderId: number,
+  state: DownloadJobStateDTO["state"]
+): void => {
+  const event: DownloadSocketEvent<DownloadJobStateDTO<AudioFileDTO>> = {
+    type: "DownloadJobState",
+    payload: { jobId, folderId, state, timestamp: new Date().toISOString(), downloadType: "audio" },
+  };
+
+  getSocketIO().of("/download").emit(AudioEventTypes.FILE_DOWNLOAD_STATUS, event);
 };

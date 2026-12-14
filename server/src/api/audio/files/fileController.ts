@@ -11,6 +11,7 @@ import { FOLDERS } from "../folders/constants.js";
 import * as mm from "music-metadata";
 import { ValidationError, NotFoundError } from "src/api/HttpErrors.js";
 import { AudioType } from "shared/audio/types.js";
+import type { DownloadStartFailureDTO, DownloadUrlsResponseDTO } from "shared/DTO/audio/files.js";
 
 const AUDIO_TYPES: AudioType[] = ["music", "sfx", "ambience", "any"];
 
@@ -156,7 +157,7 @@ export const uploadAudioFiles = async (
  * @param {number} [req.body.files[].folder_id] - Folder ID to store the file in
  * @param {string} req.body.files[].url - URL of the audio file to download
  *
- * @returns {Object} 202 - Download jobs enqueued; returns { jobIds: string[] } 
+ * @returns {Object} 202 - Download jobs queued; returns { jobIds, failed: { index, message }[] } 
  * @throws {ValidationError} 400 - Invalid file data, missing required fields, or invalid URL
  */
 export const downloadAudioUrls = async (
@@ -209,25 +210,20 @@ export const downloadAudioUrls = async (
       }
     }
 
-    // Process downloads
+    // Process downloads. A download that could not start is named by its position in the request.
     const jobIds: string[] = [];
-    for (const file of filesToProcess) {
+    const failed: DownloadStartFailureDTO[] = [];
+    for (const [index, file] of filesToProcess.entries()) {
       try {
-        const jobId = await downloadAudioFile({
-          ...file,
-          url: file.url,
-        });
-        jobIds.push(jobId);
+        jobIds.push(await downloadAudioFile({ ...file, url: file.url }));
       } catch (err) {
-        console.error(
-          `[DOWNLOAD AUDIO URL] Download failed for ${file.name}: ${
-            err instanceof Error ? err.message : err
-          }`
-        );
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[DOWNLOAD AUDIO URL] Download failed for ${file.name}: ${message}`);
+        failed.push({ index, message });
       }
     }
 
-    return res.status(202).json({jobIds});
+    return res.status(202).json({ jobIds, failed } satisfies DownloadUrlsResponseDTO);
   } catch (error) {
     next(error);
   }

@@ -6,7 +6,8 @@ export type DownloadEventType =
   | "DownloadMetadata"
   | "DownloadItemError"
   | "DownloadJobError"
-  | "DownloadComplete";
+  | "DownloadComplete"
+  | "DownloadJobState";
 
 export type DownloadSocketEvent<P> = SocketEvent<DownloadEventType, P>;
 
@@ -84,9 +85,24 @@ export interface DownloadCompleteDTO<
   file?: T;
 }
 
+/**
+ * A job entered the queue or started running. Sent once for each change, never after the
+ * job's terminal event.
+ */
+export interface DownloadJobStateDTO<
+  T extends DownloadFileBase = DownloadFileBase
+> {
+  jobId: string;
+  folderId: number;
+  state: "queued" | "running";
+  timestamp: string;
+  downloadType: T["type"];
+}
+
 export type AnyDownloadPayload =
   | DownloadProgressDTO
   | DownloadMetadataDTO
   | DownloadItemErrorDTO
   | DownloadJobErrorDTO
-  | DownloadCompleteDTO;
+  | DownloadCompleteDTO
+  | DownloadJobStateDTO;

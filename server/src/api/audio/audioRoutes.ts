@@ -4,6 +4,7 @@ import fileRoutes from './files/fileRoutes.js';
 import folderRoutes from './folders/folderRoutes.js';
 import collectionRoutes from './collections/collectionRoutes.js';
 import macroRoutes from './macros/macroRoutes.js';
+import downloadRoutes from './downloads/downloadRoutes.js';
 
 // Base route - api/audio
 // This file is responsible for mounting all the audio-related routes
@@ -25,5 +26,8 @@ router.use('/collections', collectionRoutes);
 
 // Mount macro routes at /macros
 router.use('/macro', macroRoutes);
+
+// Mount download job routes at /downloads
+router.use('/downloads', downloadRoutes);
 
 export default router;
