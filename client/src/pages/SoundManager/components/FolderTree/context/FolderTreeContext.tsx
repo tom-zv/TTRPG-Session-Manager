@@ -7,12 +7,20 @@ import { useFolderTreeDragDrop } from "../hooks/useFolderTreeDragDrop.js";
 import { NestedProgressMap } from "../hooks/useDownloadProgress.js";
 import { folderDownloadMarkers, type FolderDownloadMarker } from "../utils/downloadMarkers.js";
 import type { AudioUrlDownloadData } from "../../../api/files/fileApi.js";
+import { getFolderUsage } from "../../../api/folderApi.js";
+import { useMoveFiles, useUpdateFolder } from "../../../api/files/useFileMutations.js";
+import type { AudioDrag } from "../../../services/audioDrag.js";
+import { canDropOnFolder, type DragSubject } from "../utils/folderRules.js";
+import type { FolderUsageDTO } from "shared/DTO/audio/folders.js";
 
 /** The one dialog the tree has open, if any. Mounted once by the tree, not by each row. */
 type FolderTreeDialog = { id: number } & (
   | { kind: "createFolder"; folder: Folder; onCreated?: (folder: Folder) => void }
   | { kind: "createFile"; folder: Folder }
   | { kind: "editFile"; file: AudioFileUI }
+  | { kind: "renameFolder"; folder: Folder }
+  | { kind: "deleteFiles"; files: AudioFileUI[] }
+  | { kind: "deleteFolder"; folder: Folder; usage: FolderUsageDTO }
 );
 
 export interface FolderTreeNotice {
@@ -50,6 +58,10 @@ interface FolderTreeContextValue {
   handleFolderDragEnd: (e: React.DragEvent) => void;
   handleFileDragStart: (e: React.DragEvent, file: AudioFileUI) => void;
   handleFileDragEnd: (e: React.DragEvent) => void;
+  /** Whether the drag that started in this tree could do anything on `folder`. Drives hover feedback. */
+  canDropOn: (folder: Folder) => boolean;
+  /** Moves the dropped files, or the dropped folder, into `folder`. Refusals become the notice. */
+  dropOnFolder: (folder: Folder, drag: AudioDrag) => Promise<void>;
 
   // Folder management
   handleFolderCreated: (folder: Folder) => void;
@@ -80,6 +92,11 @@ interface FolderTreeContextValue {
   openCreateFolder: (folder: Folder, onCreated?: (folder: Folder) => void) => void;
   openCreateFile: (folder: Folder) => void;
   openEditFile: (file: AudioFileUI) => void;
+  openRenameFolder: (folder: Folder) => void;
+  /** Asks how much a folder holds, then opens the confirmation. A failed read becomes the notice. */
+  requestDeleteFolder: (folder: Folder) => Promise<void>;
+  /** Confirms deleting these files, or the selection when none are given. */
+  requestDeleteFiles: (files?: AudioFileUI[]) => void;
   /** Closes the dialog with this id; a late call from a dialog that was already dismissed does nothing. */
   closeDialog: (id: number) => void;
 }
@@ -113,10 +130,6 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
 
 
   const [notice, setNotice] = useState<FolderTreeNotice | null>(null);
-  const showNotice = useCallback(
-    (text: string, isError = false) => setNotice({ text, isError }),
-    []
-  );
   const clearNotice = useCallback(() => setNotice(null), []);
 
   const [search, setSearch] = useState("");
@@ -139,16 +152,44 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     selection.handleSelect(file.id, range, multi, shift);
   };
 
-  const {
-    handleFolderDragStart,
-    handleFolderDragEnd,
-    handleFileDragStart,
-    handleFileDragEnd
-  } = useFolderTreeDragDrop({
+  const drag = useFolderTreeDragDrop({
     selectedFileIds,
     selectedItems: selectedFiles,
     targets: library.targets,
   });
+  const dragSubject = drag.subject;
+  const canDropOn = useCallback(
+    (folder: Folder) => dragSubject !== null && canDropOnFolder(dragSubject, folder, foldersById, filesById),
+    [dragSubject, foldersById, filesById],
+  );
+
+  const moveFiles = useMoveFiles();
+  const updateFolder = useUpdateFolder();
+  const showNotice = useCallback(
+    (text: string, isError = false) => setNotice({ text, isError }),
+    []
+  );
+  const dropOnFolder = useCallback(async (folder: Folder, payload: AudioDrag) => {
+    if (payload.source.kind !== "library") return;
+    // The drop recheck reads the payload and the current library, not the hover state.
+    const subject: DragSubject = payload.source.folderId !== undefined
+      ? { folderId: payload.source.folderId }
+      : { fileIds: payload.items.map(item => item.id) };
+    if (!canDropOnFolder(subject, folder, foldersById, filesById)) return;
+    try {
+      if ("folderId" in subject) {
+        const answer = await updateFolder.mutateAsync({ id: subject.folderId, parentId: folder.id });
+        setExpansion(previous => new Map(previous).set(folder.id, true));
+        if (answer.missingDirectory) showNotice(`Moved “${answer.folder.name}”, but its directory was missing on disk.`);
+      } else {
+        const fileIds = subject.fileIds.filter(id => filesById.get(id)?.folderId !== folder.id);
+        await moveFiles.mutateAsync({ fileIds, folderId: folder.id });
+        setExpansion(previous => new Map(previous).set(folder.id, true));
+      }
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "Could not move.", true);
+    }
+  }, [foldersById, filesById, updateFolder, moveFiles, showNotice]);
 
   const [dialog, setDialog] = useState<FolderTreeDialog | null>(null);
   const nextDialogId = useRef(0);
@@ -161,6 +202,21 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     (folder: Folder) => setDialog({ id: ++nextDialogId.current, kind: "createFile", folder }),
     []
   );
+  const openRenameFolder = useCallback(
+    (folder: Folder) => setDialog({ id: ++nextDialogId.current, kind: "renameFolder", folder }),
+    []
+  );
+  const requestDeleteFolder = useCallback(async (folder: Folder) => {
+    try {
+      const usage = await getFolderUsage(folder.id);
+      setDialog({ id: ++nextDialogId.current, kind: "deleteFolder", folder, usage });
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "Could not read the folder.", true);
+    }
+  }, [showNotice]);
+  const requestDeleteFiles = useCallback((files: AudioFileUI[] = selectedFiles) => {
+    if (files.length) setDialog({ id: ++nextDialogId.current, kind: "deleteFiles", files });
+  }, [selectedFiles]);
   const openEditFile = useCallback(
     (file: AudioFileUI) => setDialog({ id: ++nextDialogId.current, kind: "editFile", file }),
     []
@@ -187,10 +243,12 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     selectedFileIds,
     handleFileSelect,
     fileSelection: { selectedItems: selectedFiles, clearSelection: selection.clearSelection },
-    handleFolderDragStart,
-    handleFolderDragEnd,
-    handleFileDragStart,
-    handleFileDragEnd,
+    handleFolderDragStart: drag.handleFolderDragStart,
+    handleFolderDragEnd: drag.handleFolderDragEnd,
+    handleFileDragStart: drag.handleFileDragStart,
+    handleFileDragEnd: drag.handleFileDragEnd,
+    canDropOn,
+    dropOnFolder,
     handleFolderCreated,
     handleFileCreated,
     handleFileUpdated,
@@ -208,6 +266,9 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     openCreateFolder,
     openCreateFile,
     openEditFile,
+    openRenameFolder,
+    requestDeleteFolder,
+    requestDeleteFiles,
     closeDialog
   };
 

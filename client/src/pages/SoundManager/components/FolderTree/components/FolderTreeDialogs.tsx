@@ -3,6 +3,8 @@ import { useFolderTree } from "../context/FolderTreeContext.js";
 import CreateFolderDialog from "./dialogs/CreateFolderDialog.js";
 import CreateFileDialog from "./dialogs/CreateFileDialog.js";
 import EditFileDialog from "./dialogs/EditFileDialog.js";
+import RenameFolderDialog from "./dialogs/RenameFolderDialog.js";
+import DeleteConfirmDialog from "./dialogs/DeleteConfirmDialog.js";
 
 /** Mounts the tree's one open dialog. Living outside the rows, it needs no event workarounds,
  *  and mounting it on open gives every opening fresh form state. */
@@ -52,6 +54,11 @@ const FolderTreeDialogs: React.FC = () => {
           }}
         />
       );
+    case "renameFolder":
+      return <RenameFolderDialog folder={dialog.folder} onClose={() => closeDialog(dialog.id)} />;
+    case "deleteFiles":
+    case "deleteFolder":
+      return <DeleteConfirmDialog dialog={dialog} onClose={() => closeDialog(dialog.id)} />;
   }
 };
 

@@ -1,7 +1,7 @@
 import React from "react";
 import { AudioFileUI } from "../types.js";
 import { getFileIcon } from "../utils/icons.js";
-import { LuPencil } from "react-icons/lu";
+import { LuPencil, LuTrash2 } from "react-icons/lu";
 import { formatDuration } from "src/components/Picker/soundTree.js";
 import { useFolderTree } from "../context/FolderTreeContext.js";
 import styles from "../FolderTree.module.css";
@@ -18,6 +18,7 @@ const FileDisplay: React.FC<FileDisplayProps> = ({ file, level, path }) => {
     handleFileDragStart,
     handleFileDragEnd,
     openEditFile,
+    requestDeleteFiles,
   } = useFolderTree();
 
   const isSelected = selectedFileIds.includes(file.id);
@@ -54,6 +55,19 @@ const FileDisplay: React.FC<FileDisplayProps> = ({ file, level, path }) => {
           }}
         >
           <LuPencil aria-hidden="true" />
+        </button>
+        <button
+          tabIndex={-1}
+          type="button"
+          className={styles.actionButton}
+          aria-label={`Delete ${file.name}`}
+          title="Delete file"
+          onClick={(e) => {
+            e.stopPropagation();
+            requestDeleteFiles(isSelected ? undefined : [file]);
+          }}
+        >
+          <LuTrash2 aria-hidden="true" />
         </button>
       </span>
     </div>

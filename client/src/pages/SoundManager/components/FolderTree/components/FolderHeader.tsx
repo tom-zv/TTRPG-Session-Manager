@@ -1,7 +1,10 @@
 import React from "react";
 import { Folder } from "../types.js";
 import { getFolderIcon } from "../utils/icons.js";
-import { LuChevronRight, LuFilePlus2, LuFolderPlus } from "react-icons/lu";
+import { LuChevronRight, LuFilePlus2, LuFolderPlus, LuPencil, LuTrash2 } from "react-icons/lu";
+import { useDropTarget } from "src/hooks/useDropTarget.js";
+import { audioFiles } from "../../../services/audioDrag.js";
+import { isSeedFolder } from "../utils/folderRules.js";
 import { useFolderTree } from "../context/FolderTreeContext.js";
 import { visibleMarkerKind } from "../utils/downloadMarkers.js";
 import FileScanButton from "./FileScanButton.js";
@@ -30,13 +33,24 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
     openCreateFolder,
     reload,
     downloadMarkers,
+    canDropOn,
+    dropOnFolder,
+    openRenameFolder,
+    requestDeleteFolder,
   } = useFolderTree();
+  const { dropAreaProps, isDraggingOver } = useDropTarget({
+    acceptedTypes: [audioFiles],
+    onDrop: payload => dropOnFolder(folder, payload),
+  });
+  // A refused target stays quiet: no highlight, nothing happens on drop.
+  const dropping = isDraggingOver && canDropOn(folder);
   // A folder shows its own jobs. A collapsed one also shows the jobs hidden below it.
   const markerKind = visibleMarkerKind(downloadMarkers.get(folder.id), isOpen);
 
   return (
     <div
-      className={styles.row}
+      {...dropAreaProps}
+      className={[styles.row, dropping ? styles.dropTarget : ""].filter(Boolean).join(" ")}
       style={{ "--tree-level": level } as React.CSSProperties}
       draggable
       onDragStart={(e) => handleFolderDragStart(e, folder)}
@@ -92,6 +106,37 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
         >
           <LuFolderPlus aria-hidden="true" />
         </button>
+
+        {!isSeedFolder(folder.id) && (
+          <>
+            <button
+              tabIndex={-1}
+              type="button"
+              className={styles.actionButton}
+              aria-label={`Rename ${folder.name}`}
+              title="Rename folder"
+              onClick={(e) => {
+                e.stopPropagation();
+                openRenameFolder(folder);
+              }}
+            >
+              <LuPencil aria-hidden="true" />
+            </button>
+            <button
+              tabIndex={-1}
+              type="button"
+              className={styles.actionButton}
+              aria-label={`Delete ${folder.name}`}
+              title="Delete folder"
+              onClick={(e) => {
+                e.stopPropagation();
+                void requestDeleteFolder(folder);
+              }}
+            >
+              <LuTrash2 aria-hidden="true" />
+            </button>
+          </>
+        )}
 
         {folder.type === "root" && <FileScanButton onScanComplete={reload} />}
       </span>

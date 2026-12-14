@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { folderRowId } from "src/components/Picker/soundTree.js";
 import { useFolderTree } from "../context/FolderTreeContext.js";
+import { isSeedFolder } from "../utils/folderRules.js";
 import type { LibraryRow } from "../utils/libraryRows.js";
 import FileDisplay from "./FileDisplay.js";
 import FolderHeader from "./FolderHeader.js";
@@ -11,7 +12,10 @@ const OVERSCAN = 12;
 const WINDOW_THRESHOLD = 80;
 
 export default function FolderDisplay() {
-  const { rows, foldersById, selectedFileIds, setExpanded, handleFileSelect, search } = useFolderTree();
+  const {
+    rows, foldersById, selectedFileIds, setExpanded, handleFileSelect, search,
+    fileSelection, requestDeleteFiles, requestDeleteFolder,
+  } = useFolderTree();
   const list = useRef<HTMLUListElement>(null);
   const help = useId();
   const [treeActive, setTreeActive] = useState<string>();
@@ -78,6 +82,14 @@ export default function FolderDisplay() {
 
     switch (event.key) {
       case "F2": actions()[0]?.focus(); break;
+      case "Escape":
+        if (!selectedFileIds.length) return;
+        fileSelection.clearSelection();
+        break;
+      case "Delete":
+        if (row.kind === "file") requestDeleteFiles(selectedFileIds.includes(row.target.id) ? undefined : [row.target.file]);
+        else if (!isSeedFolder(row.folderId)) void requestDeleteFolder(foldersById.get(row.folderId)!);
+        break;
       case "Enter":
       case " ": activate(event, row); break;
       case "ArrowDown": move(index + 1); break;

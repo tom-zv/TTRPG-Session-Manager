@@ -10,7 +10,7 @@ import styles from "../FolderTree.module.css";
 
 // Inner component that uses the context
 const FolderTreeContent: React.FC = () => {
-  const { flatFolders, folderDownloadProgress, search, setSearch, loading, error, reload, notice, clearNotice } = useFolderTree();
+  const { flatFolders, folderDownloadProgress, search, setSearch, loading, error, reload, notice, clearNotice, selectedFileIds, fileSelection, requestDeleteFiles } = useFolderTree();
 
   // Background refreshes keep the scroll container and active row mounted.
   if (loading && flatFolders.length === 0)
@@ -48,6 +48,13 @@ const FolderTreeContent: React.FC = () => {
       {error && <div role="alert">{error} <Button size="sm" onClick={reload}>Retry</Button></div>}
       <input className={styles.search} type="search" aria-label="Search library" placeholder="Search library"
         value={search} onChange={event => setSearch(event.target.value)} />
+      {selectedFileIds.length > 0 && (
+        <div className={styles.selectionBar} role="toolbar" aria-label="Selected files">
+          <span className={styles.selectionCount} role="status">{selectedFileIds.length} selected</span>
+          <Button size="sm" variant="danger" onClick={() => requestDeleteFiles()}>Delete</Button>
+          <Button size="sm" variant="ghost" onClick={fileSelection.clearSelection}>Clear</Button>
+        </div>
+      )}
       <FolderDisplay />
       {/* Variable-height job details stay outside the fixed-height row window. */}
       {Object.keys(folderDownloadProgress).length > 0 && (
