@@ -1,14 +1,16 @@
-import { expect, test } from "vitest";
+import type { RowDataPacket } from "mysql2";
+import { expect, test, vi } from "vitest";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
-import { addEntity, damage } from "../../fixtures/encounters.js";
+import { addEntity, damage, encounterRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { joinEncounter, scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
-import { startSocketServer } from "../../support/socket.js";
+import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
 type Client = Awaited<ReturnType<typeof scriptedEncounterClient>>;
 const heal = (targetId: number, amount: number): DnD5eEncounterEvent => ({ type: "heal", values: { targetId, amount } });
@@ -76,4 +78,50 @@ test("GM and player hits, then two players' stale damage and healing, all count 
   await Promise.all([first.send(heal(0, 7), { baseVersion }), second.send(damage(0, 11), { baseVersion })]);
   await converged(5);
   expect(gm.state.entityStates[0].currentHp).toBe(71);
+});
+
+test("a player who misses the ack and other turns rejoins and retries without taking damage twice", async () => {
+  const { gm, players: [player, other], encounterId, converged } = await runningTable();
+  const request = encounterRequest([damage(0, 17)], { encounterId, baseVersion: player.state.version });
+
+  // Hold the real save until the request is in flight and its sender has disconnected.
+  await withTransaction(dnd5ePool, async blocker => {
+    await blocker.execute("SELECT encounter_id FROM dnd5e.encounter_snapshots WHERE encounter_id = ? FOR UPDATE", [encounterId]);
+    const interrupted = emitWithAck(player.socket, "encounter:request", request).then(() => false, () => true);
+    await vi.waitFor(async () => {
+      const [waits] = await dnd5ePool.execute<RowDataPacket[]>(
+        `SELECT 1 FROM performance_schema.data_lock_waits w
+         JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+         WHERE l.OBJECT_SCHEMA = 'dnd5e' AND l.OBJECT_NAME = 'encounter_snapshots'`,
+      );
+      expect(waits.length).toBeGreaterThan(0);
+    });
+    player.socket.disconnect();
+    expect(await interrupted).toBe(true);
+  });
+
+  await gm.waitForVersion(2);
+  await Promise.all([gm.send({ type: "nextTurn", values: {} }), other.send(heal(0, 4))]);
+  expect(player.state.version).toBe(1);
+  await player.reconnect();
+  expect(player.state.entityStates[0].currentHp).toBe(87);
+  expect(await emitWithAck(player.socket, "encounter:request", request)).toEqual({ success: true });
+  expect(encounterEngineManager.getEngine(encounterId)?.snapshot().entityStates[0].currentHp,
+    "retry must not apply the same 17 damage twice").toBe(87);
+  await gm.send(damage(0, 1));
+  await converged(5, { client: player, through: 4 });
+  expect(player.state.entityStates[0].currentHp).toBe(86);
+});
+
+test("a missing operation triggers a rejoin and the player resumes at the next version", async () => {
+  const { gm, players: [player], converged } = await runningTable();
+  player.drop(2);
+  await gm.send(damage(0, 13));
+  await gm.send(heal(0, 5));
+  // Only LiveOperationQueue's real gap timer can request the replacement snapshot.
+  await player.waitForVersion(3);
+  expect(player.joins).toEqual([1, 3]);
+  expect(player.state.entityStates[0].currentHp).toBe(92);
+  await player.send(damage(0, 4));
+  await converged(4, { client: player, through: 3 });
 });
