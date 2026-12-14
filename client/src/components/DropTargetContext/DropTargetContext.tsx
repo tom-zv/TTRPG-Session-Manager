@@ -9,7 +9,7 @@ type DropHandlers = {
 
 type Zone = {
   zoneId: string;
-  handlers: { current: DropHandlers | null };
+  register: (handlers: DropHandlers) => () => void;
   setActive: (active: boolean) => void;
 };
 
@@ -20,8 +20,7 @@ export function useDropTargetContext(zoneId: string | null, handlers: DropHandle
   const zone = useContext(DropTargetContext);
   useLayoutEffect(() => {
     if (!zone || zone.zoneId !== zoneId) return;
-    zone.handlers.current = handlers;
-    return () => { zone.handlers.current = null; };
+    return zone.register(handlers);
   }, [zone, zoneId, handlers]);
 
   useLayoutEffect(() => {
@@ -40,7 +39,14 @@ interface DropAreaProps {
 export function DropArea({ zoneId, className = "drop-target", children }: DropAreaProps) {
   const handlers = useRef<DropHandlers | null>(null);
   const [active, setActive] = useState(false);
-  const zone = useMemo(() => ({ zoneId, handlers, setActive }), [zoneId]);
+  const zone = useMemo(() => ({
+    zoneId,
+    setActive,
+    register(target: DropHandlers) {
+      handlers.current = target;
+      return () => { handlers.current = null; };
+    },
+  }), [zoneId]);
 
   return (
     <DropTargetContext.Provider value={zone}>
