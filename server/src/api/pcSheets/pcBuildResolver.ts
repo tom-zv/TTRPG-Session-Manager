@@ -12,7 +12,7 @@ import {
   PC_CLAIM_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
   pcAcquireOwner, pcBackgroundCustomTakes, pcClaimedTraining, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
-  pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
+  pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -185,6 +185,7 @@ export class BuildResolver {
   /** Training this save's acquisitions applied (`pcTrainingMark`), and the owners they acquired into. */
   private readonly appliedTraining = new Set<string>();
   private readonly acquired = new Set<PcOriginRef>();
+  private readonly awarded = new Set<PcOriginRef>();
 
   constructor(private readonly connection: PoolConnection, private readonly viewer: PcSheetViewer) {}
 
@@ -329,7 +330,7 @@ export class BuildResolver {
     }
     const count = definition.kind === "manual" ? PC_LIMITS.entries
       : definition.kind === "weightedAbility" ? choice.distribution?.length ?? 0 : definition.count;
-    if (definition.kind === "weightedAbility" ? choice.selections.length !== count : choice.selections.length > count) {
+    if (definition.kind === "weightedAbility" ? !choice.distribution || count === 0 || choice.selections.length !== count : choice.selections.length > count) {
       throw issue("selections", definition.kind === "weightedAbility" ? `Choose ${count} different abilities.` : `Choose at most ${count}.`);
     }
 
@@ -355,7 +356,8 @@ export class BuildResolver {
           return kept(selection) ?? { key: value.value, label: value.label, ...(weight !== undefined ? { weight } : {}) };
         });
         // An untyped skill or proficiency pick records the destination it is accepted into (02-R15); Expertise has its rank.
-        const category = untyped && (definition.kind === "skill" || definition.kind === "proficiency") ? pcLegacyChoiceCategory(definition) : undefined;
+        const category = definition.kind === "ability" && definition.linkedSave ? "save"
+          : untyped && (definition.kind === "skill" || definition.kind === "proficiency") ? pcLegacyChoiceCategory(definition) : undefined;
         return {
           key: choice.key, ...(weights ? { distribution: [...weights] } : {}), ...(definition.kind === "expertise" ? { rank: "expertise" as const } : {}),
           ...(category ? { category } : {}), selections,
@@ -608,17 +610,35 @@ export class BuildResolver {
       }
     }
 
+    const taken = this.takenAnswers(option, owner);
+    const featureAt = owner?.startsWith("feature:") ? build.features.findIndex(candidate => `feature:${candidate.id}` === owner) : -1;
+    const answers = featureAt >= 0 ? build.features[featureAt].choices : selections ?? [];
+    const changed = answers.filter(answer => pcAbilityAward(option, answer.key) && !taken.some(old => samePcJson(old, answer)));
+    let entity = state.entity;
+    if (owner && answers.some(answer => pcAbilityAward(option, answer.key))) {
+      if (this.awarded.has(owner) && answers.some(answer => pcAbilityAward(option, answer.key) && !this.currentAnswer(state.build, owner, answer))) {
+        throw issue("selections", "Choose one distribution per award.");
+      }
+      const replaced = taken.filter(old => changed.some(answer => old.key === answer.key));
+      const origin = pcOriginAt(build, owner);
+      if (origin && replaced.length && !this.awarded.has(owner)) {
+        ({ build, entity } = pcReleaseAbilityAnswers({ build, entity }, owner, origin, option, replaced));
+      }
+      this.awarded.add(owner);
+    }
+    const options = new Map<number, PcCatalogOptionDetail>();
+    for (const id of pcDragonmarkSources(option, build)) {
+      const detail = await this.option(id);
+      if (detail) options.set(id, detail);
+    }
     const context: PcAcquireContext & { entity: PcAcquireEntity } = {
-      build, entity: state.entity, classId, classLevel: request.classLevel, featureId, selections,
+      build, entity, options, classId, classLevel: request.classLevel, featureId, selections,
       characterLevel: Math.max(1, build.classes.reduce((sum, candidate) => sum + candidate.level, 0)),
     };
     const { lines } = resolveAcquirePlan(option, context);
     // Every new training pick must make a line (design §2, 02-R6): an answer sent with the request, or one a new or
     // changed feature carries itself. A feature's answers are judged as merged, whatever subset the request sends (an
     // empty or partial list, 02-R14). A pick the stored character already took for this option was judged then.
-    const taken = this.takenAnswers(option, owner);
-    const featureAt = owner?.startsWith("feature:") ? build.features.findIndex(candidate => `feature:${candidate.id}` === owner) : -1;
-    const answers = featureAt >= 0 ? build.features[featureAt].choices : selections ?? [];
     const carried = featureAt >= 0 ? state.build.features[featureAt].choices : [];
     const answerPath = (c: number, at: number) => {
       const sent = request.selections?.findIndex(choice => choice.key === answers[c].key) ?? -1;
@@ -640,7 +660,8 @@ export class BuildResolver {
     }
 
     const added = lines.filter(line => confirmed.has(line.key) && !line.alreadyPresent);
-    const options = new Map<number, PcCatalogOptionDetail>();
+    const wrong = pcAbilityIssue(option, changed, lines, new Set(keys));
+    if (wrong) throw issue("keys", wrong.message);
     const spells = new Map<string, Omit<PcSpell, "id" | "availability">>();
     for (const { key, apply } of added) {
       const at = confirmed.get(key)!;
@@ -755,6 +776,9 @@ export class BuildResolver {
       if (featureId !== undefined) {
         const at = build.features.findIndex(feature => feature.id === featureId);
         this.refuseUnmade(option, selections, taken, lines, (c, p) => `build.features.${at}.choices.${c}.selections.${p}.key`);
+        const changed = selections.filter(answer => !taken.some(old => samePcJson(old, answer)));
+        const wrong = pcAbilityIssue(option, changed, lines, new Set());
+        if (wrong) throw buildIssue(`build.features.${at}.choices`, wrong.message);
       }
       const unowned = pcUnownedLines(lines, new Set(), decided, claimed);
       if (unowned.length > 0) build = pcWithOwnershipMarks(build, ref, unowned);
@@ -849,6 +873,25 @@ export class BuildResolver {
     return kept ? pcWithReleasedLines(held, { lines, marks, retained, option }) : "retake";
   }
 
+  private currentAnswer(build: PcBuild, owner: PcOriginRef, answer: PcFeatureChoice) {
+    return pcTrainingOwners(build).find(entry => entry.ref === owner)?.selections.some(entry => samePcJson(entry, answer));
+  }
+
+  /** A direct feature removal sends no score patch. Change plans send scores with those points already deducted. */
+  async releasedIncreases(state: { build: PcBuild; entity: PcAcquireEntity }, scoresPatched: boolean) {
+    for (const feature of this.stored?.features ?? []) {
+      const { source, id } = feature;
+      if (!source.catalogId || !source.applied?.some(mark => mark.startsWith("choice."))) continue;
+      const held = state.build.features.find(entry => entry.id === id && entry.source.catalogId === source.catalogId);
+      if (!held && scoresPatched) continue;
+      const dropped = feature.choices.filter(answer => !held?.choices.some(entry => entry.key === answer.key));
+      if (!dropped.length) continue;
+      const option = await this.option(source.catalogId);
+      if (option) state = pcReleaseAbilityAnswers(state, `feature:${id}`, source, option, dropped);
+    }
+    return state;
+  }
+
   /** The answers the stored character holds for this option at this owner: none outside a build save or for a new owner. */
   private takenAnswers(option: PcCatalogOptionDetail, owner: PcOriginRef | undefined): readonly PcFeatureChoice[] {
     if (!this.stored || owner === undefined) return [];
@@ -866,6 +909,7 @@ export class BuildResolver {
     this.storedClaims = undefined;
     this.appliedTraining.clear();
     this.acquired.clear();
+    this.awarded.clear();
   }
 
   async build(build: PcBuild, stored: PcBuild | null, entity?: PcAcquireEntity): Promise<PcBuild> {

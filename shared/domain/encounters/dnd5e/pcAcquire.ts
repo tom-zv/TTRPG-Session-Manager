@@ -1141,15 +1141,54 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   return { lines: [...lines.values()] };
 }
 
+/** The awards with one indivisible answer, including authored ceilings on plain increases. */
+export function pcAbilityAward(option: PcCatalogOptionDetail, key: string): Extract<PcCatalogChoice, { ceiling?: number }> | undefined {
+  const choice = option.choices.find(entry => entry.key === key);
+  if (choice?.kind === "ability" && (choice.linkedSave || choice.ceiling)) return choice;
+  if (choice?.kind === "weightedAbility" && (choice.ceiling || option.kind === "feat")) return choice;
+  return undefined;
+}
+
+/** Release only points actually applied by these answers. A refresh can remove their definitions entirely. */
+export function pcReleaseAbilityAnswers(
+  state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, origin: PcOrigin,
+  option: PcCatalogOptionDetail, dropped: readonly PcFeatureChoice[],
+) {
+  const remove = new Set<string>();
+  const abilityScores = { ...state.entity.abilityScores };
+  for (const answer of dropped) {
+    const choice = pcAbilityAward(option, answer.key);
+    if (!choice && !answer.distribution && answer.category !== "save" && answer.key !== "dragonmark-ability") continue;
+    for (const pick of answer.selections) {
+      const ability = pcSaveOf(pick.key);
+      const mark = `choice.${answer.key}.${ability}`;
+      if (!ability || !origin.applied?.includes(mark)) continue;
+      const amount = pick.weight ?? (choice?.kind === "ability" ? choice.amount : undefined) ?? 1;
+      const score = abilityScores[ability];
+      const floor = Math.min(state.build.originScores?.base[ability] ?? 1, score);
+      abilityScores[ability] = Math.max(floor, score - amount);
+      remove.add(mark);
+      remove.add(`prior.save:${mark}`);
+    }
+  }
+  if (!remove.size) return state;
+  const build = updateOwnerOrigin(state.build, owner, current => {
+    if (current.catalogId !== origin.catalogId) return current;
+    const next = { ...current, applied: current.applied?.filter(mark => !remove.has(mark)) };
+    if (!next.applied?.length) delete next.applied;
+    return next;
+  });
+  return { build, entity: { ...state.entity, abilityScores } };
+}
+
 /** One accepted answer spends the entire award. A player cannot tick just one point or just the save. */
 export function pcAbilityIssue(
   option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[], lines: readonly PcAcquireLine[], selected: ReadonlySet<string>,
 ): { key: string; message: string } | undefined {
   for (const answer of answers) {
-    const choice = option.choices.find(entry => entry.key === answer.key);
-    if (!choice || (choice.kind !== "ability" && choice.kind !== "weightedAbility")) continue;
+    const choice = pcAbilityAward(option, answer.key);
+    if (!choice) continue;
     const linked = choice.kind === "ability" && choice.linkedSave;
-    if (!linked && !choice.ceiling && !(choice.kind === "weightedAbility" && option.kind === "feat")) continue;
     const required = answer.selections.flatMap(pick => {
       const mark = `choice.${answer.key}.${pcSaveOf(pick.key)}`;
       return [`${option.id}:abilityIncrease:${mark}`, ...(linked ? [`${option.id}:save:${mark}`] : [])];

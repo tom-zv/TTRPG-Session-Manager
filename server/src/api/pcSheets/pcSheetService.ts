@@ -13,7 +13,7 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcOriginAt, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcOriginAt, pcPicksNowGranted, pcReleaseAbilityAnswers } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -127,6 +127,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     }
     // An owner or answer the save dropped outside a change plan releases the training it gave (02-R5).
     let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: sent });
+    state = await resolver.releasedIncreases(state, patch.abilityScores !== undefined);
     for (const [index, request] of (save.acquire ?? []).entries()) {
       const moved = requested.levels?.find(record => record.classId === request.classId
         && previous?.levels?.some(old => old.level === record.level && old.classId !== record.classId));
@@ -304,7 +305,10 @@ async function refreshOrigin(
 
     // The training the dropped answers gave goes, unless another owner claims it (02-R5).
     let state = { build: outcome.change.build!, entity: acquireEntity(entity) };
-    if (build && option && held && dropped.length > 0) state.build = await resolver.releasedByRefresh(build, state.build, held, dropped, option);
+    if (build && option && held && dropped.length > 0) {
+      state.build = await resolver.releasedByRefresh(build, state.build, held, dropped, option);
+      state = pcReleaseAbilityAnswers(state, command.originRef, held, option, dropped);
+    }
     resolver.useStored(build);
     if (command.keys?.length) {
       if (kind === "pool" || kind === "spellSource") throw new ValidationError("Invalid command.", [{ path: "keys", message: "Add lines through the option itself." }]);
@@ -315,7 +319,7 @@ async function refreshOrigin(
       }, "");
     }
     return {
-      ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length ? state.entity : {}),
+      ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity.abilityScores !== entity.abilityScores ? state.entity : {}),
       issues: [...fitted?.issues ?? [], ...granted],
     };
   }, "READ COMMITTED");

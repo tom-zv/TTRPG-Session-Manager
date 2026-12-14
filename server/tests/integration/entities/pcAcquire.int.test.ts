@@ -1380,3 +1380,129 @@ describe('P8-speed R1: walking speed marks on first link, lineage creation, manu
     expect((await stored())?.build.features.find(feature => feature.id === lineageFeature!.id)?.source.applied).toEqual(['speed.walk.35']);
   });
 });
+
+describe('one ability award per feat and owner', () => {
+  const values = ['str', 'dex', 'con', 'wis'].map(value => ({ value, label: value.toUpperCase() }));
+  const boost = (keys: string[], distribution?: number[]): PcFeatureChoice => ({
+    key: 'boost', ...(distribution ? { distribution } : {}),
+    selections: keys.map((key, i) => ({ key, label: key, ...(distribution ? { weight: distribution[i] } : {}) })),
+  });
+  const linked = (linkedSave: 'untrained' | 'any'): PcCatalogCreateInput => ({
+    kind: 'feat', name: 'Resilient', description: 'One increase and its save.',
+    choices: [{ key: 'boost', kind: 'ability', label: 'Increase', count: 1, amount: 1, ceiling: 20, linkedSave, values }],
+  });
+  const scores = { str: 10, dex: 10, con: 10, int: 10, wis: 13, cha: 10 };
+  const id = 'feature-feat-at-level-4' as PcFeatureId;
+  const feat = (option: PcCatalogOptionDetail, choices: PcFeatureChoice[] = []): PcBuild['features'][number] => ({
+    id, category: 'feat', source: { name: option.name, catalogId: option.id }, name: option.name, choices, paragraphs: [],
+  });
+
+  test('ASI admits each distribution separately and rejects combined, unticked, partial and over-cap answers without a write', async () => {
+    const { create, read, save, owner } = await setup();
+    const asi = await create({ kind: 'feat', name: 'Ability Score Improvement', description: 'Two points.',
+      choices: [{ key: 'boost', label: 'Increase', kind: 'weightedAbility', distributions: [[2], [1, 1]], values, ceiling: 20 }] });
+    const first = await read();
+    const key = (ability: string) => `${asi.id}:abilityIncrease:choice.boost.${ability}`;
+    const take = (sheet: PcSheet, answer: PcFeatureChoice, keys: string[], str = 10) => save({
+      expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: [feat(asi)] }, entity: { abilityScores: { ...scores, str } },
+      acquire: [{ optionId: asi.id, featureId: id, selections: [answer], keys }],
+    }, owner.token);
+    const single = boost(['str'], [2]);
+    const split = boost(['dex', 'con'], [1, 1]);
+    await take(first, boost(['str', 'dex', 'con'], [2, 1, 1]), []).expect(400);
+    await take(first, single, [key('str')], 19).expect(400);
+    await take(first, single, [], 19).expect(400);
+    await take(first, split, [key('dex')]).expect(400);
+    await take(first, boost(['dex', 'dex'], [1, 1]), [key('dex')]).expect(400);
+    expect(await read()).toEqual(first);
+    await take(first, single, [key('str')]).expect(200);
+    const taken = await read();
+    expect(taken.entity.abilityScores).toEqual({ ...scores, str: 12 });
+    await save({ expectedRevision: taken.revisions.build, build: taken.build, acquire: [{
+      optionId: asi.id, featureId: id, selections: [split], keys: [key('dex'), key('con')],
+    }] }, owner.token).expect(200);
+    const changed = await read();
+    expect(changed.entity.abilityScores).toEqual({ ...scores, dex: 11, con: 11 });
+    expect(changed.build.features[0].choices[0].distribution).toEqual([1, 1]);
+    await save({ expectedRevision: changed.revisions.build, build: { ...changed.build, features: [] } }, owner.token).expect(200);
+    expect((await read()).entity.abilityScores).toEqual(scores);
+  });
+
+  test('Resilient rejects a split, a missing half, and ineligible carried answers even with no tick or acquisition', async () => {
+    const { create, read, save, owner } = await setup();
+    const option = await create(linked('untrained'));
+    const first = await read();
+    const keys = [`${option.id}:abilityIncrease:choice.boost.wis`, `${option.id}:save:choice.boost.wis`];
+    const build = { ...first.build, features: [feat(option, [boost(['wis'])])] };
+    const send = (build: PcBuild, keys?: string[]) => save({ expectedRevision: 0, build, entity: { abilityScores: scores },
+      ...(keys && { acquire: [{ optionId: option.id, featureId: id, keys }] }) }, owner.token);
+    await send(build, [keys[0], `${option.id}:save:choice.boost.str`]).expect(400);
+    await send(build, [keys[0]]).expect(400);
+    await send(build, [keys[1]]).expect(400);
+    const trained: PcBuild = { ...build, saves: { wis: { rank: 'proficient' } } };
+    await send(trained, keys).expect(400);
+    await send(trained, []).expect(400);
+    await send(trained).expect(400);
+    expect(await read()).toEqual(first);
+    await send({ ...build, saves: { dex: { rank: 'proficient' } } }, keys).expect(200);
+    const taken = await read();
+    expect(taken.entity.abilityScores).toEqual({ ...scores, wis: 14 });
+    expect(taken.build.saves.wis?.rank).toBe('proficient');
+    expect(taken.build.training.tools ?? []).toEqual([]);
+    await save({ expectedRevision: taken.revisions.build, build: taken.build, acquire: [{ optionId: option.id, featureId: id, keys }] }, owner.token).expect(200);
+    const replay = await read();
+    expect(replay.entity.abilityScores.wis).toBe(14);
+    await save({ expectedRevision: replay.revisions.build, build: { ...replay.build, features: [] } }, owner.token).expect(200);
+    const removed = await read();
+    expect(removed.entity.abilityScores).toEqual(scores);
+    expect(removed.build.saves.wis?.rank).toBe('none');
+    expect(removed.build.saves.dex?.rank).toBe('proficient');
+  });
+
+  test('PHB Resilient preserves a manual WIS save on replacement and refresh drops only the new grant and point', async () => {
+    const { create, edit, command, read, save, owner } = await setup();
+    const option = await create(linked('any'));
+    const first = await read();
+    const request = (ability: string) => ({ optionId: option.id, featureId: id, selections: [boost([ability])],
+      keys: [`${option.id}:abilityIncrease:choice.boost.${ability}`, `${option.id}:save:choice.boost.${ability}`] });
+    await save({ expectedRevision: 0, build: { ...first.build, features: [feat(option)], saves: { wis: { rank: 'proficient' } } },
+      entity: { abilityScores: scores }, acquire: [request('wis')] }, owner.token).expect(200);
+    const taken = await read();
+    expect(taken.entity.abilityScores.wis).toBe(14);
+    expect(taken.build.features[0].source.applied).toContain('prior.save:choice.boost.wis');
+    await save({ expectedRevision: taken.revisions.build, build: taken.build, acquire: [request('str')] }, owner.token).expect(200);
+    const changed = await read();
+    expect(changed.entity.abilityScores).toEqual({ ...scores, str: 11 });
+    expect(changed.build.saves.wis?.rank).toBe('proficient');
+    expect(changed.build.saves.str?.rank).toBe('proficient');
+    await edit(option.id, { choices: [] });
+    const refresh = await command({ kind: 'refreshOrigin', originRef: `feature:${id}`, expected: { build: changed.revisions.build } }).expect(200);
+    expect(refresh.body.refreshIssues).toMatchObject([{ field: 'choices.boost' }]);
+    const after = await read();
+    expect(after.entity.abilityScores).toEqual(scores);
+    expect(after.build.features[0].source.applied ?? []).toEqual([]);
+    expect(after.build.saves.str?.rank).toBe('none');
+    expect(after.build.saves.wis?.rank).toBe('proficient');
+  });
+
+  test('Undo of level 4 persists the change plan once and leaves separately held save proficiency', async () => {
+    const { create, read, save, owner } = await setup();
+    const option = await create(linked('any'));
+    const first = await read();
+    const build: PcBuild = { ...first.build, startingClassId: ID, classes: [{ id: ID, origin: { name: 'Singer' }, level: 4, hitDie: 8 }],
+      levels: [1, 2, 3, 4].map(level => ({ level, classId: ID, spells: [] })), saves: { wis: { rank: 'proficient' } } };
+    await save({ expectedRevision: 0, build, entity: { abilityScores: scores } }).expect(200);
+    const start = await read();
+    await save({ expectedRevision: start.revisions.build, build: { ...start.build, features: [feat(option)] },
+      acquire: [{ optionId: option.id, featureId: id, selections: [boost(['wis'])], keys: [`${option.id}:abilityIncrease:choice.boost.wis`] }] }, owner.token).expect(200);
+    const taken = await read();
+    expect(taken.entity.abilityScores.wis).toBe(14);
+    const undo = resolveChangePlan(taken, { kind: 'removeLevels', fromLevel: 4 }, new Map([[option.id, option]]));
+    expect(undo.entity.abilityScores.wis).toBe(13);
+    await save({ expectedRevision: taken.revisions.build, build: undo.build, entity: undo.entity }, owner.token).expect(200);
+    const after = await read();
+    expect(after.entity.abilityScores.wis).toBe(13);
+    expect(after.build.features).toEqual([]);
+    expect(after.build.saves.wis?.rank).toBe('proficient');
+  });
+});
