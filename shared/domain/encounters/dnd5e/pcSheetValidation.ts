@@ -163,6 +163,7 @@ const pcClass = object<PcClass>({
   id, origin: buildOrigin, subclass: optional(buildOrigin), level: integer(1, PC_LIMITS.level), hitDie: choices(...PC_HIT_DICE),
   rules: optional(object<NonNullable<PcClass["rules"]>>({
     spellcasting: optional(checkPcSpellcasting), subclassSpellcasting: optional(checkPcSpellcasting), arcaneRecovery: optional(flag),
+    unarmoredMovementByLevel: optional(byLevel(integer(0, 999))),
   })),
   rulesClass: optional(choices("bard", "cleric", "druid", "fighter", "paladin", "ranger", "rogue", "sorcerer", "warlock", "wizard", "custom")),
   preparedByLevel: optional(list(amount, PC_LIMITS.level)), spellcasting: optional(choices("full", "half", "third", "pact", "none")),

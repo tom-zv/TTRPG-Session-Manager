@@ -1,13 +1,14 @@
 import type {
   PcAbility, PcAttack, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
   PcFeature, PcFieldIssue, PcInventoryRow, PcItemBonus, PcModifierInput, PcPlayState,
-  PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
+  PcOrigin, PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
+  PcWalkingSpeed,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
-  overruleItemArmorClass, projectItemEffects, suggestedAttacks,
+  overruleItemArmorClass, pcWornArmor, projectItemEffects, suggestedAttacks,
 } from "./pcItemEffects.js";
 import { reconcilePcLevels } from "./pcLevels.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
@@ -98,18 +99,24 @@ function legacyTotal(text: string): number | string {
   return /^[+-]?\d+$/.test(trimmed) && Number.isSafeInteger(number) ? number || 0 : text;
 }
 
-/** Use a different ability for a situational check while keeping the skill's training. */
+const RANKS: readonly PcRank[] = ["none", "half", "proficient", "expertise"];
+
+/**
+ * Use a different ability for a situational check while keeping the skill's training. The stronger of the player's rank
+ * and `defaultRank` (what the character's owners give) counts, once. `granted` is an owner's fixed bonus, kept apart from
+ * the player's `adjustment`.
+ */
 export function calculatePcModifier(
   ability: PcAbility, score: number, bonus: number, input: PcModifierInput = {}, defaultRank: PcRank = "none",
-  items: PcItemBonus[] = [],
+  items: PcItemBonus[] = [], granted = 0,
 ): PcCalculatedModifier {
-  const rank = input.rank === undefined || input.rank === "none" ? defaultRank : input.rank;
+  const rank = RANKS.indexOf(input.rank ?? "none") >= RANKS.indexOf(defaultRank) ? input.rank ?? "none" : defaultRank;
   const proficiency = { none: 0, half: Math.floor(bonus / 2), proficient: bonus, expertise: bonus * 2 }[rank];
   const abilityModifier = modifier(score);
   const adjustment = input.adjustment ?? 0;
-  const derived = abilityModifier + proficiency + adjustment + itemBonusTotal(items);
+  const derived = abilityModifier + proficiency + adjustment + granted + itemBonusTotal(items);
   const override = typeof input.totalOverride === "string" ? legacyTotal(input.totalOverride) : input.totalOverride ?? undefined;
-  return { ability, abilityModifier, rank, proficiency, adjustment, ...(items.length > 0 ? { items } : {}), conditional: input.conditional ?? [], derived, total: override ?? derived, override,
+  return { ability, abilityModifier, rank, proficiency, adjustment, ...(granted ? { granted } : {}), ...(items.length > 0 ? { items } : {}), conditional: input.conditional ?? [], derived, total: override ?? derived, override,
     overrideText: typeof input.totalOverride === "string" ? input.totalOverride : undefined,
   };
 }
@@ -253,10 +260,11 @@ export function calculatePcSheet(
   ])) as PcCalculatedSheet["abilities"];
   const oldSkills = splitLegacyTotals(entity.skills, Object.keys(PC_SKILL_ABILITIES));
   const oldSaves = splitLegacyTotals(entity.saves, ABILITY_KEYS);
-  const jack = build.jackOfAllTrades ?? build.classes.some(entry => entry.level >= 2 && pcRulesClass(entry) === "bard");
-  const totalFor = (ability: PcAbility, old: string | undefined, bonuses: PcItemBonus[], input?: PcModifierInput, rank?: PcRank) =>
+  const effects = pcGrantedEffects(build);
+  const jack = pcJackOfAllTrades(build, effects);
+  const totalFor = (ability: PcAbility, old: string | undefined, bonuses: PcItemBonus[], input?: PcModifierInput, rank?: PcRank, granted?: number) =>
     calculatePcModifier(ability, scores[ability], proficiency,
-      { totalOverride: old, ...input }, rank, bonuses);
+      { totalOverride: old, ...input }, rank, bonuses, granted);
   const skills = Object.fromEntries((Object.entries(PC_SKILL_ABILITIES) as [PcSkill, PcAbility][]).map(([key, ability]) => [
     key, totalFor(ability, oldSkills.standard[key], checkBonuses, build.skills[key], jack ? "half" : "none"),
   ])) as PcCalculatedSheet["skills"];
@@ -310,14 +318,16 @@ export function calculatePcSheet(
     level, proficiency, derivedProficiency, abilities, skills, saves,
     customSkills: oldSkills.custom, customSaves: oldSaves.custom,
     passivePerception: { total: passiveOverride ?? passive, derived: 10 + perception.derived, override: passiveOverride },
-    initiative: totalFor("dex", undefined, checkBonuses, build.initiative),
+    initiative: totalFor("dex", undefined, checkBonuses, build.initiative,
+      effects.initiative.has("proficiency") ? "proficient" : jack === "skillsAndInitiative" ? "half" : "none",
+      effects.initiative.has("plusFive") ? 5 : 0),
     ac: { total: armorClass, unarmored, manual, options, selectedId: selectedArmor?.id },
     attacks: deriveAttacks(build.attacks, modifiers, proficiency, spells, cantripMultiplier),
     suggestedAttacks: deriveAttacks(suggestedAttacks(items, itemModifiers, modifiers, build), modifiers, proficiency, spells, cantripMultiplier)
       .map(attack => ({ ...attack, rowId: attack.id.slice("item:".length) })),
     itemModifiers,
     itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack, dc: 8 + itemCast + itemCasting.dc }),
-    speeds: itemSpeeds(itemModifiers, entity.speeds ?? {}),
+    speeds: itemSpeeds(itemModifiers, pcOwnSpeeds(build, entity.speeds ?? {}, effects.walking, items, ownShield > 0)),
     defenses: itemDefenses(itemModifiers, entity),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
     pools: [...pools, ...itemSpellPools(itemSpells)].map(pool => {
@@ -330,6 +340,91 @@ export function calculatePcSheet(
   };
 }
 
+// ─── Effects of accepted owners (08) ─────────────────────────────────────────
+
+/**
+ * Server-owned on an accepted owner's `applied`: an effect its option grants. `effect.initiative=proficiency` or `=plusFive`,
+ * `effect.jack=skills` or `=skillsAndInitiative`, and an accepted speed equal to the walking speed,
+ * `effect.walking=fly` or `effect.walking=fly/noMediumOrHeavyArmor`. The sheet derives from the owners that remain, so
+ * a removed owner takes its effect with it and two owners of one effect give it once.
+ */
+export const PC_EFFECT_MARK = "effect.";
+export const pcEffectMark = (effect: "initiative" | "jack" | "walking", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
+export const pcWalkingMark = ({ mode, restriction }: PcWalkingSpeed): string => pcEffectMark("walking", restriction ? `${mode}/${restriction}` : mode);
+
+const WALKING_MODES: readonly string[] = ["climb", "swim", "fly", "burrow"];
+const RESTRICTIONS: readonly string[] = ["noHeavyArmor", "noMediumOrHeavyArmor"];
+
+export interface PcGrantedEffects {
+  initiative: Set<"proficiency" | "plusFive">;
+  jack: Set<"skills" | "skillsAndInitiative">;
+  walking: PcWalkingSpeed[];
+}
+
+/** Every owner the build holds: classes and subclasses, species, background and features. */
+const heldOwners = (build: PcBuild): PcOrigin[] =>
+  [...build.classes.flatMap(entry => [entry.origin, entry.subclass]), build.species, build.background, ...build.features.map(feature => feature.source)]
+    .filter((origin): origin is PcOrigin => origin !== undefined);
+
+/** The effects the build's remaining owners hold. A mark the sheet does not know counts for nothing. */
+export function pcGrantedEffects(build: PcBuild): PcGrantedEffects {
+  const effects: PcGrantedEffects = { initiative: new Set(), jack: new Set(), walking: [] };
+  const walking = new Map<string, PcWalkingSpeed>();
+  for (const mark of heldOwners(build).flatMap(origin => origin.applied ?? [])) {
+    if (!mark.startsWith(PC_EFFECT_MARK)) continue;
+    const [effect, value = ""] = mark.slice(PC_EFFECT_MARK.length).split("=", 2);
+    if (effect === "initiative" && (value === "proficiency" || value === "plusFive")) effects.initiative.add(value);
+    else if (effect === "jack" && (value === "skills" || value === "skillsAndInitiative")) effects.jack.add(value);
+    else if (effect === "walking") {
+      const [mode, restriction] = value.split("/", 2);
+      if (!WALKING_MODES.includes(mode) || (restriction !== undefined && !RESTRICTIONS.includes(restriction))) continue;
+      // The same speed from two owners counts once; an unrestricted one wins over a restricted one.
+      const held = walking.get(mode);
+      if (!held || (held.restriction && (!restriction || restriction === "noHeavyArmor"))) {
+        walking.set(mode, { mode, ...(restriction ? { restriction } : {}) } as PcWalkingSpeed);
+      }
+    }
+  }
+  effects.walking = [...walking.values()];
+  return effects;
+}
+
+/**
+ * Jack of All Trades: the player's own setting wins. Otherwise an accepted owner's mark, the 2014 printing also on
+ * initiative. A class without catalog rules keeps the name rule (a Bard of level 2 or more); a class with them does not.
+ */
+export function pcJackOfAllTrades(build: PcBuild, effects = pcGrantedEffects(build)): "skills" | "skillsAndInitiative" | undefined {
+  if (build.jackOfAllTrades === false) return undefined;
+  if (effects.jack.has("skillsAndInitiative")) return "skillsAndInitiative";
+  if (build.jackOfAllTrades === true || effects.jack.has("skills")) return "skills";
+  return build.classes.some(entry => entry.level >= 2 && pcRulesClass(entry) === "bard") ? "skills" : undefined;
+}
+
+/** A table's entry for a level. A table shorter than the level keeps its last entry. */
+const atLevel = (table: readonly number[], level: number) => level >= 1 && table.length > 0 ? table[Math.min(level, table.length) - 1] : 0;
+
+/**
+ * The character's own speeds before items. The stat block's values are the player's and never change here. Unarmored
+ * Movement adds its class's bonus for that class's own level (never the character level) to the walking speed while no
+ * armor is worn and no shield held, an item or the build's own shield. An accepted walking-relative speed then equals that
+ * walking speed, unless the stat block has its own value for the mode or the character wears armor its restriction bars.
+ */
+export function pcOwnSpeeds(
+  build: PcBuild, own: DnD5eEntityDetails["speeds"], walking: readonly PcWalkingSpeed[], items: readonly PcInventoryRow[], ownShield: boolean,
+): DnD5eEntityDetails["speeds"] {
+  const speeds = { ...own };
+  const worn = pcWornArmor(items);
+  const bonus = Math.max(0, ...build.classes.map(entry => atLevel(entry.rules?.unarmoredMovementByLevel ?? [], entry.level)));
+  if (bonus > 0 && speeds.walk !== undefined && worn.armor.size === 0 && !worn.shield && !ownShield) speeds.walk += bonus;
+  const walk = speeds.walk ?? 0;
+  for (const { mode, restriction } of walking) {
+    if (own[mode] !== undefined || walk <= 0) continue;
+    if (restriction && (worn.armor.has("heavy") || (restriction === "noMediumOrHeavyArmor" && worn.armor.has("medium")))) continue;
+    speeds[mode] = walk;
+  }
+  return speeds;
+}
+
 /** Server-owned on an accepted owner's `applied`: the attunement limit its option grants (`attunement.4`). */
 export const PC_ATTUNEMENT_MARK = "attunement.";
 
@@ -340,8 +435,7 @@ export const PC_ATTUNEMENT_MARK = "attunement.";
  */
 export function pcAttunementLimit(build: PcBuild): number {
   if (build.attunementLimit !== undefined) return build.attunementLimit;
-  const owners = [...build.classes.flatMap(entry => [entry.origin, entry.subclass]), build.species, build.background, ...build.features.map(feature => feature.source)];
-  const granted = owners.flatMap(origin => origin?.applied ?? []).flatMap(mark => {
+  const granted = heldOwners(build).flatMap(origin => origin.applied ?? []).flatMap(mark => {
     const limit = mark.startsWith(PC_ATTUNEMENT_MARK) ? Number(mark.slice(PC_ATTUNEMENT_MARK.length)) : undefined;
     return isPcInteger(limit, 1, PC_LIMITS.combatBonus) ? [limit] : [];
   });

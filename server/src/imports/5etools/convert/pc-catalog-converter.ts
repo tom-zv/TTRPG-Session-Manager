@@ -1066,21 +1066,79 @@ function normalizeDefenses(raw: UpstreamRecord, { row, unsupported }: NormalizeC
   if (defenses.length) metadata.defenses = defenses;
 }
 
+/**
+ * Reviewed rules a sheet calculates (08), by catalog key. Initiative: proficiency from XPHB Alert and Harengon (both
+ * printings), +5 from the 2014 Alert. Jack of All Trades: skills only in XPHB, skills and initiative in the 2014 printing.
+ */
+const CALCULATED_EFFECTS: Readonly<Record<string, Pick<PcCatalogMetadata, "initiative" | "jackOfAllTrades">>> = {
+  "feat:alert|xphb": { initiative: "proficiency" },
+  "feat:alert|phb": { initiative: "plusFive" },
+  "species:harengon|mpmm": { initiative: "proficiency" },
+  "species:harengon|wbtw": { initiative: "proficiency" },
+  "classFeature:jack of all trades|bard|xphb|2|xphb": { jackOfAllTrades: "skills" },
+  "classFeature:jack of all trades|bard|phb|2|phb": { jackOfAllTrades: "skillsAndInitiative" },
+};
+
+/** A flying speed equal to the walking speed that its printing bars in medium or heavy armor (08), by catalog key. */
+const WALKING_SPEED_RESTRICTIONS: Readonly<Record<string, NonNullable<PcCatalogMetadata["walkingSpeeds"]>[number]["restriction"]>> = {
+  "species:aarakocra|mpmm": "noMediumOrHeavyArmor",
+  // A copy of the MPMM Fairy, with its flight rule.
+  "species:faerie|lfl": "noMediumOrHeavyArmor",
+  "species:fairy|mpmm": "noMediumOrHeavyArmor",
+  "species:fairy|wbtw": "noMediumOrHeavyArmor",
+  "species:owlin|scc": "noMediumOrHeavyArmor",
+};
+
+/** Classes whose table's speed bonus applies only without armor or shield (Unarmored Movement, 08), by catalog key. */
+const UNARMORED_MOVEMENT_CLASSES: ReadonlySet<string> = new Set(["class:monk|phb", "class:monk|xphb", "class:monk|wow"]);
+
+/** The class table column of `bonusSpeed` cells, one per class level, or undefined. */
+function bonusSpeedTable(raw: UpstreamRecord): number[] | undefined {
+  for (const group of records(raw.classTableGroups)) {
+    if (!Array.isArray(group.rows) || group.rows.length !== 20 || !group.rows.every(Array.isArray)) continue;
+    const rows = group.rows as unknown[][];
+    const width = Math.max(...rows.map(row => row.length));
+    for (let column = 0; column < width; column += 1) {
+      const cells = rows.map(row => {
+        const cell = row[column];
+        return isRecord(cell) && cell.type === "bonusSpeed" ? integer(cell.value, 0, 999) : undefined;
+      });
+      if (cells.every(cell => cell !== undefined)) return cells as number[];
+    }
+  }
+  return undefined;
+}
+
+function calculatedEffects({ row, unsupported }: NormalizeContext, raw: UpstreamRecord): void {
+  const { metadata } = row.content;
+  Object.assign(metadata, CALCULATED_EFFECTS[row.key]);
+  if (row.kind !== "class" || !UNARMORED_MOVEMENT_CLASSES.has(row.key)) return;
+  const table = bonusSpeedTable(raw);
+  if (table) metadata.unarmoredMovementByLevel = table;
+  else unsupported("Unarmored Movement has no speed bonus table.");
+}
+
 function normalizeMovement(raw: UpstreamRecord, row: PcCatalogImportRow): void {
   const { metadata } = row.content;
   const sizes = strings(raw.size).map(code => SIZE_NAMES[code]).filter(Boolean);
   if (sizes.length) metadata.sizes = sizes;
   const speeds: Record<string, number> = {};
+  const walkingSpeeds: NonNullable<PcCatalogMetadata["walkingSpeeds"]> = [];
   if (typeof raw.speed === "number") speeds.walk = raw.speed;
   if (isRecord(raw.speed)) {
-    for (const mode of ["walk", "climb", "swim", "fly", "burrow"]) {
+    for (const mode of ["walk", "climb", "swim", "fly", "burrow"] as const) {
       const speed = raw.speed[mode];
       const distance = isRecord(speed) ? integer(speed.number, 0, 999) : integer(speed, 0, 999);
       if (distance !== undefined) speeds[mode] = distance;
-      if (speed === true && speeds.walk !== undefined) speeds[mode] = speeds.walk;
+      // `true` is a speed equal to the walking speed: a relation the sheet derives, never a copied number (08).
+      if (speed === true && mode !== "walk") {
+        const restriction = mode === "fly" ? WALKING_SPEED_RESTRICTIONS[row.key] : undefined;
+        walkingSpeeds.push({ mode, ...(restriction ? { restriction } : {}) });
+      }
     }
   }
   if (Object.keys(speeds).length) metadata.speeds = speeds;
+  if (walkingSpeeds.length) metadata.walkingSpeeds = walkingSpeeds;
   const senses: Record<string, number> = {};
   for (const sense of ["darkvision", "blindsight", "tremorsense", "truesight"] as const) {
     const ranges = [raw, ...records(raw.senses)].flatMap(entry => integer(entry[sense], 0, 999) ?? []);
@@ -1844,6 +1902,7 @@ function normalizeRow(
   const equipment = normalizeEquipment(raw);
   if (equipment.length) metadata.equipmentSuggestions = equipment;
   normalizeMovement(raw, row);
+  calculatedEffects(context, raw);
   abilityChoices(raw, context);
   normalizeGroups(raw, context);
   const entries = [
@@ -1927,6 +1986,12 @@ function stripLineageSpeciesGrants(
       const kept = Object.entries(metadata.speeds).filter(([mode, distance]) => !ancestors.some(ancestor => ancestor.metadata.speeds?.[mode] === distance));
       if (kept.length > 0) metadata.speeds = Object.fromEntries(kept);
       else delete metadata.speeds;
+    }
+    if (metadata.walkingSpeeds) {
+      // The species' mode, under its restriction, covers the lineage's copy of it (the Faerie lineages' flight).
+      const kept = metadata.walkingSpeeds.filter(({ mode }) => !ancestors.some(ancestor => ancestor.metadata.walkingSpeeds?.some(other => other.mode === mode)));
+      if (kept.length) metadata.walkingSpeeds = kept;
+      else delete metadata.walkingSpeeds;
     }
     if (metadata.senses) {
       const kept = Object.entries(metadata.senses).filter(([sense, distance]) => !ancestors.some(ancestor => ancestor.metadata.senses?.[sense] === distance));

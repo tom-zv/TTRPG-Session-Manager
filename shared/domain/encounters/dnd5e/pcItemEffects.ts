@@ -132,6 +132,23 @@ export function overruleItemArmorClass(modifiers: readonly PcItemModifier[]): vo
   for (const modifier of ofKind(modifiers, "armorClass")) modifier.overruled = true;
 }
 
+/**
+ * What the character wears for the rules that depend on it (Unarmored Movement, a flying speed barred in medium or heavy
+ * armor): equipped armor by weight (`other` for a homebrew base with no armor category) and whether a shield is held. The
+ * same rows as Armor Class: only an item whose rules the character can see counts.
+ */
+export function pcWornArmor(rows: readonly PcInventoryRow[]): { armor: Set<"light" | "medium" | "heavy" | "other">; shield: boolean } {
+  const armor = new Set<"light" | "medium" | "heavy" | "other">();
+  let shield = false;
+  for (const row of rows) {
+    if (!row.equipped || !isWornForArmorClass(row)) continue;
+    const weight = /^(light|medium|heavy) armor$/.exec(row.rules?.category ?? "")?.[1] as "light" | "medium" | "heavy" | undefined;
+    if (!hasArmorBase(row) && row.rules?.category === "shield") shield = true;
+    else armor.add(weight ?? "other");
+  }
+  return { armor, shield };
+}
+
 export function itemSpeeds(modifiers: readonly PcItemModifier[], own: DnD5eEntityDetails["speeds"]): DnD5eEntityDetails["speeds"] {
   const speeds = { ...own };
   for (const { effect } of ofKind(modifiers, "speed")) speeds[effect.mode] = Math.max(speeds[effect.mode] ?? 0, effect.value);

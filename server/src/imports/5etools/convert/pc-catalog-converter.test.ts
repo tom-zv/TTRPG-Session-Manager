@@ -1580,7 +1580,8 @@ describe("training values by destination (02)", () => {
     expect(weapons("Rogue").find(entry => entry.label === "Whip")).toEqual({ kind: "weapon", value: "whip", label: "Whip", source: "XPHB" });
     for (const name of ["Monk", "Rogue"]) {
       expect(byName(rows, name, "class").content.choices.filter(entry => entry.kind === "manual")).toEqual([]);
-      expect(unsupported.filter(issue => issue.label === byName(rows, name, "class").key)).toEqual([]);
+      // This Monk has no class table, so its missing Unarmored Movement table is reported apart (08).
+      expect(unsupported.filter(issue => issue.label === byName(rows, name, "class").key && !issue.message.startsWith("Unarmored Movement"))).toEqual([]);
     }
   });
 
@@ -2362,5 +2363,85 @@ describe("named counters and existing resource costs", () => {
       expect(row.content.metadata.consumes).toBeUndefined();
       expect(unsupported).toContainEqual({ label: row.key, message: expect.stringMatching(problem) });
     }
+  });
+});
+
+describe("calculated initiative, Jack of All Trades and movement (08)", () => {
+  const empty = { classFiles: [], backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] }, races: { race: [] } };
+  const speedTable = [0, 10, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20, 20, 25, 25, 25, 25, 30, 30, 30];
+  const monkRows = () => speedTable.map((value, index) => [`d${index}`, index, { type: "bonusSpeed", value }]);
+  const monk = (source: string) => ({ name: "Monk", source, hd: { number: 1, faces: 8 }, proficiency: ["str", "dex"],
+    classTableGroups: [{ colLabels: ["Martial Arts", "Points", "Unarmored Movement"], rows: monkRows() }] });
+  const jack = (source: string) => ({ name: "Jack of All Trades", source, className: "Bard", classSource: source, level: 2, entries: ["Half proficiency."] });
+  const plan = (patch: Record<string, unknown>) => buildPcCatalogImportPlan({ ...empty, ...patch } as Parameters<typeof buildPcCatalogImportPlan>[0],
+    createSourceFilter({ exclude: [], includeReprinted: true }));
+  const valid = ({ key, kind, name, content: { metadata, choices } }: PcCatalogImportRow) =>
+    // A stored lineage choice names its variants by reference position, which authoring does not take.
+    expect([key, validatePcCatalogOption({ kind, name, description: "Rules.", metadata, choices: choices.filter(choice => choice.kind !== "lineage") })])
+      .toMatchObject([key, { ok: true }]);
+
+  test("the real XPHB Alert, Jack of All Trades and Monk carry their reviewed rules", () => {
+    const { rows, invalid } = buildPcCatalogImportPlan(pcBuilderRealInputs(), createSourceFilter({ only: ["XPHB"] }));
+    expect(invalid).toEqual([]);
+    expect(byName(rows, "Alert", "feat").content.metadata.initiative).toBe("proficiency");
+    expect(byName(rows, "Jack of All Trades").content.metadata.jackOfAllTrades).toBe("skills");
+    expect(byName(rows, "Monk", "class").content.metadata.unarmoredMovementByLevel).toEqual(speedTable);
+    // A feat or feature without a reviewed rule gets none of them.
+    for (const row of rows.filter(entry => !["Alert", "Jack of All Trades", "Monk"].includes(entry.name))) {
+      expect([row.name, row.content.metadata.initiative, row.content.metadata.jackOfAllTrades, row.content.metadata.unarmoredMovementByLevel])
+        .toEqual([row.name, undefined, undefined, undefined]);
+    }
+  });
+
+  test("each printing keys its own rule: PHB Alert adds +5, Harengon proficiency, the 2014 Jack also covers initiative", () => {
+    const { rows, invalid } = plan({
+      feats: { feat: [{ name: "Alert", source: "PHB", entries: ["+5 to initiative."] }, { name: "Alert", source: "XPHB", entries: ["Proficiency."] }] },
+      races: { race: ["MPMM", "WBtW"].map(source => ({ name: "Harengon", source, size: ["M"], speed: 30, entries: ["Hare-Trigger."] })) },
+      classFiles: [{ file: "class/bard.json", data: { classFeature: [jack("PHB"), jack("XPHB")] } }],
+    });
+    expect(invalid).toEqual([]);
+    const effects = rows.map(row => [row.key, row.content.metadata.initiative ?? row.content.metadata.jackOfAllTrades]);
+    expect(effects).toEqual(expect.arrayContaining([
+      ["feat:alert|phb", "plusFive"], ["feat:alert|xphb", "proficiency"],
+      ["species:harengon|mpmm", "proficiency"], ["species:harengon|wbtw", "proficiency"],
+      ["classFeature:jack of all trades|bard|phb|2|phb", "skillsAndInitiative"], ["classFeature:jack of all trades|bard|xphb|2|xphb", "skills"],
+    ]));
+    expect(effects).toHaveLength(6);
+    rows.forEach(valid);
+  });
+
+  test("a speed equal to the walking speed is a relation with its printing's restriction, never a copied number", () => {
+    const { rows, invalid } = plan({ races: {
+      race: [
+        { name: "Owlin", source: "SCC", size: ["M"], speed: { walk: 30, fly: true }, entries: ["Flight."] },
+        { name: "Tabaxi", source: "MPMM", size: ["M"], speed: { walk: 30, climb: true }, entries: ["Claws."] },
+        { name: "Aarakocra", source: "PHB", size: ["M"], speed: { walk: 25, fly: 50 }, entries: ["Flight."] },
+      ],
+      subrace: [{ name: "Snowy", raceName: "Owlin", raceSource: "SCC", source: "SCC", speed: { walk: 30, fly: true }, entries: ["White."] }],
+    } });
+    expect(invalid).toEqual([]);
+    const owlin = byName(rows, "Owlin", "species");
+    expect(owlin.content.metadata).toMatchObject({ speeds: { walk: 30 }, walkingSpeeds: [{ mode: "fly", restriction: "noMediumOrHeavyArmor" }] });
+    expect(byName(rows, "Tabaxi", "species").content.metadata).toMatchObject({ speeds: { walk: 30 }, walkingSpeeds: [{ mode: "climb" }] });
+    // A fixed flying speed stays a number.
+    expect(byName(rows, "Aarakocra", "species").content.metadata).toMatchObject({ speeds: { walk: 25, fly: 50 } });
+    expect(byName(rows, "Aarakocra", "species").content.metadata.walkingSpeeds).toBeUndefined();
+    // The lineage's copy of its species' flight, unrestricted in its own row, adds nothing that would escape the restriction.
+    const snowy = rows.find(row => row.kind === "lineage")!;
+    expect(snowy.content.metadata.walkingSpeeds).toBeUndefined();
+    rows.forEach(valid);
+  });
+
+  test("Unarmored Movement reads the reviewed Monk printings' speed column; any other class with one gets nothing", () => {
+    const other = { ...monk("XPHB"), name: "Runner" };
+    const bare = { ...monk("PHB"), classTableGroups: [] };
+    const { rows, unsupported } = plan({ classFiles: [
+      { file: "class/monk.json", data: { class: [monk("XPHB"), bare, other] } },
+    ] });
+    expect(rows.find(row => row.key === "class:monk|xphb")?.content.metadata.unarmoredMovementByLevel).toEqual(speedTable);
+    expect(rows.find(row => row.key === "class:runner|xphb")?.content.metadata.unarmoredMovementByLevel).toBeUndefined();
+    expect(rows.find(row => row.key === "class:monk|phb")?.content.metadata.unarmoredMovementByLevel).toBeUndefined();
+    expect(unsupported).toContainEqual({ label: "class:monk|phb", message: "Unarmored Movement has no speed bonus table." });
+    rows.forEach(valid);
   });
 });

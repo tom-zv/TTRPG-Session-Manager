@@ -2,7 +2,9 @@ import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost } from "../../domain/dnd5e/item.js";
-import type { PcCatalogBranch, PcCatalogDefense, PcCatalogKind, PcCatalogOrigin, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcastingRules } from "../pcCatalog/types.js";
+import type {
+  PcCatalogBranch, PcCatalogDefense, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcastingRules, PcProgressionTable,
+} from "../pcCatalog/types.js";
 
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
 
@@ -87,9 +89,13 @@ export interface PcClass {
   /**
    * Rules copied from the class and subclass at acquisition. While present, the class name and
    * `rulesClass` decide nothing. Each block is server-owned while its class or subclass links the
-   * catalog; a custom one is typed by the user.
+   * catalog; a custom one is typed by the user. `unarmoredMovementByLevel` is the bonus to walking speed by this class's
+   * own level while the character wears no armor and holds no shield (08).
    */
-  rules?: { spellcasting?: PcCatalogSpellcastingRules; subclassSpellcasting?: PcCatalogSpellcastingRules; arcaneRecovery?: boolean };
+  rules?: {
+    spellcasting?: PcCatalogSpellcastingRules; subclassSpellcasting?: PcCatalogSpellcastingRules; arcaneRecovery?: boolean;
+    unarmoredMovementByLevel?: PcProgressionTable;
+  };
   rulesClass?: PcRulesClass;
   /** Class/subclass table, indexed by level minus one. */
   preparedByLevel?: number[];
@@ -151,6 +157,8 @@ export interface PcCalculatedModifier {
   rank: PcRank;
   proficiency: number;
   adjustment: number;
+  /** A fixed bonus an accepted owner grants, such as the 2014 Alert's +5 to initiative (08). Included in `derived`. */
+  granted?: number;
   /** Included in `derived`. */
   items?: PcItemBonus[];
   conditional: PcConditionalBonus[];
@@ -402,8 +410,13 @@ export interface PcBuild {
   attacks: PcAttack[];
   skills: Partial<Record<PcSkill, PcModifierInput>>;
   saves: Partial<Record<PcAbility, PcModifierInput>>;
+  /**
+   * The player's own Jack of All Trades setting. Unset, an accepted owner's `effect.jack` mark gives it (08), and a class
+   * without catalog rules still gets it by name as a Bard of level 2 or more.
+   */
   jackOfAllTrades?: boolean;
   proficiencyOverride?: number;
+  /** The player's own values. Accepted owners' `effect.initiative` marks add their rank or bonus beside them (08). */
   initiative?: PcModifierInput;
   passivePerceptionOverride?: number | null;
   /**
@@ -612,6 +625,8 @@ export interface PcSheet {
   refreshIssues?: PcFieldIssue[];
 }
 
+export type PcWalkingSpeed = NonNullable<PcCatalogMetadata["walkingSpeeds"]>[number];
+
 /** The entity fields an acquired option can change. */
 export type PcAcquireEntity = Pick<DnD5eEntityDetails, "abilityScores" | "speeds" | "senses" | PcCatalogDefense>;
 
@@ -625,6 +640,8 @@ export type PcBuildPatch =
   /** `rank`: Expertise in a tool the character holds (`toolExpertise`), else proficiency. */
   | { kind: "training"; list: keyof PcBuild["training"]; value: string; rank?: "expertise" }
   | { kind: "speed"; mode: string; distance: number }
+  /** A speed equal to the current walking speed, unusable under its restriction (08). */
+  | { kind: "speed"; mode: PcWalkingSpeed["mode"]; relativeTo: "walk"; restriction?: PcWalkingSpeed["restriction"] }
   | { kind: "sense"; sense: string; distance: number; mode?: "absolute" | "add"; grantId?: string; conditionNote?: string }
   | { kind: "defense"; category: PcCatalogDefense; value: string; conditionNote?: string; grantId?: string; choice?: string; branch?: PcCatalogBranch }
   | { kind: "abilityIncrease"; ability: PcAbility; amount: number; mark: string }

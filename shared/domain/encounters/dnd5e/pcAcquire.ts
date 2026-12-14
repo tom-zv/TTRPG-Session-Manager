@@ -1,5 +1,5 @@
 import type {
-  PcCatalogChoice, PcCatalogDefense, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting, PcCatalogValue,
+  PcCatalogChoice, PcCatalogDefense, PcCatalogKind, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting, PcCatalogValue,
 } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildOrigin, PcBuildPatch, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection,
@@ -8,7 +8,9 @@ import type {
 import type { DnD5eEntityDetails } from "./entity.js";
 import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
-import { calculatePcSheet, initialPcPlayState, PC_ATTUNEMENT_MARK, PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
+import {
+  calculatePcSheet, initialPcPlayState, PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_LIMITS, PC_SKILL_ABILITIES, pcEffectMark, pcWalkingMark,
+} from "./pcSheet.js";
 import {
   PC_TRAINING_LISTS, pcFixedIdentity, pcHeldIdentity, pcHoldsExpertise, pcHoldsTraining, pcLegacyChoiceCategory, pcSaveOf, pcSkillOf,
   pcTrainingIdentity, pcTrainingKey, pcTypedAnswer, pcTypedFallback, pcTypedTraining, type PcTrainingCategory, type PcTrainingList,
@@ -177,13 +179,19 @@ function hasRules(entry: PcClass, block: "spellcasting" | "subclassSpellcasting"
   return entry.rules?.subclassSpellcasting !== undefined || (!entry.rules && isCaster(withoutSubclass(entry)));
 }
 
-function withRules(entry: PcClass, block: "spellcasting" | "subclassSpellcasting", spellcasting: PcCatalogSpellcasting | undefined, arcaneRecovery?: boolean): PcClass {
+/** The class block also carries the class's own capabilities: Arcane Recovery (06) and Unarmored Movement (08). */
+function withRules(
+  entry: PcClass, block: "spellcasting" | "subclassSpellcasting", spellcasting: PcCatalogSpellcasting | undefined,
+  { arcaneRecovery, unarmoredMovementByLevel }: Pick<PcCatalogMetadata, "arcaneRecovery" | "unarmoredMovementByLevel"> = {},
+): PcClass {
   const rules = { ...entry.rules };
   if (spellcasting) rules[block] = spellcasting;
   else delete rules[block];
   if (block === "spellcasting") {
     if (arcaneRecovery) rules.arcaneRecovery = true;
     else delete rules.arcaneRecovery;
+    if (unarmoredMovementByLevel) rules.unarmoredMovementByLevel = [...unarmoredMovementByLevel];
+    else delete rules.unarmoredMovementByLevel;
   }
   return { ...entry, rules };
 }
@@ -197,7 +205,7 @@ const ANY_ENTITY: Parameters<typeof calculatePcSheet>[0] = { ac: 10, abilityScor
 const CONSUMES = "consumes.";
 const UNLINKED = "unlinked.";
 export function pcWithFeatureMarks(origin: PcOrigin, detail: PcCatalogOptionDetail): PcOrigin {
-  const source = pcWithAttunementMark(origin, detail);
+  const source = pcWithOptionMarks(origin, detail);
   const kept = (source.applied ?? []).filter(mark => !mark.startsWith(CONSUMES));
   const costs = detail.metadata.consumes ?? [];
   if (!costs.length && kept.length === (source.applied ?? []).length) return source;
@@ -1074,7 +1082,8 @@ export const PC_AWARD_MARK = "award.";
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
   || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED)
-  || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK);
+  || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
+  || mark.startsWith(PC_EFFECT_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
 export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;
@@ -1198,13 +1207,22 @@ export function pcWithCarriedRanks(
 }
 
 /**
- * An owner's origin with its option's attunement limit as its one `attunement.<limit>` mark (15), or none when the option
- * grants no limit. The sheet reads the greatest held mark (`pcAttunementLimit`), so the limit goes with its owner.
+ * An owner's origin with the marks of what its option grants while held: its attunement limit as its one
+ * `attunement.<limit>` mark (15), and its initiative and Jack of All Trades as `effect.initiative=` and `effect.jack=` marks
+ * (08), or none when the option grants none. The sheet reads the held marks (`pcAttunementLimit`, `pcGrantedEffects`), so
+ * each goes with its owner. A speed equal to the walking speed is accepted by its own line; its mark stays only while
+ * the option still grants that speed with that restriction.
  */
-export function pcWithAttunementMark<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
-  const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK));
-  const { attunementLimit } = option.metadata;
-  const applied = attunementLimit === undefined ? kept : [...kept, `${PC_ATTUNEMENT_MARK}${attunementLimit}`];
+export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
+  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds } = option.metadata;
+  const walking = new Set((walkingSpeeds ?? []).map(pcWalkingMark));
+  const automatic = pcEffectMark("initiative", ""), jack = pcEffectMark("jack", "");
+  const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !mark.startsWith(automatic) && !mark.startsWith(jack)
+    && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)));
+  const applied = [
+    ...kept, ...attunementLimit === undefined ? [] : [`${PC_ATTUNEMENT_MARK}${attunementLimit}`],
+    ...initiative ? [pcEffectMark("initiative", initiative)] : [], ...jackOfAllTrades ? [pcEffectMark("jack", jackOfAllTrades)] : [],
+  ];
   if (applied.length === (origin.applied ?? []).length && applied.every((mark, index) => mark === origin.applied?.[index])) return origin;
   const next: T = { ...origin, applied };
   if (applied.length === 0) delete next.applied;
@@ -1772,6 +1790,14 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       present: mark !== undefined ? applied.includes(mark) || current === distance : current !== undefined && current >= distance,
     });
   }
+  // A speed equal to the walking speed is a relation the sheet derives while the line's mark is held (08).
+  for (const relation of metadata.walkingSpeeds ?? []) {
+    const barred = relation.restriction === "noHeavyArmor" ? "heavy armor" : relation.restriction ? "medium or heavy armor" : undefined;
+    add("speed", `${relation.mode}.walking`, `${titleCase(relation.mode)} speed equal to walking speed${barred ? ` (not in ${barred})` : ""}`, {
+      apply: { kind: "speed", mode: relation.mode, relativeTo: "walk", ...(relation.restriction ? { restriction: relation.restriction } : {}) },
+      present: applied.includes(pcWalkingMark(relation)),
+    });
+  }
   const traits = applied.flatMap(readTrait);
   const addTrait = (apply: Trait, detail: string, level?: number) => {
     if (apply.grantId && replaced.has(apply.grantId)) return;
@@ -2218,7 +2244,7 @@ export function applyAcquireLines(
         editClass(entry => ({ ...entry, hitDie: apply.hitDie }));
         break;
       case "classRules":
-        editClass(entry => withRules(entry, apply.block, apply.spellcasting, option.metadata.arcaneRecovery));
+        editClass(entry => withRules(entry, apply.block, apply.spellcasting, option.metadata));
         break;
       case "save":
         // A half rank set by hand comes back when the grant goes (15-R9).
@@ -2247,6 +2273,15 @@ export function applyAcquireLines(
         break;
       }
       case "speed":
+        if ("relativeTo" in apply) {
+          // One mark per mode on its owner; the stat block keeps its own value, which wins over the derived one.
+          const mark = pcWalkingMark(apply);
+          const mode = pcEffectMark("walking", apply.mode);
+          if (owner) build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [
+            ...(origin.applied ?? []).filter(entry => entry !== mode && !entry.startsWith(`${mode}/`)), mark,
+          ] }));
+          break;
+        }
         entity = { ...entity, speeds: { ...entity.speeds, [apply.mode]: apply.distance } };
         if (owner && apply.mode === "walk" && (option.kind === "species" || option.kind === "lineage")) {
           const mark = `speed.walk.${apply.distance}`;
@@ -2351,7 +2386,7 @@ export function applyAcquireLines(
   }
   if (owner) build = pcWithOwnershipMarks(build, owner, prior, appliedLines.filter(line => pcTrainingMark(line.apply) !== undefined));
   // The option's attunement limit is its owner's while held (15). An owner of another option is never marked.
-  if (owner && pcOriginAt(build, owner)?.catalogId === option.id) build = updateOwnerOrigin(build, owner, origin => pcWithAttunementMark(origin, option));
+  if (owner && pcOriginAt(build, owner)?.catalogId === option.id) build = updateOwnerOrigin(build, owner, origin => pcWithOptionMarks(origin, option));
   // A casting ability answered after the option's own spell source was made (its spells added before the answer) reaches
   // that source, which had none: with or without lines, so the answer alone repairs it. An ability the source holds stays.
   const answered = castingChoice && selectionsOf(castingChoice, selections).length > 0;
@@ -2384,7 +2419,7 @@ const refreshedOrigin = (option: PcCatalogOptionDetail, { applied, custom }: PcO
 
 /** A held class, subclass, species or background at its option's current version, with its stored answers or the ones that still fit (`choices`). */
 const refreshedBuildOrigin = (option: PcCatalogOptionDetail, origin: PcBuildOrigin, choices?: PcFeatureChoice[]): PcBuildOrigin =>
-  pcWithAttunementMark({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: origin.catalogId === undefined ? [] : choices ?? origin.choices }, option);
+  pcWithOptionMarks({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: origin.catalogId === undefined ? [] : choices ?? origin.choices }, option);
 
 /** The player's own text stays in `paragraphs`, beside the new acquired text. */
 function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]): PcFeature {
@@ -2437,7 +2472,7 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
     case "class":
       return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
         const refreshed = { ...entry, origin: refreshedBuildOrigin(option, entry.origin, choices), hitDie: metadata.hitDie?.faces ?? entry.hitDie };
-        return !metadata.spellcasting && castsBySubclassName(entry) ? refreshed : withRules(refreshed, "spellcasting", metadata.spellcasting, metadata.arcaneRecovery);
+        return !metadata.spellcasting && castsBySubclassName(entry) ? refreshed : withRules(refreshed, "spellcasting", metadata.spellcasting, metadata);
       }));
     case "subclass":
       return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {

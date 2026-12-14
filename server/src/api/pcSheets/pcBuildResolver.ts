@@ -14,7 +14,7 @@ import {
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
-  pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithAttunementMark, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
+  pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
   isPcBranchChoice, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -170,14 +170,20 @@ function withOwnedRules(entry: PcClass, previous: PcClass | undefined): PcClass 
   };
   const spellcasting = block("spellcasting", entry.origin, previous?.origin);
   const subclassSpellcasting = block("subclassSpellcasting", entry.subclass, previous?.subclass);
-  const arcaneRecovery = entry.origin.catalogId === undefined ? entry.rules?.arcaneRecovery
-    : previous?.origin.catalogId === entry.origin.catalogId && previous.rules?.arcaneRecovery;
+  // The class's own capabilities (Arcane Recovery, Unarmored Movement) follow the class block.
+  const capability = <K extends "arcaneRecovery" | "unarmoredMovementByLevel">(key: K) => entry.origin.catalogId === undefined ? entry.rules?.[key]
+    : previous?.origin.catalogId === entry.origin.catalogId ? previous.rules?.[key] : undefined;
+  const arcaneRecovery = capability("arcaneRecovery");
+  const unarmoredMovementByLevel = capability("unarmoredMovementByLevel");
   const ruled = entry.origin.catalogId === undefined ? entry.rules !== undefined
     : previous?.origin.catalogId === entry.origin.catalogId && previous.rules !== undefined;
   const next = { ...entry };
   delete next.rules;
   return ruled || subclassSpellcasting
-    ? { ...next, rules: { ...(spellcasting ? { spellcasting } : {}), ...(subclassSpellcasting ? { subclassSpellcasting } : {}), ...(arcaneRecovery ? { arcaneRecovery } : {}) } }
+    ? { ...next, rules: {
+      ...(spellcasting ? { spellcasting } : {}), ...(subclassSpellcasting ? { subclassSpellcasting } : {}), ...(arcaneRecovery ? { arcaneRecovery } : {}),
+      ...(unarmoredMovementByLevel ? { unarmoredMovementByLevel } : {}),
+    } }
     : next;
 }
 
@@ -356,7 +362,7 @@ export class BuildResolver {
     await this.typedMarks(resolved, held, path);
     // A newly linked one holds its option's attunement limit at once, request or not (15-R1).
     const detail = held ? null : await this.option(catalogId);
-    return { ...detail ? pcWithAttunementMark(resolved, detail) : resolved, catalogId, choices: held?.catalogId !== undefined ? held.choices : [] };
+    return { ...detail ? pcWithOptionMarks(resolved, detail) : resolved, catalogId, choices: held?.catalogId !== undefined ? held.choices : [] };
   }
 
   /**
