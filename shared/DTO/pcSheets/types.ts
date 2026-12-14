@@ -388,6 +388,8 @@ export interface PcBuild {
   advancement: "xp" | "milestone";
   progressionNotes?: string;
   training: { armor: string[]; weapons: string[]; tools: string[]; languages: string[] };
+  /** Tools (names in `training.tools`) at Expertise. A tool's proficiency stays in `training.tools`. */
+  toolExpertise?: string[];
   story: PcStory;
   features: PcFeature[];
   spellSources: PcSpellSource[];
