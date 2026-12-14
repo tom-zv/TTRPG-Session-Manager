@@ -1452,4 +1452,39 @@ describe("training an owner dropped outside a change plan (02-R5)", () => {
     expect(pcWithoutReleasedTraining(held, ["expertise.skill:stealth"], new Set()).skills.stealth?.rank).toBe("proficient");
     expect(pcWithoutReleasedTraining(held, ["skill:stealth"], undefined)).toBe(held);
   });
+
+  test("leaves the build as it was for a tool Expertise it does not hold (02-R21)", () => {
+    const held = build({ training: { armor: [], weapons: [], tools: ["Drum", "Lute"], languages: [] }, toolExpertise: ["Lute"] });
+    expect(pcWithoutReleasedTraining(held, ["expertise.tool:drum"], new Set())).toBe(held);
+    expect(pcWithoutReleasedTraining(build({ training: { armor: [], weapons: [], tools: ["Drum"], languages: [] } }), ["expertise.tool:drum"], new Set()))
+      .not.toHaveProperty("toolExpertise");
+    expect(pcWithoutReleasedTraining(held, ["expertise.tool:lute"], new Set()).toolExpertise).toBeUndefined();
+  });
+});
+
+describe("a proficiency an owner still claims apart from its answers (Q39, 02-R22)", () => {
+  const sage = option(760, "background", "Sage", { metadata: { proficiencies: [{ kind: "tool", value: "lute", label: "Lute" }] } });
+  const lore = option(761, "feat", "Lore", { metadata: { proficiencies: [{ kind: "skill", value: "arcana", label: "Arcana" }] } });
+  const catalog = new Map([sage, lore].map(entry => [entry.id, entry]));
+  const held = (features: PcFeature[] = []): State => ({
+    build: withClasses([], {
+      background: { ...pcBuildOrigin(sage), applied: ["claim.skill:arcana", "claim.tool:drum"] }, features,
+      skills: { arcana: { rank: "proficient" } }, training: { armor: [], weapons: [], tools: ["Lute", "Drum"], languages: [] },
+    }),
+    entity: ENTITY, play: initialPcPlayState(),
+  });
+
+  test("goes with its owner", () => {
+    const result = plan(held(), { kind: "background" }, catalog);
+    expect(result.build.skills.arcana?.rank ?? "none").toBe("none");
+    expect(result.build.training.tools).toEqual([]);
+    expect(labels(result.removes, "training")).toEqual(expect.arrayContaining(["Arcana", "Drum", "Lute"]));
+  });
+
+  test("stays while another owner claims it", () => {
+    const feat: PcFeature = { id: "feature-lore" as PcFeatureId, name: "Lore", category: "feat", source: { name: "Lore", catalogId: lore.id }, choices: [], paragraphs: [] };
+    const result = plan(held([feat]), { kind: "background" }, catalog);
+    expect(result.build.skills.arcana?.rank).toBe("proficient");
+    expect(result.build.training.tools).toEqual([]);
+  });
 });

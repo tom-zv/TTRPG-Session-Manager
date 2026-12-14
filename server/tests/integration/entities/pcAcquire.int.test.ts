@@ -961,6 +961,172 @@ describe('a partial background retake (Q39)', () => {
   });
 });
 
+describe('a partial background retake judges each contribution (Q39, 02-R20–R22)', () => {
+  const pick = (key: string, ...values: { key: string; label: string }[]): PcFeatureChoice => ({ key, selections: values });
+  const [drum, arcana] = [{ key: 'tool:drum', label: 'Drum' }, { key: 'skill:arcana', label: 'Arcana' }];
+  const note = 'choice.story.Raised by bards';
+  type Made = Awaited<ReturnType<typeof setup>>;
+  /** Busker: +2 STR, a fixed Lute, one typed instrument, a Drum or Arcana pick at Expertise, and a free note. */
+  const busker = async ({ create, detail }: Made) => detail((await create({ kind: 'background', name: 'Busker', description: 'Plays for coin.',
+    metadata: { abilityIncreases: [{ ability: 'str', amount: 2 }], proficiencies: [{ kind: 'tool', value: 'lute', label: 'Lute', grantId: 'lute' }] },
+    choices: [
+      { key: 'other', label: 'One instrument', kind: 'manual', text: 'Any instrument.', training: { kind: 'tool', count: 1 } },
+      { key: 'expert', label: 'A craft at Expertise', kind: 'proficiency', count: 1, values: [
+        { value: 'tool:drum', label: 'Drum', category: 'tool', rank: 'expertise' }, { value: 'skill:arcana', label: 'Arcana', category: 'skill', rank: 'expertise' },
+      ] },
+      { key: 'story', label: 'Your story', kind: 'manual', text: 'Where you learned.' },
+    ],
+  })).id);
+  /** A second source of Arcana and Drum. */
+  const loreborn = async ({ create, detail }: Made) => detail((await create({ kind: 'species', name: 'Loreborn', description: 'Remembers.',
+    metadata: { proficiencies: [{ kind: 'skill', value: 'arcana', label: 'Arcana' }, { kind: 'tool', value: 'drum', label: 'Drum' }] } })).id);
+  const acquire = async (made: Made, option: PcCatalogOptionDetail, sheet: PcSheet, build: PcBuild, selections: PcFeatureChoice[] = []) => {
+    const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel: 1, selections }).lines
+      .filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+    await made.save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, selections, keys }] }, made.owner.token).expect(200);
+    return made.read();
+  };
+  /** The background taken with STR, Lute, the note, and either the typed instrument or the `expert` pick. */
+  const take = (made: Made, option: PcCatalogOptionDetail, sheet: PcSheet, { typed, expert }: { typed?: string; expert?: { key: string; label: string } }) =>
+    acquire(made, option, sheet, { ...sheet.build, background: { ...pcBuildOrigin(option), applied: [note, ...typed ? [`choice.other.${typed}`] : []] } },
+      expert ? [pick('expert', expert)] : []);
+  /** The same background sent with its marks, answers and tool Expertise cleared, scores unchanged: what it keeps. */
+  const cleared = async (made: Made, sheet: PcSheet, kept: Partial<PcBuild>) => {
+    const build: PcBuild = { ...sheet.build, background: { ...sheet.build.background!, applied: [], choices: [] }, ...kept };
+    if (!('toolExpertise' in kept)) delete build.toolExpertise;
+    await made.save({ expectedRevision: sheet.revisions.build, build, entity: { abilityScores: sheet.entity.abilityScores } }, made.owner.token).expect(200);
+    return made.read();
+  };
+  const edit = async (made: Made, sheet: PcSheet, patch: Partial<PcBuild>) => {
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, ...patch } }, made.owner.token).expect(200);
+    return made.read();
+  };
+  const clear = async (made: Made, ref: 'background' | 'species', ...options: PcCatalogOptionDetail[]) => {
+    const sheet = await made.read();
+    const removal = resolveChangePlan(sheet, { kind: ref }, new Map(options.map(option => [option.id, option])));
+    await made.save({ expectedRevision: sheet.revisions.build, build: removal.build, entity: removal.entity }, made.owner.token).expect(200);
+    return made.read();
+  };
+  const marks = async (made: Made) => [...(await made.stored())?.build.background?.applied ?? []].sort();
+  const tools = (sheet: PcSheet) => [...sheet.build.training.tools].sort();
+  const expertOpen = (option: PcCatalogOptionDetail, sheet: PcSheet) => resolveAcquirePlan(option, { build: sheet.build, entity: sheet.entity, characterLevel: 1 })
+    .lines.some(line => line.key === `${option.id}:training:choice.expert` && line.unticked === 'choice');
+
+  test('02-R20: a released typed instrument leaves its answer mark and reopens it, the note stays, and a Drum set by hand later stays', async () => {
+    const made = await setup();
+    const option = await busker(made);
+    const taken = await take(made, option, await made.read(), { typed: 'Drum' });
+    expect(tools(taken)).toEqual(['Drum', 'Lute']);
+    expect(await marks(made)).toEqual(['choice.other.Drum', note, 'fixed.str', 'grant.lute']);
+
+    const released = await cleared(made, taken, { training: { ...taken.build.training, tools: ['Lute'] } });
+    expect(tools(released)).toEqual(['Lute']);
+    // No answer and no decline: the typed choice is open again, and the note and the retained grants stay.
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute']);
+    // Unchanged and cleared-marks resends change nothing.
+    await made.save({ expectedRevision: released.revisions.build, build: released.build }, made.owner.token).expect(200);
+    const resent = await cleared(made, await made.read(), {});
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute']);
+
+    const manual = await edit(made, resent, { training: { ...resent.build.training, tools: ['Lute', 'Drum'] } });
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute']);
+    expect(manual.build.background?.applied ?? []).not.toContain('choice.other.Drum');
+    expect(tools(await clear(made, 'background', option))).toEqual(['Drum']);
+  });
+
+  test('02-R21: with Drum held before, giving up only the Drum Expertise reopens the pick, and Expertise restored by hand survives removal', async () => {
+    const made = await setup();
+    const option = await busker(made);
+    const blank = await made.read();
+    const own = await edit(made, blank, { training: { ...blank.build.training, tools: ['Drum'] } });
+    const taken = await take(made, option, own, { expert: drum });
+    expect(taken.build.toolExpertise).toEqual(['Drum']);
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute', 'prior.training:choice.expert.tool:drum']);
+
+    const released = await cleared(made, taken, {});
+    expect(tools(released)).toEqual(['Drum', 'Lute']);
+    expect(released.build.toolExpertise).toBeUndefined();
+    expect(released.build.background?.choices).toEqual([]);
+    // The Drum is the character's own: no decline, no claim.
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute']);
+    expect(expertOpen(option, released)).toBe(true);
+
+    const manual = await edit(made, released, { toolExpertise: ['Drum'] });
+    expect(manual.build.toolExpertise).toEqual(['Drum']);
+    const after = await clear(made, 'background', option);
+    expect(tools(after)).toEqual(['Drum']);
+    expect(after.build.toolExpertise).toEqual(['Drum']);
+  });
+
+  test('02-R21: a Drum the pick gave, kept without its Expertise, stays the background\'s claim and goes with it', async () => {
+    const made = await setup();
+    const option = await busker(made);
+    const taken = await take(made, option, await made.read(), { expert: drum });
+    expect(tools(taken)).toEqual(['Drum', 'Lute']);
+    const released = await cleared(made, taken, {});
+    expect(released.build.background?.choices).toEqual([]);
+    expect(await marks(made)).toEqual([note, 'claim.tool:drum', 'fixed.str', 'grant.lute']);
+    expect(expertOpen(option, released)).toBe(true);
+    expect(tools(await clear(made, 'background', option))).toEqual([]);
+  });
+
+  test('02-R22: an Arcana the pick gave, kept at proficient, is released with the background; held before, it stays', async () => {
+    for (const before of [false, true]) {
+      const made = await setup();
+      const option = await busker(made);
+      const blank = await made.read();
+      const start = before ? await edit(made, blank, { skills: { arcana: { rank: 'proficient' } } }) : blank;
+      const taken = await take(made, option, start, { expert: arcana });
+      expect(taken.build.skills.arcana?.rank).toBe('expertise');
+
+      const released = await cleared(made, taken, { skills: { ...taken.build.skills, arcana: { rank: 'proficient' } } });
+      expect(released.build.skills.arcana?.rank).toBe('proficient');
+      expect(released.build.background?.choices).toEqual([]);
+      expect(await marks(made)).toEqual([note, ...before ? [] : ['claim.skill:arcana'], 'fixed.str', 'grant.lute']);
+      expect(expertOpen(option, released)).toBe(true);
+      // An unchanged resend keeps the claim.
+      await made.save({ expectedRevision: released.revisions.build, build: released.build }, made.owner.token).expect(200);
+      expect(await marks(made)).toEqual([note, ...before ? [] : ['claim.skill:arcana'], 'fixed.str', 'grant.lute']);
+
+      const after = await clear(made, 'background', option);
+      expect(after.build.skills.arcana?.rank ?? 'none').toBe(before ? 'proficient' : 'none');
+    }
+  });
+
+  test('02-R22: a second source keeps the Arcana and Drum the background still claims; each goes with its last owner', async () => {
+    const made = await setup();
+    const [option, species] = [await busker(made), await loreborn(made)];
+    const arcaneTaken = await take(made, option, await made.read(), { expert: arcana });
+    const released = await cleared(made, arcaneTaken, { skills: { ...arcaneTaken.build.skills, arcana: { rank: 'proficient' } } });
+    expect(await marks(made)).toEqual([note, 'claim.skill:arcana', 'fixed.str', 'grant.lute']);
+    // Loreborn adds Drum and finds Arcana claimed by the background: both are its own too.
+    const both = await acquire(made, species, released, { ...released.build, species: pcBuildOrigin(species) });
+    expect(both.build.species?.applied ?? []).toEqual([]);
+    expect(tools(both)).toEqual(['Drum', 'Lute']);
+
+    const withoutBackground = await clear(made, 'background', option, species);
+    expect(withoutBackground.build.skills.arcana?.rank).toBe('proficient');
+    expect(tools(withoutBackground)).toEqual(['Drum']);
+    const withoutSpecies = await clear(made, 'species', species);
+    expect(withoutSpecies.build.skills.arcana?.rank ?? 'none').toBe('none');
+    expect(tools(withoutSpecies)).toEqual([]);
+  });
+
+  test('02-R22: the pick taken anew owns its Arcana again, without the claim, and goes with the background', async () => {
+    const made = await setup();
+    const option = await busker(made);
+    const taken = await take(made, option, await made.read(), { expert: arcana });
+    const released = await cleared(made, taken, { skills: { ...taken.build.skills, arcana: { rank: 'proficient' } } });
+    expect(await marks(made)).toContain('claim.skill:arcana');
+
+    const again = await acquire(made, option, released, released.build, [pick('expert', arcana)]);
+    expect(again.build.skills.arcana?.rank).toBe('expertise');
+    expect(again.build.background?.choices).toEqual([pick('expert', arcana)]);
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute']);
+    expect((await clear(made, 'background', option)).build.skills.arcana?.rank ?? 'none').toBe('none');
+  });
+});
+
 describe('a class\'s answers live on the class (10cut-A2)', () => {
   test('a class feature that makes the class its spell source copies none of them: a player reads no hidden pick through it, and saving the read back keeps the class\'s answer', async () => {
     const { owner, save, read, stored, create, detail, hide, createSpell } = await setup();

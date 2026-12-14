@@ -4,10 +4,10 @@ import type {
   PcAbility, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
-  detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
+  detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcClaimedTraining, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
   sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
-import { pcHeldIdentity, pcSkillOf } from "./pcTraining.js";
+import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
 import { calculatePcSheet, PC_LIMITS } from "./pcSheet.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "./playerCharacter.js";
@@ -694,11 +694,30 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
     lists.set(list, values);
   };
   others?.tools.forEach(tool => add("tools", tool));
+  /** A `claim.` mark's training (Q39): an owner keeps it apart from its answers. */
+  const claim = (identity: string) => {
+    const rank = identity.startsWith("expertise.");
+    const [category, ...rest] = (rank ? identity.slice("expertise.".length) : identity).split(":");
+    const key = rest.join(":");
+    if (category === "skill") {
+      const skill = pcSkillOf(key);
+      if (skill) (rank ? expertise : skills).add(skill);
+    } else if (category === "save") {
+      const ability = pcSaveOf(key);
+      if (ability) saves.add(ability);
+    } else if (rank) {
+      if (category === "tool") toolExpertise.add(`tool:${key}`);
+    } else if (Object.hasOwn(PC_TRAINING_LISTS, category)) {
+      const list = PC_TRAINING_LISTS[category as Exclude<PcTrainingCategory, "skill" | "save">];
+      lists.set(list, (lists.get(list) ?? new Set()).add(`${category}:${key}`));
+    }
+  };
   let incomplete = false;
   // Read the same fixed grants and stored picks as acquisition. An offered but unanswered choice gives nothing.
   const read = (origin: PcOrigin, classId?: PcClassId, feature?: PcFeature, aboveLevel?: number) => {
     origin.custom?.skills?.forEach(skill => skills.add(skill));
     origin.custom?.tools?.forEach(tool => add("tools", tool));
+    pcClaimedTraining(origin).forEach(claim);
     // The lines this answer does not own (`prior.`): its removal keeps them, and it is no evidence for keeping them (02-R1).
     const had = pcPriorTraining(origin);
     const selections = feature?.choices ?? origin.choices ?? [];
@@ -847,6 +866,8 @@ export function pcWithoutReleasedTraining(build: PcBuild, released: Iterable<str
       next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: "none" } } };
     } else if (category === "tool" && expertise) {
       const left = (next.toolExpertise ?? []).filter(name => pcHeldIdentity("tools", name) !== `tool:${key}`);
+      // A tool the build does not hold at Expertise leaves the build as it was: the caller reads "unchanged" as "not held" (02-R21).
+      if (left.length === (next.toolExpertise ?? []).length) continue;
       next = { ...next, toolExpertise: left };
       if (left.length === 0) delete next.toolExpertise;
     } else {

@@ -520,7 +520,10 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: Pick<Pc
 // own: the character held that value as its own (no other catalog owner claimed it) when the line was decided, or the
 // line was declined. Removing the owner keeps such a value, and the owner is no evidence for keeping it either. A line
 // applied later loses its mark. `grant.<grantId>` says the option gave its named fixed grant itself, so a substitute
-// for it is not asked again. The server writes both (`BuildResolver`); a request can neither add nor drop one.
+// for it is not asked again. `claim.<identity>` (`skill:arcana`, `tool:drum`) keeps the owner's claim on a proficiency
+// its answer gave after a partial retake reopened that answer for its Expertise alone (Q39, 02-R22): the owner's removal
+// releases it, unless another owner claims it, until the pick is acquired again. The server writes all three
+// (`BuildResolver`); a request can neither add nor drop one.
 
 /** The identity of a training line: `skill:perception`, `save:wis`, `tool:smith-s-tools`, with `expertise.` for a rank. */
 export function pcTrainingMark(apply: PcBuildPatch | undefined): string | undefined {
@@ -531,8 +534,13 @@ export function pcTrainingMark(apply: PcBuildPatch | undefined): string | undefi
 }
 export const PC_PRIOR_MARK = "prior.";
 export const PC_GRANT_MARK = "grant.";
+export const PC_CLAIM_MARK = "claim.";
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
-export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK);
+export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK);
+
+/** The training an origin still claims apart from its answers (`claim.` marks), by `pcTrainingMark`. */
+export const pcClaimedTraining = (origin: PcOrigin | undefined): string[] =>
+  (origin?.applied ?? []).filter(mark => mark.startsWith(PC_CLAIM_MARK)).map(mark => mark.slice(PC_CLAIM_MARK.length));
 
 /** A plan line's key without its option ID: what a `prior.` mark names. */
 export const pcLineMark = (key: string): string => key.slice(key.indexOf(":") + 1);
@@ -560,10 +568,16 @@ export function pcUnownedLines(
   });
 }
 
-/** `build` with these lines marked `prior.` on their owner and these other lines' marks dropped (they were applied). */
+/**
+ * `build` with these lines marked `prior.` on their owner and these other lines' marks dropped (they are the owner's now):
+ * their `prior.` marks, and a `claim.` mark on the same training, which the line claims itself again (Q39).
+ */
 export function pcWithOwnershipMarks(build: PcBuild, owner: PcOriginRef, unowned: readonly PcAcquireLine[], owned: readonly PcAcquireLine[] = []): PcBuild {
   const add = unowned.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`);
-  const drop = new Set(owned.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`));
+  const drop = new Set(owned.flatMap(line => {
+    const identity = pcTrainingMark(line.apply);
+    return [`${PC_PRIOR_MARK}${pcLineMark(line.key)}`, ...identity !== undefined ? [`${PC_CLAIM_MARK}${identity}`] : []];
+  }));
   const origin = pcOriginAt(build, owner);
   const before = origin?.applied ?? [];
   if (!origin || (add.every(mark => before.includes(mark)) && !before.some(mark => drop.has(mark)))) return build;
@@ -575,29 +589,71 @@ export function pcWithOwnershipMarks(build: PcBuild, owner: PcOriginRef, unowned
   });
 }
 
+/** What a partial retake gives up of an origin (`pcWithReleasedLines`). */
+export interface PcReleasedLines {
+  /** The training lines it gives up. */
+  lines: readonly PcAcquireLine[];
+  /** Released increase, grant and claim marks. */
+  marks?: ReadonlySet<string>;
+  /** The training lines the origin owns that the request still holds. */
+  retained?: readonly PcAcquireLine[];
+  /** The origin's option, to match a typed answer to its line. */
+  option?: PcCatalogOptionDetail | null;
+}
+
 /**
  * An origin after a partial retake gives up these training lines and `marks` (design §1, Q39). A pick of a stored answer
- * leaves that answer and reopens its slot. The answer's other picks stay. Any other line is declined (`prior.`), so a value
- * set by hand later stays the character's own until the line is acquired again. The rest of the origin is kept.
+ * leaves that answer and reopens its slot, and so does a typed answer, stored as a selection or as its `choice.<key>.<text>`
+ * mark (02-R20). The answer's other picks stay. A reopened pick's line the request still holds stays the origin's claim
+ * (`claim.`, 02-R22): giving up only an Expertise keeps the proficiency the pick gave attributed to its owner. Any other
+ * line is declined (`prior.`), so a value set by hand later stays the character's own until the line is acquired again.
+ * The rest of the origin, other typed answers and notes among them, is kept.
  */
-export function pcWithReleasedLines<T extends PcOrigin>(origin: T, lines: readonly PcAcquireLine[], marks: ReadonlySet<string> = new Set()): T {
-  const ofPick = (key: string, answer: PcFeatureChoice, pick: PcFeatureChoiceSelection) =>
-    key.endsWith(`:choice.${answer.key}.${pick.key}`) || key.endsWith(`:choice.${answer.key}.${pick.key}.expertise`);
+export function pcWithReleasedLines<T extends PcOrigin>(origin: T, { lines, marks = new Set(), retained = [], option }: PcReleasedLines): T {
+  // The line detail a typed answer's text makes (`resolveAcquirePlan`), by its choice.
+  const typedDetail = (choiceKey: string, text: string): string | undefined => {
+    const choice = option?.choices.find(entry => entry.key === choiceKey);
+    const value = choice?.kind === "manual" && choice.training ? pcTypedFallback(choice.training.kind, text, PC_LIMITS.label) : undefined;
+    return value === undefined ? undefined : `choice.${choiceKey}.${pcTrainingKey(value)}`;
+  };
+  const ofDetail = (key: string, detail: string) => key.endsWith(`:${detail}`) || key.endsWith(`:${detail}.expertise`);
+  const ofPick = (key: string, answer: PcFeatureChoice, pick: PcFeatureChoiceSelection) => {
+    const typed = typedDetail(answer.key, pick.label || pick.key);
+    return ofDetail(key, `choice.${answer.key}.${pick.key}`) || (typed !== undefined && ofDetail(key, typed));
+  };
+  // A typed answer stored as its mark: `choice.<key>.<text>` of a manual training choice.
+  const typedMarks = new Map<string, string>();
+  for (const mark of origin.applied ?? []) {
+    const choice = option?.choices.find(entry => entry.kind === "manual" && entry.training && mark.startsWith(`choice.${entry.key}.`));
+    const detail = choice && typedDetail(choice.key, mark.slice(`choice.${choice.key}.`.length));
+    if (detail) typedMarks.set(mark, detail);
+  }
   const reopened: string[] = [];
-  const declined = lines.filter(line => !(origin.choices ?? []).some(answer => answer.selections.some(pick => ofPick(line.key, answer, pick))));
+  const releasedMark = (mark: string) => {
+    const detail = typedMarks.get(mark);
+    if (detail === undefined || !lines.some(line => ofDetail(line.key, detail))) return false;
+    reopened.push(detail);
+    return true;
+  };
   const choices = origin.choices?.flatMap(answer => {
     const selections = answer.selections.filter(pick => {
       const gone = lines.some(line => ofPick(line.key, answer, pick));
-      if (gone) reopened.push(`choice.${answer.key}.${pick.key}`);
+      const typed = typedDetail(answer.key, pick.label || pick.key);
+      if (gone) reopened.push(`choice.${answer.key}.${pick.key}`, ...typed !== undefined ? [typed] : []);
       return !gone;
     });
     if (selections.length === answer.selections.length) return [answer];
     return selections.length > 0 ? [{ ...answer, selections }] : [];
   });
+  const kept = (origin.applied ?? []).filter(mark => !releasedMark(mark));
+  const ofReopened = (key: string) => reopened.some(detail => ofDetail(key, detail));
+  const declined = lines.filter(line => !ofReopened(line.key));
   // A reopened pick's own `prior.` marks go with it.
-  const stale = (mark: string) => marks.has(mark)
-    || (mark.startsWith(PC_PRIOR_MARK) && reopened.some(pick => mark.endsWith(pick) || mark.endsWith(`${pick}.expertise`)));
-  const applied = [...new Set([...(origin.applied ?? []).filter(mark => !stale(mark)), ...declined.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`)])];
+  const stale = (mark: string) => marks.has(mark) || (mark.startsWith(PC_PRIOR_MARK) && ofReopened(mark));
+  const claims = retained.filter(line => ofReopened(line.key)).flatMap(line => pcTrainingMark(line.apply) ?? []);
+  const applied = [...new Set([
+    ...kept.filter(mark => !stale(mark)), ...declined.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`), ...claims.map(identity => `${PC_CLAIM_MARK}${identity}`),
+  ])];
   const next: T = { ...origin, applied, ...(choices ? { choices } : {}) };
   if (applied.length === 0) delete next.applied;
   return next;
@@ -632,9 +688,9 @@ export const pcTrainingOwnerIds = (build: PcBuild): number[] =>
   [...new Set(pcTrainingOwners(build).flatMap(owner => owner.origin.catalogId ?? []))];
 
 /**
- * The training the build's owners claim (design §1): each linked owner's reached plan lines with its stored answers, but
- * the lines it marks `prior.`, and a background's custom skills and tools, by `pcTrainingMark` (`skill:perception`,
- * `expertise.skill:stealth`, `save:wis`, `tool:lute`). `only` limits the owners read. `incomplete` when an owner's
+ * The training the build's owners claim (design §1), by `pcTrainingMark` (`skill:perception`, `expertise.skill:stealth`,
+ * `save:wis`, `tool:lute`): each linked owner's reached plan lines with its stored answers except the lines it marks
+ * `prior.`, each owner's `claim.` marks, and a background's custom skills and tools. `only` limits the owners read. `incomplete` when an owner's
  * option is not in `options`.
  */
 export function pcTrainingClaims(
@@ -649,7 +705,9 @@ export function pcTrainingClaims(
   }
   for (const owner of pcTrainingOwners(build)) {
     const { origin, classId, featureId, selections } = owner;
-    if (origin.catalogId === undefined || (only && !only(owner))) continue;
+    if (only && !only(owner)) continue;
+    pcClaimedTraining(origin).forEach(identity => identities.add(identity));
+    if (origin.catalogId === undefined) continue;
     const option = options.get(origin.catalogId);
     if (!option) {
       incomplete = true;

@@ -9,8 +9,8 @@ import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shar
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
-  applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
-  pcAcquireOwner, pcBackgroundCustomTakes, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
+  PC_CLAIM_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
+  pcAcquireOwner, pcBackgroundCustomTakes, pcClaimedTraining, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
@@ -659,6 +659,9 @@ export class BuildResolver {
     const prior = pcUnownedLines(lines, new Set(added.map(line => line.key)), decided, claimed);
     // A move can grant a feature on an earlier record. Eligibility still uses the full character level.
     const applied = applyAcquireLines(option, movedLevel ? { ...context, characterLevel: movedLevel } : context, added, { options, spells, newId: prefix => `${prefix}-${randomUUID()}` }, prior);
+    // A held value this acquisition now owns again (a reopened pick taken anew) is its line's, not a `claim.` mark's (Q39).
+    const reclaimed = lines.filter(line => line.alreadyPresent && pcTrainingMark(line.apply) !== undefined && decided(line) && !prior.includes(line));
+    if (owner && reclaimed.length > 0) applied.build = pcWithOwnershipMarks(applied.build, owner, [], reclaimed);
     // A rank whose proficiency line was left out (or not held) is refused, not dropped (02-R6).
     const raised = added.find(({ apply }) => apply?.kind === "skill" && apply.rank === "expertise" && applied.build.skills[apply.skill]?.rank !== "expertise");
     if (raised) throw issue(confirmed.get(raised.key)!, "Choose a skill the character is proficient in.");
@@ -825,19 +828,25 @@ export class BuildResolver {
     }
     const now = new Set(requested.features.map(feature => feature.id));
     stored.features.filter(feature => feature.from?.ref === "background").forEach(feature => gives(!now.has(feature.id)));
+    // A build holds a training identity when releasing it would change the build.
+    const holds = (build: PcBuild, identity: string) => pcWithoutReleasedTraining(build, [identity], new Set()) !== build;
+    // A proficiency the background still claims apart from its answers (Q39) is judged as the line it came from.
+    for (const identity of pcClaimedTraining(held)) {
+      if (holds(stored, identity) && gives(!holds(requested, identity))) marks.add(`${PC_CLAIM_MARK}${identity}`);
+    }
+    const retained: PcAcquireLine[] = [];
     if (option) {
-      // A build holds a training identity when releasing it would change the build.
-      const holds = (build: PcBuild, identity: string) => pcWithoutReleasedTraining(build, [identity], new Set()) !== build;
       const prior = pcPriorTraining(held);
       const { lines: plan } = resolveAcquirePlan(option, { build: stored, characterLevel: Math.max(1, pcTotalLevel(stored)), selections: held.choices ?? [], answered: true });
+      // Rank and proficiency are judged apart: a pick that gives up only its Expertise keeps its proficiency (02-R21, R22).
       for (const line of plan) {
         const identity = pcTrainingMark(line.apply);
         if (identity === undefined || prior.has(pcLineMark(line.key)) || !holds(stored, identity)) continue;
-        if (gives(!holds(requested, identity))) lines.push(line);
+        (gives(!holds(requested, identity)) ? lines : retained).push(line);
       }
     }
     if (!released) return held;
-    return kept ? pcWithReleasedLines(held, lines, marks) : "retake";
+    return kept ? pcWithReleasedLines(held, { lines, marks, retained, option }) : "retake";
   }
 
   /** The answers the stored character holds for this option at this owner: none outside a build save or for a new owner. */
