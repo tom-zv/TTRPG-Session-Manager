@@ -6,7 +6,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
-import { PC_ATTUNEMENT_MARK, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
@@ -76,13 +76,14 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
 }
 
 /**
- * A hidden origin as the viewer reads it: no link and none of the server's marks, except the attunement limit it holds
- * (15-R7). The server enforces that limit on the locked build, so the viewer's sheet reports the same one. Saved back
- * unchanged, the stored origin is restored; a typed origin keeps no mark (`BuildResolver`).
+ * A hidden origin as the viewer reads it: no link and none of the server's marks, except the mechanical ones the sheet
+ * calculates from: the attunement limit it holds (15-R7) and the effects it grants (initiative, Jack of All Trades, a
+ * walking-relative speed; 08-R1). The server calculates from the locked build, so the viewer's sheet reports the same
+ * totals. Saved back unchanged, the stored origin is restored; a typed origin keeps no mark (`BuildResolver`).
  */
 function hiddenOrigin(origin: PcOrigin): PcOrigin {
-  const limits = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK));
-  return limits.length > 0 ? { ...typedOrigin(origin), applied: limits } : typedOrigin(origin);
+  const kept = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_EFFECT_MARK));
+  return kept.length > 0 ? { ...typedOrigin(origin), applied: kept } : typedOrigin(origin);
 }
 
 /** An origin as the viewer may read it: a hidden link goes. */

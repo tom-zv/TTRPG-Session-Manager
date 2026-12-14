@@ -2976,3 +2976,77 @@ describe('a feature\'s typed training answer through the real save (09-R2)', () 
     expect(await stored()).toEqual(before);
   });
 });
+
+describe('initiative and movement from accepted owners through the real save (08)', () => {
+  /** The request a client sends: every line its preview ticks, or those `keep` allows. */
+  const take = (option: PcCatalogOptionDetail, sheet: PcSheet, build = sheet.build, keep: (key: string) => boolean = () => true): PcAcquireRequest => ({
+    optionId: option.id,
+    keys: resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel: 1 }).lines
+      .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key).filter(keep),
+  });
+  const owlinInput = (patch: Partial<PcCatalogCreateInput['metadata']> = {}): PcCatalogCreateInput => ({
+    kind: 'species', name: 'Owlin', description: 'Feathered.', metadata: { speeds: { walk: 30 }, walkingSpeeds: [{ mode: 'fly' }], ...patch },
+  });
+  const withOwlin = async (made: Awaited<ReturnType<typeof setup>>) => {
+    const owlin = await made.detail((await made.create(owlinInput())).id);
+    const first = await made.read();
+    const build = { ...first.build, species: pcBuildOrigin(owlin) };
+    const taken = (await made.save({ expectedRevision: first.revisions.build, build, acquire: [take(owlin, first, build)] }).expect(200)).body as PcSheet;
+    return { owlin, taken };
+  };
+
+  test('08-R1: a player reads the initiative and flight of hidden owners as the GM does, through an unchanged save, a command and last removal', async () => {
+    const made = await setup();
+    const alert = await made.detail((await made.create({ kind: 'feat', name: 'Alert', description: 'Ready.', metadata: { initiative: 'proficiency' } })).id);
+    const { owlin, taken } = await withOwlin(made);
+    await made.save({ expectedRevision: taken.revisions.build, build: taken.build, acquire: [take(alert, taken)] }).expect(200);
+    const gmBefore = await made.read(made.gm.token);
+    // DEX 14 (+2) and proficiency +2: the GM reads 4, and flight equal to the 30-foot walk.
+    expect([gmBefore.calculated.initiative.total, gmBefore.calculated.speeds]).toEqual([4, { walk: 30, fly: 30 }]);
+    await made.hide(alert.id);
+    await made.hide(owlin.id);
+
+    const player = await made.read();
+    expect(player.build.features[0].source).toEqual({ name: 'Alert', book: 'homebrew', applied: ['effect.initiative=proficiency'] });
+    expect(player.build.species).toMatchObject({ name: 'Owlin', applied: ['effect.walking=fly'] });
+    expect(player.build.species).not.toHaveProperty('catalogId');
+    expect([player.calculated.initiative.total, player.calculated.speeds]).toEqual([4, { walk: 30, fly: 30 }]);
+    const gm = await made.read(made.gm.token);
+    expect([gm.calculated.initiative.total, gm.calculated.speeds]).toEqual([4, { walk: 30, fly: 30 }]);
+
+    const resent = (await made.save({ expectedRevision: player.revisions.build, build: player.build }, made.owner.token).expect(200)).body as PcSheet;
+    expect([resent.calculated.initiative.total, resent.calculated.speeds]).toEqual([4, { walk: 30, fly: 30 }]);
+    const kept = await made.stored();
+    expect(kept?.build.features[0].source).toMatchObject({ catalogId: alert.id, applied: ['effect.initiative=proficiency'] });
+    expect(kept?.build.species).toMatchObject({ catalogId: owlin.id, applied: ['speed.walk.30', 'effect.walking=fly'] });
+
+    const inspired = (await made.command({ kind: 'setInspiration', inspired: true, expected: { play: resent.revisions.play } }).expect(200)).body as PcSheet;
+    expect([inspired.calculated.initiative.total, inspired.calculated.speeds]).toEqual([4, { walk: 30, fly: 30 }]);
+
+    // A typed copy sent with the marks of a hidden owner grants nothing: only the restored stored owner holds them.
+    const forged = { ...resent.build, features: [{ ...resent.build.features[0], name: 'Alerted', source: { ...resent.build.features[0].source, name: 'Alerted' } }] };
+    const typed = (await made.save({ expectedRevision: resent.revisions.build, build: forged }, made.owner.token).expect(200)).body as PcSheet;
+    expect([typed.build.features[0].source, typed.calculated.initiative.total]).toEqual([{ name: 'Alerted', book: 'homebrew' }, 2]);
+    const removed = (await made.save({ expectedRevision: typed.revisions.build, build: { ...typed.build, features: [] } }, made.owner.token).expect(200)).body as PcSheet;
+    expect(removed.calculated.initiative.total).toBe(2);
+    expect((await made.read(made.gm.token)).calculated.initiative.total).toBe(2);
+  });
+
+  test('08-R5: taking only a new walk on a held species keeps its accepted flight; the explicit refresh then reconciles revision and marks', async () => {
+    const made = await setup();
+    const { owlin, taken } = await withOwlin(made);
+    expect(taken.build.species).toMatchObject({ catalogRevision: owlin.revision, applied: ['speed.walk.30', 'effect.walking=fly'] });
+    // The catalog drops the flight, grants initiative and raises the walk.
+    await made.edit(owlin.id, { metadata: { speeds: { walk: 35 }, initiative: 'proficiency' } });
+    const revised = await made.detail(owlin.id);
+    const walk = take(revised, taken, taken.build, key => key === `${owlin.id}:speed:walk`);
+    expect(walk.keys).toEqual([`${owlin.id}:speed:walk`]);
+    const walked = (await made.save({ expectedRevision: taken.revisions.build, build: taken.build, acquire: [walk] }).expect(200)).body as PcSheet;
+    expect(walked.build.species).toMatchObject({ catalogRevision: owlin.revision, applied: ['effect.walking=fly', 'speed.walk.35'] });
+    expect([walked.calculated.speeds, walked.calculated.initiative.total]).toEqual([{ walk: 35, fly: 35 }, 2]);
+
+    const refreshed = (await made.command({ kind: 'refreshOrigin', originRef: 'species', expected: { build: walked.revisions.build } }).expect(200)).body as PcSheet;
+    expect(refreshed.build.species).toMatchObject({ catalogRevision: revised.revision, applied: ['speed.walk.35', 'effect.initiative=proficiency'] });
+    expect([refreshed.calculated.speeds, refreshed.calculated.initiative.total]).toEqual([{ walk: 35 }, 4]);
+  });
+});
