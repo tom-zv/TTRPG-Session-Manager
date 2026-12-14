@@ -17,7 +17,7 @@ import {
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
-import { pcTrainingIdentity, pcTypedFallback, type PcTrainingCategory } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { findAssignablePcOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { samePcJson } from "./pcSheetModel.js";
@@ -660,7 +660,10 @@ export class BuildResolver {
         || line.key.endsWith(`:choice.${answer.key}.${pick.key}.expertise`));
       const p = answer.selections.findIndex(pick => !made(pick));
       if (p < 0) continue;
-      throw buildIssue(at(c, p), definition.kind === "expertise" ? "Choose a skill the character is proficient in." : "The character cannot take this value now.");
+      const value = "values" in definition ? definition.values.find(entry => entry.value === answer.selections[p].key) : undefined;
+      const tool = value !== undefined && pcTypedTraining(value)?.category === "tool";
+      throw buildIssue(at(c, p), definition.kind !== "expertise" ? "The character cannot take this value now."
+        : tool ? "Choose a tool the character is proficient with." : "Choose a skill the character is proficient in.");
     }
   }
 

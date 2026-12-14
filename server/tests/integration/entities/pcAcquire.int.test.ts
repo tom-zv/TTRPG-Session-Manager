@@ -597,12 +597,19 @@ describe('training ownership on the server (02 fix round 1)', () => {
     const featureId = 'feature-sneak' as PcFeatureId;
     const { choices: _unused, ...source } = pcBuildOrigin(sneak);
     const carried: PcBuild = { ...first.build, features: [{ id: featureId, name: 'Sneak', category: 'feat', paragraphs: [], level: 1, acquiredAtLevel: 1, source, choices: answer }] };
-    await save({ expectedRevision: 0, build: carried, acquire: [{ optionId: sneak.id, featureId, keys: [`${sneak.id}:training:choice.expertise-1.tool:thieves-tools`] }] }, owner.token).expect(400);
+    // The preview has no line for the pick, so the client ticks none.
+    const carriedRefused = await save({ expectedRevision: 0, build: carried, acquire: [{ optionId: sneak.id, featureId, keys: [] }] }, owner.token).expect(400);
+    expect(carriedRefused.body.details).toEqual([{ path: 'build.features.0.choices.0.selections.0.key', message: 'Choose a tool the character is proficient with.' }]);
     expect(await stored()).toEqual(before);
     // The tool line comes earlier in the plan, but the request ticks only the Expertise.
-    await save({ expectedRevision: 0, build: first.build, acquire: [{ optionId: burglar.id, selections: answer,
-      keys: [`${burglar.id}:feature:${burglar.id}`, `${burglar.id}:training:choice.expertise-1.tool:thieves-tools.expertise`] }] }, owner.token).expect(400);
+    const untickedRefused = await save({ expectedRevision: 0, build: first.build, acquire: [{ optionId: burglar.id, selections: answer,
+      keys: [`${burglar.id}:feature:${burglar.id}`, `${burglar.id}:training:choice.expertise-1.tool:thieves-tools`] }] }, owner.token).expect(400);
+    expect(untickedRefused.body.details).toEqual([expect.objectContaining({ path: 'acquire.0.keys.1', message: 'Choose a tool the character is proficient with.' })]);
     expect(await stored()).toEqual(before);
+    // Ticked with its tool line, the same answer is taken.
+    const taken = (await save({ expectedRevision: 0, build: first.build, acquire: [{ optionId: burglar.id, selections: answer,
+      keys: [`${burglar.id}:feature:${burglar.id}`, `${burglar.id}:training:tool.thieves-tools`, `${burglar.id}:training:choice.expertise-1.tool:thieves-tools`] }] }, owner.token).expect(200)).body as PcSheet;
+    expect(taken.build.toolExpertise).toEqual(["Thieves' Tools"]);
   });
 
   test('02-R7: a typed skill choice for Expertise in a proficient skill refuses an untrained pick and raises a trained one', async () => {
