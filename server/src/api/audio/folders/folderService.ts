@@ -3,7 +3,7 @@ import path from "node:path";
 import type { FolderUsageDTO, UpdateFolderRequestDTO } from "shared/DTO/audio/folders.js";
 import type { LibraryDeleteResponseDTO } from "shared/DTO/audio/files.js";
 import fileModel from "../files/fileModel.js";
-import { assertAvailablePath, prepareMoveDirectory, writeFileMoves } from "../files/fileService.js";
+import { assertAvailablePath, directoryExists, prepareMoveDirectory, writeFileMoves } from "../files/fileService.js";
 import type { FolderDB, AudioFileDB } from "../types.js";
 import fs from "fs/promises";
 import { toAbsolutePath } from "../../../utils/path-utils.js";
@@ -105,17 +105,6 @@ function assertMutable(id: number) {
   if (seedIds.includes(id)) throw new ValidationError("The base library folders cannot be changed");
 }
 
-async function directoryExists(directory: string): Promise<boolean> {
-  try {
-    const stat = await fs.lstat(directory);
-    if (!stat.isDirectory()) throw new ValidationError("The path is not a directory");
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
-}
-
 /** Only the transfer names issued by multer and the download worker belong to us. */
 async function stagedTransfers(directory: string, requireEmpty = false): Promise<string[]> {
   const staged: string[] = [];
@@ -175,10 +164,8 @@ async function deleteFoldersLocked(folderIds: number[], contents: boolean): Prom
   if (files.length && !contents) {
     throw new ValidationError("A folder that still contains files cannot be deleted without confirmation");
   }
-  if (!contents) {
-    for (const directory of directories) {
-      if (await directoryExists(directory)) await stagedTransfers(directory, true);
-    }
+  for (const directory of directories) {
+    if (await directoryExists(directory) && !contents) await stagedTransfers(directory, true);
   }
   await withTransaction(audioPool, async (connection) => {
     await fileModel.deleteLibraryFiles(files.map(({ id }) => id), connection);

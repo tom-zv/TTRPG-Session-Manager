@@ -222,3 +222,13 @@ test("a download staged before the folder deletion cannot publish into the remov
   expect(await fileRows()).toEqual([rows[2]]);
   expect(await fs.readdir(libraryPath("music"))).toEqual(["Camp"]);
 });
+
+test("replacing a scanned ancestor with a symlink cannot redirect a deletion to another folder", async () => {
+  const { agent, token, deep, rows } = await nestedLibrary();
+  await fs.rename(libraryPath("music/Battle"), libraryPath("music/Elsewhere"));
+  await fs.symlink(libraryPath("music/Elsewhere"), libraryPath("music/Battle"));
+  await asToken(agent.delete(`${folders}/${deep}?contents=true`), token).expect(400);
+  await asToken(agent.delete(files), token).send({ fileIds: [rows[0].id] }).expect(400);
+  expect(await fileRows()).toEqual(rows);
+  await fs.access(libraryPath("music/Elsewhere/Deep/b.wav"));
+});

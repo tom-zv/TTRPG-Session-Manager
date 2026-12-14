@@ -1,3 +1,4 @@
+import { serverConfig } from "src/config/server-config.js";
 import { audioPool, withTransaction, isDuplicateEntryError } from "src/db.js";
 import type { LibraryDeleteResponseDTO } from "shared/DTO/audio/files.js";
 import fileModel, { FileInsertData } from "./fileModel.js";
@@ -126,6 +127,7 @@ async function updateAudioFileLocked(fileId: number, params: AudioFileUpdate): P
     }
 
     if (originalPath && renamedPath) {
+      await directoryExists(path.dirname(originalPath));
       await assertAvailablePath(newRelativePath!, fileId);
       try {
         // Keep the original until the DB update succeeds, without overwriting a destination.
@@ -176,6 +178,34 @@ async function removeLinks(paths: string[]) {
   }
 }
 
+/** The scanner never enters directory symlinks. A stale row must not move or delete through one
+ * if someone replaced an ancestor on disk since the last scan. */
+export async function directoryExists(directory: string): Promise<boolean> {
+  const relative = path.relative(serverConfig.audioDir, directory);
+  const parts = relative.split(path.sep);
+  if (parts.includes("..") || path.isAbsolute(relative)) throw new ValidationError("Path outside the audio library");
+  let current = serverConfig.audioDir;
+  for (const part of parts) {
+    current = path.join(current, part);
+    try {
+      const stat = await fs.lstat(current);
+      if (!stat.isDirectory()) throw new ValidationError("The path is not a library directory");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
+  }
+  return true;
+}
+
+async function checkFileDirectories(files: AudioFileDB[]) {
+  const directories = new Set<string>();
+  for (const { rel_path } of files) {
+    if (rel_path) directories.add(path.dirname(toAbsolutePath(rel_path)));
+  }
+  for (const dir of directories) await directoryExists(dir);
+}
+
 /** A folder row can outlive its directory. On failure remove only empty directories we created. */
 export async function prepareMoveDirectory(directory: string) {
   const firstCreated = await fs.mkdir(directory, { recursive: true });
@@ -206,6 +236,8 @@ export async function moveAudioFiles(fileIds: number[], folderId: number): Promi
     if (!await folderModel.getFolderById(folderId)) throw new NotFoundError("Destination folder not found");
     const destination = await folderModel.getFolderPath(folderId);
     const source = new Map((await fileModel.getFilesByIds(fileIds)).map((file) => [file.id, file]));
+    await directoryExists(toAbsolutePath(destination));
+    await checkFileDirectories([...source.values()]);
     const targets = new Set<string>();
     const files: AudioFileDB[] = [];
     const changed: AudioFileDB[] = [];
@@ -263,6 +295,7 @@ export async function deleteAudioFiles(fileIds: number[]): Promise<LibraryDelete
 async function deleteAudioFilesLocked(fileIds: number[]): Promise<LibraryDeleteResponseDTO> {
   const files = await fileModel.getFilesByIds(fileIds);
   if (files.length !== fileIds.length) throw new NotFoundError("Audio file not found");
+  await checkFileDirectories(files);
   const { deletedCount } = await withTransaction(audioPool, (connection) =>
     fileModel.deleteLibraryFiles(fileIds, connection)
   );
