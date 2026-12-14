@@ -2547,6 +2547,55 @@ describe('keyed feature benefits (15)', () => {
 });
 
 describe('catalog counters and recovery', () => {
+  test('a parent-only consumer keeps its grants and shares the class counter through spend, removal, rest and Undo', async () => {
+    const { create, detail, levelTo, read, save, command, owner } = await setup();
+    const strike = await create({ kind: 'classFeature', name: 'Focused Strike', description: 'Pay one Focus.', level: 2, metadata: {
+      consumes: [{ resourceKey: 'focus', amount: 1 }], attunementLimit: 4,
+      proficiencies: [{ kind: 'save', value: 'wis', label: 'Wisdom', grantId: 'save-wis' }],
+    } });
+    const metabolism = await create({ kind: 'classFeature', name: 'Uncanny Metabolism', description: 'Recover Focus.', level: 2, metadata: {
+      resources: [{ key: 'metabolism', label: 'Uncanny Metabolism', capacity: { kind: 'fixed', amount: 1 }, recovery: [{ on: 'long', kind: 'all' }] }],
+    } });
+    const monk = await detail((await create({ kind: 'class', name: 'Monk', description: 'Discipline.', metadata: {
+      resources: [{ key: 'focus', label: 'Focus Points', capacity: { kind: 'table', by: 'classLevel', table: [0, 2, 3] }, recovery: [{ on: 'long', kind: 'all' }] }],
+    }, references: [strike, metabolism].map(feature => ({ relation: 'progression', optionId: feature.id, level: 2 })) })).id);
+    const first = levelTo(await read(), monk, 1);
+    first.build.saves.wis = { rank: 'proficient' };
+    const one = (await save(first).expect(200)).body as PcSheet;
+    const two = levelTo(one, monk, 2);
+    // Strike's only training is already held. Only Metabolism needs a child confirmation.
+    await save({ ...two, acquire: [...two.acquire, { optionId: metabolism.id, classId: ID, keys: [`${metabolism.id}:pool:metabolism`] }] }).expect(200);
+    const sheet = await read();
+    const [focus, use] = sheet.build.pools;
+    expect(sheet.build.features).toMatchObject([
+      { classId: ID, source: { catalogId: strike.id }, poolIds: [focus.id] },
+      { classId: ID, source: { catalogId: metabolism.id }, poolIds: [use.id] },
+    ]);
+    expect(sheet.calculated.attunement.limit).toBe(4);
+    expect(sheet.play.spent).toEqual({});
+    for (const pool of [focus, use]) {
+      const { build, play } = (await read()).revisions;
+      await command({ kind: 'spendPool', expected: { build, play }, poolId: pool.id, amount: 1 }).expect(200);
+    }
+    const spent = await read();
+    expect(spent.play.spent).toEqual({ [focus.id]: 1, [use.id]: 1 });
+    // The feature editor omits the last referenced pool when removing the consumer.
+    await save({ expectedRevision: spent.revisions.build, build: { ...spent.build, features: spent.build.features.slice(1), pools: [use] } }, owner.token).expect(200);
+    const removed = await read();
+    expect(removed.build.saves.wis?.rank).toBe('proficient');
+    expect(removed.calculated.attunement.limit).toBe(3);
+    expect(removed.calculated.pools.find(pool => pool.id === focus.id)).toMatchObject({ current: 1, capacity: 2 });
+    await command({ kind: 'rest', expected: { build: removed.revisions.build, play: removed.revisions.play }, rest: { kind: 'long', completed: true } }).expect(200);
+    const rested = await read();
+    expect(rested.play.spent).toEqual({});
+    const undo = resolveChangePlan(rested, { kind: 'removeLevels', fromLevel: 2 }, new Map([monk, metabolism, strike].map(option => [option.id, option])));
+    await save({ expectedRevision: rested.revisions.build, build: undo.build, entity: undo.entity }, owner.token).expect(200);
+    const after = await read();
+    expect(after.build.pools).toEqual([]);
+    expect(after.build.features).toEqual([]);
+    expect(after.build.classes[0].level).toBe(1);
+  });
+
   test('an imported Wizard keeps one linked tracker across resaves, a failed rest, recovery and reload, until replaced', async () => {
     const { create, detail, levelTo, read, save, command } = await setup();
     const { rows, invalid } = buildPcCatalogImportPlan({

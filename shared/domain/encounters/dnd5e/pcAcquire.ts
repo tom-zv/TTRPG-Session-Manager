@@ -2229,8 +2229,8 @@ export function applyAcquireLines(
         const id = data.newId("feature") as PcFeatureId;
         const isOwner = apply.optionId === option.id;
         const grantClass = isPcOriginKind(option.kind) ? classId : ownerFeature(build, owner)?.classId;
-        const featureClassId = isOwner ? classId : pcGrantClassId(option.kind, detail.kind, grantClass)
-          ?? (detail.metadata.consumes?.length ? grantClass : undefined);
+        const resourceClass = detail.metadata.consumes?.length || detail.metadata.resources?.length ? (isOwner ? classId : grantClass) : undefined;
+        const featureClassId = isOwner ? resourceClass : pcGrantClassId(option.kind, detail.kind, grantClass) ?? resourceClass;
         // A pick of a class's, subclass's, species' or background's choice names that choice (10-r7).
         const pickPrefix = `${option.id}:feature:choice.`;
         const choice = isPcBuildOriginRef(owner) && key.startsWith(pickPrefix) && key.endsWith(`.${apply.optionId}`)
@@ -2356,14 +2356,16 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
   const granted = pcPicksNowGranted(build, ref, option);
   const { kind, id } = parsePcOriginRef(ref);
   const { metadata } = option;
-  const classId = kind === "class" || kind === "subclass" ? id : undefined;
+  const classId = kind === "class" || kind === "subclass" ? id : ownerFeature(build, ref)?.classId;
   const single = kind === "pool" || kind === "spellSource";
   const follows = (linked: PcClassId | undefined) => linked === undefined || classId === undefined || linked === classId;
 
+  const obsolete = new Set<string>();
   const pools = build.pools.map(pool => {
     if (pool.source.catalogId !== option.id || (single ? kind !== "pool" || pool.id !== id : !follows(pool.scaling?.classId))) return pool;
     const source = refreshedOrigin(option, pool.source);
     const resource = metadata.resources?.find(entry => entry.key === pool.resourceKey);
+    if (!resource && pool.scaling && pool.resourceKey !== undefined) obsolete.add(pool.id);
     if (!resource || !pool.scaling) return { ...pool, source };
     const owner = pool.scaling.classId ?? classId as PcClassId | undefined ?? owningClass(option, { build })?.id;
     if ("by" in resource.capacity && resource.capacity.by === "classLevel" && !owner) return { ...pool, source };
@@ -2374,7 +2376,7 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
     if (source.origin.catalogId !== option.id || (single ? kind !== "spellSource" || source.id !== id : !follows(source.classId))) return source;
     return { ...source, origin: refreshedOrigin(option, source.origin), ...(ability && source.classId === undefined ? { ability } : {}) };
   });
-  const next = { ...build, pools, spellSources };
+  const next = withoutPoolLinks({ ...build, pools: pools.filter(pool => !obsolete.has(pool.id)), spellSources }, obsolete);
   if (single) return next;
   const withClasses = (classes: PcClass[]): PcBuild => {
     const refreshed = withPicksAsGrants({ ...next, classes }, ref, granted);
@@ -2399,7 +2401,7 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
       return held ? { ...next, [kind]: refreshedBuildOrigin(option, held, choices) } : next;
     }
     default:
-      return linkCosts({ ...next, features: replaceWhere(build.features, feature => feature.id === id, feature => {
+      return linkCosts({ ...next, features: replaceWhere(next.features, feature => feature.id === id, feature => {
         const updated = refreshedFeature(feature, option, choices ?? feature.choices);
         const previous = costPools(build, feature);
         const source = withCosts(updated.source, option);
@@ -2410,6 +2412,25 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
 
 // ─── Removing a class ─────────────────────────────────────────────────────────
 
+/** Direct feature removal can omit its last linked pool. A consumer does not own the class or species counter. */
+function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
+  const kept = new Set(next.features.map(feature => feature.id));
+  const dropped = previous.features.filter(feature => !kept.has(feature.id) && feature.poolIds?.length);
+  if (!dropped.length) return next;
+  const costs = new Set(dropped.flatMap(feature => costPools(previous, feature).filter(id => feature.poolIds?.includes(id))));
+  const missing = previous.pools.filter(pool => {
+    if (!costs.has(pool.id) || next.pools.some(candidate => candidate.id === pool.id)) return false;
+    const entry = next.classes.find(candidate => candidate.id === pool.scaling?.classId);
+    const owner = pool.source.catalogId;
+    if (entry ? entry.origin.catalogId !== owner && entry.subclass?.catalogId !== owner : next.species?.catalogId !== owner) return false;
+    const { scaling } = pool;
+    if (scaling?.kind !== "table") return true;
+    const level = scaling.by === "classLevel" ? entry?.level : next.classes.reduce((sum, candidate) => sum + candidate.level, 0);
+    return !!level && scaling.table[Math.min(level, scaling.table.length) - 1] > 0;
+  });
+  return missing.length ? { ...next, pools: [...next.pools, ...missing] } : next;
+}
+
 /**
  * Settles what a removed class leaves behind, so the build stays valid. Uses acquired with the class (or
  * with a subclass or class option replaced in place) go with it. Uses the player made keep their last
@@ -2419,6 +2440,7 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
  */
 export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, entity: DnD5eEntityDetails): PcBuild {
   if (!previous) return next;
+  next = keepConsumedPools(previous, next);
   const current = new Map(next.classes.map(entry => [entry.id, entry]));
   const before = new Map(previous.classes.map(entry => [entry.id, entry]));
   const isGone = (classId: PcClassId | undefined) => classId !== undefined && before.has(classId) && !current.has(classId);
@@ -2482,7 +2504,8 @@ function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
     .map(attack => attack.featureId === id ? { ...attack, featureId: undefined } : attack);
   const used = new Set<string>([...features.flatMap(entry => entry.poolIds ?? []),
     ...spellSources.flatMap(source => source.spells.flatMap(spell => spell.freeUsePoolId ? [spell.freeUsePoolId] : []))]);
-  const owned = new Set<string>(feature.poolIds ?? []);
+  const borrowed = costPools(build, feature);
+  const owned = new Set<string>(feature.poolIds?.filter(id => !borrowed.includes(id)) ?? []);
   return { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) };
 }
 
