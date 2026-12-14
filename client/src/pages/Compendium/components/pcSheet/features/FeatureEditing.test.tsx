@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
@@ -242,6 +243,29 @@ describe("a typed training answer on both editing routes", () => {
     const added = recorder.saves[0].build.features.at(-1)!;
     expect(added.choices).toEqual([{ key: "tools", selections: [{ key: "horn", label: "Horn" }, { key: "viol", label: "Viol" }] }]);
     expect(recorder.saves[0].acquire?.[0].keys).toEqual(expect.arrayContaining([`${kit.id}:training:choice.tools.horn`, `${kit.id}:training:choice.tools.viol`]));
+  });
+
+  test("09-R8: Hebrew, mixed-script and long common-prefix names are each one pick under a valid key, and the request passes validation", async () => {
+    const prefix = "Ensemble ".repeat(14);
+    const names = ["חליל", "תוף", "Horn חליל", `${prefix}one`, `${prefix}two`];
+    for (const pair of [names.slice(0, 2), names.slice(2, 3).concat(names.slice(1, 2)), names.slice(3)]) {
+      const user = userEvent.setup();
+      const catalog = createFakeCatalog({ options: [...catalogOptions(), kit] });
+      const { recorder, unmount } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}>
+        <AcquireOptionForm detail={kit} onDone={() => {}} onCancel={() => {}} />
+      </PcCatalogAdapterContext.Provider>, { sheet: sheetWith([], []) });
+      await type(user, within(await screen.findByRole("form", { name: "Add Field Kit" })), pair.join("\n"));
+      await user.click(screen.getByRole("button", { name: "Add to character" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      const save = recorder.saves[0];
+      const selections = save.build.features.at(-1)!.choices![0].selections;
+      expect(selections.map(entry => entry.label)).toEqual(pair);
+      expect(new Set(selections.map(entry => entry.key)).size).toBe(2);
+      for (const entry of selections) expect(entry.key.length > 0 && entry.key.length <= 64).toBe(true);
+      expect(save.acquire?.[0].keys).toEqual(selections.map(entry => `${kit.id}:training:choice.tools.${entry.key}`));
+      expect(validatePcBuildSave(save).ok).toBe(true);
+      unmount();
+    }
   });
 
   test("Edit feature: only Viol typed replaces Horn and acquires Viol, the same request", async () => {

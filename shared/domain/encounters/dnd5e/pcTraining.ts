@@ -18,8 +18,43 @@ export const PC_TRAINING_LISTS = { tool: "tools", weapon: "weapons", armor: "arm
 
 export const isPcTrainingCategory = (value: unknown): value is PcTrainingCategory => CATEGORIES.includes(value as PcTrainingCategory);
 
-/** A name as a key: lower case, every run of other characters one hyphen ("Smith's Tools" → "smith-s-tools"). */
-export const pcTrainingKey = (name: string): string => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+/** The longest training key. A key is a selection ID (at most `PC_LIMITS.localId`) and part of plan and mark keys, so it stays well under it. */
+export const PC_TRAINING_KEY_MAX = 64;
+const HASHED_KEY = /^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?#[0-9a-z]{8,11}$/u;
+
+/** A 53-bit hash (two 32-bit FNV/murmur-style mixes) of a string, in base 36. */
+function hashOf(text: string): string {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (const char of text) {
+    const code = char.codePointAt(0)!;
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
+/**
+ * A name as a key: lower case, every run of other characters one hyphen ("Smith's Tools" → "smith-s-tools"). A name made of
+ * ASCII letters and digits keeps that key. A name with letters from another script keeps them ("חליל" → "חליל", so two such
+ * names never collapse to an empty key), and a key longer than `PC_TRAINING_KEY_MAX` is cut and ended by a hash of the whole
+ * name, so two long names with one start stay distinct. A key passes through unchanged, so a key of a stored pick is stable.
+ */
+export function pcTrainingKey(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length <= PC_TRAINING_KEY_MAX && HASHED_KEY.test(trimmed)) return trimmed;
+  const ascii = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const wide = /\P{ASCII}/u.test(trimmed.replace(/[^\p{L}\p{N}]+/gu, ""));
+  if (!wide && ascii.length <= PC_TRAINING_KEY_MAX) return ascii;
+  const full = trimmed.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+  if (!full) return "";
+  if (full.length <= PC_TRAINING_KEY_MAX) return full;
+  const hash = hashOf(full);
+  const room = PC_TRAINING_KEY_MAX - hash.length - 1;
+  const head = [...full].reduce<string[]>((kept, char) => (kept.join("").length + char.length <= room ? [...kept, char] : kept), []).join("").replace(/-+$/g, "");
+  return `${head}#${hash}`;
+}
 
 export const pcSkillOf = (value: string | undefined): PcSkill | undefined => {
   const name = value?.trim().toLowerCase().replace(/[-_]+/g, " ");

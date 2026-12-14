@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { pcTypedAnswer, pcTypedLines, pcTypedMessage } from "./pcTraining.js";
+import { PC_LIMITS } from "./pcSheet.js";
+import { PC_TRAINING_KEY_MAX, pcTrainingIdentity, pcTrainingKey, pcTypedAnswer, pcTypedLines, pcTypedMessage } from "./pcTraining.js";
 
 describe("a typed training answer (09-R1)", () => {
   test("lines are trimmed, collapsed and blank-free", () => {
@@ -26,5 +27,37 @@ describe("a typed training answer (09-R1)", () => {
     expect(pcTypedMessage("skill")).toBe("Type a skill's name.");
     expect(pcTypedMessage("save")).toBe("Type an ability's name.");
     expect(pcTypedMessage("tool")).toBe("Type the tool's name.");
+  });
+});
+
+describe("a typed name's key (09-R8)", () => {
+  test("ordinary names keep their ASCII key", () => {
+    expect(["Horn", "horn", "Viol", "Smith's Tools", "Smith’s Tools", "Thieves' Tools"].map(pcTrainingKey)).toEqual(["horn", "horn", "viol", "smith-s-tools", "smith-s-tools", "thieves-tools"]);
+  });
+
+  test("names in another script stay distinct and nonempty, and two picks fill two places", () => {
+    expect(pcTrainingKey("חליל")).toBe("חליל");
+    const { entries, invalid } = pcTypedAnswer("tool", ["חליל", "תוף", "Horn"], 3);
+    expect(invalid).toEqual([]);
+    expect(entries.map(entry => entry.key)).toEqual(["חליל", "תוף", "horn"]);
+    expect(pcTrainingIdentity("tool", "חליל")).not.toBe(pcTrainingIdentity("tool", "תוף"));
+  });
+
+  test("a mixed-script name is not its Latin part", () => {
+    expect(pcTrainingKey("Horn חליל")).not.toBe(pcTrainingKey("Horn"));
+    expect(pcTypedAnswer("tool", ["Horn", "Horn חליל"], 2).entries).toHaveLength(2);
+  });
+
+  test("long names share no key through a common prefix, stay in bounds, and a key is stable", () => {
+    const prefix = "a".repeat(200);
+    const names = [`${prefix} one`, `${prefix} two`, "ת".repeat(200), `${"ת".repeat(199)}ד`, `${"ת".repeat(70)} חליל`];
+    const keys = names.map(pcTrainingKey);
+    expect(new Set(keys).size).toBe(names.length);
+    for (const key of keys) {
+      expect(key.length).toBeLessThanOrEqual(PC_TRAINING_KEY_MAX);
+      expect(key.length).toBeLessThan(PC_LIMITS.localId);
+      expect(pcTrainingKey(key)).toBe(key);
+    }
+    expect(pcTypedAnswer("tool", names, 5).entries).toHaveLength(5);
   });
 });

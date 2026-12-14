@@ -6,6 +6,7 @@ import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency,
 import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
 import { dnd5ePool } from 'src/db.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { FEATURE_BENEFITS } from 'src/imports/5etools/convert/featureBenefits.js';
@@ -2797,6 +2798,42 @@ describe('a feature\'s typed training answer through the real save (09-R2)', () 
     const noted = await read();
     expect(noted.build.training.tools).toEqual(['Viol']);
     expect(noted.build.features[0].choices).toEqual(withNote);
+  });
+
+  test('09-R8: Hebrew, mixed-script and long common-prefix names each save under their own bounded key, reload, are replaced and are removed', async () => {
+    const { add, edit, pick, read, save, owner } = await field();
+    const prefix = 'Ensemble '.repeat(30);
+    const keyOf = (name: string) => pcTrainingKey(name);
+    const hebrew = pick([keyOf('חליל'), 'חליל'], [keyOf('תוף'), 'תוף']);
+    expect(hebrew.selections.map(entry => entry.key)).toEqual(['חליל', 'תוף']);
+    expect((await add([hebrew])).status).toBe(200);
+    expect((await read()).build.training.tools).toEqual(['חליל', 'תוף']);
+    expect((await read()).build.features[0].choices).toEqual([hebrew]);
+
+    // Replace one with a mixed-script name, then the pair with two long names that share a long prefix.
+    const mixed = pick([keyOf('חליל'), 'חליל'], [keyOf('Horn חליל'), 'Horn חליל']);
+    expect((await edit([mixed], ['חליל'])).status).toBe(200);
+    expect((await read()).build.training.tools).toEqual(['חליל', 'Horn חליל']);
+
+    const long = pick([keyOf(`${prefix}one`), `${prefix}one`], [keyOf(`${prefix}two`), `${prefix}two`]);
+    expect(new Set(long.selections.map(entry => entry.key)).size).toBe(2);
+    expect(long.selections.every(entry => entry.key.length <= 64)).toBe(true);
+    expect((await edit([long], [])).status).toBe(200);
+    const reloaded = await read();
+    expect(reloaded.build.training.tools).toEqual([`${prefix}one`, `${prefix}two`]);
+    expect(reloaded.build.features[0].choices).toEqual([long]);
+
+    // The same names again change nothing, and ordinary Horn/horn/Viol still work beside them.
+    expect((await edit([long], long.selections.map(entry => entry.key))).status).toBe(200);
+    expect((await edit([pick(['horn', 'Horn'], ['viol', 'Viol'])], [])).status).toBe(200);
+    expect((await read()).build.training.tools).toEqual(['Horn', 'Viol']);
+
+    // Removing the feature releases what its answer gave.
+    expect((await edit([hebrew], [])).status).toBe(200);
+    const sheet = await read();
+    expect(sheet.build.training.tools).toEqual(['חליל', 'תוף']);
+    expect((await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: [] } }, owner.token)).status).toBe(200);
+    expect((await read()).build.training.tools).toEqual([]);
   });
 
   test('a value that is no destination value, or three tools for two places, is refused and nothing is stored', async () => {
