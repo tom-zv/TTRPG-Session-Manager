@@ -1361,6 +1361,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "kind": "manual",
     "text": "Choose 3 any musical instrument (tool).",
     "label": "Any Musical Instrument",
+    "context": "starting",
     "training": {
      "kind": "tool",
      "count": 3
@@ -1452,6 +1453,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "kind": "manual",
     "text": "Choose 1 any musical instrument (tool).",
     "label": "Any Musical Instrument",
+    "context": "multiclass",
     "training": {
      "kind": "tool",
      "count": 1
@@ -1685,6 +1687,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "kind": "manual",
     "text": "Choose 1 any artisans tool (tool).",
     "label": "Any Artisans Tool",
+    "context": "starting",
     "training": {
      "kind": "tool",
      "count": 1
@@ -1695,6 +1698,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "kind": "manual",
     "text": "Choose 1 any musical instrument (tool).",
     "label": "Any Musical Instrument",
+    "context": "starting",
     "training": {
      "kind": "tool",
      "count": 1
