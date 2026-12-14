@@ -2043,6 +2043,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "metadata": {
    "sizes": [
     "medium"
+   ],
+   "defenses": [
+    {
+     "value": "acid",
+     "grantId": "resistances-acid",
+     "category": "resistances"
+    }
+   ],
+   "replacesParentGrants": [
+    "resist-1"
    ]
   },
   "choices": [],
@@ -2098,6 +2108,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "metadata": {
    "sizes": [
     "medium"
+   ],
+   "defenses": [
+    {
+     "value": "lightning",
+     "grantId": "resistances-lightning",
+     "category": "resistances"
+    }
+   ],
+   "replacesParentGrants": [
+    "resist-1"
    ]
   },
   "choices": [],
@@ -2153,6 +2173,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "metadata": {
    "sizes": [
     "medium"
+   ],
+   "defenses": [
+    {
+     "value": "fire",
+     "grantId": "resistances-fire",
+     "category": "resistances"
+    }
+   ],
+   "replacesParentGrants": [
+    "resist-1"
    ]
   },
   "choices": [],
@@ -2208,6 +2238,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "metadata": {
    "sizes": [
     "medium"
+   ],
+   "defenses": [
+    {
+     "value": "lightning",
+     "grantId": "resistances-lightning",
+     "category": "resistances"
+    }
+   ],
+   "replacesParentGrants": [
+    "resist-1"
    ]
   },
   "choices": [],
@@ -2263,6 +2303,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "metadata": {
    "sizes": [
     "medium"
+   ],
+   "defenses": [
+    {
+     "value": "acid",
+     "grantId": "resistances-acid",
+     "category": "resistances"
+    }
+   ],
+   "replacesParentGrants": [
+    "resist-1"
    ]
   },
   "choices": [],
@@ -2318,6 +2368,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "metadata": {
    "sizes": [
     "medium"
+   ],
+   "defenses": [
+    {
+     "value": "fire",
+     "grantId": "resistances-fire",
+     "category": "resistances"
+    }
+   ],
+   "replacesParentGrants": [
+    "resist-1"
    ]
   },
   "choices": [],
@@ -2373,6 +2433,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "metadata": {
    "sizes": [
     "medium"
+   ],
+   "defenses": [
+    {
+     "value": "poison",
+     "grantId": "resistances-poison",
+     "category": "resistances"
+    }
+   ],
+   "replacesParentGrants": [
+    "resist-1"
    ]
   },
   "choices": [],
@@ -2428,6 +2498,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "metadata": {
    "sizes": [
     "medium"
+   ],
+   "defenses": [
+    {
+     "value": "fire",
+     "grantId": "resistances-fire",
+     "category": "resistances"
+    }
+   ],
+   "replacesParentGrants": [
+    "resist-1"
    ]
   },
   "choices": [],
@@ -2483,6 +2563,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "metadata": {
    "sizes": [
     "medium"
+   ],
+   "defenses": [
+    {
+     "value": "cold",
+     "grantId": "resistances-cold",
+     "category": "resistances"
+    }
+   ],
+   "replacesParentGrants": [
+    "resist-1"
    ]
   },
   "choices": [],
@@ -2538,6 +2628,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "metadata": {
    "sizes": [
     "medium"
+   ],
+   "defenses": [
+    {
+     "value": "cold",
+     "grantId": "resistances-cold",
+     "category": "resistances"
+    }
+   ],
+   "replacesParentGrants": [
+    "resist-1"
    ]
   },
   "choices": [],
@@ -3001,6 +3101,39 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
       "source": "XPHB",
       "origin": "imported",
       "edition": "2024"
+     }
+    ]
+   },
+   {
+    "key": "resist-1",
+    "kind": "proficiency",
+    "count": 1,
+    "label": "Damage resistance",
+    "values": [
+     {
+      "label": "Acid",
+      "value": "resistances:acid",
+      "category": "resistances"
+     },
+     {
+      "label": "Lightning",
+      "value": "resistances:lightning",
+      "category": "resistances"
+     },
+     {
+      "label": "Fire",
+      "value": "resistances:fire",
+      "category": "resistances"
+     },
+     {
+      "label": "Poison",
+      "value": "resistances:poison",
+      "category": "resistances"
+     },
+     {
+      "label": "Cold",
+      "value": "resistances:cold",
+      "category": "resistances"
      }
     ]
    }
@@ -3811,7 +3944,8 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "name": "Elf",
     "page": 189,
     "applied": [
-     "speed.walk.30"
+     "speed.walk.30",
+     "trait.{\"kind\":\"sense\",\"sense\":\"darkvision\",\"distance\":60}"
     ],
     "choices": [
      {
@@ -4090,7 +4224,8 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "name": "Elf",
     "page": 189,
     "applied": [
-     "speed.walk.30"
+     "speed.walk.30",
+     "trait.{\"kind\":\"sense\",\"sense\":\"darkvision\",\"distance\":60}"
     ],
     "choices": [
      {
@@ -5131,7 +5266,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "name": "Dragonborn",
     "page": 187,
     "applied": [
-     "speed.walk.30"
+     "speed.walk.30",
+     "trait.{\"kind\":\"sense\",\"sense\":\"darkvision\",\"distance\":60}",
+     "replaced.resist-1"
     ],
     "choices": [
      {
