@@ -47,8 +47,9 @@ test("a playlist keeps dense positions through insertion, moves and removal", as
   await expectOrder([a, b, c, d]);
 
   const move = (fileIds: number[], beforeFileId: number | null) =>
-    asToken(agent.put(`${files}/order`), token).send({ fileIds, beforeFileId }).expect(200, { success: true });
-  await move([a], d);
+    asToken(agent.put(`${files}/order`), token).send({ fileIds, beforeFileId }).expect(200);
+  const moved = await move([a], d);
+  expect(moved.body).toEqual({ success: true });
   await expectOrder([b, c, a, d]);
   await move([d, b], c);
   await expectOrder([b, d, c, a]);
@@ -82,7 +83,8 @@ test("moving nonadjacent tracks to the end preserves relative order and repairs 
   const { agent, token, files, expectOrder, id } = await createPlaylist();
   await asToken(agent.post(`${files}/batch`), token).send({ fileIds: [a, b, c, d, e] }).expect(201);
   await audioPool.execute("UPDATE collection_files SET position = position * 2 WHERE collection_id = ?", [id]);
-  await asToken(agent.put(`${files}/order`), token).send({ fileIds: [d, b], beforeFileId: null }).expect(200);
+  const moved = await asToken(agent.put(`${files}/order`), token).send({ fileIds: [d, b], beforeFileId: null });
+  expect(moved.status).toBe(200);
   await expectOrder([a, c, e, b, d]);
 });
 
@@ -93,7 +95,8 @@ test("invalid moves and stale membership leave the order intact", async () => {
     { fileIds: [a, a], beforeFileId: null }, { fileIds: [a], beforeFileId: a },
     { fileIds: [], beforeFileId: null }, { fileIds: [a] }, { fileIds: ["1"], beforeFileId: null },
   ]) {
-    await asToken(agent.put(`${files}/order`), token).send(body).expect(400);
+    const rejected = await asToken(agent.put(`${files}/order`), token).send(body);
+    expect(rejected.status).toBe(400);
   }
   for (const body of [{ fileIds: [a, d], beforeFileId: null }, { fileIds: [a], beforeFileId: d }]) {
     await asToken(agent.put(`${files}/order`), token).send(body).expect(409);

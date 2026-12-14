@@ -82,6 +82,7 @@ const ListView: React.FC<ListViewProps> = ({
   );
 
   const { dropAreaProps, dragItemProps, targetIndex } = useItemDragDrop({
+    collectionId: collection.id,
     items,
     selectedItemIds,
     // Rows are files, except in a list of collections (id -1): macros there can be dropped on an

@@ -1,3 +1,5 @@
+import type { FileMove } from "shared/domain/audio/blockMove.js";
+import { requestJson } from "src/api/request.js";
 import {
   AudioFile,
   AudioCollection,
@@ -82,19 +84,7 @@ export interface CollectionApi {
     audioFiles: AudioItem[]
   ) => Promise<boolean>;
 
-  updateFilePosition: (
-    collectionId: number,
-    fileId: number,
-    targetPosition: number
-  ) => Promise<boolean>;
-
-  updateFileRangePosition: (
-    collectionId: number,
-    sourceStartPosition: number,
-    sourceEndPosition: number,
-    targetPosition: number
-  ) => Promise<boolean>;
-
+  reorderFiles: (collectionId: number, move: FileMove) => Promise<void>;
 }
 
 function createCollectionApi(
@@ -499,69 +489,11 @@ function createCollectionApi(
     return true;
   };
 
-  // ----------------------
-  // updateFilePosition
-  // ----------------------
-  api.updateFilePosition = async (
-    collectionId: number,
-    fileId: number,
-    targetPosition: number
-  ): Promise<boolean> => {
-    try {
-      const response = await fetch(
-        `${API_URL}/${collectionId}/files/${fileId}/position`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ targetPosition }),
-        }
-      );
-      if (!response.ok) {
-        throw new Error(`HTTP error! Status: ${response.status}`);
-      }
-      return true;
-    } catch (error) {
-      console.error(
-        `Error updating position for file ${fileId} in ${collectionType} ${collectionId}:`,
-        error
-      );
-      throw error;
-    }
-  };
-
-  // ----------------------
-  // updateFileRangePosition
-  // ----------------------
-  api.updateFileRangePosition = async (
-    collectionId: number,
-    sourceStartPosition: number,
-    sourceEndPosition: number,
-    targetPosition: number
-  ): Promise<boolean> => {
-    try {
-      const response = await fetch(
-        `${API_URL}/${collectionId}/files/positions`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sourceStartPosition,
-            sourceEndPosition,
-            targetPosition,
-          }),
-        }
-      );
-      if (!response.ok) {
-        throw new Error(`HTTP error! Status: ${response.status}`);
-      }
-      return true;
-    } catch (error) {
-      console.error(
-        `Error moving files in ${collectionType} ${collectionId}:`,
-        error
-      );
-      throw error;
-    }
+  api.reorderFiles = async (collectionId, move) => {
+    await requestJson(`${API_URL}/${collectionId}/files/order`, "Reorder failed", {
+      method: "PUT",
+      body: JSON.stringify(move),
+    });
   };
 
   return api as CollectionApi;

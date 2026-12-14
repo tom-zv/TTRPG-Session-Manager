@@ -622,7 +622,7 @@ describe("A3 · failed reorders restore original order and numeric positions wit
         if (getCount > 1) await heldRefetch.promise;
         return json(collectionDto(1, initialTracks, { name: "Combat" }));
       }),
-      http.put("/api/audio/collections/playlist/1/files/10/position", () =>
+      http.put("/api/audio/collections/playlist/1/files/order", () =>
         apiError(500, "Reorder failed")
       )
     );
@@ -639,10 +639,10 @@ describe("A3 · failed reorders restore original order and numeric positions wit
       await expect(
         result.current.move.mutateAsync({
           collectionId: 1,
-          itemId: 10,
-          targetPosition: 3,
+          fileIds: [10],
+          beforeFileId: 40,
         })
-      ).rejects.toThrow("500");
+      ).rejects.toThrow("Reorder failed");
     });
 
     // While the settlement refetch is still held, the rolled-back cache and snapshot must be untouched
@@ -663,56 +663,45 @@ describe("A3 · failed reorders restore original order and numeric positions wit
     await waitFor(() => expect(getCount).toBe(2));
   });
 
-  test("rejecting a range move restores original order and positions before settlement refetch completes", async () => {
-    let getCount = 0;
+  test("a gapped move previews the server order, rolls back on 409 and refetches missing members", async () => {
+    const tracks = [...initialTracks, fileDto(50, { audioType: "music", position: 4 })];
+    const heldPut = deferred<void>();
     const heldRefetch = deferred<void>();
-
+    let body: unknown;
     server.use(
       http.get("/api/audio/collections/playlist/1", async () => {
-        getCount += 1;
-        if (getCount > 1) await heldRefetch.promise;
-        return json(collectionDto(1, initialTracks, { name: "Combat" }));
+        if (!body) return json(collectionDto(1, tracks));
+        await heldRefetch.promise;
+        return json(collectionDto(1, tracks.filter(track => track.id !== 40)));
       }),
-      http.put("/api/audio/collections/playlist/1/files/positions", () =>
-        apiError(500, "Range reorder failed")
-      )
+      http.put("/api/audio/collections/playlist/1/files/order", async ({ request }) => {
+        body = await request.json();
+        await heldPut.promise;
+        return apiError(409, "Membership changed");
+      })
     );
 
-    const { result } = renderHookWithProviders(() => ({
+    const { result, queryClient } = renderHookWithProviders(() => ({
       playlist: useCollectionQuery("playlist", 1),
       move: useUpdateItemPositions("playlist"),
     }));
+    const order = () => queryClient.getQueryData<AudioCollection>(
+      collectionKeys.collection("playlist", 1)
+    )?.items?.map(item => [item.id, item.position]);
+    await waitFor(() => expect(result.current.playlist.data?.items).toHaveLength(5));
 
-    await waitFor(() => expect(result.current.playlist.data?.items).toHaveLength(4));
-    const snapshotBefore = result.current.playlist.data!.items!;
+    const move = { fileIds: [20, 40], beforeFileId: null };
+    const pending = result.current.move.mutateAsync({ collectionId: 1, ...move });
+    await waitFor(() => expect(body).toEqual(move));
+    expect(order()).toEqual([[10, 0], [30, 1], [50, 2], [20, 3], [40, 4]]);
 
+    heldPut.resolve();
     await act(async () => {
-      await expect(
-        result.current.move.mutateAsync({
-          collectionId: 1,
-          itemId: 10,
-          sourceStartPosition: 0,
-          sourceEndPosition: 1,
-          targetPosition: 4,
-        })
-      ).rejects.toThrow("500");
+      await expect(pending).rejects.toThrow("Membership changed");
     });
-
-    expect(result.current.playlist.data?.items?.map((i) => ({ id: i.id, position: i.position }))).toEqual([
-      { id: 10, position: 0 },
-      { id: 20, position: 1 },
-      { id: 30, position: 2 },
-      { id: 40, position: 3 },
-    ]);
-    expect(snapshotBefore.map((i) => ({ id: i.id, position: i.position }))).toEqual([
-      { id: 10, position: 0 },
-      { id: 20, position: 1 },
-      { id: 30, position: 2 },
-      { id: 40, position: 3 },
-    ]);
-
+    expect(order()).toEqual([[10, 0], [20, 1], [30, 2], [40, 3], [50, 4]]);
     heldRefetch.resolve();
-    await waitFor(() => expect(getCount).toBe(2));
+    await waitFor(() => expect(order()?.map(([id]) => id)).toEqual([10, 20, 30, 50]));
   });
 });
 
@@ -852,7 +841,7 @@ describe("04-R3 · rollback never recreates teardown-cleared keys or overwrites 
       http.get("/api/audio/collections/playlist/1", () =>
         json(collectionDto(1, initialTracks, { name: "Combat" }))
       ),
-      http.put("/api/audio/collections/playlist/1/files/10/position", async () => {
+      http.put("/api/audio/collections/playlist/1/files/order", async () => {
         await holdPut.promise;
         return apiError(500, "Reorder failed");
       })
@@ -867,8 +856,8 @@ describe("04-R3 · rollback never recreates teardown-cleared keys or overwrites 
 
     const movePromise = result.current.move.mutateAsync({
       collectionId: 1,
-      itemId: 10,
-      targetPosition: 3,
+      fileIds: [10],
+      beforeFileId: null,
     });
 
     await waitFor(() =>
@@ -886,7 +875,7 @@ describe("04-R3 · rollback never recreates teardown-cleared keys or overwrites 
 
     holdPut.resolve();
     await act(async () => {
-      await expect(movePromise).rejects.toThrow("500");
+      await expect(movePromise).rejects.toThrow("Reorder failed");
     });
 
     expect(queryClient.getQueryData(collectionKeys.collection("playlist", 1))).toBeUndefined();

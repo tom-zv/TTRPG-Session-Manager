@@ -1,3 +1,4 @@
+import type { FileMove } from "shared/domain/audio/blockMove.js";
 import {
   useAddToCollection,
   useRemoveFromCollection,
@@ -108,20 +109,9 @@ export const useCollectionMutations = (
         );
       },
 
-      updateItemPositionsMutation: (
-        itemId: number,
-        targetPosition: number,
-        sourceStartPosition?: number,
-        sourceEndPosition?: number
-      ) => {
+      updateItemPositionsMutation: (move: FileMove) => {
         return updatePositionsMutation.mutate(
-          {
-            collectionId: collectionId!,
-            itemId,
-            targetPosition,
-            sourceStartPosition,
-            sourceEndPosition,
-          },
+          { collectionId, ...move },
           {
             onSuccess: () => callbacks?.onUpdatePositionSuccess?.(),
             onError: (error) =>

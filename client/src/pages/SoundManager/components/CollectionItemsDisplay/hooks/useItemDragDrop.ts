@@ -3,20 +3,23 @@ import { useRef, useState, useCallback, useEffect } from "react";
 import { useDragSource } from "src/hooks/useDragSource.js";
 import { useDropTarget } from "src/hooks/useDropTarget.js";
 import { useDropTargetContext } from "src/hooks/useDropTargetContext.js";
-import { AudioItem } from "../types.js";
+import { blockMove } from "shared/domain/audio/blockMove.js";
+import { AudioItem, AudioItemActions } from "../types.js";
 import { DropContext } from 'src/utils/dragDropUtils.js';
 import { DragDropProps } from "src/types/dragDropProps.js";
 
 interface UseItemDragDropProps extends DragDropProps {
+  collectionId?: number;
   items: AudioItem[];
   selectedItemIds: number[];
   contentType: string;
   containerRef?: React.RefObject<HTMLElement | null>;
   addItems?: (items: AudioItem[], position?: number, isMacro?: boolean) => void;
-  updateItemPosition?: (itemId: number, targetPosition: number, sourceStartPosition?: number, sourceEndPosition?: number) => void;
+  updateItemPosition?: AudioItemActions["updateItemPosition"];
 }
 
 export function useItemDragDrop({
+  collectionId,
   items,
   selectedItemIds = [],
   contentType,
@@ -97,9 +100,13 @@ export function useItemDragDrop({
         ? items.filter(item => selectedItemIds.includes(item.id))
         : [item];
         
-      itemDragSource.handleDragStart(e, itemsToDrag);
+      // The shared drop parser forwards only items and mode from the payload.
+      const payload = isReorderable
+        ? itemsToDrag.map(row => ({ ...row, sourceCollectionId: collectionId }))
+        : itemsToDrag;
+      itemDragSource.handleDragStart(e, payload);
     },
-    [isDragSource, itemDragSource, items, selectedItemIds]
+    [collectionId, isDragSource, isReorderable, itemDragSource, items, selectedItemIds]
   );
 
   const handleDragEnd = useCallback(
@@ -114,60 +121,31 @@ export function useItemDragDrop({
   );
 
   const handleDrop = useCallback(
-    async (items: AudioItem[], context: DropContext<unknown>) => {
-      if (addItems) { // Changed from useAddItems
-        addItems(items, context.index, context.isMacro);
+    async (dragged: AudioItem[], { index, mode, isMacro }: DropContext) => {
+      setTargetIndex(undefined);
+      if (!isDropTarget || !dragged.length) return;
+      const first = dragged[0];
+      if (mode !== "reorder" || !("sourceCollectionId" in first) ||
+          first.sourceCollectionId !== collectionId) {
+        addItems?.(dragged, index, isMacro);
+        return;
       }
+      if (!isReorderable || !updateItemPosition || index === undefined) return;
+
+      const fileIds = dragged.map(item => item.id);
+      const selected = new Set(fileIds);
+      const beforeFileId = items.slice(index).find(item => !selected.has(item.id))?.id ?? null;
+      const move = { fileIds, beforeFileId };
+      const ordered = blockMove(items, move);
+      if (ordered?.every((item, i) => item === items[i])) return;
+      updateItemPosition(move);
     },
-    [addItems]
+    [addItems, collectionId, isDropTarget, isReorderable, items, updateItemPosition]
   );
 
   const dropTargetResult = useDropTarget<AudioItem>({
     acceptedTypes: acceptedDropTypes,
-    onItemsDropped: async (items, context) => {
-      if (!isDropTarget) return;
-      
-      const { index, mode } = context;
-
-      if (mode === "reorder" && updateItemPosition && items.length > 0) { 
-        const sourceStartPosition = items[0].position;
-        const sourceEndPosition = items[items.length - 1].position;
-
-        // The server moves the whole range from the first to the last position. A selection with
-        // gaps would drag the unselected rows between them along, so it is not moved at all.
-        const isContiguous = items.every(
-          (item, offset) => item.position === sourceStartPosition! + offset
-        );
-        if (!isContiguous) {
-          setTargetIndex(undefined);
-          return;
-        }
-
-        if (sourceStartPosition! <= index! && index! <= sourceEndPosition! + 1) {
-          setTargetIndex(undefined);
-          return;
-        }
-
-        if (items.length > 1) {
-          updateItemPosition( 
-            items[0].id,
-            index!,
-            sourceStartPosition,
-            sourceEndPosition
-          );
-        } else {
-          updateItemPosition(
-            items[0].id,
-            index!
-          );
-        }
-      } else if (mode === "file-transfer" && addItems) { 
-        if (items.length > 0) {
-          addItems(items, index); 
-        }
-        setTargetIndex(undefined);
-      }
-    },
+    onItemsDropped: handleDrop,
     calculateDropIndex,
   });
 

@@ -1,3 +1,4 @@
+import type { FileMove } from "shared/domain/audio/blockMove.js";
 import { AudioItem } from "../../types/AudioItem.js";
 export * from "../../types/AudioItem.js";
 import { DragDropProps } from "src/types/dragDropProps.js";
@@ -9,12 +10,7 @@ export interface AudioItemActions {
   //useEditItem?: (X: any) => void;
   removeItems?: ((items: AudioItem[]) => void);
   editItem?: (itemId: number, data: Partial<AudioItem>) => void;
-  updateItemPosition?: ( 
-    itemId: number,
-    targetPosition: number,
-    sourceStartPosition?: number,
-    sourceEndPosition?: number, 
-  ) => void;
+  updateItemPosition?: (move: FileMove) => void;
   onItemClick?: (id: number) => void;
 }
 
