@@ -186,6 +186,22 @@ describe("replacing a subclass", () => {
     expect(validatePcBuild(result.build)).toEqual([]);
   });
 
+  test("09a-R1: changing subclass checks a hidden award on save without its catalog detail", () => {
+    const state = stoneboundTamsin();
+    const charge = state.build.features[2];
+    const hidden = { ...charge, source: { name: charge.name } };
+    const build = { ...state.build, features: [...state.build.features.slice(0, 2), hidden] };
+    const catalog = new Map(CATALOG);
+    catalog.delete(stoneCharge.id);
+    const result = plan({ ...state, build, catalogStates: { [`feature:${hidden.id}`]: "current" as const } },
+      { kind: "subclass", classId: RG, to: pcCatalogOrigin(skyward) }, catalog);
+
+    expect(result.pending).toEqual([{ what: "feature", id: hidden.id, label: "Stone Charge" }]);
+    expect(labels(result.removes)).toEqual(["Stone Charges", "Shield"]);
+    expect(result.keeps).toEqual([]);
+    expect(result.build.features).toContainEqual({ ...hidden, poolIds: [] });
+  });
+
   test("a subclass that made its class cast takes its spell list, its casting and the slots with it", () => {
     const ironclad = option(301, "class", "Ironclad", { metadata: { hitDie: { count: 1, faces: 10 } } });
     const runeKnight = option(302, "subclass", "Rune Knight", { metadata: {
@@ -465,6 +481,21 @@ describe("replacing a background or species", () => {
     expect(result.build.features).toEqual([]);
     expect(result.build.pools).toEqual([]);
     expect(validatePcBuild(result.build)).toEqual([]);
+  });
+
+  test("09a-R1: changing background checks its hidden feat but leaves a hidden class feature alone", () => {
+    const state = quarryTamsin();
+    const hide = state.build.features[0];
+    const ward = stoneboundTamsin().build.features[1];
+    const features = [hide, ward].map(row => ({ ...row, source: { name: row.name } }));
+    const visible = new Map([[quarryHand.id, quarryHand], [scribe.id, scribe]]);
+    const result = plan({
+      ...state, build: { ...state.build, features }, catalogStates: { [`feature:${hide.id}`]: "current" as const, [`feature:${ward.id}`]: "current" as const },
+    }, { kind: "background", to: pcCatalogOrigin(scribe) }, visible);
+
+    expect(labels(result.pending, "feature")).toEqual(["Tough Hide"]);
+    expect(labels([...result.removes, ...result.keeps], "feature")).toEqual([]);
+    expect(result.build.features).toEqual(features);
   });
 
   test("a score already lowered by hand never goes below the base it started from", () => {
@@ -1612,12 +1643,12 @@ describe("the remaining sources of defenses and senses", () => {
       catalogStates: { [`feature:${id}`]: "current" as const },
     }, { kind: "background" }, catalog);
     const unknown = redacted(first);
-    expect(labels(unknown.pending).sort()).toEqual(["Darkvision 60 ft.", "Poison resistance"]);
+    expect(labels(unknown.pending).sort()).toEqual(["Darkvision 60 ft.", "Gift", "Poison resistance"]);
     expect([...unknown.keeps, ...unknown.removes]).toEqual([]);
     expect(unknown.entity.senses).toEqual(first.entity.senses);
     const both = redacted(acquire(dwarf, first, {}, catalog));
     expect(labels(both.keeps).sort()).toEqual(["Darkvision 120 ft.", "Poison resistance"]);
-    expect(both.pending).toEqual([]);
+    expect(labels(both.pending)).toEqual(["Gift"]);
   });
 
   test.each([false, true])("03-R1: retaking Scout keeps its traits in the change plan (shared Perception and released Stealth: %s)", partial => {
@@ -1891,7 +1922,7 @@ describe("keyed feature benefits leave with their owner (15)", () => {
     expect(labels([...uncertain.keeps, ...uncertain.removes])).not.toContain("WIS saving throws");
     const known = clear({ ...fixed, build: { ...fixed.build, saves: { wis: { rank: "expertise" } } } });
     expect(labels(known.keeps)).toContain("WIS saving throws");
-    expect(known.pending).toEqual([]);
+    expect(labels(known.pending)).toEqual(["Steady"]);
   });
 });
 

@@ -623,10 +623,12 @@ function dropOrigin(draft: Draft, origin: PcOrigin, ref: PcOriginRef, scope?: Sc
     if (scope !== undefined) dropSuggestedSpells(draft, scope, option);
     else holdFilteredPicks(draft, origin, option);
   }
-  // A feature the player typed under this answer's name, or one of its features' names.
+  // Only the locked sheet can tie a redacted award to this origin. Names identify
+  // custom text to show in Keeps, never ownership of a hidden feature.
   const names = [origin.name, ...[...(option ? grantedCopies(draft, option, scope).keys() : [])].map(id => draft.options.get(id)?.name ?? "")];
   for (const feature of draft.input.build.features) {
-    if (feature.source.catalogId === undefined && inScope(feature, scope) && names.some(name => name && same(name, feature.source.name))) hold(draft, feature, "custom");
+    if (feature.from || feature.source.catalogId !== undefined || !inScope(feature, scope)) continue;
+    if (mayBeHiddenAward(draft, feature) || names.some(name => name && same(name, feature.source.name))) dropOrHold(draft, feature);
   }
 }
 
@@ -704,9 +706,12 @@ function touchFeatureLevel(draft: Draft, feature: PcFeature) {
   if (level !== undefined) draft.touched.add(level);
 }
 
+const mayBeHiddenAward = (draft: Draft, feature: PcFeature) => !feature.extra && !feature.sourceParagraphs
+  && feature.source.catalogId === undefined && draft.input.catalogStates?.[`feature:${feature.id}`] !== undefined;
+
 function hold(draft: Draft, feature: PcFeature, kept: PcChangeRemoval["kept"]) {
   if (isHeld(draft, feature) || draft.goneFeatures.has(feature.id)) return;
-  if (kept === "custom" && !feature.extra && feature.source.catalogId === undefined && draft.input.catalogStates?.[`feature:${feature.id}`]) {
+  if (kept === "custom" && mayBeHiddenAward(draft, feature)) {
     draft.pending.push({ what: "feature", id: feature.id, label: feature.name });
   } else {
     draft.keeps.push({ what: "feature", id: feature.id, label: feature.name, kept });

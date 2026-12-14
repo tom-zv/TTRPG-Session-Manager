@@ -1564,7 +1564,7 @@ describe('accepted defenses and senses (03)', () => {
     expect(before.build.features[0].source).toEqual({ name: 'Gift', book: 'homebrew' });
     expect(before.entity).toMatchObject({ senses: ['darkvision 60 ft.'], resistances: [{ damageType: 'fire' }] });
     const plan = resolveChangePlan(before, { kind: 'background', to: pcBuildOrigin(day) }, new Map([[night.id, night], [day.id, day]]));
-    expect(plan.pending.map(row => row.label).sort()).toEqual(['Darkvision 60 ft.', 'Fire resistance']);
+    expect(plan.pending.map(row => row.label).sort()).toEqual(['Darkvision 60 ft.', 'Fire resistance', 'Gift']);
     expect([...plan.keeps, ...plan.removes]).toEqual([]);
     await save({ expectedRevision: before.revisions.build, build: plan.build, entity: plan.entity }, owner.token).expect(200);
     const after = await read();
