@@ -1,7 +1,14 @@
 import { describe, expect, test } from "vitest";
-import type { PcArmorId, PcAttackId, PcBuild, PcClass, PcFeature, PcManualPoolId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { ItemEffect } from "shared/domain/dnd5e/item.js";
+import type {
+  PcArmorId, PcAttackId, PcBuild, PcClass, PcFeature, PcInventoryRow, PcManualPoolId, PcSpellId, PcSpellSourceId,
+} from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { calculatePcModifier, initialPcBuild, initialPcPlayState, pcAttunementLimit, projectPcSheet, reconcilePcPlayState, validatePcBuild } from "./pcSheet.js";
+import {
+  calculatePcModifier, calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, pcGrantedEffects, pcJackOfAllTrades, projectPcSheet,
+  reconcilePcPlayState, validatePcBuild,
+} from "./pcSheet.js";
+import { validatePcBuildSave } from "./pcSheetValidation.js";
 
 const entity: DnD5eEntityDetails = {
   templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
@@ -229,5 +236,129 @@ describe("the attunement limit (15, case J)", () => {
   test("a manual limit wins and a malformed mark grants nothing", () => {
     expect(pcAttunementLimit(build([feature("master", ["attunement.6"])], { attunementLimit: 4 }))).toBe(4);
     expect(pcAttunementLimit(build([feature("odd", ["attunement.x", "attunement.4.5", "attunement.999"])]))).toBe(3);
+  });
+});
+
+describe("initiative, Jack of All Trades and movement from accepted owners (08)", () => {
+  const owner = (id: string, applied: string[], patch: Partial<PcFeature> = {}): PcFeature =>
+    ({ id: id as PcFeature["id"], name: id, source: { name: id, catalogId: 1, applied }, category: "feat", choices: [], paragraphs: [], ...patch });
+  const build = (features: PcFeature[], patch: Partial<PcBuild> = {}): PcBuild => ({ ...initialPcBuild(entity), features, ...patch });
+  // Aster: DEX 14 (+2), proficiency +2 at level 1 (+3 at 5).
+  const calculate = (of: PcBuild, items: PcInventoryRow[] = [], base = entity) => calculatePcSheet(base, of, initialPcPlayState(), items);
+  const alert = owner("alert", ["effect.initiative=proficiency"]);
+  const harengon = { name: "Harengon", catalogId: 2, choices: [], applied: ["speed.walk.30", "effect.initiative=proficiency"] };
+
+  test("XPHB Alert and Harengon each give initiative proficiency, counted once, and the player's own values stay beside it", () => {
+    expect(calculate(build([])).initiative).toMatchObject({ rank: "none", proficiency: 0, total: 2 });
+    expect(calculate(build([alert])).initiative).toMatchObject({ rank: "proficient", proficiency: 2, total: 4 });
+    const both = build([alert], { species: harengon });
+    expect(calculate(both).initiative).toMatchObject({ rank: "proficient", proficiency: 2, total: 4 });
+    // The player's adjustment and override stay theirs; a weaker rank of their own never lowers the granted one.
+    expect(calculate({ ...both, initiative: { adjustment: 1, rank: "half" } }).initiative).toMatchObject({ rank: "proficient", adjustment: 1, total: 5 });
+    expect(calculate({ ...both, initiative: { totalOverride: 9 } }).initiative).toMatchObject({ derived: 4, total: 9, override: 9 });
+    // Last removal: without its owners the proficiency goes.
+    expect(calculate(build([], { species: { ...harengon, applied: ["speed.walk.30"] } })).initiative.total).toBe(2);
+  });
+
+  test("the 2014 Alert adds +5 once beside the player's adjustment", () => {
+    const phb = owner("alert-phb", ["effect.initiative=plusFive"]);
+    const initiative = calculate(build([phb, owner("copy", ["effect.initiative=plusFive"])], { initiative: { adjustment: 1 } })).initiative;
+    expect(initiative).toMatchObject({ rank: "none", granted: 5, adjustment: 1, derived: 8, total: 8 });
+    expect(calculate(build([phb, alert])).initiative).toMatchObject({ rank: "proficient", granted: 5, total: 9 });
+  });
+
+  test("Jack of All Trades: XPHB on untrained skills only, 2014 also on initiative, trained skills keep their rank", () => {
+    const skills = { arcana: { rank: "proficient" as const } };
+    const xphb = calculate(build([owner("jack", ["effect.jack=skills"], { category: "class" })], { skills }));
+    expect([xphb.skills.history.rank, xphb.skills.history.total, xphb.skills.arcana.rank, xphb.skills.arcana.total]).toEqual(["half", 5, "proficient", 6]);
+    expect(xphb.initiative).toMatchObject({ rank: "none", total: 2 });
+    const phb = calculate(build([owner("jack", ["effect.jack=skillsAndInitiative"], { category: "class" })], { skills }));
+    expect([phb.skills.history.rank, phb.skills.arcana.rank, phb.initiative.rank, phb.initiative.total]).toEqual(["half", "proficient", "half", 3]);
+    // Proficiency from Alert is the stronger rank on initiative, never added to Jack's half.
+    expect(calculate(build([owner("jack", ["effect.jack=skillsAndInitiative"]), alert])).initiative).toMatchObject({ rank: "proficient", total: 4 });
+    // The player's own setting wins either way.
+    expect(calculate(build([owner("jack", ["effect.jack=skills"])], { jackOfAllTrades: false })).skills.history.rank).toBe("none");
+    expect(pcJackOfAllTrades(build([], { jackOfAllTrades: true }))).toBe("skills");
+  });
+
+  test("a Bard with catalog rules gets Jack only from its feature; one without keeps the name rule", () => {
+    const bard = (rules?: PcClass["rules"]): PcClass => ({ id: "bard" as PcClass["id"], origin: { name: "Bard", catalogId: 5, choices: [] }, level: 2, hitDie: 8, rules });
+    expect(pcJackOfAllTrades(build([], { classes: [bard()] }))).toBe("skills");
+    expect(pcJackOfAllTrades(build([], { classes: [bard({})] }))).toBeUndefined();
+    expect(pcJackOfAllTrades(build([owner("jack", ["effect.jack=skills"])], { classes: [bard({})] }))).toBe("skills");
+  });
+
+  test("unknown or malformed effect marks grant nothing", () => {
+    const effects = pcGrantedEffects(build([owner("odd", ["effect.initiative=double", "effect.jack=", "effect.walking=walk", "effect.walking=fly/noShoes", "effect.other=1"])]));
+    expect(effects).toEqual({ initiative: new Set(), jack: new Set(), walking: [] });
+  });
+
+  describe("Unarmored Movement by the owning class level", () => {
+    const table = [0, 10, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20, 20, 25, 25, 25, 25, 30, 30, 30];
+    const monk = (level: number): PcClass => ({ id: "monk" as PcClass["id"], origin: { name: "Monk", catalogId: 9, choices: [] }, level, hitDie: 8, rules: { unarmoredMovementByLevel: table } });
+    const fighter = (level: number): PcClass => ({ id: "fighter" as PcClass["id"], origin: { name: "Fighter" }, level, hitDie: 10 });
+    const walk = (classes: PcClass[], items: PcInventoryRow[] = [], patch: Partial<PcBuild> = {}) => calculate(build([], { classes, ...patch }), items).speeds.walk;
+    const row = (name: string, category: string, effects: ItemEffect[] = [], equipped = true): PcInventoryRow =>
+      ({ rowId: name, name, quantity: 1, equipped, rules: { category, effects } });
+
+    test.each([[1, 30], [2, 40], [5, 40], [6, 45], [10, 50], [14, 55], [18, 60], [20, 60]])("Monk %d walks %d", (level, speed) => {
+      expect(walk([monk(level)])).toBe(speed);
+    });
+
+    test("a multiclass Monk counts its own class level, not the character's", () => {
+      expect(walk([monk(5), fighter(5)])).toBe(40);
+      expect(walk([monk(1), fighter(9)])).toBe(30);
+      expect(walk([fighter(6)])).toBe(30);
+    });
+
+    test("worn armor or a held shield (an item or the build's own) stops it; carried armor and the stat block's own speed do not change", () => {
+      const plate = row("Plate", "heavy armor", [{ kind: "armorClass", mode: "base", value: 18, dexCap: 0 }]);
+      const shield = row("Shield", "shield", [{ kind: "armorClass", mode: "bonus", value: 2 }]);
+      expect(walk([monk(6)], [plate])).toBe(30);
+      expect(walk([monk(6)], [shield])).toBe(30);
+      expect(walk([monk(6)], [{ ...plate, equipped: false }, { ...shield, equipped: false }])).toBe(45);
+      // A ring that adds to Armor Class is no armor.
+      expect(walk([monk(6)], [row("Ring", "ring", [{ kind: "armorClass", mode: "bonus", value: 1 }])])).toBe(45);
+      // An item the character cannot see (no rules) does not count, as for Armor Class.
+      expect(walk([monk(6)], [{ rowId: "x", name: "Hidden plate", quantity: 1, equipped: true }])).toBe(45);
+      const ownShield = { armor: { options: [{ id: "a" as PcArmorId, label: "Unarmored + shield", base: 10, ability: "dex" as const, shieldBonus: 2 }], selectedId: "a" as PcArmorId } };
+      expect(walk([monk(6)], [], ownShield)).toBe(30);
+      expect(calculate(build([], { classes: [monk(6)] })).speeds).toEqual({ walk: 45 });
+      expect(entity.speeds).toEqual({ walk: 30 });
+    });
+  });
+
+  describe("a speed equal to the walking speed (Owlin)", () => {
+    const owlin = (applied: string[]) => ({ name: "Owlin", catalogId: 3, choices: [], applied: ["speed.walk.30", ...applied] });
+    const restricted = owlin(["effect.walking=fly/noMediumOrHeavyArmor"]);
+    const armor = (category: string): PcInventoryRow => ({ rowId: category, name: category, quantity: 1, equipped: true, rules: { category, effects: [] } });
+
+    test("follows the walking speed, before and after a change, and a manual value wins", () => {
+      expect(calculate(build([], { species: restricted })).speeds).toEqual({ walk: 30, fly: 30 });
+      expect(calculate(build([], { species: restricted }), [], { ...entity, speeds: { walk: 35 } }).speeds).toEqual({ walk: 35, fly: 35 });
+      // The player's corrected flying speed stays theirs through a later walking change.
+      expect(calculate(build([], { species: restricted }), [], { ...entity, speeds: { walk: 40, fly: 25 } }).speeds).toEqual({ walk: 40, fly: 25 });
+      // Unarmored Movement raises the walking speed the flight follows.
+      const monk: PcClass = { id: "monk" as PcClass["id"], origin: { name: "Monk", catalogId: 9, choices: [] }, level: 2, hitDie: 8, rules: { unarmoredMovementByLevel: [0, 10] } };
+      expect(calculate(build([], { species: restricted, classes: [monk] })).speeds).toEqual({ walk: 40, fly: 40 });
+    });
+
+    test("its restriction bars medium and heavy armor only; an unrestricted grant from another owner is not barred", () => {
+      const speeds = (of: PcBuild, category: string) => calculate(of, [armor(category)]).speeds;
+      expect(speeds(build([], { species: restricted }), "light armor")).toEqual({ walk: 30, fly: 30 });
+      expect(speeds(build([], { species: restricted }), "medium armor")).toEqual({ walk: 30 });
+      expect(speeds(build([], { species: restricted }), "heavy armor")).toEqual({ walk: 30 });
+      const both = build([owner("wings", ["effect.walking=fly"])], { species: restricted });
+      expect(speeds(both, "heavy armor")).toEqual({ walk: 30, fly: 30 });
+      expect(calculate(build([], { species: owlin([]) })).speeds).toEqual({ walk: 30 });
+    });
+  });
+
+  test("a class's movement table is decoded with its bounds", () => {
+    const save = (table: unknown) => validatePcBuildSave({ expectedRevision: 0, build: build([], { classes: [
+      { id: "m" as PcClass["id"], origin: { name: "Monk" }, level: 1, hitDie: 8, rules: { unarmoredMovementByLevel: table as number[] } },
+    ] }) });
+    expect(save([0, 10, 30])).toMatchObject({ ok: true });
+    for (const wrong of [[], [-5], [1000], Array<number>(21).fill(10), ["10"]]) expect(save(wrong)).toMatchObject({ ok: false });
   });
 });

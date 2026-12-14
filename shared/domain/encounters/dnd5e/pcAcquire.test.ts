@@ -2111,3 +2111,96 @@ describe("counters on the feature's own class", () => {
     expect(fresh(portent, after, { featureId: before.features[0].id })).toEqual([]);
   });
 });
+
+describe("initiative, Jack of All Trades and movement go with their accepted owner (08)", () => {
+  const sheet = (build: PcBuild, of = entity) => calculatePcSheet(of, build, initialPcPlayState());
+  const alert = option(801, "feat", "Alert", { source: "XPHB", metadata: { initiative: "proficiency" } });
+  const alert2014 = option(802, "feat", "Alert", { source: "PHB", metadata: { initiative: "plusFive" } });
+  const harengon = option(803, "species", "Harengon", { metadata: { speeds: { walk: 30 }, initiative: "proficiency" } });
+  const owlin = option(804, "species", "Owlin", { metadata: { speeds: { walk: 30 }, walkingSpeeds: [{ mode: "fly", restriction: "noMediumOrHeavyArmor" }] } });
+  const jack = option(805, "classFeature", "Jack of All Trades", { level: 2, metadata: { jackOfAllTrades: "skills" } });
+  const table = [0, 10, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20, 20, 25, 25, 25, 25, 30, 30, 30];
+  const monk = option(806, "class", "Monk", { metadata: { hitDie: { count: 1, faces: 8 }, unarmoredMovementByLevel: table } });
+  const withSpecies = (detail: PcCatalogOptionDetail): PcBuild => ({ ...withClass(classOf({ level: 1 })), species: { name: detail.name, catalogId: detail.id, choices: [] } });
+  // A character who walks 25 before taking a 30-foot species.
+  const slow = { entity: { ...entity, speeds: { walk: 25 } }, characterLevel: 1 };
+  const featOf = (build: PcBuild, detail: PcCatalogOptionDetail) => build.features.find(feature => feature.source.catalogId === detail.id)!;
+
+  test("XPHB Alert and Harengon each mark their owner; proficiency counts once and goes with the last owner", () => {
+    const species = acquire(harengon, withSpecies(harengon), slow).build;
+    expect(species.species?.applied).toEqual(["speed.walk.30", "effect.initiative=proficiency"]);
+    const both = acquire(alert, species, { characterLevel: 1 }).build;
+    expect(featOf(both, alert).source.applied).toEqual(["effect.initiative=proficiency"]);
+    // DEX 14 and proficiency +2: one rank, never two.
+    expect(sheet(both).initiative).toMatchObject({ rank: "proficient", total: 4 });
+    const withoutFeat = { ...both, features: both.features.filter(feature => feature.source.catalogId !== alert.id) };
+    expect(sheet(withoutFeat).initiative.total).toBe(4);
+    expect(sheet({ ...withoutFeat, species: undefined }).initiative.total).toBe(2);
+    // Declining the feat's line grants nothing.
+    expect(acquire(alert, species, { characterLevel: 1 }, () => false).build.features).toEqual([]);
+  });
+
+  test("the 2014 Alert keeps its +5 beside the player's own adjustment, and refresh follows the catalog's rule", () => {
+    const build = acquire(alert2014, { ...withClass(classOf({ level: 1 })), initiative: { adjustment: 1 } }, { characterLevel: 1 }).build;
+    expect(sheet(build).initiative).toMatchObject({ granted: 5, adjustment: 1, total: 8 });
+    const ref = `feature:${featOf(build, alert2014).id}` as const;
+    const reprinted = refreshPcOrigin(build, ref, { ...alert2014, revision: 2, metadata: { initiative: "proficiency" } })!;
+    expect(featOf(reprinted, alert2014).source.applied).toEqual(["effect.initiative=proficiency"]);
+    expect(sheet(reprinted).initiative).toMatchObject({ rank: "proficient", adjustment: 1, total: 5 });
+    expect(featOf(refreshPcOrigin(build, ref, { ...alert2014, revision: 3, metadata: {} })!, alert2014).source.applied).toBeUndefined();
+  });
+
+  test("a Jack of All Trades granted by its class's plan carries its mark from creation", () => {
+    const bard = option(807, "class", "Bard", { references: [gains(2, jack)] });
+    const build = withClass(classOf({ level: 2, origin: { name: "Bard", catalogId: bard.id, choices: [] }, rules: {} }));
+    const context = { build, entity, classId: ID, characterLevel: 2 };
+    const lines = resolveAcquirePlan(bard, context).lines.filter(line => line.key === `${bard.id}:feature:${jack.id}`);
+    const { build: next } = applyAcquireLines(bard, context, lines, { recordAwards: true, options: new Map([[jack.id, jack]]), spells: new Map(), newId: prefix => `${prefix}-1` });
+    expect(featOf(next, jack).source.applied).toEqual(["effect.jack=skills", `award.class:${ID}`]);
+    expect(sheet(next).skills.history).toMatchObject({ rank: "half", total: 1 });
+    // A class with catalog rules has no name rule: without the feature, no Jack.
+    expect(sheet(build).skills.history.rank).toBe("none");
+  });
+
+  test("Owlin's flight is a line of its own: accepted it follows the walking speed, declined it adds nothing", () => {
+    const lines = fresh(owlin, withSpecies(owlin), slow).filter(line => line.kind === "speed");
+    expect(lines.map(line => [line.key, line.label])).toEqual([
+      [`${owlin.id}:speed:walk`, "Walk speed 30 ft."],
+      [`${owlin.id}:speed:fly.walking`, "Fly speed equal to walking speed (not in medium or heavy armor)"],
+    ]);
+    const taken = acquire(owlin, withSpecies(owlin), slow);
+    expect(taken.build.species?.applied).toEqual(["speed.walk.30", "effect.walking=fly/noMediumOrHeavyArmor"]);
+    // The stat block holds no copied flying speed: the sheet derives it from the current walking speed.
+    expect(taken.entity.speeds).toEqual({ walk: 30 });
+    expect(sheet(taken.build, { ...entity, ...taken.entity }).speeds).toEqual({ walk: 30, fly: 30 });
+    expect(sheet(taken.build, { ...entity, speeds: { walk: 35 } }).speeds).toEqual({ walk: 35, fly: 35 });
+    expect(sheet(taken.build, { ...entity, speeds: { walk: 35, fly: 20 } }).speeds).toEqual({ walk: 35, fly: 20 });
+    // Both are held: a later walking speed offers neither again.
+    expect(fresh(owlin, taken.build, { entity: { ...entity, speeds: { walk: 35 } }, characterLevel: 1 })).toEqual([]);
+    const declined = acquire(owlin, withSpecies(owlin), slow, key => !key.endsWith("fly.walking"));
+    expect(declined.build.species?.applied).toEqual(["speed.walk.30"]);
+    expect(sheet(declined.build).speeds).toEqual({ walk: 30 });
+  });
+
+  test("refresh keeps an unchanged walking-relative speed and drops one whose rule changed, offering it again", () => {
+    const taken = acquire(owlin, withSpecies(owlin), slow).build;
+    expect(refreshPcOrigin(taken, "species", { ...owlin, revision: 2 })!.species?.applied).toEqual(taken.species?.applied);
+    const free = { ...owlin, revision: 3, metadata: { ...owlin.metadata, walkingSpeeds: [{ mode: "fly" as const }] } };
+    const refreshed = refreshPcOrigin(taken, "species", free)!;
+    expect(refreshed.species?.applied).toEqual(["speed.walk.30"]);
+    expect(fresh(free, refreshed, { characterLevel: 1 }).map(line => line.label)).toEqual(["Fly speed equal to walking speed"]);
+    expect(acquire(free, refreshed, { characterLevel: 1 }).build.species?.applied).toEqual(["speed.walk.30", "effect.walking=fly"]);
+  });
+
+  test("a Monk's movement table is copied onto its class rules, kept through refresh and replaced with the catalog's", () => {
+    const build = withClass(classOf({ level: 6, origin: { name: "Monk", catalogId: monk.id, choices: [] } }));
+    const taken = acquire(monk, build, { classId: ID, characterLevel: 6 }).build;
+    expect(taken.classes[0].rules).toEqual({ unarmoredMovementByLevel: table });
+    expect(sheet(taken).speeds.walk).toBe(45);
+    const halved = table.map(value => value / 5 * 2.5);
+    const refreshed = refreshPcOrigin(taken, `class:${ID}`, { ...monk, revision: 2, metadata: { ...monk.metadata, unarmoredMovementByLevel: halved } })!;
+    expect(refreshed.classes[0].rules?.unarmoredMovementByLevel).toEqual(halved);
+    expect(refreshPcOrigin(taken, `class:${ID}`, { ...monk, revision: 3, metadata: { hitDie: monk.metadata.hitDie } })!.classes[0].rules).toEqual({});
+    expect(validatePcBuild(taken)).toEqual([]);
+  });
+});

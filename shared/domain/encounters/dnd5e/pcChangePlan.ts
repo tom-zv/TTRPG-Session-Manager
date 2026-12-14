@@ -9,7 +9,7 @@ import {
 } from "./pcAcquire.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
-import { calculatePcSheet, PC_LIMITS } from "./pcSheet.js";
+import { calculatePcSheet, PC_LIMITS, pcEffectMark, pcGrantedEffects } from "./pcSheet.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "./playerCharacter.js";
 
 // ─── Change plans ─────────────────────────────────────────────────────────────
@@ -1283,6 +1283,15 @@ function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity,
       (goes ? removes : draft.keeps).push({ what: "speed", id: mode, label: `${titleCase(mode)} speed ${current} ft.` });
     }
   }
+  // A speed equal to the walking speed goes with its last owner's mark and stays while another owner holds it (08).
+  const remainingModes = new Set(pcGrantedEffects(build).walking.map(relation => relation.mode));
+  for (const { mode } of pcGrantedEffects(draft.input.build).walking) {
+    if (seen.has(`speed:${mode}`) || entity.speeds[mode] !== undefined) continue;
+    seen.add(`speed:${mode}`);
+    const label = `${titleCase(mode)} speed equal to walking speed`;
+    if (!remainingModes.has(mode)) removes.push({ what: "speed", id: mode, label });
+    else if (walkingOwners(draft.input.build, mode) > walkingOwners(build, mode)) draft.keeps.push({ what: "speed", id: mode, label });
+  }
   const lost = pcAcceptedTraits(draft.input.build, build);
   const stillGranted = pcAcceptedTraits(build);
   for (const grant of lost) {
@@ -1313,6 +1322,13 @@ function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity,
     if (next) draft.keeps.push({ what: "sense", id, label: `${titleCase(id)} ${next} ft.` });
   }
   return { speeds, removes };
+}
+
+/** How many of the build's owners hold an accepted speed of this mode equal to the walking speed. */
+function walkingOwners(build: PcBuild, mode: string): number {
+  const mark = pcEffectMark("walking", mode);
+  return [...build.classes.flatMap(entry => [entry.origin, entry.subclass]), build.species, build.background, ...build.features.map(feature => feature.source)]
+    .filter(origin => origin?.applied?.some(held => held === mark || held.startsWith(`${mark}/`))).length;
 }
 
 /** The player's attacks stay. One drawn with a removed feature loses the link; one rolled with a removed spell keeps its name as text. */

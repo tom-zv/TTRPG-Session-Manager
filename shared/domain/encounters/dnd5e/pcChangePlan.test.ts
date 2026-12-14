@@ -1963,3 +1963,72 @@ test("Undo across character level five removes Large Form and its spent ID from 
   const cleared = plan(applyPlan(state, undo), { kind: "species" }, catalog);
   expect(cleared.build.pools).toEqual([]);
 });
+
+describe("initiative, Jack of All Trades and movement after a change (08)", () => {
+  const table = [0, 10, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20, 20, 25, 25, 25, 25, 30, 30, 30];
+  const monk = option(950, "class", "Monk", { metadata: { hitDie: { count: 1, faces: 8 }, unarmoredMovementByLevel: table } });
+  const harengon = option(951, "species", "Harengon", { metadata: { speeds: { walk: 30 }, initiative: "proficiency" } });
+  const owlin = option(952, "species", "Owlin", { metadata: { speeds: { walk: 30 }, walkingSpeeds: [{ mode: "fly", restriction: "noMediumOrHeavyArmor" }] } });
+  const alert = option(953, "feat", "Alert", { metadata: { initiative: "proficiency" } });
+  const catalog = new Map([monk, harengon, owlin, alert].map(entry => [entry.id, entry]));
+  const sheet = (state: State) => calculatePcSheet(state.entity, state.build, state.play);
+  const MONK = "monk" as PcClassId;
+  const FIGHTER = "fighter" as PcClassId;
+  const slow = { ...ENTITY, speeds: { walk: 25 } };
+
+  test("Undo across a Monk threshold rebuilds the bonus from the Monk's own level, and moving the level away does too", () => {
+    const classes = [
+      { id: MONK, origin: pcBuildOrigin(monk), level: 6, hitDie: 8 },
+      { id: FIGHTER, origin: { name: "Fighter" }, level: 2, hitDie: 10 },
+    ] satisfies PcBuild["classes"];
+    // Monk levels 1–6 are the character's first six; Fighter takes 7 and 8.
+    const build = { ...withClasses(classes), levels: classRecords(classes[0], classes[1]) };
+    const state = acquire(monk, { build, entity: ENTITY, play: initialPcPlayState() }, { classId: MONK }, catalog);
+    expect(state.build.classes[0].rules?.unarmoredMovementByLevel).toEqual(table);
+    // Character level 8, Monk 6: +15.
+    expect(sheet(state).speeds.walk).toBe(45);
+    // Undoing the Fighter levels keeps the bonus; the character level never counts.
+    const fighterGone = plan(state, { kind: "removeLevels", fromLevel: 7 }, catalog);
+    expect(sheet(applyPlan(state, fighterGone)).speeds.walk).toBe(45);
+    const monkFive = plan(state, { kind: "removeLevels", fromLevel: 6 }, catalog);
+    expect(applyPlan(state, monkFive).build.classes.map(entry => entry.level)).toEqual([5]);
+    expect(sheet(applyPlan(state, monkFive)).speeds.walk).toBe(40);
+    // Level 6 moved to the Fighter: Monk 5 again.
+    const moved = plan(state, { kind: "class", level: 6, toClassId: FIGHTER }, catalog);
+    expect(sheet(applyPlan(state, moved)).speeds.walk).toBe(40);
+    // The stat block's own walking speed never holds the bonus.
+    expect([monkFive.entity.speeds, moved.entity.speeds]).toEqual([{ walk: 30 }, { walk: 30 }]);
+  });
+
+  test("clearing Harengon keeps Alert's initiative proficiency, and clearing both leaves the player's own value", () => {
+    const start = withClasses([{ id: RG, origin: { name: "Fighter" }, level: 1, hitDie: 10 }], { species: pcBuildOrigin(harengon), initiative: { adjustment: 1 } });
+    const species = acquire(harengon, { build: start, entity: slow, play: initialPcPlayState() }, {}, catalog);
+    const both = acquire(alert, species, {}, catalog);
+    // DEX 14, proficiency +2, adjustment +1.
+    expect(sheet(both).initiative.total).toBe(5);
+    const cleared = plan(both, { kind: "species" }, catalog);
+    expect(sheet(applyPlan(both, cleared)).initiative).toMatchObject({ rank: "proficient", adjustment: 1, total: 5 });
+    const withoutFeat = { ...both, build: { ...both.build, features: [] } };
+    expect(sheet(applyPlan(withoutFeat, plan(withoutFeat, { kind: "species" }, catalog))).initiative).toMatchObject({ rank: "none", adjustment: 1, total: 3 });
+  });
+
+  test("clearing Owlin lists its flight with the walking speed it follows; a manual flying speed stays the player's", () => {
+    const start = withClasses([{ id: RG, origin: { name: "Fighter" }, level: 1, hitDie: 10 }], { species: pcBuildOrigin(owlin) });
+    const taken = acquire(owlin, { build: start, entity: slow, play: initialPcPlayState() }, {}, catalog);
+    expect(sheet(taken).speeds).toEqual({ walk: 30, fly: 30 });
+    const cleared = plan(taken, { kind: "species" }, catalog);
+    expect(labels(cleared.removes, "speed")).toEqual(["Fly speed equal to walking speed"]);
+    expect(sheet(applyPlan(taken, cleared)).speeds).toEqual({ walk: 30 });
+    // Another owner of the same speed keeps it: listed as kept.
+    const wings: PcFeature = { id: "feature-wings" as PcFeatureId, name: "Wings", source: { name: "Wings", catalogId: 960, applied: ["effect.walking=fly"] }, category: "feat", choices: [], paragraphs: [] };
+    const shared = { ...taken, build: { ...taken.build, features: [wings] } };
+    const kept = plan(shared, { kind: "species" }, catalog);
+    // The walking speed itself is always kept on a species change.
+    expect([labels(kept.removes, "speed"), labels(kept.keeps, "speed")]).toEqual([[], ["Walk speed 30 ft.", "Fly speed equal to walking speed"]]);
+    expect(sheet(applyPlan(shared, kept)).speeds).toEqual({ walk: 30, fly: 30 });
+    const typed = { ...taken, entity: { ...taken.entity, speeds: { walk: 30, fly: 20 } } };
+    const manual = plan(typed, { kind: "species" }, catalog);
+    expect(labels(manual.removes, "speed")).toEqual([]);
+    expect(sheet(applyPlan(typed, manual)).speeds).toEqual({ walk: 30, fly: 20 });
+  });
+});
