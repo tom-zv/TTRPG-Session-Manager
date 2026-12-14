@@ -838,3 +838,38 @@ test("a feature a class lists at several levels is listed at each, each its own 
   expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
   errors.mockRestore();
 });
+
+describe("exclusive packages in the option preview", () => {
+  const patron = (hidden: string[] = []): PcCatalogOptionDetail => ({
+    id: 90, name: "Patron", kind: "background", origin: "homebrew", source: "IRONVALE", sections: [], references: [],
+    metadata: { groups: [{ id: "feats", label: "Choose a feat", alternatives: [{ id: "iron", label: "First" }, { id: "keen", label: "Second" }] }] },
+    choices: [
+      ...[["iron", "Iron Will"], ["keen", "Keen Eye"]].map(([key, name], index) => ({
+        kind: "catalog" as const, key, label: "Feat", count: 1, branch: { groupId: "feats", alternativeId: key },
+        options: [{ id: 91 + index, name, kind: "feat" as const, origin: "homebrew" as const, source: "IRONVALE", ...(hidden.includes(name) ? { hidden: true as const } : {}) }],
+      })),
+      ...["First skill", "Second skill"].map((label, index) => ({
+        kind: "skill" as const, key: `skill-${index}`, label, count: 1, values: [{ value: "history", label: "History" }, { value: "arcana", label: "Arcana" }],
+      })),
+    ],
+  });
+
+  test("one package question lists both feats while identical independent pools keep their own rows", () => {
+    renderWithProviders(<OptionPreview detail={patron()} />);
+    const rows = within(screen.getByRole("region", { name: "Choices" })).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent(/Choose a feat.*Iron Will.*Keen Eye/);
+    expect(rows[1]).toHaveTextContent(/First skill.*History.*Arcana/);
+    expect(rows[2]).toHaveTextContent(/Second skill.*History.*Arcana/);
+  });
+
+  test("hidden alternatives disappear and a package with no visible printing stays unavailable", () => {
+    const { rerender } = renderWithProviders(<OptionPreview detail={patron(["Iron Will"])} />);
+    const choices = () => screen.getByRole("region", { name: "Choices" });
+    expect(choices()).toHaveTextContent(/Choose a feat.*Keen Eye/);
+    expect(choices()).not.toHaveTextContent("Iron Will");
+    rerender(<OptionPreview detail={patron(["Iron Will", "Keen Eye"])} />);
+    expect(choices()).toHaveTextContent(/Choose a feat.*none of its options is available/);
+    expect(within(choices()).getAllByRole("listitem")[0]).not.toHaveTextContent(/Iron Will|Keen Eye|Choose 1/);
+  });
+});
