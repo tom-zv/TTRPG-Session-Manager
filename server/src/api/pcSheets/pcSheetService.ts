@@ -95,7 +95,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // Resolve it as a fresh link, without restoring old answers or subtracting custom parts again.
     // An ordinary edit (including Reset to standard) keeps the stored background as its baseline. So does a save with
     // the marks cleared that does not give up everything the background gave: it releases exactly the contributions it
-    // gives up and keeps the rest, with the ownership marks of retained grants (02-R17–R19).
+    // gives up and keeps the rest, with the ownership marks of retained grants (02-R17–R19). A released pick reopens and
+    // released fixed training is declined, so training set by hand later stays the character's own (Q39).
     const background = save.build.background;
     let previous = locked.row.build;
     let requested = save.build;
@@ -109,10 +110,9 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       const fresh = { ...background };
       delete fresh.applied;
       requested = { ...requested, background: fresh };
-    } else if (release && release !== "retake" && previous?.background && background) {
-      const applied = (previous.background.applied ?? []).filter(mark => !release.has(mark));
-      previous = { ...previous, background: { ...previous.background, applied } };
-      requested = { ...requested, background: { ...background, applied } };
+    } else if (release !== undefined && release !== "retake" && previous?.background && background) {
+      previous = { ...previous, background: release };
+      requested = { ...requested, background: { ...background, applied: release.applied ?? [] } };
     }
     const sent = acquireEntity({ ...currentDomain, ...patch });
     const resolved = detachRemovedClasses(locked.row.build, await resolver.build(requested, previous, sent), currentDomain);

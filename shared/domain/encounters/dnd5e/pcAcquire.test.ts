@@ -5,7 +5,7 @@ import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeature
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
   applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
-  pcUnownedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
+  pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
@@ -1169,5 +1169,34 @@ describe("training by destination (02)", () => {
     const lute = resolveAcquirePlan(elf, later).lines.filter(line => line.label === "Lute");
     expect(applyAcquireLines(elf, later, lute, { options: new Map(), spells: new Map(), newId: prefix => `${prefix}-2` }).build.background?.applied)
       .toEqual(["prior.skill:perception"]);
+  });
+});
+
+describe("what a partial background retake gives up (Q39)", () => {
+  const line = (key: string) => ({ key, label: key });
+  const background = {
+    name: "Minstrel", catalogId: 40, applied: ["fixed.str", "grant.lute", "prior.skill:choice.lore.history", "prior.training:choice.instruments.tool:viol"],
+    choices: [
+      { key: "instruments", selections: [{ key: "tool:drum", label: "Drum" }, { key: "tool:horn", label: "Horn" }, { key: "tool:viol", label: "Viol" }] },
+      { key: "lore", selections: [{ key: "history", label: "History" }] },
+      { key: "expert", rank: "expertise" as const, selections: [{ key: "skill:stealth", label: "Stealth" }] },
+    ],
+  };
+
+  test("a released pick leaves its answer with its own marks, the other picks and answers stay, and released fixed training is declined", () => {
+    const released = pcWithReleasedLines(background, [
+      line("40:training:tool.lute"), line("40:training:choice.instruments.tool:drum"), line("40:training:choice.instruments.tool:viol"),
+      line("40:skill:choice.expert.skill:stealth.expertise"),
+    ], new Set(["grant.lute"]));
+    expect(released.choices).toEqual([
+      { key: "instruments", selections: [{ key: "tool:horn", label: "Horn" }] },
+      { key: "lore", selections: [{ key: "history", label: "History" }] },
+    ]);
+    expect(released.applied).toEqual(["fixed.str", "prior.skill:choice.lore.history", "prior.training:tool.lute"]);
+    expect(background.applied).toHaveLength(4);
+  });
+
+  test("nothing released keeps the origin as it was", () => {
+    expect(pcWithReleasedLines(background, [])).toEqual(background);
   });
 });

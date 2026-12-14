@@ -575,6 +575,34 @@ export function pcWithOwnershipMarks(build: PcBuild, owner: PcOriginRef, unowned
   });
 }
 
+/**
+ * An origin after a partial retake gives up these training lines and `marks` (design §1, Q39). A pick of a stored answer
+ * leaves that answer and reopens its slot. The answer's other picks stay. Any other line is declined (`prior.`), so a value
+ * set by hand later stays the character's own until the line is acquired again. The rest of the origin is kept.
+ */
+export function pcWithReleasedLines<T extends PcOrigin>(origin: T, lines: readonly PcAcquireLine[], marks: ReadonlySet<string> = new Set()): T {
+  const ofPick = (key: string, answer: PcFeatureChoice, pick: PcFeatureChoiceSelection) =>
+    key.endsWith(`:choice.${answer.key}.${pick.key}`) || key.endsWith(`:choice.${answer.key}.${pick.key}.expertise`);
+  const reopened: string[] = [];
+  const declined = lines.filter(line => !(origin.choices ?? []).some(answer => answer.selections.some(pick => ofPick(line.key, answer, pick))));
+  const choices = origin.choices?.flatMap(answer => {
+    const selections = answer.selections.filter(pick => {
+      const gone = lines.some(line => ofPick(line.key, answer, pick));
+      if (gone) reopened.push(`choice.${answer.key}.${pick.key}`);
+      return !gone;
+    });
+    if (selections.length === answer.selections.length) return [answer];
+    return selections.length > 0 ? [{ ...answer, selections }] : [];
+  });
+  // A reopened pick's own `prior.` marks go with it.
+  const stale = (mark: string) => marks.has(mark)
+    || (mark.startsWith(PC_PRIOR_MARK) && reopened.some(pick => mark.endsWith(pick) || mark.endsWith(`${pick}.expertise`)));
+  const applied = [...new Set([...(origin.applied ?? []).filter(mark => !stale(mark)), ...declined.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`)])];
+  const next: T = { ...origin, applied, ...(choices ? { choices } : {}) };
+  if (applied.length === 0) delete next.applied;
+  return next;
+}
+
 /** An owner of training on the build: a class, subclass, species, background or feature, with its stored answers. */
 export interface PcTrainingOwner {
   ref: PcOriginRef;

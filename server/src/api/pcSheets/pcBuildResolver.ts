@@ -12,7 +12,7 @@ import {
   applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
   pcAcquireOwner, pcBackgroundCustomTakes, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
-  pcWithOriginAnswers, pcWithOwnershipMarks, pcWithoutLostPicks, resolveAcquirePlan,
+  pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -795,38 +795,49 @@ export class BuildResolver {
   /**
    * What a save that sends the stored background with every mark, answer and custom part cleared gives up of it, judged
    * per contribution (02-R17–R19, 02-Q3). It releases a standard increase whose ability the request lowers (`lowered`), a
-   * fixed grant whose value the request no longer holds, a feature recorded as coming from it (`from.ref`), and training
-   * it claims that the stored build held and the request does not. An unrelated edit or a feature the background merely
-   * references releases nothing.
+   * fixed grant whose value the request no longer holds, a feature recorded as coming from it (`from.ref`), and a training
+   * line it owns whose value the stored build held and the request does not. An unrelated edit or a feature the
+   * background merely references releases nothing.
    * - `"retake"`: the change plan's retake. It releases something and keeps nothing the background gave (custom parts
    *   always go whole), so the background is taken anew.
-   * - Otherwise the marks of what it released: the stored background stays without them, every other mark (the ownership
-   *   of a retained grant among them) and its answers kept.
+   * - Otherwise the stored background less what it released (Q39, `pcWithReleasedLines`): a released pick reopens its
+   *   slot, released fixed training is declined, and every other answer and mark (a retained grant's among them) stays.
    */
-  async backgroundRelease(stored: PcBuild, requested: PcBuild, lowered: ReadonlySet<PcAbility>): Promise<"retake" | ReadonlySet<string>> {
+  async backgroundRelease(stored: PcBuild, requested: PcBuild, lowered: ReadonlySet<PcAbility>): Promise<"retake" | PcBuildOrigin | undefined> {
     const held = stored.background;
-    const released = new Set<string>();
-    if (!held) return released;
+    if (!held) return undefined;
     if (held.custom) return "retake";
-    let [gave, kept] = [false, false];
-    const judge = (release: boolean, mark?: string) => {
-      if (!release) kept = true;
-      else if (mark === undefined) gave = true;
-      else released.add(mark);
+    let [released, kept] = [false, false];
+    const gives = (up: boolean) => {
+      if (up) released = true;
+      else kept = true;
+      return up;
     };
+    const marks = new Set<string>();
+    const lines: PcAcquireLine[] = [];
     const option = held.catalogId === undefined ? null : await this.option(held.catalogId);
-    const marks = new Set(held.applied ?? []);
-    for (const { mark, ability } of option ? pcStandardIncreaseMarks(held, option) : []) judge(lowered.has(ability), mark);
+    const applied = new Set(held.applied ?? []);
+    for (const { mark, ability } of option ? pcStandardIncreaseMarks(held, option) : []) {
+      if (gives(lowered.has(ability))) marks.add(mark);
+    }
     for (const { mark, grant } of option ? pcGrantMarks(option) : []) {
-      if (marks.has(mark)) judge(!pcHoldsTraining(requested, grant.kind, grant.value || grant.label), mark);
+      if (applied.has(mark) && gives(!pcHoldsTraining(requested, grant.kind, grant.value || grant.label))) marks.add(mark);
     }
     const now = new Set(requested.features.map(feature => feature.id));
-    stored.features.filter(feature => feature.from?.ref === "background").forEach(feature => judge(!now.has(feature.id)));
-    const claims = await this.claimsOf(stored, owner => owner.ref === "background");
-    // A build holds a training identity when releasing it would change the build.
-    const holds = (build: PcBuild, identity: string) => pcWithoutReleasedTraining(build, [identity], new Set()) !== build;
-    [...claims?.identities ?? []].filter(identity => holds(stored, identity)).forEach(identity => judge(!holds(requested, identity)));
-    return (gave || released.size > 0) && !kept ? "retake" : released;
+    stored.features.filter(feature => feature.from?.ref === "background").forEach(feature => gives(!now.has(feature.id)));
+    if (option) {
+      // A build holds a training identity when releasing it would change the build.
+      const holds = (build: PcBuild, identity: string) => pcWithoutReleasedTraining(build, [identity], new Set()) !== build;
+      const prior = pcPriorTraining(held);
+      const { lines: plan } = resolveAcquirePlan(option, { build: stored, characterLevel: Math.max(1, pcTotalLevel(stored)), selections: held.choices ?? [], answered: true });
+      for (const line of plan) {
+        const identity = pcTrainingMark(line.apply);
+        if (identity === undefined || prior.has(pcLineMark(line.key)) || !holds(stored, identity)) continue;
+        if (gives(!holds(requested, identity))) lines.push(line);
+      }
+    }
+    if (!released) return held;
+    return kept ? pcWithReleasedLines(held, lines, marks) : "retake";
   }
 
   /** The answers the stored character holds for this option at this owner: none outside a build save or for a new owner. */

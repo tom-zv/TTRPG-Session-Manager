@@ -854,6 +854,113 @@ describe('training answers on save and refresh (02 fix round 2)', () => {
   });
 });
 
+describe('a partial background retake (Q39)', () => {
+  const typed = (key: string, label: string): PcCatalogValue => ({ value: `tool:${key}`, label, category: 'tool' });
+  const pick = (key: string, ...values: { key: string; label: string }[]): PcFeatureChoice => ({ key, selections: values });
+  const [drum, horn] = [{ key: 'tool:drum', label: 'Drum' }, { key: 'tool:horn', label: 'Horn' }];
+  /** Minstrel: +2 STR, a fixed Lute with a Flute substitute, and two instruments of the player's choice. */
+  const minstrel = async ({ create, detail }: Awaited<ReturnType<typeof setup>>) => detail((await create({ kind: 'background', name: 'Minstrel', description: 'Plays.',
+    metadata: { abilityIncreases: [{ ability: 'str', amount: 2 }], proficiencies: [{ kind: 'tool', value: 'lute', label: 'Lute', grantId: 'lute' }] },
+    choices: [
+      { key: 'lute-substitute', label: 'Another instrument', kind: 'proficiency', count: 1, substituteFor: 'lute', values: [{ ...typed('flute', 'Flute'), eligibility: 'untrained' }] },
+      { key: 'instruments', label: 'Two instruments', kind: 'proficiency', count: 2, values: [typed('drum', 'Drum'), typed('horn', 'Horn'), typed('viol', 'Viol')] },
+    ],
+  })).id);
+  /** The background taken with every line: STR, Lute, and Drum and Horn. */
+  const taken = async (made: Awaited<ReturnType<typeof setup>>, option: PcCatalogOptionDetail) => {
+    const first = await made.read();
+    const both = [pick('instruments', drum, horn)];
+    const sheet = (await made.save({ expectedRevision: 0, build: { ...first.build, background: pcBuildOrigin(option) }, acquire: [{ optionId: option.id, selections: both,
+      keys: [`${option.id}:abilityIncrease:fixed.str`, `${option.id}:training:tool.lute`, `${option.id}:training:choice.instruments.tool:drum`, `${option.id}:training:choice.instruments.tool:horn`] }] }, made.owner.token).expect(200)).body as PcSheet;
+    expect(sheet.build.training.tools).toEqual(['Lute', 'Drum', 'Horn']);
+    expect([...(await made.stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'grant.lute']);
+    return { str: first.entity.abilityScores.str, sheet };
+  };
+  /** A save of the same background with its marks and answers cleared: the scores and tools it keeps. */
+  const cleared = (made: Awaited<ReturnType<typeof setup>>, sheet: PcSheet, tools: string[], str = sheet.entity.abilityScores.str) => made.save({
+    expectedRevision: sheet.revisions.build,
+    build: { ...sheet.build, background: { ...sheet.build.background!, applied: [], choices: [] }, training: { ...sheet.build.training, tools } },
+    entity: { abilityScores: { ...sheet.entity.abilityScores, str } },
+  }, made.owner.token).expect(200);
+  const clear = async (made: Awaited<ReturnType<typeof setup>>, option: PcCatalogOptionDetail) => {
+    const sheet = await made.read();
+    const removal = resolveChangePlan(sheet, { kind: 'background' }, new Map([[option.id, option]]));
+    await made.save({ expectedRevision: sheet.revisions.build, build: removal.build, entity: removal.entity }, made.owner.token).expect(200);
+    return made.read();
+  };
+
+  test('02-R19 sequence 1: a released Lute is declined; resends keep that, and a Lute set by hand later stays when the background goes', async () => {
+    const made = await setup();
+    const option = await minstrel(made);
+    const { sheet } = await taken(made, option);
+    // Scores unchanged, Lute given up: the increase and both picks stay, the Lute is declined.
+    await cleared(made, sheet, ['Drum', 'Horn']);
+    const released = await made.read();
+    expect([...(await made.stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'prior.training:tool.lute']);
+    expect(released.build.background?.choices).toEqual([pick('instruments', drum, horn)]);
+    expect(released.build.training.tools).toEqual(['Drum', 'Horn']);
+    const plan = resolveAcquirePlan(option, { build: released.build, entity: released.entity, characterLevel: 1, selections: released.build.background?.choices ?? [] }).lines;
+    expect(plan.find(line => line.key === `${option.id}:training:tool.lute`)?.alreadyPresent).toBeFalsy();
+
+    // An unchanged resend and another cleared-marks resend change nothing.
+    await made.save({ expectedRevision: released.revisions.build, build: released.build }, made.owner.token).expect(200);
+    await cleared(made, await made.read(), ['Drum', 'Horn']);
+    const resent = await made.read();
+    expect([...(await made.stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'prior.training:tool.lute']);
+    expect(resent.build.background?.choices).toEqual([pick('instruments', drum, horn)]);
+
+    // Lute by hand, then a reload and the background cleared: the Lute stays, the background's picks go.
+    await made.save({ expectedRevision: resent.revisions.build, build: { ...resent.build, training: { ...resent.build.training, tools: ['Drum', 'Horn', 'Lute'] } } }, made.owner.token).expect(200);
+    expect((await made.read()).build.training.tools).toEqual(['Drum', 'Horn', 'Lute']);
+    const after = await clear(made, option);
+    expect(after.build.background).toBeUndefined();
+    expect(after.build.training.tools).toEqual(['Lute']);
+  });
+
+  test('02-R19 sequence 2: releasing STR and Drum reopens only the Drum pick; Lute keeps its grant and Horn its answer, and a Drum set by hand later stays', async () => {
+    const made = await setup();
+    const option = await minstrel(made);
+    const { str, sheet } = await taken(made, option);
+    await cleared(made, sheet, ['Lute', 'Horn'], str);
+    const released = await made.read();
+    expect(released.entity.abilityScores.str).toBe(str);
+    expect((await made.stored())?.build.background?.applied).toEqual(['grant.lute']);
+    expect(released.build.background?.choices).toEqual([pick('instruments', horn)]);
+    expect(released.build.training.tools).toEqual(['Lute', 'Horn']);
+    // One slot is open again, and the substitute stays closed.
+    const plan = resolveAcquirePlan(option, { build: released.build, entity: released.entity, characterLevel: 1,
+      selections: [pick('instruments', horn, drum), pick('lute-substitute', { key: 'tool:flute', label: 'Flute' })] }).lines;
+    expect(plan.filter(line => line.apply && !line.alreadyPresent).map(line => line.key))
+      .toEqual([`${option.id}:abilityIncrease:fixed.str`, `${option.id}:training:choice.instruments.tool:drum`]);
+
+    await made.save({ expectedRevision: released.revisions.build, build: { ...released.build, training: { ...released.build.training, tools: ['Lute', 'Horn', 'Drum'] } } }, made.owner.token).expect(200);
+    const manual = await made.read();
+    expect(manual.build.training.tools).toEqual(['Lute', 'Horn', 'Drum']);
+    expect(manual.build.background?.choices).toEqual([pick('instruments', horn)]);
+    const after = await clear(made, option);
+    expect(after.build.training.tools).toEqual(['Drum']);
+  });
+
+  test('02-R19: training released from a background and acquired again is the background\'s again and goes with it', async () => {
+    const made = await setup();
+    const option = await minstrel(made);
+    const { sheet } = await taken(made, option);
+    await cleared(made, sheet, ['Horn']);
+    const released = await made.read();
+    expect([...(await made.stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'prior.training:tool.lute']);
+    expect(released.build.background?.choices).toEqual([pick('instruments', horn)]);
+
+    const again = [pick('instruments', horn, drum)];
+    await made.save({ expectedRevision: released.revisions.build, build: released.build, acquire: [{ optionId: option.id, selections: again,
+      keys: [`${option.id}:training:tool.lute`, `${option.id}:training:choice.instruments.tool:drum`] }] }, made.owner.token).expect(200);
+    const reacquired = await made.read();
+    expect(reacquired.build.training.tools).toEqual(['Horn', 'Lute', 'Drum']);
+    expect([...(await made.stored())?.build.background?.applied ?? []].sort()).toEqual(['fixed.str', 'grant.lute']);
+    expect(reacquired.build.background?.choices).toEqual(again);
+    expect((await clear(made, option)).build.training.tools).toEqual([]);
+  });
+});
+
 describe('a class\'s answers live on the class (10cut-A2)', () => {
   test('a class feature that makes the class its spell source copies none of them: a player reads no hidden pick through it, and saving the read back keeps the class\'s answer', async () => {
     const { owner, save, read, stored, create, detail, hide, createSpell } = await setup();
