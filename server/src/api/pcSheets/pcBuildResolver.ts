@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolConnection } from "mysql2/promise";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeatureChoice,
+  PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeatureChoice,
   PcFeatureChoiceSelection, PcFeature, PcFieldIssue, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -11,7 +11,7 @@ import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
   applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
   pcAcquireOwner, pcBackgroundCustomTakes, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
-  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcProgressionGrantIds, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
+  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcProgressionGrantIds, pcStandardIncreaseAbilities, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcWithOriginAnswers, pcWithOwnershipMarks, pcWithoutLostPicks, resolveAcquirePlan,
   type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
@@ -794,20 +794,20 @@ export class BuildResolver {
 
   /**
    * Whether a save that sends the stored background with every mark, answer and custom part cleared takes it anew (the
-   * change plan's retake, 02-R17): it releases something the stored background gave, namely its custom parts, an
-   * ability increase (`scoresChanged`), a feature it was answered or granted with, or training it claims that the
-   * stored build held and the request no longer does. A resend of the same link that releases nothing keeps the
-   * stored background, with its answers and ownership marks.
+   * change plan's retake, 02-R17, R18): only when it releases something the stored background attributably gave, namely
+   * its custom parts, a standard increase it gave (`lowered`: the abilities the request lowers), a feature recorded as
+   * coming from it (`from.ref`), or training it claims that the stored build held and the request no longer does. An
+   * unrelated edit (another score, another part) or a feature the background merely references is no such evidence: the
+   * stored background keeps its answers and ownership marks.
    */
-  async retakesBackground(stored: PcBuild, requested: PcBuild, scoresChanged: boolean): Promise<boolean> {
+  async retakesBackground(stored: PcBuild, requested: PcBuild, lowered: ReadonlySet<PcAbility>): Promise<boolean> {
     const held = stored.background;
     if (!held) return false;
-    if (held.custom || scoresChanged) return true;
+    if (held.custom) return true;
     const option = held.catalogId === undefined ? null : await this.option(held.catalogId);
-    const granted = new Set(option?.references.map(reference => reference.option.id));
+    if (option && pcStandardIncreaseAbilities(held, option).some(ability => lowered.has(ability))) return true;
     const kept = new Set(requested.features.map(feature => feature.id));
-    const gave = (feature: PcFeature) => feature.from?.ref === "background" || (feature.source.catalogId !== undefined && granted.has(feature.source.catalogId));
-    if (stored.features.some(feature => !kept.has(feature.id) && gave(feature))) return true;
+    if (stored.features.some(feature => !kept.has(feature.id) && feature.from?.ref === "background")) return true;
     const claims = await this.claimsOf(stored, owner => owner.ref === "background");
     // A build holds a training identity when releasing it would change the build.
     const holds = (build: PcBuild, identity: string) => pcWithoutReleasedTraining(build, [identity], new Set()) !== build;

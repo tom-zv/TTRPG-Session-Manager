@@ -786,6 +786,45 @@ describe('training answers on save and refresh (02 fix round 2)', () => {
     expect(after.build.training.tools).toEqual([]);
     expect((await stored())?.build.background?.applied).toEqual(['prior.training:tool.lute']);
   });
+
+  test('02-R18: the same resend with an unrelated score edit keeps the background\'s grant mark and its substitute closed', async () => {
+    const { save, read, stored, create, detail, owner } = await setup();
+    const minstrel = await detail((await create({ kind: 'background', name: 'Minstrel', description: 'Plays.',
+      metadata: { proficiencies: [{ kind: 'tool', value: 'lute', label: 'Lute', grantId: 'lute' }] },
+      choices: [{ key: 'lute-substitute', label: 'Another instrument', kind: 'proficiency', count: 1, substituteFor: 'lute', values: [{ ...typed('tool', 'flute', 'Flute'), eligibility: 'untrained' }] }],
+    })).id);
+    const first = await read();
+    const taken = (await save({ expectedRevision: 0, build: { ...first.build, background: pcBuildOrigin(minstrel) },
+      acquire: [{ optionId: minstrel.id, keys: [`${minstrel.id}:training:tool.lute`] }] }, owner.token).expect(200)).body as PcSheet;
+    const { str } = taken.entity.abilityScores;
+    // Minstrel gives no ability increase, so raising or lowering STR releases nothing it gave.
+    for (const score of [str + 1, str]) {
+      const current = await read();
+      await save({ expectedRevision: current.revisions.build, build: { ...current.build, background: { ...current.build.background!, applied: [] } },
+        entity: { abilityScores: { ...current.entity.abilityScores, str: score } } }, owner.token).expect(200);
+      const reloaded = await read();
+      expect(reloaded.entity.abilityScores.str).toBe(score);
+      expect((await stored())?.build.background?.applied).toEqual(['grant.lute']);
+      expect(reloaded.build.training.tools).toEqual(['Lute']);
+      expect(resolveAcquirePlan(minstrel, { build: reloaded.build, entity: reloaded.entity, characterLevel: 1,
+        selections: [pick('lute-substitute', { key: 'tool:flute', label: 'Flute' })] }).lines.some(line => line.label === 'Flute')).toBe(false);
+    }
+  });
+
+  test('02-R18: taking a background anew that only increased a score releases that increase', async () => {
+    const { save, read, stored, create, detail, owner } = await setup();
+    const athlete = await detail((await create({ kind: 'background', name: 'Athlete', description: 'Trains.', metadata: { abilityIncreases: [{ ability: 'str', amount: 2 }] } })).id);
+    const first = await read();
+    const taken = (await save({ expectedRevision: 0, build: { ...first.build, background: pcBuildOrigin(athlete) },
+      acquire: [{ optionId: athlete.id, keys: [`${athlete.id}:abilityIncrease:fixed.str`] }] }, owner.token).expect(200)).body as PcSheet;
+    expect(taken.entity.abilityScores.str).toBe(first.entity.abilityScores.str + 2);
+    expect((await stored())?.build.background?.applied).toEqual(['fixed.str']);
+    const retake = resolveChangePlan(taken, { kind: 'background', to: { name: athlete.name, catalogId: athlete.id } }, new Map([[athlete.id, athlete]]));
+    expect(retake.entity.abilityScores.str).toBe(first.entity.abilityScores.str);
+    await save({ expectedRevision: taken.revisions.build, build: retake.build, entity: retake.entity, acquire: [{ optionId: athlete.id, keys: [] }] }, owner.token).expect(200);
+    expect((await read()).entity.abilityScores.str).toBe(first.entity.abilityScores.str);
+    expect((await stored())?.build.background?.applied ?? []).toEqual([]);
+  });
 });
 
 describe('a class\'s answers live on the class (10cut-A2)', () => {

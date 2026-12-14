@@ -1497,6 +1497,11 @@ function standardIncreases(origin: PcOrigin, option: PcCatalogOptionDetail): { m
   });
 }
 
+/** The abilities a background's standard ability marks increased (`fixed.<ability>`, `choice.<key>.<ability>`). */
+export function pcStandardIncreaseAbilities(origin: PcOrigin, option: PcCatalogOptionDetail): PcAbility[] {
+  return standardIncreases(origin, option).map(increase => increase.ability);
+}
+
 /**
  * A background's custom parts, applied once as the difference from the stored build (design: one rule for
  * the save and its preview). Run by the server on every build save and by the client over its preview, both

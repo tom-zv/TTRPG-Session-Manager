@@ -5,7 +5,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcFieldIssue, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand,
+  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcFieldIssue, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eIdentifiedInventory, DnD5eIdentifiedInventoryItem, DnD5eStoredInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -94,13 +94,13 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // The change plan explicitly clears every mark when taking the same background anew.
     // Resolve it as a fresh link, without restoring old answers or subtracting custom parts again.
     // An ordinary edit (including Reset to standard) keeps the stored background as its baseline, and so does a resend
-    // of the same link that releases nothing the background gave: its ownership marks are the server's (02-R17).
+    // of the same link that releases nothing the background gave: its ownership marks are the server's (02-R17, R18).
     const background = save.build.background;
     let previous = locked.row.build;
     let requested = save.build;
     if (previous?.background && background?.applied?.length === 0 && !background.custom
       && !background.choices?.length && patch.abilityScores
-      && await resolver.retakesBackground(previous, requested, !samePcJson(patch.abilityScores, currentDomain.abilityScores))) {
+      && await resolver.retakesBackground(previous, requested, loweredAbilities(patch.abilityScores, currentDomain.abilityScores))) {
       previous = { ...previous };
       delete previous.background;
       const fresh = { ...background };
@@ -133,6 +133,11 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;
+}
+
+/** The abilities a save lowers below the stored scores. */
+function loweredAbilities(sent: PcAcquireEntity["abilityScores"], held: PcAcquireEntity["abilityScores"]): ReadonlySet<PcAbility> {
+  return new Set((Object.keys(held) as PcAbility[]).filter(ability => sent[ability] < held[ability]));
 }
 
 /**
