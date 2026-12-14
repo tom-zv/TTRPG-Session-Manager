@@ -304,7 +304,7 @@ export function calculatePcSheet(
     };
   });
   const { pools, effectiveCasterLevel } = buildPools(build, pool => poolCapacity(pool, { classes: build.classes, characterLevel: level, proficiency, modifiers }));
-  const limit = build.attunementLimit ?? PC_LIMITS.attunement;
+  const limit = pcAttunementLimit(build);
   const used = items.filter(item => item.copy?.attuned).length;
   return {
     level, proficiency, derivedProficiency, abilities, skills, saves,
@@ -328,6 +328,24 @@ export function calculatePcSheet(
       .reduce((sum, coin) => sum + play.coins[coin] * PC_COIN_VALUES[coin], 0),
     attunement: { limit, used, available: Math.max(0, limit - used) },
   };
+}
+
+/** Server-owned on an accepted owner's `applied`: the attunement limit its option grants (`attunement.4`). */
+export const PC_ATTUNEMENT_MARK = "attunement.";
+
+/**
+ * How many items the character can attune to: a manual limit wins (policy 3). Otherwise the greatest limit an owner it
+ * still holds accepted, never a sum of them (D6 case J), and at least the standard three. A removed owner takes its
+ * mark with it, so the limit falls back; attuned items stay and the overage shows as used above the limit.
+ */
+export function pcAttunementLimit(build: PcBuild): number {
+  if (build.attunementLimit !== undefined) return build.attunementLimit;
+  const owners = [...build.classes.flatMap(entry => [entry.origin, entry.subclass]), build.species, build.background, ...build.features.map(feature => feature.source)];
+  const granted = owners.flatMap(origin => origin?.applied ?? []).flatMap(mark => {
+    const limit = mark.startsWith(PC_ATTUNEMENT_MARK) ? Number(mark.slice(PC_ATTUNEMENT_MARK.length)) : undefined;
+    return isPcInteger(limit, 1, PC_LIMITS.combatBonus) ? [limit] : [];
+  });
+  return Math.max(PC_LIMITS.attunement, ...granted);
 }
 
 export function legacyPcFeatures(entity: Pick<DnD5eEntityDetails, "actions" | "traits">): PcFeature[] {

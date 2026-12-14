@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcBuild, PcClass, PcConditionId, PcInventoryRow, PcItemRules, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
+  PcBuild, PcClass, PcConditionId, PcFeature, PcInventoryRow, PcItemRules, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
   PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -615,4 +615,27 @@ test("splitting a copy out of an equipped stack leaves only the copy equipped", 
     { rowId: "rings", name: "Ring", quantity: 2 },
     { rowId: "copy", name: "Ring", quantity: 1, equipped: true, copy: { attuned: true } },
   ]);
+});
+
+describe("attunement under an accepted limit (15, policy 3)", () => {
+  const rings = (count: number): PcInventoryRow[] => Array.from({ length: count }, (_, i) => ({ rowId: `r${i}`, name: `Ring ${i}`, quantity: 1, copy: { attuned: true } }));
+  const itemRules = new Map([["new", { attunement: { identity: "new ring" } }]]);
+  const attune = { kind: "attune", expected: { build: 0, inventory: 0 }, rowId: "new", completedRest: true } as const;
+  const adept: PcBuild = { ...build, features: [{ id: "adept" as PcFeature["id"], name: "Magic Item Adept", category: "class", choices: [], paragraphs: [],
+    source: { name: "Magic Item Adept", catalogId: 10, applied: ["attunement.4"] } }] };
+  const sheet = (from: PcBuild, attuned: number) => projection(["attune"], { build: from, inventory: [...rings(attuned), { rowId: "new", name: "New ring", quantity: 1 }] });
+
+  test("a retained limit of four takes a fourth item and refuses a fifth", () => {
+    expect(applyPcSheetCommand(sheet(adept, 3), attune, { itemRules }).ok).toBe(true);
+    expect(applyPcSheetCommand(sheet(adept, 4), attune, { itemRules })).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+  });
+
+  test("after the feature goes, four attuned items stay attuned and show the overage, and no new one is allowed", () => {
+    const over = sheet({ ...adept, features: [] }, 4);
+    expect(over.calculated.attunement).toEqual({ limit: 3, used: 4, available: 0 });
+    expect(over.inventory.items.filter(item => item.copy?.attuned)).toHaveLength(4);
+    expect(applyPcSheetCommand(over, attune, { itemRules })).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    // A manual limit still wins.
+    expect(applyPcSheetCommand(sheet({ ...adept, features: [], attunementLimit: 5 }, 4), attune, { itemRules }).ok).toBe(true);
+  });
 });

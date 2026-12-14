@@ -8,7 +8,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
-  applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, pcTrainingClaims, pcUnownedLines, pcWithOriginAnswers, resolveAcquirePlan, type PcAcquireContext,
+  applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, pcReconcileTraits, pcTrainingClaims, pcUnownedLines, pcWithOriginAnswers, resolveAcquirePlan, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { answersThroughLevel, outsideFeatureId, pcWithoutReleasedTraining, resolveChangePlan } from "./pcChangePlan.js";
 import { pcTotalLevel } from "./pcLevels.js";
@@ -1651,5 +1651,116 @@ describe("the remaining sources of defenses and senses", () => {
     });
     const undo = plan(acquired, { kind: "removeLevels", fromLevel: 4 }, options);
     expect(undo.entity).toMatchObject({ senses: state.entity.senses, immunities: state.entity.immunities, vulnerabilities: [], conditionImmunities: [] });
+  });
+});
+
+describe("keyed feature benefits leave with their owner (15)", () => {
+  // The shapes `featureBenefits.ts` writes, on Warden subclasses at 3 and a class feature at 4.
+  const smith = { kind: "tool" as const, value: "smith's tools", label: "Smith's Tools", source: "XPHB", grantId: "tool-smith-s-tools" };
+  const tinker = { category: "tool" as const, value: "tool:tinker-s-tools", label: "Tinker's Tools", eligibility: "untrained" as const };
+  const intelligence = { category: "save" as const, value: "save:int", label: "Intelligence", eligibility: "untrained" as const };
+  const psychic = { category: "resistances" as const, value: "psychic", grantId: "resistances-psychic" };
+  const tools = option(1601, "subclassFeature", "Tools of the Trade", { level: 3, metadata: { proficiencies: [{ kind: "armor", value: "heavy", label: "Heavy" }, smith] },
+    choices: [{ kind: "proficiency", key: "tool-instead", label: "Instead of Smith's Tools", count: 1, substituteFor: "tool-smith-s-tools", values: [tinker] }] });
+  const ironMind = option(1602, "subclassFeature", "Iron Mind", { level: 3, metadata: { proficiencies: [{ kind: "save", value: "wis", label: "Wisdom", grantId: "save-wis" }] },
+    choices: [{ kind: "proficiency", key: "save-instead", label: "Instead of Wisdom", count: 1, substituteFor: "save-wis", values: [intelligence] }] });
+  const guarded = option(1603, "subclassFeature", "Guarded Mind", { level: 3, metadata: { defenses: [psychic] } });
+  // A parent class of no saves that Iron Mind gives, so the class does not keep Wisdom itself.
+  const warden = option(1616, "class", "Warden", { metadata: { hitDie: { count: 1, faces: 8 }, savingThrows: ["str", "con"], subclassEntryLevel: 3 } });
+  const armorer = option(1610, "subclass", "Armorer", { parent: identity(warden), references: [gains(3, tools)] });
+  const gloom = option(1611, "subclass", "Gloom Stalker", { parent: identity(warden), references: [gains(3, ironMind)] });
+  const psi = option(1612, "subclass", "Psi Warrior", { parent: identity(warden), references: [gains(3, guarded)] });
+  const ward = option(1613, "feat", "Mind Ward", { metadata: { defenses: [psychic] } });
+  const adept = feature(1614, "Magic Item Adept", 4);
+  adept.metadata = { attunementLimit: 4 };
+  const artificer = option(1615, "class", "Tinker", { references: [gains(4, adept)] });
+  const survivor = feature(1617, "Disciplined Survivor", 14);
+  survivor.metadata = { proficiencies: (["str", "dex", "con", "int", "wis", "cha"] as const).map(ability => ({ kind: "save" as const, value: ability, label: ability, grantId: `save-${ability}` })) };
+  const monk = option(1618, "class", "Ascetic", { metadata: { hitDie: { count: 1, faces: 8 }, savingThrows: ["str", "dex"] }, references: [gains(14, survivor)] });
+  const catalog = new Map([...CATALOG, ...[tools, ironMind, guarded, armorer, gloom, psi, ward, adept, artificer, warden, survivor, monk].map(entry => [entry.id, entry] as const)]);
+
+  /**
+   * One save's acquisition (`BuildResolver.acquire`): a held value no owner of the stored build (`before`) claims is
+   * marked `prior.` on its owner.
+   */
+  function take(detail: PcCatalogOptionDetail, state: State, context: Partial<PcAcquireContext> = {}, before: PcBuild = state.build): State {
+    const input = { build: state.build, entity: state.entity, characterLevel: pcTotalLevel(state.build), ...context };
+    const { lines } = resolveAcquirePlan(detail, input);
+    const confirmed = lines.filter(line => line.apply && !line.alreadyPresent);
+    const claimed = pcTrainingClaims(before, catalog).identities;
+    const applied = applyAcquireLines(detail, input, confirmed, { options: catalog, spells: new Map(), newId: prefix => `${prefix}-${nextId += 1}` },
+      pcUnownedLines(lines, new Set(confirmed.map(line => line.key)), () => true, claimed));
+    return { ...state, build: applied.build, entity: { ...state.entity, ...applied.entity } };
+  }
+  /** Warden 3 taking a subclass and its level-3 feature with these answers stored on it, in one save. */
+  function withSubclass(subclass: PcCatalogOptionDetail, granted: PcCatalogOptionDetail, patch: Partial<PcBuild> = {}, selections: PcFeatureChoice[] = []): State {
+    const build = withClasses([{ id: RG, origin: pcBuildOrigin(warden), subclass: pcBuildOrigin(subclass), level: 3, hitDie: 8 }], patch);
+    const held = take(subclass, { build, entity: ENTITY, play: initialPcPlayState() }, { classId: RG });
+    const featureId = held.build.features.find(entry => entry.source.catalogId === granted.id)!.id;
+    const answered = { ...held, build: { ...held.build, features: held.build.features.map(entry => entry.id === featureId ? { ...entry, choices: selections } : entry) } };
+    return take(granted, answered, { classId: RG, featureId, selections }, build);
+  }
+  const answer = (key: string, value: { value: string; label: string }): PcFeatureChoice[] => [{ key, selections: [{ key: value.value, label: value.label }] }];
+  const clear = (state: State) => plan(state, { kind: "subclass", classId: RG }, catalog);
+
+  test("case A: leaving Armorer keeps Smith's Tools held before and removes heavy armor and the substitute", () => {
+    const state = withSubclass(armorer, tools, { training: { armor: [], weapons: [], tools: ["Smith's Tools"], languages: [] } }, answer("tool-instead", tinker));
+    expect([state.build.training.armor, state.build.training.tools]).toEqual([["Heavy"], ["Smith's Tools", "Tinker's Tools"]]);
+    const result = clear(state);
+    expect([result.build.training.armor, result.build.training.tools]).toEqual([[], ["Smith's Tools"]]);
+    expect(labels(result.removes, "training")).toEqual(expect.arrayContaining(["Heavy", "Tinker's Tools"]));
+  });
+
+  test("case A: without prior training, leaving Armorer removes the Smith's Tools it gave", () => {
+    const result = clear(withSubclass(armorer, tools));
+    expect([result.build.training.armor, result.build.training.tools]).toEqual([[], []]);
+  });
+
+  test("Iron Mind with Wisdom held before: leaving Gloom Stalker takes Intelligence and keeps Wisdom", () => {
+    const state = withSubclass(gloom, ironMind, { saves: { wis: { rank: "proficient" } } }, answer("save-instead", intelligence));
+    expect(state.build.saves).toEqual({ wis: { rank: "proficient" }, int: { rank: "proficient" } });
+    expect(clear(state).build.saves).toEqual({ wis: { rank: "proficient" }, int: { rank: "none" } });
+    expect(clear(withSubclass(gloom, ironMind)).build.saves.wis?.rank).toBe("none");
+  });
+
+  test("case D: psychic resistance with every Psionic Energy die spent, kept by a second source, then gone with it", () => {
+    const psionic = withSubclass(psi, guarded);
+    const both = take(ward, { ...psionic, build: { ...psionic.build, features: [...psionic.build.features, {
+      id: "ward" as PcFeatureId, name: ward.name, source: pcCatalogOrigin(ward), category: "feat", choices: [], paragraphs: [],
+    }] } }, { featureId: "ward" as PcFeatureId });
+    const dice = { id: "dice" as PcManualPoolId, label: "Psionic Energy", capacity: 4, source: { name: "Psi Warrior" }, recovery: [] } satisfies PcPoolDefinition;
+    const spent = { ...initialPcPlayState(), spent: { [dice.id]: 4 } as PcPlayState["spent"] };
+    const zero = calculatePcSheet(both.entity, { ...both.build, pools: [dice] }, spent);
+    expect([zero.pools.find(pool => pool.id === dice.id)?.current, zero.defenses.resist]).toEqual([0, [{ value: "psychic" }]]);
+    expect(both.entity.conditionImmunities ?? []).toEqual([]);
+    const first = clear(both);
+    expect(first.entity.resistances).toEqual([{ damageType: "psychic" }]);
+    expect(labels(first.keeps, "defense")).toEqual(["Psychic resistance"]);
+    // The feat then leaves in a build save, which settles traits as the server does (`pcReconcileTraits`).
+    const removed = applyPlan(both, first);
+    const featless = { ...removed.build, features: removed.build.features.filter(entry => entry.id !== "ward") };
+    expect(pcReconcileTraits(removed.build, { build: featless, entity: removed.entity }).entity.resistances ?? []).toEqual([]);
+  });
+
+  test("Disciplined Survivor: Undo of level 14 keeps the class's own saves and takes the rest", () => {
+    const build = withClasses([{ id: RG, origin: pcBuildOrigin(monk), level: 14, hitDie: 8 }]);
+    const started = take(monk, { build, entity: ENTITY, play: initialPcPlayState() }, { classId: RG });
+    const featureId = started.build.features.find(entry => entry.source.catalogId === survivor.id)!.id;
+    const state = take(survivor, started, { classId: RG, featureId }, build);
+    const ranks = (saves: PcBuild["saves"]) => (["str", "dex", "con", "int", "wis", "cha"] as const).map(ability => saves[ability]?.rank ?? "none");
+    expect(ranks(state.build.saves)).toEqual(Array(6).fill("proficient"));
+    expect(ranks(plan(state, { kind: "removeLevels", fromLevel: 14 }, catalog).build.saves)).toEqual(["proficient", "proficient", "none", "none", "none", "none"]);
+  });
+
+  test("case J: Undo of the level that gave Magic Item Adept returns the limit to three; attuned items are not touched", () => {
+    const build = withClasses([{ id: RG, origin: pcBuildOrigin(artificer), level: 4, hitDie: 8 }]);
+    const held = take(artificer, { build, entity: ENTITY, play: initialPcPlayState() }, { classId: RG });
+    const featureId = held.build.features.find(entry => entry.source.catalogId === adept.id)!.id;
+    const state = take(adept, held, { classId: RG, featureId });
+    const items = [1, 2, 3, 4].map(n => ({ rowId: `r${n}`, name: `Ring ${n}`, quantity: 1, copy: { attuned: true as const } }));
+    expect(calculatePcSheet(state.entity, state.build, state.play, items).attunement).toEqual({ limit: 4, used: 4, available: 0 });
+    const undo = plan(state, { kind: "removeLevels", fromLevel: 4 }, catalog);
+    expect(labels(undo.removes, "feature")).toEqual(["Magic Item Adept"]);
+    expect(calculatePcSheet(state.entity, undo.build, state.play, items).attunement).toEqual({ limit: 3, used: 4, available: 0 });
   });
 });

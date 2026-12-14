@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcArmorId, PcAttackId, PcBuild, PcClass, PcFeature, PcManualPoolId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { calculatePcModifier, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild } from "./pcSheet.js";
+import { calculatePcModifier, initialPcBuild, initialPcPlayState, pcAttunementLimit, projectPcSheet, reconcilePcPlayState, validatePcBuild } from "./pcSheet.js";
 
 const entity: DnD5eEntityDetails = {
   templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
@@ -212,5 +212,22 @@ describe("a background's custom parts (O6, O7)", () => {
     // Deleting the custom feat elsewhere (the Features tab) is refused with where to change it (p4e-R4).
     expect(validatePcBuild(withCustom({ feat: alert.id }))).toEqual([expect.objectContaining({ message: "Change this feat at Origin: Background › Customize." })]);
     expect(fields({ ...initialPcBuild(entity), species: { name: "Gnomeling", custom: { skills: ["history"] } } })).toEqual(["custom"]);
+  });
+});
+
+describe("the attunement limit (15, case J)", () => {
+  const feature = (id: string, applied: string[]): PcFeature => ({ id: id as PcFeature["id"], name: id, source: { name: id, catalogId: 1, applied }, category: "class", choices: [], paragraphs: [] });
+  const build = (features: PcFeature[], patch: Partial<PcBuild> = {}): PcBuild => ({ ...initialPcBuild(entity), features, ...patch });
+
+  test("the greatest held limit, never a sum, and at least three", () => {
+    expect(pcAttunementLimit(build([]))).toBe(3);
+    expect(pcAttunementLimit(build([feature("adept", ["attunement.4"]), feature("ring", ["attunement.4"])]))).toBe(4);
+    expect(pcAttunementLimit(build([feature("adept", ["attunement.4"]), feature("savant", ["attunement.5"])]))).toBe(5);
+    expect(pcAttunementLimit(build([], { species: { name: "Kin", catalogId: 2, choices: [], applied: ["attunement.2"] } }))).toBe(3);
+  });
+
+  test("a manual limit wins and a malformed mark grants nothing", () => {
+    expect(pcAttunementLimit(build([feature("master", ["attunement.6"])], { attunementLimit: 4 }))).toBe(4);
+    expect(pcAttunementLimit(build([feature("odd", ["attunement.x", "attunement.4.5", "attunement.999"])]))).toBe(3);
   });
 });

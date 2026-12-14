@@ -7,7 +7,7 @@ import {
   applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
   pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
-  pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue,
+  pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
@@ -1716,5 +1716,135 @@ describe("defenses and sense benefits", () => {
     expect(acquire(keen, taken.build, { entity: taken.entity })).toEqual(taken);
     expect(fresh(stone, withClass()).find(line => line.kind === "sense")?.label).toContain("While wearing or carrying the rune");
     expect(acquire(stone, solo.build, { entity: solo.entity }).entity.senses).toEqual(["darkvision 60 ft."]);
+  });
+});
+
+describe("keyed feature benefits (15)", () => {
+  // The shapes `featureBenefits.ts` writes for the reviewed records (case A, B, Iron Mind, Unfettered Mind, J).
+  const tool = (label: string): PcCatalogValue => ({ category: "tool", value: `tool:${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, label, eligibility: "untrained" });
+  const save = (ability: string, label: string): PcCatalogValue => ({ category: "save", value: `save:${ability}`, label, eligibility: "untrained" });
+  const [tinker, alchemistValue, smithValue, potter] = ["Tinker's Tools", "Alchemist's Supplies", "Smith's Tools", "Potter's Tools"].map(tool);
+  const fixedTool = (label: string) => ({ kind: "tool" as const, value: label.toLowerCase(), label, source: "XPHB", grantId: `tool-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` });
+  const armorer = option(1501, "subclassFeature", "Tools of the Trade", { level: 3, metadata: { proficiencies: [
+    { kind: "armor", value: "heavy", label: "Heavy" }, fixedTool("Smith's Tools"),
+  ] }, choices: [{ kind: "proficiency", key: "tool-instead", label: "Instead of Smith's Tools", count: 1, substituteFor: "tool-smith-s-tools", values: [alchemistValue, tinker] }] });
+  const alchemist = option(1502, "subclassFeature", "Tools of the Trade", { level: 3, metadata: { proficiencies: [fixedTool("Alchemist's Supplies"), fixedTool("Herbalism Kit")] },
+    choices: [
+      { kind: "proficiency", key: "tool-instead-1", label: "Instead of Alchemist's Supplies", count: 1, substituteFor: "tool-alchemist-s-supplies", values: [smithValue, tinker, potter] },
+      { kind: "proficiency", key: "tool-instead-2", label: "Instead of Herbalism Kit", count: 1, substituteFor: "tool-herbalism-kit", values: [alchemistValue, smithValue, tinker, potter] },
+    ] });
+  const ironMind = option(1503, "subclassFeature", "Iron Mind", { level: 7, metadata: { proficiencies: [{ kind: "save", value: "wis", label: "Wisdom", grantId: "save-wis" }] },
+    choices: [{ kind: "proficiency", key: "save-instead", label: "Instead of Wisdom", count: 1, substituteFor: "save-wis", values: [save("int", "Intelligence"), save("cha", "Charisma")] }] });
+  const unfettered = option(1504, "subclassFeature", "Unfettered Mind", { level: 6, metadata: { proficiencies: [{ kind: "save", value: "int", label: "Intelligence", grantId: "save-int" }] },
+    choices: [{ kind: "proficiency", key: "save-instead", label: "Instead of Intelligence", count: 1, substituteFor: "save-int",
+      values: [save("str", "Strength"), save("dex", "Dexterity"), save("con", "Constitution"), save("wis", "Wisdom"), save("cha", "Charisma")] }] });
+  const survivor = option(1505, "classFeature", "Disciplined Survivor", { level: 14, metadata: { proficiencies: (["str", "dex", "con", "int", "wis", "cha"] as const)
+    .map(ability => ({ kind: "save" as const, value: ability, label: ability, grantId: `save-${ability}` })) } });
+  const pick = (key: string, ...values: PcCatalogValue[]): PcFeatureChoice => ({ key, selections: values.map(value => ({ key: value.value, label: value.label })) });
+  const tools = (...names: string[]) => ({ training: { armor: [], weapons: [], tools: names, languages: [] } });
+  const at = (level: number, patch: Partial<PcBuild> = {}) => withClass(classOf({ level }), patch);
+  const subs = (detail: PcCatalogOptionDetail, build: PcBuild) => pcOpenSubstitutes(detail, { build, classId: ID, characterLevel: pcLevel(build) });
+  const pcLevel = (build: PcBuild) => build.classes.reduce((sum, entry) => sum + entry.level, 0);
+  const choiceLines = (detail: PcCatalogOptionDetail, build: PcBuild, selections: PcFeatureChoice[]) =>
+    resolveAcquirePlan(detail, { build, entity, classId: ID, characterLevel: pcLevel(build), selections }).lines.filter(line => line.apply && line.key.includes(":choice."));
+
+  test("case A: without Smith's Tools the Armorer gets them and heavy armor, and no substitute is asked", () => {
+    const build = at(3);
+    expect(subs(armorer, build)).toEqual([]);
+    expect(choiceLines(armorer, build, [pick("tool-instead", tinker)])).toEqual([]);
+    const taken = acquire(armorer, build, { classId: ID, selections: [pick("tool-instead", tinker)] });
+    expect([taken.build.training.armor, taken.build.training.tools]).toEqual([["Heavy"], ["Smith's Tools"]]);
+    const feature = taken.build.features.find(entry => entry.source.catalogId === armorer.id)!;
+    expect(feature.source.applied).toEqual(["grant.tool-smith-s-tools"]);
+    // Reopening asks nothing: the option gave the tool itself.
+    expect(subs(armorer, taken.build)).toEqual([]);
+  });
+
+  test("case A: with Smith's Tools held, one different artisan's tool, and Smith's Tools listed once", () => {
+    const build = at(3, tools("Smith's Tools"));
+    expect(subs(armorer, build)).toEqual(["tool-instead"]);
+    // The primary itself is no substitute.
+    expect(choiceLines(armorer, build, [pick("tool-instead", { ...smithValue, label: "Smithing" })])).toEqual([]);
+    const taken = acquire(armorer, build, { classId: ID, selections: [pick("tool-instead", tinker)] });
+    expect([taken.build.training.armor, taken.build.training.tools]).toEqual([["Heavy"], ["Smith's Tools", "Tinker's Tools"]]);
+  });
+
+  test.each([[[], 0], [["Alchemist's Supplies"], 1], [["Alchemist's Supplies", "Herbalism Kit"], 2]] as const)(
+    "case B: with %j held, %i distinct substitute picks; both base tools are present once", (held, count) => {
+      const build = at(3, tools(...held));
+      expect(subs(alchemist, build)).toHaveLength(count);
+      const selections = [pick("tool-instead-1", tinker), pick("tool-instead-2", potter)];
+      const taken = acquire(alchemist, build, { classId: ID, selections });
+      const added = ["Tinker's Tools", "Potter's Tools"].slice(0, count);
+      expect([...taken.build.training.tools].sort()).toEqual([...new Set([...held, "Alchemist's Supplies", "Herbalism Kit", ...added])].sort());
+      // Reopening the answered feature adds no picks.
+      const owner = taken.build.features.find(entry => entry.source.catalogId === alchemist.id)!;
+      const again = resolveAcquirePlan(alchemist, { build: taken.build, entity, classId: ID, featureId: owner.id, characterLevel: 3, selections, answered: true }).lines;
+      expect(again.filter(line => line.apply && !line.alreadyPresent)).toEqual([]);
+      expect(subs(alchemist, { ...taken.build })).toHaveLength(count);
+    });
+
+  test("case B: a duplicate substitute cannot fill two slots, and a held or just-granted tool is no substitute", () => {
+    const build = at(3, tools("Alchemist's Supplies", "Herbalism Kit"));
+    expect(choiceLines(alchemist, build, [pick("tool-instead-1", tinker), pick("tool-instead-2", tinker)]).map(line => line.label)).toEqual(["Tinker's Tools"]);
+    expect(choiceLines(alchemist, build, [pick("tool-instead-2", alchemistValue)])).toEqual([]);
+    // With only Herbalism Kit held, the Alchemist's Supplies this option grants first cannot be its substitute.
+    expect(choiceLines(alchemist, at(3, tools("Herbalism Kit")), [pick("tool-instead-2", alchemistValue)])).toEqual([]);
+  });
+
+  test("Iron Mind with Wisdom saves held gives Intelligence or Charisma instead, never a second rank", () => {
+    const held = at(7, { saves: { wis: { rank: "proficient" } } });
+    expect(subs(ironMind, held)).toEqual(["save-instead"]);
+    const taken = acquire(ironMind, held, { classId: ID, selections: [pick("save-instead", save("int", "Intelligence"))] });
+    expect(taken.build.saves).toEqual({ wis: { rank: "proficient" }, int: { rank: "proficient" } });
+    const fresh7 = acquire(ironMind, at(7), { classId: ID, selections: [pick("save-instead", save("cha", "Charisma"))] });
+    expect(fresh7.build.saves).toEqual({ wis: { rank: "proficient" } });
+    expect(subs(ironMind, fresh7.build)).toEqual([]);
+  });
+
+  test("Unfettered Mind with Intelligence held takes one missing save, never one held already", () => {
+    const held = at(6, { saves: { int: { rank: "proficient" }, wis: { rank: "proficient" } } });
+    expect(choiceLines(unfettered, held, [pick("save-instead", save("wis", "Wisdom"))])).toEqual([]);
+    expect(choiceLines(unfettered, held, [pick("save-instead", save("con", "Constitution"))]).map(line => line.apply)).toEqual([{ kind: "save", ability: "con" }]);
+  });
+
+  test("Disciplined Survivor adds the missing saves and leaves held ones at their rank", () => {
+    const held = at(14, { saves: { str: { rank: "proficient" }, dex: { rank: "expertise" } } });
+    const lines = resolveAcquirePlan(survivor, { build: held, entity, classId: ID, characterLevel: 14 }).lines.filter(line => line.kind === "save");
+    expect(lines.filter(line => !line.alreadyPresent).map(line => line.label)).toEqual(["CON saving throws", "INT saving throws", "WIS saving throws", "CHA saving throws"]);
+    const taken = acquire(survivor, held, { classId: ID });
+    expect(Object.fromEntries(Object.entries(taken.build.saves).map(([ability, input]) => [ability, input?.rank])))
+      .toEqual({ str: "proficient", dex: "expertise", con: "proficient", int: "proficient", wis: "proficient", cha: "proficient" });
+  });
+
+  describe("attunement limits (case J)", () => {
+    const limit = (id: number, name: string, attunementLimit: number, level = 10) => option(id, "classFeature", name, { level, metadata: { attunementLimit } });
+    const adept = limit(1510, "Magic Item Adept", 4);
+    const artifice = limit(1511, "Advanced Artifice", 5, 14);
+    const master = limit(1512, "Magic Item Master", 6, 18);
+    const homebrew = limit(1513, "Ringbearer", 4);
+    const sheetLimit = (build: PcBuild) => calculatePcSheet(entity, build, initialPcPlayState()).attunement.limit;
+    const take = (build: PcBuild, ...details: PcCatalogOptionDetail[]) => details.reduce((next, detail) => acquire(detail, next, { classId: ID }).build, build);
+
+    test("limits 4, 5, 6 by level, then 5 without the 18th-level feature; equal limits never sum", () => {
+      const ten = take(at(10), adept);
+      expect(ten.features[0].source.applied).toEqual(["attunement.4"]);
+      expect(sheetLimit(ten)).toBe(4);
+      expect(sheetLimit(take(at(14), adept, artifice))).toBe(5);
+      const eighteen = take(at(18), adept, artifice, master);
+      expect(sheetLimit(eighteen)).toBe(6);
+      expect(sheetLimit({ ...eighteen, features: eighteen.features.filter(feature => feature.source.catalogId !== master.id) })).toBe(5);
+      expect(sheetLimit(take(at(10), adept, homebrew))).toBe(4);
+    });
+
+    test("a manual limit wins, a declined feature grants nothing, and refresh follows the catalog's limit", () => {
+      const ten = take(at(10), adept);
+      expect(sheetLimit({ ...ten, attunementLimit: 3 })).toBe(3);
+      expect(sheetLimit(acquire(adept, at(10), { classId: ID }, () => false).build)).toBe(3);
+      const feature = `feature:${ten.features[0].id}` as const;
+      const raised = refreshPcOrigin(ten, feature, { ...adept, revision: 2, metadata: { attunementLimit: 5 } })!;
+      expect(raised.features[0].source.applied).toEqual(["attunement.5"]);
+      expect(sheetLimit(refreshPcOrigin(ten, feature, { ...adept, revision: 3, metadata: {} })!)).toBe(3);
+    });
   });
 });

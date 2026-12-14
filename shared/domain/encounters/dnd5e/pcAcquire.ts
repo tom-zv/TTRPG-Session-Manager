@@ -8,7 +8,7 @@ import type {
 import type { DnD5eEntityDetails } from "./entity.js";
 import { classCasting } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
-import { calculatePcSheet, initialPcPlayState, PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
+import { calculatePcSheet, initialPcPlayState, PC_ATTUNEMENT_MARK, PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
 import {
   PC_TRAINING_LISTS, pcFixedIdentity, pcHeldIdentity, pcHoldsExpertise, pcHoldsTraining, pcLegacyChoiceCategory, pcSaveOf, pcSkillOf,
   pcTrainingIdentity, pcTrainingKey, pcTypedFallback, pcTypedTraining, type PcTrainingCategory, type PcTrainingList,
@@ -979,7 +979,21 @@ export const PC_GRANT_MARK = "grant.";
 export const PC_CLAIM_MARK = "claim.";
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
-  || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK);
+  || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK);
+
+/**
+ * An owner's origin with its option's attunement limit as its one `attunement.<limit>` mark (15), or none when the option
+ * grants no limit. The sheet reads the greatest held mark (`pcAttunementLimit`), so the limit goes with its owner.
+ */
+export function pcWithAttunementMark<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
+  const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK));
+  const { attunementLimit } = option.metadata;
+  const applied = attunementLimit === undefined ? kept : [...kept, `${PC_ATTUNEMENT_MARK}${attunementLimit}`];
+  if (applied.length === (origin.applied ?? []).length && applied.every((mark, index) => mark === origin.applied?.[index])) return origin;
+  const next: T = { ...origin, applied };
+  if (applied.length === 0) delete next.applied;
+  return next;
+}
 
 /** The training an origin still claims apart from its answers (`claim.` marks), by `pcTrainingMark`. */
 export const pcClaimedTraining = (origin: PcOrigin | undefined): string[] =>
@@ -1351,6 +1365,20 @@ function substitutePrimary(option: PcCatalogOptionDetail, grantId: string): PcCa
 function substituteOpen(build: PcBuild, owner: PcOriginRef | undefined, primary: PcCatalogProficiency): boolean {
   const marks = (owner && pcOriginAt(build, owner)?.applied) ?? [];
   return pcHoldsTraining(build, primary.kind, primary.value || primary.label) && !marks.includes(`${PC_GRANT_MARK}${primary.grantId}`);
+}
+
+/**
+ * The substitute choices asked now, by key (policy 1, 15): one per named fixed grant the character held before this option
+ * gave it. Each takes one untrained value of its own destination, and two slots never take the same value. Step 09 shows
+ * these and leaves the closed ones out; the plan ignores an answer to a closed one.
+ */
+export function pcOpenSubstitutes(option: PcCatalogOptionDetail, context: PcAcquireContext): string[] {
+  const owner = pcAcquireOwner(option, context);
+  return pcAcquireChoices(option, context).flatMap(choice => {
+    if (choice.kind !== "proficiency" || !choice.substituteFor) return [];
+    const primary = substitutePrimary(option, choice.substituteFor);
+    return primary && substituteOpen(context.build, owner, primary) ? [choice.key] : [];
+  });
 }
 
 /** The line key a fixed proficiency's grant has in its option's plan. */
@@ -2069,6 +2097,8 @@ export function applyAcquireLines(
     build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], ...marks])] }));
   }
   if (owner) build = pcWithOwnershipMarks(build, owner, prior, appliedLines.filter(line => pcTrainingMark(line.apply) !== undefined));
+  // The option's attunement limit is its owner's while held (15). An owner of another option is never marked.
+  if (owner && pcOriginAt(build, owner)?.catalogId === option.id) build = updateOwnerOrigin(build, owner, origin => pcWithAttunementMark(origin, option));
   // A casting ability answered after the option's own spell source was made (its spells added before the answer) reaches
   // that source, which had none: with or without lines, so the answer alone repairs it. An ability the source holds stays.
   const answered = option.choices.some(choice => isCastingAbilityChoice(choice) && selectionsOf(choice, selections).length > 0);
@@ -2101,13 +2131,13 @@ const refreshedOrigin = (option: PcCatalogOptionDetail, { applied, custom }: PcO
 
 /** A held class, subclass, species or background at its option's current version, with its stored answers or the ones that still fit (`choices`). */
 const refreshedBuildOrigin = (option: PcCatalogOptionDetail, origin: PcBuildOrigin, choices?: PcFeatureChoice[]): PcBuildOrigin =>
-  ({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: origin.catalogId === undefined ? [] : choices ?? origin.choices });
+  pcWithAttunementMark({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: origin.catalogId === undefined ? [] : choices ?? origin.choices }, option);
 
 /** The player's own text stays in `paragraphs`, beside the new acquired text. */
 function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]): PcFeature {
   const acquired = pcCatalogParagraphs(option);
   return {
-    ...feature, choices, source: refreshedOrigin(option, feature.source),
+    ...feature, choices, source: pcWithAttunementMark(refreshedOrigin(option, feature.source), option),
     name: feature.name === feature.source.name ? option.name : feature.name,
     ...(feature.sourceParagraphs ? { sourceParagraphs: acquired } : { paragraphs: acquired }),
   };

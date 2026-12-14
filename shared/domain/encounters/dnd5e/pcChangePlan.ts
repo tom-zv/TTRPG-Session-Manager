@@ -746,8 +746,9 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
       if (aboveLevel !== undefined && (level ?? 0) <= aboveLevel) continue;
       // A line the answer does not own is neither the answer's to take away (06-F003) nor evidence that it stays.
       if (pcTrainingMark(apply) !== undefined && had.has(pcLineMark(key))) continue;
-      // A class's own fixed saves are never taken away here, but they keep a save another answer gave (02-R4).
-      if (apply?.kind === "save" && (!removed || key.includes(":choice.") || !CLASS_KINDS.has(option.kind))) saves.add(apply.ability);
+      // A class's own fixed saves are never taken away here, but they keep a save another answer gave (02-R4). A
+      // feature's fixed saves (Iron Mind, Disciplined Survivor) go with it like any other grant (15).
+      if (apply?.kind === "save" && (!removed || key.includes(":choice.") || option.kind !== "class")) saves.add(apply.ability);
       if (apply?.kind === "skill" && apply.rank) expertise.add(apply.skill);
       if (apply?.kind === "training" && apply.rank) toolExpertise.add(pcHeldIdentity(apply.list, apply.value));
       if (others && option.kind !== "background" && !key.includes(":choice.") &&
