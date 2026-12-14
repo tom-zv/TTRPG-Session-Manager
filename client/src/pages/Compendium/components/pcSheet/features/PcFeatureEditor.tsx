@@ -1,6 +1,8 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSectionInput } from "shared/DTO/pcCatalog/types.js";
-import type { PcFeature, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import { pcAbilityAward, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -12,10 +14,43 @@ import {
 } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { FeatureEditor, filledSections, useDiscard } from "./FeatureEditor.js";
-import { trainingAcquire } from "./FeatureEditing.js";
 import { applyUses, featureManualPools, poolScaling, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeatureEditor.module.css";
+
+const TRAINING_CHOICES: ReadonlySet<PcCatalogChoice["kind"]> = new Set(["skill", "expertise", "proficiency"]);
+
+/**
+ * The acquire request for a feature's changed ability and training answers (02-R5, R6): the changed answers with the plan lines of
+ * their new picks, so the save applies and judges them on the server, which releases what a replaced pick gave.
+ */
+export function trainingAcquire(feature: PcFeature, option: PcCatalogOptionDetail, build: PcBuild, answers: readonly PcFeatureChoice[]): PcAcquireRequest | undefined {
+  const optionId = feature.source.catalogId;
+  if (optionId === undefined) return undefined;
+  const before = (key: string) => feature.choices.find(choice => choice.key === key);
+  const changed = answers.filter(answer => (pcAbilityAward(option, answer.key) || option.choices.some(definition => definition.key === answer.key && TRAINING_CHOICES.has(definition.kind)))
+    && JSON.stringify(answer) !== JSON.stringify(before(answer.key)));
+  if (changed.length === 0) return undefined;
+  const lines = resolveAcquirePlan(option, {
+    build, characterLevel: pcTotalLevel(build), classId: feature.classId, featureId: feature.id, selections: [...answers],
+  }).lines;
+  const keys = changed.flatMap(answer => {
+    const prefix = `choice.${answer.key}.`;
+    // A replacement can move a different weight to the same ability. Confirm the whole new award.
+    const award = pcAbilityAward(option, answer.key);
+    if (award) return answer.selections.flatMap(({ key }) => [
+      `${optionId}:abilityIncrease:${prefix}${key}`,
+      ...(award.kind === "ability" && award.linkedSave ? [`${optionId}:save:${prefix}${key}`] : []),
+    ]);
+    const kept = new Set(before(answer.key)?.selections.map(selection => selection.key));
+    return lines.filter(line => line.apply && !line.alreadyPresent).flatMap(line => {
+      const detail = line.key.slice(line.key.indexOf(":", String(optionId).length + 1) + 1);
+      // A pick at Expertise has a second line, `<pick>.expertise`, which belongs to the same pick.
+      return detail.startsWith(prefix) && !kept.has(detail.slice(prefix.length).replace(/\.expertise$/, "")) ? [line.key] : [];
+    });
+  });
+  return { optionId, featureId: feature.id, selections: changed, keys };
+}
 
 type Category = PcFeature["category"];
 const CATEGORY_OPTIONS = (Object.keys(FEATURE_CATEGORY_LABELS) as Category[]).map(value => ({ value, label: FEATURE_CATEGORY_LABELS[value] }));
