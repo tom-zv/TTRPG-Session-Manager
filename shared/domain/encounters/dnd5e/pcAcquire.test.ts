@@ -1232,3 +1232,68 @@ describe("what a partial background retake gives up (Q39)", () => {
     expect(pcWithReleasedLines({ ...origin, applied: ["claim.skill:arcana"], choices: [] }, { lines: [], marks: new Set(["claim.skill:arcana"]) }).applied).toBeUndefined();
   });
 });
+
+describe("feat increases are one legal award", () => {
+  const values = ["str", "dex", "con", "wis"].map(value => ({ value, label: value }));
+  const asi = option(88, "feat", "Ability Score Improvement", { choices: [
+    { key: "boost", label: "Increase", kind: "weightedAbility", distributions: [[2], [1, 1]], values, ceiling: 20 },
+  ] });
+  const resilient = option(89, "feat", "Resilient", { choices: [
+    { key: "boost", label: "Increase", kind: "ability", count: 1, linkedSave: "untrained", amount: 1, values, ceiling: 20 },
+  ] });
+  const base = { ...entity, abilityScores: { ...entity.abilityScores, str: 10, dex: 10, con: 10, wis: 13 } };
+  const boost = (keys: string[], distribution?: number[]): PcFeatureChoice[] => [{
+    key: "boost", ...(distribution ? { distribution } : {}),
+    selections: keys.map((key, i) => ({ key, label: key, ...(distribution ? { weight: distribution[i] } : {}) })),
+  }];
+
+  test("ASI spends two points one way, never four, a partial split or a score above 20", () => {
+    const take = (keys: string[], weights: number[], str = 10, omit = "") => acquire(asi, withClass(), {
+      entity: { ...base, abilityScores: { ...base.abilityScores, str } }, selections: boost(keys, weights),
+    }, key => !omit || !key.endsWith(omit)).entity.abilityScores;
+    expect(take(["str"], [2])).toMatchObject({ str: 12, dex: 10, con: 10 });
+    expect(take(["dex", "con"], [1, 1])).toMatchObject({ str: 10, dex: 11, con: 11 });
+    expect(take(["str", "dex", "con"], [2, 1, 1])).toEqual(base.abilityScores);
+    expect(take(["dex", "con"], [1, 1], 10, ".con")).toEqual(base.abilityScores);
+    expect(take(["str"], [2], 19).str).toBe(19);
+    expect(take(["str"], [2], 18).str).toBe(20);
+    const boon = { ...asi, choices: asi.choices.map(choice => ({ ...choice, ceiling: 30 })) };
+    expect(acquire(boon, withClass(), { entity: { ...base, abilityScores: { ...base.abilityScores, str: 20 } },
+      selections: boost(["str"], [2]) }).entity.abilityScores.str).toBe(22);
+  });
+
+  test("Resilient grants WIS 14 and the WIS save from one answer or neither, including after eligibility changes", () => {
+    const context = { entity: base, selections: boost(["wis"]) };
+    const taken = acquire(resilient, withClass(), context);
+    expect(taken.entity.abilityScores.wis).toBe(14);
+    expect(taken.build.saves.wis?.rank).toBe("proficient");
+    expect(taken.build.training.tools).toEqual([]);
+    expect(validatePcBuild(taken.build)).toEqual([]);
+    expect(acquire(resilient, withClass(), context, key => !key.includes(":save:")).entity.abilityScores.wis).toBe(13);
+    const held = withClass(classOf(), { saves: { wis: { rank: "proficient" } } });
+    expect(acquire(resilient, held, context).entity.abilityScores.wis).toBe(13);
+    const classic = option(90, "feat", "Resilient", { choices: [
+      { key: "boost", label: "Increase", kind: "ability", count: 1, linkedSave: "any", values, ceiling: 20 },
+    ] });
+    expect(acquire(classic, held, context).entity.abilityScores.wis).toBe(14);
+  });
+
+  test("Potent Dragonmark takes a single held casting ability, never an unrelated or ambiguous one", () => {
+    const potent = option(91, "feat", "Potent Dragonmark", { choices: [
+      { key: "dragonmark-ability", label: "Dragonmark", kind: "ability", count: 1, values, ceiling: 20 },
+    ] });
+    const mark = option(92, "feat", "Mark of Healing", { families: ["D"], choices: [
+      { key: "casting", label: "Casting", kind: "ability", context: "spellcasting", count: 1, values },
+    ] });
+    const aberrant = option(93, "feat", "Aberrant Dragonmark", { families: ["D"], metadata: { spellcastingAbility: "con" } });
+    const options = new Map([mark, aberrant].map(entry => [entry.id, entry]));
+    const first = acquire(mark, withClass(), { selections: [{ key: "casting", selections: [{ key: "wis", label: "Wisdom" }] }] });
+    const take = (build: PcBuild, key: string) => acquire(potent, build, {
+      options, entity: base, selections: [{ key: "dragonmark-ability", selections: [{ key, label: key }] }],
+    }).entity.abilityScores;
+    expect(take(first.build, "wis").wis).toBe(14);
+    expect(take(first.build, "str")).toEqual(base.abilityScores);
+    expect(take(withClass(), "wis")).toEqual(base.abilityScores);
+    expect(take(acquire(aberrant, first.build).build, "wis")).toEqual(base.abilityScores);
+  });
+});

@@ -924,7 +924,7 @@ function namedIncreases(draft: Draft, origin: PcOrigin, option: PcCatalogOptionD
     }
   }
   const named = new Map<string, Increase>();
-  for (const line of resolveAcquirePlan(option, { ...context, ...(selections ? { selections } : {}) }).lines) {
+  for (const line of resolveAcquirePlan(option, { ...context, answered: true, ...(selections ? { selections } : {}) }).lines) {
     if (line.apply?.kind === "abilityIncrease" && marks.includes(line.apply.mark)) {
       named.set(line.apply.mark, { ability: line.apply.ability, amount: line.apply.amount, level: line.level, label: line.label });
     }

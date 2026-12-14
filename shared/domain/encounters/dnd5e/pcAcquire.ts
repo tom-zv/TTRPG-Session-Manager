@@ -225,6 +225,8 @@ export interface PcAcquireContext {
    * held is not judged ineligible again (02). Without it every pick is judged before it is taken.
    */
   answered?: boolean;
+  /** Visible held feat details when resolving Potent Dragonmark. */
+  options?: ReadonlyMap<number, PcCatalogOptionDetail>;
 }
 
 const CLASS_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "classFeature", "subclassFeature"];
@@ -497,21 +499,54 @@ export function pcReplacedByCustom(choice: PcCatalogChoice, custom: PcOriginCust
     || (custom.tools !== undefined && isPcToolChoice(choice));
 }
 
+/** The converter reserves this choice for EFA's Potent Dragonmark. Look up held feats by ID, never by display name. */
+export function pcDragonmarkSources(option: PcCatalogOptionDetail, build: PcBuild): number[] {
+  if (option.kind !== "feat" || !option.choices.some(choice => choice.key === "dragonmark-ability")) return [];
+  return [...new Set(build.features.flatMap(feature => feature.source.catalogId !== option.id && feature.source.catalogId !== undefined
+    && feature.category === "feat" ? [feature.source.catalogId] : []))];
+}
+
+function dragonmarkAbility({ build, options }: PcAcquireContext): PcAbility | undefined {
+  const abilities = new Set<PcAbility | undefined>();
+  for (const feature of build.features) {
+    const mark = feature.source.catalogId === undefined ? undefined : options?.get(feature.source.catalogId);
+    if (mark?.kind !== "feat" || !mark.families?.includes("D")) continue;
+    abilities.add(castingAbility(mark, feature.choices));
+  }
+  return abilities.size === 1 ? [...abilities][0] : undefined;
+}
+
 /**
  * The choices that can be answered at the context's level. A class asks either its starting or its
  * multiclass questions.
  */
-export function pcAcquireChoices(option: PcCatalogOptionDetail, context: Pick<PcAcquireContext, "build" | "classId" | "classLevel" | "characterLevel">): PcCatalogChoice[] {
+export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcquireContext): PcCatalogChoice[] {
   const entry = owningClass(option, context);
   const classLevel = context.classLevel ?? entry?.level;
   const limit = CLASS_KINDS.includes(option.kind) && classLevel !== undefined ? classLevel : context.characterLevel;
   const starting = isStartingClass(option, context.build, entry);
   const custom = backgroundCustomOf(option, context.build);
   // A catalog imported before expanded spell lists were dropped still holds them as typed "Choose spells".
-  return option.choices.filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
+  const reached = option.choices.filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
     && !(custom && pcReplacedByCustom(choice, custom))
     && (choice.level === undefined || choice.level <= limit)
     && !("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting));
+  if (context.answered) return reached;
+  const owner = pcAcquireOwner(option, context);
+  const marks = owner ? pcOriginAt(context.build, owner)?.applied : undefined;
+  return reached.map(choice => {
+    if (choice.kind !== "ability") return choice;
+    const dragonmark = option.kind === "feat" && choice.key === "dragonmark-ability";
+    if (!dragonmark && choice.linkedSave !== "untrained") return choice;
+    const casting = dragonmark ? dragonmarkAbility(context) : undefined;
+    const values = choice.values.filter(({ value }) => {
+      const ability = pcSaveOf(value);
+      if (!ability) return false;
+      if (marks?.includes(`choice.${choice.key}.${ability}`)) return true;
+      return dragonmark ? ability === casting : !pcHoldsTraining(context.build, "save", ability);
+    });
+    return { ...choice, values, ...(dragonmark && !values.length ? { label: "Resolve your Dragonmark feat’s spellcasting ability first" } : {}) };
+  });
 }
 
 // ─── Training ownership ───────────────────────────────────────────────────────
@@ -897,8 +932,12 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     apply: { kind: "abilityIncrease", ability, amount, mark }, present: applied.includes(mark), unticked: "abilityIncrease", level,
   });
   for (const ability of custom?.abilities ? [] : ABILITY_KEYS) {
-    const amount = (metadata.abilityIncreases ?? []).reduce((sum, increase) => abilityOf(increase.ability) === ability ? sum + increase.amount : sum, 0);
-    if (amount !== 0) addIncrease(ability, amount, `fixed.${ability}`);
+    const fixed = metadata.abilityIncreases?.filter(increase => abilityOf(increase.ability) === ability) ?? [];
+    const amount = fixed.reduce((sum, increase) => sum + increase.amount, 0);
+    if (amount === 0) continue;
+    const mark = `fixed.${ability}`;
+    if (!context.answered && !applied.includes(mark) && entity && fixed.some(entry => entry.ceiling && entity.abilityScores[ability] + amount > entry.ceiling)) continue;
+    addIncrease(ability, amount, mark);
   }
 
   // Options offered by a choice are links of the option too, but only a pick grants one.
@@ -1040,13 +1079,31 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         });
         break;
       case "ability":
-      case "weightedAbility":
+      case "weightedAbility": {
         kind = "abilityIncrease";
-        picks.forEach(pick => {
-          const ability = abilityOf(pick.key);
-          if (ability) addIncrease(ability, pick.weight ?? ("amount" in choice ? choice.amount : undefined) ?? 1, at(ability), choice.level);
+        const answer = selections.find(entry => entry.key === choice.key);
+        const abilities = picks.map(pick => pcSaveOf(pick.key));
+        const weights = choice.kind === "weightedAbility" ? choice.distributions.find(distribution =>
+          distribution.length === picks.length && distribution.every((weight, i) => weight === picks[i].weight && (context.answered || weight === answer?.distribution?.[i]))
+          && (context.answered || answer?.distribution?.length === distribution.length)) : undefined;
+        const linked = choice.kind === "ability" && choice.linkedSave;
+        const amount = (i: number) => weights?.[i] ?? ("amount" in choice ? choice.amount : undefined) ?? 1;
+        // Judge the whole distribution before making either line. A stale or malformed answer leaves one open choice.
+        const legal = (choice.kind === "weightedAbility" ? !!weights : picks.length <= choice.count && !answer?.distribution && picks.every(pick => pick.weight === undefined))
+          && new Set(abilities).size === picks.length && selections.filter(entry => entry.key === choice.key).length === 1
+          && abilities.every((ability, i) => ability && choice.values.some(value => value.value === picks[i].key)
+            && (context.answered || applied.includes(at(ability)) || (
+              !(linked === "untrained" && holds("save", ability))
+              && (!entity || !choice.ceiling || entity.abilityScores[ability] + amount(i) <= choice.ceiling)
+            )));
+        if (!legal) picks = [];
+        else abilities.forEach((ability, i) => {
+          if (!ability) return;
+          addIncrease(ability, amount(i), at(ability), choice.level);
+          if (linked) addSave(ability, at(ability), choice.level);
         });
         break;
+      }
       case "spell":
         kind = "spell";
         picks.forEach(pick => {
@@ -1082,6 +1139,30 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     else add("pool", resource.key, resource.label, { present, apply: { kind: "pool", resource }, unticked: manual ? "choice" : undefined });
   }
   return { lines: [...lines.values()] };
+}
+
+/** One accepted answer spends the entire award. A player cannot tick just one point or just the save. */
+export function pcAbilityIssue(
+  option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[], lines: readonly PcAcquireLine[], selected: ReadonlySet<string>,
+): { key: string; message: string } | undefined {
+  for (const answer of answers) {
+    const choice = option.choices.find(entry => entry.key === answer.key);
+    if (!choice || (choice.kind !== "ability" && choice.kind !== "weightedAbility")) continue;
+    const linked = choice.kind === "ability" && choice.linkedSave;
+    if (!linked && !choice.ceiling && !(choice.kind === "weightedAbility" && option.kind === "feat")) continue;
+    const required = answer.selections.flatMap(pick => {
+      const mark = `choice.${answer.key}.${pcSaveOf(pick.key)}`;
+      return [`${option.id}:abilityIncrease:${mark}`, ...(linked ? [`${option.id}:save:${mark}`] : [])];
+    });
+    if (!required.length || required.some(key => !lines.some(line => line.key === key && line.apply))) {
+      const limit = choice.ceiling ? ` The increase cannot take a score above ${choice.ceiling}.` : "";
+      return { key: answer.key, message: `Choose an eligible ability.${limit}` };
+    }
+    if (required.some(key => !selected.has(key) && !lines.some(line => line.key === key && line.alreadyPresent))) {
+      return { key: answer.key, message: linked ? "Take the increase and its saving throw together." : "Take every point of the chosen increase." };
+    }
+  }
+  return undefined;
 }
 
 /** Make manual keeps the resource identity. A hand-made replacement has only its name. */
@@ -1123,6 +1204,10 @@ export function applyAcquireLines(
   };
   let owner = pcAcquireOwner(option, context);
   const selections = context.selections ?? ownerFeature(build, owner)?.choices ?? [];
+
+  // Preview and direct callers also apply a subset of the plan. Never apply half a linked award.
+  if (lines.some(line => line.kind === "abilityIncrease" || line.kind === "save")
+    && pcAbilityIssue(option, selections, resolveAcquirePlan(option, context).lines, new Set(lines.map(line => line.key)))) return { build, entity };
 
   const ensureSource = (): PcSpellSourceId => {
     const entry = classEntry();

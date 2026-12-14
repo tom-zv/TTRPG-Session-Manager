@@ -1488,3 +1488,33 @@ describe("a proficiency an owner still claims apart from its answers (Q39, 02-R2
     expect(result.build.training.tools).toEqual([]);
   });
 });
+
+describe("Undo of one linked increase", () => {
+  const award = option(990, "class", "Warden", { choices: [
+    { key: "gift", kind: "ability", label: "Gift", level: 2, linkedSave: "untrained", count: 1, ceiling: 20, values: [{ value: "wis", label: "Wisdom" }] },
+  ] });
+  const undo = (prior: boolean) => {
+    const origin = { ...pcBuildOrigin(award), applied: ["choice.gift.wis", ...(prior ? ["prior.save:choice.gift.wis"] : [])],
+      choices: [{ key: "gift", selections: [{ key: "wis", label: "Wisdom" }] }] };
+    const build = withClasses([{ id: RG, origin, level: 2, hitDie: 8 }], {
+      saves: { wis: { rank: "proficient" }, dex: { rank: "proficient" } },
+    });
+    return plan({ build, entity: { ...ENTITY, abilityScores: { ...ENTITY.abilityScores, wis: 20 } }, play: initialPcPlayState() },
+      { kind: "removeLevels", fromLevel: 2 }, new Map([[award.id, award]]));
+  };
+
+  test("losing the award level releases its matching save even when the score is now capped", () => {
+    const result = undo(false);
+    expect(result.entity.abilityScores.wis).toBe(19);
+    expect(result.build.saves.wis?.rank).toBe("none");
+    expect(result.build.saves.dex?.rank).toBe("proficient");
+    expect(result.build.classes[0].origin).toEqual(pcBuildOrigin(award));
+  });
+
+  test("the same increase beside a prior manual save releases only its point", () => {
+    const result = undo(true);
+    expect(result.entity.abilityScores.wis).toBe(19);
+    expect(result.build.saves.wis?.rank).toBe("proficient");
+    expect(result.build.classes[0].origin).toEqual(pcBuildOrigin(award));
+  });
+});
