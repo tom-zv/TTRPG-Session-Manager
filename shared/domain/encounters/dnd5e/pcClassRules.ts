@@ -1,4 +1,4 @@
-import type { PcCatalogSpellcasting, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogSpellcastingRules, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcClass, PcPoolDefinition, PcRulesClass } from "shared/DTO/pcSheets/types.js";
 
 export const PC_HIT_DICE: readonly PcClass["hitDie"][] = [4, 6, 8, 10, 12, 20];
@@ -44,6 +44,10 @@ export interface PcClassCasting {
   /** The highest spell level of the class's own progression: 0 covers cantrips only, -1 nothing. */
   maxSpellLevel: number;
   cantripLimit?: number;
+  /** Book additions this level and through this level, excluding independently copied spells. */
+  book?: { additions: number; total: number; allowLowerLevels: boolean };
+  /** Reached awards retain the class level and exact spell level of every pick. */
+  fixed?: { unlocks: NonNullable<PcCatalogSpellcastingRules["fixedUnlocks"]>; additions: number; total: number };
   /** Learned leveled spells are ready to cast and count against the limit. */
   knowsSpells?: boolean;
   preparedLimit: (modifiers: AbilityModifiers) => number | undefined;
@@ -123,22 +127,34 @@ function legacyCasting(entry: PcClass): PcClassCasting {
  * Only the multiclass sum rounds down. A lone half or third caster starts at class level 2 or 3 (level
  * 1 with `roundUp`) and then rounds up, as the official class tables do.
  */
-function casterLevels(rules: PcCatalogSpellcasting, level: number): Pick<PcClassCasting, "contribution" | "ownCasterLevel"> {
+function casterLevels(rules: PcCatalogSpellcastingRules, level: number): Pick<PcClassCasting, "contribution" | "ownCasterLevel"> {
   const weight = { full: 1, half: 1 / 2, third: 1 / 3, custom: rules.multiclassWeight ?? 0, pact: 0, none: 0 }[rules.progression];
   const contribution = (rules.roundUp ? roundUp : roundDown)(level * weight);
   const partial = rules.progression === "half" || rules.progression === "third";
   return { contribution, ownCasterLevel: partial && contribution > 0 ? roundUp(level * weight) : contribution };
 }
 
-function rulesCasting(rules: PcCatalogSpellcasting, entry: PcClass): PcClassCasting {
+function rulesCasting(rules: PcCatalogSpellcastingRules, entry: PcClass): PcClassCasting {
   const { level } = entry;
   const { contribution, ownCasterLevel } = casterLevels(rules, level);
   const ownSlots = rules.progression === "custom" ? atLevel(rules.slotsByLevel, level) ?? [] : sharedSlots(ownCasterLevel);
   const pact = rules.progression === "pact" ? atLevel(rules.pactByLevel, level) ?? warlockPact(level) : undefined;
   const cantripLimit = atLevel(rules.cantripsByLevel, level);
+  const additions = atLevel(rules.bookByLevel, level);
+  const unlocks = rules.fixedUnlocks?.filter(row => row.level <= level);
   const slotLevel = pact ? (pact.slots > 0 ? pact.slotLevel : 0) : highestSlot(ownSlots);
   return {
     ability: rules.ability, contribution, ownCasterLevel, ownSlots, pact, cantripLimit,
+    book: additions === undefined ? undefined : {
+      additions, allowLowerLevels: rules.allowLowerBookLevels === true,
+      total: Array.from({ length: level }, (_, index) => atLevel(rules.bookByLevel, index + 1) ?? 0)
+        .reduce((sum, count) => sum + count, 0),
+    },
+    fixed: unlocks && {
+      unlocks,
+      additions: unlocks.reduce((sum, row) => sum + (row.level === level ? row.count : 0), 0),
+      total: unlocks.reduce((sum, row) => sum + row.count, 0),
+    },
     knowsSpells: rules.preparation === "known",
     maxSpellLevel: slotLevel || (cantripLimit ? 0 : -1),
     preparedLimit: modifiers => {

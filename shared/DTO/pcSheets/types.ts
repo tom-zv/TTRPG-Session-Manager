@@ -2,7 +2,7 @@ import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost } from "../../domain/dnd5e/item.js";
-import type { PcCatalogBranch, PcCatalogDefense, PcCatalogKind, PcCatalogOrigin, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting } from "../pcCatalog/types.js";
+import type { PcCatalogBranch, PcCatalogDefense, PcCatalogKind, PcCatalogOrigin, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcastingRules } from "../pcCatalog/types.js";
 
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
 
@@ -89,7 +89,7 @@ export interface PcClass {
    * `rulesClass` decide nothing. Each block is server-owned while its class or subclass links the
    * catalog; a custom one is typed by the user.
    */
-  rules?: { spellcasting?: PcCatalogSpellcasting; subclassSpellcasting?: PcCatalogSpellcasting; arcaneRecovery?: boolean };
+  rules?: { spellcasting?: PcCatalogSpellcastingRules; subclassSpellcasting?: PcCatalogSpellcastingRules; arcaneRecovery?: boolean };
   rulesClass?: PcRulesClass;
   /** Class/subclass table, indexed by level minus one. */
   preparedByLevel?: number[];
@@ -618,7 +618,7 @@ export type PcAcquireEntity = Pick<DnD5eEntityDetails, "abilityScores" | "speeds
 /** What one acquire-plan line adds. IDs, rules text and spell details are filled in when it is applied. */
 export type PcBuildPatch =
   | { kind: "hitDie"; hitDie: PcClass["hitDie"] }
-  | { kind: "classRules"; block: "spellcasting" | "subclassSpellcasting"; spellcasting?: PcCatalogSpellcasting }
+  | { kind: "classRules"; block: "spellcasting" | "subclassSpellcasting"; spellcasting?: PcCatalogSpellcastingRules }
   | { kind: "save"; ability: PcAbility }
   /** `rank`: Expertise in a skill the character is proficient in, else proficiency. */
   | { kind: "skill"; skill: PcSkill; rank?: "expertise" }

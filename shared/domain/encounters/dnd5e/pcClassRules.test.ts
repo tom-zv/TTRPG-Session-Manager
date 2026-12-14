@@ -1,10 +1,11 @@
 import { classRecords } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { describe, expect, test } from "vitest";
-import type { PcCatalogSpellcasting } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcBuild, PcCalculatedSheet, PcClass, PcManualPoolId, PcPlayState, PcPoolDefinition, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
+import { classCasting } from "./pcClassRules.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
 const entity: DnD5eEntityDetails = {
@@ -13,10 +14,10 @@ const entity: DnD5eEntityDetails = {
   speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
 };
 
-const casting = (progression: PcCatalogSpellcasting["progression"], extra: Partial<PcCatalogSpellcasting> = {}): PcCatalogSpellcasting =>
+const casting = (progression: PcCatalogSpellcastingRules["progression"], extra: Partial<PcCatalogSpellcastingRules> = {}): PcCatalogSpellcastingRules =>
   ({ progression, preparation: "prepared", ...extra });
 
-const pcClass = (name: string, level: number, spellcasting?: PcCatalogSpellcasting, extra: Partial<PcClass> = {}): PcClass => ({
+const pcClass = (name: string, level: number, spellcasting?: PcCatalogSpellcastingRules, extra: Partial<PcClass> = {}): PcClass => ({
   id: name as PcClass["id"], origin: { name }, level, hitDie: 8, ...(spellcasting ? { rules: { spellcasting } } : {}), ...extra,
 });
 
@@ -39,6 +40,33 @@ const slots = (sheet: PcCalculatedSheet) => Object.fromEntries(sheet.pools
 const eligible = (sheet: PcCalculatedSheet) => sheet.spells.filter(spell => spell.eligible).map(spell => spell.level);
 
 describe("PC class rules", () => {
+  test("book additions repeat the last cell independently of cantrips and preparation", () => {
+    const rules = casting("full", {
+      bookByLevel: [6, 2], allowLowerBookLevels: true, countByLevel: [4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16],
+      cantripsByLevel: [3, 3, 3, 4, 4, 4, 4, 4, 4, 5],
+    });
+    for (const [level, additions, total, cantripLimit, prepared] of [
+      [1, 6, 6, 3, 4], [2, 2, 8, 3, 5], [4, 2, 12, 4, 7], [10, 2, 24, 5, 15], [11, 2, 26, 5, 16],
+    ]) {
+      const entry = pcClass("Mage", level, rules);
+      expect(classCasting(entry)).toMatchObject({ book: { additions, total, allowLowerLevels: true }, cantripLimit });
+      expect(calculate([entry]).spellPreparation[0].limit).toBe(prepared);
+    }
+    expect(classCasting(pcClass("Wizard", 4, casting("full", { countByLevel: [7] }))).book).toBeUndefined();
+  });
+
+  test("fixed spells unlock once at their exact class level and never raise pact slots or preparation", () => {
+    const sixth = { level: 11, spellLevel: 6, count: 1 };
+    const seventh = { level: 13, spellLevel: 7, count: 2 };
+    const rules = casting("pact", { fixedUnlocks: [sixth, seventh], countByLevel: [10] });
+    const fixed = (level: number) => classCasting(pcClass("Binder", level, rules)).fixed;
+    expect(fixed(10)).toEqual({ additions: 0, total: 0, unlocks: [] });
+    expect(fixed(11)).toEqual({ additions: 1, total: 1, unlocks: [sixth] });
+    expect(fixed(12)).toEqual({ additions: 0, total: 1, unlocks: [sixth] });
+    expect(fixed(13)).toEqual({ additions: 2, total: 3, unlocks: [sixth, seventh] });
+    expect(calculate([pcClass("Binder", 13, rules)]).spellPreparation[0]).toMatchObject({ limit: 10, maxLevel: 5 });
+  });
+
   test("classes saved without rules keep the official casting of their names", () => {
     const knight = calculate([pcClass("Fighter", 7, undefined, { subclass: { name: "Eldritch Knight" } })]);
     expect(slots(knight)).toEqual({ 1: 4, 2: 2 });
@@ -86,7 +114,7 @@ describe("PC class rules", () => {
 
   test("a subclass block casts only for a class that does not cast itself", () => {
     const subclassSpellcasting = casting("third", { ability: "int" });
-    const withClass = (spellcasting?: PcCatalogSpellcasting) =>
+    const withClass = (spellcasting?: PcCatalogSpellcastingRules) =>
       calculate([pcClass("Warden", 6, undefined, { rules: { spellcasting, subclassSpellcasting } })]);
     for (const sheet of [withClass(), withClass(casting("none"))]) {
       expect(sheet.effectiveCasterLevel).toBe(2);
@@ -120,7 +148,7 @@ describe("PC class rules", () => {
   });
 
   test("the spell count comes from the table, then the formula, and cantrips known from their own table", () => {
-    const preparation = (level: number, extra: Partial<PcCatalogSpellcasting>) =>
+    const preparation = (level: number, extra: Partial<PcCatalogSpellcastingRules>) =>
       calculate([pcClass("Cleric", level, casting("half", extra))]).spellPreparation[0];
     const countFormula = { ability: "wis", levelFactor: 0.5 } as const;
     expect(preparation(5, { countFormula })).toMatchObject({ limit: 5 });

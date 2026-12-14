@@ -3,7 +3,7 @@ import type {
   PcLevelRecord, PcModifierInput, PcCustomNote, PcPartyLevelGrant, PcOrigin, PcOriginCustom, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
   PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
-import type { PcCatalogResource, PcCatalogSpellcasting, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogResource, PcCatalogSpellcastingRules, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import { isPlainObject } from "../settings.js";
 import { validateDnD5eEntityWrite } from "./entityValidation.js";
@@ -131,20 +131,25 @@ const progressionTable = byLevel(amount);
 const slotCount = integer(0, PC_LIMITS.combatBonus);
 const fraction = (max: number) => matches(value => typeof value === "number" && value >= 0 && value <= max, `Expected a number from 0 to ${max}.`);
 const factor = fraction(PC_LIMITS.combatBonus);
-const spellcastingShape = object<PcCatalogSpellcasting>({
+const spellcastingShape = object<PcCatalogSpellcastingRules>({
   ability: optional(ability), progression: choices("full", "half", "third", "pact", "custom", "none"), roundUp: optional(flag),
   slotsByLevel: optional(byLevel(list(slotCount, 9))), multiclassWeight: optional(fraction(1)),
   pactByLevel: optional(byLevel(object<PcPactSlots>({ slots: slotCount, slotLevel: integer(1, 9) }))),
   cantripsByLevel: optional(progressionTable), preparation: choices("prepared", "known", "none"),
   countByLevel: optional(progressionTable), countFormula: optional(object({ ability, levelFactor: factor })),
-  ritualCasting: optional(flag),
+  ritualCasting: optional(flag), bookByLevel: optional(byLevel(integer(0, 100))), allowLowerBookLevels: optional(flag),
+  fixedUnlocks: optional(byLevel(object({ level: integer(1, PC_LIMITS.level), spellLevel: integer(1, 9), count: integer(1, 100) }))),
 });
 /** A class or subclass spellcasting block, in the catalog and as copied onto a build. */
 export const checkPcSpellcasting: Check = (value, path) => {
   const error = spellcastingShape(value, path);
   if (error) return error;
-  const { progression, slotsByLevel } = value as PcCatalogSpellcasting;
+  const { progression, slotsByLevel, bookByLevel, allowLowerBookLevels, fixedUnlocks } = value as PcCatalogSpellcastingRules;
   if (progression === "custom" && !slotsByLevel) return issue(`${path}.slotsByLevel`, "A custom progression needs a slot table.");
+  if (allowLowerBookLevels !== undefined && !bookByLevel) return issue(`${path}.allowLowerBookLevels`, "Supply book additions first.");
+  if (fixedUnlocks && new Set(fixedUnlocks.map(row => `${row.level}:${row.spellLevel}`)).size !== fixedUnlocks.length) {
+    return issue(`${path}.fixedUnlocks`, "Combine picks for the same class and spell level.");
+  }
 };
 const capacityRule = (extra: Record<string, Check> = {}) => taggedVariant<PcCatalogResource["capacity"]["kind"]>("kind", {
   fixed: object({ kind: choices("fixed"), amount, ...extra }),

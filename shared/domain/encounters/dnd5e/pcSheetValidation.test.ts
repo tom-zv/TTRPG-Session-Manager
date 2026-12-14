@@ -14,6 +14,27 @@ const save = { expectedRevision: 0, build };
 const expected = { build: 0, play: 0, inventory: 0 };
 
 describe("PC sheet write decoding", () => {
+  test("class and subclass snapshots keep bounded book additions and distinct fixed awards", () => {
+    const sixth = { level: 11, spellLevel: 6, count: 1 };
+    const body = (rules: object) => ({
+      ...save, build: { ...build, classes: [{ ...wizard, rules }] },
+    });
+    const base = { progression: "full", preparation: "prepared" };
+    const valid = body({
+      spellcasting: { ...base, bookByLevel: [6, 2, 0], allowLowerBookLevels: true },
+      subclassSpellcasting: { ...base, fixedUnlocks: [sixth, { ...sixth, spellLevel: 7 }] },
+    });
+    expect(validatePcBuildSave(valid)).toEqual({ ok: true, value: valid });
+    for (const invalid of [
+      { bookByLevel: [] }, { bookByLevel: [101] }, { bookByLevel: [-1] }, { allowLowerBookLevels: false },
+      { fixedUnlocks: [] }, { fixedUnlocks: [sixth, { ...sixth, count: 2 }] },
+      ...[{ level: 21 }, { spellLevel: 0 }, { count: 101 }, { count: 0 }, { withSlot: true }]
+        .map(change => ({ fixedUnlocks: [{ ...sixth, ...change }] })),
+    ]) {
+      expect(validatePcBuildSave(body({ spellcasting: { ...base, ...invalid } }))).toMatchObject({ ok: false });
+    }
+  });
+
   test("accepts a structured build and validates the editable legacy fields using the entity write contract", () => {
     const body = { ...save, entity: { name: " Aster ", hp: 0, skills: { " Sleight Of Hand ": "+0" } } };
     expect(validatePcBuildSave(body)).toEqual({
