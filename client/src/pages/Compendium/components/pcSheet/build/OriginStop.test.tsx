@@ -5,7 +5,7 @@ import { act, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { ItemRef } from "shared/domain/dnd5e/item.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -766,8 +766,7 @@ describe("a Customize switch takes effect at once (F2)", () => {
     expect(save.acquire?.find(request => request.optionId === 85)?.keys).toEqual(expect.arrayContaining(["85:skill:performance", `85:feature:${STREET_MUSICIAN}`]));
   });
 
-  test("14b-R6: Another feat takes the place of a background's whole feat package: its question leaves the rows and Confirm acquires no package feat", async () => {
-    const user = userEvent.setup();
+  function featPackage() {
     const feat = (id: number, name: string): PcCatalogOptionDetail => ({
       id, kind: "feat", name, source: "PHB", origin: "imported", sections: [{ text: `${name} rules.` }], metadata: {}, choices: [], references: [],
     });
@@ -781,6 +780,36 @@ describe("a Customize switch takes effect at once (F2)", () => {
         branch: { groupId: "feats", alternativeId: `feats-${at + 1}` } })),
       references: [lucky, skilled].map(target => ({ relation: "grant" as const, option: identity(target) })),
     };
+    return { rewarded, lucky, skilled };
+  }
+
+  test("turning off Another feat previews exactly the stored package feat that Confirm restores", async () => {
+    const user = userEvent.setup();
+    const { rewarded, lucky, skilled } = featPackage();
+    const base = fresh();
+    const id = "custom-feat" as PcFeatureId;
+    const sheet = reprojectSheet(base, { build: {
+      ...base.build,
+      features: [...base.build.features, { id, name: streetMusician.name, category: "feat", source: { name: streetMusician.name, catalogId: STREET_MUSICIAN }, choices: [], paragraphs: [] }],
+      background: { name: rewarded.name, catalogId: rewarded.id, custom: { feat: id },
+        choices: [{ key: "branch.feats", selections: [{ key: "feats-2", label: "Skilled" }] }] },
+    } });
+    const { stop, recorder } = renderOrigin({ sheet }, undefined, [rewarded, lucky, skilled, streetMusician]);
+    await switchOn(user, stop, /Another feat/);
+    await user.click(await stop.findByText(/^What your origin adds/));
+    const features = within(stop.getByRole("region", { name: "Features" }));
+    expect(features.getAllByRole("listitem").map(item => item.textContent)).toEqual(["Skilled"]);
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background?.custom).toBeUndefined();
+    expect(save.build.features.some(feature => feature.id === id)).toBe(false);
+    expect(save.acquire?.flatMap(request => request.keys)).toEqual(["89:feature:choice.feats-2.88"]);
+  });
+
+  test("14b-R6: Another feat takes the place of a background's whole feat package: its question leaves the rows and Confirm acquires no package feat", async () => {
+    const user = userEvent.setup();
+    const { rewarded, lucky, skilled } = featPackage();
     const { stop, recorder } = renderOrigin({}, undefined, [rewarded, lucky, skilled]);
     await choose(user, stop, "Background", "Rewarded");
     expect(await stop.findByRole("listitem", { name: "Choose a feat" })).toBeVisible();

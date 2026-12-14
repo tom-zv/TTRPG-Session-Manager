@@ -265,6 +265,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const sent = new Set(preview.requests.flatMap(request => request.keys));
   const standardKeys = standard.request?.keys.filter(key => !sent.has(key)) ?? [];
   const requests = standard.request && standardKeys.length > 0 ? [...preview.requests, { ...standard.request, keys: standardKeys }] : preview.requests;
+  const restoredFeats = standard.lines.filter(({ line }) => line.kind === "feature" && standardKeys.includes(line.key));
   const loading = preview.loading || standard.loading;
   const newOrigins = [newBackground?.catalogId, newSpecies?.catalogId].filter(id => id !== undefined);
   const foundIncreases = preview.nodes
@@ -742,7 +743,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
       decisions={decisions}
       focus={focus}
       onSubmit={() => void submit()}
-      summary={stopSummary(shown, "What your origin adds")}
+      summary={stopSummary(shown, "What your origin adds", [
+        { group: "Features", lines: restoredFeats.map(({ line }) => line.label) },
+      ])}
       after={(
         <>
           {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
