@@ -81,7 +81,8 @@ async function ingestDownloadedAudio(
     // Only the publish and its row hold the library lock, never the transfer: a scan must not
     // see the published name before its row exists and insert a second row for it.
     insertId = await libraryLockModel.withLibraryLock(async () => {
-      const { filepath, storedName } = await publishStagedAudio(pendingPath, folderPath, stem, extension);
+      // Refused when the folder was renamed or moved since `folderPath` was resolved.
+      const { filepath, storedName } = await publishStagedAudio(pendingPath, fileData.folder_id, stem, extension);
       try {
         const result = await fileService.insertAudioFiles([{
           name: storedName,

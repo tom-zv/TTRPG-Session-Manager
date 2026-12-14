@@ -123,6 +123,11 @@ async function updateAudioFileLocked(fileId: number, params: AudioFileUpdate): P
     }
 
     if (originalPath && renamedPath) {
+      // A row whose file moved on disk (not yet scanned) still owns its path: a second row for it
+      // would let deleting either one unlink the other's file.
+      if (await fileModel.isRelPathTaken(newRelativePath!, fileId)) {
+        throw new ValidationError("A file with that name already exists");
+      }
       try {
         // Keep the original until the DB update succeeds, without overwriting a destination.
         await fs.link(originalPath, renamedPath);

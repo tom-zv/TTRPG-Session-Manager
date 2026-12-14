@@ -101,6 +101,24 @@ export async function updateAudioFile(
   return (result as ResultSetHeader).affectedRows || 0;
 }
 
+/**
+ * Whether a row other than `excludeId` stores `relPath`. A row can own a path whose file is gone
+ * (moved on disk, not yet scanned), so a vacant name on disk is not enough to take it. The column's
+ * collation decides equality, as it does for `uq_files_rel_path`: a case or trailing-space variant
+ * may also count as taken, which only costs a ` (1)` suffix or a refused rename.
+ */
+export async function isRelPathTaken(
+  relPath: string,
+  excludeId: number | null = null,
+  executor: SqlExecutor = audioPool
+): Promise<boolean> {
+  const [rows] = await executor.execute<RowDataPacket[]>(
+    "SELECT 1 FROM files WHERE rel_path = ? AND id <> ? LIMIT 1",
+    [relPath, excludeId ?? 0]
+  );
+  return rows.length > 0;
+}
+
 /** Point a row at its file's new place; name, type, url and memberships stay. */
 export async function moveAudioFile(
   fileId: number,
@@ -137,6 +155,7 @@ export default {
   getAudioFile,
   insertAudioFiles,
   updateAudioFile,
+  isRelPathTaken,
   moveAudioFile,
   deleteAudioFiles,
 };

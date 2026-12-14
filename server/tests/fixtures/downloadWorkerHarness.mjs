@@ -29,6 +29,8 @@ mock.method(fileService, "insertAudioFiles", async (files) => {
   return { insertId: id, affectedRows: 1 };
 });
 mock.method(fileModel, "getAudioFile", async (id) => records.get(id));
+mock.method(fileModel, "isRelPathTaken", async (relPath) =>
+  [...records.values()].some((record) => record.rel_path === relPath));
 // The named lock needs a database connection; these workers run without one.
 mock.method(libraryLockModel, "withLibraryLock", async (task) => task());
 mock.method(globalThis, "fetch", async () => new globalThis.Response("fixture audio", {

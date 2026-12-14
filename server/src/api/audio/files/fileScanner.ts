@@ -79,12 +79,15 @@ async function scanLibrary(): Promise<ScanResult> {
   // Build maps of the folders and files the database already has
   const pathToExistingFolderMap = await buildPathToFolderMap();
 
-  const files = await getAllAudioFiles();
-  const pathToExistingFileMap: Map<string, ExistingFileInfo> = new Map(
-    files
-      .filter((file) => file.rel_path !== null)
-      .map((file) => [file.rel_path!, { ...file, found: false }])
-  );
+  // Every row per path: a library from before `uq_files_rel_path` can hold two rows for one path.
+  // Keeping only one would hide the other from pairing, and the kept row could take the move alone.
+  const pathToExistingFileMap = new Map<string, ExistingFileInfo[]>();
+  for (const file of await getAllAudioFiles()) {
+    if (file.rel_path === null) continue;
+    const rows = pathToExistingFileMap.get(file.rel_path) ?? [];
+    rows.push({ ...file, found: false });
+    pathToExistingFileMap.set(file.rel_path, rows);
+  }
 
   // Inserts, moves and deletes share one transaction: a failed scan changes nothing.
   return withTransaction(audioPool, async (connection) => {
@@ -96,7 +99,7 @@ async function scanLibrary(): Promise<ScanResult> {
     );
 
     const newFiles = fileArray.length > 0 ? await fetchFileDurations(fileArray) : [];
-    const missingFiles = Array.from(pathToExistingFileMap.values()).filter((file) => !file.found);
+    const missingFiles = Array.from(pathToExistingFileMap.values()).flat().filter((file) => !file.found);
 
     // A missing row and a new file that are the same file keep the row (see pairMovedFiles).
     const moves = pairMovedFiles(missingFiles, newFiles);
@@ -177,7 +180,7 @@ export function pairMovedFiles(
 async function scanFsAndBuildInsertArray(
   rootPath: string,
   pathToExistingFolderMap: Map<string, FolderInfo>,
-  pathToExistingFileMap: Map<string, ExistingFileInfo>,
+  pathToExistingFileMap: Map<string, ExistingFileInfo[]>,
   connection: PoolConnection
 ): Promise<{
   fileInsertArray: FileInsertData[];
@@ -251,10 +254,10 @@ async function scanFsAndBuildInsertArray(
         });
       } else if (entry.isFile() && isAudioFile(entry.name)) {
         const relEntryPath = toRelativePath(entryPath);
-        const existingFile = pathToExistingFileMap.get(relEntryPath);
+        const existingFiles = pathToExistingFileMap.get(relEntryPath);
 
-        if (existingFile) {
-          existingFile.found = true;
+        if (existingFiles) {
+          for (const existingFile of existingFiles) existingFile.found = true;
         } else {
           // files.rel_path is VARCHAR(256): one overlong path must not fail the whole insert.
           if (Array.from(relEntryPath).length > 256) {

@@ -125,7 +125,7 @@ export const uploadAudioFiles = async (
         for (const file of files) {
           const { filepath, storedName } = await publishStagedAudio(
             file.path,
-            file.destination,
+            folder_id,
             customName || path.parse(file.originalname).name,
             path.extname(file.originalname).toLowerCase()
           );

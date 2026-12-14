@@ -1,20 +1,49 @@
 import fs from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach } from "vitest";
+import { afterEach, beforeEach, expect } from "vitest";
 import { Worker } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
-import { serverConfig } from "../../src/config/server-config.js";
 import type { downloadWorkerMessage } from "../../src/services/fileDownload/types.js";
 
+/** The worker's library root: a private temp dir, passed to it as TTRPG_PUBLIC_DIR. */
+export let publicDir: string;
+/** The worker's target folder, `publicDir/audio/worker-test-…`. */
 export let directory: string;
+/**
+ * A library root the test process itself is configured with. Workers inherit the caller's
+ * environment unless told otherwise, so without the override below they would write here.
+ */
+let sentinelRoot: string;
+let originalOverride: string | undefined;
+
+async function listTree(root: string): Promise<string[]> {
+  const entries = await fs.readdir(root, { recursive: true });
+  return entries.map(String).sort();
+}
 
 beforeEach(async () => {
-  await fs.mkdir(serverConfig.audioDir, { recursive: true });
-  directory = await fs.mkdtemp(path.join(serverConfig.audioDir, "worker-test-"));
+  publicDir = await fs.mkdtemp(path.join(tmpdir(), "ttrpg-worker-public-"));
+  await fs.mkdir(path.join(publicDir, "audio"));
+  directory = await fs.mkdtemp(path.join(publicDir, "audio", "worker-test-"));
+
+  sentinelRoot = await fs.mkdtemp(path.join(tmpdir(), "ttrpg-worker-sentinel-"));
+  await fs.mkdir(path.join(sentinelRoot, "audio", "upload"), { recursive: true });
+  await fs.writeFile(path.join(sentinelRoot, "audio", "upload", "keep.mp3"), "sentinel");
+  originalOverride = process.env.TTRPG_PUBLIC_DIR;
+  process.env.TTRPG_PUBLIC_DIR = sentinelRoot;
 });
 
 afterEach(async () => {
-  await fs.rm(directory, { recursive: true, force: true });
+  if (originalOverride === undefined) delete process.env.TTRPG_PUBLIC_DIR;
+  else process.env.TTRPG_PUBLIC_DIR = originalOverride;
+  try {
+    expect(await listTree(sentinelRoot)).toEqual(["audio", "audio/upload", "audio/upload/keep.mp3"]);
+  } finally {
+    // Only the roots this helper created.
+    await fs.rm(sentinelRoot, { recursive: true, force: true });
+    await fs.rm(publicDir, { recursive: true, force: true });
+  }
 });
 
 export async function runWorker(options: { compiled?: boolean; playlist?: boolean; invalidFolder?: boolean } = {}) {
@@ -22,6 +51,8 @@ export async function runWorker(options: { compiled?: boolean; playlist?: boolea
   const worker = new Worker(options.compiled ? harness :
     new URL("../../src/services/fileDownload/downloadWorker.resolver.js", import.meta.url), {
     ...(options.compiled ? { execArgv: [] } : {}),
+    // Set before the worker's imports run, so its serverConfig resolves the private root.
+    env: { ...process.env, TTRPG_PUBLIC_DIR: publicDir },
     workerData: {
       scriptPath: fileURLToPath(harness),
       jobId: "test-job",
@@ -49,4 +80,3 @@ export async function runWorker(options: { compiled?: boolean; playlist?: boolea
     });
   });
 }
-
