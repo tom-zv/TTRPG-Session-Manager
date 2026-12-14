@@ -9,10 +9,12 @@ import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shar
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
-  applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, NO_OTHER_GRANTS, pcAcquireOwner, pcBackgroundCustomTakes, pcCustomPartIssue,
+  applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS, PC_GRANT_MARK, PC_PRIOR_MARK,
+  pcAcquireOwner, pcBackgroundCustomTakes, pcCustomPartIssue, pcTrainingMark,
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcProgressionGrantIds, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, pcWithoutLostPicks, resolveAcquirePlan,
   type PcAcquireContext, type PcOtherGrants,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcTypedFallback } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { findAssignablePcOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { samePcJson } from "./pcSheetModel.js";
@@ -140,6 +142,8 @@ function withOwnedScaling(pool: PcPoolDefinition, previous: PcPoolDefinition | u
 export class BuildResolver {
   private readonly cache = new Map<number, Promise<PcCatalogOptionDetail | null>>();
   private scope: LinkScope = { options: new Map(), spells: new Set() };
+  /** The stored build of the save being resolved (`build`): which acquisitions are new. Undefined outside a build save. */
+  private stored: PcBuild | null | undefined;
 
   constructor(private readonly connection: PoolConnection, private readonly viewer: PcSheetViewer) {}
 
@@ -194,8 +198,18 @@ export class BuildResolver {
     };
     if (requested.catalogId === undefined) return custom(typedOrigin(requested));
     // The marks the request carries (a typed answer of the origin's own `manual` choice, besides the
-    // increases already applied) are kept; the rest of the origin is the stored or the option's.
-    const kept = (resolved: PcOrigin): PcOrigin => custom(requested.applied === undefined ? resolved : { ...resolved, applied: requested.applied });
+    // increases already applied) are kept; the rest of the origin is the stored or the option's. Training ownership
+    // marks are server-owned (02): a request can drop a stored `prior.` mark (a change plan that hands the training to
+    // the answer that stays) but adds none, and every stored `grant.` mark stays.
+    const stored = previous?.catalogId !== undefined && previous.catalogId === requested.catalogId ? previous.applied ?? [] : [];
+    const kept = (resolved: PcOrigin): PcOrigin => {
+      if (requested.applied === undefined) return custom(resolved);
+      const applied = [...new Set([
+        ...requested.applied.filter(mark => !isPcOwnershipMark(mark) || (mark.startsWith(PC_PRIOR_MARK) && stored.includes(mark))),
+        ...stored.filter(mark => mark.startsWith(PC_GRANT_MARK)),
+      ])];
+      return custom({ ...resolved, applied });
+    };
     if (previous?.catalogId === requested.catalogId) return kept(previous);
     const linked = originOf(await this.require(requested.catalogId, `${path}.catalogId`, kinds));
     return kept(linked);
@@ -303,6 +317,15 @@ export class BuildResolver {
       case "manual": {
         const at = choice.selections.findIndex(selection => linked(selection) || selection.weight !== undefined);
         if (at >= 0) throw issue(`selections.${at}`, "A manual choice takes text only.");
+        // A typed fallback is training in its destination: as many answers as it grants, each a real value there.
+        const { training } = definition;
+        if (training) {
+          if (choice.selections.length > training.count) throw issue("selections", `Choose at most ${training.count}.`);
+          const wrong = choice.selections.findIndex(selection => !pcTypedFallback(training.kind, selection.label || selection.key, PC_LIMITS.label));
+          if (wrong >= 0) {
+            throw issue(`selections.${wrong}.label`, training.kind === "skill" ? "Type a skill's name." : training.kind === "save" ? "Type an ability's name." : `Type the ${training.kind}'s name.`);
+          }
+        }
         return { key: choice.key, selections: choice.selections };
       }
       default: {
@@ -513,11 +536,17 @@ export class BuildResolver {
       characterLevel: Math.max(1, build.classes.reduce((sum, candidate) => sum + candidate.level, 0)),
     };
     const { lines } = resolveAcquirePlan(option, context);
-    // An Expertise pick makes a line only for a skill the character is proficient in (N2).
+    // An Expertise pick makes a line only for a skill or tool the character is proficient in (N2), and a training pick
+    // only for a value it may take (eligibility, rank, a substitute's trigger): any other is refused, never dropped.
     for (const [c, answer] of (request.selections ?? []).entries()) {
-      if (option.choices.find(choice => choice.key === answer.key)?.kind !== "expertise") continue;
-      const at = answer.selections.findIndex(pick => !lines.some(line => line.key === `${option.id}:skill:choice.${answer.key}.${pick.key}`));
-      if (at >= 0) throw issue(`selections.${c}.selections.${at}.key`, "Choose a skill the character is proficient in.");
+      const definition = option.choices.find(choice => choice.key === answer.key);
+      if (definition?.kind !== "expertise" && definition?.kind !== "proficiency") continue;
+      const made = (pick: PcFeatureChoiceSelection) => lines.some(line => line.key.endsWith(`:choice.${answer.key}.${pick.key}`)
+        || line.key.endsWith(`:choice.${answer.key}.${pick.key}.expertise`));
+      const at = answer.selections.findIndex(pick => !made(pick));
+      if (at < 0) continue;
+      throw issue(`selections.${c}.selections.${at}.key`, definition.kind === "expertise"
+        ? "Choose a skill the character is proficient in." : "The character cannot take this value now.");
     }
     const confirmed = new Map<string, string>();
     for (const [index, key] of keys.entries()) {
@@ -546,8 +575,12 @@ export class BuildResolver {
         spells.set(key, acquiredSpell(found));
       }
     }
+    // Training the character already had when this save first acquires the option stays its own (`prior.`, 06-F003).
+    const before = this.stored === undefined ? undefined : owner === undefined ? null : this.stored && pcOriginAt(this.stored, owner);
+    const fresh = before !== undefined && before?.catalogId !== option.id;
+    const prior = fresh ? lines.filter(line => line.alreadyPresent && pcTrainingMark(line.apply) !== undefined) : [];
     // A move can grant a feature on an earlier record. Eligibility still uses the full character level.
-    const applied = applyAcquireLines(option, movedLevel ? { ...context, characterLevel: movedLevel } : context, added, { options, spells, newId: prefix => `${prefix}-${randomUUID()}` });
+    const applied = applyAcquireLines(option, movedLevel ? { ...context, characterLevel: movedLevel } : context, added, { options, spells, newId: prefix => `${prefix}-${randomUUID()}` }, prior);
     // Expertise in a skill whose proficiency line was left out is refused, not dropped.
     const raised = added.find(({ apply }) => apply?.kind === "skill" && apply.rank === "expertise" && applied.build.skills[apply.skill]?.rank !== "expertise");
     if (raised) throw issue(confirmed.get(raised.key)!, "Choose a skill the character is proficient in.");
@@ -556,6 +589,7 @@ export class BuildResolver {
 
   async build(build: PcBuild, stored: PcBuild | null, entity?: PcAcquireEntity): Promise<PcBuild> {
     this.scope = await linkScope(this.connection, stored, this.viewer);
+    this.stored = stored;
     const byId = <T extends { id: string }>(list: readonly T[] | undefined, id: string) => list?.find(entry => entry.id === id);
     const classes = [];
     for (const [index, entry] of build.classes.entries()) {

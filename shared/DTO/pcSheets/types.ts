@@ -617,7 +617,8 @@ export type PcBuildPatch =
   | { kind: "save"; ability: PcAbility }
   /** `rank`: Expertise in a skill the character is proficient in, else proficiency. */
   | { kind: "skill"; skill: PcSkill; rank?: "expertise" }
-  | { kind: "training"; list: keyof PcBuild["training"]; value: string }
+  /** `rank`: Expertise in a tool the character holds (`toolExpertise`), else proficiency. */
+  | { kind: "training"; list: keyof PcBuild["training"]; value: string; rank?: "expertise" }
   | { kind: "speed"; mode: string; distance: number }
   | { kind: "sense"; sense: string; distance: number }
   | { kind: "abilityIncrease"; ability: PcAbility; amount: number; mark: string }
