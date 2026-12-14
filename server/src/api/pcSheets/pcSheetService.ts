@@ -123,6 +123,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
         && previous?.levels?.some(old => old.level === record.level && old.classId !== record.classId));
       state = await resolver.acquire(state, request, `acquire.${index}`, moved?.level);
     }
+    // An acquisition that replaced a held owner's answers releases what the replaced picks gave (02-R5).
+    if (save.acquire?.length) state = { ...state, build: await resolver.released(previous, state.build) };
     // An owner linked, levelled or answered without an acquisition records what it does not own (02-R1, R6).
     state = await resolver.settleOwners(state);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch);
