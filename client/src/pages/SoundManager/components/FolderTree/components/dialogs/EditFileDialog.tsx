@@ -4,12 +4,10 @@ import { useUpdateFile } from "src/pages/SoundManager/api/files/useFileMutations
 import { Button } from "src/components/Button/Button.js";
 import { FormErrorAlert, FormField } from "src/components/FormControls/index.js";
 import styles from "./dialogForm.module.css";
-import { AudioFileUI } from "../../types.js";
 
 type EditProps = {
   isOpen: boolean;
   id: number;
-  onEdit: (updatedFile?: AudioFileUI) => void;
   initialData?: {
     name: string;
     path: string;
@@ -32,7 +30,6 @@ type EditFileFormDraft = {
 const EditFileDialog: React.FC<EditProps> = ({
   isOpen,
   id,
-  onEdit,
   initialData = { name: "", path: "", url: "" },
   onClose = () => null,
 }) => {
@@ -92,10 +89,7 @@ const EditFileDialog: React.FC<EditProps> = ({
       };
 
       updateFile.mutate(payload, {
-        onSuccess: (updatedFile) => {
-          onEdit(updatedFile);
-          handleClose();
-        },
+        onSuccess: handleClose,
         onError: (err: unknown) => {
           setError(err instanceof Error ? err.message : "Failed to save file");
         }

@@ -1,3 +1,4 @@
+import { refreshSoundLibrary } from "../../../api/files/useSoundLibrary.js";
 import React, { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import AudioApi, { ScanResult } from "src/pages/SoundManager/api/AudioApi.js";
@@ -41,7 +42,7 @@ const FileScanButton: React.FC<FileScanButtonProps> = ({ onScanComplete }) => {
       // A scan can remove files, and with them collection memberships.
       await Promise.all([
         refreshCollectionQueries(queryClient, { queryKey: collectionKeys.all }),
-        onScanComplete ? onScanComplete() : Promise.resolve(),
+        onScanComplete ? onScanComplete() : refreshSoundLibrary(queryClient),
       ]);
     } catch (error) {
       tree?.showNotice(error instanceof Error ? error.message : "Scan failed", true);

@@ -1,3 +1,5 @@
+import { patchLibraryFile } from "./useSoundLibrary.js";
+import { refreshCollectionQueries } from "../collections/refreshCollections.js";
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { updateAudioFile } from "./fileApi.js";
 import { collectionKeys } from "../collections/useCollectionQueries.js";
@@ -14,8 +16,9 @@ export const useUpdateFile = () => {
       const { id, ...fileParams } = vars;
       return await updateAudioFile(id, fileParams);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({
+    onSuccess: (file) => {
+      patchLibraryFile(queryClient, file);
+      void refreshCollectionQueries(queryClient, {
         queryKey: collectionKeys.all
       });
     }

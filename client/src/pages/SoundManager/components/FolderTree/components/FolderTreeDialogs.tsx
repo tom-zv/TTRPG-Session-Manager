@@ -12,7 +12,6 @@ const FolderTreeDialogs: React.FC = () => {
     closeDialog,
     reload,
     initializeDownloadProgress,
-    handleFileUpdated,
     handleFolderCreated,
   } = useFolderTree();
 
@@ -46,9 +45,6 @@ const FolderTreeDialogs: React.FC = () => {
           id={dialog.file.id}
           isOpen
           onClose={() => closeDialog(dialog.id)}
-          onEdit={(updated) => {
-            if (updated) handleFileUpdated(updated);
-          }}
           initialData={{
             name: dialog.file.name,
             path: dialog.file.path || "",

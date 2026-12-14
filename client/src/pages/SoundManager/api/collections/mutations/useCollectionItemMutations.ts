@@ -1,3 +1,4 @@
+import { patchLibraryFile } from "../../files/useSoundLibrary.js";
 import { useQueryClient, useMutation } from "@tanstack/react-query";
 import { AudioCollection, AudioItem } from "../../../types/AudioItem.js";
 import { CollectionType } from "shared/audio/types.js";
@@ -128,7 +129,8 @@ export const useUpdateCollectionFile = (
         if (globalCommitted) {
           void refreshCollectionQueries(queryClient, { queryKey: collectionKeys.all });
           if (updatedFile) {
-            options?.onGlobalFileUpdated?.(updatedFile);
+            if (options?.onGlobalFileUpdated) options.onGlobalFileUpdated(updatedFile);
+            else patchLibraryFile(queryClient, updatedFile);
           }
         } else if (membershipCommitted) {
           if (type === "macro") {
