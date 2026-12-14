@@ -1501,7 +1501,7 @@ describe("points released once per decrease (14-R1, 14b)", () => {
   const answer: PcFeatureChoice = { key: "boost", selections: [{ key: "str", label: "str" }] };
   const BOON = "feature:boon" as PcOriginRef;
   const holder = (applied: string[]): PcBuild => withClass(classOf(), {
-    originScores: { method: "manual", base: { str: 10, dex: 10, con: 12, int: 10, wis: 16, cha: 10 } },
+    originScores: { method: "manual", base: { str: 8, dex: 10, con: 12, int: 10, wis: 16, cha: 10 } },
     features: [{ id: "boon" as PcFeatureId, name: "Plain Boon", category: "feat", paragraphs: [], source: { name: "Plain Boon", catalogId: 260, applied }, choices: [answer] }],
   });
   const scores = { ...entity, abilityScores: { ...entity.abilityScores, str: 12, dex: 11 } };
