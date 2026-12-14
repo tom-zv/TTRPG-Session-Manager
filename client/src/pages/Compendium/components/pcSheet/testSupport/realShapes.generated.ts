@@ -92,7 +92,11 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "key": "tool-1-anyMusicalInstrument",
     "kind": "manual",
     "text": "Choose 1 any musical instrument (tool).",
-    "label": "Any Musical Instrument"
+    "label": "Any Musical Instrument",
+    "training": {
+     "kind": "tool",
+     "count": 1
+    }
    },
    {
     "key": "ability-1",
@@ -217,15 +221,18 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "values": [
      {
       "label": "Gaming Set",
-      "value": "gaming set"
+      "value": "tool:gaming-set",
+      "category": "tool"
      },
      {
       "label": "Musical Instrument",
-      "value": "musical instrument"
+      "value": "tool:musical-instrument",
+      "category": "tool"
      },
      {
       "label": "Thieves' Tools",
-      "value": "thieves' tools"
+      "value": "tool:thieves-tools",
+      "category": "tool"
      }
     ]
    }
@@ -1353,7 +1360,11 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "key": "starting-tool-1-anyMusicalInstrument",
     "kind": "manual",
     "text": "Choose 3 any musical instrument (tool).",
-    "label": "Any Musical Instrument"
+    "label": "Any Musical Instrument",
+    "training": {
+     "kind": "tool",
+     "count": 3
+    }
    },
    {
     "key": "multiclass-skill-1",
@@ -1440,7 +1451,11 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "key": "multiclass-tool-1-anyMusicalInstrument",
     "kind": "manual",
     "text": "Choose 1 any musical instrument (tool).",
-    "label": "Any Musical Instrument"
+    "label": "Any Musical Instrument",
+    "training": {
+     "kind": "tool",
+     "count": 1
+    }
    },
    {
     "key": "featProgression-1-19",
@@ -1669,19 +1684,21 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "key": "starting-tool-1-anyArtisansTool",
     "kind": "manual",
     "text": "Choose 1 any artisans tool (tool).",
-    "label": "Any Artisans Tool"
+    "label": "Any Artisans Tool",
+    "training": {
+     "kind": "tool",
+     "count": 1
+    }
    },
    {
     "key": "starting-tool-2-anyMusicalInstrument",
     "kind": "manual",
     "text": "Choose 1 any musical instrument (tool).",
-    "label": "Any Musical Instrument"
-   },
-   {
-    "key": "starting-weapon-1-all",
-    "kind": "manual",
-    "text": "Choose all (weapon).",
-    "label": "All"
+    "label": "Any Musical Instrument",
+    "training": {
+     "kind": "tool",
+     "count": 1
+    }
    },
    {
     "key": "featProgression-1-19",
@@ -1851,7 +1868,11 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "key": "tool-1-anyMusicalInstrument",
     "kind": "manual",
     "text": "Choose 3 any musical instrument (tool).",
-    "label": "Any Musical Instrument"
+    "label": "Any Musical Instrument",
+    "training": {
+     "kind": "tool",
+     "count": 3
+    }
    }
   ],
   "references": [],
@@ -1878,7 +1899,106 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    }
   ],
   "metadata": {},
-  "choices": [],
+  "choices": [
+   {
+    "key": "skill-tool-language-1",
+    "kind": "proficiency",
+    "count": 3,
+    "label": "Choose 3 skill or tool proficiencies",
+    "values": [
+     {
+      "label": "Acrobatics",
+      "value": "skill:acrobatics",
+      "category": "skill"
+     },
+     {
+      "label": "Animal Handling",
+      "value": "skill:animal handling",
+      "category": "skill"
+     },
+     {
+      "label": "Arcana",
+      "value": "skill:arcana",
+      "category": "skill"
+     },
+     {
+      "label": "Athletics",
+      "value": "skill:athletics",
+      "category": "skill"
+     },
+     {
+      "label": "Deception",
+      "value": "skill:deception",
+      "category": "skill"
+     },
+     {
+      "label": "History",
+      "value": "skill:history",
+      "category": "skill"
+     },
+     {
+      "label": "Insight",
+      "value": "skill:insight",
+      "category": "skill"
+     },
+     {
+      "label": "Intimidation",
+      "value": "skill:intimidation",
+      "category": "skill"
+     },
+     {
+      "label": "Investigation",
+      "value": "skill:investigation",
+      "category": "skill"
+     },
+     {
+      "label": "Medicine",
+      "value": "skill:medicine",
+      "category": "skill"
+     },
+     {
+      "label": "Nature",
+      "value": "skill:nature",
+      "category": "skill"
+     },
+     {
+      "label": "Perception",
+      "value": "skill:perception",
+      "category": "skill"
+     },
+     {
+      "label": "Performance",
+      "value": "skill:performance",
+      "category": "skill"
+     },
+     {
+      "label": "Persuasion",
+      "value": "skill:persuasion",
+      "category": "skill"
+     },
+     {
+      "label": "Religion",
+      "value": "skill:religion",
+      "category": "skill"
+     },
+     {
+      "label": "Sleight Of Hand",
+      "value": "skill:sleight of hand",
+      "category": "skill"
+     },
+     {
+      "label": "Stealth",
+      "value": "skill:stealth",
+      "category": "skill"
+     },
+     {
+      "label": "Survival",
+      "value": "skill:survival",
+      "category": "skill"
+     }
+    ]
+   }
+  ],
   "references": [],
   "revision": 1
  },
