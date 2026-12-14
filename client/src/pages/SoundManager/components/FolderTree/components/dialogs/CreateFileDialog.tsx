@@ -1,7 +1,7 @@
 import Dialog from "src/components/Dialog/Dialog.js";
 import { Button } from "src/components/Button/Button.js";
 import { FormErrorAlert, FormField } from "src/components/FormControls/index.js";
-import { downloadAudioUrls, uploadAudioFiles } from "src/pages/SoundManager/api/files/fileApi.js";
+import { AudioUrlDownloadData, uploadAudioFiles } from "src/pages/SoundManager/api/files/fileApi.js";
 import { useState, useRef, FormEvent } from "react";
 import { AudioType } from "shared/audio/types.js";
 import styles from "./dialogForm.module.css";
@@ -11,7 +11,8 @@ type CreateFileDialogProps = {
   folderId: number;
   type?: AudioType;
   onClose: () => void;
-  onFileDownload: (jobId: string, folderId: number, error?: string) => void;
+  /** Starts the download and tracks it. Resolves to the reason it could not start, or null. */
+  startDownloads: (requests: AudioUrlDownloadData[]) => Promise<string | null>;
   reloadFolder: () => void;
 };
 
@@ -23,7 +24,7 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
   folderId,
   type,
   onClose,
-  onFileDownload,
+  startDownloads,
   reloadFolder
 }) => {
   // Form state
@@ -121,22 +122,13 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
           throw new Error(response.error || "Unknown error during upload");
         }
       } else {
-        const downloadData = {
+        const error = await startDownloads([{
           name: formData.fileName,
           folderId,
           url: formData.url,
           audioType: formData.fileType,
-        };
-        
-        const response = await downloadAudioUrls(downloadData);
-
-        if (response && response.jobIds && response.jobIds.length > 0) {
-          response.jobIds.forEach(jobId => {
-            onFileDownload(jobId, folderId);
-          });
-        } else {
-          throw new Error(response.error || "No job IDs returned from download request");
-        }
+        }]);
+        if (error) throw new Error(error);
       }
       resetForm();
       onClose();

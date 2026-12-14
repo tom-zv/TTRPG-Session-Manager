@@ -11,7 +11,7 @@ const FolderTreeDialogs: React.FC = () => {
     dialog,
     closeDialog,
     reload,
-    initializeDownloadProgress,
+    startDownloads,
     handleFolderCreated,
   } = useFolderTree();
 
@@ -36,7 +36,7 @@ const FolderTreeDialogs: React.FC = () => {
           folderId={dialog.folder.id}
           type={dialog.folder.type === "root" ? "any" : dialog.folder.type}
           reloadFolder={reload}
-          onFileDownload={initializeDownloadProgress}
+          startDownloads={startDownloads}
         />
       );
     case "editFile":

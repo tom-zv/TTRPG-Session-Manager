@@ -1,0 +1,44 @@
+import type { Folder } from "../types.js";
+import type { NestedProgressMap } from "../hooks/useDownloadProgress.js";
+
+export type DownloadMarkerKind = "active" | "failed";
+
+/** What a folder row shows: its own jobs, and the strongest state among the folders below it. */
+export interface FolderDownloadMarker {
+  own?: DownloadMarkerKind;
+  below?: DownloadMarkerKind;
+}
+
+const strongest = (a: DownloadMarkerKind | undefined, b: DownloadMarkerKind): DownloadMarkerKind =>
+  a === "failed" || b === "failed" ? "failed" : "active";
+
+/**
+ * Per folder: `own` when a job runs or failed in it, `below` when one does in a folder under it. A
+ * job that finished without a problem has no marker. A failure outranks a running job.
+ */
+export function folderDownloadMarkers(
+  progress: NestedProgressMap,
+  foldersById: ReadonlyMap<number, Folder>
+): Map<number, FolderDownloadMarker> {
+  const markers = new Map<number, FolderDownloadMarker>();
+  for (const [folderKey, jobs] of Object.entries(progress)) {
+    let kind: DownloadMarkerKind | undefined;
+    for (const entry of Object.values(jobs)) {
+      const failed = entry.jobError || entry.endedWhileDisconnected || (entry.fileErrors?.length ?? 0) > 0;
+      if (failed) kind = "failed";
+      else if (!entry.complete) kind = strongest(kind, "active");
+    }
+    if (!kind) continue;
+
+    const folderId = Number(folderKey);
+    markers.set(folderId, { ...markers.get(folderId), own: strongest(markers.get(folderId)?.own, kind) });
+    // A parent cycle in bad data ends the walk.
+    const seen = new Set([folderId]);
+    for (let parent = foldersById.get(folderId)?.parentId; parent != null && !seen.has(parent);
+      parent = foldersById.get(parent)?.parentId) {
+      seen.add(parent);
+      markers.set(parent, { ...markers.get(parent), below: strongest(markers.get(parent)?.below, kind) });
+    }
+  }
+  return markers;
+}

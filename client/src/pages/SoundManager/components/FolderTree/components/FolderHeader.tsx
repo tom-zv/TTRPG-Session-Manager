@@ -28,7 +28,11 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
     openCreateFile,
     openCreateFolder,
     reload,
+    downloadMarkers,
   } = useFolderTree();
+  // A folder shows its own jobs. A collapsed one also shows the jobs hidden below it.
+  const marker = downloadMarkers.get(folder.id);
+  const markerKind = marker?.own ?? (isOpen ? undefined : marker?.below);
 
   return (
     <div
@@ -48,6 +52,14 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
       />
       <span className={styles.icon}>{getFolderIcon(isOpen)}</span>
       <span className={styles.name} id={`folder-name-${folder.id}`}>{folder.name}</span>
+      {markerKind && (
+        <span
+          className={`${styles.downloadMarker} ${markerKind === "failed" ? styles.downloadMarkerFailed : ""}`}
+          role="img"
+          aria-label={markerKind === "failed" ? "Download failed" : "Download in progress"}
+          title={markerKind === "failed" ? "Download failed" : "Download in progress"}
+        />
+      )}
 
       <span className={styles.actions}>
         <button

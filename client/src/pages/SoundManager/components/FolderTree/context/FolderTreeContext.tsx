@@ -5,6 +5,8 @@ import { useSelection } from "src/hooks/useSelection.js";
 import { libraryRows, type LibraryRow } from "../utils/libraryRows.js";
 import { useFolderTreeDragDrop } from "../hooks/useFolderTreeDragDrop.js";
 import { NestedProgressMap } from "../hooks/useDownloadProgress.js";
+import { folderDownloadMarkers, type FolderDownloadMarker } from "../utils/downloadMarkers.js";
+import type { AudioUrlDownloadData } from "../../../api/files/fileApi.js";
 
 /** The one dialog the tree has open, if any. Mounted once by the tree, not by each row. */
 type FolderTreeDialog = { id: number } & (
@@ -55,10 +57,18 @@ interface FolderTreeContextValue {
   // File management
   handleFileCreated: (file: AudioFileUI) => void;
   handleFileUpdated: (file: AudioFileUI) => void;
-  initializeDownloadProgress: (jobId: string, folderId: number) => void;
+  initializeDownloadProgress: (jobId: string, folderId: number, request?: AudioUrlDownloadData) => void;
+  /** Starts the downloads and tracks them. Resolves to the reason one could not start, or null. */
+  startDownloads: (requests: AudioUrlDownloadData[]) => Promise<string | null>;
   handleFileDownloadError: ( jobId: string, folderId: number, error: string) => void;
   dismissDownloadProgress: (jobId: string, folderId: number) => void;
+  /** Re-post a failed job's request. Resolves to the reason it could not start, or null. */
+  retryDownload: (jobId: string, folderId: number) => Promise<string | null>;
+  /** Download one failed playlist item again, by itself. */
+  retryDownloadItem: (jobId: string, folderId: number, errorIndex: number) => Promise<string | null>;
   folderDownloadProgress: NestedProgressMap;
+  /** Folders that have a running or failed download, or a folder below them that does. */
+  downloadMarkers: ReadonlyMap<number, FolderDownloadMarker>;
 
   /** A short message for the GM, shown above the tree: for example a scan result. */
   notice: FolderTreeNotice | null;
@@ -90,9 +100,16 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     handleFileCreated,
     handleFileUpdated,
     initializeDownloadProgress,
+    startDownloads,
     handleFileDownloadError,
-    dismissDownloadProgress
+    dismissDownloadProgress,
+    retryDownload,
+    retryDownloadItem
   } = useFolderTreeData();
+  const downloadMarkers = useMemo(
+    () => folderDownloadMarkers(folderDownloadProgress, foldersById),
+    [folderDownloadProgress, foldersById]
+  );
 
 
   const [notice, setNotice] = useState<FolderTreeNotice | null>(null);
@@ -180,8 +197,12 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     handleFileCreated,
     handleFileUpdated,
     initializeDownloadProgress,
+    startDownloads,
     handleFileDownloadError,
     dismissDownloadProgress,
+    retryDownload,
+    retryDownloadItem,
+    downloadMarkers,
     notice,
     showNotice,
     clearNotice,

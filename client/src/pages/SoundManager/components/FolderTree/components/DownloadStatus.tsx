@@ -14,9 +14,30 @@ interface DownloadStatusProps {
 
 /** The state of one download job inside a folder: progress, failure, or done. */
 const DownloadStatus: React.FC<DownloadStatusProps> = ({ jobId, folderId, level, progress }) => {
-  const { dismissDownloadProgress } = useFolderTree();
+  const { dismissDownloadProgress, retryDownload, retryDownloadItem } = useFolderTree();
   const [showDetails, setShowDetails] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const detailsId = useId();
+
+  /** Run a retry; a refusal stays on the entry so the GM can read it and try again. */
+  const retry = async (start: () => Promise<string | null>) => {
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      setRetryError(await start());
+    } catch (error) {
+      setRetryError(error instanceof Error ? error.message : "Could not start the download");
+    } finally {
+      setRetrying(false);
+    }
+  };
+  const retryButton = (label: string, start: () => Promise<string | null>) => (
+    <button type="button" className={styles.jobToggle} disabled={retrying} onClick={() => void retry(start)}>
+      {label}
+    </button>
+  );
+  const retryAlert = retryError && <p className={styles.jobMessage} role="alert">{retryError}</p>;
 
   const dismiss = (
     <button
@@ -33,15 +54,30 @@ const DownloadStatus: React.FC<DownloadStatusProps> = ({ jobId, folderId, level,
   const levelStyle = { "--tree-level": level } as React.CSSProperties;
   const fileErrors = progress.fileErrors ?? [];
 
+  if (progress.endedWhileDisconnected) {
+    return (
+      <div className={`${styles.job} ${styles.jobFailed}`} style={levelStyle} role="status">
+        <div className={styles.jobHead}>
+          <LuCircleAlert className={styles.jobIcon} aria-hidden="true" />
+          <span className={styles.jobTitle}>Finished while disconnected</span>
+          {dismiss}
+        </div>
+        <p className={styles.jobMessage}>The result was missed, so the library was reloaded.</p>
+      </div>
+    );
+  }
+
   if (progress.jobError) {
     return (
       <div className={`${styles.job} ${styles.jobFailed}`} style={levelStyle} role="alert">
         <div className={styles.jobHead}>
           <LuCircleAlert className={styles.jobIcon} aria-hidden="true" />
           <span className={styles.jobTitle}>Download job failed</span>
+          {progress.request && retryButton("Retry", () => retryDownload(jobId, folderId))}
           {dismiss}
         </div>
         <p className={styles.jobMessage}>{progress.jobError.message}</p>
+        {retryAlert}
       </div>
     );
   }
@@ -91,10 +127,12 @@ const DownloadStatus: React.FC<DownloadStatusProps> = ({ jobId, folderId, level,
                 <span className={styles.errorFileName}>{error.title || "Unknown file"}</span>
                 {error.url && <span className={styles.errorFileUrl}>{error.url}</span>}
                 <span className={styles.jobMessage}>{error.message}</span>
+                {error.url && retryButton("Retry this file", () => retryDownloadItem(jobId, folderId, index))}
               </li>
             ))}
           </ul>
         )}
+        {retryAlert}
       </div>
     );
   }
@@ -114,12 +152,14 @@ const DownloadStatus: React.FC<DownloadStatusProps> = ({ jobId, folderId, level,
   return (
     <div className={styles.job} style={levelStyle}>
       <div className={styles.jobHead}>
-        {!hasTotal && <Spinner size="sm" />}
+        {!hasTotal && progress.state !== "queued" && <Spinner size="sm" />}
         <span className={styles.jobTitle}>
-          {hasTotal ? `Downloading ${progress.index} of ${progress.total}` : "Downloading…"}
+          {progress.state === "queued"
+            ? "Queued"
+            : hasTotal ? `Downloading ${progress.index} of ${progress.total}` : "Downloading…"}
         </span>
       </div>
-      {hasTotal && (
+      {hasTotal && progress.state !== "queued" && (
         <progress
           className={styles.progress}
           value={progress.index}

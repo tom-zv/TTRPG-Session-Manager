@@ -1,23 +1,26 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { AudioFileUI } from "../types.js";
 import { AnyDownloadPayload, downloadEventBus } from "src/services/EventBus/DownloadEventBus.js";
-import {
-  AudioFileDTO,
-} from "shared/DTO/audio/files.js";
+import { AudioUrlDownloadData, downloadAudioUrls, getDownloadJobs } from "../../../api/files/fileApi.js";
+import type { AudioFileDTO, DownloadJobDTO } from "shared/DTO/audio/files.js";
 
 import {
   DownloadCompleteDTO,
   DownloadEventType,
   DownloadItemErrorDTO,
   DownloadJobErrorDTO,
+  DownloadJobStateDTO,
   DownloadMetadataDTO,
   DownloadProgressDTO,
 } from "shared/DTO/downloadEvents.js";
 
 import { SocketEvent } from "shared/sockets/types.js";
 
+/** A finished job that has nothing to report disappears after this long. */
+export const DOWNLOAD_CLEAR_MS = 6000;
+
 // Types (exported for reuse)
-type FileErrorEntry = {
+export type FileErrorEntry = {
   message: string;
   title?: string;
   url?: string;
@@ -36,6 +39,12 @@ export type DownloadProgress = {
   fileErrors?: FileErrorEntry[];
   jobError?: JobErrorEntry;
   complete: boolean;
+  /** Waiting for a free worker, or running. Absent once the job has ended. */
+  state?: DownloadJobDTO["state"];
+  /** What was asked for, kept so a failure can be retried. Absent for a job found on the server. */
+  request?: AudioUrlDownloadData;
+  /** The server no longer knows this job and no end event arrived: it ended while disconnected. */
+  endedWhileDisconnected?: boolean;
 };
 
 type FolderJobProgressMap = Record<string, DownloadProgress>;
@@ -43,191 +52,156 @@ export type NestedProgressMap = Record<number, FolderJobProgressMap>;
 
 interface UseDownloadProgressProps {
   onFileCreated: (file: AudioFileUI) => void;
+  /** Called once when jobs ended while the client was not listening: the library may have changed. */
+  onLibraryStale: () => void;
 }
 
-export function useDownloadProgress({ onFileCreated }: UseDownloadProgressProps) {
-  // Internal state for download progress
-  const [folderDownloadProgress, setFolderDownloadProgress] = useState<NestedProgressMap>({});
+/** True when the entry has ended without anything the GM needs to read. */
+const endedQuietly = (entry: DownloadProgress) =>
+  entry.complete && !entry.jobError && !entry.endedWhileDisconnected && !(entry.fileErrors?.length);
+
+export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownloadProgressProps) {
+  const [folderDownloadProgress, setFolderDownloadProgressState] = useState<NestedProgressMap>({});
+  // The same map, readable outside render. Every change goes through `update`.
+  const progressRef = useRef<NestedProgressMap>({});
+  // Jobs whose end event was seen, so a late jobs read cannot bring one back.
+  const endedJobs = useRef(new Set<string>());
+  // The order entries were created in, to tell an entry from before a jobs read from one after it.
+  const entryOrder = useRef(new Map<string, number>());
+  const orderCounter = useRef(0);
+  const clearTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  const update = useCallback((change: (current: NestedProgressMap) => NestedProgressMap) => {
+    const next = change(progressRef.current);
+    if (next === progressRef.current) return;
+    progressRef.current = next;
+    setFolderDownloadProgressState(next);
+  }, []);
+
+  /** Change one entry, creating it first when an event comes before the HTTP answer. */
+  const patchEntry = useCallback((
+    folderId: number,
+    jobId: string,
+    patch: (current: DownloadProgress | undefined) => DownloadProgress
+  ) => {
+    if (!entryOrder.current.has(jobId)) entryOrder.current.set(jobId, ++orderCounter.current);
+    update((current) => ({
+      ...current,
+      [folderId]: { ...current[folderId], [jobId]: patch(current[folderId]?.[jobId]) },
+    }));
+  }, [update]);
+
+  const removeEntry = useCallback((jobId: string, folderId: number) => {
+    update((current) => {
+      if (!current[folderId]?.[jobId]) return current;
+      const next = { ...current, [folderId]: { ...current[folderId] } };
+      delete next[folderId][jobId];
+      if (Object.keys(next[folderId]).length === 0) delete next[folderId];
+      return next;
+    });
+  }, [update]);
 
   // Socket listener for download events
   const downloadListener = useCallback(
     (event: SocketEvent<DownloadEventType, AnyDownloadPayload>) => {
       switch (event.type) {
-
         case "DownloadProgress": {
           const payload = event.payload as unknown as DownloadProgressDTO<AudioFileDTO>;
-          const folderId = payload.file.folderId;
-          const jobId = payload.jobId;
-          const newProgress: DownloadProgress = {
-            jobId,
-            index: payload.fileIndex,
-            total: payload.totalFiles,
-            complete: false
-          };
-
           // Convert DTO to UI model and notify parent
           onFileCreated(payload.file);
-          
-          setFolderDownloadProgress((prev) => {
-            const updated = { ...prev };
-            const folderMap = { ...(updated[folderId] || {}) };
-
-            // Overwrite or insert this job's progress
-            folderMap[jobId] = { ...folderMap[jobId], ...newProgress };
-            updated[folderId] = folderMap;
-            return updated;
-          });
+          patchEntry(payload.file.folderId, payload.jobId, (current) => ({
+            ...current,
+            jobId: payload.jobId,
+            index: payload.fileIndex,
+            total: payload.totalFiles,
+            complete: false,
+            state: "running",
+          }));
           break;
         }
-        
-        case "DownloadMetadata": {
-            const payload = event.payload as DownloadMetadataDTO<AudioFileDTO>;
-            const folderId = payload.folderId;
-            const jobId = payload.jobId;
-            
-            if (payload.totalFiles !== undefined) {
-              const totalFiles = payload.totalFiles;
-              
-              setFolderDownloadProgress((prev) => {
-                const updated = { ...prev };
-                const folderMap = { ...(updated[folderId] || {}) };
-                const existingProgress = folderMap[jobId];
-                
-                const newProgress: DownloadProgress = {
-                  ...existingProgress,
-                  index: existingProgress?.index ?? 0,
-                  complete: existingProgress?.complete ?? false,
-                  jobId,
-                  total: totalFiles,
-                };
 
-                // Update the job's progress
-                folderMap[jobId] = newProgress;
-                updated[folderId] = folderMap;
-                return updated;
-              });
-            }
-            break;
+        case "DownloadMetadata": {
+          const payload = event.payload as DownloadMetadataDTO<AudioFileDTO>;
+          if (payload.totalFiles === undefined) break;
+          const totalFiles = payload.totalFiles;
+          patchEntry(payload.folderId, payload.jobId, (current) => ({
+            ...current,
+            jobId: payload.jobId,
+            index: current?.index ?? 0,
+            complete: current?.complete ?? false,
+            state: current?.complete ? undefined : "running",
+            total: totalFiles,
+          }));
+          break;
+        }
+
+        case "DownloadJobState": {
+          const payload = event.payload as DownloadJobStateDTO<AudioFileDTO>;
+          if (endedJobs.current.has(payload.jobId)) break;
+          patchEntry(payload.folderId, payload.jobId, (current) => ({
+            index: 0,
+            total: 1,
+            complete: false,
+            ...current,
+            jobId: payload.jobId,
+            state: payload.state,
+          }));
+          break;
         }
 
         case "DownloadComplete": {
           const payload = event.payload as DownloadCompleteDTO<AudioFileDTO>;
-          const folderId = payload.folderId;
-          const jobId = payload.jobId;
-          
-          if (payload.file) {
-            onFileCreated(payload.file);
-          }
-          
-          setFolderDownloadProgress((prev) => {
-            const updated = { ...prev };
-            
-            // If we have a folder ID, update that specific folder's job
-            if (folderId) {
-              const folderMap = { ...(updated[folderId] || {}) };
-            
-              folderMap[jobId] = {
-                ...folderMap[jobId],
-                jobId,
-                index: folderMap[jobId]?.index ?? 1,
-                total: folderMap[jobId]?.total ?? 1,
-                complete: true
-              };
-              
-              updated[folderId] = folderMap;
-            } else {
-              // If no folder ID, search for the job across all folders
-              for (const [fId, jobMap] of Object.entries(updated)) {
-                if (jobMap[jobId]) {
-                  const folderMap = { ...jobMap };
-                  
-                  // Mark as complete instead of deleting
-                  folderMap[jobId] = {
-                    ...folderMap[jobId],
-                    complete: true
-                  };
-                  
-                  updated[Number(fId)] = folderMap;
-                  break;
-                }
-              }
-            }
-            
-            return updated;
-          });
+          endedJobs.current.add(payload.jobId);
+          if (payload.file) onFileCreated(payload.file);
+          patchEntry(payload.folderId, payload.jobId, (current) => ({
+            ...current,
+            jobId: payload.jobId,
+            index: current?.index ?? 1,
+            total: current?.total ?? 1,
+            complete: true,
+            state: undefined,
+          }));
           break;
         }
 
         case "DownloadItemError": {
           const payload = event.payload as unknown as DownloadItemErrorDTO<AudioFileDTO>;
-          const folderId = payload.folderId;
-          const jobId = payload.jobId;
           const errorEntry: FileErrorEntry = {
             message: payload.errorMessage || "Download failed",
             title: payload.title,
             url: payload.url,
           };
-
-          setFolderDownloadProgress((prev) => {
-            const updated = { ...prev };
-            const folderMap = { ...(updated[folderId] || {}) };
-            const current = folderMap[jobId];
-
-            if (current) {
-              // Append to existing fileErrors array
-              folderMap[jobId] = {
-                ...current,
-                index: payload.fileIndex,
-                fileErrors: [...(current.fileErrors || []), errorEntry],
-              };
-            } else {
-              // Create a new DownloadProgress entry for this job
-              folderMap[jobId] = {
-                jobId,
-                index: payload.fileIndex,
-                total: payload.totalFiles,
-                complete: false,
-                fileErrors: [errorEntry],
-              };
-            }
-
-            updated[folderId] = folderMap;
-            return updated;
-          });
+          patchEntry(payload.folderId, payload.jobId, (current) => ({
+            complete: false,
+            ...current,
+            jobId: payload.jobId,
+            index: payload.fileIndex,
+            total: current?.total ?? payload.totalFiles,
+            state: current?.complete ? undefined : "running",
+            fileErrors: [...(current?.fileErrors ?? []), errorEntry],
+          }));
           break;
         }
 
         case "DownloadJobError": {
           const payload = event.payload as DownloadJobErrorDTO<AudioFileDTO>;
-          const jobId = payload.jobId;
-          setFolderDownloadProgress((prev) => {
-            const updated = { ...prev };
-
-            // A worker can fail before metadata or request completion initializes the job.
-            const folderId = payload.folderId;
-            if (folderId) {
-              const folderMap = { ...updated[folderId] };
-              const current = folderMap[jobId];
-              folderMap[jobId] = {
-                ...current,
-                jobId,
-                index: current?.index ?? 0,
-                total: current?.total ?? 1,
-                complete: current?.complete ?? false,
-                jobError: {
-                  message: payload.errorMessage || "Download job failed",
-                },
-              };
-              updated[folderId] = folderMap;
-            }
-
-            return updated;
-          });
+          endedJobs.current.add(payload.jobId);
+          // A worker can fail before metadata or request completion initializes the job.
+          if (!payload.folderId) break;
+          patchEntry(payload.folderId, payload.jobId, (current) => ({
+            ...current,
+            jobId: payload.jobId,
+            index: current?.index ?? 0,
+            total: current?.total ?? 1,
+            complete: current?.complete ?? false,
+            state: undefined,
+            jobError: { message: payload.errorMessage || "Download job failed" },
+          }));
           break;
         }
       }
     },
-    [onFileCreated]
+    [onFileCreated, patchEntry]
   );
 
   // Set up event listeners for download events
@@ -238,91 +212,188 @@ export function useDownloadProgress({ onFileCreated }: UseDownloadProgressProps)
     return () => unsubscribe();
   }, [downloadListener]);
 
-  // Initialize progress tracking for a new download job
-  const initializeDownloadProgress = useCallback(
-    (jobId: string, folderId: number) => {
-      setFolderDownloadProgress((prev) => {
-        const updated = { ...prev };
-        const folderMap = { ...(updated[folderId] || {}) };
-
-        // Initialize a new progress entry
-        folderMap[jobId] = folderMap[jobId] || {
-          jobId,
-          index: 0,
-          total: 1,
-          complete: false, 
+  /**
+   * Compare the entries with the server's queued and running jobs. An unfinished entry the server
+   * no longer lists ended while this client was not listening. A listed job this client does not
+   * hold (for example after a reload) gets an entry.
+   */
+  const reconcileJobs = useCallback((jobs: DownloadJobDTO[], readStartedAfter: number) => {
+    const listed = new Map(jobs.map((job) => [job.jobId, job]));
+    let endedWhileAway = false;
+    update((current) => {
+      const next: NestedProgressMap = {};
+      for (const [folderKey, folderJobs] of Object.entries(current)) {
+        next[Number(folderKey)] = { ...folderJobs };
+        for (const [jobId, entry] of Object.entries(folderJobs)) {
+          if (entry.complete || entry.jobError) continue;
+          const job = listed.get(jobId);
+          if (job) {
+            next[Number(folderKey)][jobId] = {
+              ...entry, state: job.state, index: Math.max(entry.index, job.index), total: job.total,
+            };
+          } else if ((entryOrder.current.get(jobId) ?? 0) <= readStartedAfter) {
+            endedWhileAway = true;
+            next[Number(folderKey)][jobId] = {
+              ...entry, complete: true, state: undefined, endedWhileDisconnected: true,
+            };
+          }
+        }
+      }
+      for (const job of jobs) {
+        if (endedJobs.current.has(job.jobId) || next[job.folderId]?.[job.jobId]) continue;
+        entryOrder.current.set(job.jobId, ++orderCounter.current);
+        next[job.folderId] = {
+          ...next[job.folderId],
+          [job.jobId]: { jobId: job.jobId, index: job.index, total: job.total, complete: false, state: job.state },
         };
+      }
+      return next;
+    });
+    if (endedWhileAway) onLibraryStale();
+  }, [update, onLibraryStale]);
 
-        updated[folderId] = folderMap;
-        return updated;
-      });
+  // Read the jobs on mount and after every reconnect: events sent while the socket was down are gone.
+  useEffect(() => {
+    let current = true;
+    const readJobs = () => {
+      const startedAfter = orderCounter.current;
+      getDownloadJobs().then(
+        (jobs) => { if (current) reconcileJobs(jobs, startedAfter); },
+        (error: unknown) => console.error("Could not read the download jobs:", error)
+      );
+    };
+    readJobs();
+    const unsubscribe = downloadEventBus.onReconnect(readJobs);
+    return () => {
+      current = false;
+      unsubscribe();
+    };
+  }, [reconcileJobs]);
+
+  // Initialize progress tracking for a new download job. Never overwrites an entry that an event
+  // created before the HTTP answer arrived.
+  const initializeDownloadProgress = useCallback(
+    (jobId: string, folderId: number, request?: AudioUrlDownloadData) => {
+      patchEntry(folderId, jobId, (current) => ({
+        jobId,
+        index: 0,
+        total: 1,
+        complete: false,
+        state: "queued",
+        ...current,
+        request: request ?? current?.request,
+      }));
     },
-    []
+    [patchEntry]
   );
+
+  /**
+   * Post the requests and track the jobs that started. Returns the reason when a request could not
+   * be started, otherwise null.
+   */
+  const startDownloads = useCallback(async (requests: AudioUrlDownloadData[]): Promise<string | null> => {
+    const response = await downloadAudioUrls(requests);
+    if (!response.success) return response.error ?? "Failed to start the download";
+    const failed = response.failed ?? [];
+    const failedIndexes = new Set(failed.map((failure) => failure.index));
+    const started = requests.filter((_, index) => !failedIndexes.has(index));
+    response.jobIds?.forEach((jobId, index) => {
+      const request = started[index];
+      if (request) initializeDownloadProgress(jobId, request.folderId, request);
+    });
+    return failed[0]?.message ?? null;
+  }, [initializeDownloadProgress]);
 
   // Handle client-side download errors
   const handleFileDownloadError = useCallback(
     (jobId: string, folderId: number, error: string) => {
-      const errorProgress: DownloadProgress = {
+      patchEntry(folderId, jobId, () => ({
         jobId,
         index: 0,
         total: 0,
         complete: false,
         fileErrors: [{ message: error, title: "Download Error", url: "" }],
-      };
-
-      setFolderDownloadProgress((prev) => {
-        const updated = { ...prev };
-        const folderMap = { ...(updated[folderId] || {}) };
-
-        folderMap[jobId] = errorProgress;
-        updated[folderId] = folderMap;
-        return updated;
-      });
+      }));
     },
-    []
+    [patchEntry]
   );
 
   // Dismiss download progress/errors
   const dismissDownloadProgress = useCallback(
-    (jobId: string, folderId: number) => {
-      setFolderDownloadProgress((prev) => {
-        const updated = { ...prev };
-        const folderMap = { ...(updated[folderId] || {}) };
-        
-        if (folderMap[jobId]) {
-          delete folderMap[jobId];
-        }
-
-        // If no more jobs under this folder, remove the folder key
-        if (Object.keys(folderMap).length === 0) {
-          delete updated[folderId];
-        } else {
-          updated[folderId] = folderMap;
-        }
-
-        return updated;
-      });
-    },
-    []
+    (jobId: string, folderId: number) => removeEntry(jobId, folderId),
+    [removeEntry]
   );
+
+  /** Run a failed job again from its stored request. Returns the reason it could not start, or null. */
+  const retryDownload = useCallback(async (jobId: string, folderId: number): Promise<string | null> => {
+    const request = progressRef.current[folderId]?.[jobId]?.request;
+    if (!request) return "This download cannot be retried because its request is not known.";
+    const error = await startDownloads([request]);
+    if (!error) removeEntry(jobId, folderId);
+    return error;
+  }, [startDownloads, removeEntry]);
+
+  /** Run one failed playlist item again, as a single download of its URL. */
+  const retryDownloadItem = useCallback(async (
+    jobId: string,
+    folderId: number,
+    errorIndex: number
+  ): Promise<string | null> => {
+    const entry = progressRef.current[folderId]?.[jobId];
+    const failedItem = entry?.fileErrors?.[errorIndex];
+    if (!entry || !failedItem?.url) return "This item cannot be retried because its URL is not known.";
+    const error = await startDownloads([{
+      name: "", url: failedItem.url, folderId, audioType: entry.request?.audioType,
+    }]);
+    if (error) return error;
+    const remaining = (entry.fileErrors ?? []).filter((_, index) => index !== errorIndex);
+    if (remaining.length === 0 && entry.complete) removeEntry(jobId, folderId);
+    else patchEntry(folderId, jobId, (current) => ({ ...(current ?? entry), fileErrors: remaining }));
+    return null;
+  }, [startDownloads, removeEntry, patchEntry]);
 
   // When a folder is deleted, clean up its download progress
   const cleanupFolderDownloads = useCallback((folderIds: number[]) => {
-    setFolderDownloadProgress((prev) => {
-      const updated = { ...prev };
-      folderIds.forEach((id) => {
-        delete updated[id];
-      });
-      return updated;
+    update((current) => {
+      const next = { ...current };
+      folderIds.forEach((id) => { delete next[id]; });
+      return next;
     });
+  }, [update]);
+
+  // A job that ended with nothing to report clears itself. Failures stay until dismissed.
+  useEffect(() => {
+    const due = new Set<string>();
+    for (const [folderKey, folderJobs] of Object.entries(folderDownloadProgress)) {
+      for (const [jobId, entry] of Object.entries(folderJobs)) {
+        if (!endedQuietly(entry)) continue;
+        due.add(jobId);
+        if (clearTimers.current.has(jobId)) continue;
+        clearTimers.current.set(jobId, setTimeout(() => {
+          clearTimers.current.delete(jobId);
+          removeEntry(jobId, Number(folderKey));
+        }, DOWNLOAD_CLEAR_MS));
+      }
+    }
+    for (const [jobId, timer] of clearTimers.current) {
+      if (due.has(jobId)) continue;
+      clearTimeout(timer);
+      clearTimers.current.delete(jobId);
+    }
+  }, [folderDownloadProgress, removeEntry]);
+  useEffect(() => () => {
+    clearTimers.current.forEach(clearTimeout);
+    clearTimers.current.clear();
   }, []);
 
   return {
     folderDownloadProgress,
     initializeDownloadProgress,
+    startDownloads,
     handleFileDownloadError,
     dismissDownloadProgress,
+    retryDownload,
+    retryDownloadItem,
     cleanupFolderDownloads
   };
 }

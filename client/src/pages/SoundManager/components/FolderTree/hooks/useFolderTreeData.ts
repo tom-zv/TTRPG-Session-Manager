@@ -14,7 +14,7 @@ export function useFolderTreeData() {
   const reload = useCallback(() => refreshSoundLibrary(client), [client]);
   const handleFolderCreated = useCallback((folder: Folder) => patchLibraryFolder(client, folder), [client]);
   const handleFileUpdated = useCallback((file: AudioFileUI) => patchLibraryFile(client, file), [client]);
-  const downloads = useDownloadProgress({ onFileCreated: handleFileUpdated });
+  const downloads = useDownloadProgress({ onFileCreated: handleFileUpdated, onLibraryStale: reload });
   const library = useMemo(() => buildSoundLibrary(folders, files, { includeAllFolders: true }), [folders, files]);
   const foldersById = useMemo(() => new Map(folders.map(folder => [folder.id, folder])), [folders]);
 

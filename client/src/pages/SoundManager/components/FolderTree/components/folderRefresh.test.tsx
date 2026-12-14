@@ -26,6 +26,7 @@ vi.mock("src/services/SocketService/socket.js", async () => (await import("src/t
 beforeEach(() => {
   installLayoutApis();
   resetFakeSockets();
+  server.use(http.get("/api/audio/downloads", () => json({ jobs: [] })));
 });
 
 afterEach(() => {

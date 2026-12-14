@@ -117,6 +117,19 @@
   white-space: nowrap;
 }
 
+/* A fixed-size dot: it never changes the row's height, so the window's offsets stay exact. */
+.downloadMarker {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--accent-text);
+}
+
+.downloadMarkerFailed {
+  background-color: var(--danger-text);
+}
+
 .duration {
   flex: none;
   color: var(--text-tertiary);

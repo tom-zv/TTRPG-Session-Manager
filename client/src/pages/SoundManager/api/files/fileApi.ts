@@ -1,4 +1,10 @@
 import { AudioType } from "shared/audio/types.js";
+import type {
+  DownloadJobDTO,
+  DownloadJobsResponseDTO,
+  DownloadStartFailureDTO,
+  DownloadUrlsResponseDTO,
+} from "shared/DTO/audio/files.js";
 import { AudioFileUI } from "src/pages/SoundManager/components/FolderTree/types.js";
 
 import { readFailure, requestJson, send } from "src/api/request.js";
@@ -101,6 +107,8 @@ export interface AudioUrlDownloadData {
 export interface DownloadResponse {
   success: boolean;
   jobIds?: string[];
+  /** Requested downloads that could not start, by position in the request. */
+  failed?: DownloadStartFailureDTO[];
   error?: string;
 }
 
@@ -133,7 +141,7 @@ export async function downloadAudioUrls(
     // Always use the same structure regardless of count
     const requestBody = { files: formattedData };
 
-    const result = await requestJson<{ jobIds: string[] }>(
+    const result = await requestJson<DownloadUrlsResponseDTO>(
       `${API_URL}/files/download-urls`,
       "Failed to start the download",
       { method: "POST", body: JSON.stringify(requestBody) }
@@ -143,6 +151,7 @@ export async function downloadAudioUrls(
     return {
       success: true,
       jobIds: result.jobIds,
+      failed: result.failed,
     };
 
   } catch (error) {
@@ -152,6 +161,15 @@ export async function downloadAudioUrls(
       error: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+/** The URL download jobs that are queued or running on the server. */
+export async function getDownloadJobs(): Promise<DownloadJobDTO[]> {
+  const result = await requestJson<DownloadJobsResponseDTO>(
+    `${API_URL}/downloads`,
+    "Failed to read the download jobs"
+  );
+  return result.jobs;
 }
 
 /**
