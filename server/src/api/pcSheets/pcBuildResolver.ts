@@ -315,7 +315,9 @@ export class BuildResolver {
       throw buildIssue("build.background.custom.feat", "Change this feat at Origin: Background › Customize.");
     }
     const option = background?.catalogId !== undefined && custom ? await this.option(background.catalogId) : null;
-    const short = option && custom && pcCustomPartIssue(custom, stored?.background?.catalogId === option.id ? stored.background.custom : undefined, option);
+    // The quotas follow the package the background selects (14b-R5).
+    const short = option && custom && pcCustomPartIssue(custom, stored?.background?.catalogId === option.id ? stored.background.custom : undefined, option,
+      background?.choices ?? []);
     if (short) throw buildIssue(`build.background.custom.${short.part}`, short.message);
     // A skill or tool the build's other sources still give stays when a part goes (p4e-R3): they are read only then.
     const others = pcBackgroundCustomTakes(stored, state.build) ? await this.otherGrants(state.build) : NO_OTHER_GRANTS;
