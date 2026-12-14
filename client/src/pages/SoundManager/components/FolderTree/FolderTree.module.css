@@ -1,4 +1,5 @@
 .search {
+  width: auto;
   flex: none;
   margin: var(--spacing-sm);
 }
