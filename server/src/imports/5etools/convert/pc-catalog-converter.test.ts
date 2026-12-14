@@ -1637,3 +1637,33 @@ describe("restricted training by catalog key (02-R10)", () => {
     expect(unsupported.filter(issue => issue.label === rogue.key)).toEqual([]);
   });
 });
+
+describe("exclusive and linked feat increases", () => {
+  const from = ["str", "dex", "con", "int", "wis", "cha"];
+  const feat = [
+    { name: "Ability Score Improvement", source: "XPHB", ability: [
+      { choose: { from, amount: 2 }, hidden: true }, { choose: { from, count: 2 }, hidden: true },
+    ] },
+    ...["PHB", "XPHB"].map(source => ({ name: "Resilient", source,
+      ability: [{ choose: { from, amount: 1 } }], savingThrowProficiencies: [{ choose: { from } }],
+    })),
+    { name: "Potent Dragonmark", source: "EFA", ability: [{ choose: { from, amount: 1 } }] },
+    { name: "Boon of Fortitude", source: "XPHB", ability: [{ choose: { from }, max: 30 }] },
+  ].map(entry => ({ ...entry, entries: [entry.name] }));
+  const plan = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), feats: { feat } }, createSourceFilter({ exclude: [], includeReprinted: true }));
+
+  test("ASI offers one distribution capped at 20 while an epic boon can reach 30", () => {
+    expect(plan.invalid).toEqual([]);
+    expect(byName(plan.rows, "Ability Score Improvement", "feat").content.choices).toEqual([
+      expect.objectContaining({ kind: "weightedAbility", distributions: [[2], [1, 1]], ceiling: 20, values: expect.arrayContaining([expect.objectContaining({ value: "con" })]) }),
+    ]);
+    expect(byName(plan.rows, "Boon of Fortitude").content.choices).toMatchObject([{ kind: "ability", ceiling: 30 }]);
+    expect(byName(plan.rows, "Potent Dragonmark").content.choices).toMatchObject([{ kind: "ability", key: "dragonmark-ability", ceiling: 20 }]);
+  });
+
+  test.each([["XPHB", "untrained"], ["PHB", "any"]])("Resilient (%s) asks once for both benefits", (source, linkedSave) => {
+    const resilient = plan.rows.find(row => row.name === "Resilient" && row.source === source);
+    expect(resilient?.content.choices).toMatchObject([{ kind: "ability", linkedSave, count: 1, amount: 1, ceiling: 20 }]);
+    expect(resilient?.content.metadata.proficiencies).toBeUndefined();
+  });
+});

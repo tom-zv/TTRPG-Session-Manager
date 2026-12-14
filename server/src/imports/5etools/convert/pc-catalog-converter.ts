@@ -442,13 +442,32 @@ function valuesOf(list: string[], names?: Readonly<Record<string, string>>): PcC
   return uniqueBy(list.map(value => ({ value, label: names?.[value] ?? titleLabel(value) })), option => option.value);
 }
 
+function resilientSave(raw: UpstreamRecord, row: PcCatalogImportRow) {
+  if (!records(raw.ability).some(entry => isRecord(entry.choose))) return undefined;
+  if (row.key === "feat:resilient|xphb") return "untrained";
+  if (row.key === "feat:resilient|phb") return "any";
+  return undefined;
+}
+
 function abilityChoices(raw: UpstreamRecord, context: NormalizeContext): void {
   const { row } = context;
+  if (row.key === "feat:ability score improvement|xphb") {
+    // The two unweighted forms on this feat are alternatives, just like a background's weighted ones.
+    row.content.choices.push({
+      kind: "weightedAbility", key: "ability-1", label: "Ability score increases", values: valuesOf(Object.keys(ABILITY_NAMES), ABILITY_NAMES),
+      distributions: [[2], [1, 1]], ceiling: 20,
+    });
+    return;
+  }
+  const linkedSave = resilientSave(raw, row);
+  const dragonmark = row.key === "feat:potent dragonmark|efa";
   const weighted = new Map<string, Extract<PcCatalogChoice, { kind: "weightedAbility" }>>();
   const fixed: NonNullable<PcCatalogMetadata["abilityIncreases"]> = [];
   records(raw.ability).forEach((entry, index) => {
     const choice = isRecord(entry.choose) ? entry.choose : undefined;
-    const key = `ability-${index + 1}`;
+    const key = dragonmark ? "dragonmark-ability" : `ability-${index + 1}`;
+    const ceiling = linkedSave || dragonmark ? 20 : integer(entry.max, 1, 30);
+    const limit = ceiling ? { ceiling } : {};
     if (choice) {
       const distribution = isRecord(choice.weighted) ? choice.weighted : undefined;
       const from = strings((distribution ?? choice).from).filter(value => Object.hasOwn(ABILITY_NAMES, value));
@@ -463,7 +482,7 @@ function abilityChoices(raw: UpstreamRecord, context: NormalizeContext): void {
         if (existing) existing.distributions.push(weights);
         else {
           const definition: Extract<PcCatalogChoice, { kind: "weightedAbility" }> = {
-            kind: "weightedAbility", key, label: "Ability score increases", values: valuesOf(from, ABILITY_NAMES), distributions: [weights],
+            kind: "weightedAbility", key, label: "Ability score increases", values: valuesOf(from, ABILITY_NAMES), distributions: [weights], ...limit,
           };
           weighted.set(group, definition);
           row.content.choices.push(definition);
@@ -471,11 +490,14 @@ function abilityChoices(raw: UpstreamRecord, context: NormalizeContext): void {
       } else {
         const count = integer(choice.count) ?? 1;
         if (from.length < count) context.unsupported("Unsupported ability choice.");
-        else row.content.choices.push({ kind: "ability", key, label: "Ability score increase", count, values: valuesOf(from, ABILITY_NAMES), amount: integer(choice.amount, 1, 30) ?? 1 });
+        else row.content.choices.push({
+          kind: "ability", key, label: linkedSave ? "Ability score and saving throw proficiency" : dragonmark ? "Dragonmark spellcasting ability" : "Ability score increase",
+          count, values: valuesOf(from, ABILITY_NAMES), amount: integer(choice.amount, 1, 30) ?? 1, ...limit, ...(linkedSave ? { linkedSave } : {}),
+        });
       }
     }
     for (const [ability, amount] of Object.entries(entry)) {
-      if (Object.hasOwn(ABILITY_NAMES, ability) && typeof amount === "number" && Number.isInteger(amount)) fixed.push({ ability, amount });
+      if (Object.hasOwn(ABILITY_NAMES, ability) && typeof amount === "number" && Number.isInteger(amount)) fixed.push({ ability, amount, ...limit });
     }
   });
   if (fixed.length) row.content.metadata.abilityIncreases = fixed;
@@ -551,6 +573,7 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
       proficiencies.push(...CURATED_LANGUAGES[context.row.key](context));
       continue;
     }
+    if (kind === "save" && !phase && resilientSave(raw, context.row)) continue;
     const entries = asArray(raw[field] ?? raw[alternate]);
     // Upstream lists alternatives as separate entries ("artisan's tools or a musical instrument"): one pick over their union.
     const anyPick = (entry: unknown): [string, number] | undefined => {
