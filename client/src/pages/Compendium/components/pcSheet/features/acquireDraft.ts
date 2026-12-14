@@ -301,7 +301,7 @@ export function previewAcquire(
       }
       const spells = new Map(group.flatMap(({ key, apply }) => apply?.kind === "spell"
         ? [[key, { name: apply.spell.name, level: 1, ...(apply.spell.spellId !== undefined ? { spellId: apply.spell.spellId } : {}) } as Omit<PcSpell, "id" | "availability">] as const] : []));
-      const next = applyAcquireLines(option, { ...context, build, entity: { ...base.entity, ...entity } }, group, { options, spells, newId: prefix => `preview-${prefix}-${++ids}` });
+      const next = applyAcquireLines(option, { ...context, build, entity: { ...base.entity, ...entity } }, group, { options, spells, newId: prefix => `preview-${prefix}-${++ids}`, stored: base.previous });
       build = next.build;
       entity = { abilityScores: next.entity.abilityScores, speeds: next.entity.speeds, senses: next.entity.senses };
       if (depth >= MAX_DEPTH) continue;

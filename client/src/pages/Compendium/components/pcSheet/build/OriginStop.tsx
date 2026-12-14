@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useMemo, useState } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureId, PcCustomNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { applyPcBackgroundCustom, PC_KIND_CATEGORY, pcBackgroundGrantCounts, pcBuildOrigin, pcChoiceReplacedByCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureChoice, PcFeatureId, PcCustomNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { applyPcBackgroundCustom, isPcBranchChoice, PC_KIND_CATEGORY, pcBackgroundGrantCounts, pcBuildOrigin, pcChoiceReplacedByCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -184,9 +184,12 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   // The background's custom parts: stored, or as switched and answered here.
   const storedCustom = useMemo(() => customDraftOf(previous.background?.custom, previous), [previous]);
   const customDraft = state.custom ?? (previous.background ? storedCustom : {});
-  // The quotas follow the package the held background selects (14b-R5).
+  // The quotas follow the package the background selects (14b-R5): one drafted here before it is saved, else the held one.
   const heldAnswers = backgroundOption && previous.background?.catalogId === backgroundOption.id ? previous.background.choices : undefined;
-  const grantCounts = pcBackgroundGrantCounts(backgroundOption, heldAnswers);
+  const draftedPackages = Object.entries((backgroundOption && state.answers.choices[String(backgroundOption.id)]) ?? {})
+    .flatMap(([key, entry]): PcFeatureChoice[] => isPcBranchChoice(key) && entry.picks[0] ? [{ key, selections: [entry.picks[0]] }] : []);
+  const packageAnswers = [...draftedPackages, ...heldAnswers ?? []];
+  const grantCounts = pcBackgroundGrantCounts(backgroundOption, packageAnswers);
   const { custom, problem: customProblem } = background
     ? customOf(customDraft, typedBackground, grantCounts, previous.background?.custom) : {};
   const customChanged = background !== undefined && !sameJson(background.custom, custom);
@@ -536,7 +539,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const heldBackground = previous.background ? backgroundIncreases(previous, details.options) : undefined;
   const customScores = heldBackground ? mapScores(ability => before[ability] - heldBackground[ability]) : before;
   const customRows = background ? customDecisions({
-    draft: customDraft, onChange: next => update({ custom: next }), option: backgroundOption, scores: customScores, typed: typedBackground, held: heldBesides(previous, backgroundOption), answers: heldAnswers,
+    draft: customDraft, onChange: next => update({ custom: next }), option: backgroundOption, scores: customScores, typed: typedBackground, held: heldBesides(previous, backgroundOption), answers: packageAnswers,
     loaded: [...details.options.values(), ...otherOptions.values()], toolItems,
     newFeatId: () => newLocalId("feature") as PcFeatureId, disabled: command.locked,
   }) : [];

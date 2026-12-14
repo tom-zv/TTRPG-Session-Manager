@@ -134,7 +134,10 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       if (entry.subclass) entry.subclass = await retained(entry.subclass);
     }
     // An owner or answer the save dropped outside a change plan releases the training it gave (02-R5).
-    let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: lowered });
+    // A package this save's acquisition of the background answers sets the custom quotas (14b-R5); the acquisition judges it.
+    const drafted = resolved.background?.catalogId === undefined ? []
+      : (save.acquire ?? []).filter(request => request.optionId === resolved.background?.catalogId).flatMap(request => request.selections ?? []);
+    let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: lowered }, drafted);
     state = await resolver.releasedIncreases(state, decrease);
     for (const [index, request] of (save.acquire ?? []).entries()) {
       const moved = requested.levels?.find(record => record.classId === request.classId
@@ -331,6 +334,12 @@ async function refreshOrigin(
       state = pcReleaseAbilityAnswers(state, command.originRef, held, option, dropped);
     }
     resolver.useStored(build);
+    // A package's pick the refresh no longer names, as the catalog holds it now, goes by the removal rules, with the
+    // points and training it gave; a hidden pick, an edited copy and an independent copy stay (14b-R1, R12).
+    if (build && held && option && isPcBuildOriginRef(command.originRef)) {
+      const displaced = await resolver.withoutDisplaced(state, command.originRef, option);
+      if (displaced !== state) state = { ...displaced, build: await resolver.released(build, displaced.build) };
+    }
     if (command.keys?.length) {
       if (kind === "pool" || kind === "spellSource") throw new ValidationError("Invalid command.", [{ path: "keys", message: "Add lines through the option itself." }]);
       state = await resolver.acquire(state, {

@@ -799,6 +799,41 @@ describe("a Customize switch takes effect at once (F2)", () => {
     expect(request?.keys.some(key => key.includes(":feature:"))).toBe(false);
   });
 
+  test("14b-R5: a house drafted before the first save sets Other proficiencies' quota: Cannith's two tools save, and the house is still asked and sent", async () => {
+    const user = userEvent.setup();
+    const tool = (label: string, house: string) => ({ kind: "tool" as const, value: label.toLowerCase(), label, branch: { groupId: "house", alternativeId: house } });
+    const agent: PcCatalogOptionDetail = {
+      id: 90, kind: "background", name: "House Agent", source: "ERLW", origin: "imported", edition: "2014", sections: [{ text: "A house's agent." }],
+      metadata: {
+        groups: [{ id: "house", label: "Your house", alternatives: [{ id: "cannith", label: "Cannith" }, { id: "lyrandar", label: "Lyrandar" }] }],
+        proficiencies: [{ kind: "skill", value: "investigation", label: "Investigation" }, tool("Alchemist's Supplies", "cannith"), tool("Tinker's Tools", "cannith"),
+          tool("Navigator's Tools", "lyrandar"), tool("Vehicles (Air)", "lyrandar"), tool("Vehicles (Water)", "lyrandar")],
+      },
+      choices: [], references: [],
+    };
+    const { stop, recorder } = renderOrigin({}, undefined, [agent]);
+    await choose(user, stop, "Background", "House Agent");
+    await focusOn(user, stop, "Your house");
+    await user.click(decision(stop, "Your house").getByRole("button", { name: /^Cannith/ }));
+    await switchOn(user, stop, /Other proficiencies/);
+    expect(stop.getByRole("listitem", { name: "Your house" })).toBeVisible();
+    await focusOn(user, stop, "Skill proficiencies");
+    await user.click(decision(stop, "Skill proficiencies").getByRole("button", { name: /^Athletics/ }));
+    await focusOn(user, stop, "Tool proficiencies");
+    const tools = decision(stop, "Tool proficiencies");
+    for (const name of ["Forgery Kit", "Lute"]) {
+      await user.type(tools.getByRole("textbox", { name: "Not listed" }), name);
+      await user.click(tools.getByRole("button", { name: "Add" }));
+    }
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background?.custom).toEqual({ skills: ["athletics"], tools: ["Forgery Kit", "Lute"] });
+    const request = save.acquire?.find(entry => entry.optionId === agent.id);
+    expect(request?.selections).toEqual([{ key: "branch.house", selections: [expect.objectContaining({ key: "cannith" })] }]);
+    expect(request?.keys.some(key => key.includes(":training:"))).toBe(false);
+  });
+
   test("p4-U6: Any ability takes the place of the background's own increases row", async () => {
     const user = userEvent.setup();
     const { stop } = renderOrigin({}, undefined, [busker, streetMusician]);

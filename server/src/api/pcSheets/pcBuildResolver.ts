@@ -14,7 +14,7 @@ import {
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
-  isPcBranchChoice, pcChoiceDefinition, pcDisplacedFeatures, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
+  isPcBranchChoice, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -179,6 +179,7 @@ function withOwnedScaling(pool: PcPoolDefinition, previous: PcPoolDefinition | u
  */
 export class BuildResolver {
   private readonly cache = new Map<number, Promise<PcCatalogOptionDetail | null>>();
+  private readonly owned = new Map<number, Promise<PcCatalogOptionDetail | null>>();
   private scope: LinkScope = { options: new Map(), spells: new Set() };
   /** The stored build of the save or command being resolved (`useStored`): which acquisitions are new. */
   private stored: PcBuild | null | undefined;
@@ -208,8 +209,42 @@ export class BuildResolver {
    */
   private branchDetail(option: PcCatalogOptionDetail): Promise<PcCatalogOptionDetail> {
     if (!option.metadata.groups?.length) return Promise.resolve(option);
-    return readPcCatalogOption({ campaignId: this.viewer.campaignId, optionId: option.id, includeHidden: true }, this.connection)
-      .then(detail => detail ?? option);
+    return this.ownedDetail(option.id).then(detail => detail ?? option);
+  }
+
+  /**
+   * An option as the campaign holds it, hidden or not: the server's evidence for what a held copy of it applied, so
+   * its removal gives back its points even when the campaign hides it now (14b-R12). Read only to reconcile an owner the
+   * character holds, never to assign it, and never sent to the viewer.
+   */
+  private ownedDetail(optionId: number): Promise<PcCatalogOptionDetail | null> {
+    let found = this.owned.get(optionId);
+    if (!found) {
+      found = readPcCatalogOption({ campaignId: this.viewer.campaignId, optionId, includeHidden: true }, this.connection);
+      this.owned.set(optionId, found);
+    }
+    return found;
+  }
+
+  /**
+   * `state` without what the owner's displaced alternatives gave (`pcWithoutDisplacedBranches`), judged against the
+   * option with its hidden targets: a switched package's answers and picks, a pick given anew, and a selected package's
+   * own pick whose target the option no longer names (14b-R1). Each removed copy gives back its points by its option's
+   * full detail (R12), less the save's `decrease`.
+   */
+  async withoutDisplaced(
+    state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, option: PcCatalogOptionDetail,
+    selections: readonly PcFeatureChoice[] = [], decrease?: PcScoreDecrease,
+  ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+    if (!option.metadata.groups?.length) return state;
+    const full = await this.branchDetail(option);
+    const selected = pcSelectedBranches(full, selections, pcOriginAt(state.build, owner)?.choices ?? []);
+    const options = new Map<number, PcCatalogOptionDetail>();
+    for (const feature of pcDisplacedFeatures(state.build, owner, full, selected, selections, true)) {
+      const detail = feature.source.catalogId === undefined ? null : await this.ownedDetail(feature.source.catalogId);
+      if (detail) options.set(detail.id, detail);
+    }
+    return pcWithoutDisplacedBranches(state, owner, full, selected, { answers: selections, options, decrease, full: true });
   }
 
   async require(optionId: number, path: string, kinds?: readonly PcCatalogKind[]): Promise<PcCatalogOptionDetail> {
@@ -305,7 +340,9 @@ export class BuildResolver {
    * the save's acquire lines, as the client's preview applies them. Their rule (+2/+1 or +1/+1/+1 on different
    * abilities, a feat of the build) is refused on its path.
    */
-  async backgroundCustom(stored: PcBuild | null, state: { build: PcBuild; entity: PcAcquireEntity }): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+  async backgroundCustom(
+    stored: PcBuild | null, state: { build: PcBuild; entity: PcAcquireEntity }, drafted: readonly PcFeatureChoice[] = [],
+  ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
     const background = state.build.background;
     const custom = background?.custom;
     if (!custom && !stored?.background?.custom) return state;
@@ -315,9 +352,11 @@ export class BuildResolver {
       throw buildIssue("build.background.custom.feat", "Change this feat at Origin: Background › Customize.");
     }
     const option = background?.catalogId !== undefined && custom ? await this.option(background.catalogId) : null;
-    // The quotas follow the package the background selects (14b-R5).
+    // The quotas follow the package the background selects (14b-R5): one this save's acquisition answers (`drafted`,
+    // judged there), else the stored one.
+    const packages = drafted.filter(answer => isPcBranchChoice(answer.key));
     const short = option && custom && pcCustomPartIssue(custom, stored?.background?.catalogId === option.id ? stored.background.custom : undefined, option,
-      background?.choices ?? []);
+      [...packages, ...background?.choices ?? []]);
     if (short) throw buildIssue(`build.background.custom.${short.part}`, short.message);
     // A skill or tool the build's other sources still give stays when a part goes (p4e-R3): they are read only then.
     const others = pcBackgroundCustomTakes(stored, state.build) ? await this.otherGrants(state.build) : NO_OTHER_GRANTS;
@@ -510,6 +549,17 @@ export class BuildResolver {
     const issues: PcFieldIssue[] = [];
     const dropped: PcFeatureChoice[] = [];
     for (const choice of stored) {
+      // A package answer stays while its alternative does, even when the campaign hides that package's targets now (14b-R1).
+      if (isPcBranchChoice(choice.key)) {
+        const group = (await this.branchDetail(detail)).metadata.groups?.find(entry => `branch.${entry.id}` === choice.key);
+        if (group?.alternatives.some(alternative => alternative.id === choice.selections[0]?.key)) {
+          choices.push(choice);
+          continue;
+        }
+        dropped.push(choice);
+        issues.push({ field: `choices.${choice.key}`, message: `${group?.label ?? "A choice"} no longer fits and was removed: ${choice.selections.map(selection => selection.label).join(", ") || "no selection"}.` });
+        continue;
+      }
       const judged: PcFeatureChoiceSelection[] = [];
       for (const selection of choice.selections) {
         const hidden = selection.catalogId !== undefined ? !await this.option(selection.catalogId)
@@ -653,14 +703,7 @@ export class BuildResolver {
         // A class's, subclass's, species' or background's answers are stored on it, per choice key (10-r7). A package
         // switched gives up the answers and picks of the one it replaces, and a pick given anew its previous one, by the
         // removal rules, its points less the save's decrease (14b-R1, R2, Q39).
-        const full = await this.branchDetail(option);
-        const answered = pcWithOriginAnswers(build, owner, selections);
-        const options = new Map<number, PcCatalogOptionDetail>();
-        for (const feature of pcDisplacedFeatures(answered, owner, full, selected, selections)) {
-          const detail = feature.source.catalogId === undefined ? null : await this.option(feature.source.catalogId);
-          if (detail) options.set(detail.id, detail);
-        }
-        ({ build, entity } = pcWithoutDisplacedBranches({ build: answered, entity }, owner, full, selected, { answers: selections, options, decrease }));
+        ({ build, entity } = await this.withoutDisplaced({ build: pcWithOriginAnswers(build, owner, selections), entity }, owner, option, selections, decrease));
       }
     }
 
@@ -737,7 +780,7 @@ export class BuildResolver {
     const claimed = await this.claimed();
     const prior = pcUnownedLines(lines, new Set(added.map(line => line.key)), decided, claimed);
     // A move can grant a feature on an earlier record. Eligibility still uses the full character level.
-    const applied = applyAcquireLines(option, movedLevel ? { ...context, characterLevel: movedLevel } : context, added, { options, spells, newId: prefix => `${prefix}-${randomUUID()}` }, prior);
+    const applied = applyAcquireLines(option, movedLevel ? { ...context, characterLevel: movedLevel } : context, added, { options, spells, newId: prefix => `${prefix}-${randomUUID()}`, stored: this.stored }, prior);
     // A held value this acquisition now owns again (a reopened pick taken anew) is its line's, not a `claim.` mark's (Q39).
     const reclaimed = lines.filter(line => line.alreadyPresent && pcTrainingMark(line.apply) !== undefined && decided(line) && !prior.includes(line));
     if (owner && reclaimed.length > 0) applied.build = pcWithOwnershipMarks(applied.build, owner, [], reclaimed);
@@ -1074,6 +1117,32 @@ export class BuildResolver {
       }),
     };
     // A pick whose feature or spell the save removed no longer answers its choice, which reopens (10r7-R1).
-    return stored ? pcWithoutLostPicks(stored, linked) : linked;
+    return stored ? this.withoutLostPackages(stored, pcWithoutLostPicks(stored, linked)) : linked;
+  }
+
+  /**
+   * A package whose own pick the save gave up reopens its question (14b-R11, Q53): a feat the selected alternative made by
+   * itself (no stored answer, `from` its choice) that the build no longer holds takes the owner's `branch.<groupId>` answer
+   * with it, as a lost pick reopens its choice (10r7-R1). The owner's other answers and marks stay (Q39). Not while a
+   * custom part stands in for the pick (Another feat keeps the standard answer for Reset), nor when the save selects
+   * another alternative.
+   */
+  private async withoutLostPackages(stored: PcBuild, build: PcBuild): Promise<PcBuild> {
+    let next = build;
+    for (const { id, from, source } of stored.features) {
+      if (!from || !isPcBuildOriginRef(from.ref) || build.features.some(entry => entry.id === id && entry.source.catalogId === source.catalogId)) continue;
+      const origin = pcOriginAt(next, from.ref);
+      if (origin?.catalogId === undefined || pcOriginAt(stored, from.ref)?.catalogId !== origin.catalogId) continue;
+      const answers = (origin as PcBuildOrigin).choices ?? [];
+      const option = await this.ownedDetail(origin.catalogId);
+      const choice = option?.choices.find(entry => entry.key === from.choice);
+      const branch = choice?.branch;
+      if (!choice || !branch || !("options" in choice) || answers.some(answer => answer.key === choice.key)) continue;
+      if (origin.custom && pcReplacedByCustom(choice, origin.custom)) continue;
+      const key = `branch.${branch.groupId}`;
+      if (answers.find(answer => answer.key === key)?.selections[0]?.key !== branch.alternativeId) continue;
+      next = pcWithoutOriginAnswers(next, from.ref, new Set([key]));
+    }
+    return next;
   }
 }

@@ -101,6 +101,17 @@ export function pcWithOriginAnswers(build: PcBuild, ref: PcOriginRef, answers: r
   }));
 }
 
+/** The build with these answers of a class, subclass, species or background gone, and their `choice.<key>.` marks. */
+export function pcWithoutOriginAnswers(build: PcBuild, ref: PcOriginRef, keys: ReadonlySet<string>): PcBuild {
+  if (!isPcBuildOriginRef(ref) || keys.size === 0) return build;
+  return updateOwnerOrigin(build, ref, origin => {
+    const kept = { ...origin, applied: (origin.applied ?? []).filter(mark => !markOf(mark, keys)) };
+    if ("choices" in origin && Array.isArray(origin.choices)) Object.assign(kept, { choices: origin.choices.filter(answer => !keys.has(answer.key)) });
+    if (kept.applied.length === 0) delete (kept as PcOrigin).applied;
+    return kept;
+  });
+}
+
 /**
  * `next`, a save of `previous`, without the stored picks whose feature or spell it no longer holds (10r7-R1): a feature
  * acquired for a choice (`from`) or a spell a choice gave, removed from the build or relinked, no longer answers that choice, which
@@ -584,7 +595,8 @@ export function pcBranchChoices(option: PcCatalogOptionDetail): PcCatalogChoice[
 
 /**
  * Whether a background's custom parts stand in for everything each alternative of a group holds (14b-R6): Another feat
- * for a feat package, Other proficiencies for a house's tools. Its question is not asked and none of it is planned.
+ * for a feat package. Its question is not asked and none of it is planned. A group of skills or tools (House Agent's
+ * houses) is still asked under Other proficiencies: the package chosen sets the custom quotas (14b-R5).
  */
 function groupReplacedByCustom(option: PcCatalogOptionDetail, groupId: string, custom: PcOriginCustom | undefined): boolean {
   if (!custom) return false;
@@ -594,6 +606,7 @@ function groupReplacedByCustom(option: PcCatalogOptionDetail, groupId: string, c
   const increases = (metadata.abilityIncreases ?? []).filter(inGroup);
   const choices = option.choices.filter(inGroup);
   if ([...metadata.defenses ?? [], ...metadata.spellGroups ?? []].some(inGroup)) return false;
+  if (proficiencies.some(({ kind }) => kind === "skill" || kind === "tool") || choices.some(choice => choice.kind === "skill" || isPcToolChoice(choice))) return false;
   if (proficiencies.length + increases.length + choices.length === 0) return false;
   return proficiencies.every(({ kind }) => (kind === "skill" && custom.skills !== undefined) || (kind === "tool" && custom.tools !== undefined))
     && (increases.length === 0 || custom.abilities !== undefined)
@@ -654,18 +667,28 @@ export function pcDisplacedBranchKeys(option: PcCatalogOptionDetail, selected: R
 /**
  * The features the owner's picks made (`from`) that these answers leave behind (14b-R1): a displaced alternative's, and
  * a linked answer's previous picks when `answers` gives that answer anew without them. `option` names every choice's
- * alternative, hidden targets included, so a pick whose choice the campaign now hides is still known.
+ * alternative, hidden targets included, so a pick whose choice the campaign now hides is still known. `full`: `option`
+ * is the server's read with every target, hidden ones included, so a selected package's own pick (no stored answer)
+ * whose target the choice no longer names was replaced too (a catalog edit from one feat to another, 14b-R1).
  */
 export function pcDisplacedFeatures(
   build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>, answers: readonly PcFeatureChoice[] = [],
+  full = false,
 ): PcFeature[] {
   if (!isPcBuildOriginRef(owner) || pcOriginAt(build, owner)?.catalogId !== option.id) return [];
   const keys = pcDisplacedBranchKeys(option, selected);
   const linkedKeys = new Set(option.choices.filter(choice => PICKED_FEATURE_KINDS.has(choice.kind)).map(choice => choice.key));
+  const stored = pcOriginAt(build, owner)?.choices ?? [];
+  const retargeted = (feature: PcFeature, key: string) => {
+    const choice = full ? option.choices.find(entry => entry.key === key) : undefined;
+    return choice !== undefined && choice.branch !== undefined && inSelected(selected)(choice) && isLinkedChoice(choice)
+      && !stored.some(answer => answer.key === key) && !answers.some(answer => answer.key === key)
+      && !choice.options.some(target => target.id === feature.source.catalogId);
+  };
   return build.features.filter(feature => {
     const { from } = feature;
     if (from?.ref !== owner) return false;
-    if (keys.has(from.choice)) return true;
+    if (keys.has(from.choice) || retargeted(feature, from.choice)) return true;
     const answer = linkedKeys.has(from.choice) ? answers.find(entry => entry.key === from.choice) : undefined;
     return answer !== undefined && !answer.selections.some(pick => pick.catalogId !== undefined && pick.catalogId === feature.source.catalogId);
   });
@@ -681,13 +704,15 @@ export function pcDisplacedFeatures(
  */
 export function pcWithoutDisplacedBranches(
   state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>,
-  { answers = [], options, decrease }: { answers?: readonly PcFeatureChoice[]; options?: ReadonlyMap<number, PcCatalogOptionDetail>; decrease?: PcScoreDecrease } = {},
+  { answers = [], options, decrease, full = false }: {
+    answers?: readonly PcFeatureChoice[]; options?: ReadonlyMap<number, PcCatalogOptionDetail>; decrease?: PcScoreDecrease; full?: boolean;
+  } = {},
 ): { build: PcBuild; entity: PcAcquireEntity } {
   if (!isPcBuildOriginRef(owner)) return state;
   const origin = pcOriginAt(state.build, owner);
   if (!origin || origin.catalogId !== option.id) return state;
   const keys = pcDisplacedBranchKeys(option, selected);
-  const features = pcDisplacedFeatures(state.build, owner, option, selected, answers);
+  const features = pcDisplacedFeatures(state.build, owner, option, selected, answers, full);
   const answered = (origin.choices ?? []).some(answer => keys.has(answer.key)) || (origin.applied ?? []).some(mark => markOf(mark, keys));
   if (!answered && features.length === 0) return state;
   let build = !answered ? state.build : updateOwnerOrigin(state.build, owner, held => {
@@ -1670,6 +1695,12 @@ export interface PcAcquireData {
   /** By line key. */
   spells: ReadonlyMap<string, Omit<PcSpell, "id" | "availability">>;
   newId: (prefix: "feature" | "pool" | "source" | "spell") => string;
+  /**
+   * The build the save starts from, when known (the server's stored build, the preview's saved one). A species it held
+   * replays its lineage answer only when the chain changed (14b-R9), and records a declined increase the lineage
+   * replaces as zero points (14b-R7). Without it, every lineage answer applies and a species is judged new.
+   */
+  stored?: PcBuild | null;
 }
 
 /**
@@ -1855,13 +1886,18 @@ export function applyAcquireLines(
     build = { ...build, spellSources: replaceWhere(build.spellSources, source => ownSource(option, owner)(source) && source.ability === undefined,
       source => ({ ...source, ability })) };
   }
-  // A species taken with its lineage, or given one by its answer here, records what the lineage replaces (14b). Its
-  // increases decided here never offered the replaced ones (14b-R7).
+  // A species taken with its lineage, or given one by its answer here, records what the lineage replaces (14b). Only a
+  // species new to the stored build had its increases decided here, never offering the replaced ones (14b-R7). A held
+  // species replays an unchanged chain without effect: only an explicit refresh reads the catalog's edits (14b-R9).
   const lineageKey = option.kind === "species" ? option.choices.find(choice => choice.kind === "lineage")?.key : undefined;
   if (lineageKey !== undefined && selections?.some(answer => answer.key === lineageKey)) {
+    const held = data.stored?.species?.catalogId === option.id ? data.stored : undefined;
+    const ids = pcSpeciesLineageIds(option, build, selections);
+    const before = held ? pcSpeciesLineageIds(option, held) : undefined;
+    const changed = !before || before.length !== ids.length || before.some((id, at) => id !== ids[at]);
     const lineage = speciesLineage(option, build, selections, new Map([...context.options ?? [], ...data.options]));
-    const offered = lines.some(line => line.apply?.kind === "abilityIncrease" && line.apply.mark.startsWith("fixed."));
-    if (lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details, offered));
+    const offered = !held && lines.some(line => line.apply?.kind === "abilityIncrease" && line.apply.mark.startsWith("fixed."));
+    if (changed && lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details, offered));
   }
   return { build: withoutPoolLinks(build, lostBuiltInPools(context.build, build)), entity };
 }
@@ -2219,38 +2255,30 @@ export function applyPcBackgroundCustom(
 
   // A skill or tool another held source still gives stays (`others`). A part saved again adds only what it did not
   // have before, so a skill or tool the player took away in Details stays away (p4e-R4).
-  // Only the selected alternative of a group gave anything (14b-R5).
+  // Only the selected alternative of a group gave anything (14b-R5), and only what the background owns: a fixed grant or
+  // pick it found held or declined (`prior.`) stays the character's own.
   const held = standard && now ? inSelected(pcSelectedBranches(standard, [], now.choices ?? [])) : () => true;
+  const prior = pcPriorTraining(now);
+  const owned = (entry: PcCatalogProficiency) => standard !== undefined && !prior.has(pcLineMark(fixedLineKey(standard, entry)));
+  const ownedPick = (key: string, pick: string) => ![...prior].some(mark => mark.endsWith(`:choice.${key}.${pick}`));
   if (standard && next.skills && !was.skills) {
-    for (const { kind, value } of (standard.metadata.proficiencies ?? []).filter(held)) {
-      const skill = skillOf(value);
-      if (kind === "skill" && skill) result = withSkill(result, skill, false, others);
+    for (const entry of (standard.metadata.proficiencies ?? []).filter(held)) {
+      const skill = skillOf(entry.value);
+      if (entry.kind === "skill" && skill && owned(entry)) result = withSkill(result, skill, false, others);
     }
   }
   for (const skill of was.skills ?? []) if (!next.skills?.includes(skill)) result = withSkill(result, skill, false, others);
   for (const skill of next.skills ?? []) if (!was.skills?.includes(skill)) result = withSkill(result, skill, true);
 
   if (standard && next.tools && !was.tools) {
-    for (const { kind, label } of (standard.metadata.proficiencies ?? []).filter(held)) if (kind === "tool") result = withoutTool(result, label, others);
+    for (const entry of (standard.metadata.proficiencies ?? []).filter(held)) if (entry.kind === "tool" && owned(entry)) result = withoutTool(result, entry.label, others);
     const choices = standard.choices.filter(choice => isPcToolChoice(choice) && held(choice));
     for (const choice of choices) {
       if (choice.kind !== "proficiency") continue;
-      // The picks its stored answer names go, none another source needs.
-      const answer = now?.choices?.find(entry => entry.key === choice.key);
-      if (answer) {
-        for (const pick of answer.selections) {
-          const value = choice.values.find(entry => entry.value === pick.key);
-          if (value) result = withoutTool(result, value.label, others);
-        }
-        continue;
-      }
-      // Without one, the build keeps which values the choice gave only as tools: as many of its held values go as it asks, none another source needs.
-      let taken = 0;
-      for (const value of choice.values) {
-        if (taken >= choice.count || !holdsTool(result, value.label)) continue;
-        const after = withoutTool(result, value.label, others);
-        if (after !== result) taken++;
-        result = after;
+      // Only the picks its stored answer names go, none another source needs; an unanswered choice gave nothing (14b-R5).
+      for (const pick of now?.choices?.find(entry => entry.key === choice.key)?.selections ?? []) {
+        const value = choice.values.find(entry => entry.value === pick.key);
+        if (value && ownedPick(choice.key, pick.key)) result = withoutTool(result, value.label, others);
       }
     }
     const keys = new Set(choices.map(choice => choice.key));
