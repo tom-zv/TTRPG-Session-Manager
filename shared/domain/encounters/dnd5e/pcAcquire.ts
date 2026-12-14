@@ -10,7 +10,7 @@ import { classCasting } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { calculatePcSheet, initialPcPlayState, PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
 import {
-  PC_TRAINING_LISTS, pcFixedIdentity, pcHeldIdentity, pcHoldsExpertise, pcHoldsTraining, pcLegacyChoiceCategory, pcSkillOf,
+  PC_TRAINING_LISTS, pcFixedIdentity, pcHeldIdentity, pcHoldsExpertise, pcHoldsTraining, pcLegacyChoiceCategory, pcSaveOf, pcSkillOf,
   pcTrainingIdentity, pcTrainingKey, pcTypedFallback, pcTypedTraining, type PcTrainingCategory, type PcTrainingList,
 } from "./pcTraining.js";
 
@@ -497,11 +497,14 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: Pick<Pc
 }
 
 // ─── Training ownership ───────────────────────────────────────────────────────
-// Server-owned marks on the owning origin (design §1, 06-F003): `prior.<identity>` says the character already had
-// this training when the option was first acquired, so removing the option keeps it; `grant.<grantId>` says the
-// option gave its named fixed grant itself, so a substitute for it is not asked again.
+// Server-owned marks on the owning origin (design §1, 06-F003). `prior.<line>` names one training line of the owner's
+// plan (its key without the option ID: `skill:perception`, `training:choice.tools-2.tool:lute`) that the owner does not
+// own: the character held that value as its own (no other catalog owner claimed it) when the line was decided, or the
+// line was declined. Removing the owner keeps such a value, and the owner is no evidence for keeping it either. A line
+// applied later loses its mark. `grant.<grantId>` says the option gave its named fixed grant itself, so a substitute
+// for it is not asked again. The server writes both (`BuildResolver`); a request can neither add nor drop one.
 
-/** The ownership mark of a training line: `skill:perception`, `save:wis`, `tool:smith-s-tools`, with `expertise.` for a rank. */
+/** The identity of a training line: `skill:perception`, `save:wis`, `tool:smith-s-tools`, with `expertise.` for a rank. */
 export function pcTrainingMark(apply: PcBuildPatch | undefined): string | undefined {
   if (apply?.kind === "skill") return `${apply.rank ? "expertise." : ""}skill:${apply.skill}`;
   if (apply?.kind === "save") return `save:${apply.ability}`;
@@ -513,9 +516,108 @@ export const PC_GRANT_MARK = "grant.";
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK);
 
-/** The training an origin had before it was acquired, by mark (`pcTrainingMark`). */
+/** A plan line's key without its option ID: what a `prior.` mark names. */
+export const pcLineMark = (key: string): string => key.slice(key.indexOf(":") + 1);
+
+/** The plan lines an origin does not own (its `prior.` marks), by `pcLineMark`. */
 export const pcPriorTraining = (origin: PcOrigin | undefined): Set<string> =>
   new Set((origin?.applied ?? []).filter(mark => mark.startsWith(PC_PRIOR_MARK)).map(mark => mark.slice(PC_PRIOR_MARK.length)));
+
+/** Whether a `prior.` mark names a line of one of these choices' answers (`…:choice.<key>.…`). */
+export const isPcPriorMarkOf = (mark: string, choiceKeys: Iterable<string>): boolean =>
+  mark.startsWith(PC_PRIOR_MARK) && [...choiceKeys].some(key => mark.includes(`:choice.${key}.`));
+
+/**
+ * The training lines of one acquisition its owner does not own (design §1, 02-R1, R3): of the lines `decided` now, one
+ * the build held already that no other catalog owner claims (`claimed`, by `pcTrainingMark`), and one declined (neither
+ * held nor applied). A held value another owner claims is a second claim, owned too: it stays with either owner.
+ */
+export function pcUnownedLines(
+  lines: readonly PcAcquireLine[], applied: ReadonlySet<string>, decided: (line: PcAcquireLine) => boolean, claimed: ReadonlySet<string>,
+): PcAcquireLine[] {
+  return lines.filter(line => {
+    const identity = pcTrainingMark(line.apply);
+    if (identity === undefined || applied.has(line.key) || !decided(line)) return false;
+    return !line.alreadyPresent || !claimed.has(identity);
+  });
+}
+
+/** `build` with these lines marked `prior.` on their owner and these other lines' marks dropped (they were applied). */
+export function pcWithOwnershipMarks(build: PcBuild, owner: PcOriginRef, unowned: readonly PcAcquireLine[], owned: readonly PcAcquireLine[] = []): PcBuild {
+  const add = unowned.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`);
+  const drop = new Set(owned.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`));
+  const origin = pcOriginAt(build, owner);
+  const before = origin?.applied ?? [];
+  if (!origin || (add.every(mark => before.includes(mark)) && !before.some(mark => drop.has(mark)))) return build;
+  return updateOwnerOrigin(build, owner, held => {
+    const applied = [...new Set([...(held.applied ?? []).filter(mark => !drop.has(mark)), ...add])];
+    const next: typeof held = { ...held, applied };
+    if (applied.length === 0) delete next.applied;
+    return next;
+  });
+}
+
+/** An owner of training on the build: a class, subclass, species, background or feature, with its stored answers. */
+export interface PcTrainingOwner {
+  ref: PcOriginRef;
+  origin: PcOrigin;
+  classId?: PcClassId;
+  featureId?: PcFeatureId;
+  selections: PcFeatureChoice[];
+}
+
+export function pcTrainingOwners(build: PcBuild): PcTrainingOwner[] {
+  return [
+    ...build.classes.flatMap(entry => [
+      { ref: `class:${entry.id}` as const, origin: entry.origin, classId: entry.id, selections: entry.origin.choices ?? [] },
+      ...(entry.subclass ? [{ ref: `subclass:${entry.id}` as const, origin: entry.subclass, classId: entry.id, selections: entry.subclass.choices ?? [] }] : []),
+    ]),
+    ...(build.species ? [{ ref: "species" as const, origin: build.species, selections: build.species.choices ?? [] }] : []),
+    ...(build.background ? [{ ref: "background" as const, origin: build.background, selections: build.background.choices ?? [] }] : []),
+    ...build.features.map(feature => ({
+      ref: `feature:${feature.id}` as const, origin: feature.source, featureId: feature.id, selections: feature.choices,
+      ...(feature.classId !== undefined ? { classId: feature.classId } : {}),
+    })),
+  ];
+}
+
+/** The catalog options `pcTrainingClaims` reads: every linked owner's. */
+export const pcTrainingOwnerIds = (build: PcBuild): number[] =>
+  [...new Set(pcTrainingOwners(build).flatMap(owner => owner.origin.catalogId ?? []))];
+
+/**
+ * The training the build's owners claim (design §1): each linked owner's reached plan lines with its stored answers, but
+ * the lines it marks `prior.`, and a background's custom skills and tools, by `pcTrainingMark` (`skill:perception`,
+ * `expertise.skill:stealth`, `save:wis`, `tool:lute`). `only` limits the owners read. `incomplete` when an owner's
+ * option is not in `options`.
+ */
+export function pcTrainingClaims(
+  build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>, only?: (owner: PcTrainingOwner) => boolean,
+): { identities: Set<string>; incomplete: boolean } {
+  const identities = new Set<string>();
+  let incomplete = false;
+  const characterLevel = Math.max(1, build.classes.reduce((sum, entry) => sum + entry.level, 0));
+  if (!only || (build.background && only(pcTrainingOwners(build).find(owner => owner.ref === "background")!))) {
+    build.background?.custom?.skills?.forEach(skill => identities.add(`skill:${skill}`));
+    build.background?.custom?.tools?.forEach(tool => identities.add(pcTrainingIdentity("tool", tool)));
+  }
+  for (const owner of pcTrainingOwners(build)) {
+    const { origin, classId, featureId, selections } = owner;
+    if (origin.catalogId === undefined || (only && !only(owner))) continue;
+    const option = options.get(origin.catalogId);
+    if (!option) {
+      incomplete = true;
+      continue;
+    }
+    const prior = pcPriorTraining(origin);
+    const { lines } = resolveAcquirePlan(option, { build, characterLevel, classId, featureId, selections, answered: true });
+    for (const { key, apply } of lines) {
+      const identity = pcTrainingMark(apply);
+      if (identity !== undefined && !prior.has(pcLineMark(key))) identities.add(identity);
+    }
+  }
+  return { identities, incomplete };
+}
 
 /** The fixed proficiency a substitute choice names by `grantId`. */
 function substitutePrimary(option: PcCatalogOptionDetail, grantId: string): PcCatalogProficiency | undefined {
@@ -615,10 +717,11 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   // Saving throws and full proficiencies come from the starting class only.
   const starting = isStartingClass(option, build, entry);
-  const addSave = (value: string, detail = value) => {
-    const ability = abilityOf(value);
+  // A saving throw names its exact code or ability, and keeps the level it arrives at, as every other line (02-R3, R12).
+  const addSave = (value: string, detail = value, level?: number) => {
+    const ability = pcSaveOf(value);
     if (ability) add("save", detail, `${ability.toUpperCase()} saving throws`, {
-      apply: { kind: "save", ability }, present: ["proficient", "expertise"].includes(build.saves[ability]?.rank ?? ""),
+      apply: { kind: "save", ability }, present: ["proficient", "expertise"].includes(build.saves[ability]?.rank ?? ""), level,
     });
   };
   const addSkill = (value: string, detail = value, level?: number) => {
@@ -630,15 +733,16 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const addExpertise = (skill: PcSkill, detail: string, level?: number) => add("skill", detail, `${titleCase(skill)} Expertise`, {
     apply: { kind: "skill", skill, rank: "expertise" }, present: build.skills[skill]?.rank === "expertise", level,
   });
-  const addTraining = (list: PcTrainingList, value: string, detail: string, level?: number, rank?: "expertise") => add("training", detail, rank ? `${value} Expertise` : value, {
+  /** `value` is the name written to the list; `key` the value's stable key when it has one (a typed answer), which identifies it. */
+  const addTraining = (list: PcTrainingList, value: string, detail: string, level?: number, rank?: "expertise", key = value) => add("training", detail, rank ? `${value} Expertise` : value, {
     apply: { kind: "training", list, value, ...(rank ? { rank } : {}) },
-    present: rank ? list === "tools" && pcHoldsExpertise(build, "tool", value)
-      : build.training[list].some(known => pcHeldIdentity(list, known) === pcHeldIdentity(list, value)),
+    present: rank ? list === "tools" && pcHoldsExpertise(build, "tool", key)
+      : build.training[list].some(known => pcHeldIdentity(list, known) === pcHeldIdentity(list, key)),
     level,
   });
   /** One training value into its destination, at its rank (Expertise after the proficiency). */
   const addTo = (category: PcTrainingCategory, value: string, label: string, detail: string, level?: number, rank?: PcCatalogProficiency["rank"]) => {
-    if (category === "save") return addSave(value, detail);
+    if (category === "save") return addSave(value, detail, level);
     if (category === "skill") {
       const skill = skillOf(value);
       if (!skill) return;
@@ -647,8 +751,8 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       return;
     }
     const list = PC_TRAINING_LISTS[category];
-    if (rank !== "expertise" || !grantedInPlan("tool", label)) addTraining(list, label, detail, level);
-    if (rank === "expertise" && category === "tool") addTraining(list, label, `${detail}.expertise`, level, "expertise");
+    if (rank !== "expertise" || !grantedInPlan("tool", value)) addTraining(list, label, detail, level, undefined, value);
+    if (rank === "expertise" && category === "tool") addTraining(list, label, `${detail}.expertise`, level, "expertise", value);
   };
   /** Whether an earlier line of this plan gives this training (a fixed grant before the choice that needs it). */
   const grantedInPlan = (category: PcTrainingCategory, value: string) => {
@@ -750,11 +854,38 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     if (choice.kind === "spell" && !spellChoices.includes(choice)) continue;
     let picks = selectionsOf(choice, selections);
     const at = (value: string | number) => `choice.${choice.key}.${value}`;
+    /**
+     * A typed value's pick, by one rule for skill and proficiency choices (design §2, 02-R7, R11): only a real eligible
+     * answer counts, judged before this answer with what the plan gave earlier, and compared by its stable key, never its
+     * label. An answer already taken made its own value held, so only a new one is judged on what the character holds.
+     */
+    const takeTyped = (pick: PcFeatureChoiceSelection, value: PcCatalogValue, typed: { category: PcTrainingCategory; key: string }) => {
+      const identity = pcTrainingIdentity(typed.category, typed.key);
+      const judged = !context.answered;
+      const has = holds(typed.category, typed.key);
+      if (judged && value.eligibility === "untrained" && has) return false;
+      if ((value.eligibility === "proficient" || value.rank === "expertise") && !has) return false;
+      if (judged && value.rank === "expertise" && pcHoldsExpertise(build, typed.category, typed.key)) return false;
+      if (primary) {
+        // A substitute is a different value than its primary, untrained, and fills one slot.
+        if (identity === pcFixedIdentity(primary) || (judged && has) || substitutes.has(identity)) return false;
+        substitutes.add(identity);
+      }
+      addTo(typed.category, typed.key, value.label, at(pick.key), choice.level, value.rank === "expertise" ? "expertise" : undefined);
+      return true;
+    };
     let kind: PcAcquireLine["kind"];
     switch (choice.kind) {
       case "skill":
         kind = "skill";
-        picks.forEach(pick => addSkill(pick.key, at(pick.key), choice.level));
+        picks = picks.filter(pick => {
+          const value = choice.values.find(entry => entry.value === pick.key);
+          const typed = value && pcTypedTraining(value);
+          if (typed) return typed.category === "skill" && takeTyped(pick, value!, typed);
+          if (value?.category !== undefined) return false;
+          addSkill(pick.key, at(pick.key), choice.level);
+          return true;
+        });
         break;
       case "expertise": {
         kind = "skill";
@@ -771,10 +902,10 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
           if (value?.category !== undefined && !typed) return false;
           // A tool at Expertise (PHB Rogue's thieves' tools): held or given earlier in this plan, not raised already.
           if (typed?.category === "tool") {
-            const identity = pcTrainingIdentity("tool", value!.label);
-            if (!holds("tool", value!.label) || reservedTools.has(identity)) return false;
-            if (!context.answered && pcHoldsExpertise(build, "tool", value!.label)) return false;
-            addTraining("tools", value!.label, at(pick.key), choice.level, "expertise");
+            const identity = pcTrainingIdentity("tool", typed.key);
+            if (!holds("tool", typed.key) || reservedTools.has(identity)) return false;
+            if (!context.answered && pcHoldsExpertise(build, "tool", typed.key)) return false;
+            addTraining("tools", value!.label, at(pick.key), choice.level, "expertise", typed.key);
             reservedTools.add(identity);
             return true;
           }
@@ -795,26 +926,12 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
             // An older untyped value goes where its choice says: a save to saves (07-F002), anything else to its list.
             if (value?.category !== undefined || (!value && choice.values.length > 0)) return false;
             const category = pcLegacyChoiceCategory(choice) ?? "tool";
-            if (category === "save") addSave(pick.key, at(pick.key));
+            if (category === "save") addSave(pick.key, at(pick.key), choice.level);
             else if (category === "skill") addSkill(pick.key, at(pick.key), choice.level);
             else addTraining(PC_TRAINING_LISTS[category], pick.label, at(pick.key), choice.level);
             return true;
           }
-          const name = typed.category === "skill" || typed.category === "save" ? typed.key : value!.label;
-          const identity = pcTrainingIdentity(typed.category, name);
-          // Only real eligible answers count, judged before this answer and with what the plan gave earlier.
-          // An answer already taken made its own value held, so only a new one is judged on what the character holds.
-          const judged = !context.answered;
-          if (judged && value!.eligibility === "untrained" && holds(typed.category, name)) return false;
-          if ((value!.eligibility === "proficient" || value!.rank === "expertise") && !holds(typed.category, name)) return false;
-          if (judged && value!.rank === "expertise" && pcHoldsExpertise(build, typed.category, name)) return false;
-          if (primary) {
-            // A substitute is a different tool than its primary, untrained, and fills one slot.
-            if (identity === pcFixedIdentity(primary) || (judged && holds(typed.category, name)) || substitutes.has(identity)) return false;
-            substitutes.add(identity);
-          }
-          addTo(typed.category, name, value!.label, at(pick.key), choice.level, value!.rank === "expertise" ? "expertise" : undefined);
-          return true;
+          return takeTyped(pick, value!, typed);
         });
         break;
       case "ability":
@@ -887,7 +1004,7 @@ export interface PcAcquireData {
 
 /**
  * Applies confirmed plan lines in plan order. The caller has checked the keys and loaded `data` for them. `prior`: the
- * plan's training lines the character already had when the option was first acquired, recorded as `prior.` marks.
+ * plan's training lines the owner does not own (`pcUnownedLines`), recorded as `prior.` marks.
  */
 export function applyAcquireLines(
   option: PcCatalogOptionDetail, context: PcAcquireContext & { entity: PcAcquireEntity }, lines: readonly PcAcquireLine[], data: PcAcquireData,
@@ -1044,19 +1161,16 @@ export function applyAcquireLines(
       }
     }
   }
-  // Ownership marks (`pcTrainingMark`): fixed grants the option gave itself, and training the character had before.
-  const applied = new Set(lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key));
-  const marks = [
-    ...[...option.metadata.proficiencies ?? [], ...option.metadata.startingProficiencies ?? [], ...option.metadata.multiclassProficiencies ?? []]
-      .flatMap(entry => entry.grantId && applied.has(fixedLineKey(option, entry)) ? [`${PC_GRANT_MARK}${entry.grantId}`] : []),
-    ...prior.flatMap(line => {
-      const mark = pcTrainingMark(line.apply);
-      return mark ? [`${PC_PRIOR_MARK}${mark}`] : [];
-    }),
-  ];
+  // Ownership marks: fixed grants the option gave itself (`grant.`), the lines it does not own (`prior.`, `pcUnownedLines`),
+  // and no `prior.` mark on a line applied now.
+  const appliedLines = lines.filter(line => line.apply && !line.alreadyPresent);
+  const applied = new Set(appliedLines.map(line => line.key));
+  const marks = [...option.metadata.proficiencies ?? [], ...option.metadata.startingProficiencies ?? [], ...option.metadata.multiclassProficiencies ?? []]
+    .flatMap(entry => entry.grantId && applied.has(fixedLineKey(option, entry)) ? [`${PC_GRANT_MARK}${entry.grantId}`] : []);
   if (owner && marks.length > 0) {
     build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], ...marks])] }));
   }
+  if (owner) build = pcWithOwnershipMarks(build, owner, prior, appliedLines.filter(line => pcTrainingMark(line.apply) !== undefined));
   // A casting ability answered after the option's own spell source was made (its spells added before the answer) reaches
   // that source, which had none: with or without lines, so the answer alone repairs it. An ability the source holds stays.
   const answered = option.choices.some(choice => isCastingAbilityChoice(choice) && selectionsOf(choice, selections).length > 0);
@@ -1074,9 +1188,9 @@ export function applyAcquireLines(
 const refreshedOrigin = (option: PcCatalogOptionDetail, { applied, custom }: PcOrigin): PcOrigin =>
   ({ ...pcCatalogOrigin(option), ...(applied ? { applied } : {}), ...(custom ? { custom } : {}) });
 
-/** A held class, subclass, species or background at its option's current version, with its stored answers. */
-const refreshedBuildOrigin = (option: PcCatalogOptionDetail, origin: PcBuildOrigin): PcBuildOrigin =>
-  ({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: origin.catalogId === undefined ? [] : origin.choices });
+/** A held class, subclass, species or background at its option's current version, with its stored answers or the ones that still fit (`choices`). */
+const refreshedBuildOrigin = (option: PcCatalogOptionDetail, origin: PcBuildOrigin, choices?: PcFeatureChoice[]): PcBuildOrigin =>
+  ({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: origin.catalogId === undefined ? [] : choices ?? origin.choices });
 
 /** The player's own text stays in `paragraphs`, beside the new acquired text. */
 function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]): PcFeature {
@@ -1091,8 +1205,8 @@ function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, cho
 /**
  * One origin at its option's current version: its text, and for a class its Hit Die and casting. The
  * option's pools and spell sources follow, except those tied to another class. A pool the player made
- * manual keeps its number. `choices` are the feature's answers that still fit. Undefined when the
- * origin does not link this option.
+ * manual keeps its number. `choices` are the feature's or the class's, subclass's, species' or background's
+ * answers that still fit (02-R5). Undefined when the origin does not link this option.
  */
 export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
   if (pcOriginAt(build, ref)?.catalogId !== option.id) return undefined;
@@ -1126,20 +1240,20 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
   switch (kind) {
     case "class":
       return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
-        const refreshed = { ...entry, origin: refreshedBuildOrigin(option, entry.origin), hitDie: metadata.hitDie?.faces ?? entry.hitDie };
+        const refreshed = { ...entry, origin: refreshedBuildOrigin(option, entry.origin, choices), hitDie: metadata.hitDie?.faces ?? entry.hitDie };
         return !metadata.spellcasting && castsBySubclassName(entry) ? refreshed : withRules(refreshed, "spellcasting", metadata.spellcasting);
       }));
     case "subclass":
       return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
         // Checked under the old name, which can be what makes an older build cast.
         const keepsTables = !entry.rules && (!metadata.spellcasting || isCaster(withoutSubclass(entry)));
-        const subclass = entry.subclass && refreshedBuildOrigin(option, entry.subclass);
+        const subclass = entry.subclass && refreshedBuildOrigin(option, entry.subclass, choices);
         return keepsTables ? { ...entry, subclass } : withRules({ ...entry, subclass }, "subclassSpellcasting", metadata.spellcasting);
       }));
     case "species":
     case "background": {
       const held = build[kind];
-      return held ? { ...next, [kind]: refreshedBuildOrigin(option, held) } : next;
+      return held ? { ...next, [kind]: refreshedBuildOrigin(option, held, choices) } : next;
     }
     default:
       return { ...next, features: replaceWhere(build.features, feature => feature.id === id, feature => refreshedFeature(feature, option, choices ?? feature.choices)) };

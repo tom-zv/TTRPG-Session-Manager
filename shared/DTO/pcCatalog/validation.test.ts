@@ -70,6 +70,19 @@ describe("catalog effect eligibility", () => {
     expect(validatePcCatalogOption(input)).toEqual({ ok: true, value: input });
   });
 
+  test("a substitute is compared with its primary by stable key, not by the raw string (02-R11)", () => {
+    const smith = { kind: "tool", value: "smith's tools", label: "Smith's Tools", grantId: "scribe" };
+    const relabelled = { ...substitute, values: [{ ...offer, value: "tool:smith-s-tools", label: "Smithing Kit" }] };
+    expect(validatePcCatalogOption({ ...option({ proficiencies: [smith] }), choices: [relabelled] }).ok).toBe(false);
+    expect(validatePcCatalogOption({ ...option({ proficiencies: [smith] }), choices: [substitute] }).ok).toBe(true);
+  });
+
+  test("a manual fallback keeps the class context it is asked in (02-R12)", () => {
+    const fallback = { key: "starting-weapon-1-optional", label: "Firearms", kind: "manual", text: "Firearms.", training: { kind: "weapon", count: 1 }, context: "starting" };
+    expect(validatePcCatalogOption({ ...option({}), choices: [fallback] }).ok).toBe(true);
+    expect(validatePcCatalogOption({ ...option({}), choices: [{ ...fallback, context: "spellcasting" }] }).ok).toBe(false);
+  });
+
   test.each([
     ["a changed destination with the old ID", { ...training, values: [{ ...offer, value: "save:cha" }] }],
     ["an untyped value added to a typed pool", { ...training, values: [offer, { value: "ink", label: "Ink" }] }],
@@ -79,6 +92,8 @@ describe("catalog effect eligibility", () => {
     ["untrained Expertise", { ...training, values: [{ ...offer, rank: "expertise" }] }],
     ["an unknown prerequisite", { ...substitute, substituteFor: "missing" }],
     ["the same tool as its own substitute", { ...substitute, values: [{ ...offer, value: "tool:ink" }] }],
+    // 02-R11: the primary's identity, whatever the label, and an unprefixed fixed value with punctuation.
+    ["the same tool relabelled as its own substitute", { ...substitute, values: [{ ...offer, value: "tool:ink", label: "Inkwell" }] }],
     ["substitution across destinations", { ...substitute, values: [{ ...offer, category: "save", value: "save:cha" }] }],
     ["an arbitrary proficiency fallback", { key: "a", label: "A", kind: "manual", text: "A", training: { kind: "anything", count: 1 } }],
     ["a casting ability also granting a save", { ...training, kind: "ability", context: "spellcasting", linkedSave: "untrained", values: [{ value: "wis", label: "Wisdom" }] }],

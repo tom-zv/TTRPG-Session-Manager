@@ -25,8 +25,14 @@ export const pcSkillOf = (value: string | undefined): PcSkill | undefined => {
   const name = value?.trim().toLowerCase().replace(/[-_]+/g, " ");
   return (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(skill => skill === name);
 };
-export const pcSaveOf = (value: string | undefined): PcAbility | undefined =>
-  ABILITY_KEYS.find(key => key === value?.trim().toLowerCase().slice(0, 3));
+const ABILITY_NAMES: Readonly<Record<string, PcAbility>> = {
+  strength: "str", dexterity: "dex", constitution: "con", intelligence: "int", wisdom: "wis", charisma: "cha",
+};
+/** A saving throw by its exact code (`wis`) or ability name (`Wisdom`), never a word that merely starts like one ("wish"). */
+export const pcSaveOf = (value: string | undefined): PcAbility | undefined => {
+  const name = value?.trim().toLowerCase() ?? "";
+  return ABILITY_KEYS.find(key => key === name) ?? ABILITY_NAMES[name];
+};
 
 /** The stable `category:key` of a value in a category: skills keep their names, saves their ability keys. */
 export function pcTrainingIdentity(category: PcTrainingCategory, value: string): string {

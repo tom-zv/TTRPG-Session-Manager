@@ -5,8 +5,9 @@ import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeature
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
   applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
-  resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
+  pcUnownedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
 } from "./pcAcquire.js";
+import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
 const entity: DnD5eEntityDetails = {
@@ -1068,16 +1069,73 @@ describe("training by destination (02)", () => {
       expect(chosen(bard)).toEqual([]);
       expect(chosen({ ...bard, metadata: { proficiencies: [{ kind: "tool", value: "LUTE", label: "Lute", grantId: "lute" }] } })).toEqual([]);
     });
+
+    test("never offers the primary under another label: identity is the stable key (02-R11)", () => {
+      const smithing = option(68, "background", "Smith", {
+        metadata: { proficiencies: [{ kind: "tool", value: "smith's tools", label: "Smith's Tools", grantId: "smith" }] },
+        choices: [{ key: "smith-substitute", label: "Another tool", kind: "proficiency", count: 1, substituteFor: "smith", values: [
+          { ...smith, label: "Smithing Kit", eligibility: "untrained" }, { ...lute, eligibility: "untrained" },
+        ] }],
+      });
+      const build = held(smithing, { training: { armor: [], weapons: [], tools: ["Smith's Tools"], languages: [] } });
+      const lines = (value: PcCatalogValue) => resolveAcquirePlan(smithing, { build, entity, characterLevel: 3, selections: [pick("smith-substitute", value)] })
+        .lines.filter(line => line.apply && line.key.includes(":choice."));
+      expect(lines({ ...smith, label: "Smithing Kit" })).toEqual([]);
+      expect(lines(lute).map(line => line.label)).toEqual(["Lute"]);
+    });
   });
 
-  test("training the character had before the option is recorded as `prior.` on the owner", () => {
-    const elf = option(67, "background", "Keen", { metadata: { proficiencies: [{ kind: "skill", value: "perception", label: "Perception" }, { kind: "save", value: "wis", label: "Wisdom" }] } });
+  test("a typed skill choice follows the same eligibility and rank rule as a proficiency choice (02-R7)", () => {
+    const sharpen = option(69, "background", "Scholar", { choices: [
+      { key: "skill-1", label: "Sharpen a skill", kind: "skill", count: 1, values: [typed("skill", "arcana", "Arcana", { eligibility: "proficient", rank: "expertise" })] },
+    ] });
+    const selections = [pick("skill-1", arcana)];
+    expect(acquire(sharpen, held(sharpen), { selections }).build.skills.arcana?.rank ?? "none").toBe("none");
+    expect(fresh(sharpen, held(sharpen), { selections }).filter(line => line.apply && line.key.includes(":choice."))).toEqual([]);
+    expect(acquire(sharpen, held(sharpen, { skills: { arcana: { rank: "proficient" } } }), { selections }).build.skills.arcana).toEqual({ rank: "expertise" });
+    // A plain skill value of an older choice still gives the proficiency.
+    const plain = option(70, "background", "Sage", { choices: [{ key: "skill-1", label: "Skill", kind: "skill", count: 1, values: [{ value: "arcana", label: "Arcana" }] }] });
+    expect(acquire(plain, held(plain), { selections: [{ key: "skill-1", selections: [{ key: "arcana", label: "Arcana" }] }] }).build.skills.arcana).toEqual({ rank: "proficient" });
+  });
+
+  test("a saving throw is named exactly: its code or its ability, never a word starting like one (02-R12)", () => {
+    expect([pcSaveOf("wis"), pcSaveOf(" Wisdom "), pcSaveOf("wish"), pcSaveOf("wisdom saving throws")]).toEqual(["wis", "wis", undefined, undefined]);
+    expect(pcTypedFallback("save", "wish", 64)).toBeUndefined();
+    const brave = option(71, "background", "Brave", { choices: [{ key: "save-other", label: "Saving throw", kind: "manual", text: "Type it.", training: { kind: "save", count: 1 } }] });
+    expect(acquire(brave, held(brave, {}, ["choice.save-other.wish"])).build.saves).toEqual({});
+    expect(acquire(brave, held(brave, {}, ["choice.save-other.Wisdom"])).build.saves.wis?.rank).toBe("proficient");
+  });
+
+  test("a class's starting-only fallback is not asked of a multiclass character (02-R12)", () => {
+    const firearms: PcCatalogChoice = { key: "starting-weapon-2-optional", label: "Optional firearms", kind: "manual", text: "Firearms.", training: { kind: "weapon", count: 1 }, context: "starting" };
+    const tinker = option(72, "class", "Tinker", { choices: [firearms] });
+    const second = "tinker" as PcClassId;
+    const build = { ...withClass(), classes: [classOf(), { id: second, origin: pcBuildOrigin(tinker), level: 1, hitDie: 8 as const }] };
+    expect(pcAcquireChoices(tinker, { build, classId: second, characterLevel: 4 })).toEqual([]);
+    const starting = { ...initialPcBuild(entity), classes: [{ id: second, origin: pcBuildOrigin(tinker), level: 1, hitDie: 8 as const }], startingClassId: second };
+    expect(pcAcquireChoices(tinker, { build: starting, classId: second, characterLevel: 1 })).toEqual([firearms]);
+    const marked = { ...build, classes: build.classes.map(entry => entry.id === second ? { ...entry, origin: { ...entry.origin, applied: ["choice.starting-weapon-2-optional.Musket"] } } : entry) };
+    expect(resolveAcquirePlan(tinker, { build: marked, entity, classId: second, characterLevel: 4 }).lines.filter(line => line.kind === "training")).toEqual([]);
+  });
+
+  test("a held value no other owner claims, and a declined line, are marked as not the owner's; an applied line loses its mark", () => {
+    const elf = option(67, "background", "Keen", { metadata: { proficiencies: [
+      { kind: "skill", value: "perception", label: "Perception" }, { kind: "save", value: "wis", label: "Wisdom" }, { kind: "tool", value: "lute", label: "Lute" },
+    ] } });
     const build = held(elf, { skills: { perception: { rank: "proficient" } } });
     const input = { build, entity, characterLevel: 3 };
     const { lines } = resolveAcquirePlan(elf, input);
-    const applied = applyAcquireLines(elf, input, lines.filter(line => line.apply), { options: new Map(), spells: new Map(), newId: prefix => `${prefix}-1` },
-      lines.filter(line => line.alreadyPresent));
-    expect(applied.build.background?.applied).toEqual(["prior.skill:perception"]);
+    const confirmed = lines.filter(line => line.apply && !line.alreadyPresent && line.label !== "Lute");
+    const unowned = pcUnownedLines(lines, new Set(confirmed.map(line => line.key)), () => true, new Set());
+    const applied = applyAcquireLines(elf, input, confirmed, { options: new Map(), spells: new Map(), newId: prefix => `${prefix}-1` }, unowned);
+    expect(applied.build.background?.applied).toEqual(["prior.skill:perception", "prior.training:tool.lute"]);
     expect(applied.build.saves.wis?.rank).toBe("proficient");
+    // Perception another owner claims is a second claim, not the character's own.
+    expect(pcUnownedLines(lines, new Set(), line => line.label === "Perception", new Set(["skill:perception"]))).toEqual([]);
+    // Ticking the declined Lute later applies it and drops its mark.
+    const later = { ...input, build: applied.build };
+    const lute = resolveAcquirePlan(elf, later).lines.filter(line => line.label === "Lute");
+    expect(applyAcquireLines(elf, later, lute, { options: new Map(), spells: new Map(), newId: prefix => `${prefix}-2` }).build.background?.applied)
+      .toEqual(["prior.skill:perception"]);
   });
 });

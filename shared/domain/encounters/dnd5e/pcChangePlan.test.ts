@@ -7,8 +7,10 @@ import type {
   PcPoolId, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, pcTrainingMark, pcWithOriginAnswers, resolveAcquirePlan, type PcAcquireContext } from "./pcAcquire.js";
-import { outsideFeatureId, resolveChangePlan } from "./pcChangePlan.js";
+import {
+  applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, pcTrainingClaims, pcUnownedLines, pcWithOriginAnswers, resolveAcquirePlan, type PcAcquireContext,
+} from "./pcAcquire.js";
+import { answersThroughLevel, outsideFeatureId, pcWithoutReleasedTraining, resolveChangePlan } from "./pcChangePlan.js";
 import { pcTotalLevel } from "./pcLevels.js";
 import { initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
@@ -1254,14 +1256,19 @@ describe("removing training an answer gave (02)", () => {
   const catalog = new Map([astral, watch, burglar, steadfast].map(entry => [entry.id, entry]));
   const start = (patch: Partial<PcBuild> = {}): State => ({ build: withClasses([], patch), entity: ENTITY, play: initialPcPlayState() });
 
-  /** Takes an origin as a save does: training already held when it is first acquired is marked `prior.` on it. */
-  function take(detail: PcCatalogOptionDetail, state: State, selections: PcFeatureChoice[] = []): State {
+  /**
+   * Takes an origin as a save does (`BuildResolver.acquire`): a held value no other owner claims, and a declined line
+   * (`declined`), is marked `prior.` on it (`pcUnownedLines`).
+   */
+  function take(detail: PcCatalogOptionDetail, state: State, selections: PcFeatureChoice[] = [], declined: readonly string[] = []): State {
     const ref = detail.kind === "species" ? "species" : "background";
+    const claimed = pcTrainingClaims(state.build, catalog).identities;
     const build = { ...state.build, [ref]: { ...pcBuildOrigin(detail), choices: selections } };
     const input = { build, entity: state.entity, characterLevel: pcTotalLevel(build), selections };
     const { lines } = resolveAcquirePlan(detail, input);
-    const applied = applyAcquireLines(detail, input, lines.filter(line => line.apply), { options: catalog, spells: new Map(), newId: prefix => `${prefix}-${nextId += 1}` },
-      lines.filter(line => line.alreadyPresent && pcTrainingMark(line.apply) !== undefined));
+    const confirmed = lines.filter(line => line.apply && !line.alreadyPresent && !declined.includes(line.label));
+    const applied = applyAcquireLines(detail, input, confirmed, { options: catalog, spells: new Map(), newId: prefix => `${prefix}-${nextId += 1}` },
+      pcUnownedLines(lines, new Set(confirmed.map(line => line.key)), () => true, claimed));
     return { ...state, build: applied.build, entity: { ...state.entity, ...applied.entity } };
   }
 
@@ -1278,10 +1285,10 @@ describe("removing training an answer gave (02)", () => {
     (_, order) => {
       const both = order.reduce((state, detail) => take(detail, state), start());
       const [first, second] = order.map(detail => detail.kind === "species" ? "species" as const : "background" as const);
+      // The second source is a second claim: it never marked Perception as the character's own (02-R2).
+      expect(both.build[second]?.applied ?? []).not.toContain("prior.skill:perception");
       const once = applyPlan(both, plan(both, { kind: first }, catalog));
       expect(once.build.skills.perception?.rank).toBe("proficient");
-      // The answer that stays now owns Perception: its `prior.` mark went with the only earlier holder.
-      expect(once.build[second]?.applied ?? []).not.toContain("prior.skill:perception");
       const twice = plan(once, { kind: second }, catalog);
       expect(twice.build.skills.perception?.rank ?? "none").toBe("none");
       expect(labels(twice.removes, "training")).toEqual(["Perception"]);
@@ -1307,5 +1314,117 @@ describe("removing training an answer gave (02)", () => {
     expect(result.build.training.tools).toEqual([]);
     expect(result.build).not.toHaveProperty("toolExpertise");
     expect(labels(result.removes, "training")).toEqual(["Thieves' Tools", "Thieves' Tools Expertise"]);
+  });
+
+  test("a declined grant leaves a value added by hand later in place when its owner goes (02-R1)", () => {
+    const declined = take(astral, start(), [], ["Perception"]);
+    expect(declined.build.skills.perception?.rank ?? "none").toBe("none");
+    expect(declined.build.species?.applied).toEqual(["prior.skill:perception"]);
+    const byHand = { ...declined, build: { ...declined.build, skills: { ...declined.build.skills, perception: { rank: "proficient" as const } } } };
+    const result = plan(byHand, { kind: "species" }, catalog);
+    expect(result.build.skills.perception?.rank).toBe("proficient");
+    expect(labels(result.removes, "training")).toEqual([]);
+  });
+
+  test("a value the other source marked as not its own is no evidence for keeping it (02-R1)", () => {
+    // The background declined Perception, the species gave it: removing the species takes it, the background never claimed it.
+    const both = take(astral, take(watch, start(), [], ["Perception"]));
+    expect(both.build.background?.applied).toEqual(["prior.skill:perception"]);
+    expect(both.build.species?.applied ?? []).toEqual([]);
+    const result = plan(both, { kind: "species" }, catalog);
+    expect(result.build.skills.perception?.rank ?? "none").toBe("none");
+    expect(labels(result.removes, "training")).toEqual(["Perception"]);
+  });
+
+  test("a save another answer cannot be read for stays in the saved build, as the plan reports (02-R4)", () => {
+    const wis = take(steadfast, start(), [{ key: "proficiency-1", selections: [{ key: "save:wis", label: "Wisdom" }] }]);
+    const hidden = { ...wis, build: { ...wis.build, species: { ...pcBuildOrigin(option(799, "species", "Unread")), choices: [] } } };
+    const result = plan(hidden, { kind: "background" }, catalog);
+    expect(result.keeps).toContainEqual(expect.objectContaining({ what: "training", label: "WIS saving throws" }));
+    expect(result.build.saves.wis?.rank).toBe("proficient");
+  });
+
+  test("a starting class's own save keeps the save a background gave before it (02-R4)", () => {
+    const sage = option(754, "class", "Sage", { metadata: { savingThrows: ["wis"] } });
+    const withSage = new Map([...catalog, [sage.id, sage]]);
+    const wis = take(steadfast, start(), [{ key: "proficiency-1", selections: [{ key: "save:wis", label: "Wisdom" }] }]);
+    const classId = "sage" as PcClassId;
+    const build = { ...wis.build, classes: [{ id: classId, origin: pcBuildOrigin(sage), level: 1, hitDie: 8 as const }], startingClassId: classId, levels: [{ level: 1, classId, spells: [] }] };
+    expect(pcTrainingClaims(build, withSage).identities).toContain("save:wis");
+    const result = plan({ ...wis, build }, { kind: "background" }, withSage);
+    expect(result.build.saves.wis?.rank).toBe("proficient");
+    expect(result.keeps).toContainEqual(expect.objectContaining({ what: "training", label: "WIS saving throws" }));
+  });
+});
+
+// 02-R3: each award keeps its own level and ownership. A level-2 answer of a class already held by hand stays on Undo and
+// on removing the class; a save a level-2 answer gave goes with that level.
+describe("a later class award (02-R3)", () => {
+  const lute = { value: "tool:lute", label: "Lute", category: "tool" as const };
+  const minstrel = option(760, "class", "Minstrel", { choices: [
+    { key: "tool-2", label: "Choose an instrument", kind: "proficiency", level: 2, count: 1, values: [lute, { value: "tool:flute", label: "Flute", category: "tool" }] },
+    { key: "save-2", label: "Choose a saving throw", kind: "proficiency", level: 2, count: 1, values: [{ value: "save:cha", label: "Charisma", category: "save" }] },
+  ] });
+  const catalog = new Map([[minstrel.id, minstrel]]);
+  const id = "minstrel" as PcClassId;
+  const at = (level: number, patch: Partial<PcBuild> = {}): State => ({
+    build: withClasses([{ id, origin: pcBuildOrigin(minstrel), level, hitDie: 8 }], patch), entity: ENTITY, play: initialPcPlayState(),
+  });
+  const answers: PcFeatureChoice[] = [
+    { key: "tool-2", selections: [{ key: "tool:lute", label: "Lute" }] }, { key: "save-2", selections: [{ key: "save:cha", label: "Charisma" }] },
+  ];
+  /** Level 2 as a save takes it: the answers stored on the class, lines new at 2 decided, the held Lute not the class's own. */
+  function levelTwo(state: State): State {
+    const claimed = pcTrainingClaims(state.build, catalog).identities;
+    const build = pcWithOriginAnswers(state.build, `class:${id}`, answers);
+    const input = { build, entity: state.entity, classId: id, characterLevel: 2, selections: answers };
+    const { lines } = resolveAcquirePlan(minstrel, input);
+    const added = lines.filter(line => line.apply && !line.alreadyPresent);
+    const applied = applyAcquireLines(minstrel, input, added, { options: catalog, spells: new Map(), newId: prefix => `${prefix}-${nextId += 1}` },
+      pcUnownedLines(lines, new Set(added.map(line => line.key)), line => (line.level ?? 0) > 1, claimed));
+    return { ...state, build: applied.build };
+  }
+
+  test("a Lute trained by hand stays on Undo and on removing the class, and its mark goes with the award", () => {
+    const taken = levelTwo(at(2, { training: { armor: [], weapons: [], tools: ["Lute"], languages: [] } }));
+    expect(taken.build.classes[0].origin.applied).toEqual(["prior.training:choice.tool-2.tool:lute"]);
+    expect(taken.build.saves.cha?.rank).toBe("proficient");
+    const undo = plan(taken, { kind: "removeLevels", fromLevel: 2 }, catalog);
+    expect(undo.build.training.tools).toEqual(["Lute"]);
+    // The save the level-2 answer gave has its level, so it goes with that level.
+    expect(undo.build.saves.cha?.rank ?? "none").toBe("none");
+    expect(undo.build.classes[0].origin).not.toHaveProperty("applied");
+    expect(undo.build.classes[0].origin.choices).toEqual([]);
+    expect(answersThroughLevel(taken.build.classes[0].origin, minstrel, 1).applied).toBeUndefined();
+    const gone = plan(taken, { kind: "removeLevels", fromLevel: 1 }, catalog);
+    expect(gone.build.training.tools).toEqual(["Lute"]);
+  });
+
+  test("a Lute the answer gave goes on Undo, and retaking it is the class's again", () => {
+    const taken = levelTwo(at(2));
+    expect(taken.build.training.tools).toEqual(["Lute"]);
+    expect(taken.build.classes[0].origin.applied ?? []).toEqual([]);
+    const undo = applyPlan(taken, plan(taken, { kind: "removeLevels", fromLevel: 2 }, catalog));
+    expect(undo.build.training.tools).toEqual([]);
+    const again = levelTwo({ ...undo, build: { ...undo.build, classes: undo.build.classes.map(entry => ({ ...entry, level: 2 })), levels: classRecords({ id, level: 2 }) } });
+    expect(again.build.training.tools).toEqual(["Lute"]);
+    expect(plan(again, { kind: "removeLevels", fromLevel: 1 }, catalog).build.training.tools).toEqual([]);
+  });
+});
+
+describe("training an owner dropped outside a change plan (02-R5)", () => {
+  const build = (patch: Partial<PcBuild>): PcBuild => ({ ...withClasses([]), ...patch });
+  test("goes unless another owner claims it, with its Expertise", () => {
+    const held = build({
+      skills: { stealth: { rank: "expertise" }, arcana: { rank: "proficient" } }, saves: { wis: { rank: "proficient" } },
+      training: { armor: [], weapons: [], tools: ["Lute", "Smith's Tools"], languages: [] }, toolExpertise: ["Smith's Tools"],
+    });
+    const next = pcWithoutReleasedTraining(held, ["skill:stealth", "skill:arcana", "save:wis", "tool:smith-s-tools", "tool:lute"], new Set(["skill:arcana", "tool:lute"]));
+    expect(next.skills).toEqual({ stealth: { rank: "none" }, arcana: { rank: "proficient" } });
+    expect(next.saves.wis?.rank).toBe("none");
+    expect(next.training.tools).toEqual(["Lute"]);
+    expect(next).not.toHaveProperty("toolExpertise");
+    expect(pcWithoutReleasedTraining(held, ["expertise.skill:stealth"], new Set()).skills.stealth?.rank).toBe("proficient");
+    expect(pcWithoutReleasedTraining(held, ["skill:stealth"], undefined)).toBe(held);
   });
 });
