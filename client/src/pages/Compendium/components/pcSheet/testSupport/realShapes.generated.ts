@@ -1196,6 +1196,12 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "count": 1,
     "faces": 8
    },
+   "spellGroups": [
+    {
+     "id": "spells-1",
+     "label": "Spell package 1"
+    }
+   ],
    "savingThrows": [
     "dex",
     "cha"
@@ -1257,13 +1263,21 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
      "mode": "prepared",
      "name": "power word heal",
      "level": 20,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "groupId": "spells-1",
+      "levelBasis": "classLevel"
+     }
     },
     {
      "mode": "prepared",
      "name": "power word kill",
      "level": 20,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "groupId": "spells-1",
+      "levelBasis": "classLevel"
+     }
     }
    ],
    "equipmentSuggestions": [
@@ -2746,24 +2760,55 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    "senses": {
     "darkvision": 120
    },
+   "spellGroups": [
+    {
+     "id": "spells-1",
+     "label": "Spell package 1",
+     "abilityChoiceKey": "spellcasting-ability"
+    }
+   ],
    "spellSuggestions": [
     {
      "mode": "known",
      "name": "dancing lights",
      "level": 1,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "groupId": "spells-1",
+      "levelBasis": "characterLevel"
+     }
     },
     {
      "mode": "innate",
      "name": "faerie fire",
      "level": 3,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     },
     {
      "mode": "innate",
      "name": "darkness",
      "level": 5,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     }
    ]
   },
@@ -2847,18 +2892,45 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    "sizes": [
     "medium"
    ],
+   "spellGroups": [
+    {
+     "id": "spells-1",
+     "label": "Spell package 1",
+     "abilityChoiceKey": "spellcasting-ability"
+    }
+   ],
    "spellSuggestions": [
     {
      "mode": "innate",
      "name": "detect magic",
      "level": 3,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     },
     {
      "mode": "innate",
      "name": "misty step",
      "level": 5,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     }
    ]
   },
@@ -2887,6 +2959,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    {
     "key": "spells-1-known-1-_-1",
     "kind": "spell",
+    "mode": "known",
     "count": 1,
     "label": "Choose spells",
     "level": 1,
@@ -2897,6 +2970,10 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
      "classes": [
       "Wizard"
      ]
+    },
+    "spellGrant": {
+     "groupId": "spells-1",
+     "levelBasis": "characterLevel"
     }
    }
   ],
@@ -2960,24 +3037,55 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    "speeds": {
     "walk": 35
    },
+   "spellGroups": [
+    {
+     "id": "spells-1",
+     "label": "Spell package 1",
+     "abilityChoiceKey": "spellcasting-ability"
+    }
+   ],
    "spellSuggestions": [
     {
      "mode": "known",
      "name": "druidcraft",
      "level": 1,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "groupId": "spells-1",
+      "levelBasis": "characterLevel"
+     }
     },
     {
      "mode": "innate",
      "name": "longstrider",
      "level": 3,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     },
     {
      "mode": "innate",
      "name": "pass without trace",
      "level": 5,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     }
    ]
   },
@@ -3838,12 +3946,19 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "page": 66,
   "sections": [],
   "metadata": {
+   "spellGroups": [
+    {
+     "id": "spells-1",
+     "label": "Spell package 1"
+    }
+   ],
    "subclassEntryLevel": 3
   },
   "choices": [
    {
     "key": "spells-1-prepared-6-1",
     "kind": "spell",
+    "mode": "prepared",
     "count": 1,
     "label": "Choose spells",
     "level": 6,
@@ -3859,11 +3974,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
       "Druid",
       "Wizard"
      ]
+    },
+    "spellGrant": {
+     "groupId": "spells-1",
+     "levelBasis": "classLevel"
     }
    },
    {
     "key": "spells-1-prepared-6-2",
     "kind": "spell",
+    "mode": "prepared",
     "count": 1,
     "label": "Choose spells",
     "level": 6,
@@ -3879,6 +3999,10 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
       "Druid",
       "Wizard"
      ]
+    },
+    "spellGrant": {
+     "groupId": "spells-1",
+     "levelBasis": "classLevel"
     }
    }
   ],
