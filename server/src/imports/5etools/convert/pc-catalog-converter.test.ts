@@ -1630,7 +1630,7 @@ describe("restricted training by catalog key (02-R10)", () => {
       expect(shape(row(rows, `classFeature:expertise|expert sidekick|tce|${level}|tce`))).toEqual([{ kind: "expertise", key: "expertise-1", count: 2, values: expect.arrayContaining(["arcana"]) }]);
     }
     for (const key of ["subclassFeature:tools of the trade|artificer|tce|armorer|tce|3|tce", "subclassFeature:tools of the trade|artificer|efa|armorer|efa|3|efa"]) {
-      expect(row(rows, key).content.metadata.proficiencies).toContainEqual({ kind: "armor", value: "heavy", label: "Heavy" });
+      expect(row(rows, key).content.metadata.proficiencies).toContainEqual({ kind: "armor", value: "heavy", label: "Heavy", grantId: "armor-heavy" });
     }
     const protector = row(rows, "classFeature:protector|cleric|xphb|1|xphb");
     expect(protector.content.metadata.proficiencies).toEqual([{ kind: "weapon", value: "martial", label: "Martial" }, { kind: "armor", value: "heavy", label: "Heavy" }]);
@@ -1991,14 +1991,14 @@ describe("keyed feature benefits (15)", () => {
 
     const armorer = row(ARMORER);
     expect(armorer.content.metadata.proficiencies).toEqual([
-      { kind: "armor", value: "heavy", label: "Heavy" },
+      { kind: "armor", value: "heavy", label: "Heavy", grantId: "armor-heavy" },
       { kind: "tool", value: "smith's tools", label: "Smith's Tools", source: "XPHB", grantId: "tool-smith-s-tools" },
     ]);
     expect(values(armorer, "tool-instead")).toEqual(["tool:alchemist-s-supplies", "tool:woodcarver-s-tools"]);
     // TCE's printing uses the classic tool list.
     const classic = row("subclassFeature:tools of the trade|artificer|tce|armorer|tce|3|tce");
     expect(classic.content.metadata.proficiencies).toEqual([
-      { kind: "armor", value: "heavy", label: "Heavy" },
+      { kind: "armor", value: "heavy", label: "Heavy", grantId: "armor-heavy" },
       { kind: "tool", value: "smith's tools", label: "Smith's Tools", source: "PHB", grantId: "tool-smith-s-tools" },
     ]);
     expect(classic.content.choices).toMatchObject([{ substituteFor: "tool-smith-s-tools", values: [{ value: "tool:alchemist-s-supplies", item: { source: "PHB" } }] }]);
@@ -2008,7 +2008,34 @@ describe("keyed feature benefits (15)", () => {
     const ranged = row("subclassFeature:tools of the trade|artificer|efa|artillerist|efa|3|efa").content.metadata.proficiencies ?? [];
     expect(ranged.filter(entry => entry.kind === "weapon").map(entry => entry.label)).toEqual(["Blowgun", "Hand Crossbow", "Heavy Crossbow", "Longbow", "Musket", "Pistol"]);
     expect(ranged).not.toContainEqual(expect.objectContaining({ value: "martial" }));
-    expect(row("subclassFeature:battle ready|artificer|efa|battle smith|efa|3|efa").content.metadata.proficiencies).toEqual([{ kind: "weapon", value: "martial", label: "Martial" }]);
+    expect(ranged.filter(entry => entry.kind === "weapon").map(entry => entry.grantId))
+      .toEqual(["weapon-blowgun", "weapon-hand-crossbow", "weapon-heavy-crossbow", "weapon-longbow", "weapon-musket", "weapon-pistol"]);
+    expect(row("subclassFeature:battle ready|artificer|efa|battle smith|efa|3|efa").content.metadata.proficiencies)
+      .toEqual([{ kind: "weapon", value: "martial", label: "Martial", grantId: "weapon-martial" }]);
+  });
+
+  test("15-R4: every fixed training grant of the 38 keyed records, and the Armorer's heavy armor, has a stable grant ID", () => {
+    const records = Object.entries(FEATURE_BENEFITS);
+    expect(records).toHaveLength(38);
+    const named = records.flatMap(([key, benefit]) => (benefit.fixed ?? []).map(grant => [key, grant.grantId]));
+    expect(named.filter(([, grantId]) => !grantId)).toEqual([]);
+    // One ID per grant within a record, and the same grant keeps the same ID in every record that gives it.
+    for (const [key, benefit] of records) expect([key, new Set(benefit.fixed?.map(grant => grant.grantId)).size]).toEqual([key, benefit.fixed?.length ?? 0]);
+    const ids = new Map<string, string>();
+    for (const [, benefit] of records) for (const grant of benefit.fixed ?? []) {
+      const identity = `${grant.kind}:${grant.value}`;
+      expect([identity, ids.get(identity) ?? grant.grantId]).toEqual([identity, grant.grantId]);
+      ids.set(identity, grant.grantId);
+    }
+    expect([...ids].filter(([identity]) => /^(weapon:martial|armor:medium|armor:shield|skill:insight|skill:medicine)$/.test(identity)))
+      .toEqual([["weapon:martial", "weapon-martial"], ["skill:insight", "skill-insight"], ["skill:medicine", "skill-medicine"], ["armor:medium", "armor-medium"], ["armor:shield", "armor-shield"]]);
+    // The converted rows carry them, with 02's heavy armor on both Armorer rows edited in place.
+    const keyed = rows.filter(candidate => Object.hasOwn(FEATURE_BENEFITS, candidate.key));
+    const unnamed = keyed.flatMap(found => (found.content.metadata.proficiencies ?? []).filter(grant => !grant.rank && !grant.grantId).map(grant => `${found.key} ${grant.kind}:${grant.value}`));
+    expect(unnamed).toEqual([]);
+    for (const key of [ARMORER, "subclassFeature:tools of the trade|artificer|tce|armorer|tce|3|tce"]) {
+      expect(row(key).content.metadata.proficiencies?.filter(grant => grant.kind === "armor")).toEqual([{ kind: "armor", value: "heavy", label: "Heavy", grantId: "armor-heavy" }]);
+    }
   });
 
   test("Student of War adds a level-1 Fighter skill on XPHB only; Mercy, Valor and the UA Mystic by key", () => {

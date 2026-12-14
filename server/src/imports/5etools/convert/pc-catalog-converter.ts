@@ -898,7 +898,8 @@ const knowledgeSkills = (context: NormalizeContext) => {
 const sidekickExpertise = (context: NormalizeContext) => {
   context.row.content.choices.push({ kind: "expertise", key: "expertise-1", label: EXPERTISE_LABEL, count: 2, values: valuesOf(skills) });
 };
-const heavyArmor = (context: NormalizeContext) => addFixed(context, { kind: "armor", value: "heavy", label: "Heavy" });
+/** The Armorer's heavy armor, named like 15's keyed grants so a refresh that drops it releases it (15-R4). */
+const heavyArmor = (context: NormalizeContext) => addFixed(context, { kind: "armor", value: "heavy", label: "Heavy", grantId: "armor-heavy" });
 
 /**
  * One rule per audited award, keyed by catalog key, that the text reader cannot state: a restricted list, a rank, a

@@ -8,8 +8,11 @@ import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 // converter turns each entry into fixed grants, a substitute asked only when its primary was held before the
 // option (policy 1), finite picks, fixed defenses and an attunement limit, in the option's own edition.
 
-/** A fixed training grant. A `grantId` names it, so a substitute can stand in for it. */
-export type FixedTraining = Pick<PcCatalogProficiency, "kind" | "value" | "label" | "source" | "grantId">;
+/**
+ * A fixed training grant. Its `grantId` names it, so a substitute can stand in for it, and its owner's `grant.` mark records
+ * what it gave, so a refresh that drops it releases that (15-R4). Every fixed grant here has one.
+ */
+export type FixedTraining = Pick<PcCatalogProficiency, "kind" | "value" | "label" | "source"> & { grantId: string };
 
 export interface FeatureBenefit {
   fixed?: readonly FixedTraining[];
@@ -24,8 +27,10 @@ export interface FeatureBenefit {
   attunementLimit?: number;
 }
 
-const tool = (label: string, source: "XPHB" | "PHB"): FixedTraining =>
-  ({ kind: "tool", value: label.toLowerCase(), label, source, grantId: `tool-${pcTrainingKey(label)}` });
+/** `<kind>-<value key>`, as a parent grant a child replaces is named (`weapon-martial`, `skill-insight`, `tool-smith-s-tools`). */
+const fixed = (kind: "weapon" | "armor" | "skill" | "tool", label: string, source?: "XPHB" | "PHB"): FixedTraining =>
+  ({ kind, value: label.toLowerCase(), label, ...(source ? { source } : {}), grantId: `${kind}-${pcTrainingKey(label)}` });
+const tool = (label: string, source: "XPHB" | "PHB"): FixedTraining => fixed("tool", label, source);
 const save = (ability: PcAbility, label: string): FixedTraining => ({ kind: "save", value: ability, label, grantId: `save-${ability}` });
 const ALL_SAVES: readonly [PcAbility, string][] = [
   ["str", "Strength"], ["dex", "Dexterity"], ["con", "Constitution"], ["int", "Intelligence"], ["wis", "Wisdom"], ["cha", "Charisma"],
@@ -35,15 +40,15 @@ const ALL_SAVES: readonly [PcAbility, string][] = [
 const artisanTools = (...tools: FixedTraining[]): FeatureBenefit => ({
   fixed: tools,
   instead: tools.map((entry, index) => ({
-    grantId: entry.grantId!, key: tools.length > 1 ? `tool-instead-${index + 1}` : "tool-instead",
+    grantId: entry.grantId, key: tools.length > 1 ? `tool-instead-${index + 1}` : "tool-instead",
     label: `Another artisan's tool instead of ${entry.label}`, from: "anyArtisansTool",
   })),
 });
 
-const MARTIAL: FixedTraining = { kind: "weapon", value: "martial", label: "Martial" };
+const MARTIAL = fixed("weapon", "Martial");
 /** EFA Artillerist's "Martial Ranged weapons": the 2024 martial ranged weapons of the pinned items (items-base.json). */
 const MARTIAL_RANGED: FixedTraining[] = ["Blowgun", "Hand Crossbow", "Heavy Crossbow", "Longbow", "Musket", "Pistol"]
-  .map(label => ({ kind: "weapon", value: label.toLowerCase(), label, source: "XPHB" }));
+  .map(label => fixed("weapon", label, "XPHB"));
 /** XPHB Fighter's level-1 skill list (class/class-fighter.json, startingProficiencies). */
 const FIGHTER_SKILLS = ["acrobatics", "animal handling", "athletics", "history", "insight", "intimidation", "persuasion", "perception", "survival"];
 const PSYCHIC: FeatureBenefit = { defenses: [{ category: "resistances", value: "psychic" }] };
@@ -74,14 +79,14 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   },
   "subclassFeature:student of war|fighter|phb|battle master|phb|3|phb": { toolPick: TOOL_PICK },
   "subclassFeature:implements of mercy|monk|phb|mercy|tce|3|tce": {
-    fixed: [{ kind: "skill", value: "insight", label: "Insight" }, { kind: "skill", value: "medicine", label: "Medicine" }, tool("Herbalism Kit", "PHB")],
+    fixed: [fixed("skill", "Insight"), fixed("skill", "Medicine"), tool("Herbalism Kit", "PHB")],
   },
   "subclassFeature:implements of mercy|monk|xphb|mercy|xphb|3|xphb": {
-    fixed: [{ kind: "skill", value: "insight", label: "Insight" }, { kind: "skill", value: "medicine", label: "Medicine" }, tool("Herbalism Kit", "XPHB")],
+    fixed: [fixed("skill", "Insight"), fixed("skill", "Medicine"), tool("Herbalism Kit", "XPHB")],
   },
   // Valor only: the UA Mystic's Soul Knife feature of the same name is not this record.
   "subclassFeature:martial training|bard|xphb|valor|xphb|3|xphb": {
-    fixed: [MARTIAL, { kind: "armor", value: "medium", label: "Medium" }, { kind: "armor", value: "shield", label: "Shield" }],
+    fixed: [MARTIAL, fixed("armor", "Medium"), fixed("armor", "Shield")],
   },
 
   // Saving throws. A held primary save asks for another one, never a second rank.
