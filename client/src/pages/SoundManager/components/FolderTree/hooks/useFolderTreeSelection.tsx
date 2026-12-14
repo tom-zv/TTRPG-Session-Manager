@@ -8,10 +8,13 @@ import { useSelection } from "../../../../../hooks/useSelection.js";
  */
 export function useFolderTreeSelection({
   flatAudioFiles,
-  flatFolders
+  flatFolders,
+  onRefused,
 }: {
   flatAudioFiles: AudioFileUI[];
   flatFolders: Folder[];
+  /** Tells the GM why a click did not select. */
+  onRefused?: (reason: string) => void;
 }) {
   // Create file selection hook instance with circular reference to folder selection
   const fileSelection = useSelection<AudioFileUI>({
@@ -52,10 +55,14 @@ export function useFolderTreeSelection({
     [folderSelection.selectedItems]
   );
   
-  const selectedFileIds = useMemo(() => 
-    fileSelection.selectedItems.map((file) => file.id),
-    [fileSelection.selectedItems]
-  );
+  // The selection holds the file objects as they were when clicked. Read through the current
+  // files, a file removed by a scan drops out and a renamed one is dragged under its new name.
+  const selectedFiles = useMemo(() => {
+    const currentById = new Map(flatAudioFiles.map((file) => [file.id, file]));
+    return fileSelection.selectedItems.flatMap((file) => currentById.get(file.id) ?? []);
+  }, [fileSelection.selectedItems, flatAudioFiles]);
+
+  const selectedFileIds = useMemo(() => selectedFiles.map((file) => file.id), [selectedFiles]);
 
   // Selection handlers using the useSelection hook
   const handleFolderSelect = useCallback(
@@ -86,15 +93,15 @@ export function useFolderTreeSelection({
       // Check if we're adding to existing selection
       if (
         (isMultiSelect || isShiftSelect) &&
-        fileSelection.selectedItems.length > 0
+        selectedFiles.length > 0
       ) {
         // Get the type of the first selected file
-        const firstSelectedType = fileSelection.selectedItems[0].audioType;
+        const firstSelectedType = selectedFiles[0].audioType;
 
         // Only allow selection if it's the same type
         if (file.audioType !== firstSelectedType) {
           // Don't allow selection of different types
-          alert("Cannot select files of different types."); // convert to toast
+          onRefused?.("Files of different types cannot be selected together.");
           return;
         }
       }
@@ -111,11 +118,12 @@ export function useFolderTreeSelection({
         isShiftSelect
       );
     },
-    [flatAudioFiles, fileSelection]
+    [flatAudioFiles, fileSelection, selectedFiles, onRefused]
   );
 
   return {
     fileSelection,
+    selectedFiles,
     folderSelection,
     selectedFolderIds,
     selectedFileIds,

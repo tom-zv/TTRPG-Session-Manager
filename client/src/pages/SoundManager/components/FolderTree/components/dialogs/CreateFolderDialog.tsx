@@ -44,8 +44,7 @@ const CreateFolderDialog: React.FC<CreateFolderDialogProps> = ({
       onFolderCreated?.(createdFolder);
       onClose();
     } catch (error) {
-      console.error("Error creating folder:", error);
-      setError("Failed to create folder. Please try again.");
+      setError(error instanceof Error ? error.message : "Failed to create folder");
       setIsCreating(false);
     }
   };

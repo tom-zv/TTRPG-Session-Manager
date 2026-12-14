@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { 
   DropContext,
   allowDropEffect,
@@ -61,6 +61,24 @@ export function useDropTarget<T, D = unknown>({
     setDropIndex(initialIndex);
     setDestination(initialDestination);
   }, [initialIndex, initialDestination]);
+
+  // A drop that a nested target handles stops there, and a cancelled drag may end outside this
+  // element, so neither is guaranteed to reach this target's own handlers. Every drag's end
+  // resets it. The reset is deferred: this target's drop handler still needs the current index.
+  useEffect(() => {
+    if (!isDraggingOver) return;
+    let timer: number | undefined;
+    const reset = () => {
+      timer = window.setTimeout(resetDragState, 0);
+    };
+    document.addEventListener("dragend", reset, true);
+    document.addEventListener("drop", reset, true);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("dragend", reset, true);
+      document.removeEventListener("drop", reset, true);
+    };
+  }, [isDraggingOver, resetDragState]);
 
   // Get the current context values
   const getCurrentContext = useCallback(() => {

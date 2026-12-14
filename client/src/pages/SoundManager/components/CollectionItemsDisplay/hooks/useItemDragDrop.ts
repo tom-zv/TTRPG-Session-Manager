@@ -1,5 +1,5 @@
 // src/pages/SoundManager/components/CollectionItemsDisplay/hooks/useItemDragDrop.ts
-import { useRef, useState, useCallback, useEffect, useMemo } from "react";
+import { useRef, useState, useCallback, useEffect } from "react";
 import { useDragSource } from "src/hooks/useDragSource.js";
 import { useDropTarget } from "src/hooks/useDropTarget.js";
 import { useDropTargetContext } from "src/hooks/useDropTargetContext.js";
@@ -46,12 +46,23 @@ export function useItemDragDrop({
   const calculateDropIndex = useCallback((e: React.DragEvent) => {
     if (!calculateDropTarget) return undefined;
     const index = calculateDropTarget(e, effectiveRef.current);
-    if (index !== undefined && index !== targetIndex) {
-      setTargetIndex(index);
-      
-    }
+    if (index !== undefined) setTargetIndex(index);
     return index;
-  }, [targetIndex, calculateDropTarget, effectiveRef]);
+  }, [calculateDropTarget, effectiveRef]);
+
+  // The insertion marker belongs to the drag in progress. A drag that started elsewhere (the
+  // library) never reaches this list's own drag-end handler, so every drag's end clears it:
+  // a cancelled drag, a rejected drop or a drop on another target.
+  useEffect(() => {
+    if (targetIndex === undefined) return;
+    const clear = () => setTargetIndex(undefined);
+    document.addEventListener("dragend", clear, true);
+    document.addEventListener("drop", clear, true);
+    return () => {
+      document.removeEventListener("dragend", clear, true);
+      document.removeEventListener("drop", clear, true);
+    };
+  }, [targetIndex]);
 
   const dragSourceResult = useDragSource<AudioItem>({
     contentType: contentType,
@@ -112,7 +123,7 @@ export function useItemDragDrop({
   );
 
   const dropTargetResult = useDropTarget<AudioItem>({
-    acceptedTypes: ["file","macro"],  // todo accept folder
+    acceptedTypes: acceptedDropTypes,
     onItemsDropped: async (items, context) => {
       if (!isDropTarget) return;
       
@@ -121,6 +132,16 @@ export function useItemDragDrop({
       if (mode === "reorder" && updateItemPosition && items.length > 0) { 
         const sourceStartPosition = items[0].position;
         const sourceEndPosition = items[items.length - 1].position;
+
+        // The server moves the whole range from the first to the last position. A selection with
+        // gaps would drag the unselected rows between them along, so it is not moved at all.
+        const isContiguous = items.every(
+          (item, offset) => item.position === sourceStartPosition! + offset
+        );
+        if (!isContiguous) {
+          setTargetIndex(undefined);
+          return;
+        }
 
         if (sourceStartPosition! <= index! && index! <= sourceEndPosition! + 1) {
           setTargetIndex(undefined);
@@ -152,26 +173,25 @@ export function useItemDragDrop({
 
   const dropAreaProps = isDropTarget ? dropTargetResult.dropAreaProps : {};
 
-  const registrationOptions = useMemo(() => ({
-    calculateDropIndex: calculateDropIndex,
-  }), [calculateDropIndex]);
-
-  const registerHandler = useCallback(() => {
-    if (isDropTarget && dropZoneId) {
-      registerDropHandler(dropZoneId, acceptedDropTypes, handleDrop, registrationOptions);
-    }
-  }, [isDropTarget, dropZoneId, acceptedDropTypes, registerDropHandler, handleDrop, registrationOptions]);
-
-  const unregisterHandler = useCallback(() => {
-    if (isDropTarget && dropZoneId) {
-      unregisterDropHandler(dropZoneId);
-    }
-  }, [isDropTarget, dropZoneId, unregisterDropHandler]);
+  // The zone is registered once per zone id and reads the latest callbacks through a ref.
+  // Registering again on every callback change would reset the zone's state in the middle of a
+  // drag and re-render every consumer of the drop target context.
+  const latestZoneCallbacks = useRef({ handleDrop, calculateDropIndex });
+  useEffect(() => {
+    latestZoneCallbacks.current = { handleDrop, calculateDropIndex };
+  });
+  const acceptedDropTypesKey = acceptedDropTypes.join("|");
 
   useEffect(() => {
-    registerHandler();
-    return unregisterHandler;
-  }, [registerHandler, unregisterHandler]);
+    if (!isDropTarget || !dropZoneId) return;
+    registerDropHandler<AudioItem>(
+      dropZoneId,
+      acceptedDropTypesKey ? acceptedDropTypesKey.split("|") : [],
+      (items, context) => latestZoneCallbacks.current.handleDrop(items, context),
+      { calculateDropIndex: (e) => latestZoneCallbacks.current.calculateDropIndex(e) }
+    );
+    return () => unregisterDropHandler(dropZoneId);
+  }, [isDropTarget, dropZoneId, acceptedDropTypesKey, registerDropHandler, unregisterDropHandler]);
 
   return {
     targetIndex,

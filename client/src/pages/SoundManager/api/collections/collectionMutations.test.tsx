@@ -534,7 +534,7 @@ describe("A2 · useUpdateCollectionFile keeps local edits narrow and reconciles 
     });
 
     expect(caughtError).toBeInstanceOf(Error);
-    expect((caughtError as Error).message).toContain("400");
+    expect((caughtError as Error).message).toBe("A file with that name already exists");
 
     await waitFor(() => {
       const file = result.current.playlist.data?.items?.[0] as AudioFile | undefined;

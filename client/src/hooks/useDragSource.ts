@@ -60,8 +60,6 @@ export function useDragSource<T>({
         count: items.length,
       };
 
-      console.log("Drag payload:", payload);
-
       // Set the data transfer
       e.dataTransfer.setData("application/json", JSON.stringify(payload));
 
@@ -94,6 +92,7 @@ export function useDragSource<T>({
     (e: React.DragEvent) => {
       setIsDragging(false);
       e.currentTarget.classList.remove("dragging", "dragging-multi");
+      e.currentTarget.removeAttribute("data-count");
       onDragEnd?.();
     },
     [onDragEnd]

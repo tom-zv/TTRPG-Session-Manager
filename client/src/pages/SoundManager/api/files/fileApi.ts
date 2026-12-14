@@ -1,32 +1,22 @@
 import { AudioType } from "shared/audio/types.js";
 import { AudioFileUI } from "src/pages/SoundManager/components/FolderTree/types.js";
 
+import { readFailure, requestJson, send } from "src/api/request.js";
+import { bearerHeaders } from "src/api/requestHeaders.js";
+
 const API_URL = "/api/audio";
 
-export async function getAllAudioFiles(): Promise<AudioFileUI[]> {
-  try {
-    const response = await fetch(`${API_URL}/files`);
-    if (!response.ok) {
-      throw new Error(`HTTP error! Status: ${response.status}`);
-    }
-    return await response.json();
-  } catch (error) {
-    console.error("Error fetching audio files:", error);
-    throw error;
-  }
+export function getAllAudioFiles(): Promise<AudioFileUI[]> {
+  return requestJson<AudioFileUI[]>(`${API_URL}/files`, "Failed to load audio files");
 }
 
+/** The error carries the status: `audioCommands` tells a missing sound (404) from an outage by it. */
 export async function getAudioFile(id: number): Promise<AudioFileUI> {
-  try {
-    const response = await fetch(`${API_URL}/files/${id}`);
-    if (!response.ok) {
-      throw new Error(`HTTP error! Status: ${response.status}`);
-    }
-    return await response.json();
-  } catch (error) {
-    console.error(`Error fetching audio file with ID ${id}:`, error);
-    throw error;
+  const response = await send(`${API_URL}/files/${id}`);
+  if (!response.ok) {
+    throw new Error(`HTTP error! Status: ${response.status}`);
   }
+  return await response.json();
 }
 
 /**
@@ -74,14 +64,15 @@ export async function uploadAudioFiles(
     });
 
 
-    // Send request
-    const response = await fetch(`${API_URL}/files/upload`, {
+    // Not JSON: the browser sets the multipart content type itself.
+    const response = await send(`${API_URL}/files/upload`, {
       method: "POST",
       body: formData,
+      headers: bearerHeaders(),
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP error! Status: ${response.status}`);
+      throw new Error((await readFailure(response, "Upload failed")).message);
     }
 
     return { success: true };
@@ -142,20 +133,11 @@ export async function downloadAudioUrls(
     // Always use the same structure regardless of count
     const requestBody = { files: formattedData };
 
-    // Send request
-    const response = await fetch(`${API_URL}/files/download-urls`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(requestBody),
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! Status: ${response.status}`);
-    }
-
-    const result = await response.json();
+    const result = await requestJson<{ jobIds: string[] }>(
+      `${API_URL}/files/download-urls`,
+      "Failed to start the download",
+      { method: "POST", body: JSON.stringify(requestBody) }
+    );
 
     // Return job IDs
     return {
@@ -172,41 +154,22 @@ export async function downloadAudioUrls(
   }
 }
 
-export async function updateAudioFile(
+/**
+ * Rename a file or change its source URL. An empty `url` clears it. The stored path follows the
+ * file on disk and changes only through a rename, so it is not sent.
+ */
+export function updateAudioFile(
   id: number,
-  audioData: Partial<AudioFileUI>
+  audioData: Pick<Partial<AudioFileUI>, "name" | "url">
 ): Promise<AudioFileUI> {
-  try {
-    const params: Record<string, string> = {};
+  const params: Record<string, string> = {};
+  if (audioData.name) params.name = audioData.name;
+  if (audioData.url !== undefined) params.url = audioData.url;
 
-    if (audioData.name) {
-      params.name = audioData.name;
-    }
-    if (audioData.path) {
-      params.rel_path = audioData.path;
-    }
-    if (audioData.url) {
-      params.url = audioData.url;
-    }
-
-    const response = await fetch(`${API_URL}/files/${id}`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(params),
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! Status: ${response.status}`);
-    }
-
-    return await response.json();
-
-  } catch (error) {
-    console.error(`Error updating audio file with ID ${id}:`, error);
-    throw error;
-  }
+  return requestJson<AudioFileUI>(`${API_URL}/files/${id}`, "Failed to save file", {
+    method: "PUT",
+    body: JSON.stringify(params),
+  });
 }
 
 export default {

@@ -1,22 +1,20 @@
 
+import { requestJson } from 'src/api/request.js';
+
 const API_URL = '/api/audio';
 
-async function scanAudioLibrary() {
-  try {
-    const response = await fetch(`${API_URL}/files/scan`, {
-      method: 'POST'
-    });
+export interface ScanResult {
+  filesAdded: number;
+  filesDeleted: number;
+  foldersAdded: number;
+  foldersDeleted: number;
+  /** Files left out because their path is too long to store. */
+  skipped: string[];
+}
 
-    if (!response.ok) {
-      throw new Error(`HTTP error! Status: ${response.status}`);
-    }
-
-    return { success: true }
-
-  } catch (error) {
-    console.error("Error initiating scan:", error);
-    return { success: false }
-  }
+/** Rejects with the server's message when the scan fails. */
+function scanAudioLibrary(): Promise<ScanResult> {
+  return requestJson<ScanResult>(`${API_URL}/files/scan`, "Scan failed", { method: 'POST' });
 }
 
 export async function getYTAudioURL(videoUrl: string): Promise<string> {

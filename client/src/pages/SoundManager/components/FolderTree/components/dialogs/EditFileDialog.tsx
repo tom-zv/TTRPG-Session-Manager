@@ -88,7 +88,6 @@ const EditFileDialog: React.FC<EditProps> = ({
       const payload = {
         id,
         name: formData.name,
-        path: formData.path,
         url: formData.url,
       };
 
@@ -142,8 +141,8 @@ const EditFileDialog: React.FC<EditProps> = ({
             <input
               type="text"
               value={formData.path || ""}
-              onChange={(e) => handleChange("path", e.target.value)}
-              autoComplete="off"
+              readOnly
+              title="The path follows the file name"
             />
           </FormField>
         </fieldset>

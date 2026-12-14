@@ -231,6 +231,17 @@
   font-size: var(--fs-md);
 }
 
+/* A scan result or a refused action, above the tree. */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
 .errorText {
   margin: 0;
   color: var(--danger-text);

@@ -48,11 +48,13 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
       const selectedFiles = Array.from(e.target.files);
       setFiles(selectedFiles);
       
-      // Use first file name as default if no name is provided and only one file selected
-      if (!formData.fileName && selectedFiles.length === 1) {
+      // One file: its name is the default. Several keep their own names, so the field is cleared.
+      if (selectedFiles.length > 1) {
+        setFormData(prev => ({ ...prev, fileName: "" }));
+      } else if (!formData.fileName) {
         const nameWithoutExtension = selectedFiles[0].name.split(".").slice(0, -1).join(".");
         setFormData(prev => ({ ...prev, fileName: nameWithoutExtension }));
-      } 
+      }
     }
   };
 
@@ -106,7 +108,7 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
       if (files.length > 0) {
         
           const fileData = {
-            name: formData.fileName,
+            name: files.length === 1 ? formData.fileName : "",
             audioType: formData.fileType,
             folderId,
           };
@@ -123,6 +125,7 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
           name: formData.fileName,
           folderId,
           url: formData.url,
+          audioType: formData.fileType,
         };
         
         const response = await downloadAudioUrls(downloadData);
@@ -169,7 +172,8 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
             type="text"
             value={formData.fileName}
             onChange={handleInputChange}
-            placeholder="Enter file name"
+            placeholder={files.length > 1 ? "Each file keeps its own name" : "Enter file name"}
+            disabled={files.length > 1}
             autoComplete="off"
           />
         </FormField>

@@ -84,7 +84,11 @@ const ListView: React.FC<ListViewProps> = ({
   const { dropAreaProps, dragItemProps, targetIndex } = useItemDragDrop({
     items,
     selectedItemIds,
-    contentType: collection.type === "macro" ? "macro" : "file",
+    // Rows are files, except in a list of collections (id -1): macros there can be dropped on an
+    // sfx deck, other collections nowhere. Dragged as "file", a playlist's id would be added to
+    // the target as the file with that id.
+    contentType:
+      collection.id !== -1 ? "file" : collection.audioType === "macro" ? "macro" : "collection",
     isDragSource,
     isReorderable,
     isDropTarget,

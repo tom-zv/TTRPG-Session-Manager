@@ -12,6 +12,11 @@ type FolderTreeDialog = { id: number } & (
   | { kind: "editFile"; file: AudioFileUI }
 );
 
+export interface FolderTreeNotice {
+  text: string;
+  isError: boolean;
+}
+
 interface FolderTreeContextValue {
   // Data and loading state
   flatAudioFiles: AudioFileUI[];
@@ -51,10 +56,15 @@ interface FolderTreeContextValue {
   // File management
   handleFileCreated: (file: AudioFileUI) => void;
   handleFileUpdated: (file: AudioFileUI) => void;
-  initializeDownloadProgress: (jobId: string, fileId: number) => void;
+  initializeDownloadProgress: (jobId: string, folderId: number) => void;
   handleFileDownloadError: ( jobId: string, folderId: number, error: string) => void;
   dismissDownloadProgress: (jobId: string, folderId: number) => void;
   folderDownloadProgress: NestedProgressMap;
+
+  /** A short message for the GM, shown above the tree: a scan's result, a refused selection. */
+  notice: FolderTreeNotice | null;
+  showNotice: (text: string, isError?: boolean) => void;
+  clearNotice: () => void;
 
   // Dialogs
   dialog: FolderTreeDialog | null;
@@ -122,15 +132,24 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
   } = useFolderTreeData();
 
 
+  const [notice, setNotice] = useState<FolderTreeNotice | null>(null);
+  const showNotice = useCallback(
+    (text: string, isError = false) => setNotice({ text, isError }),
+    []
+  );
+  const clearNotice = useCallback(() => setNotice(null), []);
+
   const {
     selectedFolderIds,
     selectedFileIds,
     handleFolderSelect,
     handleFileSelect,
-    fileSelection
+    fileSelection,
+    selectedFiles
   } = useFolderTreeSelection({
     flatAudioFiles,
-    flatFolders
+    flatFolders,
+    onRefused: showNotice
   });
 
   const {
@@ -139,9 +158,8 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     handleFileDragStart,
     handleFileDragEnd
   } = useFolderTreeDragDrop({
-    flatFolders,
     selectedFileIds,
-    selectedItems: fileSelection.selectedItems
+    selectedItems: selectedFiles
   });
 
   const [dialog, setDialog] = useState<FolderTreeDialog | null>(null);
@@ -202,6 +220,9 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     initializeDownloadProgress,
     handleFileDownloadError,
     dismissDownloadProgress,
+    notice,
+    showNotice,
+    clearNotice,
     dialog,
     openCreateFolder,
     openCreateFile,

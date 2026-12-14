@@ -7,11 +7,9 @@ import { getNestedFiles } from "../utils/DragUtils.js";
  * Custom hook to manage folder tree drag and drop functionality
  */
 export function useFolderTreeDragDrop({
-  flatFolders,
   selectedFileIds,
   selectedItems,
 }: {
-  flatFolders: Folder[];
   selectedFileIds: number[];
   selectedItems: AudioFileUI[];
 }) {
@@ -27,20 +25,19 @@ export function useFolderTreeDragDrop({
     contentType: "file",
     mode: "file-transfer",
     getItemId: (file) => file.id,
+    getItemName: (file) => file.name,
   });
 
   // Folder drag handler
   const handleFolderDragStart = useCallback(
     (e: React.DragEvent, folder: Folder) => {
-      console.log("Folder drag start:", folder);
-      
-      // Get all nested files before starting the drag
-      folder.files = getNestedFiles(folder, flatFolders);
-      console.log("Nested files:", folder.files);
-      
-      folderDragSource.handleDragStart(e, [folder]);
+      // The payload is a copy: `folder` is the tree's own node, and writing the nested files into
+      // it would make the tree show every subfolder's files directly under this folder.
+      folderDragSource.handleDragStart(e, [
+        { ...folder, children: undefined, files: getNestedFiles(folder) },
+      ]);
     },
-    [flatFolders, folderDragSource]
+    [folderDragSource]
   );
 
   const handleFolderDragEnd = useCallback(
@@ -53,8 +50,6 @@ export function useFolderTreeDragDrop({
   // File drag handler - handles both single files and selections
   const handleFileDragStart = useCallback(
     (e: React.DragEvent, file: AudioFileUI) => {
-      console.log("File drag start:", file);
-
       // If clicking on a file that's not in the current selection,
       // drag just that file. Otherwise, drag all selected files.
       if (!selectedFileIds.includes(file.id)) {

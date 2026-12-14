@@ -46,14 +46,25 @@ const DownloadStatus: React.FC<DownloadStatusProps> = ({ jobId, folderId, level,
     );
   }
 
+  const hasTotal = progress.total > 0;
+
   if (fileErrors.length > 0) {
+    // A failed item does not end the job: until it completes, the count keeps moving.
+    const failed = `${fileErrors.length} file${fileErrors.length === 1 ? "" : "s"} failed`;
+    const title = progress.complete
+      ? `${failed} to download`
+      : hasTotal
+        ? `Downloading ${progress.index} of ${progress.total} · ${failed}`
+        : `Downloading… · ${failed}`;
     return (
-      <div className={`${styles.job} ${styles.jobFailed}`} style={levelStyle} role="alert">
+      <div
+        className={`${styles.job} ${styles.jobFailed}`}
+        style={levelStyle}
+        role={progress.complete ? "alert" : undefined}
+      >
         <div className={styles.jobHead}>
           <LuCircleAlert className={styles.jobIcon} aria-hidden="true" />
-          <span className={styles.jobTitle}>
-            {fileErrors.length} file{fileErrors.length === 1 ? "" : "s"} failed to download
-          </span>
+          <span className={styles.jobTitle}>{title}</span>
           <button
             type="button"
             className={styles.jobToggle}
@@ -63,8 +74,16 @@ const DownloadStatus: React.FC<DownloadStatusProps> = ({ jobId, folderId, level,
           >
             {showDetails ? "Hide details" : "Show details"}
           </button>
-          {dismiss}
+          {progress.complete && dismiss}
         </div>
+        {!progress.complete && hasTotal && (
+          <progress
+            className={styles.progress}
+            value={progress.index}
+            max={progress.total}
+            aria-label="Download progress"
+          />
+        )}
         {showDetails && (
           <ul id={detailsId} className={styles.errorList}>
             {fileErrors.map((error, index) => (
@@ -92,7 +111,6 @@ const DownloadStatus: React.FC<DownloadStatusProps> = ({ jobId, folderId, level,
     );
   }
 
-  const hasTotal = progress.total > 0;
   return (
     <div className={styles.job} style={levelStyle}>
       <div className={styles.jobHead}>

@@ -9,11 +9,15 @@ export const buildFolderTree = (flatFolders: Folder[], audioFiles: AudioFileUI[]
     folderMap.set(folder.id, { ...folder, children: [], files: [] });
   });
 
+  // One pass over the files, not one per folder.
+  audioFiles.forEach((file) => {
+    folderMap.get(file.folderId)?.files?.push(file);
+  });
+
   const rootFolders: Folder[] = [];
 
   flatFolders.forEach((folder) => {
     const mappedFolder = folderMap.get(folder.id)!;
-    mappedFolder.files = audioFiles.filter(file => file.folderId === folder.id);
 
     if (folder.parentId === null) {
       rootFolders.push(mappedFolder);

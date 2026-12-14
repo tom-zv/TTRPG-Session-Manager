@@ -9,7 +9,6 @@ export const useUpdateFile = () => {
     mutationFn: async (vars: {
       id: number;
       name?: string;
-      path?: string;
       url?: string;
     }) => {
       const { id, ...fileParams } = vars;

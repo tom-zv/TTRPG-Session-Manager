@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import AudioApi from "src/pages/SoundManager/api/AudioApi.js";
+import AudioApi, { ScanResult } from "src/pages/SoundManager/api/AudioApi.js";
+import { useOptionalFolderTree } from "../context/FolderTreeContext.js";
 import { collectionKeys } from "src/pages/SoundManager/api/collections/useCollectionQueries.js";
 import { refreshCollectionQueries } from "src/pages/SoundManager/api/collections/refreshCollections.js";
 import { Spinner } from "src/components/Spinner/Spinner.js";
@@ -11,23 +12,39 @@ interface FileScanButtonProps {
   onScanComplete?: () => Promise<void>;
 }
 
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** "Scan: 3 files added, 1 file removed." A removal also removes the file from its collections. */
+const describeScan = (result: Partial<ScanResult> = {}): string => {
+  const parts = [
+    result.filesAdded ? `${count(result.filesAdded, "file")} added` : "",
+    result.filesDeleted ? `${count(result.filesDeleted, "file")} removed` : "",
+    result.foldersAdded ? `${count(result.foldersAdded, "folder")} added` : "",
+    result.foldersDeleted ? `${count(result.foldersDeleted, "folder")} removed` : "",
+    result.skipped?.length ? `${count(result.skipped.length, "file")} skipped (path too long)` : "",
+  ].filter(Boolean);
+  return parts.length > 0 ? `Scan: ${parts.join(", ")}.` : "Scan: the library is up to date.";
+};
+
 const FileScanButton: React.FC<FileScanButtonProps> = ({ onScanComplete }) => {
   const [isScanning, setIsScanning] = useState(false);
   const queryClient = useQueryClient();
+  const tree = useOptionalFolderTree();
 
   const handleScanClick = async (e: React.MouseEvent) => {
     e.stopPropagation(); // Prevent triggering folder click
     setIsScanning(true);
     try {
-      const res = await AudioApi.scanAudioLibrary();
+      const result = await AudioApi.scanAudioLibrary();
+      tree?.showNotice(describeScan(result));
 
-      // Call the callback to trigger data refresh if provided
-      if (res.success) {
-        await Promise.all([
-          refreshCollectionQueries(queryClient, { queryKey: collectionKeys.all }),
-          onScanComplete ? onScanComplete() : Promise.resolve(),
-        ]);
-      }
+      // A scan can remove files, and with them collection memberships.
+      await Promise.all([
+        refreshCollectionQueries(queryClient, { queryKey: collectionKeys.all }),
+        onScanComplete ? onScanComplete() : Promise.resolve(),
+      ]);
+    } catch (error) {
+      tree?.showNotice(error instanceof Error ? error.message : "Scan failed", true);
     } finally {
       setIsScanning(false);
     }
