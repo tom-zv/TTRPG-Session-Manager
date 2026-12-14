@@ -1,187 +1,98 @@
-// src/pages/SoundManager/components/CollectionItemsDisplay/hooks/useItemDragDrop.ts
-import { useRef, useState, useCallback, useEffect } from "react";
+import type { CollectionType } from "shared/audio/types.js";
+import { audioFiles, audioMacros, dragFile, droppedItems, type AudioDrag } from "../../../services/audioDrag.js";
 import { useDragSource } from "src/hooks/useDragSource.js";
 import { useDropTarget } from "src/hooks/useDropTarget.js";
 import { useDropTargetContext } from "src/hooks/useDropTargetContext.js";
 import { blockMove } from "shared/domain/audio/blockMove.js";
-import { AudioItem, AudioItemActions } from "../types.js";
-import { DropContext } from 'src/utils/dragDropUtils.js';
+import { isAudioFile, type AudioItem, type AudioItemActions } from "../types.js";
 import { DragDropProps } from "src/types/dragDropProps.js";
 
-interface UseItemDragDropProps extends DragDropProps {
+interface UseItemDragDropProps extends DragDropProps<AudioDrag> {
   collectionId?: number;
   items: AudioItem[];
   selectedItemIds: number[];
-  contentType: string;
+  collectionType?: CollectionType;
   containerRef?: React.RefObject<HTMLElement | null>;
-  addItems?: (items: AudioItem[], position?: number, isMacro?: boolean) => void;
+  addItems?: AudioItemActions["addItems"];
   updateItemPosition?: AudioItemActions["updateItemPosition"];
 }
 
 export function useItemDragDrop({
   collectionId,
+  collectionType,
   items,
-  selectedItemIds = [],
-  contentType,
+  selectedItemIds,
   isDragSource = false,
   isReorderable = false,
   isDropTarget = false,
   dropZoneId = null,
   acceptedDropTypes = [],
   containerRef,
-  addItems, 
-  updateItemPosition, 
+  addItems,
+  updateItemPosition,
   calculateDropTarget,
 }: UseItemDragDropProps) {
-  
-  const [targetIndex, setTargetIndex] = useState<number | undefined>(undefined);
-  const internalRef = useRef<HTMLDivElement | null>(null);
-  const effectiveRef = containerRef || internalRef;
+  const macroList = collectionId === -1 && collectionType === "macro";
+  const drag = useDragSource({ type: macroList ? audioMacros : audioFiles });
 
+  function handleDragStart(event: React.DragEvent, item: AudioItem) {
+    const rows = selectedItemIds.includes(item.id)
+      ? items.filter(row => selectedItemIds.includes(row.id))
+      : [item];
+    const names = rows.map(row => row.name);
+    if (macroList) {
+      drag.handleDragStart(event, {
+        source: { kind: "library" },
+        items: rows.map(({ id, name }) => ({ kind: "macro", id, name })),
+      }, names);
+    } else if (collectionType && collectionId && collectionId > 0) {
+      drag.handleDragStart(event, {
+        source: { kind: "collection", type: collectionType, id: collectionId, reorder: isReorderable },
+        items: rows.filter(isAudioFile).map(dragFile),
+      }, names);
+    }
+  }
 
-  const {
-    registerDropHandler,
-    unregisterDropHandler,
-    setDropZoneActiveStatus,
-    acceptedTypes,
-  } = useDropTargetContext();
+  function handleDrop(payload: AudioDrag, index?: number) {
+    const { source, items: dragged } = payload;
+    if (!dragged.length) return;
+    if (source.kind !== "collection" || !source.reorder ||
+        source.type !== collectionType || source.id !== collectionId) {
+      addItems?.(droppedItems(payload), index);
+      return;
+    }
+    if (!isReorderable || !updateItemPosition || index === undefined) return;
+    const fileIds = dragged.map(item => item.id);
+    const selected = new Set(fileIds);
+    const beforeFileId = items.slice(index).find(item => !selected.has(item.id))?.id ?? null;
+    const move = { fileIds, beforeFileId };
+    const ordered = blockMove(items, move);
+    if (ordered?.every((item, i) => item === items[i])) return;
+    updateItemPosition(move);
+  }
 
-  const calculateDropIndex = useCallback((e: React.DragEvent) => {
-    if (!calculateDropTarget) return undefined;
-    const index = calculateDropTarget(e, effectiveRef.current);
-    if (index !== undefined) setTargetIndex(index);
-    return index;
-  }, [calculateDropTarget, effectiveRef]);
-
-  // The insertion marker belongs to the drag in progress. A drag that started elsewhere (the
-  // library) never reaches this list's own drag-end handler, so every drag's end clears it:
-  // a cancelled drag, a rejected drop or a drop on another target.
-  useEffect(() => {
-    if (targetIndex === undefined) return;
-    const clear = () => setTargetIndex(undefined);
-    document.addEventListener("dragend", clear, true);
-    document.addEventListener("drop", clear, true);
-    return () => {
-      document.removeEventListener("dragend", clear, true);
-      document.removeEventListener("drop", clear, true);
-    };
-  }, [targetIndex]);
-
-  const dragSourceResult = useDragSource<AudioItem>({
-    contentType: contentType,
-    mode: isReorderable ? "reorder" : "file-transfer",
-    getItemId: (item) => item.id,
-    getItemName: (item) => item.name,
-    onDragStart: () => {
-      if (isDragSource && dropZoneId && items.length > 0 && 
-          acceptedTypes(dropZoneId).includes(contentType)) {
-        setDropZoneActiveStatus(dropZoneId, true);
-      }
-    },
-    onDragEnd: () => {
-      if (isDragSource && dropZoneId) {
-        setDropZoneActiveStatus(dropZoneId, false);
-      }
-      setTargetIndex(undefined);
-    },
-  });
-
-  const itemDragSource = isDragSource ? dragSourceResult : null;
-
-  const handleDragStart = useCallback(
-    (e: React.DragEvent, item: AudioItem) => {
-      if (item.isCreateButton || !isDragSource || !itemDragSource) return;
-      
-      e.stopPropagation();
-      
-      // If clicked item is selected, drag all selected items; otherwise drag just this item
-      const isItemSelected = selectedItemIds.includes(item.id);
-      const itemsToDrag = isItemSelected
-        ? items.filter(item => selectedItemIds.includes(item.id))
-        : [item];
-        
-      // The shared drop parser forwards only items and mode from the payload.
-      const payload = isReorderable
-        ? itemsToDrag.map(row => ({ ...row, sourceCollectionId: collectionId }))
-        : itemsToDrag;
-      itemDragSource.handleDragStart(e, payload);
-    },
-    [collectionId, isDragSource, isReorderable, itemDragSource, items, selectedItemIds]
-  );
-
-  const handleDragEnd = useCallback(
-    (e: React.DragEvent) => {
-      e.stopPropagation();
-      
-      if (isDragSource && itemDragSource) {
-        itemDragSource.handleDragEnd(e);
-      }
-    },
-    [isDragSource, itemDragSource]
-  );
-
-  const handleDrop = useCallback(
-    async (dragged: AudioItem[], { index, mode, isMacro }: DropContext) => {
-      setTargetIndex(undefined);
-      if (!isDropTarget || !dragged.length) return;
-      const first = dragged[0];
-      if (mode !== "reorder" || !("sourceCollectionId" in first) ||
-          first.sourceCollectionId !== collectionId) {
-        addItems?.(dragged, index, isMacro);
-        return;
-      }
-      if (!isReorderable || !updateItemPosition || index === undefined) return;
-
-      const fileIds = dragged.map(item => item.id);
-      const selected = new Set(fileIds);
-      const beforeFileId = items.slice(index).find(item => !selected.has(item.id))?.id ?? null;
-      const move = { fileIds, beforeFileId };
-      const ordered = blockMove(items, move);
-      if (ordered?.every((item, i) => item === items[i])) return;
-      updateItemPosition(move);
-    },
-    [addItems, collectionId, isDropTarget, isReorderable, items, updateItemPosition]
-  );
-
-  const dropTargetResult = useDropTarget<AudioItem>({
+  const target = useDropTarget({
     acceptedTypes: acceptedDropTypes,
-    onItemsDropped: handleDrop,
-    calculateDropIndex,
+    onDrop: handleDrop,
+    calculateDropIndex: calculateDropTarget
+      ? event => calculateDropTarget(event, containerRef?.current ?? null)
+      : undefined,
   });
-
-  const dropAreaProps = isDropTarget ? dropTargetResult.dropAreaProps : {};
-
-  // The zone is registered once per zone id and reads the latest callbacks through a ref.
-  // Registering again on every callback change would reset the zone's state in the middle of a
-  // drag and re-render every consumer of the drop target context.
-  const latestZoneCallbacks = useRef({ handleDrop, calculateDropIndex });
-  useEffect(() => {
-    latestZoneCallbacks.current = { handleDrop, calculateDropIndex };
-  });
-  const acceptedDropTypesKey = acceptedDropTypes.join("|");
-
-  useEffect(() => {
-    if (!isDropTarget || !dropZoneId) return;
-    registerDropHandler<AudioItem>(
-      dropZoneId,
-      acceptedDropTypesKey ? acceptedDropTypesKey.split("|") : [],
-      (items, context) => latestZoneCallbacks.current.handleDrop(items, context),
-      { calculateDropIndex: (e) => latestZoneCallbacks.current.calculateDropIndex(e) }
-    );
-    return () => unregisterDropHandler(dropZoneId);
-  }, [isDropTarget, dropZoneId, acceptedDropTypesKey, registerDropHandler, unregisterDropHandler]);
+  useDropTargetContext(isDropTarget ? dropZoneId : null, target.dropAreaProps, target.isDraggingOver);
 
   return {
-    targetIndex,
-    handleDragStart,
-    handleDragEnd,
-    isInsertionPoint: (index: number) => targetIndex === index,
-    dropAreaProps,
-    dragItemProps: (item: AudioItem, className = '') => ({
-      className: `${className} ${selectedItemIds.includes(item.id) ? 'selected' : ''}`,
-      draggable: !item.isCreateButton && isDragSource,
-      onDragStart: (e: React.DragEvent) => handleDragStart(e, item),
-      onDragEnd: handleDragEnd,
-    })
+    targetIndex: target.dropIndex,
+    isInsertionPoint: (index: number) => target.dropIndex === index,
+    dropAreaProps: isDropTarget ? target.dropAreaProps : {},
+    dragItemProps: (item: AudioItem) => {
+      // Virtual playlists are collections, never files with the same numeric id.
+      const draggable = isDragSource && !item.isCreateButton && (macroList || isAudioFile(item));
+      return {
+        className: selectedItemIds.includes(item.id) ? "selected" : "",
+        draggable,
+        onDragStart: draggable ? (event: React.DragEvent) => handleDragStart(event, item) : undefined,
+        onDragEnd: draggable ? drag.handleDragEnd : undefined,
+      };
+    },
   };
 }

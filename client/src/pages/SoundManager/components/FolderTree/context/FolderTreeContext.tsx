@@ -146,7 +146,8 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     handleFileDragEnd
   } = useFolderTreeDragDrop({
     selectedFileIds,
-    selectedItems: selectedFiles
+    selectedItems: selectedFiles,
+    targets: library.targets,
   });
 
   const [dialog, setDialog] = useState<FolderTreeDialog | null>(null);
@@ -186,10 +187,7 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     selectedFileIds,
     handleFileSelect,
     fileSelection: { selectedItems: selectedFiles, clearSelection: selection.clearSelection },
-    handleFolderDragStart: (event, folder) => {
-      const files = library.targets.filter(target => target.ancestors.includes(folder.id)).map(target => target.file);
-      handleFolderDragStart(event, { ...folder, files });
-    },
+    handleFolderDragStart,
     handleFolderDragEnd,
     handleFileDragStart,
     handleFileDragEnd,

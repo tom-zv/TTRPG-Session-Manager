@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { FiArrowLeft, FiCheck, FiChevronDown, FiChevronRight, FiEye, FiMove, FiSearch, FiSliders } from "react-icons/fi";
+import { jsonDragType } from "src/utils/dragPayload.js";
 import { useDragSource } from "src/hooks/useDragSource.js";
 import { useDropTarget } from "src/hooks/useDropTarget.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
@@ -115,15 +116,17 @@ function FeaturePeek({ feature, onOpen }: { feature: PcFeature; onOpen: () => vo
   );
 }
 
+const featureDrag = jsonDragType("application/x-ttrpg-pc-feature",
+  (id): id is PcFeatureId => typeof id === "string" && id.trim().length > 0);
+
 function DropGroup({ children, onMove, hidden = false }: {
   children: ReactNode; onMove?: (id: PcFeatureId) => Promise<void>; hidden?: boolean;
 }) {
-  const target = useDropTarget<PcFeatureId>({
-    acceptedTypes: ["pc-feature"],
-    onItemsDropped: async ([id]) => { if (id) await onMove?.(id); },
+  const target = useDropTarget({
+    acceptedTypes: [featureDrag],
+    onDrop: id => onMove?.(id),
   });
-  return <li className={styles.group} data-hidden={hidden || undefined} data-drop={onMove ? target.isDraggingOver ? "over" : "ready" : undefined}
-    {...(onMove && { onDragOver: target.onDragOver, onDragEnter: target.onDragEnter, onDragLeave: target.onDragLeave, onDrop: target.onDrop })}>
+  return <li {...(onMove && target.dropAreaProps)} className={styles.group} data-hidden={hidden || undefined} data-drop={onMove ? target.isDraggingOver ? "over" : "ready" : undefined}>
     {children}
   </li>;
 }
@@ -153,8 +156,8 @@ function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
   const { feature } = entry;
   const { sheet } = usePcSheetAdapter();
   const placementId = useId();
-  const drag = useDragSource<PcFeatureId>({
-    contentType: "pc-feature", mode: "reorder", getItemId: id => id, getItemName: () => feature.name,
+  const drag = useDragSource({
+    type: featureDrag,
     onDragStart: () => onDrag?.(feature.id), onDragEnd: () => onDrag?.(),
   });
   const level = view === "source" && entry.timelineLevel !== undefined ? `Level ${entry.timelineLevel}` : undefined;
@@ -164,7 +167,7 @@ function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
   const placementLabel = `Placement for ${feature.name}`;
   return (
     <li className={styles.acquiredRow} data-feature-id={feature.id} draggable={Boolean(onDrag)} data-picked={organization?.picked || undefined}
-      onDragStart={onDrag ? event => drag.handleDragStart(event, [feature.id]) : undefined} onDragEnd={drag.handleDragEnd}>
+      onDragStart={onDrag ? event => drag.handleDragStart(event, feature.id) : undefined} onDragEnd={drag.handleDragEnd}>
       <div className={styles.rowLine}>
         <div className={styles.featureName}>
           <SheetPreview label={feature.name} closeLabel="Close feature preview" preview={<FeaturePeek feature={feature} onOpen={onOpen} />}>

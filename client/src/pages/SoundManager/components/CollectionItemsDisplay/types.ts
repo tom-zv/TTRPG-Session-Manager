@@ -1,3 +1,4 @@
+import type { AudioDrag } from "src/pages/SoundManager/services/audioDrag.js";
 import type { FileMove } from "shared/domain/audio/blockMove.js";
 import { AudioItem } from "../../types/AudioItem.js";
 export * from "../../types/AudioItem.js";
@@ -6,7 +7,7 @@ import { CollectionType } from "shared/audio/types.js";
 
 // Audio Item Actions
 export interface AudioItemActions {
-  addItems?: (items: AudioItem[], position?: number, isMacro?: boolean) => void;
+  addItems?: (items: AudioItem[], position?: number) => void;
   //useEditItem?: (X: any) => void;
   removeItems?: ((items: AudioItem[]) => void);
   editItem?: (itemId: number, data: Partial<AudioItem>) => void;
@@ -14,7 +15,7 @@ export interface AudioItemActions {
   onItemClick?: (id: number) => void;
 }
 
-export interface CollectionItemsDisplayProps extends AudioItemActions, DragDropProps {
+export interface CollectionItemsDisplayProps extends AudioItemActions, DragDropProps<AudioDrag> {
   onPlayItem?: (item: AudioItem) => void;
   // Data props
   collectionId: number;

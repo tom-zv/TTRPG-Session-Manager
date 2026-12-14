@@ -1,3 +1,4 @@
+import { audioFiles, audioMacros } from "src/pages/SoundManager/services/audioDrag.js";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
 import { calculateGridDropIndex } from "src/utils/gridDropUtils.js";
@@ -23,7 +24,7 @@ import { useDeckCollections, useDeckSelection } from "./useDeckCollections.js";
 import styles from "./Deck.module.css";
 
 /** Files and macros can be dropped into a soundboard collection. */
-const SFX_DROP_TYPES: string[] = ["file", "macro"];
+const SFX_DROP_TYPES = [audioFiles, audioMacros];
 
 /** The soundboard: tabs of sfx collections over a grid of pads for the selected one. */
 export const SoundboardDeck: React.FC = () => {
@@ -121,9 +122,6 @@ const SoundboardBody: React.FC<SoundboardBodyProps> = ({ collection, tabId, addS
   const { selectedItems, isSelected, selectWithModifiers, clearSelection } = useItemSelection(items);
   const [editing, setEditing] = useState<AudioItem | null>(null);
 
-  // This component re-renders on every drop-zone update (it uses the drop target context), and
-  // the mutation wrappers are new on each render. Stable callbacks keep the zone's handler from
-  // being re-registered, which would update the context again.
   const mutations = useCollectionMutations(collection.id, "sfx", { onRemoveSuccess: clearSelection });
   const latestMutations = useRef(mutations);
   const latestItems = useRef<AudioItem[] | undefined>(data?.items);
@@ -147,7 +145,6 @@ const SoundboardBody: React.FC<SoundboardBodyProps> = ({ collection, tabId, addS
   const { dropAreaProps } = useItemDragDrop({
     items,
     selectedItemIds: [],
-    contentType: "file",
     isDropTarget: true,
     dropZoneId: DROP_ZONES.SOUND_MANAGER_SFX,
     acceptedDropTypes: SFX_DROP_TYPES,

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { jsonDragType } from "src/utils/dragPayload.js";
 import { useDragSource } from "src/hooks/useDragSource.js";
 import { useDropTarget } from "src/hooks/useDropTarget.js";
 import { ActionMenu, type ActionMenuItem } from "../../../ActionMenu/ActionMenu.js";
@@ -39,21 +40,17 @@ type EntryDragOptions = {
  * Dragging an entry by its grip. A press on the grip makes the row draggable for that press, so
  * the whole row is what moves (a button is not a drag source in every browser).
  */
-export const useEntryDrag = ({ type, rowKey, name, onDropped }: EntryDragOptions) => {
+export const useEntryDrag = ({ type, rowKey, onDropped }: EntryDragOptions) => {
   const rowRef = useRef<HTMLDivElement>(null);
-  const { dropAreaProps } = useDropTarget<{ index: number }>({
-    acceptedTypes: [type],
-    onItemsDropped: async items => {
-      const source = items[0]?.index;
-      if (source !== undefined && source !== rowKey) onDropped(source);
+  const dragType = jsonDragType(`application/x-ttrpg-${type}`,
+    (key): key is number => typeof key === "number" && Number.isSafeInteger(key));
+  const { dropAreaProps } = useDropTarget({
+    acceptedTypes: [dragType],
+    onDrop: source => {
+      if (source !== rowKey) onDropped(source);
     },
   });
-  const { handleDragStart, handleDragEnd } = useDragSource<{ index: number }>({
-    contentType: type,
-    mode: "reorder",
-    getItemId: item => item.index,
-    getItemName: () => name,
-  });
+  const { handleDragStart, handleDragEnd } = useDragSource({ type: dragType });
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     if (!armed) return undefined;
@@ -72,7 +69,7 @@ export const useEntryDrag = ({ type, rowKey, name, onDropped }: EntryDragOptions
     className: dropAreaProps.className,
     draggable: armed || undefined,
     onDragStart: (event: React.DragEvent<HTMLDivElement>) => {
-      if (event.target === rowRef.current) handleDragStart(event, [{ index: rowKey }]);
+      if (event.target === rowRef.current) handleDragStart(event, rowKey);
     },
     onDragEnd: (event: React.DragEvent<HTMLDivElement>) => {
       setArmed(false);

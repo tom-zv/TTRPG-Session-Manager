@@ -1,3 +1,5 @@
+import type { AudioDrag } from "../../services/audioDrag.js";
+import type { DragType } from "src/utils/dragPayload.js";
 import React from "react";
 import { PiSpeakerHighFill } from "react-icons/pi";
 import type { AudioCollection } from "../../types/AudioItem.js";
@@ -19,7 +21,7 @@ type DeckHeaderProps = {
   selected: AudioCollection | undefined;
   onSelect: (collectionId: number) => void;
   renderTabMeta?: (collection: AudioCollection) => React.ReactNode;
-  acceptedDropTypes: readonly string[];
+  acceptedDropTypes: readonly DragType<AudioDrag>[];
   onCreate: () => void;
   /** The category master volume (0..1). */
   volume: number;
