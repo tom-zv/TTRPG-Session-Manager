@@ -13,7 +13,9 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcOriginAt, pcPicksNowGranted, pcReleaseAbilityAnswers } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import {
+  detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcOriginAt, pcPicksNowGranted, pcReleaseAbilityAnswers, type PcScoreDecrease,
+} from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -98,11 +100,14 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // gives up and keeps the rest, with the ownership marks of retained grants (02-R17–R19). A released pick reopens and
     // released fixed training is declined, so training set by hand later stays the character's own (Q39).
     const background = save.build.background;
+    // What the request lowers each score by, from the locked scores: each point counts once, first for the background's
+    // increases, then for the feature answers and features the save drops (14-R1, Q51).
+    const decrease = scoreDecrease(patch.abilityScores, currentDomain.abilityScores);
     let previous = locked.row.build;
     let requested = save.build;
     const release = previous?.background && background?.applied?.length === 0 && !background.custom
       && !background.choices?.length && patch.abilityScores
-      ? await resolver.backgroundRelease(previous, requested, loweredAbilities(patch.abilityScores, currentDomain.abilityScores))
+      ? await resolver.backgroundRelease(previous, requested, decrease)
       : undefined;
     if (release === "retake" && previous && background) {
       previous = { ...previous };
@@ -127,14 +132,16 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     }
     // An owner or answer the save dropped outside a change plan releases the training it gave (02-R5).
     let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: sent });
-    state = await resolver.releasedIncreases(state, patch.abilityScores && loweredAbilities(patch.abilityScores, currentDomain.abilityScores));
+    state = await resolver.releasedIncreases(state, decrease);
     for (const [index, request] of (save.acquire ?? []).entries()) {
       const moved = requested.levels?.find(record => record.classId === request.classId
         && previous?.levels?.some(old => old.level === record.level && old.classId !== record.classId));
       state = await resolver.acquire(state, request, `acquire.${index}`, moved?.level);
     }
+    // A lineage taken or gone gives back or restores the species grants it replaces (14b).
+    const replaced = await resolver.lineageReplacement(state);
     // An acquisition that replaced a held owner's answers releases what the replaced picks gave (02-R5).
-    if (save.acquire?.length) state = { ...state, build: await resolver.released(previous, state.build) };
+    if (save.acquire?.length || replaced !== state) state = { ...replaced, build: await resolver.released(previous, replaced.build) };
     // An owner linked, levelled or answered without an acquisition records what it does not own (02-R1, R6).
     state = await resolver.settleOwners(state);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch);
@@ -143,9 +150,9 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
   return sheet;
 }
 
-/** The abilities a save lowers below the stored scores. */
-function loweredAbilities(sent: PcAcquireEntity["abilityScores"], held: PcAcquireEntity["abilityScores"]): ReadonlySet<PcAbility> {
-  return new Set((Object.keys(held) as PcAbility[]).filter(ability => sent[ability] < held[ability]));
+/** How far a save lowers each score below the held one (`held − sent`), for the releases to consume. */
+function scoreDecrease(sent: PcAcquireEntity["abilityScores"] | undefined, held: PcAcquireEntity["abilityScores"]): PcScoreDecrease {
+  return new Map(sent ? (Object.keys(held) as PcAbility[]).flatMap(ability => sent[ability] < held[ability] ? [[ability, held[ability] - sent[ability]] as const] : []) : []);
 }
 
 /**

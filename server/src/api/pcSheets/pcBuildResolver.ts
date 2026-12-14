@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolConnection } from "mysql2/promise";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeatureChoice,
+  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeatureChoice,
   PcFeatureChoiceSelection, PcFeature, PcFieldIssue, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -12,8 +12,9 @@ import {
   PC_CLAIM_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
   pcAcquireOwner, pcBackgroundCustomTakes, pcClaimedTraining, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
-  pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
+  pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
+  isPcBranchChoice, pcChoiceDefinition, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -326,6 +327,14 @@ export class BuildResolver {
     const issue = (path: string, message: string) => buildIssue(`${at}.${path}`, message);
     // A selection the character already holds keeps its acquired snapshot.
     const kept = (selection: PcFeatureChoiceSelection) => stored?.selections.find(entry => samePcJson(entry, selection));
+    // A group's question takes exactly one of the alternatives it offers now (14b).
+    if (isPcBranchChoice(definition.key)) {
+      const [selection, ...more] = choice.selections;
+      if (!selection || more.length > 0 || choice.distribution !== undefined) throw issue("selections", "Choose one.");
+      const value = "values" in definition ? definition.values.find(entry => entry.value === selection.key) : undefined;
+      if (!value || linked(selection) || selection.weight !== undefined) throw issue("selections.0.key", "Not one of this choice's values.");
+      return { key: choice.key, selections: [kept(selection) ?? { key: value.value, label: value.label }] };
+    }
     if (definition.kind !== "weightedAbility" && choice.distribution !== undefined) {
       throw issue("distribution", "Only a weighted ability choice takes a distribution.");
     }
@@ -428,7 +437,7 @@ export class BuildResolver {
         resolved.push(previous);
         continue;
       }
-      const definition = detail.choices.find(entry => entry.key === choice.key);
+      const definition = pcChoiceDefinition(detail, choice.key);
       if (!definition) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
       const keys = choice.selections.map(selection => selection.key);
       if (new Set(keys).size !== keys.length) throw buildIssue(`${at}.selections`, "A selection is repeated.");
@@ -492,7 +501,7 @@ export class BuildResolver {
           : selection.spellId !== undefined && !await this.spell(selection.spellId);
         if (!hidden) judged.push(selection);
       }
-      const definition = detail.choices.find(entry => entry.key === choice.key);
+      const definition = pcChoiceDefinition(detail, choice.key);
       const fit = async (selections: PcFeatureChoiceSelection[]) => {
         try {
           await this.choice(definition!, { ...choice, selections }, undefined, choice.key, detail);
@@ -601,13 +610,24 @@ export class BuildResolver {
       const stored = feature?.choices ?? (isPcBuildOriginRef(owner) ? pcOriginAt(build, owner)?.choices : undefined) ?? [];
       // A stored pick sent back in the redacted form this viewer reads keeps its stored link.
       selections = await this.choices(option, this.restoreChoices(request.selections, stored), stored, path ? `${path}.selections` : "selections");
+      // An answer belongs to the package its group selects, as merged with the stored answers: a pick of another is refused (14b).
+      const selected = pcSelectedBranches(option, selections, stored);
+      const stray = selections.findIndex(answer => {
+        const branch = option.choices.find(choice => choice.key === answer.key)?.branch;
+        return branch !== undefined && selected.get(branch.groupId) !== branch.alternativeId;
+      });
+      if (stray >= 0) {
+        const at = request.selections.findIndex(answer => answer.key === selections![stray].key);
+        throw issue(`selections.${at}.key`, "Choose this option's package first.");
+      }
       if (feature) {
         const answered = new Map([...feature.choices, ...selections].map(choice => [choice.key, choice]));
         selections = [...answered.values()];
         build = { ...build, features: build.features.map(candidate => candidate === feature ? { ...feature, choices: [...answered.values()] } : candidate) };
       } else if (isPcBuildOriginRef(owner)) {
-        // A class's, subclass's, species' or background's answers are stored on it, per choice key (10-r7).
-        build = pcWithOriginAnswers(build, owner, selections);
+        // A class's, subclass's, species' or background's answers are stored on it, per choice key (10-r7). A package
+        // switched gives up the answers and picks of the one it replaces (14b, Q39).
+        build = pcWithoutDisplacedBranches(pcWithOriginAnswers(build, owner, selections), owner, option, selected);
       }
     }
 
@@ -628,6 +648,11 @@ export class BuildResolver {
       if (origin && replaced.length) ({ build, entity } = pcReleaseAbilityAnswers({ build, entity }, owner, origin, option, replaced));
     }
     const options = new Map<number, PcCatalogOptionDetail>();
+    // A species plan reads the lineage picked or held, to leave out the grants it replaces (14b).
+    for (const id of option.kind === "species" ? pcSpeciesLineageIds(option, build, selections) : []) {
+      const detail = await this.option(id);
+      if (detail) options.set(id, detail);
+    }
     for (const id of pcDragonmarkSources(option, build)) {
       const detail = await this.option(id);
       if (detail) options.set(id, detail);
@@ -839,7 +864,7 @@ export class BuildResolver {
    * - Otherwise the stored background less what it released (Q39, `pcWithReleasedLines`): a released pick reopens its
    *   slot, released fixed training is declined, and every other answer and mark (a retained grant's among them) stays.
    */
-  async backgroundRelease(stored: PcBuild, requested: PcBuild, lowered: ReadonlySet<PcAbility>): Promise<"retake" | PcBuildOrigin | undefined> {
+  async backgroundRelease(stored: PcBuild, requested: PcBuild, decrease: PcScoreDecrease): Promise<"retake" | PcBuildOrigin | undefined> {
     const held = stored.background;
     if (!held) return undefined;
     if (held.custom) return "retake";
@@ -853,8 +878,12 @@ export class BuildResolver {
     const lines: PcAcquireLine[] = [];
     const option = held.catalogId === undefined ? null : await this.option(held.catalogId);
     const applied = new Set(held.applied ?? []);
-    for (const { mark, ability } of option ? pcStandardIncreaseMarks(held, option) : []) {
-      if (gives(lowered.has(ability))) marks.add(mark);
+    // The request's lowering of an ability stands for the increase, and each point of it for one increase only (14-R1).
+    for (const { mark, ability, amount } of option ? pcStandardIncreaseMarks(held, option) : []) {
+      const lowered = decrease.get(ability) ?? 0;
+      if (!gives(lowered > 0)) continue;
+      marks.add(mark);
+      decrease.set(ability, lowered - Math.min(amount, lowered));
     }
     for (const { mark, grant } of option ? pcGrantMarks(option) : []) {
       if (applied.has(mark) && gives(!pcHoldsTraining(requested, grant.kind, grant.value || grant.label))) marks.add(mark);
@@ -882,18 +911,41 @@ export class BuildResolver {
     return kept ? pcWithReleasedLines(held, { lines, marks, retained, option }) : "retake";
   }
 
-  /** A change plan already lowered the affected scores. A direct removal can carry an unrelated score edit. */
-  async releasedIncreases(state: { build: PcBuild; entity: PcAcquireEntity }, lowered?: ReadonlySet<PcAbility>) {
+  /**
+   * The points a save gives back for the feature answers it dropped and the features it removed outright (design §1,
+   * 14b): every kind of ability answer and fixed increase, by its applied marks. `decrease` is the save's own lowering per
+   * ability (`held − sent`), already consumed by the background's release: a change plan lowered the scores it removes
+   * itself, so only the points beyond that are taken, and an unrelated lowering of the same ability takes none (14-R1).
+   */
+  async releasedIncreases(state: { build: PcBuild; entity: PcAcquireEntity }, decrease?: PcScoreDecrease) {
     for (const feature of this.stored?.features ?? []) {
       const { source, id } = feature;
-      if (!source.catalogId || !source.applied?.some(mark => mark.startsWith("choice."))) continue;
+      if (!source.catalogId || !source.applied?.some(mark => mark.startsWith("choice.") || mark.startsWith("fixed."))) continue;
       const held = state.build.features.find(entry => entry.id === id && entry.source.catalogId === source.catalogId);
       const dropped = feature.choices.filter(answer => !held?.choices.some(entry => entry.key === answer.key));
-      if (!dropped.length) continue;
+      if (held && !dropped.length) continue;
       const option = await this.option(source.catalogId);
-      if (option) state = pcReleaseAbilityAnswers(state, `feature:${id}`, source, option, dropped, lowered);
+      if (!option) continue;
+      state = held
+        ? pcReleaseAbilityAnswers(state, `feature:${id}`, source, option, dropped, decrease, true)
+        : pcReleaseIncreaseMarks(state, `feature:${id}`, source, option, feature.choices, decrease);
     }
     return state;
+  }
+
+  /**
+   * The species' replaced marks matched to the lineage the build holds now (`pcWithLineageReplacement`): a lineage taken
+   * gives back what it replaces, one that went restores it. Nothing changes while either option cannot be read.
+   */
+  async lineageReplacement(state: { build: PcBuild; entity: PcAcquireEntity }): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+    const speciesId = state.build.species?.catalogId;
+    if (speciesId === undefined) return state;
+    const species = await this.option(speciesId);
+    if (species?.kind !== "species") return state;
+    const [lineageId] = pcSpeciesLineageIds(species, state.build);
+    const lineage = lineageId === undefined ? null : await this.option(lineageId);
+    if (lineageId !== undefined && lineage?.kind !== "lineage") return state;
+    return pcWithLineageReplacement(state, species, lineage);
   }
 
   /** The answers the stored character holds for this option at this owner: none outside a build save or for a new owner. */
@@ -975,3 +1027,4 @@ export class BuildResolver {
     return stored ? pcWithoutLostPicks(stored, linked) : linked;
   }
 }
+

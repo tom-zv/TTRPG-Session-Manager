@@ -5,7 +5,7 @@ import type {
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
   applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills, pcFeatureChoiceAnswered,
-  pcAbilityIssue, pcDragonmarkSources, pcWithOriginAnswers, resolveAcquirePlan,
+  pcAbilityIssue, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -167,10 +167,21 @@ export function previewAcquire(
     // A class, species or background stores its answers on itself (10-r7), but not free text: its typed (manual) choices
     // are asked, and the answer is kept as a mark on the origin, not sent to the server.
     for (const source of pcDragonmarkSources(option, build)) needed.add(source);
-    const reached = pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options })
-      .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
-    const manualKeys = new Set(reached.filter(choice => choice.kind === "manual").map(choice => choice.key));
     const typed = answers.choices[id] ?? {};
+    const reachedWith = (drafted?: PcFeatureChoice[]) => pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted })
+      .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
+    // A package or lineage drafted here decides which choices are asked (14b): the questions are read again with it.
+    const first = reachedWith();
+    const drafted = choicesFromDrafts(first, typed).choices;
+    const reached = drafted.length > 0 ? reachedWith(drafted) : first;
+    // A species plan reads its lineage's detail, which names the species grants it replaces.
+    if (option.kind === "species") {
+      for (const lineageId of pcSpeciesLineageIds(option, build, drafted)) {
+        needed.add(lineageId);
+        if (!catalog.options.has(lineageId) && !catalog.failed.has(lineageId)) loading = true;
+      }
+    }
+    const manualKeys = new Set(reached.filter(choice => choice.kind === "manual").map(choice => choice.key));
     // A spellcasting ability its spell source never took is asked again, with no answer drawn (P7-origin-R1).
     const isAnswered = (choice: PcCatalogChoice) => feature !== undefined && pcFeatureChoiceAnswered(build, option, feature, choice);
     const stored = (feature?.choices ?? []).filter(entry => !reached.some(choice => choice.key === entry.key && !isAnswered(choice)));
@@ -184,7 +195,10 @@ export function previewAcquire(
     // A class's, subclass's, species' or background's answers are stored on it before its plan, as the save stores them
     // (`pcBuildResolver.acquire`): a later request's Expertise sees the skill this one claims, in request order (10cut-A1).
     const originAnswers = isPcBuildOriginRef(owner) && !item.answered ? given.filter(choice => !manualKeys.has(choice.key)) : [];
-    if (owner && originAnswers.length > 0) build = pcWithOriginAnswers(build, owner, originAnswers);
+    // A package switched gives up the answers and picks of the one it replaces, as the save does (14b).
+    if (owner && originAnswers.length > 0) {
+      build = pcWithoutDisplacedBranches(pcWithOriginAnswers(build, owner, originAnswers), owner, option, pcSelectedBranches(option, originAnswers, pcOriginAt(build, owner)?.choices));
+    }
 
     const context = { build, entity, classId, featureId, characterLevel, selections, options: catalog.options };
     const ownLine = `${option.id}:feature:${option.id}`;
