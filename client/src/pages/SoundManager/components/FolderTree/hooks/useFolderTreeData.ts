@@ -27,7 +27,6 @@ export function useFolderTreeData() {
     error: error?.message ?? null,
     reload,
     handleFolderCreated,
-    handleFileCreated: handleFileUpdated,
     handleFileUpdated,
     ...downloads,
   };

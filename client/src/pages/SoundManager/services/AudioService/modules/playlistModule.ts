@@ -4,7 +4,6 @@ import { AudioCollection, AudioFile, isAudioFile } from "../../../types/AudioIte
 import { resolveAudioSource } from "../utils/pathResolvers.js";
 import { getVolume, setVolume } from "../volumeStore.js";
 import {
-  isYouTubeUrl,
   PendingStart,
   releaseHowl,
   type PlaybackResult,
@@ -281,8 +280,6 @@ export class PlaylistModule {
         this.trackFailed(load, MEDIA_ERROR_SKIP_MS);
       },
     };
-    // YouTube URLs often lack an extension.
-    if (isYouTubeUrl(load.track.url)) options.format = ["m4a", "mp4"];
 
     const howl = new Howl(options);
     load.howl = howl;

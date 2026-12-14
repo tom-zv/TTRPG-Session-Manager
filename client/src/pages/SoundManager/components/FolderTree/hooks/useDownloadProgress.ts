@@ -365,20 +365,6 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
     return failed[0]?.message ?? null;
   }, [initializeDownloadProgress]);
 
-  // Handle client-side download errors
-  const handleFileDownloadError = useCallback(
-    (jobId: string, folderId: number, error: string) => {
-      patchEntry(folderId, jobId, () => ({
-        jobId,
-        index: 0,
-        total: 0,
-        complete: false,
-        fileErrors: [{ message: error, title: "Download Error", url: "" }],
-      }));
-    },
-    [patchEntry]
-  );
-
   // Dismiss download progress/errors
   const dismissDownloadProgress = useCallback(
     (jobId: string, folderId: number) => removeEntry(jobId, folderId),
@@ -417,7 +403,7 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
     return null;
   }, [startDownloads, removeEntry, patchEntry]);
 
-  // When a folder is deleted, clean up its download progress
+  // When folders are deleted, drop their download progress and failures
   const cleanupFolderDownloads = useCallback((folderIds: number[]) => {
     update((current) => {
       const next = { ...current };
@@ -453,9 +439,7 @@ export function useDownloadProgress({ onFileCreated, onLibraryStale }: UseDownlo
 
   return {
     folderDownloadProgress,
-    initializeDownloadProgress,
     startDownloads,
-    handleFileDownloadError,
     dismissDownloadProgress,
     retryDownload,
     retryDownloadItem,
