@@ -1,15 +1,34 @@
-/* Audio library tree. The drawer panel scrolls it, so the tree sets no height of its own.
-   Row indent comes from --tree-level, set on each row. */
+.search {
+  width: auto;
+  flex: none;
+  margin: var(--spacing-sm);
+}
 
-.tree,
-.group {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.downloads {
+  max-height: 35%;
+  overflow: auto;
+  padding-inline: var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.path {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
 }
 
 .tree {
-  padding: var(--spacing-sm) var(--spacing-xs);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--spacing-xs);
 }
 
 .item {
@@ -28,7 +47,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: var(--control-h-sm);
+  height: var(--tree-row-height);
   padding-inline-start: calc(var(--tree-level) * 14px + 8px);
   padding-inline-end: var(--spacing-sm);
   border-radius: var(--radius-sm);
@@ -96,6 +115,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A fixed-size dot: it never changes the row's height, so the window's offsets stay exact. */
+.downloadMarker {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--accent-text);
+}
+
+.downloadMarkerFailed {
+  background-color: var(--danger-text);
 }
 
 .duration {
@@ -231,12 +263,23 @@
   font-size: var(--fs-md);
 }
 
+/* A scan result or a refused action, above the tree. */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
 .errorText {
   margin: 0;
   color: var(--danger-text);
 }
 
-/* === Download jobs, under their folder === */
+/* === Download jobs, grouped by folder === */
 .job {
   display: flex;
   flex-direction: column;

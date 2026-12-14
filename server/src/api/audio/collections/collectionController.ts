@@ -400,93 +400,19 @@ const removeFileFromCollection = async (
   }
 };
 
-/**
- * Update the position of a file in a collection
- * @route PUT /api/audio/collections/{type}/{id}/files/{fileId}/position
- * @param {string} req.params.type - Collection type
- * @param {number} req.params.id - Collection ID
- * @param {number} req.params.fileId - Audio file ID
- * @param {number} req.body.targetPosition - New position for the file
- * @returns {Object} 200 - Success message
- * @throws {ValidationError} 400 - Invalid parameters
- */
-const updateCollectionFilePosition = async (
-  req: Request, 
-  res: Response, 
-  next: NextFunction
-) => {
+const reorderFiles = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const type = String(req.params.type);
-    const collectionId = parseInt(String(req.params.id));
-    const fileId = parseInt(String(req.params.fileId));
-    const { targetPosition } = req.body;
-
-    // Validate collection type
-    if (!collectionTypes.includes(type)) {
-      throw new ValidationError('Invalid collection type');
+    const collectionId = Number(req.params.id);
+    const { fileIds, beforeFileId } = req.body ?? {};
+    const isId = (id: unknown): id is number =>
+      typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
+    if (!isId(collectionId) || !Array.isArray(fileIds) || !fileIds.length ||
+        !fileIds.every(isId) || new Set(fileIds).size !== fileIds.length ||
+        (beforeFileId !== null && (!isId(beforeFileId) || fileIds.includes(beforeFileId)))) {
+      throw new ValidationError('Invalid collection, file selection or insertion point');
     }
-    
-    if (isNaN(collectionId) || isNaN(fileId)) {
-      throw new ValidationError('Invalid parameters');
-    }
-    
-    await collectionService.updateCollectionFilePosition(
-      type, collectionId, fileId, targetPosition
-    );
-    
-    res.status(200).json({ message: `Position updated successfully in ${type} collection` });
-  } catch (error) {
-    next(error);
-  }
-};
-
-/**
- * Move a range of files within a collection
- * @route PUT /api/audio/collections/{type}/{id}/files/range/position
- * @param {string} req.params.type - Collection type
- * @param {number} req.params.id - Collection ID
- * @param {number} req.body.sourceStartPosition - Start position of the range
- * @param {number} req.body.sourceEndPosition - End position of the range
- * @param {number} req.body.targetPosition - Target position for the range
- * @returns {Object} 200 - Success message
- * @throws {ValidationError} 400 - Invalid parameters
- */
-const updateFileRangePosition = async (
-  req: Request, 
-  res: Response, 
-  next: NextFunction
-) => {
-  try {
-    const type = String(req.params.type);
-    const collectionId = parseInt(String(req.params.id));
-    const { sourceStartPosition, sourceEndPosition, targetPosition } = req.body;
-    
-    // Validate collection type
-    if (!collectionTypes.includes(type)) {
-      throw new ValidationError('Invalid collection type');
-    }
-    
-    if (isNaN(collectionId)) {
-      throw new ValidationError(`Invalid ${type} collection ID`);
-    }
-    
-    if (
-      typeof sourceStartPosition !== 'number' || 
-      typeof sourceEndPosition !== 'number' || 
-      typeof targetPosition !== 'number'
-    ) {
-      throw new ValidationError('Invalid position parameters');
-    }
-    
-    await collectionService.updateFileRangePosition(
-      type,
-      collectionId,
-      sourceStartPosition,
-      sourceEndPosition,
-      targetPosition
-    );
-    
-    res.status(200).json({ message: `${type} collection items moved successfully` });
+    await collectionService.reorderFiles(String(req.params.type), collectionId, { fileIds, beforeFileId });
+    res.status(200).json({ success: true });
   } catch (error) {
     next(error);
   }
@@ -648,8 +574,7 @@ export default {
   addFileToCollection,
   addFilesToCollection,
   removeFileFromCollection,
-  updateCollectionFilePosition,
-  updateFileRangePosition,
+  reorderFiles,
   updateFile,
   addMacroToCollection,
   addMacrosToCollection,

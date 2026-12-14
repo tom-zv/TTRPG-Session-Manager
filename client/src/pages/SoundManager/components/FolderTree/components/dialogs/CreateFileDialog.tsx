@@ -1,7 +1,7 @@
 import Dialog from "src/components/Dialog/Dialog.js";
 import { Button } from "src/components/Button/Button.js";
 import { FormErrorAlert, FormField } from "src/components/FormControls/index.js";
-import { downloadAudioUrls, uploadAudioFiles } from "src/pages/SoundManager/api/files/fileApi.js";
+import { AudioUrlDownloadData, uploadAudioFiles } from "src/pages/SoundManager/api/files/fileApi.js";
 import { useState, useRef, FormEvent } from "react";
 import { AudioType } from "shared/audio/types.js";
 import styles from "./dialogForm.module.css";
@@ -11,7 +11,8 @@ type CreateFileDialogProps = {
   folderId: number;
   type?: AudioType;
   onClose: () => void;
-  onFileDownload: (jobId: string, folderId: number, error?: string) => void;
+  /** Starts the download and tracks it. Resolves to the reason it could not start, or null. */
+  startDownloads: (requests: AudioUrlDownloadData[]) => Promise<string | null>;
   reloadFolder: () => void;
 };
 
@@ -23,7 +24,7 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
   folderId,
   type,
   onClose,
-  onFileDownload,
+  startDownloads,
   reloadFolder
 }) => {
   // Form state
@@ -48,11 +49,13 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
       const selectedFiles = Array.from(e.target.files);
       setFiles(selectedFiles);
       
-      // Use first file name as default if no name is provided and only one file selected
-      if (!formData.fileName && selectedFiles.length === 1) {
+      // One file: its name is the default. Several keep their own names, so the field is cleared.
+      if (selectedFiles.length > 1) {
+        setFormData(prev => ({ ...prev, fileName: "" }));
+      } else if (!formData.fileName) {
         const nameWithoutExtension = selectedFiles[0].name.split(".").slice(0, -1).join(".");
         setFormData(prev => ({ ...prev, fileName: nameWithoutExtension }));
-      } 
+      }
     }
   };
 
@@ -106,7 +109,7 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
       if (files.length > 0) {
         
           const fileData = {
-            name: formData.fileName,
+            name: files.length === 1 ? formData.fileName : "",
             audioType: formData.fileType,
             folderId,
           };
@@ -119,21 +122,13 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
           throw new Error(response.error || "Unknown error during upload");
         }
       } else {
-        const downloadData = {
+        const error = await startDownloads([{
           name: formData.fileName,
           folderId,
           url: formData.url,
-        };
-        
-        const response = await downloadAudioUrls(downloadData);
-
-        if (response && response.jobIds && response.jobIds.length > 0) {
-          response.jobIds.forEach(jobId => {
-            onFileDownload(jobId, folderId);
-          });
-        } else {
-          throw new Error(response.error || "No job IDs returned from download request");
-        }
+          audioType: formData.fileType,
+        }]);
+        if (error) throw new Error(error);
       }
       resetForm();
       onClose();
@@ -169,7 +164,8 @@ const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
             type="text"
             value={formData.fileName}
             onChange={handleInputChange}
-            placeholder="Enter file name"
+            placeholder={files.length > 1 ? "Each file keeps its own name" : "Enter file name"}
+            disabled={files.length > 1}
             autoComplete="off"
           />
         </FormField>

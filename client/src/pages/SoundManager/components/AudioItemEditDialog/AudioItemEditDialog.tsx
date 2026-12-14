@@ -141,7 +141,7 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
     if (isAudioCollection(item)) {
       updateCollection.mutate(payload as { id: number; name?: string; description?: string; imageUrl?: string }, callbacks);
     } else if (isAudioFile(item)) {
-      updateAudioFile.mutate(payload as { id: number; collectionId: number; name?: string; path?: string; url?: string; active?: boolean; volume?: number; delay?: number; parentInfo?: {type: CollectionType, id: number} }, callbacks);
+      updateAudioFile.mutate(payload as { id: number; collectionId: number; name?: string; url?: string; active?: boolean; volume?: number; delay?: number; parentInfo?: {type: CollectionType, id: number} }, callbacks);
     }
   };
 
@@ -230,8 +230,8 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
                 <input
                   type="text"
                   value={formData.path || ""}
-                  onChange={(e) => handleFieldChange("path", e.target.value)}
-                  autoComplete="off"
+                  readOnly
+                  title="The path follows the file name"
                 />
               </FormField>
             </fieldset>

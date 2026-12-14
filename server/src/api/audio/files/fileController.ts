@@ -1,15 +1,19 @@
 import fileService from "./fileService.js";
 import { Request, Response, NextFunction } from "express";
-import { syncAudioLibrary } from "./fileScanner.js";
+import { isAudioFile, syncAudioLibrary } from "./fileScanner.js";
+import { publishStagedAudio } from "./publishAudioFile.js";
+import { toRelativePath } from "../../../utils/path-utils.js";
 import { audioFileToDTO } from "../audioTransformer.js";
 import fs from "fs";
 import path from "path";
 import { downloadAudioFile } from "src/services/fileDownload/fileDownload.js";
-import { getFolderPath } from "../folders/folderModel.js";
 import { FOLDERS } from "../folders/constants.js";
 import * as mm from "music-metadata";
 import { ValidationError, NotFoundError } from "src/api/HttpErrors.js";
 import { AudioType } from "shared/audio/types.js";
+import type { DownloadStartFailureDTO, DownloadUrlsResponseDTO } from "shared/DTO/audio/files.js";
+
+const AUDIO_TYPES: AudioType[] = ["music", "sfx", "ambience", "any"];
 
 /**
  * Get all audio files from the database
@@ -72,8 +76,8 @@ export const getAudioFile = async (
  * @route POST /api/audio/files
  * 
  * @param {Express.Multer.File[]} req.files - Uploaded audio files
- * @param {string} [req.body.name] - Custom name for single audio file upload
- * @param {string} [req.body.type] - Audio files type
+ * @param {string} [req.body.name] - Custom name; several files get ` (1)`, ` (2)` … suffixes
+ * @param {string} [req.body.audioType] - music | sfx | ambience | any; default: the folder's type
  * @param {number|string} [req.body.folder_id] - Folder ID to store the files in
  * @param {string} [req.body.url] - URL for the audio file
  * 
@@ -85,65 +89,63 @@ export const uploadAudioFiles = async (
   res: Response,
   next: NextFunction
 ) => {
+  // Multer staged each file in its target folder as `.upload-<uuid>.part`.
+  const files = (req.files ?? []) as Express.Multer.File[];
+  const published: string[] = [];
   try {
-    if (!req.files || req.files.length === 0) {
-      return res.status(400).json({ error: "No files uploaded" });
+    if (files.length === 0) {
+      throw new ValidationError("No audio files uploaded");
     }
 
-    const { folder_id: folderIdRaw, url } = req.body;
+    const { folder_id: folderIdRaw, url, name: customName, audioType } = req.body;
     const folder_id = folderIdRaw ? parseInt(folderIdRaw) : FOLDERS.UPLOAD;
 
-    // Process all files with Promise.all
-    const fileDataPromises = (req.files as Express.Multer.File[]).map(
-      async (file) => {
-        let { name, type } = req.body;
-        let rel_path: string | null = null;
-        let duration: number | null = null;
+    if (url && !isValidAudioUrl(url)) {
+      throw new ValidationError("Invalid URL");
+    }
+    if (audioType !== undefined && !AUDIO_TYPES.includes(audioType)) {
+      throw new ValidationError("Invalid audio type");
+    }
+    // A scan deletes rows whose file it does not recognise, so refuse those up front.
+    const unsupported = files.find((file) => !isAudioFile(file.originalname));
+    if (unsupported) {
+      throw new ValidationError(`Unsupported audio file extension: ${unsupported.originalname}`);
+    }
 
-        // Validate URL if provided
-        if (url && !isValidAudioUrl(url)) {
-          throw new ValidationError("Invalid URL");
-        }
+    const filesData = [];
+    for (const file of files) {
+      const { filepath, storedName } = await publishStagedAudio(
+        file.path,
+        file.destination,
+        customName || path.parse(file.originalname).name,
+        path.extname(file.originalname).toLowerCase()
+      );
+      published.push(filepath);
 
-        // Process uploaded file
-        if (!file.mimetype.startsWith("audio/")) {
-          await fs.promises.unlink(file.path).catch(() => {});
-          throw new ValidationError("Uploaded file is not a valid audio file");
-        }
+      // A file without readable metadata is still stored; its length stays unknown.
+      const duration = await mm.parseFile(filepath)
+        .then((meta) => meta.format?.duration ?? null)
+        .catch(() => null);
 
-        // Set default values from file metadata
-        type = type || getAudioType(file.mimetype);
-        name = name || path.parse(file.originalname).name;
+      filesData.push({
+        name: storedName,
+        rel_path: toRelativePath(filepath),
+        url: url ?? null,
+        folder_id,
+        duration,
+        // Left out, the file takes its folder's type.
+        audio_type: audioType,
+      });
+    }
 
-        // Extract duration from file
-        const meta = await mm.parseFile(file.path);
-        duration = meta.format?.duration ?? null;
-
-        // Construct the file path
-        const folderPath = await getFolderPath(folder_id);
-        const segment = folderPath ? `${folderPath}` : type;
-        rel_path = `${segment}/${file.filename}`;
-
-        // Return file data object for database
-        return {
-          name,
-          rel_path,
-          url: url ?? null,
-          folder_id,
-          duration,
-        };
-      }
-    );
-
-    // Wait for all file processing to complete
-    const filesData = await Promise.all(fileDataPromises);
-
-    // Create all file entries in the database
     await fileService.insertAudioFiles(filesData);
     return res.status(201).json();
-
   } catch (error) {
+    // These names belong to this request alone; files that were already there stay intact.
+    await Promise.all(published.map((filepath) => fs.promises.rm(filepath, { force: true })));
     next(error);
+  } finally {
+    await Promise.all(files.map((file) => fs.promises.rm(file.path, { force: true })));
   }
 };
 
@@ -155,7 +157,7 @@ export const uploadAudioFiles = async (
  * @param {number} [req.body.files[].folder_id] - Folder ID to store the file in
  * @param {string} req.body.files[].url - URL of the audio file to download
  *
- * @returns {Object} 202 - Download jobs enqueued; returns { jobIds: string[] } 
+ * @returns {Object} 202 - Download jobs queued; returns { jobIds, failed: { index, message }[] }
  * @throws {ValidationError} 400 - Invalid file data, missing required fields, or invalid URL
  */
 export const downloadAudioUrls = async (
@@ -208,25 +210,20 @@ export const downloadAudioUrls = async (
       }
     }
 
-    // Process downloads
+    // Process downloads. A download that could not start is named by its position in the request.
     const jobIds: string[] = [];
-    for (const file of filesToProcess) {
+    const failed: DownloadStartFailureDTO[] = [];
+    for (const [index, file] of filesToProcess.entries()) {
       try {
-        const jobId = await downloadAudioFile({
-          ...file,
-          url: file.url,
-        });
-        jobIds.push(jobId);
+        jobIds.push(await downloadAudioFile({ ...file, url: file.url }));
       } catch (err) {
-        console.error(
-          `[DOWNLOAD AUDIO URL] Download failed for ${file.name}: ${
-            err instanceof Error ? err.message : err
-          }`
-        );
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[DOWNLOAD AUDIO URL] Download failed for ${file.name}: ${message}`);
+        failed.push({ index, message });
       }
     }
 
-    return res.status(202).json({jobIds});
+    return res.status(202).json({ jobIds, failed } satisfies DownloadUrlsResponseDTO);
   } catch (error) {
     next(error);
   }
@@ -356,7 +353,7 @@ export const deleteAudioFiles = async (
  * Scan the file system to synchronize audio library
  * @route POST /api/audio/files/scan
  * 
- * @returns {Object} 200 - Empty response indicating successful scan
+ * @returns {Object} 200 - { filesAdded, filesDeleted, foldersAdded, foldersDeleted, skipped }
  * @throws {Error} 500 - Server error during scan
  */
 export const scan = async (
@@ -365,8 +362,7 @@ export const scan = async (
   next: NextFunction
 ) => {
   try {
-    await syncAudioLibrary();
-    res.status(200).json();
+    res.status(200).json(await syncAudioLibrary());
   } catch (error) {
     next(error);
   }
@@ -382,19 +378,6 @@ function isValidAudioUrl(url: string): boolean {
   } catch {
     return false;
   }
-}
-
-function getAudioType(mimeType: string | undefined): string {
-  if (!mimeType) return "unknown";
-
-  if (mimeType.includes("mp3")) return "mp3";
-  if (mimeType.includes("wav")) return "wav";
-  if (mimeType.includes("ogg")) return "ogg";
-  if (mimeType.includes("flac")) return "flac";
-  if (mimeType.includes("m4a") || mimeType.includes("mp4")) return "m4a";
-  if (mimeType.includes("aac")) return "aac";
-
-  return "audio";
 }
 
 export default {

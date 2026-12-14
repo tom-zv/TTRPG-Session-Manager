@@ -105,7 +105,7 @@ export const CollectionItemsDisplay: React.FC<CollectionItemsDisplayProps> = ({
       // Drag and drop props
       isDragSource: isDragSource,
       isReorderable: isVirtualCollection || isFiltered ? false : isReorderable,
-      isDropTarget: isFiltered ? false : isDropTarget,
+      isDropTarget: isVirtualCollection || isFiltered ? false : isDropTarget,
       dropZoneId: isVirtualCollection || isFiltered ? null : dropZoneId,
       acceptedDropTypes: acceptedDropTypes,
 

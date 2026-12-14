@@ -67,9 +67,9 @@ const byName = <T extends { name: string }>(a: T, b: T) => a.name.localeCompare(
 export const folderRowId = (folderId: number) => `folder-${folderId}`;
 export const fileRowId = (target: PickerTarget) => `file-${target.id}`;
 
-/** Files with their folder paths, and the folders that hold any of them. The root folder is not shown. */
-export function buildSoundLibrary<F extends LibraryFile>(folders: LibraryFolder[], files: F[]) {
-  const entries = new Map(folders.filter(folder => folder.type !== "root").map(folder => [folder.id, folder]));
+/** Pickers omit the root and unused folders. The library editor also needs empty destinations. */
+export function buildSoundLibrary<F extends LibraryFile>(folders: LibraryFolder[], files: F[], { includeAllFolders = false } = {}) {
+  const entries = new Map(folders.filter(folder => includeAllFolders || folder.type !== "root").map(folder => [folder.id, folder]));
   const paths = new Map<number, number[]>();
   const pathOf = (id: number): number[] => {
     const saved = paths.get(id);
@@ -91,7 +91,7 @@ export function buildSoundLibrary<F extends LibraryFile>(folders: LibraryFolder[
     folder.parentId !== null && entries.has(folder.parentId) ? folder.parentId : null;
 
   const used = new Set(files.flatMap(file => pathOf(file.folderId)));
-  const usedFolders = [...entries.values()].filter(folder => used.has(folder.id)).sort(byName);
+  const usedFolders = [...entries.values()].filter(folder => includeAllFolders || used.has(folder.id)).sort(byName);
   const childCounts = new Map<number, number>();
   for (const parentId of [...usedFolders.map(parentOf), ...files.map(file => file.folderId)]) {
     if (parentId !== null) childCounts.set(parentId, (childCounts.get(parentId) ?? 0) + 1);

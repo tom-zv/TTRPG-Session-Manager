@@ -3,6 +3,7 @@ import { Folder } from "../types.js";
 import { getFolderIcon } from "../utils/icons.js";
 import { LuChevronRight, LuFilePlus2, LuFolderPlus } from "react-icons/lu";
 import { useFolderTree } from "../context/FolderTreeContext.js";
+import { visibleMarkerKind } from "../utils/downloadMarkers.js";
 import FileScanButton from "./FileScanButton.js";
 import styles from "../FolderTree.module.css";
 
@@ -11,8 +12,6 @@ interface FolderHeaderProps {
   level: number;
   isOpen: boolean;
   hasContents: boolean;
-  onClick: (e: React.MouseEvent) => void;
-  setIsOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
 /** The visible row of a folder. The enclosing `treeitem` owns focus and the tree semantics. */
@@ -21,27 +20,25 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
   level,
   isOpen,
   hasContents,
-  onClick,
-  setIsOpen,
 }) => {
   const {
-    selectedFolderIds,
+    setExpanded,
     handleFolderDragStart,
     handleFolderDragEnd,
     handleFolderCreated,
     openCreateFile,
     openCreateFolder,
     reload,
+    downloadMarkers,
   } = useFolderTree();
-
-  const isSelected = selectedFolderIds.includes(folder.id);
+  // A folder shows its own jobs. A collapsed one also shows the jobs hidden below it.
+  const markerKind = visibleMarkerKind(downloadMarkers.get(folder.id), isOpen);
 
   return (
     <div
-      className={[styles.row, isSelected ? styles.selected : ""].filter(Boolean).join(" ")}
+      className={styles.row}
       style={{ "--tree-level": level } as React.CSSProperties}
       draggable
-      onClick={onClick}
       onDragStart={(e) => handleFolderDragStart(e, folder)}
       onDragEnd={handleFolderDragEnd}
       data-type={folder.type}
@@ -55,9 +52,18 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
       />
       <span className={styles.icon}>{getFolderIcon(isOpen)}</span>
       <span className={styles.name} id={`folder-name-${folder.id}`}>{folder.name}</span>
+      {markerKind && (
+        <span
+          className={`${styles.downloadMarker} ${markerKind === "failed" ? styles.downloadMarkerFailed : ""}`}
+          role="img"
+          aria-label={markerKind === "failed" ? "Download failed" : "Download in progress"}
+          title={markerKind === "failed" ? "Download failed" : "Download in progress"}
+        />
+      )}
 
       <span className={styles.actions}>
         <button
+          tabIndex={-1}
           type="button"
           className={styles.actionButton}
           aria-label={`New file in ${folder.name}`}
@@ -71,6 +77,7 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
         </button>
 
         <button
+          tabIndex={-1}
           type="button"
           className={styles.actionButton}
           aria-label={`New folder in ${folder.name}`}
@@ -78,7 +85,7 @@ const FolderHeader: React.FC<FolderHeaderProps> = ({
           onClick={(e) => {
             e.stopPropagation();
             openCreateFolder(folder, (created) => {
-              setIsOpen(true);
+              setExpanded(folder.id, true);
               handleFolderCreated(created);
             });
           }}

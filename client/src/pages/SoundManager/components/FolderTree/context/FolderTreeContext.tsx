@@ -1,9 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from "react";
+import React, { createContext, useCallback, useContext, useMemo, useRef, useState, ReactNode } from "react";
 import { Folder, AudioFileUI } from "../types.js";
 import { useFolderTreeData } from "../hooks/useFolderTreeData.js";
-import { useFolderTreeSelection } from "../hooks/useFolderTreeSelection.js";
+import { useSelection } from "src/hooks/useSelection.js";
+import { libraryRows, type LibraryRow } from "../utils/libraryRows.js";
 import { useFolderTreeDragDrop } from "../hooks/useFolderTreeDragDrop.js";
 import { NestedProgressMap } from "../hooks/useDownloadProgress.js";
+import { folderDownloadMarkers, type FolderDownloadMarker } from "../utils/downloadMarkers.js";
+import type { AudioUrlDownloadData } from "../../../api/files/fileApi.js";
 
 /** The one dialog the tree has open, if any. Mounted once by the tree, not by each row. */
 type FolderTreeDialog = { id: number } & (
@@ -12,23 +15,26 @@ type FolderTreeDialog = { id: number } & (
   | { kind: "editFile"; file: AudioFileUI }
 );
 
+export interface FolderTreeNotice {
+  text: string;
+  isError: boolean;
+}
+
 interface FolderTreeContextValue {
   // Data and loading state
   flatAudioFiles: AudioFileUI[];
   flatFolders: Folder[];
-  folderTree: Folder[];
+  foldersById: ReadonlyMap<number, Folder>;
+  rows: LibraryRow[];
+  search: string;
+  setSearch: (query: string) => void;
+  setExpanded: (id: number, open: boolean) => void;
   loading: boolean;
   error: string | null;
   reload: () => Promise<void>;
 
   // Selection state and handlers
-  selectedFolderIds: number[];
   selectedFileIds: number[];
-  handleFolderSelect: (
-    folder: Folder,
-    isMultiSelect?: boolean,
-    isShiftSelect?: boolean
-  ) => void;
   handleFileSelect: (
     file: AudioFileUI,
     isMultiSelect?: boolean,
@@ -51,10 +57,23 @@ interface FolderTreeContextValue {
   // File management
   handleFileCreated: (file: AudioFileUI) => void;
   handleFileUpdated: (file: AudioFileUI) => void;
-  initializeDownloadProgress: (jobId: string, fileId: number) => void;
+  initializeDownloadProgress: (jobId: string, folderId: number, request?: AudioUrlDownloadData) => void;
+  /** Starts the downloads and tracks them. Resolves to the reason one could not start, or null. */
+  startDownloads: (requests: AudioUrlDownloadData[]) => Promise<string | null>;
   handleFileDownloadError: ( jobId: string, folderId: number, error: string) => void;
   dismissDownloadProgress: (jobId: string, folderId: number) => void;
+  /** Re-post a failed job's request. Resolves to the reason it could not start, or null. */
+  retryDownload: (jobId: string, folderId: number) => Promise<string | null>;
+  /** Download one failed playlist item again, by itself. */
+  retryDownloadItem: (jobId: string, folderId: number, errorIndex: number) => Promise<string | null>;
   folderDownloadProgress: NestedProgressMap;
+  /** Folders that have a running or failed download, or a folder below them that does. */
+  downloadMarkers: ReadonlyMap<number, FolderDownloadMarker>;
+
+  /** A short message for the GM, shown above the tree: for example a scan result. */
+  notice: FolderTreeNotice | null;
+  showNotice: (text: string, isError?: boolean) => void;
+  clearNotice: () => void;
 
   // Dialogs
   dialog: FolderTreeDialog | null;
@@ -65,50 +84,14 @@ interface FolderTreeContextValue {
   closeDialog: (id: number) => void;
 }
 
-type RawAudioFileUpdate = Partial<AudioFileUI> & {
-  audio_type?: AudioFileUI["audioType"];
-  folder_id?: number;
-  rel_path?: string | null;
-  added_at?: string | null;
-};
-
-const normalizeAudioFileUpdate = (
-  file: AudioFileUI,
-  existing?: AudioFileUI
-): AudioFileUI => {
-  const raw = file as RawAudioFileUpdate;
-  const hasPath = "path" in raw || "rel_path" in raw;
-  const rawPath = raw.path !== undefined ? raw.path : raw.rel_path;
-  const hasUrl = "url" in raw;
-  const hasDuration = "duration" in raw;
-  const hasAddedAt = "addedAt" in raw || "added_at" in raw;
-  const rawAddedAt = raw.addedAt !== undefined ? raw.addedAt : raw.added_at;
-
-  return {
-    ...existing,
-    id: typeof raw.id === "number" ? raw.id : existing?.id ?? file.id,
-    name: typeof raw.name === "string" ? raw.name : existing?.name ?? file.name,
-    audioType: raw.audioType ?? raw.audio_type ?? existing?.audioType ?? "any",
-    folderId:
-      typeof raw.folderId === "number"
-        ? raw.folderId
-        : typeof raw.folder_id === "number"
-          ? raw.folder_id
-          : existing?.folderId ?? 0,
-    path: hasPath ? (rawPath ?? undefined) : existing?.path,
-    url: hasUrl ? (raw.url ?? undefined) : existing?.url,
-    duration: hasDuration ? (raw.duration ?? undefined) : existing?.duration,
-    addedAt: hasAddedAt ? (rawAddedAt ?? undefined) : existing?.addedAt,
-  };
-};
-
 const FolderTreeContext = createContext<FolderTreeContextValue | undefined>(undefined);
 
 export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const {
     flatAudioFiles,
     flatFolders,
-    folderTree,
+    library,
+    foldersById,
     folderDownloadProgress,
     loading,
     error,
@@ -117,21 +100,44 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     handleFileCreated,
     handleFileUpdated,
     initializeDownloadProgress,
+    startDownloads,
     handleFileDownloadError,
-    dismissDownloadProgress
+    dismissDownloadProgress,
+    retryDownload,
+    retryDownloadItem
   } = useFolderTreeData();
+  const downloadMarkers = useMemo(
+    () => folderDownloadMarkers(folderDownloadProgress, foldersById),
+    [folderDownloadProgress, foldersById]
+  );
 
 
-  const {
-    selectedFolderIds,
-    selectedFileIds,
-    handleFolderSelect,
-    handleFileSelect,
-    fileSelection
-  } = useFolderTreeSelection({
-    flatAudioFiles,
-    flatFolders
-  });
+  const [notice, setNotice] = useState<FolderTreeNotice | null>(null);
+  const showNotice = useCallback(
+    (text: string, isError = false) => setNotice({ text, isError }),
+    []
+  );
+  const clearNotice = useCallback(() => setNotice(null), []);
+
+  const [search, setSearch] = useState("");
+  // Top-level folders start open, including roots first seen on a later scan.
+  const [expansion, setExpansion] = useState(new Map<number, boolean>());
+  const setExpanded = useCallback((id: number, open: boolean) => {
+    setExpansion(previous => new Map(previous).set(id, open));
+  }, []);
+  const rows = useMemo(() => libraryRows(library, expansion, search), [library, expansion, search]);
+
+  const selection = useSelection<number>({ getItemId: id => id });
+  const filesById = useMemo(() => new Map(flatAudioFiles.map(file => [file.id, file])), [flatAudioFiles]);
+  const selectedFiles = selection.selectedItems.flatMap(id => filesById.get(id) ?? []);
+  const selectedFileIds = selectedFiles.map(file => file.id);
+  const handleFileSelect = (file: AudioFileUI, multi = false, shift = false) => {
+    const range = shift ? rows.flatMap(row =>
+      row.kind === "file" && (search.trim() || row.target.file.folderId === file.folderId)
+        ? [row.target.id] : []
+    ) : [];
+    selection.handleSelect(file.id, range, multi, shift);
+  };
 
   const {
     handleFolderDragStart,
@@ -139,9 +145,8 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     handleFileDragStart,
     handleFileDragEnd
   } = useFolderTreeDragDrop({
-    flatFolders,
     selectedFileIds,
-    selectedItems: fileSelection.selectedItems
+    selectedItems: selectedFiles
   });
 
   const [dialog, setDialog] = useState<FolderTreeDialog | null>(null);
@@ -165,43 +170,42 @@ export const FolderTreeProvider: React.FC<{ children: ReactNode }> = ({ children
     []
   );
 
-  const flatAudioFilesRef = useRef(flatAudioFiles);
-  useEffect(() => {
-    flatAudioFilesRef.current = flatAudioFiles;
-  }, [flatAudioFiles]);
-
-  const handleNormalizedFileUpdated = useCallback(
-    (file: AudioFileUI) => {
-      const existing = flatAudioFilesRef.current.find((entry) => entry.id === file.id);
-      handleFileUpdated(normalizeAudioFileUpdate(file, existing));
-    },
-    [handleFileUpdated]
-  );
-
   // Combine all values for the context
   const contextValue: FolderTreeContextValue = {
     flatAudioFiles,
     flatFolders,
-    folderTree,
+    foldersById,
+    rows,
+    search,
+    setSearch,
+    setExpanded,
     folderDownloadProgress,
     loading,
     error,
     reload,
-    selectedFolderIds,
     selectedFileIds,
-    handleFolderSelect,
     handleFileSelect,
-    fileSelection,
-    handleFolderDragStart,
+    fileSelection: { selectedItems: selectedFiles, clearSelection: selection.clearSelection },
+    handleFolderDragStart: (event, folder) => {
+      const files = library.targets.filter(target => target.ancestors.includes(folder.id)).map(target => target.file);
+      handleFolderDragStart(event, { ...folder, files });
+    },
     handleFolderDragEnd,
     handleFileDragStart,
     handleFileDragEnd,
     handleFolderCreated,
     handleFileCreated,
-    handleFileUpdated: handleNormalizedFileUpdated,
+    handleFileUpdated,
     initializeDownloadProgress,
+    startDownloads,
     handleFileDownloadError,
     dismissDownloadProgress,
+    retryDownload,
+    retryDownloadItem,
+    downloadMarkers,
+    notice,
+    showNotice,
+    clearNotice,
     dialog,
     openCreateFolder,
     openCreateFile,

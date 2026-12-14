@@ -1,3 +1,4 @@
+import { patchLibraryFile } from "../../files/useSoundLibrary.js";
 import { useQueryClient, useMutation } from "@tanstack/react-query";
 import { AudioCollection, AudioItem } from "../../../types/AudioItem.js";
 import { CollectionType } from "shared/audio/types.js";
@@ -85,19 +86,18 @@ export const useUpdateCollectionFile = (
       id: number;
       collectionId: number;
       name?: string;
-      path?: string;
       url?: string;
       active?: boolean;
       volume?: number;
       delay?: number;
       parentInfo?: ParentCollectionInfo;
     }) => {
-      const { collectionId, id: fileId, active, volume, delay, name, path, url } = vars;
+      const { collectionId, id: fileId, active, volume, delay, name, url } = vars;
 
       const hasMembershipUpdate =
         active !== undefined || volume !== undefined || delay !== undefined;
       const hasGlobalUpdate =
-        name !== undefined || path !== undefined || url !== undefined;
+        name !== undefined || url !== undefined;
 
       const results: boolean[] = [];
       let membershipCommitted = false;
@@ -120,7 +120,6 @@ export const useUpdateCollectionFile = (
         if (hasGlobalUpdate) {
           updatedFile = await updateAudioFile(fileId, {
             name,
-            path,
             url,
           });
           results.push(!!updatedFile);
@@ -130,7 +129,8 @@ export const useUpdateCollectionFile = (
         if (globalCommitted) {
           void refreshCollectionQueries(queryClient, { queryKey: collectionKeys.all });
           if (updatedFile) {
-            options?.onGlobalFileUpdated?.(updatedFile);
+            if (options?.onGlobalFileUpdated) options.onGlobalFileUpdated(updatedFile);
+            else patchLibraryFile(queryClient, updatedFile);
           }
         } else if (membershipCommitted) {
           if (type === "macro") {

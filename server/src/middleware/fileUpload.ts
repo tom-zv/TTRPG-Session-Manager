@@ -2,7 +2,9 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { rootDir } from '../config/server-config.js';
-import { getFolderPath } from '../api/audio/folders/folderModel.js';
+import { randomUUID } from 'crypto';
+import { getFolderById, getFolderPath } from '../api/audio/folders/folderModel.js';
+import { ValidationError } from '../api/HttpErrors.js';
 import { FOLDERS } from '../api/audio/folders/constants.js';
 
 /**
@@ -23,49 +25,29 @@ export function createUploadMiddleware(
     fs.mkdirSync(uploadDir, { recursive: true });
   }
 
-  // Configure storage
+  // Each file is staged under a non-audio name in its target folder. The controller publishes it
+  // under a unique final name, so an upload can never replace a file that is already there.
   const storage = multer.diskStorage({
     destination: async (req, _file, cb) => {
       try {
-        let targetDir = uploadDir;
-        
-        // Extract folder_id from request or use default
-        const folderId = req.body && req.body.folder_id 
-          ? parseInt(req.body.folder_id) 
+        const folderId = req.body && req.body.folder_id
+          ? parseInt(req.body.folder_id)
           : FOLDERS.UPLOAD;
+        const folder = Number.isInteger(folderId) ? await getFolderById(folderId) : null;
+        if (!folder) {
+          cb(new ValidationError("Upload folder does not exist"), uploadDir);
+          return;
+        }
 
-        // Use folder hierarchy from database
-        const folderPath = await getFolderPath(folderId);
-        if (folderPath) {
-          const folderDir = path.join(uploadDir, folderPath);
-          if (!fs.existsSync(folderDir)) {
-            fs.mkdirSync(folderDir, { recursive: true });
-          }
-          targetDir = folderDir;
-        }
-        // Fallback to type-based directory if needed
-        else if (req.body && req.body.audioType) {
-          const typeDir = path.join(uploadDir, req.body.audioType);
-          if (!fs.existsSync(typeDir)) {
-            fs.mkdirSync(typeDir, { recursive: true });
-          }
-          targetDir = typeDir;
-        }
-        
-        cb(null, targetDir);
-      } catch {
-        cb(null, uploadDir); // Fallback to base directory on error
+        const folderDir = path.join(uploadDir, await getFolderPath(folderId));
+        await fs.promises.mkdir(folderDir, { recursive: true });
+        cb(null, folderDir);
+      } catch (error) {
+        cb(error instanceof Error ? error : new Error(String(error)), uploadDir);
       }
     },
-    filename: (req, file, cb) => {
-      // Use provided name or original filename
-      if (req.body && req.body.name) {
-        const extension = path.extname(file.originalname);
-        const newFilename = `${req.body.name}${extension}`;
-        cb(null, newFilename);
-      } else {
-        cb(null, file.originalname);
-      }
+    filename: (_req, _file, cb) => {
+      cb(null, `.upload-${randomUUID()}.part`);
     }
   });
 
@@ -93,6 +75,3 @@ export function createUploadMiddleware(
 
 // Pre-configured middleware for audio uploads
 export const audioUpload = createUploadMiddleware('public', ['audio/']);
-
-// Pre-configured middleware for image uploads
-export const imageUpload = createUploadMiddleware('public', ['image/']);

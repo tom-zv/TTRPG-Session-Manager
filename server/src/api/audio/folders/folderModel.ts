@@ -147,7 +147,8 @@ export async function updateFolder(
 }
 
 export async function deleteFolders(
-  ids: number[]
+  ids: number[],
+  connection?: PoolConnection
 ): Promise<{ deletedCount: number }> {
   if (ids.length === 0) {
     return { deletedCount: 0 };
@@ -156,7 +157,8 @@ export async function deleteFolders(
   // Create placeholders for the SQL query
   const placeholders = ids.map(() => "?").join(", ");
 
-  const [result] = await audioPool.execute<ResultSetHeader>(
+  const db = connection ?? audioPool;
+  const [result] = await db.execute<ResultSetHeader>(
     `DELETE FROM folders WHERE id IN (${placeholders})`,
     ids
   );

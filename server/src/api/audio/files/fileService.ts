@@ -71,59 +71,71 @@ export async function updateAudioFile(
     url?: string;
   }
 ): Promise<AudioFileDB> {
-  const audioFileParams: typeof params = {};
+  const audioFileParams: { name?: string; rel_path?: string; url?: string | null } = {};
   let originalPath: string | undefined;
   let renamedPath: string | undefined;
 
-  if (params.rel_path !== undefined) audioFileParams.rel_path = params.rel_path;
-  if (params.url !== undefined) audioFileParams.url = params.url;
+  // An empty URL clears it.
+  if (params.url !== undefined) audioFileParams.url = params.url || null;
 
-  if (params.name !== undefined) {
-    if (typeof params.name !== "string" || !params.name.trim()) {
-      throw new ValidationError("File name is required");
-    }
+  if (params.name !== undefined || params.rel_path !== undefined) {
     const currentFile = await fileModel.getAudioFile(fileId);
     if (!currentFile) throw new NotFoundError();
+    let newRelativePath: string | undefined;
 
-    const extension = currentFile.rel_path ? path.extname(currentFile.rel_path) : "";
-    const stem = extension && params.name.toLowerCase().endsWith(extension.toLowerCase())
-      ? params.name.slice(0, -extension.length)
-      : params.name;
-    audioFileParams.name = sanitizeName(stem, 128);
-
-    if (currentFile.rel_path) {
-      const currentAbsolutePath = toAbsolutePath(currentFile.rel_path);
-      const newAbsolutePath = path.join(path.dirname(currentAbsolutePath),
-        audioFileParams.name + extension);
-      const newRelativePath = toRelativePath(newAbsolutePath);
-      if (Array.from(newRelativePath).length > 256) {
-        throw new ValidationError("Renamed file path is too long");
+    if (params.name !== undefined) {
+      if (typeof params.name !== "string" || !params.name.trim()) {
+        throw new ValidationError("File name is required");
       }
 
-      if (newAbsolutePath !== currentAbsolutePath) {
-        // Edit dialogs include the unchanged old path alongside the new name.
-        // Only an independently changed path conflicts with this rename.
-        if (params.rel_path !== undefined && params.rel_path !== currentFile.rel_path &&
-          params.rel_path !== newRelativePath) {
-          throw new ValidationError("Cannot rename a file and change its path independently");
+      const extension = currentFile.rel_path ? path.extname(currentFile.rel_path) : "";
+      const stem = extension && params.name.toLowerCase().endsWith(extension.toLowerCase())
+        ? params.name.slice(0, -extension.length)
+        : params.name;
+      audioFileParams.name = sanitizeName(stem, 128);
+
+      if (currentFile.rel_path) {
+        const currentAbsolutePath = toAbsolutePath(currentFile.rel_path);
+        const newAbsolutePath = path.join(path.dirname(currentAbsolutePath),
+          audioFileParams.name + extension);
+        newRelativePath = toRelativePath(newAbsolutePath);
+        if (Array.from(newRelativePath).length > 256) {
+          throw new ValidationError("Renamed file path is too long");
         }
-        try {
-          // Keep the original until the DB update succeeds, without overwriting a destination.
-          await fs.link(currentAbsolutePath, newAbsolutePath);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-            throw new ValidationError("A file with that name already exists");
-          }
-          throw error;
+        if (newAbsolutePath !== currentAbsolutePath) {
+          originalPath = currentAbsolutePath;
+          renamedPath = newAbsolutePath;
         }
-        originalPath = currentAbsolutePath;
-        renamedPath = newAbsolutePath;
-        audioFileParams.rel_path = newRelativePath;
       }
+    }
+
+    // The stored path follows the file on disk: only a rename changes it. Edit dialogs send the
+    // unchanged old path back, which is fine; any other path would point the row at a file this
+    // row does not own, and a later rename or delete would then act on that file.
+    if (params.rel_path !== undefined && (params.rel_path || null) !== currentFile.rel_path &&
+      params.rel_path !== newRelativePath) {
+      throw new ValidationError("A file's path changes only by renaming it");
+    }
+
+    if (originalPath && renamedPath) {
+      try {
+        // Keep the original until the DB update succeeds, without overwriting a destination.
+        await fs.link(originalPath, renamedPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+          throw new ValidationError("A file with that name already exists");
+        }
+        throw error;
+      }
+      audioFileParams.rel_path = newRelativePath;
     }
   }
 
-  if (Object.keys(audioFileParams).length === 0) throw new ValidationError();
+  if (Object.keys(audioFileParams).length === 0) {
+    // Only the unchanged path was sent: nothing to write.
+    if (params.rel_path !== undefined) return getAudioFile(fileId);
+    throw new ValidationError();
+  }
 
   try {
     const affectedRows = await fileModel.updateAudioFile(fileId, audioFileParams);

@@ -1,4 +1,4 @@
-import { audioPool, isDuplicateEntryError } from "src/db.js";
+import { audioPool, isDuplicateEntryError, type SqlExecutor } from "src/db.js";
 import { ExecuteValues, RowDataPacket, ResultSetHeader } from "mysql2";
 import type {
   CollectionDB,
@@ -479,174 +479,30 @@ export async function removeFileFromCollection(
   }
 }
 
-export async function updateCollectionFilePosition(
-  type: string,
-  collectionId: number,
-  fileId: number,
-  targetPosition: number
-): Promise<number> {
-  if (!['playlist', 'sfx', 'ambience'].includes(type)) {
-    throw new Error(`Invalid collection type: ${type}`);
-  }
-  
-  const connection = await audioPool.getConnection();
+export async function lockCollectionFiles(db: SqlExecutor, type: string, collectionId: number) {
+  const [collections] = await db.execute<RowDataPacket[]>(
+    `SELECT id FROM ${COLLECTIONS_TABLE} WHERE id = ? AND type = ? FOR UPDATE`,
+    [collectionId, type],
+  );
+  if (!collections.length) return null;
 
-  try {
-    await connection.beginTransaction();
-
-    // Get the current position of the file
-    const [fileRows] = await connection.execute<RowDataPacket[]>(
-      `SELECT position FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ? AND file_id = ?`,
-      [collectionId, fileId]
-    );
-
-    if (fileRows.length === 0) {
-      await connection.commit();
-      return 0; // File not found
-    }
-
-    const currentPosition = fileRows[0].position;
-
-    if (currentPosition === targetPosition) {
-      await connection.commit();
-      return 1; // No change needed
-    }
-
-    // Remove the file from its current position by negating its position
-    if (currentPosition === 0) {
-      await connection.execute(
-        `UPDATE ${COLLECTION_FILES_TABLE} SET position = -1 WHERE collection_id = ? AND file_id = ?`,
-        [collectionId, fileId]
-      );
-    } else {
-      await connection.execute(
-        `UPDATE ${COLLECTION_FILES_TABLE} SET position = -position WHERE collection_id = ? AND file_id = ?`,
-        [collectionId, fileId]
-      );
-    }
-
-    // Calculate the effective target position
-    let effectiveTarget = targetPosition;
-
-    if (targetPosition > currentPosition) {
-      // Shift files between currentPosition and effectivePosition upward (decrement)
-      effectiveTarget = targetPosition - 1;
-      await connection.execute(
-        `UPDATE ${COLLECTION_FILES_TABLE} SET position = position - 1 WHERE collection_id = ? AND ? < position AND position < ? ORDER BY position ASC`,
-        [collectionId, currentPosition, targetPosition]
-      );
-    } else {
-      // For upward moves, shift files between targetPosition and currentPosition downward (increment)
-      await connection.execute(                            
-        `UPDATE ${COLLECTION_FILES_TABLE} SET position = position + 1 WHERE collection_id = ? AND ? <= position AND position < ? ORDER BY position DESC`,
-        [collectionId, targetPosition, currentPosition]
-      );
-    }
-
-    // Place the file in its new effective position
-    const [result] = await connection.execute(
-      `UPDATE ${COLLECTION_FILES_TABLE} SET position = ? WHERE collection_id = ? AND file_id = ?`,
-      [effectiveTarget, collectionId, fileId]
-    );
-
-    await connection.commit();
-    return (result as ResultSetHeader).affectedRows || 0;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+  const [rows] = await db.execute<(RowDataPacket & { id: number })[]>(
+    `SELECT file_id AS id FROM ${COLLECTION_FILES_TABLE}
+     WHERE collection_id = ? ORDER BY position, file_id FOR UPDATE`,
+    [collectionId],
+  );
+  return rows;
 }
 
-export async function updateFileRangePosition(
-  type: string,
-  collectionId: number,
-  sourceStartPosition: number,
-  sourceEndPosition: number,
-  targetPosition: number
-): Promise<number> {
-  if (!['playlist', 'sfx', 'ambience'].includes(type)) {
-    throw new Error(`Invalid collection type: ${type}`);
-  }
-  
-  const connection = await audioPool.getConnection();
-
-  try {
-    await connection.beginTransaction();
-
-    if (sourceStartPosition > sourceEndPosition) {
-      throw new Error("Start position must be less than or equal to end position");
-    }
-
-    const itemCount = sourceEndPosition - sourceStartPosition + 1;
-
-    // If targetPosition equals the current starting position (or exactly after the range),
-    // no change is needed.
-    if (
-      targetPosition === sourceStartPosition ||
-      targetPosition === sourceStartPosition + itemCount
-    ) {
-      await connection.commit();
-      return itemCount;
-    }
-
-    // Get all files in the moving range
-    const [filesToMove] = await connection.execute<RowDataPacket[]>(
-      `SELECT file_id, position FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ? AND position >= ? AND position <= ? ORDER BY position`,
-      [collectionId, sourceStartPosition, sourceEndPosition]
-    );
-
-    if (filesToMove.length === 0) {
-      await connection.commit();
-      return 0;
-    }
-
-    // Remove the moving items from their positions
-    await connection.execute(
-      `UPDATE ${COLLECTION_FILES_TABLE}
-       SET position = CASE WHEN position = 0 THEN -(? + 1) ELSE -position END
-       WHERE collection_id = ? AND position >= ? AND position <= ?`,
-      [sourceEndPosition, collectionId, sourceStartPosition, sourceEndPosition]
-    );
-
-    let effectiveTarget = targetPosition;
-
-    if (targetPosition > sourceEndPosition) {
-      // Downward move: adjust effective target to account for the gap created by the removal
-      effectiveTarget = targetPosition - itemCount;
-
-      // Shift files between sourceEndPosition and target (decrement)
-      await connection.execute(
-        `UPDATE ${COLLECTION_FILES_TABLE} SET position = position - ? WHERE collection_id = ? AND ? < position AND position < ? AND position >= 0 ORDER BY position ASC`,
-        [itemCount, collectionId, sourceEndPosition, targetPosition]
-      );
-    } else {
-      // Upward move: shift files between Target and sourceStartPosition downward (increment)
-      await connection.execute(
-        `UPDATE ${COLLECTION_FILES_TABLE} SET position = position + ? WHERE collection_id = ? AND ? <= position AND position < ? AND position >= 0 ORDER BY position DESC`,
-        [itemCount, collectionId, targetPosition, sourceStartPosition]
-      );
-    }
-
-    // Place the moved items at their new positions
-    let affected = 0;
-    for (let i = 0; i < filesToMove.length; i++) {
-      const [result] = await connection.execute(
-        `UPDATE ${COLLECTION_FILES_TABLE} SET position = ? WHERE collection_id = ? AND file_id = ?`,
-        [effectiveTarget + i, collectionId, filesToMove[i].file_id]
-      );
-      affected += (result as ResultSetHeader).affectedRows;
-    }
-
-    await connection.commit();
-    return affected;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+export async function writeFileOrder(db: SqlExecutor, collectionId: number, fileIds: number[]) {
+  await db.execute(
+    `UPDATE ${COLLECTION_FILES_TABLE} cf
+     JOIN JSON_TABLE(?, '$[*]' COLUMNS (ordinal FOR ORDINALITY, id INT PATH '$')) ordered
+       ON ordered.id = cf.file_id
+     SET cf.position = ordered.ordinal - 1
+     WHERE cf.collection_id = ?`,
+    [JSON.stringify(fileIds), collectionId],
+  );
 }
 
 /* Macro collection management endpoints 
@@ -845,8 +701,8 @@ export default {
   isFileInCollection,
   updateCollectionFile,  
   removeFileFromCollection,
-  updateCollectionFilePosition,
-  updateFileRangePosition,
+  lockCollectionFiles,
+  writeFileOrder,
   addMacroToCollection,
   addMacrosToCollection,
   removeMacroFromCollection
