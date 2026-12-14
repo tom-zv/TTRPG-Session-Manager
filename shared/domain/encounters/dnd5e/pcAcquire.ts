@@ -220,6 +220,11 @@ export interface PcAcquireContext {
   featureId?: PcFeatureId;
   /** Answers by choice key. Defaults to the holding feature's. */
   selections?: PcFeatureChoice[];
+  /**
+   * The answers are ones the character already took, re-read for what they gave (a change plan): a value they made
+   * held is not judged ineligible again (02). Without it every pick is judged before it is taken.
+   */
+  answered?: boolean;
 }
 
 const CLASS_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "classFeature", "subclassFeature"];
@@ -767,7 +772,8 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
           // A tool at Expertise (PHB Rogue's thieves' tools): held or given earlier in this plan, not raised already.
           if (typed?.category === "tool") {
             const identity = pcTrainingIdentity("tool", value!.label);
-            if (!holds("tool", value!.label) || pcHoldsExpertise(build, "tool", value!.label) || reservedTools.has(identity)) return false;
+            if (!holds("tool", value!.label) || reservedTools.has(identity)) return false;
+            if (!context.answered && pcHoldsExpertise(build, "tool", value!.label)) return false;
             addTraining("tools", value!.label, at(pick.key), choice.level, "expertise");
             reservedTools.add(identity);
             return true;
@@ -797,12 +803,14 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
           const name = typed.category === "skill" || typed.category === "save" ? typed.key : value!.label;
           const identity = pcTrainingIdentity(typed.category, name);
           // Only real eligible answers count, judged before this answer and with what the plan gave earlier.
-          if (value!.eligibility === "untrained" && holds(typed.category, name)) return false;
+          // An answer already taken made its own value held, so only a new one is judged on what the character holds.
+          const judged = !context.answered;
+          if (judged && value!.eligibility === "untrained" && holds(typed.category, name)) return false;
           if ((value!.eligibility === "proficient" || value!.rank === "expertise") && !holds(typed.category, name)) return false;
-          if (value!.rank === "expertise" && pcHoldsExpertise(build, typed.category, name)) return false;
+          if (judged && value!.rank === "expertise" && pcHoldsExpertise(build, typed.category, name)) return false;
           if (primary) {
             // A substitute is a different tool than its primary, untrained, and fills one slot.
-            if (identity === pcFixedIdentity(primary) || holds(typed.category, name) || substitutes.has(identity)) return false;
+            if (identity === pcFixedIdentity(primary) || (judged && holds(typed.category, name)) || substitutes.has(identity)) return false;
             substitutes.add(identity);
           }
           addTo(typed.category, name, value!.label, at(pick.key), choice.level, value!.rank === "expertise" ? "expertise" : undefined);

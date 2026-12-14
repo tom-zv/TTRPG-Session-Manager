@@ -1,10 +1,10 @@
 import { classRecords } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { describe, expect, test } from "vitest";
-import type { PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
-  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcAcquireChoices, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
+  applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
   resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
@@ -967,4 +967,116 @@ describe("refreshing a subclass that now grants a held pick (05-R4)", () => {
       options: new Map([detail, ...targets].map(entry => [entry.id, entry])), spells: new Map(), newId: prefix => `${prefix}-new-${next += 1}`,
     }).build;
   }
+});
+
+// 02 (design §2): each typed value goes to its own destination, only real eligible answers count, and the option keeps
+// what the character already had (`prior.`) and which named grant it gave itself (`grant.`).
+describe("training by destination (02)", () => {
+  const typed = (category: "skill" | "tool" | "language" | "save", key: string, label: string, patch: Partial<PcCatalogValue> = {}): PcCatalogValue =>
+    ({ value: `${category}:${key}`, label, category: category === "save" ? "save" : category, ...patch });
+  const pick = (key: string, ...values: PcCatalogValue[]): PcFeatureChoice => ({ key, selections: values.map(value => ({ key: value.value, label: value.label })) });
+  const arcana = typed("skill", "arcana", "Arcana");
+  const lute = typed("tool", "lute", "Lute");
+  const elvish = typed("language", "elvish", "Elvish");
+  const smith = typed("tool", "smith-s-tools", "Smith's Tools");
+  const skilled = option(60, "background", "Wanderer", { choices: [
+    { key: "skill-tool-language-1", label: "Choose 3 skill, tool or language proficiencies", kind: "proficiency", count: 3, values: [arcana, lute, elvish, smith] },
+  ] });
+  const held = (detail: PcCatalogOptionDetail, patch: Partial<PcBuild> = {}, applied?: string[]) =>
+    withClass(classOf(), { background: { ...pcBuildOrigin(detail), ...(applied ? { applied } : {}) }, ...patch });
+
+  test("three picks of one mixed choice each go to their own destination", () => {
+    const { build } = acquire(skilled, held(skilled), { selections: [pick("skill-tool-language-1", arcana, lute, elvish)] });
+    expect(build.skills.arcana).toEqual({ rank: "proficient" });
+    expect(build.training.tools).toEqual(["Lute"]);
+    expect(build.training.languages).toEqual(["Elvish"]);
+    // Another origin's mixed choice offers its skills and its tools to a background's custom parts, each by destination.
+    const species = { ...skilled, kind: "species" as const };
+    const others = pcOtherGrants(withClass(classOf(), { species: pcBuildOrigin(species) }), new Map([[species.id, species]]));
+    expect(others.choices).toEqual([{ skills: ["arcana"], tools: ["Lute", "Smith's Tools"], count: 3 }]);
+  });
+
+  test("a fabricated key, a value already held under its untrained rule, and a repeat are not answers", () => {
+    const untrained = option(61, "background", "Wanderer", { choices: [{ ...skilled.choices[0], values: [{ ...arcana, eligibility: "untrained" }, lute] } as PcCatalogChoice] });
+    const build = held(untrained, { skills: { arcana: { rank: "proficient" } } });
+    const lines = fresh(untrained, build, { selections: [{ key: "skill-tool-language-1", selections: [
+      { key: "tool:made-up", label: "Made-up Kit" }, { key: arcana.value, label: "Arcana" }, { key: lute.value, label: "Lute" }, { key: lute.value, label: "Lute" },
+    ] }] });
+    expect(lines.filter(line => line.apply).map(line => line.label)).toEqual(["Lute"]);
+  });
+
+  test("an older untyped saving-throw choice gives a save, never a tool (07-F002)", () => {
+    const resilient = option(62, "background", "Steadfast", { choices: [
+      { key: "save-1", label: "Choose a saving throw proficiency", kind: "proficiency", count: 1, values: [{ value: "wis", label: "Wisdom" }, { value: "con", label: "Constitution" }] },
+    ] });
+    const { build } = acquire(resilient, held(resilient), { selections: [{ key: "save-1", selections: [{ key: "wis", label: "Wisdom" }] }] });
+    expect(build.saves.wis?.rank).toBe("proficient");
+    expect(build.training.tools).toEqual([]);
+  });
+
+  test("fixed Expertise grants the proficiency first, then the rank, and raises one already held", () => {
+    const terror = option(63, "background", "Dread", { metadata: { proficiencies: [{ kind: "skill", value: "intimidation", label: "Intimidation", rank: "expertise" }] } });
+    expect(acquire(terror, held(terror)).build.skills.intimidation).toEqual({ rank: "expertise" });
+    expect(acquire(terror, held(terror, { skills: { intimidation: { rank: "proficient" } } })).build.skills.intimidation).toEqual({ rank: "expertise" });
+  });
+
+  test("tool Expertise goes to a tool the character is proficient in, and to no other", () => {
+    const thieves = typed("tool", "thieves-tools", "Thieves' Tools");
+    const expert = option(64, "background", "Burglar", { choices: [
+      { key: "expertise-1", label: "Expertise", kind: "expertise", count: 1, values: [thieves, typed("skill", "stealth", "Stealth")] },
+    ] });
+    const selections = [{ key: "expertise-1", rank: "expertise" as const, selections: [{ key: thieves.value, label: thieves.label }] }];
+    const trained = held(expert, { training: { armor: [], weapons: [], tools: ["Thieves' Tools"], languages: [] } });
+    expect(acquire(expert, trained, { selections }).build.toolExpertise).toEqual(["Thieves' Tools"]);
+    expect(acquire(expert, held(expert), { selections }).build).not.toHaveProperty("toolExpertise");
+    expect(fresh(expert, held(expert), { selections }).filter(line => line.apply)).toEqual([]);
+  });
+
+  test("a typed fallback writes a checked value from the answer or from its stored mark, and nothing for an unknown skill", () => {
+    const other = option(65, "background", "Far Traveller", { choices: [
+      { key: "language-other", label: "Other language", kind: "manual", text: "One other language.", training: { kind: "language", count: 1 } },
+      { key: "skill-other", label: "A skill", kind: "manual", text: "One skill.", training: { kind: "skill", count: 1 } },
+    ] });
+    const typedLanguage = { key: "language-other", selections: [{ key: "draconic", label: "  Draconic " }] };
+    expect(acquire(other, held(other), { selections: [typedLanguage] }).build.training.languages).toEqual(["Draconic"]);
+    expect(acquire(other, held(other, {}, ["choice.language-other.Sylvan"])).build.training.languages).toEqual(["Sylvan"]);
+    const skill = { key: "skill-other", selections: [{ key: "x", label: "Juggling" }] };
+    expect(acquire(other, held(other), { selections: [skill] }).build.skills).toEqual({});
+    expect(acquire(other, held(other), { selections: [{ ...skill, selections: [{ key: "x", label: "perception" }] }] }).build.skills.perception).toEqual({ rank: "proficient" });
+  });
+
+  describe("a substitute for a named fixed grant", () => {
+    const flute = typed("tool", "flute", "Flute");
+    const bard = option(66, "background", "Minstrel", {
+      metadata: { proficiencies: [{ kind: "tool", value: "lute", label: "Lute", grantId: "lute" }] },
+      choices: [{ key: "lute-substitute", label: "Another instrument", kind: "proficiency", count: 1, substituteFor: "lute", values: [lute, flute] }],
+    });
+    const withLute = (applied?: string[]) => held(bard, { training: { armor: [], weapons: [], tools: ["Lute"], languages: [] } }, applied);
+
+    test("is asked only when the character held the primary before; the option's own grant leaves it closed", () => {
+      const first = acquire(bard, held(bard));
+      expect(first.build.training.tools).toEqual(["Lute"]);
+      expect(first.build.background?.applied).toEqual(["grant.lute"]);
+      const again = fresh(bard, first.build, { selections: [pick("lute-substitute", flute)] });
+      expect(again.some(line => line.label === "Flute")).toBe(false);
+      expect(fresh(bard, withLute(), { selections: [pick("lute-substitute", flute)] }).map(line => line.label)).toContain("Flute");
+    });
+
+    test("never offers the primary itself, by identity, whether its value is typed or not", () => {
+      expect(fresh(bard, withLute(), { selections: [pick("lute-substitute", lute)] }).filter(line => line.apply)).toEqual([]);
+      const upper = { ...bard, metadata: { proficiencies: [{ kind: "tool" as const, value: "LUTE", label: "Lute", grantId: "lute" }] } };
+      expect(fresh(upper, withLute(), { selections: [pick("lute-substitute", lute)] }).filter(line => line.apply)).toEqual([]);
+    });
+  });
+
+  test("training the character had before the option is recorded as `prior.` on the owner", () => {
+    const elf = option(67, "background", "Keen", { metadata: { proficiencies: [{ kind: "skill", value: "perception", label: "Perception" }, { kind: "save", value: "wis", label: "Wisdom" }] } });
+    const build = held(elf, { skills: { perception: { rank: "proficient" } } });
+    const input = { build, entity, characterLevel: 3 };
+    const { lines } = resolveAcquirePlan(elf, input);
+    const applied = applyAcquireLines(elf, input, lines.filter(line => line.apply), { options: new Map(), spells: new Map(), newId: prefix => `${prefix}-1` },
+      lines.filter(line => line.alreadyPresent));
+    expect(applied.build.background?.applied).toEqual(["prior.skill:perception"]);
+    expect(applied.build.saves.wis?.rank).toBe("proficient");
+  });
 });

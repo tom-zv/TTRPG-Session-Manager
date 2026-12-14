@@ -720,7 +720,7 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
       incomplete = true;
       return;
     }
-    const plan = resolveAcquirePlan(option, { build, characterLevel: pcTotalLevel(build), classId, featureId: feature?.id, selections });
+    const plan = resolveAcquirePlan(option, { build, characterLevel: pcTotalLevel(build), classId, featureId: feature?.id, selections, answered: true });
     for (const { apply, key, level } of plan.lines) {
       if (aboveLevel !== undefined && (level ?? 0) <= aboveLevel) continue;
       // What the character had before this answer was acquired is not the answer's to take away (06-F003).
@@ -799,8 +799,8 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
   // A tool at Expertise loses the rank with its last source, and with its proficiency.
   const toolExpertise = (build.toolExpertise ?? []).filter(value => {
     const key = pcHeldIdentity("tools", value);
-    if (!training.tools.some(held => pcHeldIdentity("tools", held) === key)) return false;
-    if (!gone.toolExpertise.has(key) || stays.incomplete || stays.toolExpertise.has(key)) return true;
+    const proficient = training.tools.some(held => pcHeldIdentity("tools", held) === key);
+    if (proficient && (!gone.toolExpertise.has(key) || stays.incomplete || stays.toolExpertise.has(key))) return true;
     record(`${value} Expertise`, false);
     return false;
   });

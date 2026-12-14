@@ -7,7 +7,7 @@ import type {
   PcPoolId, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, pcWithOriginAnswers, resolveAcquirePlan, type PcAcquireContext } from "./pcAcquire.js";
+import { applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, pcTrainingMark, pcWithOriginAnswers, resolveAcquirePlan, type PcAcquireContext } from "./pcAcquire.js";
 import { outsideFeatureId, resolveChangePlan } from "./pcChangePlan.js";
 import { pcTotalLevel } from "./pcLevels.js";
 import { initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
@@ -1232,5 +1232,80 @@ describe("an optional-feature progression is the one answer (05)", () => {
     const cleared = applyPlan(three, plan(three, { kind: "subclass", classId: monkId }, monkCatalog));
     expect(disciplinesOf(cleared.build)).toEqual([["Water Whip", "class:monk other"]]);
     expect(validatePcBuild(cleared.build)).toEqual([]);
+  });
+});
+
+// 02 (06-F003, case I): removing an answer takes only what it gave. Training the character held before the answer came
+// stays (`prior.`), a second source keeps the value, and saves and tool Expertise go with their last source.
+describe("removing training an answer gave (02)", () => {
+  const perception = { kind: "skill" as const, value: "perception", label: "Perception" };
+  const astral = option(750, "species", "Astral Kin", { metadata: { proficiencies: [perception] } });
+  const watch = option(751, "background", "Watcher", { metadata: { proficiencies: [perception] } });
+  const thieves = { value: "tool:thieves-tools", label: "Thieves' Tools", category: "tool" as const };
+  const burglar = option(752, "background", "Burglar", {
+    metadata: { proficiencies: [{ kind: "tool", value: "thieves-tools", label: "Thieves' Tools" }] },
+    choices: [{ key: "expertise-1", label: "Expertise", kind: "expertise", count: 1, values: [thieves] }],
+  });
+  const steadfast = option(753, "background", "Steadfast", { choices: [
+    { key: "proficiency-1", label: "Choose a saving throw or a skill", kind: "proficiency", count: 1, values: [
+      { value: "save:wis", label: "Wisdom", category: "save" }, { value: "skill:arcana", label: "Arcana", category: "skill", eligibility: "untrained" },
+    ] },
+  ] });
+  const catalog = new Map([astral, watch, burglar, steadfast].map(entry => [entry.id, entry]));
+  const start = (patch: Partial<PcBuild> = {}): State => ({ build: withClasses([], patch), entity: ENTITY, play: initialPcPlayState() });
+
+  /** Takes an origin as a save does: training already held when it is first acquired is marked `prior.` on it. */
+  function take(detail: PcCatalogOptionDetail, state: State, selections: PcFeatureChoice[] = []): State {
+    const ref = detail.kind === "species" ? "species" : "background";
+    const build = { ...state.build, [ref]: { ...pcBuildOrigin(detail), choices: selections } };
+    const input = { build, entity: state.entity, characterLevel: pcTotalLevel(build), selections };
+    const { lines } = resolveAcquirePlan(detail, input);
+    const applied = applyAcquireLines(detail, input, lines.filter(line => line.apply), { options: catalog, spells: new Map(), newId: prefix => `${prefix}-${nextId += 1}` },
+      lines.filter(line => line.alreadyPresent && pcTrainingMark(line.apply) !== undefined));
+    return { ...state, build: applied.build, entity: { ...state.entity, ...applied.entity } };
+  }
+
+  test("Perception set by hand before the species came stays when the species goes (case I)", () => {
+    const taken = take(astral, start({ skills: { perception: { rank: "proficient" } } }));
+    expect(taken.build.species?.applied).toEqual(["prior.skill:perception"]);
+    const result = plan(taken, { kind: "species" }, catalog);
+    expect(result.build.skills.perception?.rank).toBe("proficient");
+    expect(labels(result.removes, "training")).toEqual([]);
+  });
+
+  test.each([["species first", [astral, watch]], ["background first", [watch, astral]]] as const)(
+    "with %s, removing either source keeps Perception, and removing the other then takes it",
+    (_, order) => {
+      const both = order.reduce((state, detail) => take(detail, state), start());
+      const [first, second] = order.map(detail => detail.kind === "species" ? "species" as const : "background" as const);
+      const once = applyPlan(both, plan(both, { kind: first }, catalog));
+      expect(once.build.skills.perception?.rank).toBe("proficient");
+      // The answer that stays now owns Perception: its `prior.` mark went with the only earlier holder.
+      expect(once.build[second]?.applied ?? []).not.toContain("prior.skill:perception");
+      const twice = plan(once, { kind: second }, catalog);
+      expect(twice.build.skills.perception?.rank ?? "none").toBe("none");
+      expect(labels(twice.removes, "training")).toEqual(["Perception"]);
+    },
+  );
+
+  test("a background's saving throw and its untrained-only skill go with it", () => {
+    const wis = take(steadfast, start(), [{ key: "proficiency-1", selections: [{ key: "save:wis", label: "Wisdom" }] }]);
+    expect(wis.build.saves.wis?.rank).toBe("proficient");
+    const gone = plan(wis, { kind: "background" }, catalog);
+    expect(gone.build.saves.wis?.rank).toBe("none");
+    expect(labels(gone.removes, "training")).toEqual(["WIS saving throws"]);
+    // The skill the answer made held is still its own when the answer is read again for the removal.
+    const arcana = take(steadfast, start(), [{ key: "proficiency-1", selections: [{ key: "skill:arcana", label: "Arcana" }] }]);
+    expect(arcana.build.skills.arcana?.rank).toBe("proficient");
+    expect(plan(arcana, { kind: "background" }, catalog).build.skills.arcana?.rank ?? "none").toBe("none");
+  });
+
+  test("tool Expertise goes with the tool's last source", () => {
+    const taken = take(burglar, start(), [{ key: "expertise-1", rank: "expertise", selections: [{ key: thieves.value, label: thieves.label }] }]);
+    expect(taken.build.toolExpertise).toEqual(["Thieves' Tools"]);
+    const result = plan(taken, { kind: "background" }, catalog);
+    expect(result.build.training.tools).toEqual([]);
+    expect(result.build).not.toHaveProperty("toolExpertise");
+    expect(labels(result.removes, "training")).toEqual(["Thieves' Tools", "Thieves' Tools Expertise"]);
   });
 });

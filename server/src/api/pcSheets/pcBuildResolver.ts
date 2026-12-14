@@ -3,7 +3,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
   PcAcquireEntity, PcAcquireRequest, PcBuild, PcBuildOrigin, PcClass, PcFeatureChoice,
-  PcFeatureChoiceSelection, PcFeature, PcFieldIssue, PcOrigin, PcPoolDefinition, PcSpell, PcSpellSource,
+  PcFeatureChoiceSelection, PcFeature, PcFieldIssue, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -538,10 +538,13 @@ export class BuildResolver {
     const { lines } = resolveAcquirePlan(option, context);
     // An Expertise pick makes a line only for a skill or tool the character is proficient in (N2), and a training pick
     // only for a value it may take (eligibility, rank, a substitute's trigger): any other is refused, never dropped.
+    // A pick the stored character already took for this option was judged then; the value it made held is its own.
+    const taken = this.takenAnswers(option, owner);
     for (const [c, answer] of (request.selections ?? []).entries()) {
       const definition = option.choices.find(choice => choice.key === answer.key);
       if (definition?.kind !== "expertise" && definition?.kind !== "proficiency") continue;
-      const made = (pick: PcFeatureChoiceSelection) => lines.some(line => line.key.endsWith(`:choice.${answer.key}.${pick.key}`)
+      const accepted = new Set(taken.find(choice => choice.key === answer.key)?.selections.map(pick => pick.key));
+      const made = (pick: PcFeatureChoiceSelection) => accepted.has(pick.key) || lines.some(line => line.key.endsWith(`:choice.${answer.key}.${pick.key}`)
         || line.key.endsWith(`:choice.${answer.key}.${pick.key}.expertise`));
       const at = answer.selections.findIndex(pick => !made(pick));
       if (at < 0) continue;
@@ -585,6 +588,17 @@ export class BuildResolver {
     const raised = added.find(({ apply }) => apply?.kind === "skill" && apply.rank === "expertise" && applied.build.skills[apply.skill]?.rank !== "expertise");
     if (raised) throw issue(confirmed.get(raised.key)!, "Choose a skill the character is proficient in.");
     return applied;
+  }
+
+  /** The answers the stored character holds for this option at this owner: none outside a build save or for a new owner. */
+  private takenAnswers(option: PcCatalogOptionDetail, owner: PcOriginRef | undefined): readonly PcFeatureChoice[] {
+    if (!this.stored || owner === undefined) return [];
+    if (owner.startsWith("feature:")) {
+      const feature = this.stored.features.find(candidate => `feature:${candidate.id}` === owner);
+      return feature?.source.catalogId === option.id ? feature.choices : [];
+    }
+    const origin = isPcBuildOriginRef(owner) ? pcOriginAt(this.stored, owner) : undefined;
+    return origin?.catalogId === option.id ? origin.choices ?? [] : [];
   }
 
   async build(build: PcBuild, stored: PcBuild | null, entity?: PcAcquireEntity): Promise<PcBuild> {
