@@ -167,6 +167,29 @@ describe("a finished stop reads its level back", () => {
     expect(screen.getByRole("button", { name: "Maneuvers" })).toHaveAccessibleDescription("Done Trip, Parry");
   });
 
+  test("Undo lists a redacted award apart from a known removal and a player-written entry", async () => {
+    const user = userEvent.setup();
+    const sheet = tracked();
+    const award = sheet.build.features[2];
+    award.source = { name: award.name, book: award.source.book };
+    sheet.build.features.push({ ...award, id: "custom" as PcFeatureId, name: "My ward", source: { name: "Personal" } });
+    const options = catalogOptions().filter(row => row.id !== STONE_SKIN)
+      .map(row => row.id === stonebound.id ? { ...row, references: [] } : row);
+    const { recorder } = renderTrack({ ...sheet, catalogStates: { [`feature:${award.id}`]: "current" as const } }, createFakeCatalog({ options }).adapter);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: /^Level 3/ }));
+    await user.click(await screen.findByRole("button", { name: "Undo this level" }));
+    expect(await screen.findByRole("region", { name: "Checked on save" })).toHaveTextContent("Stone Skin");
+    const keeps = screen.getByRole("region", { name: "Keeps" });
+    const removes = screen.getByRole("region", { name: "Removes" });
+    expect(keeps).toHaveTextContent("My ward");
+    expect(removes).toHaveTextContent("Level 3");
+    expect(keeps).not.toHaveTextContent("Stone Skin");
+    expect(removes).not.toHaveTextContent("Stone Skin");
+    await user.click(screen.getByRole("button", { name: "Cancel change" }));
+    expect(recorder.saves).toEqual([]);
+  });
+
   test("a retained grant is listed on the level that earns it after Undo", async () => {
     const user = userEvent.setup();
     const sheet = tracked();

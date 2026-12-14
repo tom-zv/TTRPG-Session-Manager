@@ -100,7 +100,7 @@ function deepFreeze<T>(value: T): T {
 }
 
 /** Every call runs on frozen inputs and must leave them as they were. */
-function plan(state: State, change: PcChange, catalog: ReadonlyMap<number, PcCatalogOptionDetail> = CATALOG): PcChangePlan {
+function plan(state: Parameters<typeof resolveChangePlan>[0], change: PcChange, catalog: ReadonlyMap<number, PcCatalogOptionDetail> = CATALOG) {
   const before = structuredClone({ state, catalog: [...catalog] });
   deepFreeze(state);
   catalog.forEach(deepFreeze);
@@ -282,7 +282,7 @@ describe("replacing a subclass", () => {
     const result = plan(state, { kind: "subclass", classId: RG });
     expect(result).toEqual({
       build: state.build, entity: { abilityScores: ENTITY.abilityScores, speeds: ENTITY.speeds, hp: ENTITY.hp },
-      removes: [], keeps: [], touchedLevels: [], drops: { preparedSpellIds: [], spentPoolIds: [] },
+      removes: [], keeps: [], pending: [], touchedLevels: [], drops: { preparedSpellIds: [], spentPoolIds: [] },
     });
   });
 });
@@ -1363,11 +1363,11 @@ describe("removing training an answer gave (02)", () => {
     expect(labels(result.removes, "training")).toEqual(["Perception"]);
   });
 
-  test("a save another answer cannot be read for stays in the saved build, as the plan reports (02-R4)", () => {
+  test("a save with an unread owner is submitted unchanged, pending confirmation (02-R4)", () => {
     const wis = take(steadfast, start(), [{ key: "proficiency-1", selections: [{ key: "save:wis", label: "Wisdom" }] }]);
     const hidden = { ...wis, build: { ...wis.build, species: { ...pcBuildOrigin(option(799, "species", "Unread")), choices: [] } } };
     const result = plan(hidden, { kind: "background" }, catalog);
-    expect(result.keeps).toContainEqual(expect.objectContaining({ what: "training", label: "WIS saving throws" }));
+    expect(result.pending).toContainEqual({ what: "training", label: "WIS saving throws" });
     expect(result.build.saves.wis?.rank).toBe("proficient");
   });
 
@@ -1600,6 +1600,24 @@ describe("the remaining sources of defenses and senses", () => {
   const catalog = new Map([night, dwarf, keen].map(entry => [entry.id, entry]));
   const start = (entity = ENTITY): State => ({
     build: withClasses([], { background: pcBuildOrigin(night), species: pcBuildOrigin(dwarf) }), entity, play: initialPcPlayState(),
+  });
+
+  test("03-R2: a hidden owner leaves only uncertain losses pending. Visible grants still prove a keep", () => {
+    const first = acquire(night, start(), {}, catalog);
+    const id = "unread" as PcFeatureId;
+    const redacted = (state: State) => plan({
+      ...state, build: { ...state.build, features: [{
+        id, name: "Gift", source: { name: "Gift" }, category: "feat" as const, choices: [], paragraphs: [],
+      }] },
+      catalogStates: { [`feature:${id}`]: "current" as const },
+    }, { kind: "background" }, catalog);
+    const unknown = redacted(first);
+    expect(labels(unknown.pending).sort()).toEqual(["Darkvision 60 ft.", "Poison resistance"]);
+    expect([...unknown.keeps, ...unknown.removes]).toEqual([]);
+    expect(unknown.entity.senses).toEqual(first.entity.senses);
+    const both = redacted(acquire(dwarf, first, {}, catalog));
+    expect(labels(both.keeps).sort()).toEqual(["Darkvision 120 ft.", "Poison resistance"]);
+    expect(both.pending).toEqual([]);
   });
 
   test.each([false, true])("03-R1: retaking Scout keeps its traits in the change plan (shared Perception and released Stealth: %s)", partial => {
@@ -1841,15 +1859,23 @@ describe("keyed feature benefits leave with their owner (15)", () => {
     expect(mark.filter(entry => entry.startsWith("rank."))).toEqual([]);
   });
 
-  test("15-R8: a feature whose hidden source still has answers leaves its possible training to the server; one with no answers does not", () => {
+  test("15-R8: a hidden fixed or picked save is uncertain, but a typed feature is independent", () => {
     const state = withSubclass(gloom, ironMind);
     const hidden = (choices: PcFeatureChoice[]): State => ({ ...state, build: { ...state.build, features: [...state.build.features, {
       id: "steady" as PcFeatureId, name: "Steady", source: { name: "Steady", book: "homebrew" }, category: "feat", choices, paragraphs: [],
     }] } });
     const redacted = clear(hidden(answer("save-1", { value: "save:wis", label: "Wisdom" })));
     expect(redacted.build.saves.wis?.rank).toBe("proficient");
-    expect(redacted.keeps).toContainEqual({ what: "training", label: "WIS saving throws", kept: "unattributed" });
-    expect(clear(hidden([])).build.saves.wis?.rank).toBe("none");
+    expect(labels(redacted.pending)).toContain("WIS saving throws");
+    const typed = hidden([]);
+    expect(labels(clear(typed).removes)).toContain("WIS saving throws");
+    const fixed = { ...typed, catalogStates: { "feature:steady": "current" as const } };
+    const uncertain = clear(fixed);
+    expect(labels(uncertain.pending)).toContain("WIS saving throws");
+    expect(labels([...uncertain.keeps, ...uncertain.removes])).not.toContain("WIS saving throws");
+    const known = clear({ ...fixed, build: { ...fixed.build, saves: { wis: { rank: "expertise" } } } });
+    expect(labels(known.keeps)).toContain("WIS saving throws");
+    expect(known.pending).toEqual([]);
   });
 });
 

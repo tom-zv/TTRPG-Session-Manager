@@ -156,6 +156,11 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
           <li key={i}>{row.label}<small>{keptReason(row, old?.name ?? "the old answer")}</small></li>
         ))}
       </List>
+      {plan.pending.length > 0 && (
+        <List title="Checked on save">
+          {plan.pending.map((row, i) => <li key={i}>{row.label}</li>)}
+        </List>
+      )}
       {!undo && <Button size="sm" variant="ghost" disabled={command.locked} onClick={() => {
         setChange(undefined);
         setRefused([]);

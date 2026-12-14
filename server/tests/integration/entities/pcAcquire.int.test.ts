@@ -1551,6 +1551,29 @@ describe('accepted defenses and senses (03)', () => {
       .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
   });
 
+  test.each([false, true])('03-R2: Change checks defenses and senses on save when a hidden feature overlaps (%s)', async overlap => {
+    const { create, read, save, owner, hide } = await setup();
+    const traits = { senses: { darkvision: 60 }, defenses: [{ category: 'resistances' as const, value: 'fire' }] };
+    const night = await create({ kind: 'background', name: 'Night watch', description: 'On watch.', metadata: traits });
+    const day = await create({ kind: 'background', name: 'Day watch', description: 'On watch.' });
+    const gift = await create({ kind: 'feat', name: 'Gift', description: 'Gift.', metadata: overlap ? traits : {} });
+    const build = { ...(await read()).build, background: pcBuildOrigin(night) };
+    await save({ build, expectedRevision: 0, acquire: [take(night, build), take(gift, build)] }, owner.token).expect(200);
+    await hide(gift.id);
+    const before = await read();
+    expect(before.build.features[0].source).toEqual({ name: 'Gift', book: 'homebrew' });
+    expect(before.entity).toMatchObject({ senses: ['darkvision 60 ft.'], resistances: [{ damageType: 'fire' }] });
+    const plan = resolveChangePlan(before, { kind: 'background', to: pcBuildOrigin(day) }, new Map([[night.id, night], [day.id, day]]));
+    expect(plan.pending.map(row => row.label).sort()).toEqual(['Darkvision 60 ft.', 'Fire resistance']);
+    expect([...plan.keeps, ...plan.removes]).toEqual([]);
+    await save({ expectedRevision: before.revisions.build, build: plan.build, entity: plan.entity }, owner.token).expect(200);
+    const after = await read();
+    expect(after.build.background?.catalogId).toBe(day.id);
+    expect(after.build.features[0].source).toEqual(before.build.features[0].source);
+    expect(after.entity.senses ?? []).toEqual(overlap ? before.entity.senses : []);
+    expect(after.entity.resistances ?? []).toEqual(overlap ? before.entity.resistances : []);
+  });
+
   test.each(['traits only', 'partial', 'full'])('03-R1: Scout keeps its accepted traits once through a same-background retake and reload (%s)', async mode => {
     const { create, read, save, owner } = await setup();
     const perception = { kind: 'skill' as const, value: 'perception', label: 'Perception' };
@@ -1907,59 +1930,68 @@ describe('keyed feature benefits (15)', () => {
   };
   const ranks = (sheet: PcSheet, ...abilities: ('wis' | 'cha' | 'int')[]) => abilities.map(ability => sheet.build.saves[ability]?.rank ?? 'none');
 
-  test.each(['visible', 'hidden', 'equal source', 'manual limit', 'edited text', 'extra copy'])(
-    '09-R7: undoing Artificer 10 as the player releases only the awarded Magic Item Adept (%s)', async mode => {
-      const made = await setup();
-      const { create, save, read, detail, owner, command, gm } = made;
-      const adept = await create({ kind: 'classFeature', name: 'Magic Item Adept', description: 'Adept.', level: 10, metadata: { attunementLimit: 4 } });
-      const artificer = await create({ kind: 'class', name: 'Artificer', description: 'Makes things.',
-        references: [{ relation: 'progression', optionId: adept.id, level: 10 }] });
-      const nine = made.levelTo(await read(), artificer, 9);
-      await save(nine).expect(200);
-      await command({ kind: 'grantLevel', level: 10, expected: { play: (await read()).revisions.play } }, gm.token).expect(200);
-      const ten = made.levelTo(await read(), artificer, 10);
-      expect(ten.acquire).toMatchObject([{ optionId: artificer.id, keys: [`${artificer.id}:feature:${adept.id}`] }]);
-      await save(ten, owner.token).expect(200);
-      const taken = await read();
-      const [award] = taken.build.features;
-      expect(award).toMatchObject({ classId: ID, level: 10, acquiredAtLevel: 10, source: { catalogId: adept.id } });
-      const manual = { ...award, id: 'independent', source: { name: adept.name } };
-      const build = { ...taken.build, features: [award, manual] };
-      if (mode === 'edited text') build.features[0] = { ...award, paragraphs: ['My wording.'], sourceParagraphs: award.paragraphs };
-      if (mode === 'extra copy') build.features.push({ ...award, id: 'extra' as PcFeatureId, extra: true });
-      if (mode === 'manual limit') build.attunementLimit = 5;
-      if (mode === 'equal source') build.background = pcBuildOrigin(await create({
-        kind: 'background', name: 'Collector', description: 'Collects.', metadata: { attunementLimit: 4 },
-      }));
-      await save({ expectedRevision: taken.revisions.build, build }, owner.token).expect(200);
-      if (mode === 'hidden') {
-        await items(made);
-        for (let index = 0; index < 4; index++) await attune(made, index);
-      }
-      if (mode !== 'visible') await made.hide(adept.id);
-      const sheet = await read();
-      const visible = await detail(artificer.id, owner.token);
-      const options = new Map([[visible.id, visible]]);
-      if (mode === 'visible') options.set(adept.id, adept);
-      else {
-        expect(visible.references).toHaveLength(0);
-        expect(sheet.build.features[0].source).toEqual({ name: adept.name, book: 'homebrew', applied: ['attunement.4'] });
-      }
-      const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 10 }, options);
-      await save({ expectedRevision: sheet.revisions.build, build: undo.build, entity: undo.entity }, owner.token).expect(200);
-      const after = await read();
-      expect(after.build.classes[0].level).toBe(9);
-      expect(after.build.features.map(row => row.id)).toEqual([
-        ...(mode === 'edited text' ? [award.id] : []), 'independent', ...(mode === 'extra copy' ? ['extra'] : []),
-      ]);
-      expect(after.calculated.attunement.limit).toBe(mode === 'manual limit' ? 5 : ['visible', 'hidden'].includes(mode) ? 3 : 4);
-      if (mode === 'hidden') {
-        expect(after.calculated.attunement).toEqual({ used: 4, limit: 3, available: 0 });
-        expect(after.inventory.items.filter(row => row.copy?.attuned)).toHaveLength(4);
-        expect((await attune(made, 4, 409)).reason).toBe('eligibility');
-      }
-    },
-  );
+  const undoAdept = async (mode: 'visible' | 'hidden' | 'equal source' | 'manual limit' | 'edited text' | 'extra copy') => {
+    const made = await setup();
+    const { create, save, read, detail, owner, command, gm } = made;
+    const adept = await create({ kind: 'classFeature', name: 'Magic Item Adept', description: 'Adept.', level: 10, metadata: { attunementLimit: 4 } });
+    const artificer = await create({ kind: 'class', name: 'Artificer', description: 'Makes things.',
+      references: [{ relation: 'progression', optionId: adept.id, level: 10 }] });
+    const nine = made.levelTo(await read(), artificer, 9);
+    await save(nine).expect(200);
+    await command({ kind: 'grantLevel', level: 10, expected: { play: (await read()).revisions.play } }, gm.token).expect(200);
+    const ten = made.levelTo(await read(), artificer, 10);
+    expect(ten.acquire).toMatchObject([{ optionId: artificer.id, keys: [`${artificer.id}:feature:${adept.id}`] }]);
+    await save(ten, owner.token).expect(200);
+    const taken = await read();
+    const [award] = taken.build.features;
+    expect(award).toMatchObject({ classId: ID, level: 10, acquiredAtLevel: 10, source: { catalogId: adept.id } });
+    const manual = { ...award, id: 'independent', source: { name: adept.name } };
+    const build = { ...taken.build, features: [award, manual] };
+    if (mode === 'edited text') build.features[0] = { ...award, paragraphs: ['My wording.'], sourceParagraphs: award.paragraphs };
+    if (mode === 'extra copy') build.features.push({ ...award, id: 'extra' as PcFeatureId, extra: true });
+    if (mode === 'manual limit') build.attunementLimit = 5;
+    if (mode === 'equal source') build.background = pcBuildOrigin(await create({
+      kind: 'background', name: 'Collector', description: 'Collects.', metadata: { attunementLimit: 4 },
+    }));
+    await save({ expectedRevision: taken.revisions.build, build }, owner.token).expect(200);
+    if (mode === 'hidden') {
+      await items(made);
+      for (let index = 0; index < 4; index++) await attune(made, index);
+    }
+    if (mode !== 'visible') await made.hide(adept.id);
+    const sheet = await read();
+    const visible = await detail(artificer.id, owner.token);
+    const options = new Map([[visible.id, visible]]);
+    if (mode === 'visible') options.set(adept.id, adept);
+    expect(visible.references.map(row => row.option.id)).toEqual(mode === 'visible' ? [adept.id] : []);
+    expect(sheet.build.features[0].source.catalogId).toBe(mode === 'visible' ? adept.id : undefined);
+    expect(sheet.build.features[0].source.applied).toEqual(['attunement.4']);
+    const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 10 }, options);
+    expect(undo.keeps.map(row => row.id)).toContain('independent');
+    const outcome = [undo.keeps, undo.removes, undo.pending].map(rows => rows.some(row => row.id === award.id));
+    expect(outcome).toEqual([mode === 'edited text', mode === 'visible', mode !== 'visible' && mode !== 'edited text']);
+    await save({ expectedRevision: sheet.revisions.build, build: undo.build, entity: undo.entity }, owner.token).expect(200);
+    const after = await read();
+    expect(after.build.classes[0].level).toBe(9);
+    expect(after.build.features.map(row => row.id)).toEqual([
+      ...(mode === 'edited text' ? [award.id] : []), 'independent', ...(mode === 'extra copy' ? ['extra'] : []),
+    ]);
+    return { made, after };
+  };
+
+  test('09-R7: after the player undoes a hidden Artificer 10 award the four items stay attuned at 4/3 and a fifth is refused', async () => {
+    const { made, after } = await undoAdept('hidden');
+    expect(after.calculated.attunement).toEqual({ used: 4, limit: 3, available: 0 });
+    expect(after.inventory.items.filter(row => row.copy?.attuned)).toHaveLength(4);
+    expect((await attune(made, 4, 409)).reason).toBe('eligibility');
+  });
+
+  test.each([
+    ['visible', 3], ['equal source', 4], ['manual limit', 5], ['edited text', 4], ['extra copy', 4],
+  ] as const)('09-R7: Artificer Undo with %s leaves the limit at %i', async (mode, limit) => {
+    const { after } = await undoAdept(mode);
+    expect(after.calculated.attunement.limit).toBe(limit);
+  });
 
   test('15-R1: a level that grants Magic Item Adept with only the parent request raises the limit; an equal owner linked without a request does not stack; Undo and loss fall back', async () => {
     const made = await setup();
@@ -2167,6 +2199,35 @@ describe('keyed feature benefits (15)', () => {
     expect((await attune(made, 3)).calculated.attunement).toEqual({ limit: 4, used: 4, available: 0 });
     expect((await attune(made, 4, 409)).reason).toBe('eligibility');
     expect((await made.read()).calculated.attunement).toEqual({ limit: 4, used: 4, available: 0 });
+  });
+
+  test('15-R8: Rogue 15 Undo cannot confirm either save until the hidden fixed grant is checked', async () => {
+    const { create, read, save, levelTo, command, owner, gm, hide } = await setup();
+    const wisdom = fixedSave('wis', 'Wisdom');
+    const steady = await create({ kind: 'feat', name: 'Steady', description: 'Steady.', metadata: { proficiencies: [wisdom] } });
+    const mind = await create({ kind: 'classFeature', name: 'Slippery Mind', description: 'Mind.', level: 15,
+      metadata: { proficiencies: [wisdom, fixedSave('cha', 'Charisma')] } });
+    const rogue = await create({ kind: 'class', name: 'Rogue', description: 'Rogue.',
+      references: [{ relation: 'progression', optionId: mind.id, level: 15 }] });
+    await save(levelTo(await read(), rogue, 14)).expect(200);
+    const base = await read();
+    await command({ kind: 'grantLevel', level: 15, expected: { play: base.revisions.play } }, gm.token).expect(200);
+    await save({ expectedRevision: base.revisions.build, build: base.build, acquire: [take(steady, base)] }, owner.token).expect(200);
+    const step = levelTo(await read(), rogue, 15);
+    const child = { optionId: mind.id, classId: ID, keys: [`${mind.id}:save:cha`] };
+    await save({ ...step, acquire: [...step.acquire, child] }, owner.token).expect(200);
+    await hide(steady.id);
+    const sheet = await read();
+    expect(ranks(sheet, 'wis', 'cha')).toEqual(['proficient', 'proficient']);
+    expect(sheet.build.features[0].source).toEqual({ name: 'Steady', book: 'homebrew' });
+    const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 15 }, new Map([[rogue.id, rogue], [mind.id, mind]]));
+    expect(undo.pending.map(row => row.label).sort()).toEqual(['CHA saving throws', 'WIS saving throws']);
+    expect([...undo.keeps, ...undo.removes].filter(row => row.what === 'training')).toEqual([]);
+    await save({ expectedRevision: sheet.revisions.build, build: undo.build, entity: undo.entity }, owner.token).expect(200);
+    const after = await read();
+    expect(after.build.classes[0].level).toBe(14);
+    expect(ranks(after, 'wis', 'cha')).toEqual(['proficient', 'none']);
+    expect(after.build.features).toEqual([sheet.build.features[0]]);
   });
 
   test.each([
