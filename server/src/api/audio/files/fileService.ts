@@ -1,5 +1,7 @@
+import { audioPool, withTransaction, isDuplicateEntryError } from "src/db.js";
+import type { LibraryDeleteResponseDTO } from "shared/DTO/audio/files.js";
 import fileModel, { FileInsertData } from "./fileModel.js";
-import { getFolderType } from "../folders/folderModel.js";
+import folderModel, { getFolderType } from "../folders/folderModel.js";
 import { AudioFileDB } from "../types.js";
 import fs from "fs/promises";
 import path from "path";
@@ -86,9 +88,13 @@ async function updateAudioFileLocked(fileId: number, params: AudioFileUpdate): P
   if (params.name !== undefined || params.rel_path !== undefined) {
     const currentFile = await fileModel.getAudioFile(fileId);
     if (!currentFile) throw new NotFoundError();
+    // A scanned display name may contain characters that sanitizeName would strip.
+    if (params.name === currentFile.name && (params.rel_path === undefined || params.rel_path === currentFile.rel_path)) {
+      if (params.url === undefined || (params.url || null) === currentFile.url) return currentFile;
+    }
     let newRelativePath: string | undefined;
 
-    if (params.name !== undefined) {
+    if (params.name !== undefined && params.name !== currentFile.name) {
       if (typeof params.name !== "string" || !params.name.trim()) {
         throw new ValidationError("File name is required");
       }
@@ -164,56 +170,94 @@ async function updateAudioFileLocked(fileId: number, params: AudioFileUpdate): P
   return getAudioFile(fileId);
 }
 
-type DeleteFilesResult = { success: boolean, deletedCount: number, errors?: string[] };
+/** Check stored paths even when a row's file is missing from disk. */
+export async function assertAvailablePath(relPath: string, fileId: number) {
+  if (Array.from(relPath).length > 256) throw new ValidationError("File path is too long");
+  if (await fileModel.isRelPathTaken(relPath, fileId)) {
+    throw new ValidationError("A file with that name already exists");
+  }
+}
 
-export async function deleteAudioFiles(fileIds: number[]): Promise<DeleteFilesResult> {
+async function removeLinks(paths: string[]) {
+  for (const filename of paths) {
+    await fs.unlink(filename).catch((error) => console.error("Unable to remove audio link", error));
+  }
+}
+
+export async function moveAudioFiles(fileIds: number[], folderId: number): Promise<AudioFileDB[]> {
+  return libraryLockModel.withLibraryLock(async () => {
+    if (!await folderModel.getFolderById(folderId)) throw new NotFoundError("Destination folder not found");
+    const destination = await folderModel.getFolderPath(folderId);
+    const source = new Map((await fileModel.getFilesByIds(fileIds)).map((file) => [file.id, file]));
+    const targets = new Set<string>();
+    const files: AudioFileDB[] = [];
+    const links: { from: string; to: string }[] = [];
+    for (const id of fileIds) {
+      const file = source.get(id);
+      if (!file) throw new NotFoundError("Audio file not found");
+      const relPath = file.rel_path && path.join(destination, path.basename(file.rel_path));
+      if (relPath && file.rel_path && relPath !== file.rel_path) {
+        if (targets.has(relPath)) throw new ValidationError("Two files have the same destination name");
+        targets.add(relPath);
+        await assertAvailablePath(relPath, id);
+        const to = toAbsolutePath(relPath);
+        try {
+          await fs.lstat(to);
+          throw new ValidationError("A file with that name already exists");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        links.push({ from: toAbsolutePath(file.rel_path), to });
+      }
+      files.push({ ...file, folder_id: folderId, rel_path: relPath });
+    }
+
+    const created: string[] = [];
+    try {
+      if (links.length) await fs.mkdir(toAbsolutePath(destination), { recursive: true });
+      for (const { from, to } of links) {
+        await fs.link(from, to);
+        created.push(to);
+      }
+      await withTransaction(audioPool, async (connection) => {
+        for (const file of files) {
+          if (source.get(file.id)?.folder_id === folderId && source.get(file.id)?.rel_path === file.rel_path) continue;
+          await fileModel.moveAudioFile(file.id, file.rel_path, folderId, connection);
+        }
+      });
+    } catch (error) {
+      await removeLinks(created);
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EEXIST" || isDuplicateEntryError(error)) {
+        throw new ValidationError("A file with that name already exists");
+      }
+      if (code === "ENOENT") throw new NotFoundError("An audio file is missing on disk");
+      throw error;
+    }
+    await removeLinks(links.map(({ from }) => from));
+    return files;
+  });
+}
+
+export async function deleteAudioFiles(fileIds: number[]): Promise<LibraryDeleteResponseDTO> {
   return libraryLockModel.withLibraryLock(() => deleteAudioFilesLocked(fileIds));
 }
 
-async function deleteAudioFilesLocked(fileIds: number[]): Promise<DeleteFilesResult> {
-  const errors: string[] = [];
-  const filesToDelete: string[] = [];
-  
-  // First gather all files to delete
-  for (const fileId of fileIds) {
-    try {
-      const file = await fileModel.getAudioFile(fileId);
-      if (!file) {
-        errors.push(`File with ID ${fileId} not found`);
-        continue;
-      }
-      
-      if (file.rel_path) {
-        try {
-          const absolutePath = toAbsolutePath(file.rel_path);
-          await fs.access(absolutePath); 
-          filesToDelete.push(absolutePath);
-        } catch {
-          // File doesn't exist - just continue
-        }
-      }
-    } catch (error) {
-      errors.push(`Error processing file ID ${fileId}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  
-  // Then delete files from filesystem in parallel
-  await Promise.allSettled(
-    filesToDelete.map(filepath => 
-      fs.unlink(filepath).catch(err => 
-        errors.push(`Error deleting file ${filepath}: ${err.message}`)
-      )
-    )
+async function deleteAudioFilesLocked(fileIds: number[]): Promise<LibraryDeleteResponseDTO> {
+  const files = await fileModel.getFilesByIds(fileIds);
+  if (files.length !== fileIds.length) throw new NotFoundError("Audio file not found");
+  const { deletedCount } = await withTransaction(audioPool, (connection) =>
+    fileModel.deleteLibraryFiles(fileIds, connection)
   );
-  
-  // Finally delete from database
-  const result = await fileModel.deleteAudioFiles(fileIds);
-  
-  return {
-    success: errors.length === 0,
-    deletedCount: result.deletedCount,
-    errors: errors.length > 0 ? errors : undefined
-  };
+  const errors: string[] = [];
+  for (const file of files) {
+    if (!file.rel_path) continue;
+    await fs.rm(toAbsolutePath(file.rel_path), { force: true }).catch((error) => {
+      console.error("Unable to remove deleted audio file", error);
+      errors.push(`Could not remove ${file.rel_path} from disk`);
+    });
+  }
+  return { deletedCount, success: !errors.length, errors: errors.length ? errors : undefined };
 }
 
 export default {
@@ -221,5 +265,6 @@ export default {
   getAudioFile,
   insertAudioFiles,
   updateAudioFile,
+  moveAudioFiles,
   deleteAudioFiles
 };

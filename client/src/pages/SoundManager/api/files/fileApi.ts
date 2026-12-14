@@ -1,5 +1,9 @@
 import { AudioType } from "shared/audio/types.js";
 import type {
+  DeleteAudioFilesRequestDTO,
+  LibraryDeleteResponseDTO,
+  MoveAudioFilesRequestDTO,
+  MoveAudioFilesResponseDTO,
   DownloadJobDTO,
   DownloadJobsResponseDTO,
   DownloadStartFailureDTO,
@@ -191,7 +195,23 @@ export function updateAudioFile(
   });
 }
 
+export function moveAudioFiles(request: MoveAudioFilesRequestDTO): Promise<MoveAudioFilesResponseDTO> {
+  return requestJson(`${API_URL}/files/move`, "Failed to move files", {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
+}
+
+export function deleteAudioFiles(request: DeleteAudioFilesRequestDTO): Promise<LibraryDeleteResponseDTO> {
+  return requestJson(`${API_URL}/files`, "Failed to delete files", {
+    method: "DELETE",
+    body: JSON.stringify(request),
+  });
+}
+
 export default {
+  moveAudioFiles,
+  deleteAudioFiles,
   getAllAudioFiles,
   getAudioFile,
   uploadAudioFiles,

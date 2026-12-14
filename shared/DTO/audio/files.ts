@@ -73,3 +73,24 @@ export interface ScanResult {
   /** Files left out because their path is too long to store. */
   skipped: string[];
 }
+
+export interface DeleteAudioFilesRequestDTO {
+  fileIds: number[];
+}
+
+export interface MoveAudioFilesRequestDTO {
+  fileIds: number[];
+  folderId: number;
+}
+
+export interface MoveAudioFilesResponseDTO {
+  files: AudioFileDTO[];
+}
+
+export interface LibraryDeleteResponseDTO {
+  success: boolean;
+  /** Number of rows deleted in the requested resource (files or folders). */
+  deletedCount: number;
+  /** Cleanup failures after the rows committed. */
+  errors?: string[];
+}

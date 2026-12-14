@@ -122,7 +122,7 @@ export async function isRelPathTaken(
 /** Point a row at its file's new place; name, type, url and memberships stay. */
 export async function moveAudioFile(
   fileId: number,
-  relPath: string,
+  relPath: string | null,
   folderId: number,
   executor: SqlExecutor = audioPool
 ): Promise<number> {
@@ -150,7 +150,68 @@ export async function deleteAudioFiles(
   return { deletedCount: result.affectedRows };
 }
 
+export async function getFilesByIds(fileIds: number[]): Promise<AudioFileDB[]> {
+  const [rows] = await audioPool.query<(AudioFileDB & RowDataPacket)[]>(
+    "SELECT * FROM files WHERE id IN (?)", [fileIds]
+  );
+  return rows;
+}
+
+export async function getFilesInFolders(folderIds: number[]): Promise<AudioFileDB[]> {
+  const [rows] = await audioPool.query<(AudioFileDB & RowDataPacket)[]>(
+    "SELECT * FROM files WHERE folder_id IN (?)", [folderIds]
+  );
+  return rows;
+}
+
+export async function countMemberships(fileIds: number[]): Promise<number> {
+  if (!fileIds.length) return 0;
+  const [rows] = await audioPool.query<(RowDataPacket & { total: number })[]>(
+    `SELECT (SELECT COUNT(*) FROM collection_files WHERE file_id IN (?))
+          + (SELECT COUNT(*) FROM sfx_macro_files WHERE file_id IN (?)) AS total`,
+    [fileIds, fileIds]
+  );
+  return rows[0].total;
+}
+
+/** Cascading a membership leaves a gap. Files and macros share a single sequence in an sfx collection. */
+export async function deleteLibraryFiles(fileIds: number[], connection: PoolConnection) {
+  if (!fileIds.length) return { deletedCount: 0 };
+  const [collections] = await connection.query<(RowDataPacket & { id: number })[]>(
+    `SELECT id FROM collections WHERE id IN (
+       SELECT collection_id FROM collection_files WHERE file_id IN (?)
+     ) ORDER BY id FOR UPDATE`,
+    [fileIds]
+  );
+  const result = await deleteAudioFiles(fileIds, connection);
+  const affected = collections.map(({ id }) => id);
+  if (affected.length) {
+    await connection.query(
+      `WITH members AS (
+         SELECT collection_id, file_id, NULL AS macro_id, position
+         FROM collection_files WHERE collection_id IN (?)
+         UNION ALL
+         SELECT collection_id, NULL, macro_id, position
+         FROM collection_sfx_macros WHERE collection_id IN (?)
+       ), ordered AS (
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY collection_id ORDER BY position, file_id, macro_id) - 1 AS pos
+         FROM members
+       )
+       UPDATE ordered o
+       LEFT JOIN collection_files f ON f.collection_id = o.collection_id AND f.file_id = o.file_id
+       LEFT JOIN collection_sfx_macros m ON m.collection_id = o.collection_id AND m.macro_id = o.macro_id
+       SET f.position = o.pos, m.position = o.pos`,
+      [affected, affected]
+    );
+  }
+  return result;
+}
+
 export default {
+  getFilesByIds,
+  getFilesInFolders,
+  countMemberships,
+  deleteLibraryFiles,
   getAllAudioFiles,
   getAudioFile,
   insertAudioFiles,

@@ -12,7 +12,7 @@ import { FOLDERS } from "../folders/constants.js";
 import * as mm from "music-metadata";
 import { ValidationError, NotFoundError } from "src/api/HttpErrors.js";
 import { AudioType } from "shared/audio/types.js";
-import type { DownloadStartFailureDTO, DownloadUrlsResponseDTO } from "shared/DTO/audio/files.js";
+import type { MoveAudioFilesResponseDTO, DownloadStartFailureDTO, DownloadUrlsResponseDTO } from "shared/DTO/audio/files.js";
 
 const AUDIO_TYPES: AudioType[] = ["music", "sfx", "ambience", "any"];
 
@@ -281,7 +281,7 @@ export const updateAudioFile = async (
       throw new ValidationError("Invalid ID format");
     }
 
-    const { name, rel_path, url } = req.body;
+    const { name, rel_path, url } = req.body ?? {};
 
     // Check if any update params provided
     if (!name && rel_path === undefined && url === undefined) {
@@ -294,7 +294,7 @@ export const updateAudioFile = async (
       url,
     });
 
-    res.status(200).json(response);
+    res.status(200).json(audioFileToDTO(response));
   } catch (error) {
     next(error);
   }
@@ -326,10 +326,27 @@ export const deleteAudioFile = async (
       throw new NotFoundError();
     }
 
-    res.status(200).json({
-      success: true,
-      deletedCount: result.deletedCount,
-    });
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+};
+
+function readFileIds(value: unknown): number[] {
+  if (!Array.isArray(value) || !value.length || !value.every((id) => Number.isSafeInteger(id) && id > 0)
+    || new Set(value).size !== value.length) {
+    throw new ValidationError("fileIds must contain distinct positive integers");
+  }
+  return value;
+}
+
+export const moveAudioFiles = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const fileIds = readFileIds(req.body?.fileIds);
+    const folderId = req.body?.folderId;
+    if (!Number.isSafeInteger(folderId) || folderId <= 0) throw new ValidationError("Invalid folder ID");
+    const files = await fileService.moveAudioFiles(fileIds, folderId);
+    res.status(200).json({ files: files.map(audioFileToDTO) } satisfies MoveAudioFilesResponseDTO);
   } catch (error) {
     next(error);
   }
@@ -351,19 +368,7 @@ export const deleteAudioFiles = async (
   next: NextFunction
 ) => {
   try {
-    const { fileIds } = req.body;
-
-    if (!Array.isArray(fileIds) || fileIds.length === 0) {
-      throw new ValidationError("fileIds must be a non-empty array");
-    }
-
-    // Validate that all IDs are numbers
-    if (
-      !fileIds.every((id) => typeof id === "number" && Number.isInteger(id))
-    ) {
-      throw new ValidationError("All file IDs must be integers");
-    }
-
+    const fileIds = readFileIds(req.body?.fileIds);
     const result = await fileService.deleteAudioFiles(fileIds);
 
     res.status(200).json({
@@ -416,6 +421,7 @@ export default {
   updateAudioFile,
   deleteAudioFile,
   deleteAudioFiles,
+  moveAudioFiles,
   scan,
 };
 
