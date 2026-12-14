@@ -1904,8 +1904,8 @@ describe("keyed feature benefits (15)", () => {
       const build = withClass(classOf({ level: 10, origin: { name: "Artificer", catalogId: artificer.id, choices: [] } }));
       const context = { build, entity, classId: ID, characterLevel: 10 };
       const lines = resolveAcquirePlan(artificer, context).lines.filter(line => line.key === `${artificer.id}:feature:${adept.id}`);
-      const { build: next } = applyAcquireLines(artificer, context, lines, { options: new Map([[adept.id, adept]]), spells: new Map(), newId: prefix => `${prefix}-1` });
-      expect(next.features.map(feature => feature.source.applied)).toEqual([["attunement.4"]]);
+      const { build: next } = applyAcquireLines(artificer, context, lines, { recordAwards: true, options: new Map([[adept.id, adept]]), spells: new Map(), newId: prefix => `${prefix}-1` });
+      expect(next.features.map(feature => feature.source.applied)).toEqual([["attunement.4", `award.class:${ID}`]]);
       expect(pcAttunementLimit(next)).toBe(4);
     });
   });

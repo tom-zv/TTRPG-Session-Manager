@@ -4,7 +4,7 @@ import type {
   PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSheet, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
-  detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcClaimedTraining, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
+  PC_AWARD_MARK, detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcClaimedTraining, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
   pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcPriorRanks, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutFeature, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
@@ -357,34 +357,36 @@ export function pcWithoutLostAwards(
       .map(award => ({ ...award, ref, scope: pcGrantClassId(option.kind, award.kind, classId) }));
   });
   const prior = awards(before);
+  // A nested grant can lose its parent on the previous pass.
   for (let depth = 0; depth <= DEPTH; depth++) {
     const retained = awards(next);
-    const lost = before.features.filter(feature => {
+    const current = pcTrainingOwners(next);
+    const count = removed.size;
+    for (const feature of before.features) {
       const { id, classId, source, from } = feature;
-      if (!candidates.has(id) || removed.has(id) || feature.extra || feature.sourceParagraphs || isOutsideFeature(feature)) return false;
+      if (!candidates.has(id) || removed.has(id) || feature.extra || feature.sourceParagraphs || isOutsideFeature(feature)) continue;
       if (from) {
         const owner = owners.find(row => row.ref === from.ref);
-        const current = pcTrainingOwners(next).find(row => row.ref === from.ref);
-        if (!owner?.origin.catalogId) return false;
-        if (owner.origin.catalogId !== current?.origin.catalogId) return true;
+        if (!owner?.origin.catalogId) continue;
+        const same = owner.origin.catalogId === current.find(row => row.ref === from.ref)?.origin.catalogId;
         const choice = options.get(owner.origin.catalogId)?.choices.find(row => row.key === from.choice);
         const level = next.classes.find(row => row.id === owner.classId)?.level;
-        return level !== undefined && choice?.level !== undefined && choice.level > level;
+        if (same && (level === undefined || choice?.level === undefined || choice.level <= level)) continue;
+      } else {
+        // An independently linked copy can even have the same class and level as the award.
+        if (!source.applied?.some(mark => mark.startsWith(PC_AWARD_MARK))) continue;
+        const matches = (award: typeof prior[number]) => award.id === source.catalogId && award.scope === classId;
+        const earned = retained.filter(matches);
+        if (!prior.some(matches) || earned.some(award => award.level === feature.level)) continue;
+        const copies = next.features.filter(row => row.source.catalogId === source.catalogId && row.classId === classId
+          && row.source.applied?.some(mark => mark.startsWith(PC_AWARD_MARK)));
+        const reserved = Math.max(0, ...earned.map(award => earned.filter(other => other.ref === award.ref).length));
+        if (copies.length <= reserved) continue;
       }
-      if (classId === undefined && feature.acquiredAtLevel !== undefined) return false;
-      const matches = (award: typeof prior[number]) => award.id === source.catalogId && award.scope === classId;
-      const earned = retained.filter(matches);
-      const exact = (award: typeof prior[number]) => matches(award) && award.level === feature.level;
-      if (!prior.some(exact) || earned.some(exact)) return false;
-      const copies = next.features.filter(row => row.source.catalogId === source.catalogId && row.classId === classId && !row.from && !row.extra);
-      const reserved = Math.max(0, ...earned.map(award => earned.filter(other => other.ref === award.ref).length));
-      return copies.length > reserved;
-    });
-    if (!lost.length) break;
-    for (const { id } of lost) {
       removed.add(id);
       next = withoutFeature(next, id);
     }
+    if (removed.size === count) break;
   }
   return relinkFeaturePreferences(next, removed);
 }

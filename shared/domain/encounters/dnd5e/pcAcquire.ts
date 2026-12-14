@@ -1066,9 +1066,12 @@ export const PC_PRIOR_MARK = "prior.";
 export const PC_GRANT_MARK = "grant.";
 export const PC_CLAIM_MARK = "claim.";
 export const PC_SHARE_MARK = "share.";
+/** A fixed award, distinct from a picked feature (`from`) or an independently linked copy.
+ * Only the local owner reference is recorded. A redacted source exposes neither the mark nor a catalog ID. */
+export const PC_AWARD_MARK = "award.";
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
-  || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED)
+  || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
@@ -2145,6 +2148,8 @@ function isPoolOf(pool: PcPoolDefinition, option: PcCatalogOptionDetail, resourc
 
 /** The catalog data a plan line names but does not hold. */
 export interface PcAcquireData {
+  /** The server records who awarded the actual copy, never a preview's temporary ID. */
+  recordAwards?: boolean;
   options: ReadonlyMap<number, PcCatalogOptionDetail>;
   /** By line key. */
   spells: ReadonlyMap<string, Omit<PcSpell, "id" | "availability">>;
@@ -2280,6 +2285,9 @@ export function applyAcquireLines(
         const source = pcWithFeatureMarks(walk !== undefined && entity.speeds.walk === walk
           ? { ...pcCatalogOrigin(detail), applied: [`speed.walk.${walk}`] }
           : pcCatalogOrigin(detail), detail);
+        if (data.recordAwards && owner && !isOwner && !key.startsWith(pickPrefix)) {
+          source.applied = [...source.applied ?? [], PC_AWARD_MARK + owner];
+        }
         build = { ...build, features: [...build.features, {
           id, name: detail.name, source, category: PC_KIND_CATEGORY[detail.kind],
           ...(apply.level !== undefined ? { level: apply.level } : {}),

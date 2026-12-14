@@ -1930,7 +1930,7 @@ describe('keyed feature benefits (15)', () => {
   };
   const ranks = (sheet: PcSheet, ...abilities: ('wis' | 'cha' | 'int')[]) => abilities.map(ability => sheet.build.saves[ability]?.rank ?? 'none');
 
-  const undoAdept = async (mode: 'visible' | 'hidden' | 'equal source' | 'manual limit' | 'edited text' | 'extra copy') => {
+  const undoAdept = async (mode: 'visible' | 'hidden' | 'equal source' | 'manual limit' | 'edited text' | 'extra copy' | 'independent copy') => {
     const made = await setup();
     const { create, save, read, detail, owner, command, gm } = made;
     const adept = await create({ kind: 'classFeature', name: 'Magic Item Adept', description: 'Adept.', level: 10, metadata: { attunementLimit: 4 } });
@@ -1948,6 +1948,8 @@ describe('keyed feature benefits (15)', () => {
     const manual = { ...award, id: 'independent', source: { name: adept.name } };
     const build = { ...taken.build, features: [award, manual] };
     if (mode === 'edited text') build.features[0] = { ...award, paragraphs: ['My wording.'], sourceParagraphs: award.paragraphs };
+    // Direct link to the same option, with the same class and level. Echoing the award's marks cannot confer ownership.
+    if (mode === 'independent copy') build.features.push({ ...award, id: 'direct' as PcFeatureId });
     if (mode === 'extra copy') build.features.push({ ...award, id: 'extra' as PcFeatureId, extra: true });
     if (mode === 'manual limit') build.attunementLimit = 5;
     if (mode === 'equal source') build.background = pcBuildOrigin(await create({
@@ -1965,7 +1967,7 @@ describe('keyed feature benefits (15)', () => {
     if (mode === 'visible') options.set(adept.id, adept);
     expect(visible.references.map(row => row.option.id)).toEqual(mode === 'visible' ? [adept.id] : []);
     expect(sheet.build.features[0].source.catalogId).toBe(mode === 'visible' ? adept.id : undefined);
-    expect(sheet.build.features[0].source.applied).toEqual(['attunement.4']);
+    expect(sheet.build.features[0].source.applied).toEqual(mode === 'visible' ? ['attunement.4', 'award.class:rune'] : ['attunement.4']);
     const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 10 }, options);
     expect(undo.keeps.map(row => row.id)).toContain('independent');
     const outcome = [undo.keeps, undo.removes, undo.pending].map(rows => rows.some(row => row.id === award.id));
@@ -1974,7 +1976,7 @@ describe('keyed feature benefits (15)', () => {
     const after = await read();
     expect(after.build.classes[0].level).toBe(9);
     expect(after.build.features.map(row => row.id)).toEqual([
-      ...(mode === 'edited text' ? [award.id] : []), 'independent', ...(mode === 'extra copy' ? ['extra'] : []),
+      ...(mode === 'edited text' ? [award.id] : []), 'independent', ...(mode === 'extra copy' ? ['extra'] : []), ...(mode === 'independent copy' ? ['direct'] : []),
     ]);
     return { made, after };
   };
@@ -1987,7 +1989,7 @@ describe('keyed feature benefits (15)', () => {
   });
 
   test.each([
-    ['visible', 3], ['equal source', 4], ['manual limit', 5], ['edited text', 4], ['extra copy', 4],
+    ['visible', 3], ['equal source', 4], ['manual limit', 5], ['edited text', 4], ['extra copy', 4], ['independent copy', 4],
   ] as const)('09-R7: Artificer Undo with %s leaves the limit at %i', async (mode, limit) => {
     const { after } = await undoAdept(mode);
     expect(after.calculated.attunement.limit).toBe(limit);
@@ -1997,7 +1999,7 @@ describe('keyed feature benefits (15)', () => {
     const made = await setup();
     const { feature, klass, one, catalog } = await classWith(made, { kind: 'classFeature', name: 'Magic Item Adept', description: 'Adept.', level: 2, metadata: { attunementLimit: 4 } });
     await made.save(levelTwo(one, klass, feature)).expect(200);
-    expect((await made.stored())?.build.features.map(entry => entry.source.applied)).toEqual([['attunement.4']]);
+    expect((await made.stored())?.build.features.map(entry => entry.source.applied)).toEqual([['attunement.4', 'award.class:rune']]);
     await items(made);
     for (const index of [0, 1, 2, 3]) await attune(made, index);
     expect((await attune(made, 4, 409)).reason).toBe('eligibility');
@@ -2037,7 +2039,7 @@ describe('keyed feature benefits (15)', () => {
       { kind: 'classFeature', name: 'Slippery Mind', description: 'Slippery.', level: 2, metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } },
       { saves: { wis: { rank: 'proficient' } } });
     await made.save(levelTwo(one, klass, feature)).expect(200);
-    expect((await made.stored())?.build.features[0].source.applied).toEqual(['prior.save:wis']);
+    expect((await made.stored())?.build.features[0].source.applied).toEqual(['award.class:rune', 'prior.save:wis']);
     expect(ranks(await undoTwo(made, catalog), 'wis')).toEqual(['proficient']);
   });
 
@@ -2046,7 +2048,7 @@ describe('keyed feature benefits (15)', () => {
     const one = await classWith(declined, { kind: 'classFeature', name: 'Slippery Mind', description: 'Slippery.', level: 2, metadata: { proficiencies: [fixedSave('wis', 'Wisdom')] } });
     const two = (await declined.save(levelTwo(one.one, one.klass, one.feature)).expect(200)).body as PcSheet;
     expect(ranks(two, 'wis')).toEqual(['none']);
-    expect((await declined.stored())?.build.features[0].source.applied).toEqual(['prior.save:wis']);
+    expect((await declined.stored())?.build.features[0].source.applied).toEqual(['award.class:rune', 'prior.save:wis']);
     await declined.save({ expectedRevision: two.revisions.build, build: { ...two.build, saves: { wis: { rank: 'proficient' } } } }, declined.owner.token).expect(200);
     expect(ranks(await undoTwo(declined, one.catalog), 'wis')).toEqual(['proficient']);
 
