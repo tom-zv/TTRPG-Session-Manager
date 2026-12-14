@@ -1173,7 +1173,7 @@ describe("training by destination (02)", () => {
 });
 
 describe("what a partial background retake gives up (Q39)", () => {
-  const line = (key: string) => ({ key, label: key });
+  const line = (key: string) => ({ key, kind: "training" as const, label: key });
   const background = {
     name: "Minstrel", catalogId: 40, applied: ["fixed.str", "grant.lute", "prior.skill:choice.lore.history", "prior.training:choice.instruments.tool:viol"],
     choices: [

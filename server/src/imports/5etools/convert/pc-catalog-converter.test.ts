@@ -1331,8 +1331,10 @@ describe("training values by destination (02)", () => {
       entries: [{ type: "entries", name: "Languages", entries: ["You can speak, read, and write Common and Leonin."] }] },
     { name: "Vedalken", source: "GGR", size: ["M"], speed: 30, languageProficiencies: [{ common: true, other: true, anyStandard: 1 }],
       entries: [{ type: "entries", name: "Languages", entries: ["You can speak, read, and write Common, Vedalken, and one other language of your choice."] }] },
-    { name: "Kor", source: "PSZ", size: ["M"], speed: 30, languageProficiencies: [{ common: true, other: true }],
-      entries: [{ type: "entries", name: "Languages", entries: ["You can speak, read, and write Common, and communicate in the silent speech of the Kor."] }] },
+    // Pinned upstream records (01b77a4f): Human (Ixalan) copies the PHB Human (Q38).
+    {name: "Human",source: "PHB",page: 29,srd: true,basicRules: true,reprintedAs: ["Human|XPHB"],size: ["M"],speed: 30,heightAndWeight: {baseHeight: 56,heightMod: "2d10",baseWeight: 110,weightMod: "2d4"},age: {mature: 20,max: 100},languageProficiencies: [{common: true,anyStandard: 1}],soundClip: {type: "internal",path: "races/human.opus"},entries: [{type: "entries",name: "Age",entries: ["Humans reach adulthood in their late teens and live less than a century."]},{type: "entries",name: "Size",entries: ["Humans vary widely in height and build, from barely 5 feet to well over 6 feet tall. Regardless of your position in that range, your size is Medium."]},{type: "entries",name: "Languages",entries: ["You can speak, read, and write Common and one extra language of your choice. Humans typically learn the languages of other peoples they deal with, including obscure dialects. They are fond of sprinkling their speech with words borrowed from other tongues: Orc curses, Elvish musical expressions, Dwarvish military phrases, and so on."]}],hasFluff: true,hasFluffImages: true},
+    {name: "Human (Ixalan)",source: "PSX",page: 11,_copy: {name: "Human",source: "PHB",_mod: {entries: [{mode: "appendArr",items: {name: "Alignment",type: "entries",entries: ["Humans tend toward no particular alignment. The best and the worst are found among them."]}},{mode: "appendArr",items: {name: "Speed",type: "entries",entries: ["Your base walking speed is 30 feet."]}},{mode: "replaceArr",replace: "Languages",items: {name: "Languages",type: "entries",entries: ["You can speak, read, and write {@language Common} and one extra language of your choice. Or, if your campaign uses the optional rules for languages found in the previous section, your national origin determines your native language: {@language Itzocan|PSX} for the Sun Empire, {@language Coalition pidgin|PSX} for the Brazen Coalition, or {@language Vampire|PSX} for the Legion of Dusk. You still speak one additional language of your choice, and {@language Common Trade Pidgin|PSX|Common} if it exists in your campaign."]}}]}},ability: [{str: 1,dex: 1,con: 1,int: 1,wis: 1,cha: 1}],languageProficiencies: [{common: true,anyStandard: 1},{common: true,other: true,anyStandard: 1}],soundClip: {type: "internal",path: "races/human.opus"},hasFluff: true,hasFluffImages: true},
+    {name: "Kor",source: "PSZ",page: 10,size: ["M"],speed: {walk: 30,climb: 30},ability: [{dex: 2,wis: 1}],age: {mature: 20,max: 100},skillProficiencies: [{athletics: true,acrobatics: true}],languageProficiencies: [{common: true,other: true}],entries: [{type: "entries",name: "Age",entries: ["Kor mature at the same rate as humans and live about as long."]},{type: "entries",name: "Alignment",entries: ["Most kor are lawful good, with a strong dedication to community and the traditions of their ancestors."]},{type: "entries",name: "Size",entries: ["Kor average nearly 6 feet tall, but are much lighter and more slender than humans. Your size is Medium."]},{type: "entries",name: "Brave",entries: ["You have advantage on saving throws against being {@condition frightened}."]},{type: "entries",name: "Climbing",entries: ["You also have a climbing speed of 30 feet as long as you are not encumbered or wearing heavy armor."]},{type: "entries",name: "Kor Climbing",entries: ["You have proficiency in the {@skill Athletics} and {@skill Acrobatics} skills."]},{type: "entries",name: "Languages",entries: ["You can speak, read, and write Common, and communicate in the silent speech of the Kor."]},{type: "entries",name: "Lucky",entries: ["When you roll a 1 on the {@dice d20} for an attack roll, ability check, or saving throw, you can reroll the die and must use the new roll."]}],hasFluff: true,hasFluffImages: true},
     { name: "Strange", source: "UNKNOWNBOOK", size: ["M"], speed: 30, toolProficiencies: [{ anyMusicalInstrument: 1 }], entries: ["Strange."] },
   ];
   const backgrounds = [
@@ -1448,8 +1450,26 @@ describe("training values by destination (02)", () => {
     expect(languages("Leonin")).toEqual(["Common", "Leonin"]);
     expect(languages("Vedalken")).toEqual(["Common", "Vedalken"]);
     expect(choice(byName(rows, "Vedalken", "species"), "language-1-anyStandard")).toMatchObject({ kind: "proficiency", count: 1 });
-    expect(languages("Kor")).toEqual(["Common"]);
-    expect(choice(byName(rows, "Kor", "species"), "language-1-other")).toMatchObject({ kind: "manual", training: { kind: "language", count: 1 } });
+  });
+
+  test("with the optional sources, Human (Ixalan) gets Common and one standard language pick once, and Kor gets Common and Kor Silent Speech; neither is typed (Q38)", () => {
+    const { rows, unsupported } = plan();
+    const languages = (row: PcCatalogImportRow) => (row.content.metadata.proficiencies ?? []).filter(entry => entry.kind === "language");
+    const languageChoices = (row: PcCatalogImportRow) => row.content.choices.filter(entry => entry.key.startsWith("language-"));
+    const human = byName(rows, "Human (Ixalan)", "species");
+    expect(languages(human)).toEqual([{ kind: "language", value: "common", label: "Common" }]);
+    expect(languageChoices(human)).toEqual([{ kind: "proficiency", key: "language-1-anyStandard", label: "Choose language proficiencies", count: 1,
+      values: ["Common", "Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc"].map(label => ({ category: "language", value: `language:${label.toLowerCase()}`, label })) }]);
+    // The national variant stays in the description for the player to adjust by hand.
+    expect(human.content.sections.some(section => section.text.includes("your national origin determines your native language"))).toBe(true);
+    const kor = byName(rows, "Kor", "species");
+    expect(languages(kor)).toEqual([{ kind: "language", value: "common", label: "Common" }, { kind: "language", value: "kor-silent-speech", label: "Kor Silent Speech" }]);
+    expect(languageChoices(kor)).toEqual([]);
+    expect([human, kor].flatMap(row => row.content.choices.filter(entry => entry.kind === "manual"))).toEqual([]);
+    expect(unsupported.filter(issue => issue.label === human.key || issue.label === kor.key)).toEqual([]);
+    // Other sources keep their reading, and the optional firearms rule stays opt-in.
+    expect(choice(byName(rows, "Vedalken", "species"), "language-1-anyStandard")).toMatchObject({ kind: "proficiency", count: 1 });
+    expect(choice(byName(rows, "Artificer", "class"), "starting-weapon-2-optional")).toMatchObject({ kind: "manual", training: { kind: "weapon", count: 1 }, context: "starting" });
   });
 
   test("a GGR background's Languages item names its \"other\" language, so the pick keeps every option; an unnamed one is typed (02-R8)", () => {

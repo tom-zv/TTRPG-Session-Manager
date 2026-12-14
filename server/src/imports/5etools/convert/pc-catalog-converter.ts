@@ -547,6 +547,10 @@ const LANGUAGE_FALLBACK = "Choose the other language this option names.";
 function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, phase?: "starting" | "multiclass"): PcCatalogProficiency[] {
   const proficiencies: PcCatalogProficiency[] = [];
   for (const [kind, field, alternate] of PROFICIENCY_FIELDS) {
+    if (kind === "language" && !phase && Object.hasOwn(CURATED_LANGUAGES, context.row.key)) {
+      proficiencies.push(...CURATED_LANGUAGES[context.row.key](context));
+      continue;
+    }
     const entries = asArray(raw[field] ?? raw[alternate]);
     // Upstream lists alternatives as separate entries ("artisan's tools or a musical instrument"): one pick over their union.
     const anyPick = (entry: unknown): [string, number] | undefined => {
@@ -856,6 +860,22 @@ const CURATED_TRAINING: Readonly<Record<string, (context: NormalizeContext) => v
   "subclassFeature:tools of the trade|artificer|efa|armorer|efa|3|efa": heavyArmor,
   // A Divine Order role: acquired only when the cleric chooses it.
   "classFeature:protector|cleric|xphb|1|xphb": context => addFixed(context, { kind: "weapon", value: "martial", label: "Martial" }, { kind: "armor", value: "heavy", label: "Heavy" }),
+};
+
+const COMMON: PcCatalogProficiency = { kind: "language", value: "common", label: "Common" };
+
+/**
+ * Languages the text reader cannot state, by catalog key (owner, Q38). Each replaces the row's language entries, so
+ * neither asks for typed input.
+ */
+const CURATED_LANGUAGES: Readonly<Record<string, (context: NormalizeContext) => PcCatalogProficiency[]>> = {
+  // Common and one standard language, asked once. The national variant stays in the description for manual adjustment.
+  "species:human (ixalan)|psx": context => {
+    const values = poolFor("language", "anyStandard", context);
+    if (values) context.row.content.choices.push({ kind: "proficiency", key: "language-1-anyStandard", label: "Choose language proficiencies", count: 1, values });
+    return [COMMON];
+  },
+  "species:kor|psz": () => [COMMON, { kind: "language", value: pcTrainingKey("Kor Silent Speech"), label: "Kor Silent Speech" }],
 };
 
 function normalizeMovement(raw: UpstreamRecord, metadata: PcCatalogMetadata): void {
