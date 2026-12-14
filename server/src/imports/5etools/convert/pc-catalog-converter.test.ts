@@ -813,6 +813,8 @@ describe("lineage rows hold only their difference from their species (P8-speed)"
     expect(dragonborn.content.metadata).toMatchObject({ speeds: { walk: 30 }, senses: { darkvision: 60 } });
     expect(red.content.metadata.speeds).toBeUndefined();
     expect(red.content.metadata.senses).toBeUndefined();
+    expect(red.content.metadata.defenses).toMatchObject([{ category: "resistances", value: "fire" }]);
+    expect(red.content.metadata.replacesParentGrants).toEqual(["resist-1"]);
     expect(red.content.metadata.proficiencies).toBeUndefined();
     expect(red.content.choices).toEqual([]);
     expect(red.content.sections.length).toBeGreaterThan(0);
@@ -1671,6 +1673,57 @@ describe("exclusive and linked feat increases", () => {
 // Step 14b: alternative packages and explicit lineage overwrites. Shapes are the pinned 5etools records (01b77a4f:
 // backgrounds.json RHW Haunted One, BMT Rewarded and Ruined, ERLW House Agent; races.json PHB Dragonborn, EGW
 // Draconblood, PHB Half-Elf, SCAG Wood Elf Descent, PHB Elf and High Elf), trimmed to the fields the converter reads.
+describe("defenses and senses", () => {
+  test("a narrow import strips inherited defenses and sense bonuses but keeps a lineage's own element", () => {
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), races: {
+        race: [{ name: "Ancestor", source: "PHB", immune: ["poison"], bonusSenses: [{ darkvision: 60 }], resist: [{ choose: { from: ["cold", "fire"] } }] }],
+        subrace: [
+          { name: "Winter", source: "SCAG", raceName: "Ancestor", raceSource: "PHB", resist: ["cold"] },
+          { name: "Mortal", source: "SCAG", raceName: "Ancestor", raceSource: "PHB", resist: null, immune: null },
+        ],
+      },
+    }, createSourceFilter({ only: ["SCAG"] }));
+    expect(rows.some(row => row.name === "Ancestor")).toBe(false);
+    expect(byName(rows, "Winter").content.metadata).toEqual({
+      defenses: [{ category: "resistances", value: "cold", grantId: "resistances-cold" }], replacesParentGrants: ["resist-1"],
+    });
+    expect(byName(rows, "Mortal").content.metadata.replacesParentGrants).toEqual(["resist-1", "immunities-poison"]);
+  });
+
+  test("Tiefling and Chromatic Dragonborn settle a choice while a two-pick boon keeps its finite list", () => {
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), races: { race: [
+        { name: "Tiefling", source: "XPHB", resist: [{ choose: { from: ["poison", "necrotic", "fire"] } }],
+          _versions: [{ name: "Tiefling; Chthonic Legacy", source: "XPHB", resist: ["necrotic"] }] },
+        { name: "Dragonborn (Chromatic)", source: "FTD", resist: [{ choose: { from: ["fire", "cold"] } }],
+          _versions: [{ _abstract: { name: "Dragonborn (Chromatic; {{color}})" }, _implementations: [{ _variables: { color: "White", resist: ["cold"] } }] }] },
+      ] }, feats: { feat: [{ name: "Boon of Energy Resistance", source: "XPHB", resist: [{ choose: { from: ["acid", "cold", "fire"], count: 2 } }] }] },
+    }, createSourceFilter({ only: ["XPHB", "FTD"] }));
+    for (const [name, value] of [["Tiefling – Chthonic Legacy", "necrotic"], ["Dragonborn (Chromatic – White)", "cold"]]) {
+      expect(byName(rows, name).content).toMatchObject({ choices: [], metadata: { defenses: [{ category: "resistances", value }], replacesParentGrants: ["resist-1"] } });
+    }
+    expect(byName(rows, "Boon of Energy Resistance").content.choices).toEqual([{
+      kind: "proficiency", label: "Damage resistance", key: "resist-1", count: 2,
+      values: ["Acid", "Cold", "Fire"].map(label => ({ value: `resistances:${label.toLowerCase()}`, category: "resistances", label })),
+    }]);
+  });
+
+  test("Blind Fighting has a range, Keenness adds to it and Stone Rune stays conditional", () => {
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [
+        { name: "Blind Fighting", source: "XPHB", senses: [{ blindsight: 10 }] },
+        { name: "Keenness of the Stone Giant", source: "BGG", bonusSenses: [{ darkvision: 60 }] },
+      ] }, optionalFeatures: { optionalfeature: [{ name: "Stone Rune", source: "TCE", senses: [{ darkvision: 120 }] }] },
+    }, createSourceFilter({ only: ["XPHB", "BGG", "TCE"] }));
+    expect(byName(rows, "Blind Fighting").content.metadata.senses).toEqual({ blindsight: 10 });
+    expect(byName(rows, "Keenness of the Stone Giant").content.metadata.senseEffects).toEqual([{ sense: "darkvision", mode: "add", distance: 60 }]);
+    expect(byName(rows, "Stone Rune").content.metadata).toEqual({ senseEffects: [
+      { sense: "darkvision", mode: "absolute", distance: 120, conditionNote: expect.stringMatching(/wearing or carrying/) },
+    ] });
+  });
+});
+
 describe("alternative packages and lineage overwrites (14b)", () => {
   const feat = (name: string, source: string, extra: Record<string, unknown> = {}) => ({ name, source, entries: [name], ...extra });
   const phbFeat = (name: string) => [feat(name, "PHB", { reprintedAs: [`${name}|XPHB`] }), feat(name, "XPHB", { category: "O" })];
