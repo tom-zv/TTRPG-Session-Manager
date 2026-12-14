@@ -12,7 +12,7 @@ export type PcChange =
   | { kind: "removeLevels"; fromLevel: number };
 
 export interface PcChangeRemoval {
-  what: "feature" | "pool" | "spellSource" | "spell" | "abilityIncrease" | "training" | "level" | "lineage" | "attack" | "sense" | "speed";
+  what: "feature" | "pool" | "spellSource" | "spell" | "abilityIncrease" | "training" | "level" | "lineage" | "attack" | "sense" | "speed" | "defense";
   id?: string;
   label: string;
   /** Why it stays although its origin goes: the player wrote it, changed its text, or nothing says which answer gave it. */

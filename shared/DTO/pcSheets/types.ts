@@ -2,7 +2,7 @@ import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost } from "../../domain/dnd5e/item.js";
-import type { PcCatalogKind, PcCatalogOrigin, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting } from "../pcCatalog/types.js";
+import type { PcCatalogBranch, PcCatalogDefense, PcCatalogKind, PcCatalogOrigin, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting } from "../pcCatalog/types.js";
 
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
 
@@ -34,7 +34,7 @@ export interface PcOrigin {
   catalogId?: PcCatalogOptionId;
   /** Server-owned: the option's revision when it was acquired or last refreshed. */
   catalogRevision?: number;
-  /** Server-owned: ability increases this acquisition already added, which the scores themselves cannot show. */
+  /** Server-owned contributions include increases, training, defenses and senses. */
   applied?: string[];
   /** A background's parts chosen instead of its standard ones (only `build.background` takes this). */
   custom?: PcOriginCustom;
@@ -613,7 +613,7 @@ export interface PcSheet {
 }
 
 /** The entity fields an acquired option can change. */
-export type PcAcquireEntity = Pick<DnD5eEntityDetails, "abilityScores" | "speeds" | "senses">;
+export type PcAcquireEntity = Pick<DnD5eEntityDetails, "abilityScores" | "speeds" | "senses" | PcCatalogDefense>;
 
 /** What one acquire-plan line adds. IDs, rules text and spell details are filled in when it is applied. */
 export type PcBuildPatch =
@@ -625,7 +625,8 @@ export type PcBuildPatch =
   /** `rank`: Expertise in a tool the character holds (`toolExpertise`), else proficiency. */
   | { kind: "training"; list: keyof PcBuild["training"]; value: string; rank?: "expertise" }
   | { kind: "speed"; mode: string; distance: number }
-  | { kind: "sense"; sense: string; distance: number }
+  | { kind: "sense"; sense: string; distance: number; mode?: "absolute" | "add"; grantId?: string; conditionNote?: string }
+  | { kind: "defense"; category: PcCatalogDefense; value: string; conditionNote?: string; grantId?: string; choice?: string; branch?: PcCatalogBranch }
   | { kind: "abilityIncrease"; ability: PcAbility; amount: number; mark: string }
   | { kind: "spellSource" }
   | { kind: "spell"; spell: { name: string; source?: string; spellId?: number; mode: "known" | "innate" | "prepared" } }

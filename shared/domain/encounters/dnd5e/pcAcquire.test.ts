@@ -665,9 +665,9 @@ describe("a background's custom parts (O6, O7)", () => {
 });
 
 describe("species and lineage walking speed marks (P8-speed)", () => {
-  const dragonborn = option(61, "species", "Dragonborn", { metadata: { speeds: { walk: 30 }, senses: { darkvision: 60 } } });
+  const dragonborn = option(61, "species", "Dragonborn", { metadata: { speeds: { walk: 30 } } });
   const dwarf = option(62, "species", "Dwarf", { metadata: { speeds: { walk: 25 } } });
-  const elf = option(63, "species", "Elf", { metadata: { speeds: { walk: 30 }, senses: { darkvision: 60 } } });
+  const elf = option(63, "species", "Elf", { metadata: { speeds: { walk: 30 } } });
   const woodElf = option(64, "lineage", "Elf – Wood Elf Lineage", { metadata: { speeds: { walk: 35 } } });
 
   test("applying a species' walking speed records speed.walk.<distance> and stops re-offering it when walk is raised to 40", () => {
@@ -1640,5 +1640,75 @@ describe("points released once per decrease (14-R1, 14b)", () => {
     const once = pcReleaseIncreaseMarks({ build, entity: { ...scores, abilityScores: { ...scores.abilityScores, str: 10 } } }, BOON, build.features[0].source, boon, [answer], shared);
     expect(once.entity.abilityScores).toMatchObject({ str: 10, dex: 10 });
     expect(shared.get("str")).toBe(0);
+  });
+});
+
+describe("defenses and sense benefits", () => {
+  const elements = ["acid", "cold", "fire"].map(value => ({ category: "resistances" as const, value: `resistances:${value}`, label: value }));
+  const resistance = { kind: "proficiency" as const, key: "resist-1", count: 1, label: "Resistance", values: elements };
+  const red = option(1700, "lineage", "Red", { metadata: {
+    defenses: [{ category: "resistances", value: "fire" }], replacesParentGrants: ["resist-1"],
+  } });
+  const dragon = option(1701, "species", "Dragonborn", { choices: [
+    { kind: "lineage", key: "lineage", count: 1, options: [red], label: "Ancestor" }, resistance,
+  ] });
+  const lineage = (id: number) => ({ key: "lineage", selections: [{ key: "pick-1", label: "Red", catalogId: id }] });
+
+  test("only an offered lineage displaces a parent's element, and removal reopens the question", () => {
+    const build = withClass(classOf(), { species: pcBuildOrigin(dragon) });
+    const options = new Map([[red.id, red], [900, { ...red, id: 900 }]]);
+    const offered = (id: number) => pcAcquireChoices(dragon, { build, options, characterLevel: 1, selections: [lineage(id)] }).map(c => c.key);
+    expect(offered(900)).toContain("resist-1");
+    expect(offered(red.id)).toEqual(["lineage"]);
+    const answers = [{ key: resistance.key, selections: [{ key: "resistances:cold", label: "Wrong" }] }];
+    const taken = acquire(dragon, pcWithOriginAnswers(build, "species", answers), { selections: answers });
+    expect(taken.entity.resistances).toEqual([{ damageType: "cold" }]);
+    const replaced = pcWithLineageReplacement(taken, dragon, [red]);
+    expect(replaced.entity.resistances).toEqual([]);
+    expect(replaced.build.species?.choices).toEqual([]);
+    const restored = pcWithLineageReplacement(replaced, dragon, []);
+    expect(pcAcquireChoices(dragon, { build: restored.build, characterLevel: 1 })).toContainEqual(resistance);
+    expect(restored.entity.resistances).toEqual([]);
+  });
+
+  test("Boon of Energy Resistance counts distinct eligible keys, never user labels or extra picks", () => {
+    const boon = option(1702, "feat", "Boon of Energy Resistance", { choices: [{ ...resistance, count: 2 }] });
+    const take = (...values: string[]) => acquire(boon, withClass(), {
+      selections: [{ key: resistance.key, selections: values.map(value => ({ key: `resistances:${value}`, label: "Forged" })) }],
+    });
+    const taken = take("cold", "fire");
+    expect(taken.entity.resistances).toEqual([{ damageType: "cold" }, { damageType: "fire" }]);
+    expect(taken.build.training.tools).toEqual([]);
+    expect(take("cold", "cold").entity.resistances).toBeUndefined();
+    expect(take("acid", "cold", "fire").entity.resistances).toBeUndefined();
+    expect(take("force").entity.resistances).toBeUndefined();
+  });
+
+  test("Planar Infusion makes one branch answer determine both resistance and cantrip", () => {
+    const scion = option(1703, "feat", "Scion of the Outer Planes", { metadata: {
+      groups: [{ id: "planar-infusion", label: "Plane", alternatives: [{ id: "the-outlands", label: "The Outlands" }, { id: "evil-outer-plane", label: "Evil Outer Plane" }] }],
+      defenses: [
+        { category: "resistances", value: "psychic", branch: { groupId: "planar-infusion", alternativeId: "the-outlands" } },
+        { category: "resistances", value: "necrotic", branch: { groupId: "planar-infusion", alternativeId: "evil-outer-plane" } },
+      ],
+      spellSuggestions: [{ group: "The Outlands", name: "Mage Hand", source: "PHB" }, { group: "Evil Outer Plane", name: "Chill Touch", source: "PHB" }],
+    } });
+    const taken = acquire(scion, withClass(), { selections: [{ key: "branch.planar-infusion", selections: [{ key: "the-outlands", label: "The Outlands" }] }] });
+    expect(taken.entity.resistances).toEqual([{ damageType: "psychic" }]);
+    expect(taken.build.spellSources.flatMap(source => source.spells.map(spell => spell.name))).toEqual(["Mage Hand"]);
+  });
+
+  test("Keenness adds once to the best range and Stone Rune only describes its condition", () => {
+    const keen = option(1704, "feat", "Keenness", { metadata: { senseEffects: [{ sense: "darkvision", mode: "add", distance: 60 }] } });
+    const stone = option(1705, "optionalFeature", "Stone Rune", { metadata: {
+      senseEffects: [{ sense: "darkvision", mode: "absolute", distance: 120, conditionNote: "While wearing or carrying the rune" }],
+    } });
+    const solo = acquire(keen, withClass());
+    expect(solo.entity.senses).toEqual(["darkvision 60 ft."]);
+    const taken = acquire(keen, withClass(), { entity: { ...entity, senses: ["Darkvision 90 ft. (in water)", "blindsight 10 ft."] } });
+    expect(taken.entity.senses).toEqual(["Darkvision 150 ft. (in water)", "blindsight 10 ft."]);
+    expect(acquire(keen, taken.build, { entity: taken.entity })).toEqual(taken);
+    expect(fresh(stone, withClass()).find(line => line.kind === "sense")?.label).toContain("While wearing or carrying the rune");
+    expect(acquire(stone, solo.build, { entity: solo.entity }).entity.senses).toEqual(["darkvision 60 ft."]);
   });
 });

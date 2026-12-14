@@ -13,7 +13,7 @@ import {
   pcAcquireOwner, pcBackgroundCustomTakes, pcClaimedTraining, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
-  type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
+  pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
   isPcBranchChoice, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -418,7 +418,7 @@ export class BuildResolver {
           if (selection.weight !== weight) {
             throw issue(`selections.${s}.weight`, weight === undefined ? "Only a weighted ability choice takes weights." : `Expected the weight ${weight}.`);
           }
-          untyped ||= !pcTypedTraining(value);
+          untyped ||= !pcTypedTraining(value) && !pcDefenseValue(value);
           return kept(selection) ?? { key: value.value, label: value.label, ...(weight !== undefined ? { weight } : {}) };
         });
         // An untyped skill or proficiency pick records the destination it is accepted into (02-R15); Expertise has its rank.
@@ -606,6 +606,16 @@ export class BuildResolver {
 
   private spell(id: number): Promise<SpellWithTags | null> {
     return fetchSpellById(this.connection, id, { isGm: false, campaignId: this.viewer.campaignId });
+  }
+
+  /** Judge only this refreshed owner's old claims against the fitted answers and current catalog. */
+  refreshTraits(stored: PcBuild, state: { build: PcBuild; entity: PcAcquireEntity }, ref: PcOriginRef, option: PcCatalogOptionDetail) {
+    const owner = pcTrainingOwners(state.build).find(entry => entry.ref === ref);
+    if (!owner) return state;
+    const { lines } = resolveAcquirePlan(option, {
+      ...state, ...owner, characterLevel: Math.max(1, pcTotalLevel(state.build)), answered: true,
+    });
+    return pcReconcileTraits(stored, state, { ref, lines });
   }
 
   private async findSpells(refs: { name: string; source?: string }[]): Promise<(ref: { name: string; source?: string }) => number | undefined> {

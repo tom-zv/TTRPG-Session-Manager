@@ -14,7 +14,7 @@ import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import {
-  detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcOriginAt, pcPicksNowGranted, pcReleaseAbilityAnswers, type PcScoreDecrease,
+  detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcAcquireEntity as acquireEntity, pcOriginAt, pcPicksNowGranted, pcReconcileTraits, pcReleaseAbilityAnswers, type PcScoreDecrease,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
@@ -139,6 +139,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       : (save.acquire ?? []).filter(request => request.optionId === resolved.background?.catalogId).flatMap(request => request.selections ?? []);
     let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: lowered }, drafted);
     state = await resolver.releasedIncreases(state, decrease);
+    state = pcReconcileTraits(locked.row.build, state);
     for (const [index, request] of (save.acquire ?? []).entries()) {
       const moved = requested.levels?.find(record => record.classId === request.classId
         && previous?.levels?.some(old => old.level === record.level && old.classId !== record.classId));
@@ -183,9 +184,6 @@ function refuseUnavailableLevel(viewer: PcSheetViewer, locked: LockedSheet, requ
   if (total <= pcTotalLevel(stored) || total <= pcAvailableLevel(stored, locked.row.play ?? initialPcPlayState())) return;
   throw new ValidationError("Invalid character build.", [{ path: "build.classes", message: "No level is available for this character yet." }]);
 }
-
-const acquireEntity = ({ abilityScores, speeds, senses }: PcAcquireEntity): PcAcquireEntity =>
-  ({ abilityScores, speeds, ...(senses ? { senses } : {}) });
 
 /** Stores a resolved build and its stat-block patch under the locked revision plus one, or nothing when both are unchanged. */
 async function storeBuild(
@@ -328,12 +326,14 @@ async function refreshOrigin(
     if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
 
     // The training the dropped answers gave goes, unless another owner claims it (02-R5).
-    let state = { build: outcome.change.build!, entity: acquireEntity(entity) };
+    const original = acquireEntity(entity);
+    let state = { build: outcome.change.build!, entity: original };
     if (build && option && held && dropped.length > 0) {
       state.build = await resolver.releasedByRefresh(build, state.build, held, dropped, option);
       state = pcReleaseAbilityAnswers(state, command.originRef, held, option, dropped);
     }
     resolver.useStored(build);
+    if (build && option) state = resolver.refreshTraits(build, state, command.originRef, option);
     // A package's pick the refresh no longer names, as the catalog holds it now, goes by the removal rules, with the
     // points and training it gave; a hidden pick, an edited copy and an independent copy stay (14b-R1, R12).
     if (build && held && option && isPcBuildOriginRef(command.originRef)) {
@@ -354,7 +354,7 @@ async function refreshOrigin(
     const replaced = await resolver.lineageReplacement(state, lineageRefresh ? undefined : build);
     if (replaced !== state) state = { ...replaced, build: build ? await resolver.released(build, replaced.build) : replaced.build };
     return {
-      ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity.abilityScores !== entity.abilityScores ? state.entity : {}),
+      ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {}),
       issues: [...fitted?.issues ?? [], ...granted],
     };
   }, "READ COMMITTED");

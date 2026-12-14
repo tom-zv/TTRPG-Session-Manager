@@ -1,5 +1,5 @@
 import type {
-  PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting, PcCatalogValue,
+  PcCatalogChoice, PcCatalogDefense, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting, PcCatalogValue,
 } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildOrigin, PcBuildPatch, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection,
@@ -740,7 +740,7 @@ export function pcWithoutDisplacedBranches(
     if (detail) ({ build, entity } = pcReleaseIncreaseMarks({ build, entity }, `feature:${feature.id}`, feature.source, detail, feature.choices, decrease));
     build = withoutFeature(build, feature.id);
   }
-  return { build, entity };
+  return pcReconcileTraits(state.build, { build, entity });
 }
 
 // ─── Lineage replacement (14b) ────────────────────────────────────────────────
@@ -910,13 +910,13 @@ export function pcWithLineageReplacement(
   // A replaced ability answer gives its points back as a removed answer does; its marks go with it.
   if (dropped.length) next = pcReleaseAbilityAnswers(next, "species", origin, species, dropped, undefined, true);
   const keys = new Set(dropped.map(answer => answer.key));
-  return keys.size === 0 ? next : {
+  return pcReconcileTraits(state.build, keys.size === 0 ? next : {
     ...next, build: updateOwnerOrigin(next.build, "species", held => {
       const kept = { ...held, applied: (held.applied ?? []).filter(mark => !markOf(mark, keys) && !isPcPriorMarkOf(mark, keys)) };
       if (kept.applied.length === 0) delete (kept as PcOrigin).applied;
       return kept;
     }),
-  };
+  });
 }
 
 /**
@@ -979,7 +979,7 @@ export const PC_GRANT_MARK = "grant.";
 export const PC_CLAIM_MARK = "claim.";
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
-  || mark.startsWith(PC_REPLACED_MARK);
+  || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK);
 
 /** The training an origin still claims apart from its answers (`claim.` marks), by `pcTrainingMark`. */
 export const pcClaimedTraining = (origin: PcOrigin | undefined): string[] =>
@@ -1005,6 +1005,7 @@ export function pcUnownedLines(
   lines: readonly PcAcquireLine[], applied: ReadonlySet<string>, decided: (line: PcAcquireLine) => boolean, claimed: ReadonlySet<string>,
 ): PcAcquireLine[] {
   return lines.filter(line => {
+    if (line.apply?.kind === "sense") return !applied.has(line.key) && !line.alreadyPresent && decided(line);
     const identity = pcTrainingMark(line.apply);
     if (identity === undefined || applied.has(line.key) || !decided(line)) return false;
     return !line.alreadyPresent || !claimed.has(identity);
@@ -1124,6 +1125,170 @@ export function pcTrainingOwners(build: PcBuild): PcTrainingOwner[] {
       ...(feature.classId !== undefined ? { classId: feature.classId } : {}),
     })),
   ];
+}
+
+// ─── Accepted defenses and senses ─────────────────────────────────────────────
+// Each source records the actual grant, not a lookup into today's catalog. The first manual
+// value travels with every overlapping claim, so removal order cannot turn a grant into a
+// permanent manual entry. Item effects are calculated separately and never enter this list.
+const TRAIT_MARK = "trait.";
+/** The only stat-block fields a plan may carry through a build write. */
+export function pcAcquireEntity({ abilityScores, speeds, senses, resistances, immunities, vulnerabilities, conditionImmunities }: PcAcquireEntity): PcAcquireEntity {
+  return {
+    abilityScores, speeds, ...(senses && { senses }), ...(resistances && { resistances }), ...(immunities && { immunities }),
+    ...(vulnerabilities && { vulnerabilities }), ...(conditionImmunities && { conditionImmunities }),
+  };
+}
+type Defense = Extract<PcBuildPatch, { kind: "defense" }>;
+type Sense = Extract<PcBuildPatch, { kind: "sense" }>;
+type Trait = Defense | Sense;
+type AcceptedTrait = (Defense & { prior?: true }) | (Sense & { prior?: string });
+
+const defenseLabels: Record<PcCatalogDefense, string> = {
+  resistances: "resistance", immunities: "immunity", vulnerabilities: "vulnerability", conditionImmunities: "immunity",
+};
+
+export function pcDefenseValue(value: PcCatalogValue): value is PcCatalogValue & { category: PcCatalogDefense } {
+  return value.category !== undefined && Object.hasOwn(defenseLabels, value.category)
+    && value.value.startsWith(`${value.category}:`) && value.value.length > value.category.length + 1;
+}
+
+export function pcTraitLabel(trait: Trait): string {
+  const label = trait.kind === "sense" ? `${titleCase(trait.sense)} ${trait.mode === "add" ? "+" : ""}${trait.distance} ft.`
+    : `${titleCase(trait.value)} ${defenseLabels[trait.category]}`;
+  return trait.conditionNote ? `${label} (${trait.conditionNote})` : label;
+}
+
+/** Only the server writes these marks. The wire validator bounds each applied mark. */
+function readTrait(mark: string): AcceptedTrait[] {
+  if (!mark.startsWith(TRAIT_MARK)) return [];
+  const trait: AcceptedTrait = JSON.parse(mark.slice(TRAIT_MARK.length));
+  return [trait];
+}
+
+const sameDefense = (a: Defense, b: Defense) => a.category === b.category && same(a.value, b.value) && a.conditionNote === b.conditionNote;
+function sameTrait(a: Trait, b: Trait): boolean {
+  if (a.grantId !== b.grantId) return false;
+  if (a.kind === "sense") return b.kind === "sense" && a.sense === b.sense && a.distance === b.distance && a.mode === b.mode && a.conditionNote === b.conditionNote;
+  return b.kind === "defense" && sameDefense(a, b) && a.choice === b.choice
+    && a.branch?.groupId === b.branch?.groupId && a.branch?.alternativeId === b.branch?.alternativeId;
+}
+
+export function pcHasDefense(entity: PcAcquireEntity, grant: Defense): boolean {
+  return !!entity[grant.category]?.some(entry => same("damageType" in entry ? entry.damageType : entry.conditionName, grant.value)
+    && entry.conditionNote === grant.conditionNote);
+}
+
+function setDefense(entity: PcAcquireEntity, grant: Defense, give: boolean): PcAcquireEntity {
+  const { category, value, conditionNote } = grant;
+  if (pcHasDefense(entity, grant) === give) return entity;
+  const note = conditionNote ? { conditionNote } : {};
+  if (category === "conditionImmunities") {
+    const rows = entity.conditionImmunities ?? [];
+    return { ...entity, conditionImmunities: give ? [...rows, { conditionName: value, ...note }]
+      : rows.filter(entry => !same(entry.conditionName, value) || entry.conditionNote !== conditionNote) };
+  }
+  const rows = entity[category] ?? [];
+  return { ...entity, [category]: give ? [...rows, { damageType: value, ...note }]
+    : rows.filter(entry => !same(entry.damageType, value) || entry.conditionNote !== conditionNote) };
+}
+
+export function pcAcceptedTraits(build: PcBuild, exceptHeldBy?: PcBuild): AcceptedTrait[] {
+  return pcTrainingOwners(build).flatMap(({ ref, origin }) => {
+    const marks = origin.applied ?? [];
+    const other = exceptHeldBy && pcOriginAt(exceptHeldBy, ref);
+    const retained = other?.catalogId === origin.catalogId ? other?.applied : undefined;
+    return marks.filter(mark => !retained?.includes(mark)).flatMap(readTrait)
+      .filter(grant => !grant.grantId || !marks.includes(PC_REPLACED_MARK + grant.grantId));
+  });
+}
+
+const senseText = (entity: PcAcquireEntity, sense: string) => entity.senses?.find(text => sensePattern(sense).test(text));
+
+function recordTrait(build: PcBuild, ref: PcOriginRef, entity: PcAcquireEntity, grant: Trait): PcBuild {
+  const others = pcAcceptedTraits(build);
+  let prior: true | string | undefined;
+  if (grant.kind === "defense") {
+    const held = others.find(other => other.kind === "defense" && sameDefense(grant, other));
+    prior = held ? held.prior : pcHasDefense(entity, grant) || undefined;
+  } else if (!grant.conditionNote) {
+    const held = others.find(other => other.kind === "sense" && !other.conditionNote && other.sense === grant.sense);
+    prior = held ? held.prior : senseText(entity, grant.sense);
+  }
+  const mark = TRAIT_MARK + JSON.stringify({ ...grant, prior });
+  return updateOwnerOrigin(build, ref, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], mark])] }));
+}
+
+/** An explicit refresh discards obsolete lines. Ordinary saves only release displaced answers. */
+function retainedTraits(build: PcBuild, refresh?: { ref: PcOriginRef; lines: PcAcquireLine[] }): PcBuild {
+  for (const { ref, origin, selections } of pcTrainingOwners(build)) {
+    if (!origin.applied?.some(mark => mark.startsWith(TRAIT_MARK))) continue;
+    const picked = (key: string, value: string) => selections.some(answer => answer.key === key && answer.selections.some(pick => pick.key === value));
+    const applied = origin.applied.filter(mark => {
+      const [grant] = readTrait(mark);
+      if (!grant) return true;
+      if (refresh?.ref === ref && !refresh.lines.some(({ apply }) => (apply?.kind === "sense" || apply?.kind === "defense") && sameTrait(grant, apply))) return false;
+      if (grant.kind === "sense") return true;
+      if (grant.branch && !picked(PC_BRANCH_CHOICE + grant.branch.groupId, grant.branch.alternativeId)) return false;
+      return !grant.choice || picked(grant.choice, `${grant.category}:${grant.value}`);
+    });
+    if (applied.length !== origin.applied.length) build = updateOwnerOrigin(build, ref, held => {
+      const next = { ...held, applied };
+      if (!applied.length) delete (next as PcOrigin).applied;
+      return next;
+    });
+  }
+  return build;
+}
+
+/** Restore a manual line verbatim. Only replace the range, leaving any qualifications intact. */
+function bestSense(sense: string, entries: Sense[], prior?: string): string | undefined {
+  if (!entries.length) return prior;
+  const pattern = sensePattern(sense);
+  const baseline = prior && pattern.exec(prior)?.[1];
+  let greatest = Number(baseline ?? 0);
+  let bonus = 0;
+  for (const grant of entries) {
+    if (grant.mode === "add") bonus += grant.distance;
+    else greatest = Math.max(greatest, grant.distance);
+  }
+  const range = greatest + bonus;
+  return prior && baseline ? prior.replace(pattern, match => match.slice(0, -baseline.length) + range) : `${sense} ${range} ft.`;
+}
+
+/** Settle only affected values. A changed or removed manual line is never overwritten by a release. */
+export function pcReconcileTraits(
+  before: PcBuild | null, state: { build: PcBuild; entity: PcAcquireEntity }, refresh?: { ref: PcOriginRef; lines: PcAcquireLine[] },
+): { build: PcBuild; entity: PcAcquireEntity } {
+  const build = retainedTraits(state.build, refresh);
+  let { entity } = state;
+  const was = before ? pcAcceptedTraits(before) : [];
+  const now = pcAcceptedTraits(build);
+  for (const grant of was) {
+    if (grant.kind === "defense" && !grant.prior && !now.some(other => other.kind === "defense" && sameDefense(grant, other))) {
+      entity = setDefense(entity, grant, false);
+    }
+  }
+  for (const grant of now) {
+    if (grant.kind === "defense" && !was.some(other => other.kind === "defense" && sameDefense(grant, other))) {
+      entity = setDefense(entity, grant, true);
+    }
+  }
+  const ranges = (traits: AcceptedTrait[]) => traits.filter((grant): grant is Sense & { prior?: string } => grant.kind === "sense" && !grant.conditionNote);
+  const oldRanges = ranges(was);
+  const newRanges = ranges(now);
+  for (const sense of new Set([...oldRanges, ...newRanges].map(entry => entry.sense))) {
+    const old = oldRanges.filter(entry => entry.sense === sense);
+    const next = newRanges.filter(entry => entry.sense === sense);
+    const prior = (old[0] ?? next[0]).prior;
+    const current = senseText(entity, sense);
+    const target = bestSense(sense, next, prior);
+    if (current === target || current !== bestSense(sense, old, prior)) continue;
+    const senses = entity.senses ?? [];
+    entity = { ...entity, senses: current === undefined ? [...senses, target!]
+      : senses.flatMap(text => text === current ? target ?? [] : text) };
+  }
+  return build === state.build && entity === state.entity ? state : { build, entity };
 }
 
 /** The catalog options `pcTrainingClaims` reads: every linked owner's. */
@@ -1336,11 +1501,18 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       present: mark !== undefined ? applied.includes(mark) || current === distance : current !== undefined && current >= distance,
     });
   }
-  for (const [sense, distance] of Object.entries(metadata.senses ?? {})) {
-    add("sense", sense, `${titleCase(sense)} ${distance} ft.`, {
-      apply: { kind: "sense", sense, distance },
-      present: entity?.senses?.some(text => Number(sensePattern(sense).exec(text)?.[1] ?? -1) >= distance),
-    });
+  const traits = applied.flatMap(readTrait);
+  const addTrait = (apply: Trait, detail: string, level?: number) => {
+    if (apply.grantId && replaced.has(apply.grantId)) return;
+    add(apply.kind, detail, pcTraitLabel(apply), { apply, present: traits.some(entry => sameTrait(entry, apply)), level });
+  };
+  for (const [sense, distance] of Object.entries(metadata.senses ?? {})) addTrait({ kind: "sense", sense, distance }, `${sense}.${distance}`);
+  for (const [index, effect] of (metadata.senseEffects ?? []).entries()) {
+    const grantId = effect.grantId ?? `${effect.sense}-${effect.mode}-${index + 1}`;
+    addTrait({ kind: "sense", ...effect, grantId }, `${grantId}.${effect.distance}`);
+  }
+  for (const grant of kept(metadata.defenses)) {
+    addTrait({ kind: "defense", ...grant }, grant.grantId ?? `${grant.category}.${grant.value}.${metadata.defenses!.indexOf(grant) + 1}`);
   }
 
   const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
@@ -1367,7 +1539,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   const withClass = castsWithClass(option, entry);
   const sources = withClass ? classSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
-  const suggestions = (metadata.spellSuggestions ?? []).filter(spell => spell.mode !== "expanded" && reached(spell.level));
+  const planar = metadata.groups?.some(group => group.id === "planar-infusion");
+  const suggestions = (metadata.spellSuggestions ?? []).filter(spell => spell.mode !== "expanded" && reached(spell.level)
+    && (!planar || !spell.group || selected.get("planar-infusion") === pcTrainingKey(spell.group)));
   const spellChoices = choices.filter(choice => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-"));
   const castingChoice = withClass ? undefined : choices.find(isCastingAbilityChoice);
   const grantsCasting = withClass ? metadata.spellcasting !== undefined
@@ -1483,9 +1657,15 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         break;
       }
       case "proficiency":
-        kind = "training";
+        kind = choice.values.length && choice.values.every(pcDefenseValue) ? "defense" : "training";
+        if (kind === "defense" && (picks.length > choice.count || new Set(picks.map(pick => pick.key)).size !== picks.length)) picks = [];
         picks = picks.filter(pick => {
           const value = choice.values.find(entry => entry.value === pick.key);
+          if (value && pcDefenseValue(value)) {
+            const { category } = value;
+            addTrait({ kind: "defense", category, value: value.value.slice(category.length + 1), choice: choice.key, branch: choice.branch }, at(pick.key), choice.level);
+            return true;
+          }
           const typed = value && pcTypedTraining(value);
           if (!typed) {
             // An older untyped value goes where its choice says: a save to saves (07-F002), anything else to its list.
@@ -1794,10 +1974,9 @@ export function applyAcquireLines(
           });
         }
         break;
+      case "defense":
       case "sense":
-        entity = { ...entity, senses: [
-          ...(entity.senses ?? []).filter(text => !sensePattern(apply.sense).test(text)), `${apply.sense} ${apply.distance} ft.`,
-        ] };
+        if (owner) build = recordTrait(build, owner, entity, apply);
         break;
       case "abilityIncrease":
         if (!owner) break;
@@ -1882,7 +2061,7 @@ export function applyAcquireLines(
   if (owner && marks.length > 0) {
     build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], ...marks])] }));
   }
-  if (owner) build = pcWithOwnershipMarks(build, owner, prior, appliedLines.filter(line => pcTrainingMark(line.apply) !== undefined));
+  if (owner) build = pcWithOwnershipMarks(build, owner, prior, appliedLines.filter(line => line.kind === "sense" || pcTrainingMark(line.apply) !== undefined));
   // A casting ability answered after the option's own spell source was made (its spells added before the answer) reaches
   // that source, which had none: with or without lines, so the answer alone repairs it. An ability the source holds stays.
   const answered = option.choices.some(choice => isCastingAbilityChoice(choice) && selectionsOf(choice, selections).length > 0);
@@ -1904,7 +2083,7 @@ export function applyAcquireLines(
     const offered = !held && lines.some(line => line.apply?.kind === "abilityIncrease" && line.apply.mark.startsWith("fixed."));
     if (changed && lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details, offered));
   }
-  return { build: withoutPoolLinks(build, lostBuiltInPools(context.build, build)), entity };
+  return pcReconcileTraits(context.build, { build: withoutPoolLinks(build, lostBuiltInPools(context.build, build)), entity });
 }
 
 // ─── Refreshing an origin ─────────────────────────────────────────────────────

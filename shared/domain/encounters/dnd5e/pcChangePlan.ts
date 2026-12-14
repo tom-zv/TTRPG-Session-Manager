@@ -1,11 +1,11 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcChange, PcChangeEntity, PcChangeInput, PcChangePlan, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type {
-  PcAbility, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcSkill, PcSpellId,
+  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
   detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcClaimedTraining, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
-  sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
+  pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
@@ -169,7 +169,7 @@ export function resolveChangePlan(
 // ─── Refusals ─────────────────────────────────────────────────────────────────
 
 const entityOf = (entity: PcChangeInput["entity"]): PcChangeEntity => ({
-  abilityScores: entity.abilityScores, speeds: entity.speeds, ...(entity.senses ? { senses: entity.senses } : {}), hp: entity.hp,
+  ...pcAcquireEntity(entity), hp: entity.hp,
 });
 
 /** No change. With a reason, the plan's one `keeps` line says why the change was refused. */
@@ -1047,8 +1047,10 @@ function settle(draft: Draft): PcChangePlan {
   build = withoutLostPoolLinks(before, detachRemovedClasses(before, build, input.entity));
   build = settledTraining(draft, { ...build, attacks: settledAttacks(draft, build) });
 
-  const movement = settledMovement(draft, build);
-  const entity: PcChangeEntity = { ...entityOf(input.entity), ...movement.entity, abilityScores: draft.scores, hp: draft.hp };
+  const settled = pcReconcileTraits(before, { build, entity: pcAcquireEntity(input.entity) });
+  build = settled.build;
+  const movement = settledMovement(draft, build, settled.entity);
+  const entity: PcChangeEntity = { ...settled.entity, ...movement.entity, abilityScores: draft.scores, hp: draft.hp };
   const ids = <T extends { id: string }>(list: readonly T[]) => new Set(list.map(entry => entry.id));
   const spellsOf = (of: PcBuild) => of.spellSources.flatMap(source => source.spells);
   const [featureIds, poolIds, sourceIds, spellIds] = [ids(build.features), ids(build.pools), ids(build.spellSources), ids(spellsOf(build))];
@@ -1101,13 +1103,15 @@ function remainingMovement(draft: Draft, build: PcBuild): { speeds: Set<string>;
  * The speeds and senses of the options that went. A sense, or a speed other than walking, at the distance
  * the option gave and that no remaining answer names goes. Any other, and the walking speed, stays, listed.
  */
-function settledMovement(draft: Draft, build: PcBuild): { entity: Pick<PcChangeEntity, "speeds" | "senses">; removes: PcChangeRemoval[] } {
+function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity): { entity: Pick<PcChangeEntity, "speeds" | "senses">; removes: PcChangeRemoval[] } {
   const { entity } = draft.input;
   const speeds = { ...entity.speeds };
-  let senses = entity.senses;
+  let senses = settled.senses;
   const removes: PcChangeRemoval[] = [];
   const remaining = draft.goneDetails.some(option => option.metadata.speeds || option.metadata.senses) ? remainingMovement(draft, build) : undefined;
   const seen = new Set<string>();
+  const prior = pcAcceptedTraits(draft.input.build);
+  const lost = pcAcceptedTraits(draft.input.build, build);
   const settle = (what: "speed" | "sense", key: string, current: number, given: number, named: Set<string> | undefined, remove: () => void) => {
     if (seen.has(`${what}:${key}`)) return;
     seen.add(`${what}:${key}`);
@@ -1123,10 +1127,31 @@ function settledMovement(draft: Draft, build: PcBuild): { entity: Pick<PcChangeE
       if (current !== undefined) settle("speed", mode, current, distance, remaining?.speeds, () => delete speeds[mode]);
     }
     for (const [sense, distance] of Object.entries(option.metadata.senses ?? {})) {
+      if (prior.some(grant => grant.kind === "sense" && grant.sense === sense)) continue;
+      if (pcTrainingOwners(draft.input.build).some(({ origin }) => origin.catalogId === option.id
+        && origin.applied?.includes(`prior.sense:${sense}.${distance}`))) continue;
       const text = senses?.find(entry => sensePattern(sense).test(entry));
       const current = text === undefined ? undefined : Number(sensePattern(sense).exec(text)?.[1]);
       if (current !== undefined) settle("sense", sense, current, distance, remaining?.senses, () => senses = senses?.filter(entry => entry !== text));
     }
+  }
+  for (const grant of lost) {
+    if (grant.kind === "defense") {
+      const id = `${grant.category}:${grant.value}`;
+      const label = pcTraitLabel(grant);
+      if (seen.has(label)) continue;
+      seen.add(label);
+      (pcHasDefense(settled, grant) ? draft.keeps : removes).push({ what: "defense", id, label });
+      continue;
+    }
+    if (grant.conditionNote || seen.has(grant.sense)) continue;
+    const id = grant.sense;
+    seen.add(id);
+    const range = (lines?: string[]) => lines?.map(text => sensePattern(id).exec(text)?.[1]).find(Boolean);
+    const old = range(entity.senses);
+    const next = range(senses);
+    if (old && old !== next) removes.push({ what: "sense", id, label: `${titleCase(id)} ${old} ft.` });
+    if (next) draft.keeps.push({ what: "sense", id, label: `${titleCase(id)} ${next} ft.` });
   }
   return { entity: { speeds, ...(senses ? { senses } : {}) }, removes };
 }

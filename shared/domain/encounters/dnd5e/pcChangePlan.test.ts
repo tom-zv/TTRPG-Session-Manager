@@ -12,7 +12,7 @@ import {
 } from "./pcAcquire.js";
 import { answersThroughLevel, outsideFeatureId, pcWithoutReleasedTraining, resolveChangePlan } from "./pcChangePlan.js";
 import { pcTotalLevel } from "./pcLevels.js";
-import { initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
+import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
 // ─── Catalog ──────────────────────────────────────────────────────────────────
 
@@ -604,9 +604,9 @@ describe("what an old origin gave beside the player's own", () => {
 
   test("a sense another answer names, or that now has another distance, stays listed; a speed only the old species named goes", () => {
     const tide = acquire(tidekin, start({ species: pcBuildOrigin(tidekin) }), {}, catalog);
-    const eyes: PcFeature = { id: "feature-eyes" as PcFeatureId, name: "Umbral Eyes", source: pcCatalogOrigin(umbralEyes), category: "feat", acquiredAtLevel: 4, choices: [], paragraphs: [] };
+    const eyes = acquire(umbralEyes, tide, {}, catalog);
     // The player widened tremorsense by hand since.
-    const state: State = { ...tide, build: { ...tide.build, features: [eyes] }, entity: { ...tide.entity, senses: ["darkvision 60 ft.", "tremorsense 30 ft."] } };
+    const state: State = { ...eyes, entity: { ...eyes.entity, senses: ["darkvision 60 ft.", "tremorsense 30 ft."] } };
     expect(state.entity.speeds).toEqual({ walk: 30, swim: 30 });
 
     const result = plan(state, { kind: "species" }, catalog);
@@ -1560,5 +1560,46 @@ describe("replaced species grants and exclusive packages (14b)", () => {
     const result = plan(state, { kind: "background" }, catalog);
     expect(result.build.features).toEqual([]);
     expect(result.build).not.toHaveProperty("background");
+  });
+});
+
+describe("the remaining sources of defenses and senses", () => {
+  const night = option(9001, "background", "Night watch", { metadata: { senses: { darkvision: 60 }, defenses: [{ category: "resistances", value: "poison" }] } });
+  const dwarf = option(9002, "species", "Dwarf", { metadata: { senses: { darkvision: 120 }, defenses: [{ category: "resistances", value: "poison" }] } });
+  const keen = option(9003, "feat", "Keenness", { metadata: { senseEffects: [{ mode: "add", sense: "darkvision", distance: 60 }] } });
+  const catalog = new Map([night, dwarf, keen].map(entry => [entry.id, entry]));
+  const start = (entity = ENTITY): State => ({
+    build: withClasses([], { background: pcBuildOrigin(night), species: pcBuildOrigin(dwarf) }), entity, play: initialPcPlayState(),
+  });
+
+  test.each([false, true])("06-F004: clearing Dwarf restores the background range and keeps its resistance (species first %s)", reverse => {
+    const first = acquire(reverse ? dwarf : night, start(), {}, catalog);
+    expect(first.entity.senses).toEqual([reverse ? "darkvision 120 ft." : "darkvision 60 ft."]);
+    const both = acquire(reverse ? night : dwarf, first, {}, catalog);
+    expect(both.entity.senses).toEqual(["darkvision 120 ft."]);
+    expect(both.entity.resistances).toEqual([{ damageType: "poison" }]);
+    const clear = plan(both, { kind: "species" }, catalog);
+    expect(clear.entity.senses).toEqual(["darkvision 60 ft."]);
+    expect(labels(clear.removes)).toContain("Darkvision 120 ft.");
+    expect(labels(clear.keeps)).toEqual(expect.arrayContaining(["Poison resistance", "Darkvision 60 ft."]));
+    const last = plan(applyPlan(both, clear), { kind: "background" }, catalog);
+    expect(last.entity.senses).toEqual([]);
+    expect(last.entity.resistances).toEqual([]);
+    expect(labels(last.removes)).toContain("Poison resistance");
+    const calculated = calculatePcSheet({ ...ENTITY, ...last.entity }, last.build, both.play, [
+      { rowId: "ring", name: "Ring", quantity: 1, equipped: true, rules: { effects: [{ kind: "defense", mode: "resist", value: "poison" }] } },
+    ]);
+    expect(calculated.defenses.resist).toEqual([{ value: "poison", item: "Ring", rowId: "ring" }]);
+  });
+
+  test("an equal manual defense and an annotated range survive both owners while an additive source stays", () => {
+    const manual = { ...ENTITY, senses: ["Darkvision 60 ft. (underwater)"], resistances: [{ damageType: "poison" }] };
+    const both = acquire(dwarf, acquire(night, start(manual), {}, catalog), {}, catalog);
+    const all = acquire(keen, both, {}, catalog);
+    expect(all.entity.senses).toEqual(["Darkvision 180 ft. (underwater)"]);
+    const first = applyPlan(all, plan(all, { kind: "background" }, catalog));
+    const last = plan(first, { kind: "species" }, catalog);
+    expect(last.entity.senses).toEqual(["Darkvision 120 ft. (underwater)"]);
+    expect(last.entity.resistances).toEqual(manual.resistances);
   });
 });
