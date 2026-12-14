@@ -517,4 +517,3 @@ describe("a value that grants Expertise (09-R5)", () => {
     expect(screen.getByRole("button", { name: /^Arcana/ })).toBeEnabled();
   });
 });
-

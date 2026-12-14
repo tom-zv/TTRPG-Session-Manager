@@ -1133,4 +1133,3 @@ describe('a held feature\'s typed training answer after a reload (09-R6)', () =>
     expect((await stored()).training.tools).not.toContain('Done');
   });
 });
-

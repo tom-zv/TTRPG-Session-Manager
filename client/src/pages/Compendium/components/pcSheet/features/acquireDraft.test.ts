@@ -412,11 +412,11 @@ describe("a two-value typed training answer through the real save input (Q39, Q6
   });
 
   test("a line that is no value of a skill destination is an error row, never counted as the answer (09-R1)", () => {
-    const study = { ...minstrel.choices[0], training: { kind: "skill" as const, count: 2 } };
-    expect(describeAnswer(study, { picks: [], text: "Stealth\nUnderwater basket" })).toEqual({ text: "stealth · Type a skill's name. · 1 of 2".replace("stealth", "Stealth"), done: false });
+    const study: PcCatalogChoice = { kind: "manual", key: "skills", label: "Skills", text: "Two skills.", training: { kind: "skill", count: 2 } };
+    expect(describeAnswer(study, { picks: [], text: "Stealth\nUnderwater basket" })).toEqual({ text: "Stealth · Type a skill's name. · 1 of 2", done: false });
     expect(describeAnswer(study, { picks: [], text: "Stealth\nArcana" }).done).toBe(true);
     // A full count with one invalid line left over is not done: the editors refuse that answer too.
-    expect(describeAnswer({ ...study, training: { kind: "skill", count: 1 } }, { picks: [], text: "Stealth\nUnderwater basket" }).done).toBe(false);
+    expect(describeAnswer({ ...study, training: { kind: "skill", count: 1 } } as PcCatalogChoice, { picks: [], text: "Stealth\nUnderwater basket" }).done).toBe(false);
   });
 
   test("an unrelated typed note is kept when the training answer changes", () => {
@@ -518,4 +518,3 @@ describe("a new feature's typed training answer is requested as one pick and one
     });
   });
 });
-
