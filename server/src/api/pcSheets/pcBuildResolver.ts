@@ -579,8 +579,9 @@ export class BuildResolver {
       }
     }
     // Training the character already had when this save first acquires the option stays its own (`prior.`, 06-F003).
-    const before = this.stored === undefined ? undefined : owner === undefined ? null : this.stored && pcOriginAt(this.stored, owner);
-    const fresh = before !== undefined && before?.catalogId !== option.id;
+    // Only in a build save, whose stored character says which acquisitions are new; a new sheet holds none.
+    const before = this.stored && owner !== undefined ? pcOriginAt(this.stored, owner) : undefined;
+    const fresh = this.stored !== undefined && owner !== undefined && before?.catalogId !== option.id;
     const prior = fresh ? lines.filter(line => line.alreadyPresent && pcTrainingMark(line.apply) !== undefined) : [];
     // A move can grant a feature on an earlier record. Eligibility still uses the full character level.
     const applied = applyAcquireLines(option, movedLevel ? { ...context, characterLevel: movedLevel } : context, added, { options, spells, newId: prefix => `${prefix}-${randomUUID()}` }, prior);

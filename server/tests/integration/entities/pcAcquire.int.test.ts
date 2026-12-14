@@ -2,8 +2,8 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
-import type { PcCatalogCreateInput, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
+import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeatureChoice, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
@@ -394,6 +394,72 @@ function catalogIds(value: unknown): unknown[] {
   if (value === null || typeof value !== 'object') return [];
   return Object.entries(value).flatMap(([key, entry]) => key === 'catalogId' ? [entry] : catalogIds(entry));
 }
+
+describe('training by destination (02)', () => {
+  /** The keys a client ticks after its preview: every line the plan can apply. */
+  const keysOf = (option: PcCatalogOptionDetail, build: PcBuild, entity: PcSheet['entity'], selections: PcFeatureChoice[]) =>
+    resolveAcquirePlan(option, { build, entity, characterLevel: 1, selections }).lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+
+  test('a player saves three picks of one mixed choice and a typed language, each in its destination; a made-up or ineligible pick or an unknown skill is refused', async () => {
+    const { save, read, stored, create, detail, owner } = await setup();
+    const typed = (category: 'skill' | 'tool' | 'language', key: string, label: string, extra: Partial<PcCatalogValue> = {}): PcCatalogValue => ({ value: `${category}:${key}`, label, category, ...extra });
+    const wanderer = await detail((await create({
+      kind: 'background', name: 'Wanderer', description: 'Roams.',
+      choices: [
+        { key: 'stl-1', label: 'Choose 3 skill, tool or language proficiencies', kind: 'proficiency', count: 3, values: [
+          typed('skill', 'arcana', 'Arcana'), typed('tool', 'lute', 'Lute'), typed('language', 'elvish', 'Elvish'),
+          typed('skill', 'history', 'History', { eligibility: 'untrained' }),
+        ] },
+        { key: 'language-other', label: 'Other language', kind: 'manual', text: 'One other language.', training: { kind: 'language', count: 1 } },
+        { key: 'skill-other', label: 'A skill', kind: 'manual', text: 'One skill.', training: { kind: 'skill', count: 1 } },
+      ],
+    })).id);
+    const first = await read();
+    const build: PcBuild = { ...first.build, background: pcBuildOrigin(wanderer), skills: { history: { rank: 'proficient' } } };
+    const pick = (key: string, ...values: { key: string; label: string }[]): PcFeatureChoice => ({ key, selections: values });
+    const request = (selections: PcFeatureChoice[]) => ({ expectedRevision: 0, build, acquire: [{ optionId: wanderer.id, selections, keys: keysOf(wanderer, build, first.entity, selections) }] });
+
+    const before = await stored();
+    for (const [selections, path] of [
+      [[pick('stl-1', { key: 'tool:made-up', label: 'Made-up Kit' })], 'acquire.0.selections.0.selections.0.key'],
+      [[pick('stl-1', { key: 'skill:history', label: 'History' })], 'acquire.0.selections.0.selections.0.key'],
+      [[pick('skill-other', { key: 'juggling', label: 'Juggling' })], 'acquire.0.selections.0.selections.0.label'],
+    ] as const) {
+      const refused = await save(request([...selections]), owner.token).expect(400);
+      expect(refused.body.details).toEqual([expect.objectContaining({ path })]);
+      expect(await stored()).toEqual(before);
+    }
+
+    const selections = [
+      pick('stl-1', { key: 'skill:arcana', label: 'Arcana' }, { key: 'tool:lute', label: 'Lute' }, { key: 'language:elvish', label: 'Elvish' }),
+      pick('language-other', { key: 'draconic', label: 'Draconic' }),
+    ];
+    await save(request(selections), owner.token).expect(200);
+    const saved = await read();
+    expect(saved.build.skills.arcana?.rank).toBe('proficient');
+    expect(saved.build.training).toMatchObject({ tools: ['Lute'], languages: ['Elvish', 'Draconic'] });
+    expect(saved.build.background?.choices).toEqual(selections);
+  });
+
+  test('case I: Perception set by hand stays when the species that also gives it goes; a save cannot write its own ownership mark', async () => {
+    const { save, read, stored, create, detail, owner } = await setup();
+    const astral = await detail((await create({
+      kind: 'species', name: 'Astral Kin', description: 'Starborn.', metadata: { proficiencies: [{ kind: 'skill', value: 'perception', label: 'Perception' }] },
+    })).id);
+    const first = await read();
+    const manual = (await save({ expectedRevision: 0, build: { ...first.build, skills: { perception: { rank: 'proficient' } } } }, owner.token).expect(200)).body as PcSheet;
+    // A forged mark on the request is dropped: only the server records what the character held before.
+    const forged = { ...manual.build, species: { ...pcBuildOrigin(astral), applied: ['prior.skill:stealth', 'grant.made-up'] } };
+    const taken = (await save({ expectedRevision: manual.revisions.build, build: forged, acquire: [{ optionId: astral.id, keys: [] }] }, owner.token).expect(200)).body as PcSheet;
+    expect((await stored())?.build.species?.applied).toEqual(['prior.skill:perception']);
+
+    const removal = resolveChangePlan(taken, { kind: 'species' }, new Map([[astral.id, astral]]));
+    await save({ expectedRevision: taken.revisions.build, build: removal.build, entity: removal.entity }, owner.token).expect(200);
+    const after = await read();
+    expect(after.build.species).toBeUndefined();
+    expect(after.build.skills.perception?.rank).toBe('proficient');
+  });
+});
 
 describe('a class\'s answers live on the class (10cut-A2)', () => {
   test('a class feature that makes the class its spell source copies none of them: a player reads no hidden pick through it, and saving the read back keeps the class\'s answer', async () => {
