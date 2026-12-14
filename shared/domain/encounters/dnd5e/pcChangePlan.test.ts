@@ -202,6 +202,22 @@ describe("replacing a subclass", () => {
     expect(result.build.features).toContainEqual({ ...hidden, poolIds: [] });
   });
 
+  test("09a-R2: a subclass change leaves a hidden feat with no class link to its own owner", () => {
+    const state = stoneboundTamsin();
+    const charge = state.build.features[2];
+    const hidden = { ...charge, source: { name: charge.name } };
+    const hide: PcFeature = { id: "feature-hide" as PcFeatureId, name: "Tough Hide", source: { name: "Tough Hide" }, category: "feat", choices: [], paragraphs: ["Hard."] };
+    const build = { ...state.build, features: [...state.build.features.slice(0, 2), hidden, hide] };
+    const catalog = new Map(CATALOG);
+    catalog.delete(stoneCharge.id);
+    const result = plan({ ...state, build, catalogStates: { [`feature:${hidden.id}`]: "current" as const, [`feature:${hide.id}`]: "current" as const } },
+      { kind: "subclass", classId: RG, to: pcCatalogOrigin(skyward) }, catalog);
+
+    expect(result.pending).toEqual([{ what: "feature", id: hidden.id, label: "Stone Charge" }]);
+    expect(result.build.features).toContainEqual(hide);
+    expect(labels(result.keeps)).toEqual([]);
+  });
+
   test("a subclass that made its class cast takes its spell list, its casting and the slots with it", () => {
     const ironclad = option(301, "class", "Ironclad", { metadata: { hitDie: { count: 1, faces: 10 } } });
     const runeKnight = option(302, "subclass", "Rune Knight", { metadata: {

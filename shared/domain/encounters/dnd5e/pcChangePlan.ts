@@ -628,7 +628,9 @@ function dropOrigin(draft: Draft, origin: PcOrigin, ref: PcOriginRef, scope?: Sc
   const names = [origin.name, ...[...(option ? grantedCopies(draft, option, scope).keys() : [])].map(id => draft.options.get(id)?.name ?? "")];
   for (const feature of draft.input.build.features) {
     if (feature.from || feature.source.catalogId !== undefined || !inScope(feature, scope)) continue;
-    if (mayBeHiddenAward(draft, feature) || names.some(name => name && same(name, feature.source.name))) dropOrHold(draft, feature);
+    // A class or subclass award always carries its class (09a-R2): a hidden feature with no class link is another owner's.
+    const award = mayBeHiddenAward(draft, feature) && (scope === undefined || feature.classId === scope);
+    if (award || names.some(name => name && same(name, feature.source.name))) dropOrHold(draft, feature);
   }
 }
 
