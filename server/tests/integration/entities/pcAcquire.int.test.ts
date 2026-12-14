@@ -42,8 +42,8 @@ async function setup() {
   const options = '/api/dnd5e/pc-options';
   const create = async (input: PcCatalogCreateInput, from?: number) =>
     (await asToken(http.post(from ? `${options}?campaignId=${from}` : options), gm.token).send({ placement: 'global', ...input }).expect(201)).body as PcCatalogOptionDetail;
-  const detail = async (optionId: number) =>
-    (await asToken(http.get(`${options}/${optionId}?campaignId=${campaign.id}`), gm.token).expect(200)).body as PcCatalogOptionDetail;
+  const detail = async (optionId: number, token = gm.token) =>
+    (await asToken(http.get(`${options}/${optionId}?campaignId=${campaign.id}`), token).expect(200)).body as PcCatalogOptionDetail;
   const edit = async (optionId: number, change: Partial<PcCatalogCreateInput>) =>
     asToken(http.put(`${options}/${optionId}`), gm.token).send({ ...(await detail(optionId)).authoring, ...change }).expect(200);
   const hide = (optionId: number, hidden = true) => asToken(http.put(`${options}/${optionId}/visibility`), gm.token).send({ hidden }).expect(200);
@@ -1906,6 +1906,60 @@ describe('keyed feature benefits (15)', () => {
     return made.read();
   };
   const ranks = (sheet: PcSheet, ...abilities: ('wis' | 'cha' | 'int')[]) => abilities.map(ability => sheet.build.saves[ability]?.rank ?? 'none');
+
+  test.each(['visible', 'hidden', 'equal source', 'manual limit', 'edited text', 'extra copy'])(
+    '09-R7: undoing Artificer 10 as the player releases only the awarded Magic Item Adept (%s)', async mode => {
+      const made = await setup();
+      const { create, save, read, detail, owner, command, gm } = made;
+      const adept = await create({ kind: 'classFeature', name: 'Magic Item Adept', description: 'Adept.', level: 10, metadata: { attunementLimit: 4 } });
+      const artificer = await create({ kind: 'class', name: 'Artificer', description: 'Makes things.',
+        references: [{ relation: 'progression', optionId: adept.id, level: 10 }] });
+      const nine = made.levelTo(await read(), artificer, 9);
+      await save(nine).expect(200);
+      await command({ kind: 'grantLevel', level: 10, expected: { play: (await read()).revisions.play } }, gm.token).expect(200);
+      const ten = made.levelTo(await read(), artificer, 10);
+      expect(ten.acquire).toMatchObject([{ optionId: artificer.id, keys: [`${artificer.id}:feature:${adept.id}`] }]);
+      await save(ten, owner.token).expect(200);
+      const taken = await read();
+      const [award] = taken.build.features;
+      expect(award).toMatchObject({ classId: ID, level: 10, acquiredAtLevel: 10, source: { catalogId: adept.id } });
+      const manual = { ...award, id: 'independent', source: { name: adept.name } };
+      const build = { ...taken.build, features: [award, manual] };
+      if (mode === 'edited text') build.features[0] = { ...award, paragraphs: ['My wording.'], sourceParagraphs: award.paragraphs };
+      if (mode === 'extra copy') build.features.push({ ...award, id: 'extra' as PcFeatureId, extra: true });
+      if (mode === 'manual limit') build.attunementLimit = 5;
+      if (mode === 'equal source') build.background = pcBuildOrigin(await create({
+        kind: 'background', name: 'Collector', description: 'Collects.', metadata: { attunementLimit: 4 },
+      }));
+      await save({ expectedRevision: taken.revisions.build, build }, owner.token).expect(200);
+      if (mode === 'hidden') {
+        await items(made);
+        for (let index = 0; index < 4; index++) await attune(made, index);
+      }
+      if (mode !== 'visible') await made.hide(adept.id);
+      const sheet = await read();
+      const visible = await detail(artificer.id, owner.token);
+      const options = new Map([[visible.id, visible]]);
+      if (mode === 'visible') options.set(adept.id, adept);
+      else {
+        expect(visible.references).toHaveLength(0);
+        expect(sheet.build.features[0].source).toEqual({ name: adept.name, book: 'homebrew', applied: ['attunement.4'] });
+      }
+      const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 10 }, options);
+      await save({ expectedRevision: sheet.revisions.build, build: undo.build, entity: undo.entity }, owner.token).expect(200);
+      const after = await read();
+      expect(after.build.classes[0].level).toBe(9);
+      expect(after.build.features.map(row => row.id)).toEqual([
+        ...(mode === 'edited text' ? [award.id] : []), 'independent', ...(mode === 'extra copy' ? ['extra'] : []),
+      ]);
+      expect(after.calculated.attunement.limit).toBe(mode === 'manual limit' ? 5 : ['visible', 'hidden'].includes(mode) ? 3 : 4);
+      if (mode === 'hidden') {
+        expect(after.calculated.attunement).toEqual({ used: 4, limit: 3, available: 0 });
+        expect(after.inventory.items.filter(row => row.copy?.attuned)).toHaveLength(4);
+        expect((await attune(made, 4, 409)).reason).toBe('eligibility');
+      }
+    },
+  );
 
   test('15-R1: a level that grants Magic Item Adept with only the parent request raises the limit; an equal owner linked without a request does not stack; Undo and loss fall back', async () => {
     const made = await setup();

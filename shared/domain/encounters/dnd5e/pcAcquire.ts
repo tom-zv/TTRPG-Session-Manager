@@ -2533,7 +2533,7 @@ const clampScore = (score: number) => Math.min(30, Math.max(1, score));
  * A feature with what only it owns: the spell sources it grants and manual pools nothing else refers to
  * (the shared twin of the sheet's own removal, for a part the save takes away).
  */
-function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
+export function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
   const feature = build.features.find(entry => entry.id === id);
   if (!feature) return build;
   const features = build.features.filter(entry => entry.id !== id);

@@ -5,7 +5,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import {
   detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcClaimedTraining, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
-  pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcPriorRanks, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
+  pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcPriorRanks, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutFeature, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
@@ -322,17 +322,73 @@ function reachedLevel(draft: Draft, option: PcCatalogOptionDetail, scope: Scope)
   return entry?.level ?? draft.total;
 }
 
+/** Only reached, direct grants. Being offered by a choice is never evidence of ownership. */
+function fixedAwards(option: PcCatalogOptionDetail, limit: number) {
+  const offered = new Set(option.choices.flatMap(choice => "options" in choice ? choice.options.map(target => target.id) : []));
+  return option.references.flatMap(reference => {
+    if (!GRANTING.has(reference.relation) || offered.has(reference.option.id)) return [];
+    const level = reference.level ?? (reference.relation === "grant" ? undefined : reference.option.level);
+    return level === undefined || level <= limit ? [{ id: reference.option.id, kind: reference.option.kind, level }] : [];
+  });
+}
+
+/**
+ * A player sends redacted features back unchanged. Only the locked copy can tie an award to
+ * the lost class level or origin. Reserve the copies still earned in that scope before releasing
+ * any, including a single copy shared by a class and its subclass.
+ */
+export function pcWithoutLostAwards(
+  before: PcBuild, next: PcBuild, candidates: ReadonlySet<PcFeatureId>, options: ReadonlyMap<number, PcCatalogOptionDetail>,
+): PcBuild {
+  const owners = pcTrainingOwners(before);
+  const removed = new Set<string>();
+  const awards = (build: PcBuild) => pcTrainingOwners(build).flatMap(({ ref, origin, classId }) => {
+    const option = origin.catalogId === undefined ? undefined : options.get(origin.catalogId);
+    if (!option) return [];
+    const entry = CLASS_KINDS.has(option.kind) && build.classes.find(row => row.id === classId);
+    return fixedAwards(option, entry ? entry.level : pcTotalLevel(build))
+      .filter(award => !(origin.custom?.feat && award.kind === "feat"))
+      .map(award => ({ ...award, ref, scope: pcGrantClassId(option.kind, award.kind, classId) }));
+  });
+  const prior = awards(before);
+  for (let depth = 0; depth <= DEPTH; depth++) {
+    const retained = awards(next);
+    const lost = before.features.filter(feature => {
+      const { id, classId, source, from } = feature;
+      if (!candidates.has(id) || removed.has(id) || feature.extra || feature.sourceParagraphs || isOutsideFeature(feature)) return false;
+      if (from) {
+        const owner = owners.find(row => row.ref === from.ref);
+        const current = pcTrainingOwners(next).find(row => row.ref === from.ref);
+        if (!owner?.origin.catalogId) return false;
+        if (owner.origin.catalogId !== current?.origin.catalogId) return true;
+        const choice = options.get(owner.origin.catalogId)?.choices.find(row => row.key === from.choice);
+        const level = next.classes.find(row => row.id === owner.classId)?.level;
+        return level !== undefined && choice?.level !== undefined && choice.level > level;
+      }
+      if (classId === undefined && feature.acquiredAtLevel !== undefined) return false;
+      const matches = (award: typeof prior[number]) => award.id === source.catalogId && award.scope === classId;
+      const earned = retained.filter(matches);
+      const exact = (award: typeof prior[number]) => matches(award) && award.level === feature.level;
+      if (!prior.some(exact) || earned.some(exact)) return false;
+      const copies = next.features.filter(row => row.source.catalogId === source.catalogId && row.classId === classId && !row.from && !row.extra);
+      const reserved = Math.max(0, ...earned.map(award => earned.filter(other => other.ref === award.ref).length));
+      return copies.length > reserved;
+    });
+    if (!lost.length) break;
+    for (const { id } of lost) {
+      removed.add(id);
+      next = withoutFeature(next, id);
+    }
+  }
+  return relinkFeaturePreferences(next, removed);
+}
+
 /** How many copies of each option an option grants directly, as its acquire plan adds them. */
 function grantedCopies(draft: Draft, option: PcCatalogOptionDetail, scope: Scope): Map<number, number> {
   const limit = reachedLevel(draft, option, scope);
-  const offered = new Set(option.choices.flatMap(choice => "options" in choice ? choice.options.map(target => target.id) : []));
   const copies = new Map<number, number>();
   const count = (id: number) => copies.set(id, (copies.get(id) ?? 0) + 1);
-  for (const reference of option.references) {
-    if (!GRANTING.has(reference.relation) || offered.has(reference.option.id)) continue;
-    const level = reference.level ?? (reference.relation === "grant" ? undefined : reference.option.level);
-    if (level === undefined || level <= limit) count(reference.option.id);
-  }
+  for (const { id } of fixedAwards(option, limit)) count(id);
   // A choice pick is identified by feature.from, never by the set of options offered.
   return copies;
 }
@@ -643,7 +699,7 @@ function hold(draft: Draft, feature: PcFeature, kept: PcChangeRemoval["kept"]) {
 /** A feature goes with what it brought, unless the player wrote it or changed its text. */
 function dropOrHold(draft: Draft, feature: PcFeature, depth = 0) {
   if (draft.goneFeatures.has(feature.id) || isHeld(draft, feature)) return;
-  if (feature.source.catalogId === undefined) return hold(draft, feature, "custom");
+  if (feature.extra || feature.source.catalogId === undefined) return hold(draft, feature, "custom");
   if (feature.sourceParagraphs) return hold(draft, feature, "customText");
   draft.goneFeatures.add(feature.id);
   touchFeatureLevel(draft, feature);

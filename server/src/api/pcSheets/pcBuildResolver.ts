@@ -17,7 +17,7 @@ import {
   pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithAttunementMark, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
   isPcBranchChoice, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import {
   pcHoldsTraining, pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory,
@@ -1272,7 +1272,7 @@ export class BuildResolver {
       const detail = await this.option(species.catalogId);
       if (detail?.kind === "species") species = withEqualWalkMark(species, detail, entity);
     }
-    const resolved: PcBuild = {
+    let resolved: PcBuild = {
       ...build,
       classes,
       ...(species ? { species } : {}),
@@ -1281,6 +1281,19 @@ export class BuildResolver {
       spellSources: await this.linkSpells(spellSources, stored),
       pools,
     };
+    if (stored) {
+      const hidden = new Set(stored.features.filter(({ id, source }) => source.catalogId !== undefined
+        && !this.scope.options.has(source.catalogId)
+        && resolved.features.some(row => row.id === id && row.source.catalogId === source.catalogId && !row.sourceParagraphs)).map(row => row.id));
+      if (hidden.size) {
+        const options = new Map<number, PcCatalogOptionDetail>();
+        for (const id of new Set([...pcTrainingOwnerIds(stored), ...pcTrainingOwnerIds(resolved)])) {
+          const detail = await this.ownedDetail(id);
+          if (detail) options.set(id, detail);
+        }
+        resolved = pcWithoutLostAwards(stored, resolved, hidden, options);
+      }
+    }
     // A feature acquired for a choice no longer answers it once that origin goes or links another option.
     const kept = (ref: NonNullable<PcFeature["from"]>["ref"]) => {
       const now = pcOriginAt(resolved, ref)?.catalogId;
