@@ -2547,6 +2547,83 @@ describe('keyed feature benefits (15)', () => {
 });
 
 describe('catalog counters and recovery', () => {
+  const monkWithFocus = async () => {
+    const made = await setup();
+    const strike = await made.create({ kind: 'classFeature', name: 'Focused Strike', description: 'Pay one Focus.', level: 1,
+      metadata: { consumes: [{ resourceKey: 'focus', amount: 1 }] } });
+    const monk = await made.detail((await made.create({ kind: 'class', name: 'Monk', description: 'Discipline.', metadata: {
+      resources: [{ key: 'focus', label: 'Focus Points', capacity: { kind: 'table', by: 'classLevel', table: [1, 2, 3] }, recovery: [{ on: 'long', kind: 'all' }] }],
+    }, references: [{ relation: 'progression', optionId: strike.id, level: 1 }] })).id);
+    const sheet = (await made.save(made.levelTo(await made.read(), monk, 1)).expect(200)).body as PcSheet;
+    return { ...made, monk, strike, sheet, focus: sheet.build.pools[0].id };
+  };
+
+  test('06-R1: Add from Compendium and relinking a feature resolve its costs immediately without a child request', async () => {
+    const { create, owner, save, read, sheet, focus } = await monkWithFocus();
+    const step = await create({ kind: 'classFeature', name: 'Quick Step', description: 'Pay one Focus.', level: 1,
+      metadata: { consumes: [{ resourceKey: 'focus', amount: 1 }], attunementLimit: 4 } });
+    const other = await create({ kind: 'classFeature', name: 'Balance', description: 'Stand firm.', level: 1 });
+    const id = 'feature-step' as PcFeatureId;
+    const link = async (before: PcSheet, option: PcCatalogOptionDetail) => {
+      const feature = { id, name: option.name, category: 'class' as const, classId: ID, choices: [], paragraphs: [],
+        poolIds: before.build.features.find(entry => entry.id === id)?.poolIds,
+        source: { name: option.name, catalogId: option.id, applied: ['consumes.forged', 'unlinked.focus'] } };
+      const features = [...before.build.features.filter(entry => entry.id !== id), feature];
+      await save({ expectedRevision: before.revisions.build, build: { ...before.build, features } }, owner.token).expect(200);
+      return read();
+    };
+    const added = await link(sheet, step);
+    const expected = { id, source: { catalogId: step.id, applied: ['attunement.4', 'consumes.focus'] }, poolIds: [focus] };
+    expect(added.build.features.at(-1)).toMatchObject(expected);
+    const changed = await link(added, other);
+    expect(changed.build.features.at(-1)?.poolIds ?? []).toEqual([]);
+    const relinked = await link(changed, step);
+    expect(relinked.build.features.at(-1)).toMatchObject(expected);
+    expect(relinked.play.spent).toEqual({});
+  });
+
+  test('06-R2: untracking Focus survives level-up and refresh until the feature is reacquired', async () => {
+    const { monk, strike, sheet, focus, owner, save, read, levelTo, edit, command } = await monkWithFocus();
+    const [feature] = sheet.build.features;
+    expect(feature.poolIds).toEqual([focus]);
+    await command({ kind: 'spendPool', expected: { build: sheet.revisions.build, play: sheet.revisions.play }, poolId: focus, amount: 1 }).expect(200);
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: [{ ...feature, poolIds: [] }] } }, owner.token).expect(200);
+    const unlinked = await read();
+    expect(unlinked.build.features[0].poolIds).toEqual([]);
+    await save(levelTo(unlinked, monk, 2)).expect(200);
+    const two = await read();
+    expect(two.build.features[0].poolIds).toEqual([]);
+    expect(two.calculated.pools.find(pool => pool.id === focus)).toMatchObject({ current: 1, capacity: 2 });
+    await edit(strike.id, { description: 'Spend one Focus Point.' });
+    await command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: two.revisions.build } }).expect(200);
+    const refreshed = await read();
+    expect(refreshed.build.features[0].poolIds).toEqual([]);
+    await edit(monk.id, { description: 'New discipline.' });
+    await command({ kind: 'refreshOrigin', originRef: `class:${ID}`, expected: { build: refreshed.revisions.build } }).expect(200);
+    const held = await read();
+    expect(held.build.features[0].poolIds).toEqual([]);
+    await save({ expectedRevision: held.revisions.build, build: { ...held.build, features: [] } }, owner.token).expect(200);
+    await save(levelTo(await read(), monk, 2)).expect(200);
+    const reacquired = await read();
+    expect(reacquired.build.features).toMatchObject([{ source: { catalogId: strike.id }, poolIds: [focus] }]);
+    expect(reacquired.play.spent).toEqual({ [focus]: 1 });
+  });
+
+  test('a hidden consumer can stop tracking uses without taking its class pool with it', async () => {
+    const { strike, focus, hide, read, owner, save } = await monkWithFocus();
+    await hide(strike.id);
+    const hidden = await read();
+    const [feature] = hidden.build.features;
+    expect(feature.source.catalogId).toBeUndefined();
+    expect(feature.source.applied).toBeUndefined();
+    // The editor cannot identify the last link as borrowed without the hidden marks.
+    await save({ expectedRevision: hidden.revisions.build, build: { ...hidden.build, features: [{ ...feature, poolIds: [] }], pools: [] } }, owner.token).expect(200);
+    const saved = await read();
+    expect(saved.build.pools.map(pool => pool.id)).toEqual([focus]);
+    expect(saved.build.features[0].poolIds).toEqual([]);
+    expect(saved.build.features[0].source.applied).toBeUndefined();
+  });
+
   test('a parent-only consumer keeps its grants and shares the class counter through spend, removal, rest and Undo', async () => {
     const { create, detail, levelTo, read, save, command, owner } = await setup();
     const strike = await create({ kind: 'classFeature', name: 'Focused Strike', description: 'Pay one Focus.', level: 2, metadata: {

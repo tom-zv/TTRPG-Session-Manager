@@ -1,4 +1,5 @@
 import type { PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { pcCostPools } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import type { ResourceScaling } from "./ResourceConfigFields.js";
 import { scalingText } from "./rulesText.js";
 import { newLocalId, poolFromConfig, reconfigurePool, replaceFeature, type ResourceConfig } from "./buildChanges.js";
@@ -23,18 +24,20 @@ export const poolSharers = (build: PcBuild, poolId: PcManualPoolId, featureId: P
 
 /**
  * One pool's saved uses: reconfigured from the form's `opening` values, newly tracked (no `poolId`), or
- * no longer tracked by this feature (no `config`). An untracked pool goes only if nothing else spends it.
+ * no longer tracked by this feature (no `config`). Only a feature's own unshared pool goes with the link.
  */
 export function applyUses(build: PcBuild, featureId: PcFeatureId, poolId: PcManualPoolId | undefined, config?: ResourceConfig, opening?: ResourceConfig): PcBuild {
   if (poolId && config) {
     return { ...build, pools: build.pools.map(entry => (entry.id === poolId ? reconfigurePool(entry, config, opening) : entry)) };
   }
-  if (poolId) {
-    const next = replaceFeature(build, featureId, feature => ({ ...feature, poolIds: feature.poolIds?.filter(id => id !== poolId) }));
-    return poolSharers(next, poolId, featureId).length > 0 ? next : { ...next, pools: next.pools.filter(entry => entry.id !== poolId) };
-  }
   const feature = build.features.find(entry => entry.id === featureId);
-  if (!config || !feature) return build;
+  if (!feature) return build;
+  if (poolId) {
+    const next = replaceFeature(build, featureId, current => ({ ...current, poolIds: current.poolIds?.filter(id => id !== poolId) }));
+    if (pcCostPools(build, feature).has(poolId) || poolSharers(next, poolId, featureId).length) return next;
+    return { ...next, pools: next.pools.filter(entry => entry.id !== poolId) };
+  }
+  if (!config) return build;
   const id = newLocalId("pool") as PcManualPoolId;
   return {
     ...replaceFeature(build, featureId, current => ({ ...current, poolIds: [...(current.poolIds ?? []), id] })),

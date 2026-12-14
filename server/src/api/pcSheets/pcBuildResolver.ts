@@ -14,7 +14,7 @@ import {
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
-  pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithAttunementMark, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
+  pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithAttunementMark, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
   isPcBranchChoice, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -573,8 +573,8 @@ export class BuildResolver {
       : {
         ...withoutSourceText(feature),
         name: detail.name,
-        // A newly linked feature holds its option's attunement limit at once, request or not (15-R1).
-        source: pcWithAttunementMark(detail.kind === "lineage" ? withEqualWalkMark(originOf(detail), detail, entity) : originOf(detail), detail),
+        // A direct Compendium add can have no acquire request of its own.
+        source: pcWithFeatureMarks(detail.kind === "lineage" ? withEqualWalkMark(originOf(detail), detail, entity) : originOf(detail), detail),
         paragraphs: sectionParagraphs(detail),
         choices: resolved,
       };

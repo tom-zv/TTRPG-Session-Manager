@@ -195,36 +195,66 @@ const ANY_ENTITY: Parameters<typeof calculatePcSheet>[0] = { ac: 10, abilityScor
 // A parent may be the only acquisition request. Keep the child's resource key on its own source
 // so a pool confirmed after the feature can still be linked, without matching display names.
 const CONSUMES = "consumes.";
-function withCosts(source: PcOrigin, detail: PcCatalogOptionDetail): PcOrigin {
+const UNLINKED = "unlinked.";
+export function pcWithFeatureMarks(origin: PcOrigin, detail: PcCatalogOptionDetail): PcOrigin {
+  const source = pcWithAttunementMark(origin, detail);
   const kept = (source.applied ?? []).filter(mark => !mark.startsWith(CONSUMES));
   const costs = detail.metadata.consumes ?? [];
   if (!costs.length && kept.length === (source.applied ?? []).length) return source;
   return { ...source, applied: [...kept, ...costs.map(cost => CONSUMES + cost.resourceKey)] };
 }
 
-function costPools(build: PcBuild, feature: PcFeature): PcPoolId[] {
+/** Pool ID to resource key for costs borrowed from a class or species. */
+export function pcCostPools(build: PcBuild, feature: PcFeature): Map<PcPoolId, string> {
   const entry = feature.classId && build.classes.find(candidate => candidate.id === feature.classId);
   const species = feature.category === "species" && build.species?.catalogId;
-  const ids: PcPoolId[] = [];
+  const ids = new Map<PcPoolId, string>();
   for (const mark of feature.source.applied ?? []) {
     if (!mark.startsWith(CONSUMES)) continue;
     const key = mark.slice(CONSUMES.length);
     if (key === "arcane-recovery" && entry && hasArcaneRecovery(entry)) {
-      ids.push(`arcane-recovery:${entry.id}`);
+      ids.set(`arcane-recovery:${entry.id}`, key);
       continue;
     }
     const matches = build.pools.filter(pool => pool.resourceKey === key && pool.source.catalogId !== undefined
       && (entry ? pool.scaling?.classId === entry.id && (pool.source.catalogId === entry.origin.catalogId || pool.source.catalogId === entry.subclass?.catalogId)
         : species === pool.source.catalogId));
-    if (matches.length === 1) ids.push(matches[0].id);
+    if (matches.length === 1) ids.set(matches[0].id, key);
   }
   return ids;
 }
 
-function linkCosts(build: PcBuild): PcBuild {
-  const features = replaceWhere(build.features, feature => feature.source.applied?.some(mark => mark.startsWith(CONSUMES)) ?? false, feature => {
-    const added = costPools(build, feature).filter(id => !feature.poolIds?.includes(id));
-    return added.length ? { ...feature, poolIds: [...feature.poolIds ?? [], ...added] } : feature;
+/**
+ * A first match links automatically, even when the pool is confirmed after the feature.
+ * Remember an explicit unlink by resource key so it also survives a pool going away and returning.
+ * A new feature or catalog link starts with its own marks.
+ */
+function linkCosts(previous: PcBuild | null, build: PcBuild): PcBuild {
+  const before = new Map(previous?.features.map(feature => [feature.id, feature]));
+  const hasCosts = (feature?: PcFeature) => feature?.source.applied?.some(mark => mark.startsWith(CONSUMES));
+  const features = build.features.map(feature => {
+    const held = before.get(feature.id);
+    if (!hasCosts(feature) && !hasCosts(held)) return feature;
+    const old = previous && held ? pcCostPools(previous, held) : undefined;
+    const current = pcCostPools(build, feature);
+    if (!current.size && !old?.size) return feature;
+
+    const sameSource = held?.source.catalogId === feature.source.catalogId;
+    // Drop a retired cost, but preserve a counter the player changed to manual.
+    const kept = feature.poolIds?.filter(id => !old?.has(id) || current.has(id)
+      || (sameSource && build.pools.some(pool => pool.id === id && !pool.scaling)));
+    const added: PcPoolId[] = [];
+    const unlinked: string[] = [];
+    for (const [id, key] of current) {
+      if (kept?.includes(id) || feature.source.applied?.includes(UNLINKED + key)) continue;
+      if (sameSource && old?.get(id) === key) unlinked.push(UNLINKED + key);
+      else added.push(id);
+    }
+    if (!added.length && !unlinked.length && kept?.length === feature.poolIds?.length) return feature;
+    return {
+      ...feature, poolIds: [...kept ?? [], ...added],
+      ...(unlinked.length ? { source: { ...feature.source, applied: [...feature.source.applied ?? [], ...unlinked] } } : {}),
+    };
   });
   return { ...build, features };
 }
@@ -1029,7 +1059,7 @@ export const PC_CLAIM_MARK = "claim.";
 export const PC_SHARE_MARK = "share.";
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
-  || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES)
+  || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
@@ -2239,11 +2269,11 @@ export function applyAcquireLines(
           ? key.slice(pickPrefix.length, key.length - `.${apply.optionId}`.length) : undefined;
         const walk = detail.kind === "lineage" ? detail.metadata.speeds?.walk : undefined;
         // A granted feature carries its own option's attunement limit from creation (15-R1): no request of its own needed.
-        const source = pcWithAttunementMark(walk !== undefined && entity.speeds.walk === walk
+        const source = pcWithFeatureMarks(walk !== undefined && entity.speeds.walk === walk
           ? { ...pcCatalogOrigin(detail), applied: [`speed.walk.${walk}`] }
           : pcCatalogOrigin(detail), detail);
         build = { ...build, features: [...build.features, {
-          id, name: detail.name, source: withCosts(source, detail), category: PC_KIND_CATEGORY[detail.kind],
+          id, name: detail.name, source, category: PC_KIND_CATEGORY[detail.kind],
           ...(apply.level !== undefined ? { level: apply.level } : {}),
           ...(gainedNow && build.classes.length > 0 ? { acquiredAtLevel: context.characterLevel } : {}),
           ...(featureClassId !== undefined ? { classId: featureClassId } : {}),
@@ -2324,7 +2354,7 @@ export function applyAcquireLines(
     const offered = !held && lines.some(line => line.apply?.kind === "abilityIncrease" && line.apply.mark.startsWith("fixed."));
     if (changed && lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details, offered));
   }
-  return pcReconcileTraits(context.build, { build: linkCosts(withoutLostPoolLinks(context.build, build)), entity });
+  return pcReconcileTraits(context.build, { build: linkCosts(context.build, withoutLostPoolLinks(context.build, build)), entity });
 }
 
 // ─── Refreshing an origin ─────────────────────────────────────────────────────
@@ -2341,7 +2371,7 @@ const refreshedBuildOrigin = (option: PcCatalogOptionDetail, origin: PcBuildOrig
 function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]): PcFeature {
   const acquired = pcCatalogParagraphs(option);
   return {
-    ...feature, choices, source: pcWithAttunementMark(refreshedOrigin(option, feature.source), option),
+    ...feature, choices, source: pcWithFeatureMarks(refreshedOrigin(option, feature.source), option),
     name: feature.name === feature.source.name ? option.name : feature.name,
     ...(feature.sourceParagraphs ? { sourceParagraphs: acquired } : { paragraphs: acquired }),
   };
@@ -2382,7 +2412,7 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
   if (single) return next;
   const withClasses = (classes: PcClass[]): PcBuild => {
     const refreshed = withPicksAsGrants({ ...next, classes }, ref, granted);
-    return linkCosts(withoutLostPoolLinks(build, refreshed));
+    return linkCosts(build, withoutLostPoolLinks(build, refreshed));
   };
   switch (kind) {
     case "class":
@@ -2403,25 +2433,24 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
       return held ? { ...next, [kind]: refreshedBuildOrigin(option, held, choices) } : next;
     }
     default:
-      return linkCosts({ ...next, features: replaceWhere(next.features, feature => feature.id === id, feature => {
-        const updated = refreshedFeature(feature, option, choices ?? feature.choices);
-        const previous = costPools(build, feature);
-        const source = withCosts(updated.source, option);
-        return previous.length ? { ...updated, source, poolIds: feature.poolIds?.filter(poolId => !previous.includes(poolId)) } : { ...updated, source };
-      }) });
+      return linkCosts(build, { ...next, features: replaceWhere(next.features, feature => feature.id === id,
+        feature => refreshedFeature(feature, option, choices ?? feature.choices)) });
   }
 }
 
 // ─── Removing a class ─────────────────────────────────────────────────────────
 
-/** Direct feature removal can omit its last linked pool. A consumer does not own the class or species counter. */
+/** Removing a feature or untracking a hidden cost can omit its last linked pool. The class or species still owns it. */
 function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
-  const kept = new Set(next.features.map(feature => feature.id));
-  const dropped = previous.features.filter(feature => !kept.has(feature.id) && feature.poolIds?.length);
-  if (!dropped.length) return next;
-  const costs = new Set(dropped.flatMap(feature => costPools(previous, feature).filter(id => feature.poolIds?.includes(id))));
-  const missing = previous.pools.filter(pool => {
-    if (!costs.has(pool.id) || next.pools.some(candidate => candidate.id === pool.id)) return false;
+  const kept = new Set(next.pools.map(pool => pool.id));
+  const omitted = previous.pools.filter(pool => !kept.has(pool.id));
+  if (!omitted.length) return next;
+  const costs = new Set(previous.features.flatMap(feature => {
+    const borrowed = pcCostPools(previous, feature);
+    return feature.poolIds?.filter(id => borrowed.has(id)) ?? [];
+  }));
+  const missing = omitted.filter(pool => {
+    if (!costs.has(pool.id)) return false;
     const entry = next.classes.find(candidate => candidate.id === pool.scaling?.classId);
     const owner = pool.source.catalogId;
     if (entry ? entry.origin.catalogId !== owner && entry.subclass?.catalogId !== owner : next.species?.catalogId !== owner) return false;
@@ -2441,8 +2470,9 @@ function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
  * the pools that went, also built-in ones such as spell slots, are dropped.
  */
 export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, entity: DnD5eEntityDetails): PcBuild {
+  // Settle direct Compendium links after restoring omitted counters, even on saves without acquire requests.
+  next = linkCosts(previous, previous ? keepConsumedPools(previous, next) : next);
   if (!previous) return next;
-  next = keepConsumedPools(previous, next);
   const current = new Map(next.classes.map(entry => [entry.id, entry]));
   const before = new Map(previous.classes.map(entry => [entry.id, entry]));
   const isGone = (classId: PcClassId | undefined) => classId !== undefined && before.has(classId) && !current.has(classId);
@@ -2506,8 +2536,8 @@ function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
     .map(attack => attack.featureId === id ? { ...attack, featureId: undefined } : attack);
   const used = new Set<string>([...features.flatMap(entry => entry.poolIds ?? []),
     ...spellSources.flatMap(source => source.spells.flatMap(spell => spell.freeUsePoolId ? [spell.freeUsePoolId] : []))]);
-  const borrowed = costPools(build, feature);
-  const owned = new Set<string>(feature.poolIds?.filter(id => !borrowed.includes(id)) ?? []);
+  const borrowed = pcCostPools(build, feature);
+  const owned = new Set<string>(feature.poolIds?.filter(id => !borrowed.has(id)) ?? []);
   return { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) };
 }
 

@@ -2000,12 +2000,26 @@ describe("counters on the feature's own class", () => {
     expect(retired.pools).toEqual([left]);
     expect(retired.features[0].poolIds).toEqual([]);
     const manual = { ...right, capacity: 6, scaling: undefined };
-    const customized = refreshPcOrigin({ ...accepted, pools: [left, manual] }, `class:${other}`, { ...runeguard, metadata: {} })!;
+    const changed = detachRemovedClasses(accepted, { ...accepted, pools: [left, manual] }, entity);
+    const customized = refreshPcOrigin(changed, `class:${other}`, { ...runeguard, metadata: {} })!;
     expect(customized.pools).toEqual([left, manual]);
+    expect(customized.features[0].poolIds).toEqual([right.id]);
     const edited = { ...accepted, features: [{ ...accepted.features[0], poolIds: [left.id, right.id] }] };
     expect(refreshPcOrigin(edited, ref, { ...consumer, metadata: {} })!.features[0].poolIds).toEqual([left.id]);
     const ambiguous = { ...waiting, pools: [...accepted.pools, { ...right, id: "duplicate" as PcManualPoolId }] };
     expect(refreshPcOrigin(ambiguous, ref, consumer)!.features[0].poolIds ?? []).toEqual([]);
+  });
+
+  test("an explicit unlink survives the class pool leaving and returning, while a new consumer can use it", () => {
+    const consumer = option(851, "optionalFeature", "Channel", { metadata: { consumes: [{ resourceKey: "runes", amount: 1 }] } });
+    const first = acquire(runeguard, withClass(), { classId: ID }, key => key.includes(":pool:")).build;
+    const linked = acquire(consumer, first, { classId: ID }).build;
+    const untracked = detachRemovedClasses(linked, { ...linked, features: [{ ...linked.features[0], poolIds: [] }] }, entity);
+    const removed = refreshPcOrigin(untracked, `class:${ID}`, { ...runeguard, metadata: {} })!;
+    expect(removed.pools).toEqual([]);
+    const returned = acquire(runeguard, removed, { classId: ID }, key => key.includes(":pool:")).build;
+    const second = acquire({ ...consumer, id: 852 }, returned, { classId: ID }).build;
+    expect(second.features.map(feature => feature.poolIds)).toEqual([[], [returned.pools[0].id]]);
   });
 
   test("Giant Stature follows Intelligence with a minimum of one, and Portent changes at Wizard 14 even in a multiclass build", () => {
