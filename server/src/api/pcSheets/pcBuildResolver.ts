@@ -228,23 +228,26 @@ export class BuildResolver {
 
   /**
    * `state` without what the owner's displaced alternatives gave (`pcWithoutDisplacedBranches`), judged against the
-   * option with its hidden targets: a switched package's answers and picks, a pick given anew, and a selected package's
-   * own pick whose target the option no longer names (14b-R1). Each removed copy gives back its points by its option's
-   * full detail (R12), less the save's `decrease`.
+   * option with its hidden targets: a switched package's answers and picks and a pick given anew. An explicit refresh
+   * (`retarget`) also gives up a selected package's own pick whose target the option no longer names (14b-R1); an
+   * acquisition gives up the other copies of each package pick it takes (`accepted`, Q54), and a save that takes none
+   * keeps its acquired copy. Each removed copy gives back its points by its option's full detail (R12), less the save's
+   * `decrease`.
    */
   async withoutDisplaced(
     state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, option: PcCatalogOptionDetail,
     selections: readonly PcFeatureChoice[] = [], decrease?: PcScoreDecrease,
+    { retarget = true, accepted }: { retarget?: boolean; accepted?: ReadonlyMap<string, ReadonlySet<number>> } = {},
   ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
     if (!option.metadata.groups?.length) return state;
     const full = await this.branchDetail(option);
     const selected = pcSelectedBranches(full, selections, pcOriginAt(state.build, owner)?.choices ?? []);
     const options = new Map<number, PcCatalogOptionDetail>();
-    for (const feature of pcDisplacedFeatures(state.build, owner, full, selected, selections, true)) {
+    for (const feature of pcDisplacedFeatures(state.build, owner, full, selected, selections, retarget, accepted)) {
       const detail = feature.source.catalogId === undefined ? null : await this.ownedDetail(feature.source.catalogId);
       if (detail) options.set(detail.id, detail);
     }
-    return pcWithoutDisplacedBranches(state, owner, full, selected, { answers: selections, options, decrease, full: true });
+    return pcWithoutDisplacedBranches(state, owner, full, selected, { answers: selections, options, decrease, full: retarget, accepted });
   }
 
   async require(optionId: number, path: string, kinds?: readonly PcCatalogKind[]): Promise<PcCatalogOptionDetail> {
@@ -703,7 +706,7 @@ export class BuildResolver {
         // A class's, subclass's, species' or background's answers are stored on it, per choice key (10-r7). A package
         // switched gives up the answers and picks of the one it replaces, and a pick given anew its previous one, by the
         // removal rules, its points less the save's decrease (14b-R1, R2, Q39).
-        ({ build, entity } = await this.withoutDisplaced({ build: pcWithOriginAnswers(build, owner, selections), entity }, owner, option, selections, decrease));
+        ({ build, entity } = await this.withoutDisplaced({ build: pcWithOriginAnswers(build, owner, selections), entity }, owner, option, selections, decrease, { retarget: false }));
       }
     }
 
@@ -761,6 +764,14 @@ export class BuildResolver {
     }
 
     const added = lines.filter(line => confirmed.has(line.key) && !line.alreadyPresent);
+    // Taking a package pick's target replaces the owner's other copies of that pick, by the accepted line and its
+    // choice, whether or not the request repeats the answer (Q54).
+    const accepted = isPcBuildOriginRef(owner) ? this.acceptedPicks(option, lines, added) : new Map<string, Set<number>>();
+    if (owner && accepted.size > 0) {
+      ({ build: context.build, entity: context.entity } = await this.withoutDisplaced(
+        { build: context.build, entity: context.entity }, owner, option, selections ?? [], decrease, { retarget: false, accepted },
+      ));
+    }
     const wrong = pcAbilityIssue(option, changed, lines, new Set(keys));
     if (wrong) throw issue("keys", wrong.message);
     const spells = new Map<string, Omit<PcSpell, "id" | "availability">>();
@@ -808,6 +819,28 @@ export class BuildResolver {
       if (!before.has(feature.id)) this.acquired.add(`feature:${feature.id}`);
     });
     return applied;
+  }
+
+  /**
+   * The package picks an origin's acquisition takes (`added`), by choice key, each with every target the plan names for
+   * that choice now (`lines`, held or added): the copies of it the owner may keep.
+   */
+  private acceptedPicks(option: PcCatalogOptionDetail, lines: readonly PcAcquireLine[], added: readonly PcAcquireLine[]): Map<string, Set<number>> {
+    const prefix = `${option.id}:feature:choice.`;
+    const pickOf = (line: PcAcquireLine) => {
+      const { apply, key } = line;
+      if (apply?.kind !== "feature" || !key.startsWith(prefix) || !key.endsWith(`.${apply.optionId}`)) return undefined;
+      const choice = key.slice(prefix.length, key.length - `.${apply.optionId}`.length);
+      return option.choices.find(entry => entry.key === choice)?.branch === undefined ? undefined : { choice, target: apply.optionId };
+    };
+    const taken = new Set(added.flatMap(line => pickOf(line)?.choice ?? []));
+    const accepted = new Map<string, Set<number>>();
+    for (const line of lines) {
+      const pick = pickOf(line);
+      if (!pick || !taken.has(pick.choice)) continue;
+      accepted.set(pick.choice, (accepted.get(pick.choice) ?? new Set()).add(pick.target));
+    }
+    return accepted;
   }
 
   /**
@@ -1001,6 +1034,7 @@ export class BuildResolver {
    * 14b): every kind of ability answer and fixed increase, by its applied marks. `decrease` is the save's own lowering per
    * ability (`held − sent`), already consumed by the background's release: a change plan lowered the scores it removes
    * itself, so only the points beyond that are taken, and an unrelated lowering of the same ability takes none (14-R1).
+   * The removed owner is read as the campaign holds it, hidden or not (server-only evidence, 14b-R13).
    */
   async releasedIncreases(state: { build: PcBuild; entity: PcAcquireEntity }, decrease?: PcScoreDecrease) {
     for (const feature of this.stored?.features ?? []) {
@@ -1009,7 +1043,7 @@ export class BuildResolver {
       const held = state.build.features.find(entry => entry.id === id && entry.source.catalogId === source.catalogId);
       const dropped = feature.choices.filter(answer => !held?.choices.some(entry => entry.key === answer.key));
       if (held && !dropped.length) continue;
-      const option = await this.option(source.catalogId);
+      const option = await this.ownedDetail(source.catalogId);
       if (!option) continue;
       state = held
         ? pcReleaseAbilityAnswers(state, `feature:${id}`, source, option, dropped, decrease, true)

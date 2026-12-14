@@ -822,6 +822,38 @@ describe('refresh and a package\'s own pick (14b-R1, fix round 2)', () => {
     const replayed = ok(await world.takeBackground(background, [world.pick('branch.feats', 'feats-2')], refreshed));
     expect(feats(replayed)).toEqual([['Dim Boon', { ref: 'background', choice: 'feats-2' }]]);
   });
+
+  // Q54: taking the new target replaces the slot's held copy by the accepted line, before any refresh.
+  const dimOnly = [['Dim Boon', { ref: 'background', choice: 'feats-2' }]];
+  for (const [label, selections] of [['omitted', undefined], ['empty', []]] as const) {
+    test(`the same edit: a player's keys-only acquisition of Dim Boon with selections ${label} replaces Bright Boon, never adds a second`, async () => {
+      const world = await packages(XPHB_DEFAULT());
+      const { background, taken, dim } = await charter(world);
+      const accepted = ok(await world.put({
+        expectedRevision: taken.revisions.build, build: taken.build,
+        acquire: [{ optionId: background.id, ...(selections ? { selections } : {}), keys: [`${background.id}:feature:choice.feats-2.${dim.id}`] }],
+      }));
+      expect(feats(accepted)).toEqual(dimOnly);
+      expect(accepted.build.background?.choices).toEqual(taken.build.background?.choices);
+      expect(feats(await world.read())).toEqual(dimOnly);
+    });
+  }
+
+  test('the same edit: a no-op and an unrelated save keep Bright Boon; replaying the package then takes Dim Boon alone, and an independent copy stays', async () => {
+    const world = await packages(XPHB_DEFAULT());
+    const { background, taken, dim } = await charter(world);
+    const brightId = taken.build.features.find(feature => feature.name === 'Bright Boon')!.source.catalogId;
+    const copy = { id: 'feature-own-bright', name: 'Bright Boon', category: 'feat' as const, paragraphs: ['Mine.'], source: { name: 'Bright Boon', catalogId: brightId }, choices: [] };
+    const same = ok(await world.put({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: [...taken.build.features, copy] } }));
+    const unrelated = ok(await world.put({ expectedRevision: same.revisions.build, build: { ...same.build, skills: { ...same.build.skills, arcana: { rank: 'proficient' } } } }));
+    expect(feats(unrelated)).toEqual([['Bright Boon', { ref: 'background', choice: 'feats-2' }], ['Bright Boon', undefined]]);
+    const replay = world.request(background, unrelated, unrelated.build, [world.pick('branch.feats', 'feats-2')]);
+    expect(replay.keys).toContain(`${background.id}:feature:choice.feats-2.${dim.id}`);
+    const replayed = ok(await world.put({ expectedRevision: unrelated.revisions.build, build: unrelated.build, acquire: [replay] }));
+    const expected = [['Bright Boon', undefined], ['Dim Boon', { ref: 'background', choice: 'feats-2' }]];
+    expect(feats(replayed)).toEqual(expected);
+    expect(feats(await world.read())).toEqual(expected);
+  });
 });
 
 describe('Other proficiencies follow the house the save selects (14b-R5, fix round 2)', () => {
@@ -1047,4 +1079,23 @@ describe('a hidden package feat still gives back its points (14b-R12)', () => {
     const switched = ok(await switchTo(world, { abilityScores: { ...world.sheet.entity.abilityScores, str: 9 } }));
     expect(switched.entity.abilityScores.str).toBe(8);
   });
+
+  // 14b-R13: removing the hidden package feat directly, with no acquisition, gives back its points the same way.
+  for (const [label, str, saved] of [['no score sent', undefined, 8], ['STR sent one lower', 9, 8]] as const) {
+    test(`removing the hidden Mighty Boon directly with ${label} saves STR ${saved}; the independent copy stays, also once it is shown`, async () => {
+      const world = await boonHidden();
+      const { sheet } = world;
+      const removed = ok(await world.put({
+        expectedRevision: sheet.revisions.build,
+        build: { ...sheet.build, features: sheet.build.features.filter(feature => feature.from?.ref !== 'background') },
+        ...(str === undefined ? {} : { entity: { abilityScores: { ...sheet.entity.abilityScores, str } } }),
+      }));
+      expect(removed.entity.abilityScores.str).toBe(saved);
+      expect(removed.build.features.map(feature => feature.id)).toEqual(['feature-own-boon']);
+      await world.show('feat', 'Mighty Boon');
+      const shown = await world.read();
+      expect(shown.entity.abilityScores.str).toBe(saved);
+      expect(shown.build.features.map(feature => feature.id)).toEqual(['feature-own-boon']);
+    });
+  }
 });

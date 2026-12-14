@@ -670,10 +670,12 @@ export function pcDisplacedBranchKeys(option: PcCatalogOptionDetail, selected: R
  * alternative, hidden targets included, so a pick whose choice the campaign now hides is still known. `full`: `option`
  * is the server's read with every target, hidden ones included, so a selected package's own pick (no stored answer)
  * whose target the choice no longer names was replaced too (a catalog edit from one feat to another, 14b-R1).
+ * `accepted`: the selected package's picks this acquisition takes, by choice key, with the targets its plan names for
+ * that choice now. The owner's other copies of that choice are replaced, answered again or not (Q54).
  */
 export function pcDisplacedFeatures(
   build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>, answers: readonly PcFeatureChoice[] = [],
-  full = false,
+  full = false, accepted?: ReadonlyMap<string, ReadonlySet<number>>,
 ): PcFeature[] {
   if (!isPcBuildOriginRef(owner) || pcOriginAt(build, owner)?.catalogId !== option.id) return [];
   const keys = pcDisplacedBranchKeys(option, selected);
@@ -689,6 +691,8 @@ export function pcDisplacedFeatures(
     const { from } = feature;
     if (from?.ref !== owner) return false;
     if (keys.has(from.choice) || retargeted(feature, from.choice)) return true;
+    const kept = accepted?.get(from.choice);
+    if (kept && (feature.source.catalogId === undefined || !kept.has(feature.source.catalogId))) return true;
     const answer = linkedKeys.has(from.choice) ? answers.find(entry => entry.key === from.choice) : undefined;
     return answer !== undefined && !answer.selections.some(pick => pick.catalogId !== undefined && pick.catalogId === feature.source.catalogId);
   });
@@ -704,15 +708,16 @@ export function pcDisplacedFeatures(
  */
 export function pcWithoutDisplacedBranches(
   state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>,
-  { answers = [], options, decrease, full = false }: {
+  { answers = [], options, decrease, full = false, accepted }: {
     answers?: readonly PcFeatureChoice[]; options?: ReadonlyMap<number, PcCatalogOptionDetail>; decrease?: PcScoreDecrease; full?: boolean;
+    accepted?: ReadonlyMap<string, ReadonlySet<number>>;
   } = {},
 ): { build: PcBuild; entity: PcAcquireEntity } {
   if (!isPcBuildOriginRef(owner)) return state;
   const origin = pcOriginAt(state.build, owner);
   if (!origin || origin.catalogId !== option.id) return state;
   const keys = pcDisplacedBranchKeys(option, selected);
-  const features = pcDisplacedFeatures(state.build, owner, option, selected, answers, full);
+  const features = pcDisplacedFeatures(state.build, owner, option, selected, answers, full, accepted);
   const answered = (origin.choices ?? []).some(answer => keys.has(answer.key)) || (origin.applied ?? []).some(mark => markOf(mark, keys));
   if (!answered && features.length === 0) return state;
   let build = !answered ? state.build : updateOwnerOrigin(state.build, owner, held => {

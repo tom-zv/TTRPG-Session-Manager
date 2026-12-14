@@ -1458,6 +1458,21 @@ describe("exclusive packages (14b)", () => {
     expect(pcWithoutDisplacedBranches({ build, entity }, "background", retargeted, selected, { full: true }).build.features).toEqual([]);
   });
 
+  test("taking a package pick's new target replaces its other copies of that choice only, without a repeated answer (Q54)", () => {
+    const from = { ref: "background" as const, choice: "feats-1" };
+    const held: PcFeature = { id: "held" as PcFeatureId, name: "Lucky", category: "feat", paragraphs: [], source: { name: "Lucky", catalogId: lucky.id }, choices: [], from };
+    const own: PcFeature = { ...held, id: "own" as PcFeatureId };
+    delete own.from;
+    const build: PcBuild = { ...start(rewarded(lucky), [pick("branch.feats", "feats-1")]), features: [held, own] };
+    const selected = new Map([["feats", "feats-1"]]);
+    const detail = rewarded(lucky);
+    expect(pcDisplacedFeatures(build, "background", detail, selected)).toEqual([]);
+    expect(pcDisplacedFeatures(build, "background", detail, selected, [], false, new Map([["feats-1", new Set([lucky.id])]]))).toEqual([]);
+    const accepted = new Map([["feats-1", new Set([skilled.id])]]);
+    expect(pcDisplacedFeatures(build, "background", detail, selected, [], false, accepted).map(feature => feature.id)).toEqual(["held"]);
+    expect(pcWithoutDisplacedBranches({ build, entity }, "background", detail, selected, { accepted }).build.features.map(feature => feature.id)).toEqual(["own"]);
+  });
+
   test("Other proficiencies leaves the house question asked, and the drafted house sets the quota (14b-R5)", () => {
     const question = pcBranchChoices(houseAgent)[0];
     expect(pcChoiceReplacedByCustom(houseAgent, question, { tools: [] })).toBe(false);
