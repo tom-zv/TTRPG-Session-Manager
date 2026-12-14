@@ -134,8 +134,7 @@ describe("02-R5: a changed proficiency answer edited in Features", () => {
     return <>{edit}{choices}{panel}</>;
   }
 
-  test("replacing History with Medicine sends the new pick's line, and the save grants Medicine", async () => {
-    const user = userEvent.setup();
+  function renderSkilled() {
     const options = realOptions();
     const stored: { sheet?: PcSheet } = {};
     const { recorder } = renderSheet(
@@ -146,6 +145,20 @@ describe("02-R5: a changed proficiency answer edited in Features", () => {
         return outcome;
       } },
     );
+    return { stored, recorder };
+  }
+
+  const medicineAcquire = () => [{
+    optionId: SKILLED.id, featureId: SKILLED_FEATURE,
+    selections: [{ key: "skill-tool-language-1", selections: [
+      expect.objectContaining({ key: "skill:arcana" }), expect.objectContaining({ key: "skill:athletics" }), expect.objectContaining({ key: "skill:medicine" }),
+    ] }],
+    keys: [`${SKILLED.id}:skill:choice.skill-tool-language-1.skill:medicine`],
+  }];
+
+  test("replacing History with Medicine sends the new pick's line, and the save grants Medicine", async () => {
+    const user = userEvent.setup();
+    const { stored, recorder } = renderSkilled();
     await user.click(await screen.findByRole("button", { name: "Edit choices" }));
     const form = within(screen.getByRole("form", { name: "Edit choices for Skilled" }));
     await user.click(form.getByRole("button", { name: /^History/ }));
@@ -153,13 +166,25 @@ describe("02-R5: a changed proficiency answer edited in Features", () => {
     await user.click(form.getByRole("button", { name: "Save choices" }));
 
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
-    expect(recorder.saves[0].acquire).toEqual([{
-      optionId: SKILLED.id, featureId: SKILLED_FEATURE,
-      selections: [{ key: "skill-tool-language-1", selections: [
-        expect.objectContaining({ key: "skill:arcana" }), expect.objectContaining({ key: "skill:athletics" }), expect.objectContaining({ key: "skill:medicine" }),
-      ] }],
-      keys: [`${SKILLED.id}:skill:choice.skill-tool-language-1.skill:medicine`],
-    }]);
+    expect(recorder.saves[0].acquire).toEqual(medicineAcquire());
+    expect(stored.sheet!.build.skills.medicine?.rank).toBe("proficient");
+  });
+
+  // 02-R13: the Edit feature panel's own choices send the same acquisition, so the server also releases History there.
+  test("replacing History with Medicine in Edit feature sends the same acquisition, and the save grants Medicine", async () => {
+    const user = userEvent.setup();
+    const { stored, recorder } = renderSkilled();
+    await user.click(await screen.findByRole("button", { name: "Edit feature" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Edit feature · Skilled" }));
+    await user.click(await dialog.findByRole("button", { name: "Edit choices" }));
+    await user.click(dialog.getByRole("button", { name: /^History/ }));
+    await user.click(dialog.getByRole("button", { name: /^Medicine/ }));
+    await user.click(dialog.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toEqual(medicineAcquire());
+    expect(stored.sheet!.build.features.find(feature => feature.id === SKILLED_FEATURE)?.choices[0].selections.map(selection => selection.key))
+      .toEqual(["skill:arcana", "skill:athletics", "skill:medicine"]);
     expect(stored.sheet!.build.skills.medicine?.rank).toBe("proficient");
   });
 });
