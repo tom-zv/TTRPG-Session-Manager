@@ -23,5 +23,7 @@ export interface UpdateFolderResponseDTO {
 export interface FolderUsageDTO {
   folders: number;
   files: number;
+  /** Audio files on disk without a matching library row, in addition to files. */
+  unscannedFiles: number;
   memberships: number;
 }

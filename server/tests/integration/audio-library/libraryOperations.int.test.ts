@@ -168,8 +168,10 @@ test("a failed descendant write restores the directory and rolls back the folder
 });
 
 test("a missing directory is reported while the folder and file rows still move", async () => {
-  const { patch, battle, rows } = await nestedLibrary();
+  const { agent, token, url, patch, battle, rows } = await nestedLibrary();
   await fs.rm(libraryPath("music/Battle"), { recursive: true });
+  const usage = await asToken(agent.get(`${url}/usage`), token).expect(200);
+  expect(usage.body).toMatchObject({ files: 2, unscannedFiles: 0 });
   const response = await patch({ name: "Combat" }).expect(200);
   expect(response.body.missingDirectory).toBe(true);
   expect(await folderId("Combat")).toBe(battle);
@@ -180,14 +182,18 @@ test("a missing directory is reported while the folder and file rows still move"
   }
 });
 
-test("usage counts the subtree and both membership kinds, then only confirmed deletion removes them", async () => {
+test("usage counts unscanned audio separately from rows and memberships before confirmed deletion", async () => {
   const { agent, token, url, rows, createPlaylist } = await nestedLibrary();
   const [b, a, c] = rows;
   const playlist = await createPlaylist([a.id, b.id, c.id]);
   await audioPool.execute("INSERT INTO sfx_macros (id, name) VALUES (1, 'Roll')");
   await audioPool.execute("INSERT INTO sfx_macro_files (macro_id, file_id) VALUES (1, ?), (1, ?)", [b.id, c.id]);
+  await fs.rename(libraryPath("music/Battle/a.wav"), libraryPath("music/Battle/renamed.wav"));
+  await writeAudio("music/Battle/Deep/New/b.WAV");
+  await writeAudio("music/Battle/Deep/notes.txt", "notes");
+  await writeAudio("music/Camp/other.wav");
   const usage = await asToken(agent.get(`${url}/usage`), token).expect(200);
-  expect(usage.body).toEqual({ folders: 2, files: 2, memberships: 3 });
+  expect(usage.body).toEqual({ folders: 2, files: 2, unscannedFiles: 2, memberships: 3 });
   await asToken(agent.delete(url), token).expect(400);
   expect(await fileRows()).toEqual(rows);
   const remove = () => asToken(agent.delete(`${url}?contents=true`), token);
@@ -227,6 +233,7 @@ test("replacing a scanned ancestor with a symlink cannot redirect a deletion to 
   const { agent, token, deep, rows } = await nestedLibrary();
   await fs.rename(libraryPath("music/Battle"), libraryPath("music/Elsewhere"));
   await fs.symlink(libraryPath("music/Elsewhere"), libraryPath("music/Battle"));
+  await asToken(agent.get(`${folders}/${deep}/usage`), token).expect(400);
   await asToken(agent.delete(`${folders}/${deep}?contents=true`), token).expect(400);
   await asToken(agent.delete(files), token).send({ fileIds: [rows[0].id] }).expect(400);
   expect(await fileRows()).toEqual(rows);

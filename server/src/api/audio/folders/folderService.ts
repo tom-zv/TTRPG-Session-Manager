@@ -1,12 +1,14 @@
 import folderModel from "./folderModel.js";
+import type { Dirent } from "node:fs";
 import path from "node:path";
 import type { FolderUsageDTO, UpdateFolderRequestDTO } from "shared/DTO/audio/folders.js";
 import type { LibraryDeleteResponseDTO } from "shared/DTO/audio/files.js";
 import fileModel from "../files/fileModel.js";
+import { isAudioFile } from "../files/fileScanner.js";
 import { assertAvailablePath, directoryExists, prepareMoveDirectory, writeFileMoves } from "../files/fileService.js";
 import type { FolderDB, AudioFileDB } from "../types.js";
 import fs from "fs/promises";
-import { toAbsolutePath } from "../../../utils/path-utils.js";
+import { toAbsolutePath, toRelativePath } from "../../../utils/path-utils.js";
 import { NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { FOLDERS } from "./constants.js";
 import libraryLockModel from "../libraryLockModel.js";
@@ -105,21 +107,27 @@ function assertMutable(id: number) {
   if (seedIds.includes(id)) throw new ValidationError("The base library folders cannot be changed");
 }
 
-/** Only the transfer names issued by multer and the download worker belong to us. */
-async function stagedTransfers(directory: string, requireEmpty = false): Promise<string[]> {
-  const staged: string[] = [];
+async function walkFolder(directory: string, visit: (entry: Dirent, fullPath: string) => void) {
   const queue = [directory];
   for (const dir of queue) {
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) queue.push(fullPath);
-      else if (entry.isFile() && /^\.(upload|download)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.part$/.test(entry.name)) {
-        staged.push(fullPath);
-      } else if (requireEmpty) {
-        throw new ValidationError("The folder still contains files on disk");
-      }
+      else visit(entry, fullPath);
     }
   }
+}
+
+/** Only the transfer names issued by multer and the download worker belong to us. */
+async function stagedTransfers(directory: string, requireEmpty = false): Promise<string[]> {
+  const staged: string[] = [];
+  await walkFolder(directory, (entry, fullPath) => {
+    if (entry.isFile() && /^\.(upload|download)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.part$/.test(entry.name)) {
+      staged.push(fullPath);
+    } else if (requireEmpty) {
+      throw new ValidationError("The folder still contains files on disk");
+    }
+  });
   return staged;
 }
 
@@ -143,7 +151,17 @@ export async function getFolderUsage(id: number): Promise<FolderUsageDTO> {
     const { paths } = await subtree(id);
     const files = await fileModel.getFilesInFolders([...paths.keys()]);
     const memberships = await fileModel.countMemberships(files.map((file) => file.id));
-    return { folders: paths.size, files: files.length, memberships };
+    const directory = toAbsolutePath(await folderModel.getFolderPath(id));
+    let unscannedFiles = 0;
+    if (await directoryExists(directory)) {
+      const scannedPaths = new Set(files.map((file) => file.rel_path));
+      await walkFolder(directory, (entry, fullPath) => {
+        if (entry.isFile() && isAudioFile(entry.name) && !scannedPaths.has(toRelativePath(fullPath))) {
+          unscannedFiles++;
+        }
+      });
+    }
+    return { folders: paths.size, files: files.length, unscannedFiles, memberships };
   });
 }
 
