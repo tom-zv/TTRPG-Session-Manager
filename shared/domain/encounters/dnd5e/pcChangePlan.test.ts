@@ -1852,3 +1852,24 @@ describe("keyed feature benefits leave with their owner (15)", () => {
     expect(clear(hidden([])).build.saves.wis?.rank).toBe("none");
   });
 });
+
+test("Undo across character level five removes Large Form and its spent ID from the plan, keeping Giant Ancestry", () => {
+  const goliath = option(910, "species", "Goliath", { metadata: { resources: [
+    { key: "ancestry", label: "Giant Ancestry", capacity: { kind: "formula", by: "proficiency", factor: 1 }, recovery: [] },
+    { key: "large", label: "Large Form", capacity: { kind: "table", by: "characterLevel", table: [0, 0, 0, 0, 1] }, recovery: [] },
+  ] } });
+  const catalog = new Map([[goliath.id, goliath]]);
+  const classes = [{ id: RG, origin: { name: "Wizard" }, level: 3, hitDie: 6 }, { id: "two" as PcClassId, origin: { name: "Monk" }, level: 2, hitDie: 8 }] satisfies PcBuild["classes"];
+  const state = acquire(goliath, { build: withClasses(classes, { species: pcBuildOrigin(goliath) }), play: initialPcPlayState(), entity: ENTITY }, {}, catalog);
+  const [ancestry, form] = state.build.pools;
+  state.play.spent = { [ancestry.id]: 1, [form.id]: 1 };
+  const undo = plan(state, { kind: "removeLevels", fromLevel: 5 }, catalog);
+  expect(labels(undo.removes, "pool")).toEqual(["Large Form"]);
+  expect(undo.drops.spentPoolIds).toEqual([form.id]);
+  expect(undo.build.pools).toEqual([ancestry]);
+  expect(resolveAcquirePlan(goliath, { build: undo.build, characterLevel: 4 }).lines.filter(line => line.kind === "pool")).toMatchObject([
+    { label: "Giant Ancestry", alreadyPresent: true },
+  ]);
+  const cleared = plan(applyPlan(state, undo), { kind: "species" }, catalog);
+  expect(cleared.build.pools).toEqual([]);
+});

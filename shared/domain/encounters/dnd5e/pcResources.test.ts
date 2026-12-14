@@ -459,7 +459,7 @@ describe("PC sheet commands", () => {
   test("each catalog recovery uses its own class level and a failed second slot rolls back the whole rest", () => {
     const rules = { arcaneRecovery: true, spellcasting: { progression: "full", ability: "int", preparation: "prepared" } } as const;
     const classes = [1, 5].map((level, i) => ({
-      ...wizard, id: (i ? "senior" : "junior") as PcClass["id"], level, origin: { name: "Scholar", catalogId: i + 1 }, rules,
+      ...wizard, id: (i ? "senior" : "junior") as PcClass["id"], level, origin: { name: "Scholar", catalogId: i + 1, choices: [] }, rules,
     }));
     const sheet = projection(["rest"], {
       build: { ...build, classes, spellSources: [] },

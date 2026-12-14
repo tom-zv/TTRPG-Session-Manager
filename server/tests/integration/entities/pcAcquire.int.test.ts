@@ -7,6 +7,7 @@ import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeatureChoice, Pc
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
+import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { FEATURE_BENEFITS } from 'src/imports/5etools/convert/featureBenefits.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -2542,5 +2543,63 @@ describe('keyed feature benefits (15)', () => {
     await declined.made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, skills: { ...sheet.build.skills, insight: { rank: 'proficient' } } } }).expect(200);
     const after = await undoTwo(declined.made, declined.catalog);
     expect([after.build.skills.insight?.rank, after.build.skills.medicine?.rank]).toEqual(['proficient', 'none']);
+  });
+});
+
+describe('catalog counters and recovery', () => {
+  test('an imported Wizard keeps one linked tracker across resaves, a failed rest, recovery and reload, until replaced', async () => {
+    const { create, detail, levelTo, read, save, command } = await setup();
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      classFiles: [{ file: 'class/wizard.json', data: {
+        class: [{ name: 'Wizard', source: 'XPHB', hd: { number: 1, faces: 6 }, casterProgression: 'full', spellcastingAbility: 'int',
+          preparedSpellsProgression: [4, 5, 6] }],
+        classFeature: [{ name: 'Arcane Recovery', source: 'XPHB', className: 'Wizard', classSource: 'XPHB', level: 1 }],
+      } }],
+      feats: { feat: [] }, backgrounds: { background: [] }, races: { race: [] }, optionalFeatures: { optionalfeature: [] },
+    });
+    expect(invalid).toEqual([]);
+    const recovery = await create({ kind: 'classFeature', name: 'Arcane Recovery', level: 1, description: 'Recover slots.',
+      metadata: rows.find(row => row.kind === 'classFeature')!.content.metadata });
+    const wizard = await create({ kind: 'class', name: 'Wizard', description: 'Wizard rules.',
+      metadata: rows.find(row => row.kind === 'class')!.content.metadata, references: [{ relation: 'progression', optionId: recovery.id, level: 1 }] });
+    const tracker = `arcane-recovery:${ID}`;
+    const acquired = (await save(levelTo(await read(), await detail(wizard.id), 3)).expect(200)).body as PcSheet;
+    expect(acquired.build.classes[0].rules?.arcaneRecovery).toBe(true);
+    expect(acquired.build.features).toMatchObject([{ source: { catalogId: recovery.id }, classId: ID, poolIds: [tracker] }]);
+    expect(acquired.build.pools).toEqual([]);
+    expect(acquired.calculated.pools.filter(pool => pool.kind === 'arcaneRecovery')).toMatchObject([{ id: tracker, current: 1 }]);
+    const entry = acquired.build.classes[0];
+    await save({ expectedRevision: acquired.revisions.build, build: { ...acquired.build, story: { notes: 'New notes' },
+      classes: [{ ...entry, rules: { arcaneRecovery: false } }] } }).expect(200);
+    const saved = await read();
+    expect(saved.build.classes[0]).toEqual(entry);
+    const expected = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: sheet.revisions.play });
+    for (const poolId of ['slot:1', 'slot:2']) {
+      await command({ kind: 'spendPool', expected: expected(await read()), poolId, amount: 1 }).expect(200);
+    }
+    const spent = await read();
+    const slots = [{ poolId: 'slot:1', amount: 1 }, { poolId: 'slot:2', amount: 1 }];
+    const rest = (sheet: PcSheet, picks: typeof slots) => command({ kind: 'rest', expected: expected(sheet),
+      rest: { kind: 'short', completed: true, arcaneRecovery: { classId: ID, slots: picks } } });
+    await rest(spent, slots).expect(409);
+    expect(await read()).toMatchObject({ revisions: spent.revisions, play: spent.play });
+    await rest(spent, slots.slice(1)).expect(200);
+    const recovered = await read();
+    expect(recovered.play.spent).toEqual({ 'slot:1': 1, [tracker]: 1 });
+    await rest(recovered, slots.slice(0, 1)).expect(409);
+    await command({ kind: 'rest', expected: expected(recovered), rest: { kind: 'long', completed: true } }).expect(200);
+    const rested = await read();
+    expect(rested.play.spent).toEqual({});
+    const other = await create({ kind: 'class', name: 'Scholar', description: 'No recovery.', metadata: { spellcasting: entry.rules!.spellcasting } });
+    const replaced = (await save({ expectedRevision: rested.revisions.build, build: {
+      ...rested.build, classes: [{ ...entry, origin: pcBuildOrigin(other) }], features: [], spellSources: [],
+    }, acquire: [{ optionId: other.id, classId: ID, keys: [`${other.id}:classRules:class`] }] }).expect(200)).body as PcSheet;
+    const forged = (await save({ expectedRevision: replaced.revisions.build, build: {
+      ...replaced.build, classes: [{ ...replaced.build.classes[0], rules: entry.rules }],
+    } }).expect(200)).body as PcSheet;
+    for (const sheet of [replaced, forged, await read()]) {
+      expect(sheet.build.classes[0].rules).toEqual({ spellcasting: entry.rules?.spellcasting });
+      expect(sheet.calculated.pools.some(pool => pool.kind === 'arcaneRecovery')).toBe(false);
+    }
   });
 });

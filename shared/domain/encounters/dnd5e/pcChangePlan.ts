@@ -144,6 +144,13 @@ export function resolveChangePlan(
         else if (record && !feature.classId && !feature.from && !isOutsideFeature(feature)) hold(draft, feature, "unattributed");
       }
       draft.build = { ...draft.build, levels: records.filter(record => record.level < change.fromLevel) };
+      // A species unlock follows total level, even when the lost level was in a different class.
+      const total = pcTotalLevel({ ...draft.build, classes: draft.classes });
+      for (const pool of build.pools) {
+        const { scaling } = pool;
+        if (pool.resourceKey !== undefined && scaling?.kind === "table" && scaling.by === "characterLevel"
+          && (total === 0 || scaling.table[Math.min(total, scaling.table.length) - 1] === 0)) draft.gonePools.add(pool.id);
+      }
       break;
     }
     case "class": {

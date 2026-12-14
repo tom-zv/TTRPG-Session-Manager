@@ -1979,3 +1979,43 @@ describe("keyed feature benefits (15)", () => {
     });
   });
 });
+
+describe("counters on the feature's own class", () => {
+  test("a cost links only the unique pool of that class, including a pool accepted later, and refresh releases only that link", () => {
+    const other = "second" as PcClassId;
+    const classes = [classOf(), classOf({ id: other })];
+    const resource = rules.resources![0];
+    const consumer = option(851, "optionalFeature", "Channel", { metadata: { consumes: [{ resourceKey: resource.key, amount: 2 }] } });
+    const first = acquire(runeguard, withClass(classes[0], { classes }), { classId: ID }, key => key.includes(":pool:")).build;
+    const waiting = acquire(consumer, first, { classId: other }).build;
+    expect(waiting.features[0].poolIds).toBeUndefined();
+    const accepted = acquire(runeguard, waiting, { classId: other }, key => key.includes(":pool:")).build;
+    const ref = `feature:${accepted.features[0].id}` as const;
+    const [left, right] = accepted.pools;
+    expect(accepted.features[0].poolIds).toEqual([right.id]);
+    expect(refreshPcOrigin(accepted, ref, consumer)!.features[0].poolIds).toEqual([right.id]);
+    const edited = { ...accepted, features: [{ ...accepted.features[0], poolIds: [left.id, right.id] }] };
+    expect(refreshPcOrigin(edited, ref, { ...consumer, metadata: {} })!.features[0].poolIds).toEqual([left.id]);
+    const ambiguous = { ...waiting, pools: [...accepted.pools, { ...right, id: "duplicate" as PcManualPoolId }] };
+    expect(refreshPcOrigin(ambiguous, ref, consumer)!.features[0].poolIds ?? []).toEqual([]);
+  });
+
+  test("Giant Stature follows Intelligence with a minimum of one, and Portent changes at Wizard 14 even in a multiclass build", () => {
+    const wizard = classOf({ level: 13 });
+    const artificer = classOf({ id: "art" as PcClassId, level: 3, origin: { name: "Artificer" } });
+    const counter = (id: number, name: string, capacity: NonNullable<PcCatalogMetadata["resources"]>[number]["capacity"]) =>
+      option(id, "subclassFeature", name, { metadata: { resources: [{ key: "uses", label: name, capacity, recovery: [{ on: "long", kind: "all" }] }] } });
+    const portent = counter(852, "Portent", { kind: "table", by: "classLevel", table: [0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3] });
+    const giant = counter(853, "Giant Stature", { kind: "formula", by: "classLevel", factor: 0, ability: "int", minimum: 1 });
+    const base = withClass(wizard, { classes: [wizard, artificer], levels: classRecords(wizard, artificer) });
+    const before = acquire(giant, acquire(portent, base, { classId: ID }).build, { classId: artificer.id }).build;
+    const [dice, stature] = before.pools;
+    expect(before.features.map(feature => feature.poolIds)).toEqual([[dice.id], [stature.id]]);
+    const totals = (build: PcBuild, int: number) => calculatePcSheet({ ...entity, abilityScores: { ...entity.abilityScores, int } }, build,
+      { ...initialPcPlayState(), spent: { [dice.id]: 1 } }).pools.filter(pool => pool.kind === "manual").map(pool => [pool.id, pool.capacity, pool.current]);
+    expect(totals(before, 6)).toEqual([[dice.id, 2, 1], [stature.id, 1, 1]]);
+    const after = refreshPcOrigin({ ...before, classes: [{ ...wizard, level: 14 }, artificer] }, `feature:${before.features[0].id}`, portent)!;
+    expect(totals(after, 18)).toEqual([[dice.id, 3, 2], [stature.id, 4, 4]]);
+    expect(fresh(portent, after, { featureId: before.features[0].id })).toEqual([]);
+  });
+});

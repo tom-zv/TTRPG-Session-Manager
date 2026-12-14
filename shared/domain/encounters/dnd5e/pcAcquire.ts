@@ -3,10 +3,10 @@ import type {
 } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildOrigin, PcBuildPatch, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection,
-  PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
+  PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcPoolId, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { classCasting } from "./pcClassRules.js";
+import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { calculatePcSheet, initialPcPlayState, PC_ATTUNEMENT_MARK, PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
 import {
@@ -192,6 +192,43 @@ function withRules(entry: PcClass, block: "spellcasting" | "subclassSpellcasting
 
 const ANY_ENTITY: Parameters<typeof calculatePcSheet>[0] = { ac: 10, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } };
 
+// A parent may be the only acquisition request. Keep the child's resource key on its own source
+// so a pool confirmed after the feature can still be linked, without matching display names.
+const CONSUMES = "consumes.";
+function withCosts(source: PcOrigin, detail: PcCatalogOptionDetail): PcOrigin {
+  const kept = (source.applied ?? []).filter(mark => !mark.startsWith(CONSUMES));
+  const costs = detail.metadata.consumes ?? [];
+  if (!costs.length && kept.length === (source.applied ?? []).length) return source;
+  return { ...source, applied: [...kept, ...costs.map(cost => CONSUMES + cost.resourceKey)] };
+}
+
+function costPools(build: PcBuild, feature: PcFeature): PcPoolId[] {
+  const entry = feature.classId && build.classes.find(candidate => candidate.id === feature.classId);
+  const species = feature.category === "species" && build.species?.catalogId;
+  const ids: PcPoolId[] = [];
+  for (const mark of feature.source.applied ?? []) {
+    if (!mark.startsWith(CONSUMES)) continue;
+    const key = mark.slice(CONSUMES.length);
+    if (key === "arcane-recovery" && entry && hasArcaneRecovery(entry)) {
+      ids.push(`arcane-recovery:${entry.id}`);
+      continue;
+    }
+    const matches = build.pools.filter(pool => pool.resourceKey === key && pool.source.catalogId !== undefined
+      && (entry ? pool.scaling?.classId === entry.id && (pool.source.catalogId === entry.origin.catalogId || pool.source.catalogId === entry.subclass?.catalogId)
+        : species === pool.source.catalogId));
+    if (matches.length === 1) ids.push(matches[0].id);
+  }
+  return ids;
+}
+
+function linkCosts(build: PcBuild): PcBuild {
+  const features = replaceWhere(build.features, feature => feature.source.applied?.some(mark => mark.startsWith(CONSUMES)) ?? false, feature => {
+    const added = costPools(build, feature).filter(id => !feature.poolIds?.includes(id));
+    return added.length ? { ...feature, poolIds: [...feature.poolIds ?? [], ...added] } : feature;
+  });
+  return { ...build, features };
+}
+
 /** Hit Dice, spell slots and the other pools the classes bring without a definition. Which ones exist depends on the classes only. */
 const builtInPoolIds = (build: PcBuild): string[] =>
   calculatePcSheet(ANY_ENTITY, { ...build, pools: [] }, initialPcPlayState()).pools.map(pool => pool.id);
@@ -255,7 +292,8 @@ export function pcAcquireOwner(option: PcCatalogOptionDetail, { build, classId, 
     : option.kind === "species" || option.kind === "background" ? option.kind
       : undefined;
   if (isPcOriginKind(option.kind)) return ref && pcOriginAt(build, ref)?.catalogId === option.id ? ref : undefined;
-  const feature = build.features.filter(entry => entry.source.catalogId === option.id && (!featureId || entry.id === featureId)).at(-1);
+  const copies = build.features.filter(entry => entry.source.catalogId === option.id && (!featureId || entry.id === featureId));
+  const feature = classId && !featureId ? copies.filter(entry => entry.classId === classId).at(-1) ?? copies.filter(entry => !entry.classId).at(-1) : copies.at(-1);
   return feature && `feature:${feature.id}`;
 }
 
@@ -263,8 +301,9 @@ const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
   owner?.startsWith("feature:") ? build.features.find(feature => `feature:${feature.id}` === owner) : undefined;
 
 /** The class a class option belongs to: the one named, else the one that links its parent. */
-function owningClass(option: PcCatalogOptionDetail, { build, classId }: Pick<PcAcquireContext, "build" | "classId">): PcClass | undefined {
-  if (classId) return build.classes.find(entry => entry.id === classId);
+function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcClass | undefined {
+  const linked = featureId && build.features.find(feature => feature.id === featureId)?.classId;
+  if (linked || classId) return build.classes.find(entry => entry.id === (linked || classId));
   const parent = option.parent?.id;
   return parent === undefined ? undefined
     : build.classes.find(entry => entry.origin.catalogId === parent || entry.subclass?.catalogId === parent);
@@ -988,7 +1027,7 @@ export const PC_CLAIM_MARK = "claim.";
 export const PC_SHARE_MARK = "share.";
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
-  || mark.startsWith(PC_SHARE_MARK)
+  || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
@@ -2190,7 +2229,8 @@ export function applyAcquireLines(
         const id = data.newId("feature") as PcFeatureId;
         const isOwner = apply.optionId === option.id;
         const grantClass = isPcOriginKind(option.kind) ? classId : ownerFeature(build, owner)?.classId;
-        const featureClassId = isOwner ? undefined : pcGrantClassId(option.kind, detail.kind, grantClass);
+        const featureClassId = isOwner ? classId : pcGrantClassId(option.kind, detail.kind, grantClass)
+          ?? (detail.metadata.consumes?.length ? grantClass : undefined);
         // A pick of a class's, subclass's, species' or background's choice names that choice (10-r7).
         const pickPrefix = `${option.id}:feature:choice.`;
         const choice = isPcBuildOriginRef(owner) && key.startsWith(pickPrefix) && key.endsWith(`.${apply.optionId}`)
@@ -2201,7 +2241,7 @@ export function applyAcquireLines(
           ? { ...pcCatalogOrigin(detail), applied: [`speed.walk.${walk}`] }
           : pcCatalogOrigin(detail), detail);
         build = { ...build, features: [...build.features, {
-          id, name: detail.name, source, category: PC_KIND_CATEGORY[detail.kind],
+          id, name: detail.name, source: withCosts(source, detail), category: PC_KIND_CATEGORY[detail.kind],
           ...(apply.level !== undefined ? { level: apply.level } : {}),
           ...(gainedNow && build.classes.length > 0 ? { acquiredAtLevel: context.characterLevel } : {}),
           ...(featureClassId !== undefined ? { classId: featureClassId } : {}),
@@ -2241,7 +2281,7 @@ export function applyAcquireLines(
         // A class resource belongs to the feature it is named after: Rages to Rage.
         const granted = new Set(option.references.map(reference => reference.option.id));
         const feature = ownerFeature(build, owner) ?? build.features.find(candidate => candidate.source.catalogId !== undefined
-          && granted.has(candidate.source.catalogId)
+          && candidate.classId === classId && granted.has(candidate.source.catalogId)
           && (same(candidate.source.name, resource.label) || same(`${candidate.source.name}s`, resource.label)));
         build = { ...build, features: replaceWhere(build.features, candidate => candidate === feature && !candidate.poolIds?.includes(id),
           candidate => ({ ...candidate, poolIds: [...candidate.poolIds ?? [], id] })) };
@@ -2282,7 +2322,7 @@ export function applyAcquireLines(
     const offered = !held && lines.some(line => line.apply?.kind === "abilityIncrease" && line.apply.mark.startsWith("fixed."));
     if (changed && lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details, offered));
   }
-  return pcReconcileTraits(context.build, { build: withoutPoolLinks(build, lostBuiltInPools(context.build, build)), entity });
+  return pcReconcileTraits(context.build, { build: linkCosts(withoutLostPoolLinks(context.build, build)), entity });
 }
 
 // ─── Refreshing an origin ─────────────────────────────────────────────────────
@@ -2338,7 +2378,7 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
   if (single) return next;
   const withClasses = (classes: PcClass[]): PcBuild => {
     const refreshed = withPicksAsGrants({ ...next, classes }, ref, granted);
-    return withoutPoolLinks(refreshed, lostBuiltInPools(build, refreshed));
+    return linkCosts(withoutLostPoolLinks(build, refreshed));
   };
   switch (kind) {
     case "class":
@@ -2359,7 +2399,12 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
       return held ? { ...next, [kind]: refreshedBuildOrigin(option, held, choices) } : next;
     }
     default:
-      return { ...next, features: replaceWhere(build.features, feature => feature.id === id, feature => refreshedFeature(feature, option, choices ?? feature.choices)) };
+      return linkCosts({ ...next, features: replaceWhere(build.features, feature => feature.id === id, feature => {
+        const updated = refreshedFeature(feature, option, choices ?? feature.choices);
+        const previous = costPools(build, feature);
+        const source = withCosts(updated.source, option);
+        return previous.length ? { ...updated, source, poolIds: feature.poolIds?.filter(poolId => !previous.includes(poolId)) } : { ...updated, source };
+      }) });
   }
 }
 
