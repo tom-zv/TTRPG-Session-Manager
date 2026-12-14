@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSectionInput } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireRequest, PcFeature, PcFeatureChoice, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -12,6 +12,7 @@ import {
 } from "./buildChanges.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { FeatureEditor, filledSections, useDiscard } from "./FeatureEditor.js";
+import { trainingAcquire } from "./FeatureEditing.js";
 import { applyUses, featureManualPools, poolScaling, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeatureEditor.module.css";
@@ -46,31 +47,17 @@ function withRules(feature: PcFeature, paragraphs: string[]): PcFeature {
   return sameJson(paragraphs, acquired) ? { ...rest, paragraphs } : { ...rest, paragraphs, sourceParagraphs: acquired };
 }
 
-/**
- * The Expertise an edited answer gives (F3-R2): each newly picked skill is raised through the feature's own plan line, so
- * the server checks it is one the character is proficient in and applies the rank, as at a stop. Undefined when the
- * answers raise nothing new. Both Features editors send it: Edit choices and Edit feature's own choices.
- */
-export function expertiseAcquire(feature: PcFeature, definitions: readonly PcCatalogChoice[], answers: readonly PcFeatureChoice[]): PcAcquireRequest | undefined {
-  const optionId = feature.source.catalogId;
-  if (optionId === undefined) return undefined;
-  const changed = answers.filter(answer => definitions.some(definition => definition.key === answer.key && definition.kind === "expertise")
-    && JSON.stringify(answer) !== JSON.stringify(feature.choices.find(choice => choice.key === answer.key)));
-  const keys = changed.flatMap(answer => {
-    const before = new Set(feature.choices.find(choice => choice.key === answer.key)?.selections.map(selection => selection.key));
-    return answer.selections.filter(selection => !before.has(selection.key)).map(selection => `${optionId}:skill:choice.${answer.key}.${selection.key}`);
-  });
-  return changed.length > 0 ? { optionId, featureId: feature.id, selections: changed, keys } : undefined;
-}
-
 type UsesDraft = { poolId?: PcManualPoolId; label?: string; opening?: ResourceConfig; value: ResourceDraft; error?: string };
 
 type PcFeatureEditorProps = {
   feature: PcFeature;
   /** The linked option's choices; empty while there is nothing to choose. */
   definitions: PcCatalogChoice[];
-  /** The linked option the choices are on, whose outright grants its progression picks leave out (`ChoiceFields`' `owner`). */
-  owner?: Pick<PcCatalogOptionDetail, "references">;
+  /**
+   * The linked option the choices are on: its outright grants are left out of progression picks (`ChoiceFields`' `owner`), and
+   * its plan raises a changed training answer's new picks (`trainingAcquire`, 02-R13).
+   */
+  owner?: PcCatalogOptionDetail;
   renderFeedback: (save: BuildSave) => ReactNode;
   removal: ReactNode;
   onClose: () => void;
@@ -106,7 +93,7 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
   const [uses, setUses] = useState(openingUses);
   // The definitions and their option stay with the answers, so a catalog refresh cannot drop a pending answer.
   const [choosing, setChoosing] = useState<{
-    definitions: PcCatalogChoice[]; owner?: Pick<PcCatalogOptionDetail, "references">; drafts: ChoiceDrafts;
+    definitions: PcCatalogChoice[]; owner?: PcCatalogOptionDetail; drafts: ChoiceDrafts;
   }>();
   const [choiceErrors, setChoiceErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
@@ -145,7 +132,9 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
     if (checked.some(({ config }) => config && "error" in config) || Object.keys(answers?.errors ?? {}).length > 0) return;
 
     const name = fields.name.trim();
-    const raised = answers && choosing ? expertiseAcquire(feature, choosing.definitions, answers.choices) : undefined;
+    // A changed skill, tool or Expertise answer is acquired as in Edit choices: the server grants and judges its new picks
+    // and releases what a replaced pick gave (02-R13).
+    const raised = answers && choosing?.owner ? trainingAcquire(feature, choosing.owner, sheet.build, answers.choices) : undefined;
     const outcome = await save.save(build => {
       const edited = replaceFeature(build, feature.id, current => {
         const next = rulesChanged ? withRules(current, paragraphs) : { ...current };

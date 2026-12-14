@@ -895,7 +895,8 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     }).expect(200)).body as PcSheet;
     expect(custom.entity.abilityScores).toEqual({ ...BASE, str: BASE.str + 2, dex: BASE.dex + 1 });
     expect(custom.build.background?.custom).toEqual(anyAbility);
-    expect(custom.build.background?.applied).toBeUndefined();
+    // The increase marks go; the skills the first save declined stay marked as the character's own (02-R1).
+    expect(custom.build.background?.applied).toEqual(['prior.skill:insight', 'prior.skill:religion']);
 
     // A save that does not touch the background keeps the custom increases, counted once.
     const unrelated = (await saveBuild(owner.token, { expectedRevision: 2, build: { ...custom.build, story: { notes: 'Lamps.' } } }).expect(200)).body as PcSheet;

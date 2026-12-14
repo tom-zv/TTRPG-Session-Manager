@@ -149,6 +149,8 @@ export type PcCatalogChoice =
       kind: "manual"; text: string;
       /** Only a typed fallback grants training. Other free text stays a note. */
       training?: { kind: PcCatalogProficiency["kind"]; count: number };
+      /** A class's fallback asked only of its starting or its multiclass character, as its finite choices are. */
+      context?: "starting" | "multiclass";
     });
 
 export interface PcCatalogProficiency {

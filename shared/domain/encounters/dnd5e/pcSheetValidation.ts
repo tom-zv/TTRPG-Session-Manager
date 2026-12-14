@@ -101,6 +101,7 @@ const catalogId = integer(1, PC_LIMITS.revision);
 const skillName = choices(...Object.keys(PC_SKILL_ABILITIES));
 const featureChoices = list(object<PcFeatureChoice>({
   key: id, distribution: optional(list(integer(1, PC_LIMITS.combatBonus), ABILITY_KEYS.length)), rank: optional(choices("expertise")),
+  category: optional(choices("skill", "tool", "language", "weapon", "armor", "save")),
   selections: list(object<PcFeatureChoiceSelection>({
     key: id, label, paragraphs: optional(paragraphs), catalogId: optional(catalogId), spellId: optional(catalogId),
     weight: optional(integer(1, PC_LIMITS.combatBonus)),
@@ -235,6 +236,7 @@ const build = object<PcBuild>({
   species: optional(buildOrigin), lineage: optional(shortText), background: optional(buildOrigin),
   advancement: choices("xp", "milestone"), progressionNotes: optional(longText),
   training: object({ armor: list(shortText), weapons: list(shortText), tools: list(shortText), languages: list(shortText) }),
+  toolExpertise: optional(list(shortText)),
   story: object<PcBuild["story"]>({
     appearance: optional(longText), alignment: optional(shortText), personality: optional(longText),
     ideals: optional(longText), bonds: optional(longText), flaws: optional(longText), allies: optional(longText),

@@ -1,6 +1,6 @@
 import { GlobalHandlerMap} from "../types.js";
 import { DnD5eEntityState, } from "../../entity.js";
-import { rebuildInitiativeOrder, setInitiativeOrder } from "../../initiative.js";
+import { rebuildInitiativeOrder, setInitiativeOrder, sortedInitiativeOrder } from "../../initiative.js";
 import { mergeSettings } from "../../../settings.js";
 
 export const makeEntityStateful = (templateId: number, instanceId: number, hp: number, displayName?: string, hidden = false): DnD5eEntityState => ({
@@ -47,7 +47,13 @@ export const globalHandler = {
       // A player character arrives with the HP it left its last combat with.
       if (currentHp !== undefined) entity.currentHp = Math.min(Math.max(0, currentHp), hp);
       state.entityStates.push(entity);
-      state.initiativeOrder.push(instanceId);
+
+      // The newcomer takes its place by initiative. The whole order is re-sorted, so an order
+      // stored unsorted before this rule is repaired too. While running the current actor keeps
+      // the turn; otherwise the turn index is left as it is.
+      const order = sortedInitiativeOrder(state);
+      if (state.phase === "running") setInitiativeOrder(state, order);
+      else state.initiativeOrder = order;
     },
 
     markSecondaryPc(state, event) {

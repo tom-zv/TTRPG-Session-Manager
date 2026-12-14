@@ -4,10 +4,12 @@ import type {
   PcAbility, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
-  detachRemovedClasses, isPcOriginKind, pcGrantClassId, pcNewBuildOrigin, pcOtherGrants, resolveAcquirePlan, sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
+  detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcClaimedTraining, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
+  sensePattern, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
+import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
-import { calculatePcSheet, PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
+import { calculatePcSheet, PC_LIMITS } from "./pcSheet.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "./playerCharacter.js";
 
 // ─── Change plans ─────────────────────────────────────────────────────────────
@@ -203,7 +205,9 @@ export function answersThroughLevel(origin: PcBuildOrigin, option: PcCatalogOpti
   const above = option.choices.filter(choice => choice.level !== undefined && choice.level > level);
   if (!above.length) return origin;
   const choices = origin.choices.filter(answer => !above.some(choice => choice.key === answer.key));
-  const applied = origin.applied?.filter(mark => !above.some(choice => mark.startsWith(`choice.${choice.key}.`)));
+  // An award above the level goes with its answer: its typed marks and the ownership marks of its lines (02-R3).
+  const keys = above.map(choice => choice.key);
+  const applied = origin.applied?.filter(mark => !above.some(choice => mark.startsWith(`choice.${choice.key}.`)) && !isPcPriorMarkOf(mark, keys));
   return withApplied({ ...origin, choices }, applied ?? []);
 }
 
@@ -680,26 +684,50 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
   }, draft.options);
   const skills = new Set<PcSkill>(others?.skills);
   const expertise = new Set<PcSkill>();
+  const saves = new Set<PcAbility>();
+  /** Tools at Expertise, by identity. */
+  const toolExpertise = new Set<string>();
   const lists = new Map<keyof PcBuild["training"], Set<string>>();
   const add = (list: keyof PcBuild["training"], value: string) => {
     const values = lists.get(list) ?? new Set<string>();
-    values.add(value.trim().toLowerCase());
+    values.add(pcHeldIdentity(list, value));
     lists.set(list, values);
   };
   others?.tools.forEach(tool => add("tools", tool));
+  /** A `claim.` mark's training (Q39): an owner keeps it apart from its answers. */
+  const claim = (identity: string) => {
+    const rank = identity.startsWith("expertise.");
+    const [category, ...rest] = (rank ? identity.slice("expertise.".length) : identity).split(":");
+    const key = rest.join(":");
+    if (category === "skill") {
+      const skill = pcSkillOf(key);
+      if (skill) (rank ? expertise : skills).add(skill);
+    } else if (category === "save") {
+      const ability = pcSaveOf(key);
+      if (ability) saves.add(ability);
+    } else if (rank) {
+      if (category === "tool") toolExpertise.add(`tool:${key}`);
+    } else if (Object.hasOwn(PC_TRAINING_LISTS, category)) {
+      const list = PC_TRAINING_LISTS[category as Exclude<PcTrainingCategory, "skill" | "save">];
+      lists.set(list, (lists.get(list) ?? new Set()).add(`${category}:${key}`));
+    }
+  };
   let incomplete = false;
   // Read the same fixed grants and stored picks as acquisition. An offered but unanswered choice gives nothing.
   const read = (origin: PcOrigin, classId?: PcClassId, feature?: PcFeature, aboveLevel?: number) => {
     origin.custom?.skills?.forEach(skill => skills.add(skill));
     origin.custom?.tools?.forEach(tool => add("tools", tool));
+    pcClaimedTraining(origin).forEach(claim);
+    // The lines this answer does not own (`prior.`): its removal keeps them, and it is no evidence for keeping them (02-R1).
+    const had = pcPriorTraining(origin);
     const selections = feature?.choices ?? origin.choices ?? [];
     const option = origin.catalogId === undefined ? undefined : draft.options.get(origin.catalogId);
     for (const answer of selections) {
       if (answer.rank !== "expertise") continue;
       if (aboveLevel !== undefined && (option?.choices.find(choice => choice.key === answer.key)?.level ?? 0) <= aboveLevel) continue;
       for (const pick of answer.selections) {
-        const skill = (Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).find(key => same(key, pick.key));
-        if (skill) expertise.add(skill);
+        const skill = pcSkillOf(pick.key.replace(/^skill:/i, ""));
+        if (skill && !had.has(`skill:choice.${answer.key}.${pick.key}`)) expertise.add(skill);
       }
     }
     if (origin.catalogId === undefined) {
@@ -711,13 +739,19 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
       incomplete = true;
       return;
     }
-    const plan = resolveAcquirePlan(option, { build, characterLevel: pcTotalLevel(build), classId, featureId: feature?.id, selections });
+    const plan = resolveAcquirePlan(option, { build, characterLevel: pcTotalLevel(build), classId, featureId: feature?.id, selections, answered: true });
     for (const { apply, key, level } of plan.lines) {
       if (aboveLevel !== undefined && (level ?? 0) <= aboveLevel) continue;
+      // A line the answer does not own is neither the answer's to take away (06-F003) nor evidence that it stays.
+      if (pcTrainingMark(apply) !== undefined && had.has(pcLineMark(key))) continue;
+      // A class's own fixed saves are never taken away here, but they keep a save another answer gave (02-R4).
+      if (apply?.kind === "save" && (!removed || key.includes(":choice.") || !CLASS_KINDS.has(option.kind))) saves.add(apply.ability);
+      if (apply?.kind === "skill" && apply.rank) expertise.add(apply.skill);
+      if (apply?.kind === "training" && apply.rank) toolExpertise.add(pcHeldIdentity(apply.list, apply.value));
       if (others && option.kind !== "background" && !key.includes(":choice.") &&
         (apply?.kind === "skill" || (apply?.kind === "training" && apply.list === "tools"))) continue;
       if (apply?.kind === "skill" && !apply.rank) skills.add(apply.skill);
-      if (apply?.kind === "training") add(apply.list, apply.value);
+      if (apply?.kind === "training" && !apply.rank) add(apply.list, apply.value);
     }
   };
   for (const entry of build.classes) {
@@ -734,7 +768,7 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
   for (const feature of build.features) {
     if (draft.goneFeatures.has(feature.id) === removed) read(feature.source, feature.classId, feature);
   }
-  return { skills, expertise, lists, incomplete };
+  return { skills, expertise, saves, toolExpertise, lists, incomplete };
 }
 
 function settledTraining(draft: Draft, build: PcBuild): PcBuild {
@@ -772,14 +806,85 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
   }
   for (const [list, values] of gone.lists) {
     training[list] = training[list].filter(value => {
-      const key = value.trim().toLowerCase();
+      const key = pcHeldIdentity(list, value);
       if (!values.has(key)) return true;
-      const kept = stays.incomplete || stays.lists.get(list)?.has(key) === true;
-      record(value, kept);
-      return kept;
+      const stay = stays.incomplete || stays.lists.get(list)?.has(key) === true;
+      record(value, stay);
+      return stay;
     });
   }
-  return { ...build, skills, training };
+  // A tool at Expertise loses the rank with its last source, and with its proficiency.
+  const toolExpertise = (build.toolExpertise ?? []).filter(value => {
+    const key = pcHeldIdentity("tools", value);
+    const proficient = training.tools.some(held => pcHeldIdentity("tools", held) === key);
+    if (proficient && (!gone.toolExpertise.has(key) || stays.incomplete || stays.toolExpertise.has(key))) return true;
+    record(`${value} Expertise`, false);
+    return false;
+  });
+  const saves = { ...build.saves };
+  for (const ability of gone.saves) {
+    const rank = saves[ability]?.rank;
+    if (rank !== "proficient" && rank !== "expertise") continue;
+    // The conservative keep decision is the one written: a save kept while an answer cannot be read stays (02-R4).
+    const stay = stays.incomplete || stays.saves.has(ability);
+    record(`${ability.toUpperCase()} saving throws`, stay);
+    if (!stay) saves[ability] = { ...saves[ability], rank: "none" };
+  }
+  // Ownership marks are the server's: no mark moves here. A value another answer claimed was never marked `prior.`
+  // on it (`pcUnownedLines`), so that answer keeps it now and takes it when it goes (02-R2).
+  const next: PcBuild = { ...build, skills, saves, training };
+  if (toolExpertise.length > 0) next.toolExpertise = toolExpertise;
+  else delete next.toolExpertise;
+  return next;
+}
+
+/**
+ * `build` without the training `released` names (by `pcTrainingMark`) that no owner claims any more (`claims`), for a
+ * save or refresh that dropped an owner or answer without a change plan (design §1, 02-R5): a skill or save goes to
+ * none, a skill's Expertise back to proficient, a list entry or tool Expertise goes. What the build no longer holds,
+ * and every claimed value, stays. Undefined `claims` (an owner not read) keeps everything.
+ */
+export function pcWithoutReleasedTraining(build: PcBuild, released: Iterable<string>, claims: ReadonlySet<string> | undefined): PcBuild {
+  if (!claims) return build;
+  let next = build;
+  for (const identity of new Set(released)) {
+    if (claims.has(identity)) continue;
+    const expertise = identity.startsWith("expertise.");
+    const [category, ...rest] = (expertise ? identity.slice("expertise.".length) : identity).split(":");
+    const key = rest.join(":");
+    if (category === "skill") {
+      const skill = pcSkillOf(key);
+      const rank = skill && next.skills[skill]?.rank;
+      if (!skill || (expertise ? rank !== "expertise" : rank !== "proficient" && rank !== "expertise")) continue;
+      // A skill whose proficiency goes loses its Expertise too, unless another owner still claims that Expertise.
+      const kept = expertise ? "proficient" : rank === "expertise" && claims.has(`expertise.skill:${skill}`) ? "expertise" : "none";
+      if (kept === "expertise") continue;
+      next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: kept } } };
+    } else if (category === "save") {
+      const ability = ABILITY_KEYS.find(entry => entry === key);
+      if (!ability || !["proficient", "expertise"].includes(next.saves[ability]?.rank ?? "")) continue;
+      next = { ...next, saves: { ...next.saves, [ability]: { ...next.saves[ability], rank: "none" } } };
+    } else if (category === "tool" && expertise) {
+      const left = (next.toolExpertise ?? []).filter(name => pcHeldIdentity("tools", name) !== `tool:${key}`);
+      // A tool the build does not hold at Expertise leaves the build as it was: the caller reads "unchanged" as "not held" (02-R21).
+      if (left.length === (next.toolExpertise ?? []).length) continue;
+      next = { ...next, toolExpertise: left };
+      if (left.length === 0) delete next.toolExpertise;
+    } else {
+      const list = ({ tool: "tools", weapon: "weapons", armor: "armor", language: "languages" } as const)[category as "tool"];
+      if (!list) continue;
+      const kept = next.training[list].filter(name => pcHeldIdentity(list, name) !== identity);
+      if (kept.length === next.training[list].length) continue;
+      next = { ...next, training: { ...next.training, [list]: kept } };
+      // A tool that goes takes its Expertise with it.
+      if (list === "tools" && next.toolExpertise?.some(name => pcHeldIdentity("tools", name) === identity)) {
+        const left = next.toolExpertise.filter(name => pcHeldIdentity("tools", name) !== identity);
+        next = { ...next, toolExpertise: left };
+        if (left.length === 0) delete next.toolExpertise;
+      }
+    }
+  }
+  return next;
 }
 
 // ─── Ability increases ────────────────────────────────────────────────────────
@@ -819,7 +924,7 @@ function namedIncreases(draft: Draft, origin: PcOrigin, option: PcCatalogOptionD
     }
   }
   const named = new Map<string, Increase>();
-  for (const line of resolveAcquirePlan(option, { ...context, ...(selections ? { selections } : {}) }).lines) {
+  for (const line of resolveAcquirePlan(option, { ...context, answered: true, ...(selections ? { selections } : {}) }).lines) {
     if (line.apply?.kind === "abilityIncrease" && marks.includes(line.apply.mark)) {
       named.set(line.apply.mark, { ability: line.apply.ability, amount: line.apply.amount, level: line.level, label: line.label });
     }

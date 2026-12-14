@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeatureChoice, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
 import { previewAcquire, type AcquireAnswers } from "./acquireDraft.js";
 
@@ -169,5 +169,41 @@ describe("Expertise taken by one answer of a save is not offered to another (10c
       expect(completed.invalid).toBe(false);
       expect(offeredIn(completed, "94", "expertise")).toEqual([]);
     });
+  });
+});
+
+describe("one answer for the whole feat award", () => {
+  const values = ["str", "dex", "con", "wis"].map(value => ({ value, label: value }));
+  const run = (choice: PcCatalogChoice, draft: AcquireAnswers["choices"][string][string], str = 10, ticks: AcquireAnswers["ticks"] = {}) => {
+    const option = { ...skillExpert, choices: [choice] };
+    const entity = { ...emptyCaster.entity, abilityScores: { ...emptyCaster.entity.abilityScores, str, dex: 10, con: 10, wis: 13 } };
+    const features: PcBuild["features"] = [{ id: "feature-four" as PcFeatureId, category: "feat", name: option.name,
+      source: { name: option.name, catalogId: option.id }, paragraphs: [], choices: [] }];
+    return previewAcquire({ build: { ...build, features, saves: { dex: { rank: "proficient" } } }, entity }, [{ optionId: 90 }],
+      { ticks, choices: { "90": { boost: draft } } }, { options: new Map([[90, option]]), failed: new Set() });
+  };
+
+  test("the ASI preview confirms exactly one split and refuses a partial tick or an increase over 20", () => {
+    const choice: PcCatalogChoice = { kind: "weightedAbility", key: "boost", label: "Increase", distributions: [[2], [1, 1]], values, ceiling: 20 };
+    const split = { picks: [], dirty: true, distribution: 1, weighted: ["dex", "con"] };
+    const preview = run(choice, split);
+    expect(preview.requests).toMatchObject([{ keys: ["90:abilityIncrease:choice.boost.dex", "90:abilityIncrease:choice.boost.con"] }]);
+    expect(preview.entity.abilityScores).toMatchObject({ str: 10, dex: 11, con: 11 });
+    expect(run(choice, split, 10, { "90|90:abilityIncrease:choice.boost.con": false })).toMatchObject({ invalid: true, requests: [] });
+    const single = { ...split, distribution: 0, weighted: ["str"] };
+    expect(run(choice, single).entity.abilityScores.str).toBe(12);
+    expect(run(choice, single, 19)).toMatchObject({ invalid: true, requests: [] });
+  });
+
+  test("the Resilient preview excludes DEX, grants WIS and its save, and blocks a stale pick", () => {
+    const choice: PcCatalogChoice = { kind: "ability", key: "boost", label: "Increase", count: 1, values, linkedSave: "untrained", ceiling: 20 };
+    const pick = (key: string) => ({ picks: [{ key, label: key }], dirty: true });
+    const preview = run(choice, pick("wis"));
+    expect(preview.nodes[0].choices).toMatchObject([{ values: [{ value: "str" }, { value: "con" }, { value: "wis" }] }]);
+    expect(preview.requests).toMatchObject([{ keys: ["90:abilityIncrease:choice.boost.wis", "90:save:choice.boost.wis"] }]);
+    expect(preview.build.saves.wis?.rank).toBe("proficient");
+    expect(preview.entity.abilityScores.wis).toBe(14);
+    expect(run(choice, pick("dex"))).toMatchObject({ invalid: true, requests: [] });
+    expect(run(choice, pick("wis"), 10, { "90|90:save:choice.boost.wis": false })).toMatchObject({ invalid: true, requests: [] });
   });
 });

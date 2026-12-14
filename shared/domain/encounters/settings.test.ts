@@ -1,4 +1,6 @@
 import { expect, test } from 'vitest';
+import { validatePreferencesPatch } from '../users/preferences.js';
+import { validateEncounterSettingsPatch, validateEntitySettingsPatch } from './dnd5e/settings.js';
 import { mergeSettings, type SettingsPatch } from './settings.js';
 
 type Schema = { combat: {
@@ -16,4 +18,9 @@ test("Settings patches replace only provided leaves, preserve false and unknown 
   expect(current).toEqual(before); expect(patch).toEqual(patchBefore);
 });
 
-test.todo('01-F003: Settings validation rejects inherited property names as unsupported groups');
+test.each(['toString', '__proto__', 'constructor'])('Settings patches reject the inherited group name "%s".', group => {
+  const patch = { [group]: {} };
+  expect(() => validateEncounterSettingsPatch(patch)).toThrow();
+  expect(() => validateEntitySettingsPatch(patch)).toThrow();
+  expect(() => validatePreferencesPatch({ encounterDefaults: { dnd5e: patch } })).toThrow();
+});

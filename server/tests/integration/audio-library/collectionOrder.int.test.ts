@@ -62,18 +62,20 @@ test("a playlist keeps dense positions through insertion, moves, a rejected edit
   await expectOrder([c, b, d]);
 });
 
-test.todo("08-F002: appending a track after position zero starts at one", async () => {
+test("appending a track after position zero starts at one", async () => {
   const { agent, token, files, expectOrder } = await createPlaylist();
   await asToken(agent.post(files), token).send({ fileId: a }).expect(201);
   await expectOrder([a]);
-  await asToken(agent.post(files), token).send({ fileId: b }).expect(201);
+  const appended = await asToken(agent.post(files), token).send({ fileId: b });
+  expect(appended.status).toBe(201);
   await expectOrder([a, b]);
 });
 
-test.todo("08-F002: appending a batch after position zero starts at one", async () => {
+test("appending a batch after position zero starts at one", async () => {
   const { agent, token, files, expectOrder } = await createPlaylist();
-  await asToken(agent.post(files), token).send({ fileId: a }).expect(201);
+  await asToken(agent.post(`${files}/batch`), token).send({ fileIds: [a] }).expect(201);
   await expectOrder([a]);
-  await asToken(agent.post(`${files}/batch`), token).send({ fileIds: [b, c] }).expect(201);
+  const appended = await asToken(agent.post(`${files}/batch`), token).send({ fileIds: [b, c] });
+  expect(appended.status).toBe(201);
   await expectOrder([a, b, c]);
 });

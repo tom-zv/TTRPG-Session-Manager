@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { Test } from "supertest";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
@@ -10,6 +11,12 @@ import { asToken, createHttpAgent } from "../../support/http.js";
 const PNG_BYTES = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
 ]);
+
+// For a large body the server answers without reading. superagent asks for `Connection: close`, so
+// Node would close the socket while the upload is still arriving. The kernel then resets the
+// connection, and the reset can reach the client before the response does (ECONNRESET). On a
+// kept-alive connection Node reads and discards the unread body instead.
+const keepUntilRead = (request: Test): Test => request.set("Connection", "keep-alive");
 
 let vault: string;
 let savedVaultDir: string | undefined;
@@ -462,7 +469,8 @@ test("an oversized JSON or form body sent to the paste route is refused by sign-
   ];
 
   for (const { type, body } of bodies) {
-    const post = () => agent.post("/api/notes/asset").query({ note: "Index.md" }).set("Content-Type", type);
+    const post = () =>
+      keepUntilRead(agent.post("/api/notes/asset")).query({ note: "Index.md" }).set("Content-Type", type);
     const anonymous = await post().send(body).expect(401);
     expect(anonymous.body).toEqual({ message: expect.any(String) });
     const denied = await asToken(post(), player.token).send(body).expect(403);

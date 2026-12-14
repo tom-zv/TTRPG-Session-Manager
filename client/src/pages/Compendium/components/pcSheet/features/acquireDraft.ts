@@ -4,8 +4,8 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
-  applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseSkills, pcFeatureChoiceAnswered,
-  pcWithOriginAnswers, resolveAcquirePlan,
+  applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills, pcFeatureChoiceAnswered,
+  pcAbilityIssue, pcDragonmarkSources, pcWithOriginAnswers, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -166,7 +166,8 @@ export function previewAcquire(
 
     // A class, species or background stores its answers on itself (10-r7), but not free text: its typed (manual) choices
     // are asked, and the answer is kept as a mark on the origin, not sent to the server.
-    const reached = pcAcquireChoices(option, { build, classId, characterLevel })
+    for (const source of pcDragonmarkSources(option, build)) needed.add(source);
+    const reached = pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options })
       .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
     const manualKeys = new Set(reached.filter(choice => choice.kind === "manual").map(choice => choice.key));
     const typed = answers.choices[id] ?? {};
@@ -185,7 +186,7 @@ export function previewAcquire(
     const originAnswers = isPcBuildOriginRef(owner) && !item.answered ? given.filter(choice => !manualKeys.has(choice.key)) : [];
     if (owner && originAnswers.length > 0) build = pcWithOriginAnswers(build, owner, originAnswers);
 
-    const context = { build, entity, classId, featureId, characterLevel, selections };
+    const context = { build, entity, classId, featureId, characterLevel, selections, options: catalog.options };
     const ownLine = `${option.id}:feature:${option.id}`;
     const lines = resolveAcquirePlan(option, context).lines.filter(line => line.key !== ownLine).map((line): AcquireLineView => {
       const view = { id: `${id}|${line.key}`, line };
@@ -218,9 +219,13 @@ export function previewAcquire(
     // An unticked one leaves the pick in place, an error until it is ticked again or the pick changes. A skill another
     // answer claims stays out either way (10cut-A3).
     const givenHere = lines.flatMap(({ line, state, ticked }) => line.apply?.kind === "skill" && !line.apply.rank && state === "add" && ticked ? [line.apply.skill] : []);
+    // A tool this plan gives before its Expertise (02-R10: PHB Rogue's thieves' tools), ticked.
+    const toolsHere = lines.flatMap(({ line, state, ticked }) => line.apply?.kind === "training" && line.apply.list === "tools" && !line.apply.rank && state === "add" && ticked ? [line.apply.value] : []);
     // As the plan judges them: in order, a skill an earlier Expertise choice of this option took is not offered to a later
     // one (10cut-A3).
     const planned = context.selections ?? feature?.choices ?? [];
+    const issue = pcAbilityIssue(option, given, lines.map(view => view.line), new Set(lines.filter(view => view.ticked).map(view => view.line.key)));
+    if (issue) errors[issue.key] = issue.message;
     const reserved = new Set<PcSkill>();
     const eligibleFor = new Map<string, Set<PcSkill>>();
     for (const choice of reached) {
@@ -228,7 +233,8 @@ export function previewAcquire(
       const eligible = pcExpertiseSkills(build, owner, [choice.key, ...planned.map(answer => answer.key)], givenHere);
       reserved.forEach(skill => eligible.delete(skill));
       for (const pick of planned.find(answer => answer.key === choice.key)?.selections ?? []) {
-        if (eligible.has(pick.key as PcSkill)) reserved.add(pick.key as PcSkill);
+        const skill = pcExpertiseSkillOf(pick.key);
+        if (skill && eligible.has(skill)) reserved.add(skill);
       }
       eligibleFor.set(choice.key, eligible);
     }
@@ -236,12 +242,17 @@ export function previewAcquire(
       if (choice.kind !== "expertise") return choice;
       const eligible = eligibleFor.get(choice.key) ?? new Set<PcSkill>();
       const picked = given.find(answer => answer.key === choice.key)?.selections ?? [];
-      const ineligible = picked.filter(pick => !eligible.has(pick.key as PcSkill));
+      // A typed value (`skill:stealth`, `tool:thieves-tools`) is offered as the plan judges it.
+      const offers = (key: string) => {
+        const value = choice.values.find(entry => entry.value === key);
+        return value ? pcExpertiseOffers(value, eligible, build, toolsHere) : eligible.has(key as PcSkill);
+      };
+      const ineligible = picked.filter(pick => !offers(pick.key));
       const unticked = ineligible.filter(pick => lines.some(view => view.state === "add" && !view.ticked
-        && view.line.apply?.kind === "skill" && !view.line.apply.rank && view.line.apply.skill === pick.key));
+        && view.line.apply?.kind === "skill" && !view.line.apply.rank && view.line.apply.skill === pcExpertiseSkillOf(pick.key)));
       if (unticked.length > 0) errors[choice.key] = `${unticked.map(pick => pick.label).join(", ")}: its proficiency is not added here. Tick it again, or choose another skill.`;
       else if (ineligible.length > 0) errors[choice.key] = "Choose skills the character is proficient in.";
-      return { ...choice, values: choice.values.filter(value => eligible.has(value.value as PcSkill) || picked.some(pick => pick.key === value.value)) };
+      return { ...choice, values: choice.values.filter(value => offers(value.value) || picked.some(pick => pick.key === value.value)) };
     });
     nodes.push({
       id, option, depth, fresh, lines, errors,
@@ -252,6 +263,7 @@ export function previewAcquire(
       },
     });
 
+    if (issue) return;
     for (const group of batches(lines.filter(view => view.state === "add" && view.ticked).map(view => view.line))) {
       const own = isPcOriginKind(option.kind) ? given.filter(choice => !manualKeys.has(choice.key)) : given;
       const sent = item.answered || own.length === 0 ? undefined : own;

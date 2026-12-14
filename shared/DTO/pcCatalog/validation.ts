@@ -2,6 +2,7 @@ import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js"
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { checkPcCatalogResource, checkPcSpellcasting } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { pcFixedIdentity, pcTrainingIdentity } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
@@ -191,7 +192,10 @@ const choiceShapes: Record<PcCatalogChoiceInput["kind"], Check> = {
       damageTypes: optional(list(label, 1)), known: optional(flag),
     }),
   }),
-  manual: object({ ...choiceBase, kind: oneOf("manual"), text: paragraph, training: optional(object({ kind: trainingKind, count })) }),
+  manual: object({
+    ...choiceBase, kind: oneOf("manual"), text: paragraph, training: optional(object({ kind: trainingKind, count })),
+    context: optional(oneOf("starting", "multiclass")),
+  }),
 };
 const choice: Check = (value, path) => {
   if (!isRecord(value) || typeof value.kind !== "string" || !Object.hasOwn(choiceShapes, value.kind)) {
@@ -311,7 +315,7 @@ function checkGroups(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     if (!primary || primary.rank === "expertise" || replaced.has(choice.substituteFor)
       || !sameBranch(primary.branch, choice.branch) || choice.count !== 1
       || choice.values.some(entry => entry.category !== primary.kind || entry.rank === "expertise"
-        || entry.eligibility !== "untrained" || entry.value === `${primary.kind}:${primary.value}`)) {
+        || entry.eligibility !== "untrained" || pcTrainingIdentity(primary.kind, entry.value.slice(primary.kind.length + 1)) === pcFixedIdentity(primary))) {
       return issue(`choices.${index}.substituteFor`, "Offer one untrained substitute for a matching fixed proficiency in this branch.");
     }
     replaced.add(choice.substituteFor);

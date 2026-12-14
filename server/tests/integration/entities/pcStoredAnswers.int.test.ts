@@ -16,6 +16,9 @@ import { asToken, createHttpAgent } from '../../support/http.js';
 // Step 10-r7: a class's, subclass's, species' or background's answers are stored on it by the build save, with the choice
 // key each answers; a feature acquired for a choice names it; a level record names its spells. On the real XPHB Elf.
 
+/** A plain skill answer as the server stores it, with the destination it accepted the picks into (02-R15). */
+const accepted = (key: string, label: string): PcFeatureChoice => ({ key: 'skill-1', category: 'skill', selections: [{ key, label }] });
+
 async function setup() {
   const plan = buildPcCatalogImportPlan(pcBuilderRealInputs(), createSourceFilter({ only: ['XPHB', 'SCAG'] }));
   expect((await import5eToolsPcCatalog(plan, { revision: 'stored-answers', mode: 'upsert', continueOnError: false, force: false })).failed).toEqual([]);
@@ -70,12 +73,12 @@ describe('answers stored on the origin they answer', () => {
     const { read, save, stored, request, elf, highElf, skill, elfTaken } = await setup();
     const taken = await elfTaken();
     const expectedLineage = { key: 'lineage', selections: [expect.objectContaining({ label: highElf.name, catalogId: highElf.id })] };
-    expect((await stored()).species?.choices).toEqual([expectedLineage, { key: 'skill-1', selections: [{ key: 'perception', label: 'Perception' }] }]);
+    expect((await stored()).species?.choices).toEqual([expectedLineage, accepted('perception', 'Perception')]);
     expect((await read()).build.species?.choices).toEqual((await stored()).species?.choices);
     expect((await stored()).features.find(feature => feature.source.catalogId === highElf.id)?.from).toEqual({ ref: 'species', choice: 'lineage' });
 
     await save({ expectedRevision: taken.revisions.build, build: taken.build, acquire: [request(elf, taken, taken.build, [skill('insight', 'Insight')])] });
-    expect((await stored()).species?.choices).toEqual([expectedLineage, { key: 'skill-1', selections: [{ key: 'insight', label: 'Insight' }] }]);
+    expect((await stored()).species?.choices).toEqual([expectedLineage, accepted('insight', 'Insight')]);
   });
 
   test('removing the origin removes its answers and the feature\'s link; taking it again starts with none stored', async () => {
@@ -123,7 +126,7 @@ describe('answers stored on the origin they answer', () => {
     const taken = await elfTaken();
     // Removed in the Features tab: the lineage feature goes, its answer with it; the skill answer stays.
     await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: taken.build.features.filter(feature => feature.source.catalogId !== highElf.id) } });
-    expect((await stored()).species?.choices).toEqual([skill('perception', 'Perception')]);
+    expect((await stored()).species?.choices).toEqual([accepted('perception', 'Perception')]);
 
     const human = await detail('species', 'Human');
     const alert = await detail('feat', 'Alert');
@@ -136,8 +139,8 @@ describe('answers stored on the origin they answer', () => {
     expect((await stored()).species?.choices?.map(choice => choice.key)).toEqual(['skill-1', 'feats-1']);
 
     await save({ expectedRevision: withHuman.revisions.build, build: { ...withHuman.build, features: withHuman.build.features.filter(feature => feature !== held) } });
-    expect((await stored()).species?.choices).toEqual([skill('insight', 'Insight')]);
-    expect((await read()).build.species?.choices).toEqual([skill('insight', 'Insight')]);
+    expect((await stored()).species?.choices).toEqual([accepted('insight', 'Insight')]);
+    expect((await read()).build.species?.choices).toEqual([accepted('insight', 'Insight')]);
   });
 
   test('a spell an origin\'s choice gave, removed from its source, leaves that choice; the choice\'s other pick stays', async () => {
@@ -217,7 +220,7 @@ describe('answers stored on the origin they answer', () => {
 // one of them each time. Every key a stored origin can hold, through each place that copies one.
 describe('every key of a stored origin, through each place that copies one', () => {
   test('a save back, a refresh, a player\'s read (visible and hidden) and the change plan keep what each should', async () => {
-    const { read, save, stored, detail, command, elf, highElf, skill, elfTaken, hide, player } = await setup();
+    const { read, save, stored, detail, command, elf, highElf, elfTaken, hide, player } = await setup();
     const entertainer = await detail('background', 'Entertainer');
     const bard = await detail('class', 'Bard');
     const taken = await elfTaken();
@@ -249,7 +252,7 @@ describe('every key of a stored origin, through each place that copies one', () 
     });
     expect(before.species.applied).toEqual(['speed.walk.30']);
     expect(before.background.choices).toEqual([increase]);
-    expect(before[`class:${classId}`].choices).toEqual([bardSkills]);
+    expect(before[`class:${classId}`].choices).toEqual([{ ...bardSkills, category: 'skill' }]);
 
     // The resolver: the build sent back as read keeps every origin whole.
     const back = await save({ expectedRevision: full.revisions.build, build: (await read()).build });
@@ -270,7 +273,7 @@ describe('every key of a stored origin, through each place that copies one', () 
     expect(species.background).toEqual(before.background);
     expect(species.classes[0].origin).toEqual(before[`class:${classId}`]);
     const lowered = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 2 }, options).build;
-    expect(lowered.classes[0].origin).toMatchObject({ choices: [bardSkills], catalogRevision: before[`class:${classId}`].catalogRevision });
+    expect(lowered.classes[0].origin).toMatchObject({ choices: [{ ...bardSkills, category: 'skill' }], catalogRevision: before[`class:${classId}`].catalogRevision });
     expect(lowered.levels).toEqual([{ level: 1, classId, hp: { method: 'max', value: 8 }, spells: [1] }]);
 
     // A player's read: a visible origin whole; a hidden one loses its link and what the server keeps for the link, its
@@ -280,7 +283,7 @@ describe('every key of a stored origin, through each place that copies one', () 
     const redacted = origins((await read(player.token)).build);
     expect(keysOf(redacted.species)).toEqual(['book', 'choices', 'name', 'page']);
     expect(redacted.species.choices).toEqual([
-      { key: 'lineage', selections: [expect.not.objectContaining({ catalogId: expect.anything() })] }, skill('perception', 'Perception'),
+      { key: 'lineage', selections: [expect.not.objectContaining({ catalogId: expect.anything() })] }, accepted('perception', 'Perception'),
     ]);
     expect(redacted.background).toEqual(before.background);
   });

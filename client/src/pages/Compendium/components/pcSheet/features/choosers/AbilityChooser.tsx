@@ -101,9 +101,11 @@ export function AbilityChooser({ definition, draft, onChange, scores, anyAbility
           const isPlaced = slot !== -1;
           const weight = isPlaced ? (weighted ? weights[slot] : amount) : undefined;
           const unlisted = !anyAbility && !listed.has(ability);
-          const blocked = !isPlaced && (unlisted || (full && !weighted && plain?.count !== 1));
           const name = labels.get(ability) ?? NAMES[ability];
           const score = scores?.[ability];
+          const increase = movedWeight ?? nextWeight ?? amount ?? 1;
+          const over = definition.ceiling !== undefined && score !== undefined && score + increase > definition.ceiling;
+          const blocked = !isPlaced && (unlisted || over || (full && !weighted && plain?.count !== 1));
           const becomes = score !== undefined && weight !== undefined ? Math.min(30, score + weight) : undefined;
           // The weight is in the name; so is the score, and what it becomes.
           const label = `${name}${weight ? `, ${signed(weight)}` : ""}${score !== undefined ? `, score ${score}${becomes !== undefined ? ` becomes ${becomes}` : ""}` : ""}`;
@@ -116,7 +118,7 @@ export function AbilityChooser({ definition, draft, onChange, scores, anyAbility
                 aria-pressed={isPlaced}
                 aria-disabled={blocked || disabled || undefined}
                 aria-describedby={unlisted ? reasonId : undefined}
-                data-offered={!unlisted || undefined}
+                data-offered={(!unlisted && (!over || isPlaced)) || undefined}
                 onClick={() => {
                   if (blocked || disabled) return;
                   place(ability);
@@ -137,7 +139,10 @@ export function AbilityChooser({ definition, draft, onChange, scores, anyAbility
         })}
       </ul>
       <span id={reasonId} hidden>Not offered by this choice</span>
-      <p className={styles.prompt} role="status">{prompt}</p>
+      <p className={styles.prompt} role="status">
+        {prompt}{definition.ceiling && ` · Maximum score ${definition.ceiling}`}
+        {plain?.linkedSave === "untrained" && " · Choose a saving throw you lack"}
+      </p>
     </div>
   );
 }

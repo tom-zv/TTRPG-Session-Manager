@@ -34,8 +34,10 @@ function customMusician(): PcSheet {
     id: "feature-custom-feat" as PcFeatureId, name: musician.name, source: { name: musician.name, book: "XPHB", catalogId: musician.id, catalogRevision: 1 },
     category: "feat", paragraphs: [], choices: [{ key: "tool-1-anyMusicalInstrument", selections: [{ key: "manual", label: "Lute" }] }],
   };
+  // Acquiring it gave the typed instrument (a typed fallback is training in its destination, 02).
   return reprojectSheet(sheet, { build: {
     ...sheet.build, background: { ...sheet.build.background!, custom: { feat: feat.id } },
+    training: { ...sheet.build.training, tools: [...sheet.build.training.tools, "Lute"] },
     features: [...sheet.build.features.filter(feature => feature.source.catalogId !== musician.id), feat],
   } });
 }

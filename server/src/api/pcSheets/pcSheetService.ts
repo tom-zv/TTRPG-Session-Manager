@@ -5,7 +5,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcFieldIssue, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand,
+  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcFieldIssue, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eIdentifiedInventory, DnD5eIdentifiedInventoryItem, DnD5eStoredInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -13,7 +13,7 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { detachRemovedClasses, parsePcOriginRef, pcOriginAt, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcOriginAt, pcPicksNowGranted, pcReleaseAbilityAnswers } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -93,17 +93,26 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const currentDomain = dnd5eEntityDbToDomain(locked.entity);
     // The change plan explicitly clears every mark when taking the same background anew.
     // Resolve it as a fresh link, without restoring old answers or subtracting custom parts again.
-    // An ordinary edit (including Reset to standard) keeps the stored background as its baseline.
+    // An ordinary edit (including Reset to standard) keeps the stored background as its baseline. So does a save with
+    // the marks cleared that does not give up everything the background gave: it releases exactly the contributions it
+    // gives up and keeps the rest, with the ownership marks of retained grants (02-R17–R19). A released pick reopens and
+    // released fixed training is declined, so training set by hand later stays the character's own (Q39).
     const background = save.build.background;
     let previous = locked.row.build;
     let requested = save.build;
-    if (previous?.background && background?.applied?.length === 0 && !background.custom
-      && !background.choices?.length && patch.abilityScores) {
+    const release = previous?.background && background?.applied?.length === 0 && !background.custom
+      && !background.choices?.length && patch.abilityScores
+      ? await resolver.backgroundRelease(previous, requested, loweredAbilities(patch.abilityScores, currentDomain.abilityScores))
+      : undefined;
+    if (release === "retake" && previous && background) {
       previous = { ...previous };
       delete previous.background;
       const fresh = { ...background };
       delete fresh.applied;
       requested = { ...requested, background: fresh };
+    } else if (release !== undefined && release !== "retake" && previous?.background && background) {
+      previous = { ...previous, background: release };
+      requested = { ...requested, background: { ...background, applied: release.applied ?? [] } };
     }
     const sent = acquireEntity({ ...currentDomain, ...patch });
     const resolved = detachRemovedClasses(locked.row.build, await resolver.build(requested, previous, sent), currentDomain);
@@ -116,16 +125,27 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       entry.origin = await retained(entry.origin);
       if (entry.subclass) entry.subclass = await retained(entry.subclass);
     }
-    let state = await resolver.backgroundCustom(previous, { build: resolved, entity: sent });
+    // An owner or answer the save dropped outside a change plan releases the training it gave (02-R5).
+    let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: sent });
+    state = await resolver.releasedIncreases(state, patch.abilityScores && loweredAbilities(patch.abilityScores, currentDomain.abilityScores));
     for (const [index, request] of (save.acquire ?? []).entries()) {
       const moved = requested.levels?.find(record => record.classId === request.classId
         && previous?.levels?.some(old => old.level === record.level && old.classId !== record.classId));
       state = await resolver.acquire(state, request, `acquire.${index}`, moved?.level);
     }
+    // An acquisition that replaced a held owner's answers releases what the replaced picks gave (02-R5).
+    if (save.acquire?.length) state = { ...state, build: await resolver.released(previous, state.build) };
+    // An owner linked, levelled or answered without an acquisition records what it does not own (02-R1, R6).
+    state = await resolver.settleOwners(state);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch);
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;
+}
+
+/** The abilities a save lowers below the stored scores. */
+function loweredAbilities(sent: PcAcquireEntity["abilityScores"], held: PcAcquireEntity["abilityScores"]): ReadonlySet<PcAbility> {
+  return new Set((Object.keys(held) as PcAbility[]).filter(ability => sent[ability] < held[ability]));
 }
 
 /**
@@ -266,17 +286,30 @@ async function refreshOrigin(
     const catalogId = build && command.expected.build === buildRevision ? pcOriginAt(build, command.originRef)?.catalogId : undefined;
     const option = catalogId === undefined ? null : await resolver.option(catalogId);
     const feature = kind === "feature" ? build?.features.find(entry => entry.id === id) : undefined;
-    const fitted = option && feature ? await resolver.fitChoices(option, feature.choices) : undefined;
     // A pick the class or subclass now grants outright stays once as the grant; its answer goes and is reported.
-    const granted = option && build ? pcPicksNowGranted(build, command.originRef, option)
-      .map((pick): PcFieldIssue => ({ field: `choices.${pick.choiceKey}`, message: pick.message })) : [];
+    const now = option && build ? pcPicksNowGranted(build, command.originRef, option) : [];
+    const granted = now.map((pick): PcFieldIssue => ({ field: `choices.${pick.choiceKey}`, message: pick.message }));
+    // A feature's answers, and a class's, subclass's, species' or background's, are fitted to the option as it is now
+    // (02-R5). The picks it now grants are settled above (05), not judged here.
+    const held = build ? pcOriginAt(build, command.originRef) : undefined;
+    const stored = feature?.choices ?? (isPcBuildOriginRef(command.originRef) ? held?.choices : undefined);
+    const judged = stored?.map(choice => ({ ...choice, selections: choice.selections.filter(selection => !now.some(pick => pick.selection === selection)) }))
+      .filter((choice, index) => choice.selections.length > 0 || stored[index].selections.length === 0);
+    const fitted = option && judged ? await resolver.fitChoices(option, judged) : undefined;
+    const dropped = fitted?.dropped ?? [];
     const outcome = applyPcSheetCommand(projectPcSheet({
       entity, build, play: locked.row.play, currentHp: locked.currentHp,
       revisions: { build: buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision }, context: locked.context,
     }), command, option ? { refresh: { option, choices: fitted?.choices } } : {});
     if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
 
+    // The training the dropped answers gave goes, unless another owner claims it (02-R5).
     let state = { build: outcome.change.build!, entity: acquireEntity(entity) };
+    if (build && option && held && dropped.length > 0) {
+      state.build = await resolver.releasedByRefresh(build, state.build, held, dropped, option);
+      state = pcReleaseAbilityAnswers(state, command.originRef, held, option, dropped);
+    }
+    resolver.useStored(build);
     if (command.keys?.length) {
       if (kind === "pool" || kind === "spellSource") throw new ValidationError("Invalid command.", [{ path: "keys", message: "Add lines through the option itself." }]);
       state = await resolver.acquire(state, {
@@ -286,7 +319,7 @@ async function refreshOrigin(
       }, "");
     }
     return {
-      ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length ? state.entity : {}),
+      ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity.abilityScores !== entity.abilityScores ? state.entity : {}),
       issues: [...fitted?.issues ?? [], ...granted],
     };
   }, "READ COMMITTED");

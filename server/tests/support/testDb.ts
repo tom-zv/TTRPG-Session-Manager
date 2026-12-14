@@ -52,6 +52,19 @@ export async function loadSchema(): Promise<void> {
   }
 }
 
+/** Drops and rebuilds core, dnd5e and audio from the create scripts, whatever state they are in. */
+export async function rebuildSchema(): Promise<void> {
+  await assertTestDatabase();
+  const connection = await mysql.createConnection(dbConfig);
+  try {
+    // Without a recorded hash, loadSchema treats the schemas as stale and rebuilds them.
+    await connection.query(`DROP TABLE IF EXISTS ${TEST_SCHEMA_STATE}`);
+  } finally {
+    await connection.end();
+  }
+  await loadSchema();
+}
+
 // Preserve the create scripts' seeds when resetting data created by tests.
 const seedTables = new Set([
   'core.systems', 'dnd5e.sources', 'dnd5e.vocabulary_terms', 'audio.folders',

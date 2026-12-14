@@ -244,7 +244,7 @@ export async function addFileToCollection(
           [collectionId]
         );
         
-        position = currentPositions[0]?.maxPosition ? (currentPositions[0].maxPosition + 1) : 0;
+        position = (currentPositions[0]?.maxPosition ?? -1) + 1;
       }
     } else {
       // If inserting at a specific position, move all existing items up
@@ -323,7 +323,7 @@ export async function addFilesToCollection(
           `SELECT MAX(position) as maxPosition FROM ${COLLECTION_FILES_TABLE} WHERE collection_id = ?`,
           [collectionId]
         );
-        insertPosition = currentPositions[0]?.maxPosition ? (currentPositions[0].maxPosition + 1) : 0;
+        insertPosition = (currentPositions[0]?.maxPosition ?? -1) + 1;
       }
     } else {
       // If inserting at a specific position, move all existing items up by the number of files we're adding

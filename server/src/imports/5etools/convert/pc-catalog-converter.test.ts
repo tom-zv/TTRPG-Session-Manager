@@ -5,7 +5,7 @@ import { pcCatalogFixtureInputs } from "../../../../tests/fixtures/5eToolsPcCata
 import { pcBuilderGhostwiseInputs, pcBuilderRealInputs } from "../../../../tests/fixtures/5eToolsPcBuilder.js";
 import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
-import { createSourceFilter } from "./source-filter.js";
+import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 
 const plan2024 = () => buildPcCatalogImportPlan(pcCatalogFixtureInputs(), createSourceFilter({ only: ["XPHB"] }));
@@ -497,9 +497,9 @@ describe("proficiency choices that name any item or language", () => {
     const choice = byName(rows, "Bard", "class").content.choices.find(choice => choice.key === "starting-tool-1-anyMusicalInstrument");
     expect(choice).toMatchObject({ kind: "proficiency", context: "starting", count: 3 });
     expect(choice && "values" in choice ? choice.values : []).toEqual([
-      { value: "bagpipes", label: "Bagpipes", item: { name: "Bagpipes", source: "XPHB" } },
-      { value: "drum", label: "Drum", item: { name: "Drum", source: "XPHB" } },
-      { value: "lute", label: "Lute", item: { name: "Lute", source: "XPHB" } },
+      { category: "tool", value: "tool:bagpipes", label: "Bagpipes", item: { name: "Bagpipes", source: "XPHB" } },
+      { category: "tool", value: "tool:drum", label: "Drum", item: { name: "Drum", source: "XPHB" } },
+      { category: "tool", value: "tool:lute", label: "Lute", item: { name: "Lute", source: "XPHB" } },
     ]);
   });
 
@@ -516,12 +516,12 @@ describe("proficiency choices that name any item or language", () => {
   test("a gaming set is a real choice over the sets of items.json", () => {
     const choice = byName(plan().rows, "Soldier", "background").content.choices.find(choice => choice.key === "tool-1-anyGamingSet");
     expect(choice).toMatchObject({ kind: "proficiency", count: 1, label: "Choose tool proficiencies" });
-    expect(valuesOfChoice(plan().rows, "Soldier", "background", "tool-1-anyGamingSet")).toEqual(["dice-set", "playing-cards"]);
+    expect(valuesOfChoice(plan().rows, "Soldier", "background", "tool-1-anyGamingSet")).toEqual(["tool:dice-set", "tool:playing-cards"]);
   });
 
   test("tool `any` offers every tool: artisan's tools, instruments, gaming sets and kits like Thieves' Tools", () => {
     expect(valuesOfChoice(plan().rows, "Prodigy", "background", "tool-1-any")).toEqual(
-      expect.arrayContaining(["thieves-tools", "dice-set", "brewer-s-supplies", "drum"]),
+      expect.arrayContaining(["tool:thieves-tools", "tool:dice-set", "tool:brewer-s-supplies", "tool:drum"]),
     );
   });
 
@@ -531,13 +531,13 @@ describe("proficiency choices that name any item or language", () => {
     expect(choices).toHaveLength(1);
     expect(choices[0]).toMatchObject({ kind: "proficiency", key: "starting-tool-1-anyArtisansTool", count: 1, label: "Choose 1 artisan's tool or musical instrument" });
     expect(valuesOfChoice(rows, "Monk", "class", "starting-tool-1-anyArtisansTool")).toEqual(
-      expect.arrayContaining(["anvil-smith-s-tools", "drum"]),
+      expect.arrayContaining(["tool:anvil-smith-s-tools", "tool:drum"]),
     );
   });
 
   test("the tool lists respect the import's source filter", () => {
-    expect(valuesOfChoice(plan(["XPHB"]).rows, "Bard", "class", "starting-tool-1-anyMusicalInstrument")).not.toContain("cittern");
-    expect(valuesOfChoice(plan(["XPHB", "FRHoF"]).rows, "Bard", "class", "starting-tool-1-anyMusicalInstrument")).toContain("cittern");
+    expect(valuesOfChoice(plan(["XPHB"]).rows, "Bard", "class", "starting-tool-1-anyMusicalInstrument")).not.toContain("tool:cittern");
+    expect(valuesOfChoice(plan(["XPHB", "FRHoF"]).rows, "Bard", "class", "starting-tool-1-anyMusicalInstrument")).toContain("tool:cittern");
   });
 
   test("an expanded spell list is no choice: no manual spell row, reported as unsupported", () => {
@@ -608,25 +608,28 @@ describe("skill picks a class feature states only in its text (N2, N3)", () => {
     expect(choicesOf(rows, "Deft Explorer", 2)).toMatchObject([{ kind: "expertise", count: 1 }]);
   });
 
-  test("Scholar's Expertise offers only its listed skills, and Expertise that may take a tool stays text", () => {
+  test("Scholar's Expertise offers only its listed skills, and PHB Rogue's Expertise may take thieves' tools (02-R10)", () => {
     const { rows, unsupported } = plan();
     expect(choicesOf(rows, "Scholar", 2)).toEqual([expect.objectContaining({
       kind: "expertise", count: 1, values: ["arcana", "history", "investigation", "medicine", "nature", "religion"],
     })]);
-    expect(choicesOf(rows, "Expertise", 1)).toEqual([]);
-    expect(unsupported).toContainEqual(expect.objectContaining({ label: expect.stringContaining("expertise|rogue|phb|1"), message: expect.stringContaining("tool") }));
+    expect(choicesOf(rows, "Expertise", 1)).toEqual([expect.objectContaining({ kind: "expertise", key: "expertise-1", count: 2, values: expect.arrayContaining(["skill:stealth", "tool:thieves-tools"]) })]);
+    expect(choicesOf(rows, "Expertise", 1)[0].values).toHaveLength(19);
+    expect(unsupported.filter(issue => issue.label.includes("expertise|rogue|phb|1"))).toEqual([]);
   });
 
   test("College of Lore's Bonus Proficiencies is a choice of three skills", () => {
     expect(choicesOf(plan().rows, "Bonus Proficiencies", 3)).toEqual([expect.objectContaining({ kind: "skill", key: "skill-1", count: 3, values: expect.arrayContaining(["arcana", "sleight of hand"]) })]);
   });
 
-  test("a feat's `anyProficientSkill` Expertise follows its own skill choice; a fixed Expertise is reported", () => {
+  test("a feat's `anyProficientSkill` Expertise follows its own skill choice; a named skill is fixed Expertise after its proficiency", () => {
     const { rows, unsupported } = plan();
     const skillExpert = byName(rows, "Skill Expert", "feat");
     expect(skillExpert.content.choices.map(choice => [choice.kind, choice.key])).toEqual([["skill", "skill-1"], ["expertise", "expertise-1"]]);
-    expect(byName(rows, "Boon of Terror", "feat").content.choices).toEqual([]);
-    expect(unsupported).toContainEqual(expect.objectContaining({ label: byName(rows, "Boon of Terror", "feat").key, message: expect.stringContaining("intimidation") }));
+    const terror = byName(rows, "Boon of Terror", "feat");
+    expect(terror.content.choices).toEqual([]);
+    expect(terror.content.metadata.proficiencies).toEqual([{ kind: "skill", value: "intimidation", label: "Intimidation", rank: "expertise" }]);
+    expect(unsupported.filter(issue => issue.label === terror.key && /expertise/i.test(issue.message))).toEqual([]);
   });
 });
 
@@ -1292,5 +1295,375 @@ describe("an optional-feature progression and the feature that lists the same pi
     expect(relations(tasha)).toEqual(["mention optionalFeature:ambush|tce", "mention optionalFeature:brace|tce"]);
     expect(unsupported.filter(issue => issue.label === tasha.key)).toEqual([]);
     expect(byName(rows, "Battle Master", "subclass").content.choices.map(choice => choice.level)).toEqual([3, 7, 10, 15]);
+  });
+});
+
+describe("training values by destination (02)", () => {
+  // Literal shapes from the pinned 5etools data (items-base.json, class-monk/rogue.json, races.json, feats.json).
+  const weapon = (name: string, source: string, category: string, property: string[], extra: Record<string, unknown> = {}) =>
+    ({ name, source, type: source === "XPHB" ? "M|XPHB" : "M", weaponCategory: category, property: property.map(code => source === "XPHB" ? `${code}|XPHB` : code), ...extra });
+  const itemsBase = { baseitem: [
+    weapon("Scimitar", "XPHB", "martial", ["F", "L"]), weapon("Shortsword", "XPHB", "martial", ["F", "L"]),
+    { ...weapon("Hand Crossbow", "XPHB", "martial", ["A", "L", "LD"]), type: "R|XPHB" }, weapon("Rapier", "XPHB", "martial", ["F"]),
+    weapon("Whip", "XPHB", "martial", ["F", "R"]), weapon("Longsword", "XPHB", "martial", ["V"]), weapon("Dagger", "XPHB", "simple", ["F", "L", "T"]),
+    { ...weapon("Pistol", "XPHB", "martial", ["A", "LD"]), type: "R|XPHB", firearm: true },
+    weapon("Scimitar", "PHB", "martial", ["F", "L"], { reprintedAs: ["Scimitar|XPHB"] }), weapon("Longsword", "PHB", "martial", ["V"], { reprintedAs: ["Longsword|XPHB"] }),
+    { name: "Lute", source: "PHB", type: "INS", reprintedAs: ["Lute|XPHB"] }, { name: "Lute", source: "XPHB", type: "INS|XPHB" },
+    { name: "Yarting", source: "SCAG", type: "INS", reprintedAs: ["Yarting|FRHoF"] }, { name: "Yarting", source: "FRHoF", type: "INS|XPHB" },
+    { name: "Smith's Tools", source: "PHB", type: "AT", reprintedAs: ["Smith's Tools|XPHB"] }, { name: "Smith's Tools", source: "XPHB", type: "AT|XPHB" },
+  ] };
+  const items = { item: [
+    { name: "Horn of Valhalla, Brass", source: "DMG", type: "INS", rarity: "rare" },
+    { name: "Horn of the Endless Maze", source: "WDMM", type: "INS", _copy: { name: "Horn of Valhalla, Brass", source: "DMG" } },
+    { name: "Thieves' Tools", source: "XPHB", type: "T|XPHB" },
+  ] };
+  const monk = { name: "Monk", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 }, proficiency: ["str", "dex"],
+    startingProficiencies: { weapons: ["simple"], weaponProficiencies: [{ simple: true, all: { fromFilter: "type=martial weapon|property=light" } }] } };
+  const rogue = { name: "Rogue", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 }, proficiency: ["dex", "int"],
+    startingProficiencies: { weaponProficiencies: [{ simple: true, all: { fromFilter: "type=martial weapon|property=finesse;light" } }] } };
+  const bard = { name: "Bard", source: "PHB", hd: { number: 1, faces: 8 }, proficiency: ["dex", "cha"],
+    startingProficiencies: { weapons: ["simple", "{@item hand crossbow|phb|hand crossbows}", "{@item longsword|phb|longswords}"], toolProficiencies: [{ anyMusicalInstrument: 1 }] } };
+  const artificer = { name: "Artificer", source: "TCE", hd: { number: 1, faces: 8 }, proficiency: ["con", "int"],
+    startingProficiencies: { weapons: ["simple", { proficiency: "firearms", optional: true }] } };
+  const species = [
+    { name: "Hobgoblin", source: "VGM", size: ["M"], speed: 30, weaponProficiencies: [{ choose: { fromFilter: "type=martial weapon|miscellaneous=mundane", count: 2 } }], entries: ["Hobgoblin."] },
+    { name: "Leonin", source: "MOT", size: ["M"], speed: 35, languageProficiencies: [{ common: true, other: true }],
+      entries: [{ type: "entries", name: "Languages", entries: ["You can speak, read, and write Common and Leonin."] }] },
+    { name: "Vedalken", source: "GGR", size: ["M"], speed: 30, languageProficiencies: [{ common: true, other: true, anyStandard: 1 }],
+      entries: [{ type: "entries", name: "Languages", entries: ["You can speak, read, and write Common, Vedalken, and one other language of your choice."] }] },
+    // Pinned upstream records (01b77a4f): Human (Ixalan) copies the PHB Human (Q38).
+    {name: "Human",source: "PHB",page: 29,srd: true,basicRules: true,reprintedAs: ["Human|XPHB"],size: ["M"],speed: 30,heightAndWeight: {baseHeight: 56,heightMod: "2d10",baseWeight: 110,weightMod: "2d4"},age: {mature: 20,max: 100},languageProficiencies: [{common: true,anyStandard: 1}],soundClip: {type: "internal",path: "races/human.opus"},entries: [{type: "entries",name: "Age",entries: ["Humans reach adulthood in their late teens and live less than a century."]},{type: "entries",name: "Size",entries: ["Humans vary widely in height and build, from barely 5 feet to well over 6 feet tall. Regardless of your position in that range, your size is Medium."]},{type: "entries",name: "Languages",entries: ["You can speak, read, and write Common and one extra language of your choice. Humans typically learn the languages of other peoples they deal with, including obscure dialects. They are fond of sprinkling their speech with words borrowed from other tongues: Orc curses, Elvish musical expressions, Dwarvish military phrases, and so on."]}],hasFluff: true,hasFluffImages: true},
+    {name: "Human (Ixalan)",source: "PSX",page: 11,_copy: {name: "Human",source: "PHB",_mod: {entries: [{mode: "appendArr",items: {name: "Alignment",type: "entries",entries: ["Humans tend toward no particular alignment. The best and the worst are found among them."]}},{mode: "appendArr",items: {name: "Speed",type: "entries",entries: ["Your base walking speed is 30 feet."]}},{mode: "replaceArr",replace: "Languages",items: {name: "Languages",type: "entries",entries: ["You can speak, read, and write {@language Common} and one extra language of your choice. Or, if your campaign uses the optional rules for languages found in the previous section, your national origin determines your native language: {@language Itzocan|PSX} for the Sun Empire, {@language Coalition pidgin|PSX} for the Brazen Coalition, or {@language Vampire|PSX} for the Legion of Dusk. You still speak one additional language of your choice, and {@language Common Trade Pidgin|PSX|Common} if it exists in your campaign."]}}]}},ability: [{str: 1,dex: 1,con: 1,int: 1,wis: 1,cha: 1}],languageProficiencies: [{common: true,anyStandard: 1},{common: true,other: true,anyStandard: 1}],soundClip: {type: "internal",path: "races/human.opus"},hasFluff: true,hasFluffImages: true},
+    {name: "Kor",source: "PSZ",page: 10,size: ["M"],speed: {walk: 30,climb: 30},ability: [{dex: 2,wis: 1}],age: {mature: 20,max: 100},skillProficiencies: [{athletics: true,acrobatics: true}],languageProficiencies: [{common: true,other: true}],entries: [{type: "entries",name: "Age",entries: ["Kor mature at the same rate as humans and live about as long."]},{type: "entries",name: "Alignment",entries: ["Most kor are lawful good, with a strong dedication to community and the traditions of their ancestors."]},{type: "entries",name: "Size",entries: ["Kor average nearly 6 feet tall, but are much lighter and more slender than humans. Your size is Medium."]},{type: "entries",name: "Brave",entries: ["You have advantage on saving throws against being {@condition frightened}."]},{type: "entries",name: "Climbing",entries: ["You also have a climbing speed of 30 feet as long as you are not encumbered or wearing heavy armor."]},{type: "entries",name: "Kor Climbing",entries: ["You have proficiency in the {@skill Athletics} and {@skill Acrobatics} skills."]},{type: "entries",name: "Languages",entries: ["You can speak, read, and write Common, and communicate in the silent speech of the Kor."]},{type: "entries",name: "Lucky",entries: ["When you roll a 1 on the {@dice d20} for an attack roll, ability check, or saving throw, you can reroll the die and must use the new roll."]}],hasFluff: true,hasFluffImages: true},
+    { name: "Strange", source: "UNKNOWNBOOK", size: ["M"], speed: 30, toolProficiencies: [{ anyMusicalInstrument: 1 }], entries: ["Strange."] },
+  ];
+  const backgrounds = [
+    { name: "City Watch", source: "SCAG", languageProficiencies: [{ anyStandard: 1 }], toolProficiencies: [{ anyMusicalInstrument: 1 }] },
+    { name: "Sage", source: "XPHB", languageProficiencies: [{ anyStandard: 1 }], toolProficiencies: [{ anyMusicalInstrument: 1 }] },
+    { name: "Haunted One", source: "VRGR", startingEquipment: [{ _: [{ item: "lute|xphb", displayName: "{@item Horror Trinket|VRGR|Horror Trinkets}" }] }] },
+    // backgrounds.json: the Languages list is an item's single `entry`, outside the rules paragraphs (02-R8).
+    ...([["Boros Legionnaire", ["celestial", "draconic", "goblin", "other"], "Celestial, Draconic, Goblin, or Minotaur"],
+      ["Golgari Agent", ["elvish", "giant", "other"], "Elvish, Giant, or Kraul"],
+      ["Izzet Engineer", ["draconic", "goblin", "other"], "Draconic, Goblin, or Vedalken"],
+      ["Selesnya Initiate", ["elvish", "other", "sylvan"], "Elvish, Loxodon, or Sylvan"],
+      ["Mystery Agent", ["elvish", "other"], "Elvish, or a language of your homeland"]] as const).map(([name, from, listed]) => ({
+      name, source: "GGR", languageProficiencies: [{ choose: { from } }],
+      entries: [{ type: "list", items: [{ type: "item", name: "Languages:", entry: `Choose one of ${listed}` }] }],
+    })),
+    { name: "Custom Background", source: "PHB", languageProficiencies: [{ anyStandard: 2 }], skillProficiencies: [{ any: 2 }],
+      skillToolLanguageProficiencies: [{ anyLanguage: 2 }, { anyLanguage: 1, anyTool: 1 }, { anyTool: 1 }],
+      entries: [{ type: "list", items: [{ type: "item", name: "Languages and Tool Proficiencies:", entry: "Two of your choice" }] }] },
+  ];
+  const feats = [
+    { name: "Skilled", source: "XPHB", category: "O", skillToolLanguageProficiencies: [{ choose: [{ from: ["anySkill", "anyTool"], count: 3 }] }], entries: ["Skilled."] },
+    { name: "Resilient", source: "XPHB", category: "G", savingThrowProficiencies: [{ choose: { from: ["str", "dex", "con", "int", "wis", "cha"] } }], entries: ["Resilient."] },
+    { name: "Custom Background", source: "PHB", category: "O", skillToolLanguageProficiencies: [{ anyLanguage: 2 }, { anyLanguage: 1, anyTool: 1 }], entries: ["Custom."] },
+  ];
+  const inputs = (files: { itemsBase?: unknown; items?: unknown } = { itemsBase, items }) => ({
+    races: { race: species, subrace: [] }, backgrounds: { background: backgrounds }, feats: { feat: feats }, optionalFeatures: { optionalfeature: [] },
+    classFiles: [{ file: "class/monk.json", data: { class: [monk] } }, { file: "class/rogue.json", data: { class: [rogue] } },
+      { file: "class/bard.json", data: { class: [bard] } }, { file: "class/artificer.json", data: { class: [artificer] } }],
+    ...files,
+  });
+  const plan = (filter = createSourceFilter({ exclude: ["PHB"] }), files?: { itemsBase?: unknown; items?: unknown }) => buildPcCatalogImportPlan(inputs(files), filter);
+  const choice = (row: PcCatalogImportRow, key: string) => row.content.choices.find(entry => entry.key === key);
+  const valuesOf = (row: PcCatalogImportRow, key: string) => {
+    const found = choice(row, key);
+    return found && "values" in found ? found.values : [];
+  };
+
+  test("XPHB Monk gets the three martial Light weapons and Rogue the five Finesse-or-Light ones, by name, without a manual pick", () => {
+    const { rows, unsupported } = plan();
+    const weapons = (name: string) => (byName(rows, name, "class").content.metadata.startingProficiencies ?? []).filter(entry => entry.kind === "weapon");
+    expect(weapons("Monk").map(entry => entry.label)).toEqual(["Simple", "Scimitar", "Shortsword", "Hand Crossbow"]);
+    expect(weapons("Rogue").map(entry => entry.label)).toEqual(["Simple", "Scimitar", "Shortsword", "Hand Crossbow", "Rapier", "Whip"]);
+    expect(weapons("Rogue").find(entry => entry.label === "Whip")).toEqual({ kind: "weapon", value: "whip", label: "Whip", source: "XPHB" });
+    for (const name of ["Monk", "Rogue"]) {
+      expect(byName(rows, name, "class").content.choices.filter(entry => entry.kind === "manual")).toEqual([]);
+      expect(unsupported.filter(issue => issue.label === byName(rows, name, "class").key)).toEqual([]);
+    }
+  });
+
+  test("a weapon pick from a filter offers that edition's printing: label-only PHB weapons by default, linked when PHB is selected", () => {
+    const values = (filter: SourceFilter) => valuesOf(byName(plan(filter).rows, "Hobgoblin", "species"), "weapon-1");
+    expect(values(createSourceFilter({ exclude: ["PHB"] }))).toEqual([
+      { category: "weapon", value: "weapon:scimitar", label: "Scimitar" }, { category: "weapon", value: "weapon:longsword", label: "Longsword" },
+    ]);
+    expect(choice(byName(plan().rows, "Hobgoblin", "species"), "weapon-1")).toMatchObject({ kind: "proficiency", count: 2 });
+    expect(values(createSourceFilter({ exclude: [], includeReprinted: true })).map(value => value.item)).toEqual([
+      { name: "Scimitar", source: "PHB" }, { name: "Longsword", source: "PHB" },
+    ]);
+  });
+
+  test("Skilled is one pick of three over typed skills and tools; alternatives stay a manual choice", () => {
+    const { rows, unsupported } = plan();
+    const skilled = byName(rows, "Skilled", "feat");
+    expect(choice(skilled, "skill-tool-language-1")).toMatchObject({ kind: "proficiency", count: 3, label: "Choose 3 skill or tool proficiencies" });
+    const values = valuesOf(skilled, "skill-tool-language-1");
+    expect(values).toContainEqual({ category: "skill", value: "skill:animal handling", label: "Animal Handling" });
+    expect(values).toContainEqual({ category: "tool", value: "tool:thieves-tools", label: "Thieves' Tools", item: { name: "Thieves' Tools", source: "XPHB" } });
+    expect(new Set(values.map(value => value.category))).toEqual(new Set(["skill", "tool"]));
+    expect(validatePcCatalogOption({ kind: "feat", name: "Skilled", description: "Skilled.", choices: skilled.content.choices } as never)).toMatchObject({ ok: true });
+    const custom = byName(plan(createSourceFilter({ exclude: [] })).rows, "Custom Background", "feat");
+    expect(custom.content.choices).toEqual([expect.objectContaining({ kind: "manual", key: "skill-tool-language" })]);
+    expect(unsupported.some(issue => issue.label === skilled.key)).toBe(false);
+  });
+
+  test("a save choice writes to saves (07-F002), never to tools", () => {
+    const resilient = byName(plan().rows, "Resilient", "feat");
+    expect(valuesOf(resilient, "save-1")).toContainEqual({ category: "save", value: "save:wis", label: "Wisdom" });
+    expect(valuesOf(resilient, "save-1")).toHaveLength(6);
+  });
+
+  test("a 2014 option's standard language and instrument come from the 2014 lists: PHB reference labels by default, links only for selected items", () => {
+    const rows = plan().rows;
+    const scag = byName(rows, "City Watch", "background");
+    const sage = byName(rows, "Sage", "background");
+    const labels = (row: PcCatalogImportRow, key: string) => valuesOf(row, key).map(value => value.label);
+    expect(labels(scag, "language-1-anyStandard")).not.toContain("Draconic");
+    expect(labels(scag, "language-1-anyStandard")).not.toContain("Common Sign Language");
+    expect(labels(sage, "language-1-anyStandard")).toEqual(expect.arrayContaining(["Draconic", "Common Sign Language"]));
+    // PHB Lute is a label without its excluded item. SCAG Yarting, reprinted in FRHoF, stays a 2014 label without a link.
+    expect(valuesOf(scag, "tool-1-anyMusicalInstrument")).toEqual([{ category: "tool", value: "tool:lute", label: "Lute" }, { category: "tool", value: "tool:yarting", label: "Yarting" }]);
+    expect(valuesOf(sage, "tool-1-anyMusicalInstrument")).toEqual([
+      { category: "tool", value: "tool:lute", label: "Lute", item: { name: "Lute", source: "XPHB" } },
+      { category: "tool", value: "tool:yarting", label: "Yarting", item: { name: "Yarting", source: "FRHoF" } },
+    ]);
+    // Horn of the Endless Maze copies a rare magic horn: it is no mundane instrument.
+    expect(labels(scag, "tool-1-anyMusicalInstrument")).not.toContain("Horn of the Endless Maze");
+  });
+
+  test("without item files a tool count is a typed fallback to tools; an unknown source is reported once and reads the 2024 lists", () => {
+    const { rows } = plan(undefined, {});
+    expect(choice(byName(rows, "City Watch", "background"), "tool-1-anyMusicalInstrument")).toEqual({
+      kind: "manual", key: "tool-1-anyMusicalInstrument", label: "Any Musical Instrument", text: "Choose 1 any musical instrument (tool).", training: { kind: "tool", count: 1 },
+    });
+    const { rows: full, unsupported } = plan();
+    const strange = byName(full, "Strange", "species");
+    expect(valuesOf(strange, "tool-1-anyMusicalInstrument").map(value => value.label)).toEqual(["Lute", "Yarting"]);
+    expect(unsupported.filter(issue => issue.label === strange.key)).toEqual([{ label: strange.key, message: "Unknown edition of source UNKNOWNBOOK: the 2024 lists are offered." }]);
+  });
+
+  test("a literal \"other\" language is the one the rules text names; an unnamed one is a typed fallback, never \"Other\"", () => {
+    const rows = plan().rows;
+    const languages = (name: string) => (byName(rows, name, "species").content.metadata.proficiencies ?? []).filter(entry => entry.kind === "language").map(entry => entry.label);
+    expect(languages("Leonin")).toEqual(["Common", "Leonin"]);
+    expect(languages("Vedalken")).toEqual(["Common", "Vedalken"]);
+    expect(choice(byName(rows, "Vedalken", "species"), "language-1-anyStandard")).toMatchObject({ kind: "proficiency", count: 1 });
+  });
+
+  test("with the optional sources, Human (Ixalan) gets Common and one standard language pick once, and Kor gets Common and Kor Silent Speech; neither is typed (Q38)", () => {
+    const { rows, unsupported } = plan();
+    const languages = (row: PcCatalogImportRow) => (row.content.metadata.proficiencies ?? []).filter(entry => entry.kind === "language");
+    const languageChoices = (row: PcCatalogImportRow) => row.content.choices.filter(entry => entry.key.startsWith("language-"));
+    const human = byName(rows, "Human (Ixalan)", "species");
+    expect(languages(human)).toEqual([{ kind: "language", value: "common", label: "Common" }]);
+    expect(languageChoices(human)).toEqual([{ kind: "proficiency", key: "language-1-anyStandard", label: "Choose language proficiencies", count: 1,
+      values: ["Common", "Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc"].map(label => ({ category: "language", value: `language:${label.toLowerCase()}`, label })) }]);
+    // The national variant stays in the description for the player to adjust by hand.
+    expect(human.content.sections.some(section => section.text.includes("your national origin determines your native language"))).toBe(true);
+    const kor = byName(rows, "Kor", "species");
+    expect(languages(kor)).toEqual([{ kind: "language", value: "common", label: "Common" }, { kind: "language", value: "kor-silent-speech", label: "Kor Silent Speech" }]);
+    expect(languageChoices(kor)).toEqual([]);
+    expect([human, kor].flatMap(row => row.content.choices.filter(entry => entry.kind === "manual"))).toEqual([]);
+    expect(unsupported.filter(issue => issue.label === human.key || issue.label === kor.key)).toEqual([]);
+    // Other sources keep their reading, and the optional firearms rule stays opt-in.
+    expect(choice(byName(rows, "Vedalken", "species"), "language-1-anyStandard")).toMatchObject({ kind: "proficiency", count: 1 });
+    expect(choice(byName(rows, "Artificer", "class"), "starting-weapon-2-optional")).toMatchObject({ kind: "manual", training: { kind: "weapon", count: 1 }, context: "starting" });
+  });
+
+  test("a GGR background's Languages item names its \"other\" language, so the pick keeps every option; an unnamed one is typed (02-R8)", () => {
+    const rows = plan().rows;
+    const offered = (name: string) => valuesOf(byName(rows, name, "background"), "language-1").map(value => value.value);
+    expect(offered("Boros Legionnaire")).toEqual(["language:celestial", "language:draconic", "language:goblin", "language:minotaur"]);
+    expect(offered("Golgari Agent")).toEqual(["language:elvish", "language:giant", "language:kraul"]);
+    expect(offered("Izzet Engineer")).toEqual(["language:draconic", "language:goblin", "language:vedalken"]);
+    expect(offered("Selesnya Initiate")).toEqual(["language:elvish", "language:loxodon", "language:sylvan"]);
+    const mystery = byName(rows, "Mystery Agent", "background");
+    expect(mystery.content.choices).toEqual([{
+      kind: "manual", key: "language-1-other", label: "Choose a language", text: "Choose 1 of Elvish, the other language this option names.", training: { kind: "language", count: 1 },
+    }]);
+  });
+
+  test("PHB Custom Background asks two of its 2014 languages and tools together, as printed, and its skills apart (02-R9, 02-D2)", () => {
+    const { rows, unsupported } = plan(createSourceFilter({ exclude: [] }));
+    const custom = byName(rows, "Custom Background", "background");
+    expect(custom.content.choices.map(entry => [entry.kind, entry.key, "count" in entry ? entry.count : undefined])).toEqual([
+      ["skill", "skill-1", 2], ["proficiency", "skill-tool-language-1", 2],
+    ]);
+    const values = valuesOf(custom, "skill-tool-language-1");
+    expect(new Set(values.map(value => value.category))).toEqual(new Set(["language", "tool"]));
+    expect(values).toContainEqual(expect.objectContaining({ value: "language:draconic" }));
+    expect(values).toContainEqual(expect.objectContaining({ value: "tool:lute" }));
+    // The 2014 lists: no 2024 language.
+    expect(values.map(value => value.label)).not.toContain("Common Sign Language");
+    expect(unsupported.filter(issue => issue.label === custom.key)).toEqual([]);
+    expect(validatePcCatalogOption({ kind: "background", name: "Custom Background", description: "Custom.", choices: custom.content.choices } as never)).toMatchObject({ ok: true });
+  });
+
+  test("legacy item markup in fixed weapons is the item's name; an optional firearms rule is opt-in, never a grant", () => {
+    const rows = plan(createSourceFilter({ exclude: [] })).rows;
+    expect(byName(rows, "Bard", "class").content.metadata.startingProficiencies?.filter(entry => entry.kind === "weapon")).toEqual([
+      { kind: "weapon", value: "simple", label: "Simple" },
+      { kind: "weapon", value: "hand crossbow", source: "phb", label: "Hand Crossbow" },
+      { kind: "weapon", value: "longsword", source: "phb", label: "Longsword" },
+    ]);
+    const artificer = byName(rows, "Artificer", "class");
+    expect(artificer.content.metadata.startingProficiencies).toEqual([{ kind: "weapon", value: "simple", label: "Simple" }]);
+    // Asked only of a starting Artificer, never in the multiclass plan (02-R12).
+    expect(choice(artificer, "starting-weapon-2-optional")).toMatchObject({ kind: "manual", label: "Optional firearms proficiency", training: { kind: "weapon", count: 1 }, context: "starting" });
+  });
+
+  test("an authored gear display name renders its markup and keeps the linked item (04-R1)", () => {
+    const haunted = byName(plan(createSourceFilter({ exclude: [] })).rows, "Haunted One", "background");
+    expect(haunted.content.metadata.equipmentSuggestions).toEqual([{ name: "lute", source: "xphb", displayName: "Horror Trinkets" }]);
+  });
+});
+
+describe("restricted training by catalog key (02-R10)", () => {
+  // As the pinned class files print them (class-rogue/barbarian/fighter/cleric/artificer/sidekick.json).
+  const feature = (name: string, className: string, classSource: string, level: number, source: string, entries: unknown[]) => ({ name, className, classSource, level, source, entries });
+  const subFeature = (name: string, className: string, classSource: string, subclassShortName: string, subclassSource: string, level: number, source: string, entries: unknown[]) =>
+    ({ name, className, classSource, subclassShortName, subclassSource, level, source, entries });
+  const hd = { number: 1, faces: 8 };
+  const classFiles = [
+    { file: "class/rogue.json", data: {
+      class: [{ name: "Rogue", source: "PHB", hd, classFeatures: ["Expertise|Rogue|PHB|1", "Expertise|Rogue|PHB|6"] }],
+      subclass: [{ name: "Scout", shortName: "Scout", className: "Rogue", classSource: "PHB", source: "XGE", subclassFeatures: ["Survivalist|Rogue|PHB|Scout|XGE|3"] }],
+      classFeature: [
+        feature("Expertise", "Rogue", "PHB", 1, "PHB", ["At 1st level, choose two of your skill proficiencies, or one of your skill proficiencies and your proficiency with {@item thieves' tools|phb}. Your proficiency bonus is doubled for any ability check you make that uses either of the chosen proficiencies."]),
+        feature("Expertise", "Rogue", "PHB", 6, "PHB", ["At 6th level, you can choose two more of your proficiencies (in skills or with {@item thieves' tools|phb}) to gain the benefit of Expertise."]),
+      ],
+      subclassFeature: [subFeature("Survivalist", "Rogue", "PHB", "Scout", "XGE", 3, "XGE", ["When you choose this archetype at 3rd level, you gain proficiency in the {@skill Nature} and {@skill Survival} skills if you don't already have it. Your proficiency bonus is doubled for any ability check you make that uses either of those proficiencies."])],
+    } },
+    { file: "class/barbarian.json", data: {
+      class: [{ name: "Barbarian", source: "PHB", hd, classFeatures: [{ classFeature: "Primal Knowledge|Barbarian|PHB|3|TCE", isClassFeatureVariant: true }] },
+        { name: "Barbarian", source: "XPHB", edition: "one", hd, classFeatures: ["Primal Knowledge|Barbarian|XPHB|3"] }],
+      classFeature: [
+        feature("Primal Knowledge", "Barbarian", "PHB", 3, "TCE", ["When you reach 3rd level and again at 10th level, you gain proficiency in one skill of your choice from the list of skills available to barbarians at 1st level."]),
+        feature("Primal Knowledge", "Barbarian", "XPHB", 3, "XPHB", ["You gain proficiency in another skill of your choice from the skill list available to Barbarians at level 1."]),
+      ],
+    } },
+    { file: "class/fighter.json", data: {
+      class: [{ name: "Fighter", source: "PHB", hd, classFeatures: [] }],
+      subclass: [{ name: "Purple Dragon Knight (Banneret)", shortName: "Purple Dragon Knight (Banneret)", className: "Fighter", classSource: "PHB", source: "SCAG", subclassFeatures: ["Royal Envoy|Fighter|PHB|Purple Dragon Knight (Banneret)|SCAG|7"] }],
+      subclassFeature: [subFeature("Royal Envoy", "Fighter", "PHB", "Purple Dragon Knight (Banneret)", "SCAG", 7, "SCAG", ["At 7th level, you gain proficiency in the {@skill Persuasion} skill. If you are already proficient in it, you gain proficiency in one of the following skills of your choice: {@skill Animal Handling}, {@skill Insight}, {@skill Intimidation}, or {@skill Performance}."])],
+    } },
+    { file: "class/cleric.json", data: {
+      class: [{ name: "Cleric", source: "PHB", hd, classFeatures: [] }, { name: "Cleric", source: "XPHB", edition: "one", hd, classFeatures: ["Divine Order|Cleric|XPHB|1"] }],
+      subclass: [
+        { name: "Knowledge Domain", shortName: "Knowledge", className: "Cleric", classSource: "PHB", source: "PHB", subclassFeatures: ["Blessings of Knowledge|Cleric|PHB|Knowledge|PHB|1"] },
+        { name: "Knowledge Domain", shortName: "Knowledge", className: "Cleric", classSource: "XPHB", source: "FRHoF", subclassFeatures: ["Blessings of Knowledge|Cleric|XPHB|Knowledge|FRHoF|3"] },
+      ],
+      classFeature: [
+        feature("Divine Order", "Cleric", "XPHB", 1, "XPHB", ["You have dedicated yourself to one of the following sacred roles of your choice.", { type: "options", count: 1, entries: [{ type: "refClassFeature", classFeature: "Protector|Cleric|XPHB|1" }] }]),
+        feature("Protector", "Cleric", "XPHB", 1, "XPHB", ["Trained for battle, you gain proficiency with {@filter Martial weapons|items|type=martial weapon} and training with {@filter Heavy armor|items|type=Heavy Armor}."]),
+      ],
+      subclassFeature: [
+        subFeature("Blessings of Knowledge", "Cleric", "PHB", "Knowledge", "PHB", 1, "PHB", ["At 1st level, you learn two languages of your choice. You also become proficient in your choice of two of the following skills: {@skill Arcana}, {@skill History}, {@skill Nature}, or {@skill Religion}."]),
+        subFeature("Blessings of Knowledge", "Cleric", "XPHB", "Knowledge", "FRHoF", 3, "FRHoF", ["You gain proficiency with one type of {@item Artisan's Tools|XPHB} of your choice and in two of the following skills of your choice: {@skill Arcana|XPHB}, {@skill History|XPHB}, {@skill Nature|XPHB}, or {@skill Religion|XPHB}. You have {@variantrule Expertise|XPHB} in those two skills."]),
+      ],
+    } },
+    { file: "class/artificer.json", data: {
+      class: [{ name: "Artificer", source: "TCE", hd, classFeatures: [] }, { name: "Artificer", source: "EFA", hd, classFeatures: [] }],
+      subclass: [
+        { name: "Armorer", shortName: "Armorer", className: "Artificer", classSource: "TCE", source: "TCE", subclassFeatures: ["Tools of the Trade|Artificer|TCE|Armorer|TCE|3"] },
+        { name: "Armorer", shortName: "Armorer", className: "Artificer", classSource: "EFA", source: "EFA", subclassFeatures: ["Tools of the Trade|Artificer|EFA|Armorer|EFA|3"] },
+      ],
+      subclassFeature: [
+        subFeature("Tools of the Trade", "Artificer", "TCE", "Armorer", "TCE", 3, "TCE", ["You gain proficiency with heavy armor. You also gain proficiency with {@item smith's tools|PHB}."]),
+        subFeature("Tools of the Trade", "Artificer", "EFA", "Armorer", "EFA", 3, "EFA", [{ type: "entries", name: "Armor Training", entries: ["You gain training with Heavy armor."] }]),
+      ],
+    } },
+    { file: "class/sidekick.json", data: {
+      class: [{ name: "Expert Sidekick", source: "TCE", hd, classFeatures: ["Expertise|Expert Sidekick|TCE|3", "Expertise|Expert Sidekick|TCE|15"] }],
+      classFeature: [3, 15].map(level => feature("Expertise", "Expert Sidekick", "TCE", level, "TCE", ["Choose two of the sidekick's skill proficiencies. The sidekick's proficiency bonus is doubled for any ability check it makes that uses any of the chosen proficiencies."])),
+    } },
+  ];
+  const itemsBase = { baseitem: [
+    { name: "Thieves' Tools", source: "PHB", type: "T" }, { name: "Smith's Tools", source: "PHB", type: "AT" }, { name: "Smith's Tools", source: "XPHB", type: "AT|XPHB" },
+  ] };
+  const plan = () => buildPcCatalogImportPlan({
+    races: { race: [], subrace: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] }, classFiles, itemsBase, items: { item: [] },
+  }, createSourceFilter({ exclude: [] }));
+  const row = (rows: PcCatalogImportRow[], key: string) => {
+    const found = rows.find(candidate => candidate.key === key);
+    if (!found) throw new Error(`Missing ${key}`);
+    return found;
+  };
+  const shape = (found: PcCatalogImportRow) => found.content.choices.map(choice => ({
+    kind: choice.kind, key: choice.key, ...("count" in choice ? { count: choice.count } : {}), ...(choice.level ? { level: choice.level } : {}),
+    ...("values" in choice ? { values: choice.values.map(value => value.value) } : {}),
+  }));
+  const valid = (found: PcCatalogImportRow) =>
+    validatePcCatalogOption({ kind: found.kind, name: found.name, description: "Rules.", level: found.level, metadata: found.content.metadata, choices: found.content.choices } as never);
+  const barbarian = ["animal handling", "athletics", "intimidation", "nature", "perception", "survival"];
+
+  test("each audited award has its own rule, and every curated row is a valid option", () => {
+    const { rows, unsupported } = plan();
+    const rogue = row(rows, "classFeature:expertise|rogue|phb|6|phb");
+    expect(shape(rogue)).toEqual([{ kind: "expertise", key: "expertise-1", count: 2, values: expect.arrayContaining(["skill:stealth", "tool:thieves-tools"]) }]);
+    expect(shape(row(rows, "classFeature:primal knowledge|barbarian|phb|3|tce"))).toEqual([
+      { kind: "skill", key: "skill-1", count: 1, values: barbarian }, { kind: "skill", key: "skill-10", count: 1, level: 10, values: barbarian },
+    ]);
+    expect(shape(row(rows, "classFeature:primal knowledge|barbarian|xphb|3|xphb"))).toEqual([{ kind: "skill", key: "skill-1", count: 1, values: barbarian }]);
+    expect(row(rows, "subclassFeature:survivalist|rogue|phb|scout|xge|3|xge").content.metadata.proficiencies).toEqual([
+      { kind: "skill", value: "nature", label: "Nature", rank: "expertise" }, { kind: "skill", value: "survival", label: "Survival", rank: "expertise" },
+    ]);
+    const envoy = row(rows, "subclassFeature:royal envoy|fighter|phb|purple dragon knight (banneret)|scag|7|scag");
+    expect(envoy.content.metadata.proficiencies).toEqual([
+      { kind: "skill", value: "persuasion", label: "Persuasion", grantId: "royal-envoy" }, { kind: "skill", value: "persuasion", label: "Persuasion", rank: "expertise" },
+    ]);
+    expect(envoy.content.choices).toEqual([expect.objectContaining({ kind: "proficiency", key: "skill-instead", substituteFor: "royal-envoy", count: 1 })]);
+    expect(shape(envoy)[0].values).toEqual(["skill:animal handling", "skill:insight", "skill:intimidation", "skill:performance"]);
+    const knowledge = row(rows, "subclassFeature:blessings of knowledge|cleric|phb|knowledge|phb|1|phb");
+    expect(shape(knowledge).map(choice => [choice.key, choice.count])).toEqual([["language-1", 2], ["skill-1", 2]]);
+    expect(knowledge.content.choices[1]).toMatchObject({ values: expect.arrayContaining([{ category: "skill", value: "skill:religion", label: "Religion", rank: "expertise" }]) });
+    const faerun = row(rows, "subclassFeature:blessings of knowledge|cleric|xphb|knowledge|frhof|3|frhof");
+    expect(shape(faerun).map(choice => [choice.key, choice.count])).toEqual([["tool-1", 1], ["skill-1", 2]]);
+    expect(shape(faerun)[0].values).toContain("tool:smith-s-tools");
+    for (const level of [3, 15]) {
+      expect(shape(row(rows, `classFeature:expertise|expert sidekick|tce|${level}|tce`))).toEqual([{ kind: "expertise", key: "expertise-1", count: 2, values: expect.arrayContaining(["arcana"]) }]);
+    }
+    for (const key of ["subclassFeature:tools of the trade|artificer|tce|armorer|tce|3|tce", "subclassFeature:tools of the trade|artificer|efa|armorer|efa|3|efa"]) {
+      expect(row(rows, key).content.metadata.proficiencies).toContainEqual({ kind: "armor", value: "heavy", label: "Heavy" });
+    }
+    const protector = row(rows, "classFeature:protector|cleric|xphb|1|xphb");
+    expect(protector.content.metadata.proficiencies).toEqual([{ kind: "weapon", value: "martial", label: "Martial" }, { kind: "armor", value: "heavy", label: "Heavy" }]);
+    // Protector is one of Divine Order's roles, not a feature every cleric gets.
+    const cleric = rows.find(candidate => candidate.kind === "class" && candidate.name === "Cleric" && candidate.source === "XPHB")!;
+    expect(cleric.references.filter(ref => ref.target.key === protector.key)).toEqual([]);
+    for (const curated of [rogue, envoy, knowledge, faerun, protector]) expect([curated.key, valid(curated)]).toEqual([curated.key, expect.objectContaining({ ok: true })]);
+    expect(unsupported.filter(issue => issue.label === rogue.key)).toEqual([]);
+  });
+});
+
+describe("exclusive and linked feat increases", () => {
+  const from = ["str", "dex", "con", "int", "wis", "cha"];
+  const feat = [
+    { name: "Ability Score Improvement", source: "XPHB", ability: [
+      { choose: { from, amount: 2 }, hidden: true }, { choose: { from, count: 2 }, hidden: true },
+    ] },
+    ...["PHB", "XPHB"].map(source => ({ name: "Resilient", source,
+      ability: [{ choose: { from, amount: 1 } }], savingThrowProficiencies: [{ choose: { from } }],
+    })),
+    { name: "Potent Dragonmark", source: "EFA", ability: [{ choose: { from, amount: 1 } }] },
+    { name: "Boon of Fortitude", source: "XPHB", ability: [{ choose: { from }, max: 30 }] },
+  ].map(entry => ({ ...entry, entries: [entry.name] }));
+  const plan = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), feats: { feat } }, createSourceFilter({ exclude: [], includeReprinted: true }));
+
+  test("ASI offers one distribution capped at 20 while an epic boon can reach 30", () => {
+    expect(plan.invalid).toEqual([]);
+    expect(byName(plan.rows, "Ability Score Improvement", "feat").content.choices).toEqual([
+      expect.objectContaining({ kind: "weightedAbility", distributions: [[2], [1, 1]], ceiling: 20, values: expect.arrayContaining([expect.objectContaining({ value: "con" })]) }),
+    ]);
+    expect(byName(plan.rows, "Boon of Fortitude").content.choices).toMatchObject([{ kind: "ability", ceiling: 30 }]);
+    expect(byName(plan.rows, "Potent Dragonmark").content.choices).toMatchObject([{ kind: "ability", key: "dragonmark-ability", ceiling: 20 }]);
+  });
+
+  test.each([["XPHB", "untrained"], ["PHB", "any"]])("Resilient (%s) asks once for both benefits", (source, linkedSave) => {
+    const resilient = plan.rows.find(row => row.name === "Resilient" && row.source === source);
+    expect(resilient?.content.choices).toMatchObject([{ kind: "ability", linkedSave, count: 1, amount: 1, ceiling: 20 }]);
+    expect(resilient?.content.metadata.proficiencies).toBeUndefined();
   });
 });
