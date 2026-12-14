@@ -1089,8 +1089,12 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         const linked = choice.kind === "ability" && choice.linkedSave;
         const amount = (i: number) => weights?.[i] ?? ("amount" in choice ? choice.amount : undefined) ?? 1;
         // Judge the whole distribution before making either line. A stale or malformed answer leaves one open choice.
-        const legal = (choice.kind === "weightedAbility" ? !!weights : picks.length <= choice.count && !answer?.distribution && picks.every(pick => pick.weight === undefined))
-          && new Set(abilities).size === picks.length && selections.filter(entry => entry.key === choice.key).length === 1
+        const complete = choice.kind === "weightedAbility" ? !!weights
+          : picks.length <= choice.count && !answer?.distribution && picks.every(pick => pick.weight === undefined);
+        const conflicting = !context.answered && pcAbilityAward(option, choice.key)
+          && selections.some(entry => !option.choices.some(definition => definition.key === entry.key));
+        const legal = complete && !conflicting && new Set(abilities).size === picks.length
+          && selections.filter(entry => entry.key === choice.key).length === 1
           && abilities.every((ability, i) => ability && choice.values.some(value => value.value === picks[i].key)
             && (context.answered || applied.includes(at(ability)) || (
               !(linked === "untrained" && holds("save", ability))
@@ -1152,7 +1156,7 @@ export function pcAbilityAward(option: PcCatalogOptionDetail, key: string): Extr
 /** Release only points actually applied by these answers. A refresh can remove their definitions entirely. */
 export function pcReleaseAbilityAnswers(
   state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, origin: PcOrigin,
-  option: PcCatalogOptionDetail, dropped: readonly PcFeatureChoice[],
+  option: PcCatalogOptionDetail, dropped: readonly PcFeatureChoice[], lowered?: ReadonlySet<PcAbility>,
 ) {
   const remove = new Set<string>();
   const abilityScores = { ...state.entity.abilityScores };
@@ -1162,7 +1166,7 @@ export function pcReleaseAbilityAnswers(
     for (const pick of answer.selections) {
       const ability = pcSaveOf(pick.key);
       const mark = `choice.${answer.key}.${ability}`;
-      if (!ability || !origin.applied?.includes(mark)) continue;
+      if (!ability || lowered?.has(ability) || !origin.applied?.includes(mark)) continue;
       const amount = pick.weight ?? (choice?.kind === "ability" ? choice.amount : undefined) ?? 1;
       const score = abilityScores[ability];
       const floor = Math.min(state.build.originScores?.base[ability] ?? 1, score);
@@ -1245,8 +1249,10 @@ export function applyAcquireLines(
   const selections = context.selections ?? ownerFeature(build, owner)?.choices ?? [];
 
   // Preview and direct callers also apply a subset of the plan. Never apply half a linked award.
-  if (lines.some(line => line.kind === "abilityIncrease" || line.kind === "save")
-    && pcAbilityIssue(option, selections, resolveAcquirePlan(option, context).lines, new Set(lines.map(line => line.key)))) return { build, entity };
+  if (selections.some(answer => pcAbilityAward(option, answer.key)) && lines.some(line => line.kind === "abilityIncrease" || line.kind === "save")) {
+    const plan = resolveAcquirePlan(option, context);
+    if (pcAbilityIssue(option, selections, plan.lines, new Set(lines.map(line => line.key)))) return { build, entity };
+  }
 
   const ensureSource = (): PcSpellSourceId => {
     const entry = classEntry();

@@ -127,7 +127,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     }
     // An owner or answer the save dropped outside a change plan releases the training it gave (02-R5).
     let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: sent });
-    state = await resolver.releasedIncreases(state, patch.abilityScores !== undefined);
+    state = await resolver.releasedIncreases(state, patch.abilityScores && loweredAbilities(patch.abilityScores, currentDomain.abilityScores));
     for (const [index, request] of (save.acquire ?? []).entries()) {
       const moved = requested.levels?.find(record => record.classId === request.classId
         && previous?.levels?.some(old => old.level === record.level && old.classId !== record.classId));

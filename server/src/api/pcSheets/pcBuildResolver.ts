@@ -882,17 +882,16 @@ export class BuildResolver {
     return kept ? pcWithReleasedLines(held, { lines, marks, retained, option }) : "retake";
   }
 
-  /** A direct feature removal sends no score patch. Change plans send scores with those points already deducted. */
-  async releasedIncreases(state: { build: PcBuild; entity: PcAcquireEntity }, scoresPatched: boolean) {
+  /** A change plan already lowered the affected scores. A direct removal can carry an unrelated score edit. */
+  async releasedIncreases(state: { build: PcBuild; entity: PcAcquireEntity }, lowered?: ReadonlySet<PcAbility>) {
     for (const feature of this.stored?.features ?? []) {
       const { source, id } = feature;
       if (!source.catalogId || !source.applied?.some(mark => mark.startsWith("choice."))) continue;
       const held = state.build.features.find(entry => entry.id === id && entry.source.catalogId === source.catalogId);
-      if (!held && scoresPatched) continue;
       const dropped = feature.choices.filter(answer => !held?.choices.some(entry => entry.key === answer.key));
       if (!dropped.length) continue;
       const option = await this.option(source.catalogId);
-      if (option) state = pcReleaseAbilityAnswers(state, `feature:${id}`, source, option, dropped);
+      if (option) state = pcReleaseAbilityAnswers(state, `feature:${id}`, source, option, dropped, lowered);
     }
     return state;
   }

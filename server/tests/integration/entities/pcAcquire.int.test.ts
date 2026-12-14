@@ -1428,8 +1428,9 @@ describe('one ability award per feat and owner', () => {
     const changed = await read();
     expect(changed.entity.abilityScores).toEqual({ ...scores, dex: 11, con: 11 });
     expect(changed.build.features[0].choices[0].distribution).toEqual([1, 1]);
-    await save({ expectedRevision: changed.revisions.build, build: { ...changed.build, features: [] } }, owner.token).expect(200);
-    expect((await read()).entity.abilityScores).toEqual(scores);
+    await save({ expectedRevision: changed.revisions.build, build: { ...changed.build, features: [] },
+      entity: { abilityScores: { ...changed.entity.abilityScores, cha: 9 } } }, owner.token).expect(200);
+    expect((await read()).entity.abilityScores).toEqual({ ...scores, cha: 9 });
   });
 
   test('Resilient rejects a split, a missing half, and ineligible carried answers even with no tick or acquisition', async () => {

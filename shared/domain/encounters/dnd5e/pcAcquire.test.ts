@@ -1254,6 +1254,8 @@ describe("feat increases are one legal award", () => {
     expect(take(["str"], [2])).toMatchObject({ str: 12, dex: 10, con: 10 });
     expect(take(["dex", "con"], [1, 1])).toMatchObject({ str: 10, dex: 11, con: 11 });
     expect(take(["str", "dex", "con"], [2, 1, 1])).toEqual(base.abilityScores);
+    const both = [...boost(["str"], [2]), { ...boost(["dex", "con"], [1, 1])[0], key: "ability-2" }];
+    expect(acquire(asi, withClass(), { entity: base, selections: both }).entity.abilityScores).toEqual(base.abilityScores);
     expect(take(["dex", "con"], [1, 1], 10, ".con")).toEqual(base.abilityScores);
     expect(take(["str"], [2], 19).str).toBe(19);
     expect(take(["str"], [2], 18).str).toBe(20);
@@ -1264,6 +1266,10 @@ describe("feat increases are one legal award", () => {
 
   test("Resilient grants WIS 14 and the WIS save from one answer or neither, including after eligibility changes", () => {
     const context = { entity: base, selections: boost(["wis"]) };
+    const split = [...boost(["str"]), { key: "save-1", selections: [{ key: "save:wis", label: "Wisdom" }] }];
+    const refused = acquire(resilient, withClass(), { ...context, selections: split });
+    expect(refused.entity.abilityScores).toEqual(base.abilityScores);
+    expect(refused.build.saves).toEqual({});
     const taken = acquire(resilient, withClass(), context);
     expect(taken.entity.abilityScores.wis).toBe(14);
     expect(taken.build.saves.wis?.rank).toBe("proficient");
