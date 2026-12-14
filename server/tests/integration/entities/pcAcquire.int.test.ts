@@ -1414,6 +1414,10 @@ describe('one ability award per feat and owner', () => {
     await take(first, single, [], 19).expect(400);
     await take(first, split, [key('dex')]).expect(400);
     await take(first, boost(['dex', 'dex'], [1, 1]), [key('dex')]).expect(400);
+    await save({ expectedRevision: 0, build: first.build, acquire: [
+      { optionId: asi.id, selections: [single], keys: [`${asi.id}:feature:${asi.id}`, key('str')] },
+      { optionId: asi.id, selections: [split], keys: [key('dex'), key('con')] },
+    ] }, owner.token).expect(400);
     expect(await read()).toEqual(first);
     await take(first, single, [key('str')]).expect(200);
     const taken = await read();
@@ -1483,6 +1487,28 @@ describe('one ability award per feat and owner', () => {
     expect(after.build.features[0].source.applied ?? []).toEqual([]);
     expect(after.build.saves.str?.rank).toBe('none');
     expect(after.build.saves.wis?.rank).toBe('proficient');
+  });
+
+  test('Potent Dragonmark checks the visible mark by ID, including a choice whose source was hidden after preview', async () => {
+    const { create, read, save, owner, hide } = await setup();
+    const mark = await create({ kind: 'feat', name: 'Mark of Healing', description: 'Healing.', families: ['D'],
+      choices: [{ key: 'casting', label: 'Casting', kind: 'ability', context: 'spellcasting', count: 1, values }] });
+    const potent = await create({ kind: 'feat', name: 'Potent Dragonmark', description: 'Increase.',
+      choices: [{ key: 'dragonmark-ability', kind: 'ability', count: 1, label: 'Increase', values, ceiling: 20 }] });
+    const first = await read();
+    await save({ expectedRevision: 0, build: { ...first.build, features: [feat(mark, [{ ...boost(['wis']), key: 'casting' }])] },
+      entity: { abilityScores: scores } }, owner.token).expect(200);
+    const held = await read();
+    const take = (key: string) => save({ expectedRevision: held.revisions.build, build: held.build,
+      acquire: [{ optionId: potent.id, selections: [{ ...boost([key]), key: 'dragonmark-ability' }],
+        keys: [`${potent.id}:feature:${potent.id}`, `${potent.id}:abilityIncrease:choice.dragonmark-ability.${key}`] }] }, owner.token);
+    await take('str').expect(400);
+    await hide(mark.id);
+    await take('wis').expect(400);
+    await hide(mark.id, false);
+    expect((await read()).entity.abilityScores).toEqual(scores);
+    await take('wis').expect(200);
+    expect((await read()).entity.abilityScores.wis).toBe(14);
   });
 
   test('Undo of level 4 persists the change plan once and leaves separately held save proficiency', async () => {

@@ -185,7 +185,8 @@ export class BuildResolver {
   /** Training this save's acquisitions applied (`pcTrainingMark`), and the owners they acquired into. */
   private readonly appliedTraining = new Set<string>();
   private readonly acquired = new Set<PcOriginRef>();
-  private readonly awarded = new Set<PcOriginRef>();
+  /** One distribution per answer across all requests in this save, even when an earlier request created the feat. */
+  private readonly awarded = new Map<PcOriginRef, Map<string, PcFeatureChoice>>();
 
   constructor(private readonly connection: PoolConnection, private readonly viewer: PcSheetViewer) {}
 
@@ -613,18 +614,18 @@ export class BuildResolver {
     const taken = this.takenAnswers(option, owner);
     const featureAt = owner?.startsWith("feature:") ? build.features.findIndex(candidate => `feature:${candidate.id}` === owner) : -1;
     const answers = featureAt >= 0 ? build.features[featureAt].choices : selections ?? [];
-    const changed = answers.filter(answer => pcAbilityAward(option, answer.key) && !taken.some(old => samePcJson(old, answer)));
+    const awards = answers.filter(answer => pcAbilityAward(option, answer.key));
+    const previous = owner && this.awarded.get(owner);
+    const changed = awards.filter(answer => {
+      const earlier = previous?.get(answer.key);
+      if (earlier && !samePcJson(earlier, answer)) throw issue("selections", "Choose one distribution per award.");
+      return !earlier && !taken.some(old => samePcJson(old, answer));
+    });
     let entity = state.entity;
-    if (owner && answers.some(answer => pcAbilityAward(option, answer.key))) {
-      if (this.awarded.has(owner) && answers.some(answer => pcAbilityAward(option, answer.key) && !this.currentAnswer(state.build, owner, answer))) {
-        throw issue("selections", "Choose one distribution per award.");
-      }
+    if (owner && changed.length) {
       const replaced = taken.filter(old => changed.some(answer => old.key === answer.key));
       const origin = pcOriginAt(build, owner);
-      if (origin && replaced.length && !this.awarded.has(owner)) {
-        ({ build, entity } = pcReleaseAbilityAnswers({ build, entity }, owner, origin, option, replaced));
-      }
-      this.awarded.add(owner);
+      if (origin && replaced.length) ({ build, entity } = pcReleaseAbilityAnswers({ build, entity }, owner, origin, option, replaced));
     }
     const options = new Map<number, PcCatalogOptionDetail>();
     for (const id of pcDragonmarkSources(option, build)) {
@@ -693,6 +694,14 @@ export class BuildResolver {
       const identity = pcTrainingMark(line.apply);
       if (identity !== undefined) this.appliedTraining.add(identity);
     });
+    if (awards.length) {
+      const ref = owner ?? pcAcquireOwner(option, { build: applied.build });
+      if (ref) {
+        const recorded = previous ?? new Map<string, PcFeatureChoice>();
+        awards.forEach(answer => recorded.set(answer.key, answer));
+        this.awarded.set(ref, recorded);
+      }
+    }
     if (owner) this.acquired.add(owner);
     const before = new Set(build.features.map(feature => feature.id));
     applied.build.features.forEach(feature => {
@@ -871,10 +880,6 @@ export class BuildResolver {
     }
     if (!released) return held;
     return kept ? pcWithReleasedLines(held, { lines, marks, retained, option }) : "retake";
-  }
-
-  private currentAnswer(build: PcBuild, owner: PcOriginRef, answer: PcFeatureChoice) {
-    return pcTrainingOwners(build).find(entry => entry.ref === owner)?.selections.some(entry => samePcJson(entry, answer));
   }
 
   /** A direct feature removal sends no score patch. Change plans send scores with those points already deducted. */

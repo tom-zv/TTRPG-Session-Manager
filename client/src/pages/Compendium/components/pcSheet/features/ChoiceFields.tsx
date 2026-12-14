@@ -1,3 +1,9 @@
+import { useContext, useState } from "react";
+import { pcDragonmarkSources, pcAcquireChoices } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { pcHoldsTraining } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { PcSheetAdapterContext } from "../adapter.js";
+import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
 import { ChoiceChooser } from "./choosers/ChoiceChooser.js";
@@ -108,7 +114,7 @@ type ChoiceFieldsProps = {
   /** The character's scores before these choices, so ability tiles show what they become. */
   scores?: Partial<Record<PcAbility, number>>;
   /** The option the choices are on (`ChoiceChooser`'s `owner`). */
-  owner?: Pick<PcCatalogOptionDetail, "references">;
+  owner?: PcCatalogOptionDetail;
 };
 
 /**
@@ -116,6 +122,23 @@ type ChoiceFieldsProps = {
  * presents them; the save's validators and the server decide what is accepted.
  */
 export function ChoiceFields({ definitions, value, onChange, errors = {}, scores, owner }: ChoiceFieldsProps) {
+  const sheet = useContext(PcSheetAdapterContext)?.sheet;
+  const catalog = usePcCatalogAdapter();
+  const [initial] = useState(value);
+  // Feature editors receive the raw definitions. A held answer stays selectable when editing its own award.
+  const sources = owner && sheet ? pcDragonmarkSources(owner, sheet.build) : [];
+  const details = catalog?.useDetails(sources);
+  const eligible = (choice: PcCatalogChoice): PcCatalogChoice => {
+    if (!sheet || choice.kind !== "ability") return choice;
+    if (choice.key === "dragonmark-ability" && owner && choice.values.length > 1) {
+      const choices = pcAcquireChoices(owner, { build: sheet.build, characterLevel: pcTotalLevel(sheet.build), options: details?.options });
+      return choices.find(entry => entry.key === choice.key) ?? choice;
+    }
+    if (choice.linkedSave !== "untrained") return choice;
+    const original = initial[choice.key];
+    return { ...choice, values: choice.values.filter(entry => !pcHoldsTraining(sheet.build, "save", entry.value)
+      || (!original?.dirty && original?.picks.some(pick => pick.key === entry.value))) };
+  };
   if (definitions.length === 0) return null;
   return (
     <div className={styles.choices}>
@@ -130,7 +153,7 @@ export function ChoiceFields({ definitions, value, onChange, errors = {}, scores
               {definition.level !== undefined && <span className={styles.muted}> · level {definition.level}</span>}
             </legend>
             <ChoiceChooser
-              definition={definition}
+              definition={eligible(definition)}
               draft={value[definition.key] ?? { picks: [] }}
               onChange={(draft: ChoiceDraft) => onChange({ ...value, [definition.key]: { ...draft, dirty: true } })}
               error={error}
