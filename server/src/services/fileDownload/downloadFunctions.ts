@@ -13,6 +13,7 @@ import fileModel from "src/api/audio/files/fileModel.js";
 import fileService from "../../api/audio/files/fileService.js";
 import { toRelativePath } from "../../utils/path-utils.js";
 import { publishStagedAudio } from "src/api/audio/files/publishAudioFile.js";
+import libraryLockModel from "src/api/audio/libraryLockModel.js";
 import { ProgressMessage, ItemErrorMessage, MetadataMessage } from "./types.js";
 import { AudioType } from "shared/audio/types.js";
 
@@ -74,30 +75,31 @@ async function ingestDownloadedAudio(
   // Copy across filesystems under a non-audio extension, then atomically publish
   // a hard link in the same directory. Scans only see complete audio files.
   const pendingPath = path.join(folderPath, ".download-" + randomUUID() + ".part");
-  let filepath: string;
-  let storedName: string;
-  try {
-    await fs.promises.copyFile(sourcePath, pendingPath, fs.constants.COPYFILE_EXCL);
-    ({ filepath, storedName } = await publishStagedAudio(pendingPath, folderPath, stem, extension));
-  } finally {
-    await fs.promises.rm(pendingPath, { force: true });
-  }
-
   let insertId: number;
   try {
-    const result = await fileService.insertAudioFiles([{
-      name: storedName,
-      rel_path: toRelativePath(filepath),
-      url: fileData.url,
-      folder_id: fileData.folder_id,
-      duration: duration !== undefined && Number.isFinite(duration) ? duration : null,
-      audio_type: fileData.audio_type,
-    }]);
-    insertId = result.insertId;
-  } catch (error) {
-    // This path belongs exclusively to this download; existing files stay intact.
-    await fs.promises.rm(filepath, { force: true });
-    throw error;
+    await fs.promises.copyFile(sourcePath, pendingPath, fs.constants.COPYFILE_EXCL);
+    // Only the publish and its row hold the library lock, never the transfer: a scan must not
+    // see the published name before its row exists and insert a second row for it.
+    insertId = await libraryLockModel.withLibraryLock(async () => {
+      const { filepath, storedName } = await publishStagedAudio(pendingPath, folderPath, stem, extension);
+      try {
+        const result = await fileService.insertAudioFiles([{
+          name: storedName,
+          rel_path: toRelativePath(filepath),
+          url: fileData.url,
+          folder_id: fileData.folder_id,
+          duration: duration !== undefined && Number.isFinite(duration) ? duration : null,
+          audio_type: fileData.audio_type,
+        }]);
+        return result.insertId;
+      } catch (error) {
+        // This path belongs exclusively to this download; existing files stay intact.
+        await fs.promises.rm(filepath, { force: true });
+        throw error;
+      }
+    });
+  } finally {
+    await fs.promises.rm(pendingPath, { force: true });
   }
 
   const file = await fileModel.getAudioFile(insertId);

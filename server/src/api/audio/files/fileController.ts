@@ -2,6 +2,7 @@ import fileService from "./fileService.js";
 import { Request, Response, NextFunction } from "express";
 import { isAudioFile, syncAudioLibrary } from "./fileScanner.js";
 import { publishStagedAudio } from "./publishAudioFile.js";
+import libraryLockModel from "../libraryLockModel.js";
 import { toRelativePath } from "../../../utils/path-utils.js";
 import { audioFileToDTO } from "../audioTransformer.js";
 import fs from "fs";
@@ -92,6 +93,10 @@ export const uploadAudioFiles = async (
   // Multer staged each file in its target folder as `.upload-<uuid>.part`.
   const files = (req.files ?? []) as Express.Multer.File[];
   const published: string[] = [];
+  // These names belong to this request alone; files that were already there stay intact.
+  const removePublished = async () => {
+    await Promise.all(published.splice(0).map((filepath) => fs.promises.rm(filepath, { force: true })));
+  };
   try {
     if (files.length === 0) {
       throw new ValidationError("No audio files uploaded");
@@ -112,37 +117,45 @@ export const uploadAudioFiles = async (
       throw new ValidationError(`Unsupported audio file extension: ${unsupported.originalname}`);
     }
 
-    const filesData = [];
-    for (const file of files) {
-      const { filepath, storedName } = await publishStagedAudio(
-        file.path,
-        file.destination,
-        customName || path.parse(file.originalname).name,
-        path.extname(file.originalname).toLowerCase()
-      );
-      published.push(filepath);
+    // Publish and insert (or remove what was published) under the library lock, so a scan never
+    // sees a published file without its row and inserts a second row for it.
+    await libraryLockModel.withLibraryLock(async () => {
+      try {
+        const filesData = [];
+        for (const file of files) {
+          const { filepath, storedName } = await publishStagedAudio(
+            file.path,
+            file.destination,
+            customName || path.parse(file.originalname).name,
+            path.extname(file.originalname).toLowerCase()
+          );
+          published.push(filepath);
 
-      // A file without readable metadata is still stored; its length stays unknown.
-      const duration = await mm.parseFile(filepath)
-        .then((meta) => meta.format?.duration ?? null)
-        .catch(() => null);
+          // A file without readable metadata is still stored; its length stays unknown.
+          const duration = await mm.parseFile(filepath)
+            .then((meta) => meta.format?.duration ?? null)
+            .catch(() => null);
 
-      filesData.push({
-        name: storedName,
-        rel_path: toRelativePath(filepath),
-        url: url ?? null,
-        folder_id,
-        duration,
-        // Left out, the file takes its folder's type.
-        audio_type: audioType,
-      });
-    }
+          filesData.push({
+            name: storedName,
+            rel_path: toRelativePath(filepath),
+            url: url ?? null,
+            folder_id,
+            duration,
+            // Left out, the file takes its folder's type.
+            audio_type: audioType,
+          });
+        }
 
-    await fileService.insertAudioFiles(filesData);
+        await fileService.insertAudioFiles(filesData);
+      } catch (error) {
+        await removePublished();
+        throw error;
+      }
+    });
     return res.status(201).json();
   } catch (error) {
-    // These names belong to this request alone; files that were already there stay intact.
-    await Promise.all(published.map((filepath) => fs.promises.rm(filepath, { force: true })));
+    await removePublished();
     next(error);
   } finally {
     await Promise.all(files.map((file) => fs.promises.rm(file.path, { force: true })));
@@ -353,7 +366,7 @@ export const deleteAudioFiles = async (
  * Scan the file system to synchronize audio library
  * @route POST /api/audio/files/scan
  * 
- * @returns {Object} 200 - { filesAdded, filesDeleted, foldersAdded, foldersDeleted, skipped }
+ * @returns {Object} 200 - { filesAdded, filesDeleted, filesMoved, foldersAdded, foldersDeleted, skipped }
  * @throws {Error} 500 - Server error during scan
  */
 export const scan = async (

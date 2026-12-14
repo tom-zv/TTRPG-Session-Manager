@@ -10,6 +10,7 @@ const sourceRoot = compiled ? "../../dist/server/src/" : "../../src/";
 const { audioPool } = await import(new URL(sourceRoot + "db.js", import.meta.url).href);
 const { default: fileService } = await import(new URL(sourceRoot + "api/audio/files/fileService.js", import.meta.url).href);
 const { default: fileModel } = await import(new URL(sourceRoot + "api/audio/files/fileModel.js", import.meta.url).href);
+const { default: libraryLockModel } = await import(new URL(sourceRoot + "api/audio/libraryLockModel.js", import.meta.url).href);
 let recordId = 0;
 const records = new Map();
 
@@ -28,6 +29,8 @@ mock.method(fileService, "insertAudioFiles", async (files) => {
   return { insertId: id, affectedRows: 1 };
 });
 mock.method(fileModel, "getAudioFile", async (id) => records.get(id));
+// The named lock needs a database connection; these workers run without one.
+mock.method(libraryLockModel, "withLibraryLock", async (task) => task());
 mock.method(globalThis, "fetch", async () => new globalThis.Response("fixture audio", {
   headers: { "content-type": "audio/mpeg" },
 }));

@@ -18,6 +18,7 @@ import { toRelativePath } from "src/utils/path-utils.js";
 import * as mm from "music-metadata";
 import fileModel, { FileInsertData } from "src/api/audio/files/fileModel.js";
 import folderModel from "src/api/audio/folders/folderModel.js";
+import libraryLockModel from "src/api/audio/libraryLockModel.js";
 import { PoolConnection } from "mysql2/promise";
 
 interface ExistingFileInfo extends AudioFileDB {
@@ -52,18 +53,29 @@ export function isAudioFile(filename: string): boolean {
   return AUDIO_EXTENSIONS.includes(ext);
 }
 
-/**
- * Scans the audio library directory for new audio files and updates the database accordingly.
- * @returns A summary of operations performed
- */
-export async function syncAudioLibrary(): Promise<{
+/** The answer of `POST /api/audio/files/scan`. */
+export interface ScanResult {
   filesAdded: number;
   filesDeleted: number;
+  /** Rows whose file was found at a new path; they keep their id and memberships. */
+  filesMoved: number;
   foldersAdded: number;
   foldersDeleted: number;
   /** Files left out because their path is too long to store. */
   skipped: string[];
-}> {
+}
+
+/**
+ * Scans the audio library directory for new audio files and updates the database accordingly.
+ * Runs under the library lock, so an upload, rename or download cannot change the library between
+ * the scan's reads and its writes, and a second scan waits and then sees this one's result.
+ * @returns A summary of operations performed
+ */
+export async function syncAudioLibrary(): Promise<ScanResult> {
+  return libraryLockModel.withLibraryLock(scanLibrary);
+}
+
+async function scanLibrary(): Promise<ScanResult> {
   // Build maps of the folders and files the database already has
   const pathToExistingFolderMap = await buildPathToFolderMap();
 
@@ -74,7 +86,7 @@ export async function syncAudioLibrary(): Promise<{
       .map((file) => [file.rel_path!, { ...file, found: false }])
   );
 
-  // Inserts and deletes share one transaction: a failed scan changes nothing.
+  // Inserts, moves and deletes share one transaction: a failed scan changes nothing.
   return withTransaction(audioPool, async (connection) => {
     const { fileInsertArray: fileArray, foldersAdded, skipped } = await scanFsAndBuildInsertArray(
       serverConfig.audioDir,
@@ -83,15 +95,28 @@ export async function syncAudioLibrary(): Promise<{
       connection
     );
 
+    const newFiles = fileArray.length > 0 ? await fetchFileDurations(fileArray) : [];
+    const missingFiles = Array.from(pathToExistingFileMap.values()).filter((file) => !file.found);
+
+    // A missing row and a new file that are the same file keep the row (see pairMovedFiles).
+    const moves = pairMovedFiles(missingFiles, newFiles);
+    const movedRows = new Set(moves.map(({ file }) => file));
+    const movedTargets = new Set(moves.map(({ target }) => target));
+
     let filesAdded = 0;
-    if (fileArray.length > 0) {
-      const fileInsertArray = await fetchFileDurations(fileArray);
+    const fileInsertArray = newFiles.filter((file) => !movedTargets.has(file));
+    if (fileInsertArray.length > 0) {
       filesAdded = (await insertAudioFiles(fileInsertArray, connection)).affectedRows;
     }
 
+    // Before the deletes: a moved row may leave a folder that is deleted below.
+    for (const { file, target } of moves) {
+      await fileModel.moveAudioFile(file.id, target.rel_path!, target.folder_id, connection);
+    }
+
     // Delete the rows whose path was not seen, files before folders (see library.md).
-    const filesToDelete = Array.from(pathToExistingFileMap.values())
-      .filter((file) => !file.found)
+    const filesToDelete = missingFiles
+      .filter((file) => !movedRows.has(file))
       .map((file) => file.id);
     const foldersToDelete = Array.from(pathToExistingFolderMap.values())
       .filter((folder) => !folder.found)
@@ -100,8 +125,48 @@ export async function syncAudioLibrary(): Promise<{
     const { deletedCount: filesDeleted } = await fileModel.deleteAudioFiles(filesToDelete, connection);
     const { deletedCount: foldersDeleted } = await folderModel.deleteFolders(foldersToDelete, connection);
 
-    return { filesAdded, filesDeleted, foldersAdded, foldersDeleted, skipped };
+    return {
+      filesAdded, filesDeleted, filesMoved: moves.length, foldersAdded, foldersDeleted, skipped,
+    };
   });
+}
+
+/**
+ * Pair rows whose file is missing with new files that are the same file moved on disk: equal file
+ * name (basename, exact) and equal duration in whole seconds (the column is an INT), both known.
+ * Only one-to-one matches pair; with two candidates on either side nothing is paired, because
+ * picking one could give a row (and its collection memberships) to the wrong file.
+ */
+export function pairMovedFiles(
+  missingFiles: AudioFileDB[],
+  newFiles: FileInsertData[]
+): { file: AudioFileDB; target: FileInsertData }[] {
+  const keyOf = (relPath: string | null, duration: number | null | undefined) =>
+    relPath && duration != null && Number.isFinite(duration)
+      ? `${Math.round(duration)}/${path.posix.basename(relPath.replaceAll(path.sep, "/"))}`
+      : null;
+
+  const group = <T>(items: T[], key: (item: T) => string | null) => {
+    const groups = new Map<string, T[]>();
+    for (const item of items) {
+      const itemKey = key(item);
+      if (itemKey === null) continue;
+      groups.set(itemKey, [...(groups.get(itemKey) ?? []), item]);
+    }
+    return groups;
+  };
+
+  const missingByKey = group(missingFiles, (file) => keyOf(file.rel_path, file.duration));
+  const newByKey = group(newFiles, (file) => keyOf(file.rel_path, file.duration));
+
+  const pairs: { file: AudioFileDB; target: FileInsertData }[] = [];
+  for (const [key, missing] of missingByKey) {
+    const found = newByKey.get(key);
+    if (missing.length === 1 && found?.length === 1) {
+      pairs.push({ file: missing[0], target: found[0] });
+    }
+  }
+  return pairs;
 }
 
 /**

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { afterEach, beforeEach, vi, test } from "vitest";
 import ytDlp from "yt-dlp-exec";
 import fileService from "../../../src/api/audio/files/fileService.js";
 import fileModel from "../../../src/api/audio/files/fileModel.js";
+import libraryLockModel from "../../../src/api/audio/libraryLockModel.js";
 import { audioPool } from "../../../src/db.js";
 import { getFolderPath } from "../../../src/api/audio/folders/folderModel.js";
 import { downloadAudioUrls } from "../../../src/api/audio/files/fileController.js";
@@ -20,6 +22,8 @@ import {
 import type { AudioFileDB } from "../../../src/api/audio/types.js";
 
 let directory: string;
+let libraryRoot: string;
+const originalLibrary = { publicDir: serverConfig.publicDir, audioDir: serverConfig.audioDir };
 let records: AudioFileDB[];
 let stagedDirectories: Set<string>;
 const request = { name: "", url: "https://example.com/audio.wav?token=123", folder_id: 5 };
@@ -43,8 +47,13 @@ export function wavData(): Buffer<ArrayBuffer> {
 }
 
 beforeEach(async () => {
+  // A temp library root, as TTRPG_PUBLIC_DIR would give: nothing here writes to a real library.
+  libraryRoot = await fs.mkdtemp(path.join(tmpdir(), "ttrpg-public-"));
+  Object.assign(serverConfig, { publicDir: libraryRoot, audioDir: path.join(libraryRoot, "audio") });
   await fs.mkdir(serverConfig.audioDir, { recursive: true });
   directory = await fs.mkdtemp(path.join(serverConfig.audioDir, "download-test-"));
+  // The named lock needs a database connection; these tests run without one.
+  vi.spyOn(libraryLockModel, "withLibraryLock").mockImplementation(async (task) => task());
   records = [];
   stagedDirectories = new Set();
   const mkdtemp = fs.mkdtemp;
@@ -66,7 +75,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  await fs.rm(directory, { recursive: true, force: true });
+  await fs.rm(libraryRoot, { recursive: true, force: true });
+  Object.assign(serverConfig, originalLibrary);
   for (const stagedDirectory of stagedDirectories) {
     await assert.rejects(fs.access(stagedDirectory), { code: "ENOENT" });
   }

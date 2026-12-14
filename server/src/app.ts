@@ -105,9 +105,9 @@ export function createApp() {
 
   // Static File Serving
   // -----------------
-  // Serve static audiofiles from the public directory
-  app.use('/audio', express.static(path.join(serverConfig.rootDir, 'public/audio')));
-  app.use('/images', express.static(path.join(serverConfig.rootDir, 'public/images')));
+  // Serve static audiofiles from the public directory (TTRPG_PUBLIC_DIR when set)
+  app.use('/audio', express.static(serverConfig.audioDir));
+  app.use('/images', express.static(path.join(serverConfig.publicDir, 'images')));
 
   // API Routes
   // ---------

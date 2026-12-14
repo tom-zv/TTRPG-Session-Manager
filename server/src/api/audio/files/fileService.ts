@@ -7,6 +7,7 @@ import { toAbsolutePath, toRelativePath } from "../../../utils/path-utils.js";
 import { NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { PoolConnection } from "mysql2/promise";
 import { sanitizeName } from "../../../utils/file-utils.js";
+import libraryLockModel from "../libraryLockModel.js";
 
 export async function getAllAudioFiles(): Promise<AudioFileDB[]> {
   return await fileModel.getAllAudioFiles();
@@ -63,14 +64,18 @@ export async function insertAudioFiles(
   };
 }
 
-export async function updateAudioFile(
-  fileId: number,
-  params: {
-    name?: string;
-    rel_path?: string;
-    url?: string;
-  }
-): Promise<AudioFileDB> {
+type AudioFileUpdate = {
+  name?: string;
+  rel_path?: string;
+  url?: string;
+};
+
+/** A rename moves the file on disk, so the whole edit runs under the library lock. */
+export async function updateAudioFile(fileId: number, params: AudioFileUpdate): Promise<AudioFileDB> {
+  return libraryLockModel.withLibraryLock(() => updateAudioFileLocked(fileId, params));
+}
+
+async function updateAudioFileLocked(fileId: number, params: AudioFileUpdate): Promise<AudioFileDB> {
   const audioFileParams: { name?: string; rel_path?: string; url?: string | null } = {};
   let originalPath: string | undefined;
   let renamedPath: string | undefined;
@@ -154,7 +159,13 @@ export async function updateAudioFile(
   return getAudioFile(fileId);
 }
 
-export async function deleteAudioFiles(fileIds: number[]): Promise<{ success: boolean, deletedCount: number, errors?: string[] }> {
+type DeleteFilesResult = { success: boolean, deletedCount: number, errors?: string[] };
+
+export async function deleteAudioFiles(fileIds: number[]): Promise<DeleteFilesResult> {
+  return libraryLockModel.withLibraryLock(() => deleteAudioFilesLocked(fileIds));
+}
+
+async function deleteAudioFilesLocked(fileIds: number[]): Promise<DeleteFilesResult> {
   const errors: string[] = [];
   const filesToDelete: string[] = [];
   

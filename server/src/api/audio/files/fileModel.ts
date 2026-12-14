@@ -1,4 +1,4 @@
-import { audioPool } from "../../../db.js";
+import { audioPool, type SqlExecutor } from "../../../db.js";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { AudioFileDB } from "../types.js";
 import { PoolConnection } from "mysql2/promise";
@@ -101,6 +101,20 @@ export async function updateAudioFile(
   return (result as ResultSetHeader).affectedRows || 0;
 }
 
+/** Point a row at its file's new place; name, type, url and memberships stay. */
+export async function moveAudioFile(
+  fileId: number,
+  relPath: string,
+  folderId: number,
+  executor: SqlExecutor = audioPool
+): Promise<number> {
+  const [result] = await executor.execute<ResultSetHeader>(
+    "UPDATE files SET rel_path = ?, folder_id = ? WHERE id = ?",
+    [relPath, folderId, fileId]
+  );
+  return result.affectedRows;
+}
+
 export async function deleteAudioFiles(
   fileIds: number[],
   connection?: PoolConnection
@@ -123,5 +137,6 @@ export default {
   getAudioFile,
   insertAudioFiles,
   updateAudioFile,
+  moveAudioFile,
   deleteAudioFiles,
 };

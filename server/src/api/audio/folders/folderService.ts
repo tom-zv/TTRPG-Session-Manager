@@ -4,6 +4,8 @@ import fs from "fs/promises";
 import { toAbsolutePath } from "../../../utils/path-utils.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import { FOLDERS } from "./constants.js";
+import libraryLockModel from "../libraryLockModel.js";
+import { isDuplicateEntryError } from "../../../db.js";
 
 export async function getAllFolders(): Promise<FolderDB[]> {
   return await folderModel.getAllFolders();
@@ -27,12 +29,33 @@ function assertFolderName(name: string): void {
   }
 }
 
+/** `uq_folders_parent_name` is the backstop for the sibling checks below, which the lock makes reliable. */
+async function refuseDuplicateName<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if (isDuplicateEntryError(error)) throw new ValidationError(DUPLICATE_FOLDER_NAME);
+    throw error;
+  }
+}
+
+const DUPLICATE_FOLDER_NAME = "A folder with this name already exists";
+
+/** Creates the row and its directory under the library lock, so a scan cannot add the same folder. */
 export async function createFolder(
   name: string,
   parentFolderId?: number,
   folderType?: string
 ): Promise<FolderDB | null> {
   assertFolderName(name);
+  return libraryLockModel.withLibraryLock(() => createFolderLocked(name, parentFolderId, folderType));
+}
+
+async function createFolderLocked(
+  name: string,
+  parentFolderId?: number,
+  folderType?: string
+): Promise<FolderDB | null> {
 
   const type = folderType || "any";
   const parent_id = parentFolderId === undefined ? FOLDERS.ROOT : parentFolderId;
@@ -40,11 +63,11 @@ export async function createFolder(
   // Two rows with one name under one parent would both stand for the same directory.
   const siblings = await folderModel.getSubFolders(parent_id);
   if (siblings.some((sibling) => sibling.name === name)) {
-    throw new ValidationError("A folder with this name already exists");
+    throw new ValidationError(DUPLICATE_FOLDER_NAME);
   }
 
   // Create database record
-  const insertId = await folderModel.createFolder({ name, type, parent_id });
+  const insertId = await refuseDuplicateName(() => folderModel.createFolder({ name, type, parent_id }));
 
   if (!insertId) {
     return null;
@@ -68,14 +91,17 @@ export async function createFolder(
   return newFolder;
 }
 
-export async function deleteFolders(
-  folderIds: number[]
-): Promise<{ success: boolean; deletedCount: number; errors?: string[] }> {
+type DeleteFoldersResult = { success: boolean; deletedCount: number; errors?: string[] };
+
+export async function deleteFolders(folderIds: number[]): Promise<DeleteFoldersResult> {
   const seedIds: number[] = Object.values(FOLDERS);
   if (folderIds.some((id) => seedIds.includes(id))) {
     throw new ValidationError("The base library folders cannot be deleted");
   }
+  return libraryLockModel.withLibraryLock(() => deleteFoldersLocked(folderIds));
+}
 
+async function deleteFoldersLocked(folderIds: number[]): Promise<DeleteFoldersResult> {
   const errors: string[] = [];
 
   // Resolve the directories while the rows still exist. Child folders live inside them.
@@ -139,10 +165,20 @@ async function getAllChildFolders(folderId: number): Promise<FolderDB[]> {
 
 export async function updateFolder(id: number, name: string): Promise<FolderDB | null> {
   assertFolderName(name);
-  // Only update the name, not parent or type
-  const updated = await folderModel.updateFolder(id, name);
-  if (!updated) return null;
-  return await folderModel.getFolderById(id);
+  return libraryLockModel.withLibraryLock(async () => {
+    const folder = await folderModel.getFolderById(id);
+    if (!folder) return null;
+    if (folder.parent_id !== null) {
+      const siblings = await folderModel.getSubFolders(folder.parent_id);
+      if (siblings.some((sibling) => sibling.id !== id && sibling.name === name)) {
+        throw new ValidationError(DUPLICATE_FOLDER_NAME);
+      }
+    }
+    // Only update the name, not parent or type
+    const updated = await refuseDuplicateName(() => folderModel.updateFolder(id, name));
+    if (!updated) return null;
+    return await folderModel.getFolderById(id);
+  });
 }
 
 export default {
