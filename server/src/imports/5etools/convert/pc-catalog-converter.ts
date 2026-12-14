@@ -3,7 +3,7 @@ import {
   type PcCatalogChoice, type PcCatalogDefense, type PcCatalogEdition, type PcCatalogKind, type PcCatalogMetadata,
   type PcCatalogProficiency, type PcCatalogRelationKind, type PcCatalogResource, type PcCatalogSection,
   type PcCatalogEquipmentSuggestion, type PcCatalogSpellcastingRules, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogValue,
-  type PcProgressionTable,
+  type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcProgressionTable,
 } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
@@ -20,6 +20,7 @@ import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weapo
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
 import { consumption, resourceGrants } from "./resourceGrants.js";
+import { initiateWithSlot, spellEntries } from "./spellGrants.js";
 
 export interface PcCatalogInputs {
   classFiles: Array<{ file: string; data: unknown }>;
@@ -1124,63 +1125,98 @@ function suggestion(uid: string, defaultSource: "PHB" | "DMG"): PcCatalogSuggest
   return name ? { name, source: source || defaultSource, label } : undefined;
 }
 
-function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
-  const { row } = context;
-  const suggestions: PcCatalogSuggestion[] = [];
-  const groups = records(raw.additionalSpells);
-  const planar = row.content.metadata.groups?.some(group => group.id === "planar-infusion");
-  if (groups.length > 1 && !planar) {
-    context.unsupported("Alternative spell packages require their own variant or a manual selection.");
-    row.content.choices.push({ kind: "manual", key: "spell-package", label: "Spell package", text: "Choose a spell package from the option's rules." });
-  }
-  groups.forEach((group, index) => {
-    const groupName = text(group.name);
-    const ability = text(group.ability);
-    if (ability && groups.length === 1 && Object.hasOwn(ABILITY_NAMES, ability)) row.content.metadata.spellcastingAbility = ability;
-    if (isRecord(group.ability) && (groups.length === 1 || (planar && index === 0))) {
-      const values = valuesOf(strings(group.ability.choose).filter(value => Object.hasOwn(ABILITY_NAMES, value)), ABILITY_NAMES);
-      if (values.length) row.content.choices.push({ kind: "ability", key: "spellcasting-ability", label: "Spellcasting ability", count: 1, values, context: "spellcasting" });
-      else context.unsupported("Unsupported spellcasting ability choice.");
+function spellPackages(groups: UpstreamRecord[], { row, unsupported }: NormalizeContext): PcCatalogSpellGroup[] {
+  const { metadata, choices } = row.content;
+  // Scion already pairs each cantrip with its resistance under one Planar Infusion answer.
+  const planar = metadata.spellGroups;
+  const ids = new Set<string>();
+  const packages = groups.map((group, index): PcCatalogSpellGroup => {
+    const name = text(group.name);
+    const namedId = name && `spells-named-${pcTrainingKey(name)}`;
+    const id = namedId && !ids.has(namedId) ? namedId : `spells-${index + 1}`;
+    ids.add(id);
+    const label = name ?? `Spell package ${index + 1}`;
+    const branch = groups.length > 1 ? { groupId: "spell-package", alternativeId: id } : undefined;
+    const entry: PcCatalogSpellGroup = planar?.[index] ?? { id, label, ...(branch ? { branch } : {}) };
+    const ability = abilityCode(group.ability);
+    if (ability) {
+      entry.ability = ability;
+      if (groups.length === 1) metadata.spellcastingAbility = ability;
+    } else if (isRecord(group.ability)) {
+      const values = valuesOf(strings(group.ability.choose).filter(value => abilityCode(value)), ABILITY_NAMES);
+      if (values.length) {
+        const key = entry.branch ? `spellcasting-ability-${entry.id}` : "spellcasting-ability";
+        choices.push({ kind: "ability", key, label: "Spellcasting ability", count: 1, values, context: "spellcasting", branch: entry.branch });
+        entry.abilityChoiceKey = key;
+      } else unsupported("Unsupported spellcasting ability choice.");
     }
+    return entry;
+  });
+  if (packages.length > 1 && !planar) {
+    const alternatives = packages.map(({ id, label }) => ({ id, label }));
+    (metadata.groups ??= []).push({ id: "spell-package", label: "Spell package", alternatives });
+  }
+  metadata.spellGroups = packages;
+  return packages;
+}
+
+function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
+  const { row, unsupported } = context;
+  const groups = records(raw.additionalSpells);
+  if (!groups.length) return;
+  const packages = spellPackages(groups, context);
+  const suggestions: PcCatalogSuggestion[] = [];
+  const basis = CLASS_KINDS.some(kind => kind === row.kind) ? "classLevel" : "characterLevel";
+  groups.forEach((group, index) => {
+    const { id: groupId, label, branch } = packages[index];
+    const groupName = branch ? label : text(group.name);
+    let sharedUses: number | undefined;
     for (const mode of ["known", "innate", "prepared", "expanded"] as const) {
       const levels = group[mode];
       if (!isRecord(levels)) continue;
       for (const [atLevel, entry] of Object.entries(levels)) {
         const level = /^\d+$/.test(atLevel) ? integer(Number(atLevel), 1, 20) : undefined;
-        const visit = (value: unknown, path: string) => {
+        if (atLevel !== "_" && !level) {
+          unsupported("Spell grant uses a slot-level or special unlock.");
+          // A slot-level gate is not a class or character level. Never make it an immediate grant.
+          if (mode !== "expanded") continue;
+        }
+        for (const { value, path, daily } of spellEntries(entry, unsupported)) {
+          const spellGrant: PcCatalogSpellGrant = { groupId, ...(level ? { levelBasis: basis } : {}) };
+          if (daily && mode !== "expanded") {
+            if (daily.per === "group") {
+              if (sharedUses !== undefined && sharedUses !== daily.uses) {
+                context.invalid("Shared daily spell allowances disagree.");
+                continue;
+              }
+              sharedUses = daily.uses;
+            }
+            spellGrant.daily = daily;
+            spellGrant.withSlot = false;
+          }
           if (typeof value === "string") {
             const spell = suggestion(value, "PHB");
-            const packageId = planar && row.content.metadata.spellGroups?.find(entry => entry.label === groupName)?.id;
-            if (spell) suggestions.push({ ...spell, group: groupName, level, mode, ...(packageId ? { spellGrant: { groupId: packageId } } : {}) });
-          } else if (Array.isArray(value)) {
-            value.forEach((child, position) => visit(child, `${path}-${position + 1}`));
-          } else if (isRecord(value)) {
-            if (value.choose !== undefined || value.all !== undefined) {
-              if (groups.length > 1) return;
-              // `expanded` + `all` widens the class's own spell list (Magical Secrets); it is not a pick.
-              if (mode === "expanded" && value.choose === undefined) {
-                context.unsupported("Spell list expansion is not imported.");
-                return;
-              }
-              if (level === undefined && atLevel !== "_") {
-                context.unsupported("Spell choice has no class level.");
-                return;
-              }
-              const expression = text(value.choose);
-              const filter = expression ? spellFilter(expression) : undefined;
-              const key = `spells-${index + 1}-${mode}-${atLevel}${path}`;
-              if (filter) row.content.choices.push({ kind: "spell", key, label: "Choose spells", count: integer(value.count) ?? 1, filter, level });
-              else {
-                row.content.choices.push({ kind: "manual", key, label: "Choose spells", text: "Use the spell selection rules in this option.", level });
-                context.unsupported("Unsupported spell grant or filter.");
-              }
-              return;
-            }
-            for (const [childKey, child] of Object.entries(value)) visit(child, `${path}-${childKey}`);
+            if (spell) suggestions.push({ ...spell, group: groupName, level, mode, spellGrant });
+            continue;
           }
-        };
-        if (atLevel !== "_" && level === undefined) context.unsupported("Spell grant uses a slot-level or special unlock.");
-        visit(entry, "");
+          if (mode === "expanded" && value.choose === undefined) {
+            unsupported("Spell list expansion is not imported.");
+            continue;
+          }
+          const expression = text(value.choose);
+          const filter = expression ? spellFilter(expression) : undefined;
+          const count = value.count === undefined ? 1 : integer(value.count, 1, PC_CATALOG_LIMITS.entries);
+          const key = `${groupId}-${mode}-${atLevel}${path}`;
+          if (filter && count) {
+            if (daily && mode !== "expanded" && groups.length === 1 && atLevel === "_") {
+              spellGrant.withSlot = initiateWithSlot(row.key, mode, filter, count, daily);
+            }
+            row.content.choices.push({ kind: "spell", key, label: "Choose spells", count, filter, level, mode, branch, spellGrant });
+          } else {
+            row.content.choices.push({ kind: "manual", key, label: "Choose spells", text: "Use the spell selection rules in this option.", level, branch });
+            unsupported("Unsupported spell grant or filter.");
+          }
+        }
       }
     }
   });
@@ -1931,9 +1967,27 @@ function stripLineageSpeciesGrants(
       keptRefs.push(ref);
     }
 
-    const keptChoices = row.content.choices.flatMap((choice): PcCatalogStoredChoice[] => {
+    // A lineage inherits whole spell packages as well as individual spells. A surviving
+    // pick or suggestion still needs its local casting ability question.
+    const inheritedChoice = (choice: PcCatalogStoredChoice) => {
       const shape = choiceShape(choice, oldRefs);
-      if (ancestors.some(ancestor => ancestor.choices.some(other => sameJson(shape, choiceShape(other, ancestor.references))))) return [];
+      return ancestors.some(ancestor => ancestor.choices.some(other => sameJson(shape, choiceShape(other, ancestor.references))));
+    };
+    if (metadata.spellGroups) {
+      const kept = metadata.spellGroups.filter(group =>
+        metadata.spellSuggestions?.some(spell => spell.spellGrant?.groupId === group.id)
+        || row.content.choices.some(choice => choice.kind === "spell" && choice.spellGrant?.groupId === group.id && !inheritedChoice(choice))
+        || !ancestors.some(ancestor => ancestor.metadata.spellGroups?.some(other => sameJson(group, other))));
+      if (kept.length) metadata.spellGroups = kept;
+      else delete metadata.spellGroups;
+      if (metadata.groups) {
+        const remaining = metadata.groups.filter(group => group.id !== "spell-package" || kept.length);
+        if (remaining.length) metadata.groups = remaining;
+        else delete metadata.groups;
+      }
+    }
+    const keptChoices = row.content.choices.flatMap((choice): PcCatalogStoredChoice[] => {
+      if (inheritedChoice(choice) && !metadata.spellGroups?.some(group => group.abilityChoiceKey === choice.key)) return [];
       if ("positions" in choice) {
         return [{ ...choice, positions: choice.positions.flatMap(index => indexMap.has(index) ? [indexMap.get(index)!] : []) }];
       }

@@ -78,6 +78,125 @@ describe("PC option import planning", () => {
     expect(unsupported).toContainEqual(expect.objectContaining({ label: blast.key, message: expect.stringContaining("@fancytag") }));
   });
 
+  test("only the selected XPHB Magic Initiate variant's daily level-one pick grants slot permission", () => {
+    const lists = ["Cleric", "Druid", "Wizard"];
+    const spells = (name: string, ability: unknown) => ({
+      name: `${name} Spells`, ability, known: { _: [{ choose: `level=0|class=${name}`, count: 2 }] },
+      innate: { _: { daily: { 1: [{ choose: `level=1|class=${name}` }] } } },
+    });
+    const current = lists.map(name => spells(name, { choose: ["int", "wis", "cha"] }));
+    const classic = Object.entries({ Bard: "cha", Cleric: "wis", Druid: "wis", Sorcerer: "cha", Warlock: "cha", Wizard: "int" });
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [
+        { name: "Magic Initiate", source: "XPHB", additionalSpells: current,
+          _versions: lists.map((name, i) => ({ name: `Magic Initiate; ${name}`, source: "XPHB", additionalSpells: [current[i]] })) },
+        { name: "Magic Initiate", source: "PHB", additionalSpells: classic.map(([name, ability]) => spells(name, ability)) },
+        { name: "Magic Initiate; Wizard", source: "HB", additionalSpells: [current[2]] },
+      ] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(invalid).toEqual([]);
+    const variants = rows.filter(row => row.source === "XPHB");
+    const parent = byName(variants, "Magic Initiate").content;
+    expect(parent.choices.map(choice => choice.kind)).toEqual(["variant"]);
+    expect(parent.metadata.spellGroups).toBeUndefined();
+    const daily = { uses: 1, per: "group", recovery: "long" };
+    for (const name of lists) {
+      const { choices, metadata } = byName(variants, `Magic Initiate – ${name}`).content;
+      const groupId = metadata.spellGroups?.[0].id;
+      expect(metadata.spellGroups).toMatchObject([{ abilityChoiceKey: "spellcasting-ability" }]);
+      expect(choices).toMatchObject([
+        { kind: "ability", key: "spellcasting-ability", values: [{ value: "int" }, { value: "wis" }, { value: "cha" }] },
+        { kind: "spell", count: 2, mode: "known", filter: { classes: [name], levels: [0] }, spellGrant: { groupId } },
+        { kind: "spell", count: 1, mode: "innate", filter: { classes: [name], levels: [1] }, spellGrant: { groupId, daily, withSlot: true } },
+      ]);
+      expect(choices[1]).not.toHaveProperty("spellGrant.withSlot");
+      expect(choices[1]).not.toHaveProperty("spellGrant.daily");
+    }
+    const original = byName(rows.filter(row => row.source === "PHB"), "Magic Initiate").content;
+    expect(original.metadata.groups?.[0].alternatives).toHaveLength(6);
+    expect(original.choices).toHaveLength(12);
+    for (const [name, ability] of classic) {
+      const group = original.metadata.spellGroups?.find(entry => entry.label === `${name} Spells`);
+      expect(group).toMatchObject({ ability, branch: { alternativeId: group?.id } });
+      expect(original.choices.filter(choice => choice.branch?.alternativeId === group?.id)).toMatchObject([
+        { count: 2, filter: { classes: [name], levels: [0] } },
+        { count: 1, filter: { classes: [name], levels: [1] }, spellGrant: { groupId: group?.id, daily, withSlot: false } },
+      ]);
+    }
+    expect(byName(rows.filter(row => row.source === "HB"), "Magic Initiate – Wizard").content.choices[2])
+      .toMatchObject({ spellGrant: { daily, withSlot: false } });
+  });
+
+  test("named and unnamed packages keep branch-local picks and separate shared and per-spell payments", () => {
+    const feat = { name: "Three Doors", source: "HB", additionalSpells: [
+      { name: "Dawn", ability: "wis", expanded: { 1: ["sunbeam"] } },
+      { ability: { choose: ["int", "cha"] }, innate: { 3: { daily: {
+        1: ["fog cloud", { choose: "level=1|class=Druid" }],
+        "1e": ["shield", { choose: "level=1|class=Wizard" }],
+      } } } },
+      { known: { _: ["light#c"] }, prepared: { 5: { daily: { "2e": ["darkness"] } } } },
+    ] };
+    const { rows } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), feats: { feat: [feat] } }, createSourceFilter({ only: ["HB"] }));
+    const { metadata, choices } = byName(rows, feat.name).content;
+    expect(validatePcCatalogOption({ kind: "feat", name: feat.name, description: "Choose one.", metadata, choices })).toMatchObject({ ok: true });
+    const groups = metadata.spellGroups ?? [];
+    expect(groups.map(group => group.label)).toEqual(["Dawn", "Spell package 2", "Spell package 3"]);
+    expect(metadata.groups).toEqual([{ id: "spell-package", label: "Spell package", alternatives: groups.map(({ id, label }) => ({ id, label })) }]);
+    const groupId = groups[1].id;
+    const branch = { groupId: "spell-package", alternativeId: groupId };
+    const shared = { groupId, levelBasis: "characterLevel", daily: { uses: 1, per: "group", recovery: "long" }, withSlot: false };
+    const each = { ...shared, daily: { ...shared.daily, per: "spell" } };
+    expect(groups[1]).toMatchObject({ branch, abilityChoiceKey: choices[0].key });
+    expect(choices).toMatchObject([
+      { kind: "ability", context: "spellcasting", branch },
+      { kind: "spell", branch, level: 3, mode: "innate", spellGrant: shared, filter: { classes: ["Druid"] } },
+      { kind: "spell", branch, level: 3, mode: "innate", spellGrant: each, filter: { classes: ["Wizard"] } },
+    ]);
+    expect(metadata.spellSuggestions).toMatchObject([
+      { name: "sunbeam", mode: "expanded", spellGrant: { groupId: groups[0].id } },
+      { name: "fog cloud", group: "Spell package 2", level: 3, spellGrant: shared },
+      { name: "shield", group: "Spell package 2", level: 3, spellGrant: each },
+      { name: "light", mode: "known", spellGrant: { groupId: groups[2].id } },
+      { name: "darkness", level: 5, mode: "prepared", spellGrant: { ...each, groupId: groups[2].id, daily: { ...each.daily, uses: 2 } } },
+    ]);
+    expect(metadata.spellSuggestions?.[0].spellGrant).toEqual({ groupId: groups[0].id, levelBasis: "characterLevel" });
+  });
+
+  test("a class gate never becomes an immediate grant, and malformed daily data never grants a use", () => {
+    const caster = { name: "Caller", source: "HB", additionalSpells: [{ innate: {
+      3: { daily: { 1: ["shield"], 0: ["slow"], "101e": ["blur"], pb: ["jump"] } },
+      21: ["darkness"], s1: ["light"], 5: { daily: { "1e": [{ choose: "level=2|class=Bard" }] } },
+    } }] };
+    const { rows, unsupported } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), classFiles: [{ file: "class/caller.json", data: { class: [caster] } }],
+    }, createSourceFilter({ only: ["HB"] }));
+    const { choices, metadata } = byName(rows, "Caller").content;
+    expect(metadata.spellSuggestions).toMatchObject([{ name: "shield", level: 3, spellGrant: { levelBasis: "classLevel", withSlot: false } }]);
+    expect(choices).toMatchObject([{ level: 5, spellGrant: { levelBasis: "classLevel", daily: { per: "spell" } } }]);
+    expect(unsupported).toContainEqual(expect.objectContaining({ label: "class:caller|hb", message: expect.stringContaining("daily") }));
+  });
+
+  test("a lineage drops inherited spell groups with their casting question, retaining the question for a new spell", () => {
+    const magic = { ability: { choose: ["int", "wis"] }, known: { 1: ["light#c"] } };
+    const lineage = { source: "HB", raceName: "Ancestor", raceSource: "HB" };
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), races: {
+        race: [{ name: "Ancestor", source: "HB", additionalSpells: [magic] }],
+        subrace: [
+          { ...lineage, name: "Day" },
+          { ...lineage, name: "Night", additionalSpells: [{ ...magic, innate: { 3: ["darkness"] } }] },
+        ],
+      },
+    }, createSourceFilter({ only: ["HB"] }));
+    const day = byName(rows, "Day").content;
+    expect(day.metadata.spellGroups).toBeUndefined();
+    expect(day.choices).toEqual([]);
+    const { metadata, choices } = byName(rows, "Night").content;
+    expect(metadata.spellSuggestions).toMatchObject([{ name: "darkness" }]);
+    expect(choices).toMatchObject([{ kind: "ability", key: metadata.spellGroups?.[0].abilityChoiceKey }]);
+    expect(validatePcCatalogOption({ kind: "lineage", name: "Night", description: "Magic.", metadata, choices })).toMatchObject({ ok: true });
+  });
+
   test("keeps class and subclass prerequisite text when the source is unspecified", () => {
     const inputs = pcCatalogFixtureInputs();
     const inputsWithPrerequisites = {
