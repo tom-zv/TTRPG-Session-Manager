@@ -1,5 +1,6 @@
 import folderService from "./folderService.js";
-import { folderToDTO } from "../audioTransformer.js";
+import type { UpdateFolderResponseDTO } from "shared/DTO/audio/folders.js";
+import { audioFileToDTO, folderToDTO } from "../audioTransformer.js";
 import { Request, Response, NextFunction } from 'express';
 import { ValidationError, NotFoundError } from "src/api/HttpErrors.js";
 
@@ -60,15 +61,6 @@ export const createFolder = async (req: Request, res: Response, next: NextFuncti
       throw new ValidationError("Invalid parentFolderId format");
     }
 
-    // Validate folder name for file system compatibility
-    //
-    // Control regex is specifically used here since it is an invalid char in fs 
-    // eslint-disable-next-line no-control-regex
-    const invalidChars = /[<>:"/\\|?*\x00-\x1F]/g;
-    if (invalidChars.test(name)) {
-      throw new ValidationError("Folder name contains invalid characters");
-    }
-
     const validFolderTypes = ['music', 'sfx', 'ambience', 'root', 'any'];
     if (folderType !== undefined && (typeof folderType !== 'string' || !validFolderTypes.includes(folderType))) {
       throw new ValidationError(`Invalid folderType`);
@@ -100,22 +92,25 @@ export const createFolder = async (req: Request, res: Response, next: NextFuncti
   }
 };
 
+function readFolderId(req: Request): number {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ValidationError("Invalid folder ID");
+  return id;
+}
+
+export const getFolderUsage = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.status(200).json(await folderService.getFolderUsage(readFolderId(req)));
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const deleteFolder = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = parseInt(String(req.params.id));
-    if (isNaN(id)) {
-      throw new ValidationError("Invalid folder ID format");
-    }
-
-    const result = await folderService.deleteFolders([id]);
-    
-    if (result.deletedCount === 0) {
-      throw new NotFoundError();
-    }
-
-    res.status(200).json({ 
-      deletedCount: result.deletedCount
-    });
+    const id = readFolderId(req);
+    const result = await folderService.deleteFolders([id], req.query.contents === "true");
+    res.status(200).json(result);
   } catch (error) {
     next(error);
   }
@@ -148,26 +143,19 @@ export const deleteFolders = async (req: Request, res: Response, next: NextFunct
 
 export const updateFolder = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const id = parseInt(String(req.params.id));
-    const { name } = req.body;
-
-    if (isNaN(id)) {
-      throw new ValidationError("Invalid folder ID format");
+    const id = readFolderId(req);
+    const { name, parentId } = req.body ?? {};
+    if (name === undefined && parentId === undefined) throw new ValidationError("Provide a name or parentId");
+    if (name !== undefined && typeof name !== "string") throw new ValidationError("Invalid folder name");
+    if (parentId !== undefined && (!Number.isSafeInteger(parentId) || parentId <= 0)) {
+      throw new ValidationError("Invalid parent folder ID");
     }
-    if (!name || typeof name !== 'string' || name.trim() === '') {
-      throw new ValidationError("Folder name is required and must be a non-empty string");
-    }
-    // eslint-disable-next-line no-control-regex
-    const invalidChars = /[<>:"/\\|?*\x00-\x1F]/g;
-    if (invalidChars.test(name)) {
-      throw new ValidationError('Folder name contains invalid characters. Avoid: < > : " / \\ | ? *');
-    }
-
-    const updatedFolder = await folderService.updateFolder(id, name);
-    if (!updatedFolder) {
-      throw new NotFoundError();
-    }
-    res.status(200).json(folderToDTO(updatedFolder));
+    const { folder, files, missingDirectory } = await folderService.updateFolder(id, { name, parentId });
+    res.status(200).json({
+      folder: folderToDTO(folder),
+      files: files.map(audioFileToDTO),
+      missingDirectory: missingDirectory || undefined,
+    } satisfies UpdateFolderResponseDTO);
   } catch (error) {
     next(error);
   }
@@ -178,6 +166,7 @@ export default {
   getFolderById,
   getSubFolders,
   createFolder,
+  getFolderUsage,
   deleteFolder,
   deleteFolders,
   updateFolder

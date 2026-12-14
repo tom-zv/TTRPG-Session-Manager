@@ -1,3 +1,4 @@
+import { trimBodyStrings } from "src/middleware/trimBodyStrings.js";
 import express from 'express';
 import * as folderController from './folderController.js';
 
@@ -21,7 +22,8 @@ router.delete('/:id', folderController.deleteFolder);
 // GET /:parentId/subfolders - Get subfolders
 router.get('/:parentId/subfolders', folderController.getSubFolders);
 
-// PATCH /:id - Update folder name
-router.patch('/:id', folderController.updateFolder);
+router.get('/:id/usage', folderController.getFolderUsage);
+
+router.patch('/:id', trimBodyStrings, folderController.updateFolder);
 
 export default router;

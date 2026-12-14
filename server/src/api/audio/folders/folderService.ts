@@ -1,11 +1,16 @@
 import folderModel from "./folderModel.js";
-import type { FolderDB } from "../types.js";
+import path from "node:path";
+import type { FolderUsageDTO, UpdateFolderRequestDTO } from "shared/DTO/audio/folders.js";
+import type { LibraryDeleteResponseDTO } from "shared/DTO/audio/files.js";
+import fileModel from "../files/fileModel.js";
+import { assertAvailablePath } from "../files/fileService.js";
+import type { FolderDB, AudioFileDB } from "../types.js";
 import fs from "fs/promises";
 import { toAbsolutePath } from "../../../utils/path-utils.js";
-import { ValidationError } from "src/api/HttpErrors.js";
+import { NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { FOLDERS } from "./constants.js";
 import libraryLockModel from "../libraryLockModel.js";
-import { isDuplicateEntryError } from "../../../db.js";
+import { audioPool, isDuplicateEntryError, withTransaction } from "../../../db.js";
 
 export async function getAllFolders(): Promise<FolderDB[]> {
   return await folderModel.getAllFolders();
@@ -24,8 +29,12 @@ export async function getSubFolders(
 
 /** A folder name is one directory name: `.` and `..` would resolve to another directory. */
 function assertFolderName(name: string): void {
-  if (name === "." || name === "..") {
+  // eslint-disable-next-line no-control-regex
+  if (!name.trim() || name === "." || name === ".." || /[<>:"/\\|?*\x00-\x1F]/.test(name)) {
     throw new ValidationError("Folder name is not allowed");
+  }
+  if (Array.from(name).length > 128 || Buffer.byteLength(name) > 255) {
+    throw new ValidationError("Folder name is too long");
   }
 }
 
@@ -91,93 +100,173 @@ async function createFolderLocked(
   return newFolder;
 }
 
-type DeleteFoldersResult = { success: boolean; deletedCount: number; errors?: string[] };
-
-export async function deleteFolders(folderIds: number[]): Promise<DeleteFoldersResult> {
+function assertMutable(id: number) {
   const seedIds: number[] = Object.values(FOLDERS);
-  if (folderIds.some((id) => seedIds.includes(id))) {
-    throw new ValidationError("The base library folders cannot be deleted");
-  }
-  return libraryLockModel.withLibraryLock(() => deleteFoldersLocked(folderIds));
+  if (seedIds.includes(id)) throw new ValidationError("The base library folders cannot be changed");
 }
 
-async function deleteFoldersLocked(folderIds: number[]): Promise<DeleteFoldersResult> {
-  const errors: string[] = [];
-
-  // Resolve the directories while the rows still exist. Child folders live inside them.
-  const directories: string[] = [];
-  const allFolderIds = new Set<number>();
-  for (const folderId of folderIds) {
-    if (!(await getFolderById(folderId))) {
-      errors.push(`Folder with ID ${folderId} not found`);
-      continue;
-    }
-    directories.push(toAbsolutePath(await folderModel.getFolderPath(folderId)));
-    allFolderIds.add(folderId);
-    const childFolders = await getAllChildFolders(folderId);
-    childFolders.forEach((folder) => allFolderIds.add(folder.id));
-  }
-
-  // Rows first. A folder that still holds file rows is refused by the database (error 1451, see
-  // library.md), and then nothing on disk has been touched.
-  let deletedCount: number;
+async function directoryExists(directory: string): Promise<boolean> {
   try {
-    ({ deletedCount } = await folderModel.deleteFolders(Array.from(allFolderIds)));
+    const stat = await fs.lstat(directory);
+    if (!stat.isDirectory()) throw new ValidationError("The path is not a directory");
+    return true;
   } catch (error) {
-    if ((error as { errno?: number }).errno === 1451) {
-      throw new ValidationError("A folder that still contains files cannot be deleted");
-    }
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
   }
-
-  for (const directory of directories) {
-    await fs.rm(directory, { recursive: true, force: true }).catch((error) => {
-      errors.push(`Error deleting ${directory}: ${error instanceof Error ? error.message : String(error)}`);
-    });
-  }
-
-  return {
-    success: errors.length === 0,
-    deletedCount,
-    errors: errors.length > 0 ? errors : undefined,
-  };
 }
 
-/**
- * Recursively retrieves all child folders of a given parent folder
- */
-async function getAllChildFolders(folderId: number): Promise<FolderDB[]> {
-  const result: FolderDB[] = [];
-  const queue: number[] = [folderId];
-
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    const children = await getSubFolders(currentId);
-
-    for (const child of children) {
-      result.push(child);
-      queue.push(child.id);
-    }
-  }
-
-  return result;
-}
-
-export async function updateFolder(id: number, name: string): Promise<FolderDB | null> {
-  assertFolderName(name);
-  return libraryLockModel.withLibraryLock(async () => {
-    const folder = await folderModel.getFolderById(id);
-    if (!folder) return null;
-    if (folder.parent_id !== null) {
-      const siblings = await folderModel.getSubFolders(folder.parent_id);
-      if (siblings.some((sibling) => sibling.id !== id && sibling.name === name)) {
-        throw new ValidationError(DUPLICATE_FOLDER_NAME);
+/** Only the transfer names issued by multer and the download worker belong to us. */
+async function stagedTransfers(directory: string, requireEmpty = false): Promise<string[]> {
+  const staged: string[] = [];
+  const queue = [directory];
+  for (const dir of queue) {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) queue.push(fullPath);
+      else if (entry.isFile() && /^\.(upload|download)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.part$/.test(entry.name)) {
+        staged.push(fullPath);
+      } else if (requireEmpty) {
+        throw new ValidationError("The folder still contains files on disk");
       }
     }
-    // Only update the name, not parent or type
-    const updated = await refuseDuplicateName(() => folderModel.updateFolder(id, name));
-    if (!updated) return null;
-    return await folderModel.getFolderById(id);
+  }
+  return staged;
+}
+
+async function planPathChanges(destination: string, paths: Map<number, string>) {
+  for (const suffix of paths.values()) {
+    if (Array.from(path.join(destination, suffix)).length > 256) throw new ValidationError("Folder path is too long");
+  }
+  const files = await fileModel.getFilesInFolders([...paths.keys()]);
+  const changed: AudioFileDB[] = [];
+  for (const file of files) {
+    if (!file.rel_path) continue;
+    const relPath = path.join(destination, paths.get(file.folder_id)!, path.basename(file.rel_path));
+    await assertAvailablePath(relPath, file.id);
+    changed.push({ ...file, rel_path: relPath });
+  }
+  return changed;
+}
+
+export async function getFolderUsage(id: number): Promise<FolderUsageDTO> {
+  return libraryLockModel.withLibraryLock(async () => {
+    const { paths } = await subtree(id);
+    const files = await fileModel.getFilesInFolders([...paths.keys()]);
+    const memberships = await fileModel.countMemberships(files.map((file) => file.id));
+    return { folders: paths.size, files: files.length, memberships };
+  });
+}
+
+export async function deleteFolders(folderIds: number[], contents = false): Promise<LibraryDeleteResponseDTO> {
+  return libraryLockModel.withLibraryLock(() => deleteFoldersLocked(folderIds, contents));
+}
+
+async function deleteFoldersLocked(folderIds: number[], contents: boolean): Promise<LibraryDeleteResponseDTO> {
+  const directories: string[] = [];
+  const allIds = new Set<number>();
+  for (const id of folderIds) {
+    assertMutable(id);
+    const tree = await subtree(id);
+    for (const childId of tree.paths.keys()) allIds.add(childId);
+    directories.push(toAbsolutePath(await folderModel.getFolderPath(id)));
+  }
+  const files = await fileModel.getFilesInFolders([...allIds]);
+  if (files.length && !contents) {
+    throw new ValidationError("A folder that still contains files cannot be deleted without confirmation");
+  }
+  if (!contents) {
+    for (const directory of directories) {
+      if (await directoryExists(directory)) await stagedTransfers(directory, true);
+    }
+  }
+  await withTransaction(audioPool, async (connection) => {
+    await fileModel.deleteLibraryFiles(files.map(({ id }) => id), connection);
+    // The parent FK cascades, so MySQL's affectedRows may omit descendants.
+    await folderModel.deleteFolders([...allIds], connection);
+  });
+
+  const errors: string[] = [];
+  for (const directory of directories) {
+    await fs.rm(directory, { recursive: true, force: true }).catch((error) => {
+      console.error("Unable to remove deleted audio directory", error);
+      errors.push(`Could not remove ${path.basename(directory)} from disk`);
+    });
+  }
+  return { success: !errors.length, deletedCount: allIds.size, errors: errors.length ? errors : undefined };
+}
+
+/** Include the selected folder itself and every descendant. */
+async function subtree(id: number) {
+  const folders = await folderModel.getAllFolders();
+  const folder = folders.find((row) => row.id === id);
+  if (!folder) throw new NotFoundError("Folder not found");
+  const children = new Map<number, FolderDB[]>();
+  for (const row of folders) {
+    if (row.parent_id === null) continue;
+    const siblings = children.get(row.parent_id) ?? [];
+    siblings.push(row);
+    children.set(row.parent_id, siblings);
+  }
+  // Paths are relative to the subject. Select by folder id even when names contain SQL wildcards.
+  const paths = new Map([[id, ""]]);
+  for (const [parentId, parentPath] of paths) {
+    for (const child of children.get(parentId) ?? []) {
+      if (paths.has(child.id)) throw new ValidationError("Circular folder hierarchy");
+      paths.set(child.id, path.join(parentPath, child.name));
+    }
+  }
+  return { folder, paths };
+}
+
+export async function updateFolder(id: number, change: UpdateFolderRequestDTO) {
+  assertMutable(id);
+  if (change.name !== undefined) assertFolderName(change.name);
+  return libraryLockModel.withLibraryLock(async () => {
+    const { folder, paths } = await subtree(id);
+    const name = change.name ?? folder.name;
+    const parentId = change.parentId ?? folder.parent_id;
+    if (parentId === null || paths.has(parentId)) {
+      throw new ValidationError("Cannot move a folder into itself or a descendant");
+    }
+    if (!await folderModel.getFolderById(parentId)) throw new NotFoundError("Destination folder not found");
+    if (parentId === folder.parent_id && name === folder.name) return { folder, files: [] };
+    const siblings = await folderModel.getSubFolders(parentId);
+    if (siblings.some((row) => row.id !== id && row.name === name)) throw new ValidationError(DUPLICATE_FOLDER_NAME);
+
+    const from = toAbsolutePath(await folderModel.getFolderPath(id));
+    const destination = path.join(await folderModel.getFolderPath(parentId), name);
+    const to = toAbsolutePath(destination);
+    const files = await planPathChanges(destination, paths);
+    if (await directoryExists(to)) throw new ValidationError(DUPLICATE_FOLDER_NAME);
+
+    const missingDirectory = !await directoryExists(from);
+    if (!missingDirectory) {
+      await fs.mkdir(path.dirname(to), { recursive: true });
+      await fs.rename(from, to);
+    }
+
+    let staged: string[] = [];
+    try {
+      if (!missingDirectory) staged = await stagedTransfers(to);
+      await withTransaction(audioPool, async (connection) => {
+        const updated = await refuseDuplicateName(() => folderModel.updateFolder(id, name, parentId, connection));
+        if (!updated) throw new NotFoundError("Folder not found");
+        for (const file of files) {
+          await fileModel.moveAudioFile(file.id, file.rel_path, file.folder_id, connection);
+        }
+      });
+    } catch (error) {
+      if (!missingDirectory) await fs.rename(to, from);
+      if (isDuplicateEntryError(error)) throw new ValidationError("A file with that name already exists");
+      throw error;
+    }
+    // The transfer's finally block knows only the old path. Wait until commit so a rollback
+    // leaves the transfer free to publish in the original folder.
+    for (const pending of staged) {
+      await fs.unlink(pending).catch((error) => console.error("Unable to remove moved transfer", error));
+    }
+    return { folder: { ...folder, name, parent_id: parentId }, files, missingDirectory };
   });
 }
 
@@ -186,6 +275,7 @@ export default {
   getFolderById,
   getSubFolders,
   createFolder,
+  getFolderUsage,
   deleteFolders,
   updateFolder
 };

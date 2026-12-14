@@ -164,12 +164,11 @@ describe("a transfer into a folder renamed before it publishes", () => {
     return (await folderId("Battle"))!;
   }
 
-  /** Rename the folder's row as PATCH /folders/:id does today (the directory stays) just before the
-   *  next lock holder, the transfer's publish, runs. */
+  /** Carry the staged file along with the directory just before the transfer publishes. */
   function renameBeforeNextPublish(id: number) {
     const withLock = libraryLockModel.withLibraryLock;
     vi.spyOn(libraryLockModel, "withLibraryLock").mockImplementationOnce(async (task, options) => {
-      await folderService.updateFolder(id, "Combat");
+      await folderService.updateFolder(id, { name: "Combat" });
       return withLock(task, options);
     });
   }
@@ -182,7 +181,8 @@ describe("a transfer into a folder renamed before it publishes", () => {
       .field("folder_id", String(battle))
       .attach("files", wav(1), { filename: "a.wav", contentType: "audio/wav" })
       .expect(409);
-    expect(await fs.readdir(libraryPath("music/Battle"))).toEqual([]);
+    expect(await fs.readdir(libraryPath("music/Combat"))).toEqual([]);
+    await expect(fs.access(libraryPath("music/Battle"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await fileRows()).toEqual([]);
   });
 
@@ -197,7 +197,8 @@ describe("a transfer into a folder renamed before it publishes", () => {
       { name: "Track", url: "https://example.com/track.wav", folder_id: battle },
       libraryPath("music/Battle"),
     )).rejects.toMatchObject({ statusCode: 409 });
-    expect(await fs.readdir(libraryPath("music/Battle"))).toEqual([]);
+    expect(await fs.readdir(libraryPath("music/Combat"))).toEqual([]);
+    await expect(fs.access(libraryPath("music/Battle"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await fileRows()).toEqual([]);
   });
 });
@@ -242,7 +243,7 @@ describe("a staged upload that cannot be removed", () => {
     // The folder is renamed just before the publish, which then refuses with 409.
     const withLock = libraryLockModel.withLibraryLock;
     vi.spyOn(libraryLockModel, "withLibraryLock").mockImplementationOnce(async (task, options) => {
-      await folderService.updateFolder(battle, "Combat");
+      await folderService.updateFolder(battle, { name: "Combat" });
       return withLock(task, options);
     });
     await asToken(agent.post("/api/audio/files/upload"), token)
