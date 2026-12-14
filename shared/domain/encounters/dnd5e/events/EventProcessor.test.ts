@@ -353,4 +353,9 @@ test('01-F001: Adding an entity during combat inserts it by initiative without c
     expect(s.initiativeOrder).toEqual([0, 2, 1]);
     expect(actor(s)).toBe(acting); expect(s.currentRound).toBe(1);
   }
+  // An order stored unsorted (appended before this rule) is repaired by the next add.
+  const s = state(3, { currentTurn: 1 });
+  s.entityStates.forEach((e, i) => { e.initiative = [10, -1, 0][i]; });
+  apply(s, add());
+  expect(s.initiativeOrder).toEqual([0, 2, 3, 1]); expect(actor(s)).toBe(1);
 });

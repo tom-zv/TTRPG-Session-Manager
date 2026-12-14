@@ -36,9 +36,14 @@ export function setInitiativeOrder(state: DnD5eEncounterState, order: number[]):
   state.currentTurn = 0;
 }
 
-export function rebuildInitiativeOrder(state: DnD5eEncounterState): void {
-  setInitiativeOrder(state, state.entityStates
+/** Everyone outside the grave, by initiative (highest first), ties by instance id. */
+export function sortedInitiativeOrder(state: DnD5eEncounterState): number[] {
+  return state.entityStates
     .filter((entity) => !entity.inGrave)
     .sort((a, b) => b.initiative - a.initiative || a.instanceId - b.instanceId)
-    .map((entity) => entity.instanceId));
+    .map((entity) => entity.instanceId);
+}
+
+export function rebuildInitiativeOrder(state: DnD5eEncounterState): void {
+  setInitiativeOrder(state, sortedInitiativeOrder(state));
 }

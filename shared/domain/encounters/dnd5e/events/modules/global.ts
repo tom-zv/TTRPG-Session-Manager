@@ -1,6 +1,6 @@
 import { GlobalHandlerMap} from "../types.js";
 import { DnD5eEntityState, } from "../../entity.js";
-import { rebuildInitiativeOrder, setInitiativeOrder } from "../../initiative.js";
+import { rebuildInitiativeOrder, setInitiativeOrder, sortedInitiativeOrder } from "../../initiative.js";
 import { mergeSettings } from "../../../settings.js";
 
 export const makeEntityStateful = (templateId: number, instanceId: number, hp: number, displayName?: string, hidden = false): DnD5eEntityState => ({
@@ -48,13 +48,10 @@ export const globalHandler = {
       if (currentHp !== undefined) entity.currentHp = Math.min(Math.max(0, currentHp), hp);
       state.entityStates.push(entity);
 
-      // Insert by initiative, after any equal initiative (the newcomer has the highest instance
-      // id), as rebuildInitiativeOrder sorts. While running, the current actor keeps the turn;
-      // otherwise the turn index is left as it is.
-      const initiativeOf = new Map(state.entityStates.map((member) => [member.instanceId, member.initiative]));
-      const order = [...state.initiativeOrder];
-      const before = order.findIndex((id) => (initiativeOf.get(id) ?? 0) < entity.initiative);
-      order.splice(before < 0 ? order.length : before, 0, instanceId);
+      // The newcomer takes its place by initiative. The whole order is re-sorted, so an order
+      // stored unsorted before this rule is repaired too. While running the current actor keeps
+      // the turn; otherwise the turn index is left as it is.
+      const order = sortedInitiativeOrder(state);
       if (state.phase === "running") setInitiativeOrder(state, order);
       else state.initiativeOrder = order;
     },
