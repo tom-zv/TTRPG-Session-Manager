@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import snapshotModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
@@ -7,6 +8,7 @@ import { encounterRequest, encounterState, encounterUser } from "../../../tests/
 import connections from "./encounterConnectionManager.js";
 import type { IEncounterEngine } from "./encounterEngine.js";
 import { EncounterEngineManager } from "./encounterEngineManager.js";
+import encounterRequestQueue from "./encounterRequestQueue.js";
 import { EncounterNotFoundError } from "./encounterSystems.js";
 
 const encounterId = 12;
@@ -45,15 +47,28 @@ function modelStorage() {
   });
   const load = vi.spyOn(snapshotModel, "getSnapshot").mockImplementation(async () => structuredClone(stored));
   const writes: { id: number; snapshot: DnD5eEncounterState }[] = [];
-  const save = vi.spyOn(snapshotModel, "saveSnapshot").mockImplementation(async (id, state) => {
+  const persist = async (id: number, state: DnD5eEncounterState) => {
     stored = structuredClone(state);
     writes.push({ id, snapshot: stored });
-  });
+  };
+  const save = vi.spyOn(snapshotModel, "saveSnapshot").mockImplementation(persist);
+  function holdNextSave() {
+    let started!: () => void;
+    const pending = new Promise<void>((resolve) => { started = resolve; });
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    save.mockImplementationOnce(async (id, snapshot) => {
+      started();
+      await hold;
+      await persist(id, snapshot);
+    });
+    return { pending, release };
+  }
   const memberships: { id: number; copies: Map<number, number> }[] = [];
   vi.spyOn(encounterModel, "replaceEncounterEntities").mockImplementation(async (id, copies) => {
     memberships.push({ id, copies: new Map(copies) });
   });
-  return { metadata, load, save, writes, memberships };
+  return { metadata, load, save, writes, memberships, holdNextSave };
 }
 
 const setTempHp = (engine: IEncounterEngine, tempHp: number) =>
@@ -169,7 +184,7 @@ test("Reacquiring an engine cancels its inactivity expiry and a later last-leave
 });
 
 test("Inactive-only cleanup retains an engine when a socket is present before cleanup or arrives during its pending save.", async () => {
-  const { save, writes, memberships } = modelStorage();
+  const { holdNextSave, writes, memberships } = modelStorage();
   const engine = await manager.getOrLoadEngine(encounterId);
   const current = engine.snapshot();
   connections.addUser(encounterId, socketId);
@@ -180,19 +195,10 @@ test("Inactive-only cleanup retains an engine when a socket is present before cl
   expect(memberships).toEqual([]);
 
   connections.removeUserBySocketId(socketId);
-  let started!: () => void;
-  const saveStarted = new Promise<void>((resolve) => { started = resolve; });
-  let release!: () => void;
-  const holdSave = new Promise<void>((resolve) => { release = resolve; });
-  save.mockImplementationOnce(async (id, snapshot) => {
-    started();
-    await holdSave;
-    writes.push({ id, snapshot: structuredClone(snapshot) });
-  });
-
+  const { pending, release } = holdNextSave();
   const cleanup = manager.cleanupEngine(encounterId, { onlyIfInactive: true });
   try {
-    await Promise.race([saveStarted, cleanup]);
+    await Promise.race([pending, cleanup]);
     connections.addUser(encounterId, socketId);
     expect(manager.getEngine(encounterId)).toBe(engine);
     expect(writes).toEqual([]);
@@ -248,4 +254,68 @@ test("Discarding a deleted encounter cancels expiry and drops its engine without
   expect(memberships).toEqual([]);
 });
 
-test.todo("02-F003: Inactivity cleanup cannot overwrite an operation committed after a rejoin");
+test("Inactivity cleanup cannot overwrite an operation committed after a rejoin.", async () => {
+  const { holdNextSave } = modelStorage();
+  await manager.getOrLoadEngine(encounterId);
+  connections.addUser(encounterId, socketId);
+  leaveAndStartExpiry();
+
+  const { pending, release } = holdNextSave();
+  const cleanup = manager.cleanupEngine(encounterId, { onlyIfInactive: true });
+  await pending;
+  const rejoin = encounterRequestQueue.enqueue(encounterId, async () => {
+    await manager.getOrLoadEngine(encounterId);
+    connections.addUser(encounterId, socketId);
+  });
+  const command = rejoin.then(() => encounterRequestQueue.enqueue(encounterId, async () =>
+    setTempHp(await manager.getOrLoadEngine(encounterId), 4)));
+
+  // Drain all unblocked work. Without serialization the command commits before the stale save resumes.
+  await setImmediate();
+  release();
+  const [, operation] = await Promise.all([cleanup, command]);
+
+  manager.discardEngine(encounterId);
+  const reloaded = await manager.getOrLoadEngine(encounterId);
+  expect(reloaded.snapshot()).toMatchObject({ version: operation.version, entityStates: [{ tempHp: 4 }, { tempHp: 0 }] });
+});
+
+test("Queued deletion cannot leave a cleanup writing snapshot or membership after the encounter is gone.", async () => {
+  const { metadata, writes, memberships, holdNextSave } = modelStorage();
+  await manager.getOrLoadEngine(encounterId);
+  const { pending, release } = holdNextSave();
+  const cleanup = manager.cleanupEngine(encounterId, { onlyIfInactive: true });
+  await pending;
+  const deletion = encounterRequestQueue.enqueue(encounterId, async () => {
+    metadata.mockResolvedValue(null);
+    manager.discardEngine(encounterId);
+    return { writes: [...writes], memberships: [...memberships] };
+  });
+
+  await setImmediate();
+  release();
+  const [, atDeletion] = await Promise.all([cleanup, deletion]);
+  expect({ writes, memberships }).toEqual(atDeletion);
+  expect(manager.getEngine(encounterId)).toBeNull();
+  await expect(manager.getOrLoadEngine(encounterId)).rejects.toBeInstanceOf(EncounterNotFoundError);
+});
+
+test("An expiry waiting behind a rejoin respects the next five-minute inactivity window.", async () => {
+  const { writes } = modelStorage();
+  const engine = await manager.getOrLoadEngine(encounterId);
+  connections.addUser(encounterId, socketId);
+  leaveAndStartExpiry();
+
+  await encounterRequestQueue.enqueue(encounterId, async () => {
+    vi.advanceTimersByTime(inactivityWindow);
+    await manager.getOrLoadEngine(encounterId);
+    connections.addUser(encounterId, socketId);
+    leaveAndStartExpiry();
+  });
+
+  await vi.advanceTimersByTimeAsync(inactivityWindow - 1);
+  expect(manager.getEngine(encounterId)).toBe(engine);
+  expect(writes).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(manager.getEngine(encounterId)).toBeNull();
+});

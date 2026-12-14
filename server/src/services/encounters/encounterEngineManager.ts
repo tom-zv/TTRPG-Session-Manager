@@ -1,6 +1,7 @@
 import { IEncounterEngine } from "./encounterEngine.js";
 import { loadEncounterEngine } from "./encounterSystems.js";
 import encounterConnectionManager from "./encounterConnectionManager.js";
+import encounterRequestQueue from "./encounterRequestQueue.js";
 
 /**
  * Manages active encounter engine instances.
@@ -76,15 +77,27 @@ export class EncounterEngineManager {
     
     /**
      * Clean up and remove an encounter engine.
-     * Persists final state before removal.
+     * Serialize both final writes and eviction with joins, commands and deletion.
      */
     async cleanupEngine(encounterId: number, options: { onlyIfInactive?: boolean } = {}): Promise<void> {
+        const timeout = this.inactivityTimeouts.get(encounterId);
+        return encounterRequestQueue.enqueue(encounterId, async () => {
+            // A join ahead of us can cancel this expiry or start a fresh idle window.
+            if (options.onlyIfInactive && this.inactivityTimeouts.get(encounterId) !== timeout) {
+                return;
+            }
+
+            await this.cleanupQueuedEngine(encounterId, options.onlyIfInactive);
+        });
+    }
+
+    private async cleanupQueuedEngine(encounterId: number, onlyIfInactive = false): Promise<void> {
         const engine = this.engines.get(encounterId);
         if (!engine) {
             return;
         }
 
-        if (options.onlyIfInactive && encounterConnectionManager.getUserCount(encounterId) > 0) {
+        if (onlyIfInactive && encounterConnectionManager.getUserCount(encounterId) > 0) {
             return;
         }
         
@@ -96,7 +109,7 @@ export class EncounterEngineManager {
         // Persist final state
         await engine.cleanup();
         
-        if (options.onlyIfInactive && encounterConnectionManager.getUserCount(encounterId) > 0) {
+        if (onlyIfInactive && encounterConnectionManager.getUserCount(encounterId) > 0) {
             return;
         }
 
