@@ -245,7 +245,7 @@ describe("a granted feature with nothing left to add gets no request of its own"
 
 describe("training substitutes are asked only while their primary is held (15, policy 1)", () => {
   const tool = (label: string) => ({ category: "tool" as const, value: `tool:${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, label, eligibility: "untrained" as const });
-  const [tinker, alchemist, potter] = ["Tinker's Tools", "Alchemist's Supplies", "Potter's Tools"].map(tool);
+  const [tinker, potter] = ["Tinker's Tools", "Potter's Tools"].map(tool);
   const fixed = (label: string) => ({ kind: "tool" as const, value: label.toLowerCase(), label, source: "XPHB", grantId: `tool-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` });
   const trades: PcCatalogOptionDetail = {
     id: 1502, kind: "subclassFeature", name: "Tools of the Trade", source: "EFA", origin: "imported", sections: [{ text: "Tools." }], references: [], level: 3,
@@ -277,7 +277,7 @@ describe("training substitutes are asked only while their primary is held (15, p
   test("a held substitute whose primary was cleared stays as picked and is flagged for review, never replaced", () => {
     const held: PcBuild = {
       ...tools("Alchemist's Supplies", "Tinker's Tools"),
-      features: [{ id: "feat-1" as PcFeatureId, name: "Tools of the Trade", source: { name: "Tools of the Trade", book: "EFA", catalogId: trades.id }, category: "subclass", choices: [
+      features: [{ id: "feat-1" as PcFeatureId, name: "Tools of the Trade", source: { name: "Tools of the Trade", book: "EFA", catalogId: trades.id }, category: "subclass", paragraphs: [], choices: [
         { key: "alchemist-instead", selections: [{ key: tinker.value, label: tinker.label }] },
       ] }],
     };

@@ -16,7 +16,7 @@ import { renderSheet } from "../testSupport/renderSheet.js";
 import { StopShell, useDecisionFocus } from "./BuildShell.js";
 import { choiceDecisions, choiceRowLabel } from "./choiceDecisions.js";
 import { summaryGist } from "./stopLines.js";
-import { stopSummary } from "./StopSummary.js";
+import { stopSummary, summaryGroups } from "./StopSummary.js";
 
 beforeEach(() => {
   installMatchMedia(1280);
@@ -196,4 +196,20 @@ test("the closed summary's count leaves out the class's spell list line", () => 
     { label: "Spells", lines: ["Vicious Mockery", "Healing Word"] },
     { label: "Spell lists", lines: ["Bard spells"] },
   ], 1)).toBe("1 cantrip, 1 spell");
+});
+
+describe("defenses in a stop's summary (03-H09)", () => {
+  const warded: PcCatalogOptionDetail = {
+    id: 4401, kind: "species", name: "Warded", source: "IRONVALE", origin: "homebrew", revision: 1, sections: [{ text: "Warded." }], references: [], choices: [],
+    metadata: { defenses: [{ category: "resistances", value: "fire", grantId: "resistances-fire" }, { category: "immunities", value: "poison", conditionNote: "while raging", grantId: "immunities-poison" }] },
+  };
+
+  test("a fixed resistance and a conditional immunity are listed with the speed and senses", () => {
+    const preview = previewAcquire({ build: { ...emptyCaster.build, species: undefined }, entity: emptyCaster.entity }, [{ optionId: warded.id }], NO_ANSWERS,
+      { options: new Map([[warded.id, warded]]), failed: new Set<number>() });
+    const lines = summaryGroups(preview).find(group => group.label === "Speed, senses and defenses")?.lines ?? [];
+    expect(lines).toHaveLength(2);
+    expect(lines.join("|")).toMatch(/fire/i);
+    expect(lines.join("|")).toMatch(/poison.*while raging|while raging.*poison/i);
+  });
 });

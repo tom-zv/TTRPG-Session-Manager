@@ -4,6 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
+import { emptyCaster } from "../../testSupport/fixtures.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { PcCatalogAdapterContext } from "../../catalogAdapter.js";
@@ -378,5 +379,31 @@ describe("a Battle Master's Maneuvers offers the whole visible family", () => {
       { catalog: { gm: true, options } });
     expect(await screen.findByRole("checkbox", { name: "Brace" })).toBeInTheDocument();
     expect(screen.getAllByRole("checkbox").map(box => box.getAttribute("aria-label")).sort()).toEqual(["Brace", "Parry", "Parry"]);
+  });
+});
+
+describe("a training substitute (15, policy 1)", () => {
+  const substitute: PcCatalogChoice = {
+    kind: "proficiency", key: "tool-instead", label: "Instead of Smith's Tools", count: 1, substituteFor: "tool-smith-s-tools",
+    values: [
+      { category: "tool", value: "tool:tinker-s-tools", label: "Tinker's Tools", eligibility: "untrained" },
+      { category: "tool", value: "tool:potter-s-tools", label: "Potter's Tools", eligibility: "untrained" },
+    ],
+  };
+  const holding = { ...emptyCaster.build, training: { armor: [], weapons: [], tools: ["Tinker's Tools"], languages: [] } };
+
+  test("a value the character is already trained in is marked and cannot be taken; an untrained one can", async () => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser(substitute, { build: holding });
+    const held = screen.getByRole("button", { name: /Tinker's Tools/ });
+    expect(held).toBeDisabled();
+    expect(held).toHaveTextContent("Already proficient");
+    await user.click(screen.getByRole("button", { name: /Potter's Tools/ }));
+    expect(saved().choices).toEqual([{ key: "tool-instead", selections: [{ key: "tool:potter-s-tools", label: "Potter's Tools" }] }]);
+  });
+
+  test("without the build every typed value is offered", () => {
+    renderChooser(substitute);
+    expect(screen.getByRole("button", { name: /Tinker's Tools/ })).toBeEnabled();
   });
 });
