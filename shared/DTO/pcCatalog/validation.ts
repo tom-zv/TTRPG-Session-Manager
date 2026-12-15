@@ -1,5 +1,5 @@
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
-import { pcArmorFormula } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcArmorFormula, PC_VITAL_BONUS_MAX } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { checkPcCatalogResource, checkPcSpellcasting } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -131,7 +131,8 @@ const metadata = object<PcCatalogMetadata>({
   subclassEntryLevel: optional(level),
   sizes: optional(list(label)),
   sizeByLevel: optional(byLevel(object({ level, size: oneOf(...PLAYER_CHARACTER_SIZES) }))),
-  hitPointBonus: optional(object({ by: oneOf("level", "class", "flat"), amount: count })),
+  hitPointBonus: optional(object({ by: oneOf("level", "class", "flat"), amount: integer(1, PC_VITAL_BONUS_MAX) })),
+  armorBonus: optional(object({ when: oneOf("always", "body", "heavy"), amount: integer(1, PC_VITAL_BONUS_MAX) })),
   armorFormulas: optional(list(object({
     id: ruleId, label, base: integer(0, PC_LIMITS.combatBonus), abilities: list(ability, 0, 2),
     maximumAbilityBonus: optional(integer(0, PC_LIMITS.combatBonus)),

@@ -1,0 +1,172 @@
+import { describe, expect, test } from "vitest";
+import type { PcArmorId, PcBuild, PcClass, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import { initialPcBuild, pcEffectMark, pcGrantedEffects, validatePcBuild } from "./pcSheet.js";
+import { pcAdjustedMaximum, pcArmorBonus, pcArmorFormulas, pcDerivedSize, pcHitPointBonus, pcOwedHitPoints } from "./pcVitals.js";
+
+const base = initialPcBuild({
+  templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 28, ac: 12,
+  abilityScores: { str: 10, dex: 14, con: 16, int: 10, wis: 18, cha: 10 },
+  speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
+});
+const pcClass = (name: string, level: number): PcClass =>
+  ({ id: name as PcClass["id"], origin: { name }, level, hitDie: 8 });
+const feature = (catalogId: number, ...applied: string[]): PcFeature => ({
+  id: `feature-${catalogId}` as PcFeature["id"], name: "Grant", category: "class", choices: [], paragraphs: [],
+  source: { name: "Grant", catalogId, applied },
+});
+
+describe("Maximum HP from accepted owners", () => {
+  const dwarf: PcBuild = {
+    ...base, classes: [pcClass("Fighter", 3)],
+    species: { name: "Dwarf", catalogId: 1, choices: [], applied: ["effect.hp=level:1"] },
+  };
+  const tough = feature(2, "effect.hp=level:2");
+
+  test("Tough stacks with Dwarf through a multiclass level, Undo and either removal", () => {
+    const both = { ...dwarf, features: [tough] };
+    const fourth = { ...both, classes: [...both.classes, pcClass("Wizard", 1)] };
+    expect(pcAdjustedMaximum(28, pcOwedHitPoints(pcHitPointBonus(dwarf)))).toBe(31);
+    expect(pcHitPointBonus(both)).toBe(9);
+    expect(pcAdjustedMaximum(31, pcOwedHitPoints(pcHitPointBonus(both), 3))).toBe(37);
+    expect(pcHitPointBonus(fourth)).toBe(12);
+    expect(pcAdjustedMaximum(37 + 6, pcOwedHitPoints(pcHitPointBonus(fourth), 9))).toBe(46);
+    expect(pcAdjustedMaximum(46 - 6, pcOwedHitPoints(pcHitPointBonus(both), 12))).toBe(37);
+    expect(pcAdjustedMaximum(37, pcOwedHitPoints(pcHitPointBonus(dwarf), 9))).toBe(31);
+    expect(pcAdjustedMaximum(37, pcOwedHitPoints(pcHitPointBonus({ ...both, species: undefined }), 9))).toBe(34);
+    expect(pcOwedHitPoints(pcHitPointBonus(both), 9)).toBe(0);
+  });
+
+  test("identical grants from different sources stack, repeated catalog identities count once", () => {
+    const copy = { ...feature(2, "effect.hp=level:2"), id: "again" as PcFeature["id"] };
+    const features = [tough, copy, feature(3, "effect.hp=level:2")];
+    expect(pcHitPointBonus({ ...dwarf, features })).toBe(15);
+    expect(pcHitPointBonus({ ...dwarf, features: features.slice(1) })).toBe(15);
+  });
+
+  test("Draconic Resilience follows Sorcerer alone on both the subclass and its feature", () => {
+    const sorcerer = pcClass("Sorcerer", 5), fighter = pcClass("Fighter", 2);
+    const draconic: PcFeature = { ...feature(4, "effect.hp=class:1"), category: "subclass", classId: sorcerer.id };
+    const build = { ...base, classes: [fighter, sorcerer], features: [draconic] };
+    expect(pcHitPointBonus(build)).toBe(5);
+    expect(pcHitPointBonus(build, [{ ...fighter, level: 1 }, sorcerer])).toBe(5);
+    expect(pcHitPointBonus(build, [fighter, { ...sorcerer, level: 4 }])).toBe(4);
+    expect(pcHitPointBonus(build, [fighter])).toBe(0);
+    expect(pcHitPointBonus({ ...base, classes: [fighter, { ...sorcerer, subclass: { name: "Draconic", applied: ["effect.hp=class:1"] } }] })).toBe(5);
+  });
+
+  test("Boon of Fortitude gives 40 once and removal cannot reduce a maximum below one", () => {
+    const boon = { ...base, classes: [pcClass("Wizard", 19)], features: [feature(5, "effect.hp=flat:40")] };
+    expect(pcHitPointBonus(boon)).toBe(40);
+    expect(pcOwedHitPoints(0, 40)).toBe(-40);
+    expect(pcAdjustedMaximum(3, pcOwedHitPoints(0, 3))).toBe(1);
+    expect(pcAdjustedMaximum(9990, 40)).toBe(9999);
+  });
+});
+
+const modifiers = { str: 0, dex: 2, con: 3, int: 0, wis: 4, cha: 0 };
+const shield: PcInventoryRow = {
+  rowId: "shield", name: "Shield", quantity: 1, equipped: true,
+  rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] },
+};
+const armor = (weight: string): PcInventoryRow => ({
+  rowId: weight, name: weight, quantity: 1, equipped: true,
+  rules: { category: `${weight} armor`, effects: [{ kind: "armorClass", mode: "base", value: 18, dexCap: 0 }] },
+});
+const formulas = (build: PcBuild, ...rows: PcInventoryRow[]) => pcArmorFormulas(build, rows, modifiers);
+
+describe("Armor alternatives and bonuses", () => {
+  const barbarian = feature(1, pcEffectMark("armor", "formula:barbarian"));
+  const monk = feature(2, "effect.armor=formula:monk");
+  const build = { ...base, features: [barbarian, monk], armor: { options: [], selectedId: "formula:monk" as PcArmorId } };
+
+  test("a shield suspends Monk without choosing Barbarian and removing it restores the same offer", () => {
+    expect(formulas(build)).toMatchObject([
+      { total: 15, classGranted: true, eligible: true }, { total: 16, eligible: true },
+    ]);
+    expect(formulas(build, shield)).toMatchObject([
+      { total: 17, eligible: true }, { total: 14, eligible: false, reason: expect.stringMatching(/shield/i) },
+    ]);
+    expect(build.armor.selectedId).toBe("formula:monk");
+    expect(formulas(build, { ...shield, equipped: false })[1]).toMatchObject({ total: 16, eligible: true });
+    expect(validatePcBuild(build)).toEqual([]);
+  });
+
+  test("a selected typed shield counts once and also excludes Monk", () => {
+    const id = "typed" as PcArmorId;
+    const typed = { ...build, armor: { selectedId: id, options: [{ id, label: "Shield", base: 10, shieldBonus: 2 }] } };
+    expect(formulas(typed)[1].eligible).toBe(false);
+    expect(formulas(typed, shield)[0].total).toBe(17);
+  });
+
+  test("subclass alternatives keep their individual shield rules even without a visible catalog link", () => {
+    const source = { name: "Hidden", applied: ["effect.armor=formula:dance", "effect.armor=formula:genie", "effect.armor=formula:immortal"] };
+    const hidden = { ...base, features: [{ ...feature(3), category: "subclass" as const, source }] };
+    expect(formulas(hidden, shield)).toMatchObject([
+      { eligible: false, classGranted: true }, { eligible: true, total: 14 }, { eligible: false },
+    ]);
+    expect(formulas(hidden).map(entry => entry.total)).toEqual([12, 12, 15]);
+  });
+
+  test("distinct bases never add, duplicate IDs appear once and the last removal ends a selection", () => {
+    const dragon = { ...feature(3, "effect.armor=formula:draconic-2024"), category: "subclass" as const };
+    const selected = { ...build, armor: { options: [], selectedId: "formula:barbarian" as PcArmorId } };
+    const held = { ...selected, features: [barbarian, dragon, feature(4, "effect.armor=formula:barbarian")] };
+    expect(formulas(held)).toMatchObject([{ total: 15 }, { total: 12, classGranted: true }]);
+    const removed = { ...held, features: [dragon] };
+    expect(formulas(removed)).toMatchObject([{ total: 12 }]);
+    expect(validatePcBuild(removed)).toMatchObject([{ field: "armor.selectedId" }]);
+  });
+
+  test("Tortle ignores Dexterity, MPMM forbids worn armor and TTP gains nothing from it", () => {
+    const shell = (id: string) => ({ ...base, species: { name: "Tortle", applied: [`effect.armor=formula:${id}`] } });
+    expect(formulas(shell("tortle"), shield)).toMatchObject([{ total: 19, eligible: true, classGranted: false }]);
+    for (const weight of ["light", "medium", "heavy"]) {
+      expect(formulas(shell("tortle"), armor(weight))[0]).toMatchObject({ eligible: false, reason: expect.stringMatching(/armor/i) });
+    }
+    expect(formulas(shell("tortle-ttp"), armor("heavy"), shield)[0]).toMatchObject({ eligible: true, total: 19 });
+  });
+
+  test("only body armor enables Defense and only heavy enables Soul of the Forge", () => {
+    const defense = feature(5, "effect.armorBonus=body:1");
+    const bonuses = { ...base, features: [
+      barbarian, defense, { ...feature(5, "effect.armorBonus=body:1"), id: "repeat" as PcFeature["id"] }, feature(6, "effect.armorBonus=heavy:1"),
+      feature(7, "effect.armorBonus=always:1"), feature(8, "effect.armorBonus=always:1"),
+    ] };
+    expect(pcArmorBonus(bonuses, [shield])).toBe(2);
+    expect(pcArmorBonus(bonuses, [armor("medium"), shield])).toBe(3);
+    expect(pcArmorBonus(bonuses, [armor("heavy")])).toBe(4);
+    expect(formulas(bonuses, shield)[0].total).toBe(19);
+  });
+});
+
+test("the sheet reads all four accepted effects alongside existing initiative grants", () => {
+  const species = { name: "Mixed", applied: [
+    "effect.hp=level:1", "effect.armor=formula:goblin", "effect.armorBonus=always:1", "effect.size=small@1,medium@5", "effect.initiative=plusFive",
+  ] };
+  expect(pcGrantedEffects({ ...base, species })).toMatchObject({
+    hp: [{ by: "level", amount: 1 }], armor: [{ id: "formula:goblin", classGranted: false }], armorBonus: [{ when: "always", amount: 1 }],
+    size: [{ level: 1, size: "small" }, { level: 5, size: "medium" }], initiative: new Set(["plusFive"]),
+  });
+});
+
+test("Verdan changes size at five and on Undo, with an override only while the species remains", () => {
+  const verdan = { ...base, species: { name: "Verdan", applied: [pcEffectMark("size", "small@1,medium@5")] } };
+  expect([4, 5, 4].map(level => pcDerivedSize(verdan, level))).toEqual(["small", "medium", "small"]);
+  expect(pcDerivedSize({ ...verdan, sizeOverride: "large" }, 4)).toBe("large");
+  expect(pcDerivedSize({ ...verdan, sizeOverride: null }, 5)).toBe("medium");
+  expect(pcDerivedSize({ ...base, sizeOverride: "large" }, 4)).toBeUndefined();
+});
+
+test("malformed and unknown marks grant nothing, including a partly malformed size progression", () => {
+  const species = { name: "Odd", applied: [
+    "effect.hp=level:x", "effect.hp=level:2=bad", "effect.hp=flat:0", "effect.hp=class:1",
+    "effect.armor=unknown", "effect.armor=formula:monk=extra", "effect.armorBonus=always:1.5",
+    "effect.size=big@0", "effect.size=small@1,medium@0", "effect.size=small@1,large@1",
+  ] };
+  const build = { ...base, species, classes: [pcClass("Wizard", 1)] };
+  expect(pcHitPointBonus(build)).toBe(0);
+  expect(formulas(build)).toEqual([]);
+  expect(pcArmorBonus(build, [])).toBe(0);
+  expect(pcDerivedSize(build, 5)).toBeUndefined();
+  expect(pcGrantedEffects(build)).toEqual(pcGrantedEffects(base));
+});

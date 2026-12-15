@@ -280,6 +280,7 @@ export interface PcCatalogMetadata {
   sizeByLevel?: { level: number; size: PcSize }[];
   hitPointBonus?: { by: "level" | "class" | "flat"; amount: number };
   armorFormulas?: PcArmorFormula[];
+  armorBonus?: { when: "always" | "body" | "heavy"; amount: number };
   speeds?: Record<string, number>;
   senses?: Record<string, number>;
   defenses?: Array<{ category: PcCatalogDefense; value: string; grantId?: string; branch?: PcCatalogBranch; conditionNote?: string }>;

@@ -12,13 +12,14 @@ describe("PC catalog class rules", () => {
     const monk = {
       id: "formula:monk", label: "Unarmored Defense (Monk)", base: 10, abilities: ["dex", "wis"], armor: "none", shield: "forbidden",
     };
-    const body = option({ armorFormulas: [monk], hitPointBonus: { by: "class", amount: 1 } });
+    const body = option({ armorFormulas: [monk], hitPointBonus: { by: "class", amount: 1 }, armorBonus: { when: "body", amount: 1 } });
     expect(validatePcCatalogOption(body)).toEqual({ ok: true, value: body });
     for (const change of [{ id: "unknown" }, { shield: "allowed" }, { abilities: ["dex", "con"] }, { base: 12 }]) {
       expect(validatePcCatalogOption(option({ armorFormulas: [{ ...monk, ...change }] }))).toMatchObject({ ok: false });
     }
     expect(validatePcCatalogOption(option({ armorFormulas: [monk, monk] }))).toMatchObject({ ok: false });
     expect(validatePcCatalogOption(option({ hitPointBonus: { by: "level", amount: -1 } }))).toMatchObject({ ok: false });
+    expect(validatePcCatalogOption(option({ armorBonus: { when: "shield", amount: 1 } }))).toMatchObject({ ok: false });
   });
 
   test("species size changes start at level one and have unambiguous thresholds", () => {
