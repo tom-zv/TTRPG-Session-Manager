@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcProgressionGrantIds, pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
 import { isPcTrainingCategory, pcHoldsExpertise, pcHoldsTraining, pcTypedTraining } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { RichText } from "../../../RichText/RichText.js";
@@ -41,8 +41,11 @@ export type ChoiceChooserProps = {
   /** The picks this choice already has saved: the build holding them is this answer, so they stay pickable after being cleared. */
   saved?: readonly Pick[];
   disabled?: boolean;
-  /** The option the choice is on: a progression pick never offers what it grants outright (`pcProgressionGrantIds`). */
-  owner?: { references: PcCatalogOptionDetail["references"] };
+  /**
+   * The option the choice is on: a progression pick never offers what it grants outright (`pcProgressionGrantIds`), and
+   * a package's "a different spell" pick never offers the spell its other package names (`pcSiblingNamedSpells`).
+   */
+  owner?: { references: PcCatalogOptionDetail["references"]; metadata?: PcCatalogOptionDetail["metadata"]; choices?: PcCatalogChoice[] };
 };
 
 /** Whether a value that must be untrained (`eligibility`) is held already: its destination's own check, by key or by name. */
@@ -117,13 +120,14 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     case "optionalFeature":
       body = <OptionChooser definition={definition} picks={draft.picks} onChange={setPicks} disabled={disabled} exclude={owner && pcProgressionGrantIds(owner, definition)} />;
       break;
-    case "spell":
+    case "spell": {
+      const named = owner?.metadata && owner.choices ? pcSiblingNamedSpells({ metadata: owner.metadata, choices: owner.choices }, definition) : new Set<string>();
       body = (
         <SpellChooser
           label={definition.label}
           count={definition.count}
           query={{ levels: definition.filter.levels, classes: definition.filter.classes, sources: definition.filter.sources, damageTypes: definition.filter.damageTypes }}
-          fits={spell => spellFitsFilter(definition.filter, spell)}
+          fits={spell => spellFitsFilter(definition.filter, spell) && !named.has(spell.name.toLowerCase())}
           picks={draft.picks}
           onChange={setPicks}
           exclude={heldSpells}
@@ -131,6 +135,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
         />
       );
       break;
+    }
     case "manual":
       body = (
         <>

@@ -1,4 +1,4 @@
-import { corePool } from "src/db.js";
+import { corePool, withTransaction } from "src/db.js";
 import type { PartyCharacterScope } from "./types.js";
 import type { EntityViewer } from "./entityScopeModel.js";
 import type { DnD5eEntityDB, DnD5eEntitySummaryDB } from "./dnd5e/types.js";
@@ -268,31 +268,21 @@ export async function addPartyMember(connection: PoolConnection, campaignId: num
 
 /** Replace the users who control an entity. Returns false when the entity does not exist or is soft-deleted. */
 async function setEntityControllers(entityId: number, userIds: number[]): Promise<boolean> {
-  const connection = await corePool.getConnection();
-  try {
-    await connection.beginTransaction();
+  // The template row lock serializes replacements for one entity. READ COMMITTED keeps
+  // deletes for different entities from locking the same gap before their inserts.
+  return withTransaction(corePool, async connection => {
     const [entities] = await connection.execute<RowDataPacket[]>(
       `SELECT c.id FROM core.entities c LEFT JOIN dnd5e.entities e ON e.id = c.id
        WHERE c.id = ? AND e.deleted_at IS NULL FOR UPDATE`, [entityId]
     );
-    if (!entities[0]) {
-      await connection.rollback();
-      return false;
-    }
+    if (!entities[0]) return false;
+
     await connection.execute("DELETE FROM core.user_entities WHERE entity_id = ?", [entityId]);
     for (const userId of userIds) {
-      await connection.execute(
-        "INSERT INTO core.user_entities (user_id, entity_id) VALUES (?, ?)", [userId, entityId]
-      );
+      await addEntityController(connection, userId, entityId);
     }
-    await connection.commit();
     return true;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+  }, "READ COMMITTED");
 }
 
 /**

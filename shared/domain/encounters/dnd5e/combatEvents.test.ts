@@ -9,7 +9,7 @@ import { entity, state } from "./testSupport.js";
 const context: Parameters<typeof deriveCombatEventsFromStep>[3] = {
   campaignId: 4,
   operationVersion: 7,
-  recordedByUserId: 9,
+  recordedBy: { userId: 9, isGm: true },
   profilesByTemplateId: new Map([
     [100, { name: "Aria", role: "pc" }],
     [101, { name: "Goblin", role: "creature" }],

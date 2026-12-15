@@ -62,7 +62,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
         const context = {
             campaignId: this.campaignId,
             operationVersion: operation.version,
-            recordedByUserId: user.id,
+            recordedBy: { userId: user.id, isGm: Boolean(user.is_gm) },
             profilesByTemplateId: requestExecutor.combatProfiles,
         };
         const stepped = structuredClone(previous);

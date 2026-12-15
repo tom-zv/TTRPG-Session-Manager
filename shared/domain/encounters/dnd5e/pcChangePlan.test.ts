@@ -4,14 +4,17 @@ import type { PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogReference
 import type { PcChange, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
 import type {
   PcAbility, PcAttack, PcAttackId, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcLevelRecord, PcManualPoolId, PcPlayState, PcPoolDefinition,
-  PcPoolId, PcSpellId, PcSpellSource, PcSpellSourceId,
+  PcInventoryRow, PcPoolId, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
   applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, pcReconcileTraits, pcTrainingClaims, pcUnownedLines, pcWithOriginAnswers, resolveAcquirePlan, type PcAcquireContext,
 } from "./pcAcquire.js";
-import { answersThroughLevel, outsideFeatureId, pcWithoutLostAwards, pcWithoutReleasedTraining, resolveChangePlan } from "./pcChangePlan.js";
+import {
+  answersThroughLevel, outsideFeatureId, pcAcquiredTrim, pcPlanUnprepared, pcWithoutLostAwards, pcWithoutReleasedTraining, resolveChangePlan,
+} from "./pcChangePlan.js";
 import { pcTotalLevel } from "./pcLevels.js";
+import { pcExcessPreparations } from "./pcSpellGrants.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 
 // ─── Catalog ──────────────────────────────────────────────────────────────────
@@ -2124,4 +2127,210 @@ test("removing a subclass leaves an independently written copy of its spell on t
   const result = plan(withCopy, { kind: "subclass", classId: RG });
   expect(result.build.spellSources[0].spells).toEqual([manual]);
   expect(result.removes.filter(row => row.what === "spell").map(row => row.id)).toEqual([source.spells[0].id]);
+});
+
+describe("Q69: Undo that lowers a class's preparation limit", () => {
+  const WZ = "wizard" as PcClassId;
+  const wizard = option(740, "class", "Wizard", { metadata: { spellcasting: {
+    ability: "int", progression: "full", preparation: "prepared", countByLevel: [4, 5], bookByLevel: [6, 2], allowLowerBookLevels: true,
+  } } });
+  const catalog = new Map([[wizard.id, wizard]]);
+  const spell = (n: number, patch: Partial<PcSpellSource["spells"][number]> = {}): PcSpellSource["spells"][number] =>
+    ({ id: `book-${n}` as PcSpellId, spellId: n, name: `Book ${n}`, level: 1, availability: "preparable", inSpellbook: true, ...patch });
+  const book = (n: number) => `book-${n}` as PcSpellId;
+  const always = spell(20, { id: "ward" as PcSpellId, name: "Ward", availability: "alwaysPrepared", inSpellbook: undefined });
+  const featSpell = spell(30, { id: "gift" as PcSpellId, name: "Gift", inSpellbook: undefined });
+
+  /** Wizard 2: six book spells at 1, two at 2, an independent copy (9) and an always-prepared spell on the book, a feat-source spell. */
+  function wizardTwo(prepared: PcSpellId[]): State {
+    const build = withClasses([{ id: WZ, origin: pcBuildOrigin(wizard), level: 2, hitDie: 6, rules: { spellcasting: wizard.metadata.spellcasting } }], {
+      levels: [{ level: 1, classId: WZ, spells: [1, 2, 3, 4, 5, 6] }, { level: 2, classId: WZ, spells: [7, 8] }],
+      spellSources: [
+        { id: "book" as PcSpellSourceId, classId: WZ, origin: pcCatalogOrigin(wizard), ritualFromSpellbook: true,
+          spells: [...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => spell(n)), always] },
+        { id: "feat" as PcSpellSourceId, origin: { name: "Gift" }, spells: [featSpell] },
+      ],
+    });
+    return { build, entity: ENTITY, play: { ...initialPcPlayState(), preparedSpellIds: prepared } };
+  }
+  const bookCount = (state: State, result: PcChangePlan) => {
+    const play = { ...state.play, preparedSpellIds: state.play.preparedSpellIds.filter(id => !result.drops.preparedSpellIds.includes(id)) };
+    return calculatePcSheet({ ...state.entity, ...result.entity }, result.build, play).spellPreparation.find(row => row.sourceId === "book");
+  };
+
+  test("the newest class preparation goes; the book, the copy, the feat source and the always-prepared spell stay", () => {
+    // Prepared at 1 in the order 4, 1, 5, 3; the feat's spell; then 2 at level 2. Stored order, not book order, names the newest.
+    const state = wizardTwo([book(4), book(1), book(5), book(3), featSpell.id, book(2)]);
+    const before = calculatePcSheet(state.entity, state.build, state.play).spellPreparation.find(row => row.sourceId === "book");
+    expect(before).toMatchObject({ limit: 5, count: 5 });
+    const result = plan(state, { kind: "removeLevels", fromLevel: 2 }, catalog);
+    expect(result.drops.preparedSpellIds).toEqual([book(2)]);
+    expect(labels(result.removes, "spell")).toEqual(["Book 7", "Book 8", "Book 2 (no longer prepared)"]);
+    expect(result.build.spellSources.map(source => source.spells.map(entry => entry.id)))
+      .toEqual([[1, 2, 3, 4, 5, 6, 9].map(book).concat(always.id), [featSpell.id]]);
+    expect(bookCount(state, result)).toMatchObject({ limit: 4, count: 4 });
+  });
+
+  test("a preparation learned at the removed level goes with its spell, and no other is unprepared", () => {
+    const state = wizardTwo([book(1), book(2), book(3), book(4), featSpell.id, book(7)]);
+    const result = plan(state, { kind: "removeLevels", fromLevel: 2 }, catalog);
+    expect(result.drops.preparedSpellIds).toEqual([book(7)]);
+    expect(labels(result.removes, "spell")).toEqual(["Book 7", "Book 8"]);
+    expect(bookCount(state, result)).toMatchObject({ limit: 4, count: 4 });
+  });
+
+  test.each([["at", [1, 2, 3, 4]], ["under", [1, 2]]])("preparations %s the new limit change nothing", (_, prepared) => {
+    const state = wizardTwo([...prepared.map(book), featSpell.id]);
+    const result = plan(state, { kind: "removeLevels", fromLevel: 2 }, catalog);
+    expect(result.drops.preparedSpellIds).toEqual([]);
+    expect(labels(result.removes, "spell")).toEqual(["Book 7", "Book 8"]);
+  });
+
+  test("two over the lowered limit give back the two newest", () => {
+    const state = wizardTwo([book(4), book(1), book(5), book(3), book(9), featSpell.id, book(2)]);
+    const result = plan(state, { kind: "removeLevels", fromLevel: 2 }, catalog);
+    expect(result.drops.preparedSpellIds).toEqual([book(9), book(2)]);
+    expect(bookCount(state, result)).toMatchObject({ limit: 4, count: 4 });
+  });
+
+  test("a lower limit without a lost class level (a score change) leaves the excess alone", () => {
+    const formula = { ...wizard.metadata.spellcasting!, countByLevel: undefined, countFormula: { ability: "int" as const, levelFactor: 1 } };
+    const state = wizardTwo([1, 2, 3, 4, 5].map(book));
+    const build = { ...state.build, classes: state.build.classes.map(entry => ({ ...entry, rules: { spellcasting: formula } })) };
+    const sheet = (int: number) => calculatePcSheet({ ...ENTITY, abilityScores: { ...ENTITY.abilityScores, int } }, build, state.play);
+    expect(sheet(14).spellPreparation[0]).toMatchObject({ limit: 4, count: 5 });
+    expect(pcExcessPreparations({ build, calculated: () => sheet(18) }, { build, calculated: sheet(14) }, state.play.preparedSpellIds)).toEqual([]);
+    const lowered = { ...build, classes: build.classes.map(entry => ({ ...entry, level: 1 })) };
+    const after = calculatePcSheet({ ...ENTITY, abilityScores: { ...ENTITY.abilityScores, int: 14 } }, lowered, state.play);
+    expect(pcExcessPreparations({ build, calculated: () => sheet(14) }, { build: lowered, calculated: after }, state.play.preparedSpellIds))
+      .toEqual([book(4), book(5)]);
+  });
+
+  const limitOf = (state: State) => calculatePcSheet(state.entity, state.build, state.play).spellPreparation.find(row => row.sourceId === "book");
+
+  // ─── Fix round 1 ────────────────────────────────────────────────────────────
+  /** A Wizard whose limit is its INT modifier plus its level, as in the 2014 rules. */
+  const formula = option(741, "class", "Wizard (2014)", { metadata: { spellcasting: {
+    ...wizard.metadata.spellcasting!, countByLevel: undefined, countFormula: { ability: "int", levelFactor: 1 },
+  } } });
+  const withScores = (state: State, scores: Partial<DnD5eEntityDetails["abilityScores"]>, caster = formula): State => ({
+    ...state, entity: { ...state.entity, abilityScores: { ...state.entity.abilityScores, ...scores } },
+    build: { ...state.build, classes: state.build.classes.map(entry => entry.id === WZ
+      ? { ...entry, origin: pcBuildOrigin(caster), rules: { spellcasting: caster.metadata.spellcasting } } : entry) },
+  });
+
+  test("19-R1: an item's score counts in both limits, so the preview names what the save will unprepare", () => {
+    // INT 16 set to 19 by a worn headband: the limit falls from 4 + 2 to 4 + 1; without it, from 3 + 2 to 3 + 1.
+    const headband: PcInventoryRow = { rowId: "headband", name: "Headband", quantity: 1, equipped: true,
+      rules: { effects: [{ kind: "abilityScore", ability: "int", mode: "set", value: 19 }] } };
+    const state = { ...withScores(wizardTwo([1, 2, 3, 4, 5, 6].map(book)), { int: 16 }), inventory: { items: [headband] } };
+    const catalog2014 = new Map([[formula.id, formula]]);
+    const result = plan(state, { kind: "removeLevels", fromLevel: 2 }, catalog2014);
+    expect(result.drops.preparedSpellIds).toEqual([book(6)]);
+    const saved = calculatePcSheet({ ...state.entity, ...result.entity }, result.build,
+      { ...state.play, preparedSpellIds: state.play.preparedSpellIds.filter(id => !result.drops.preparedSpellIds.includes(id)) }, [headband]);
+    expect(saved.spellPreparation.find(row => row.sourceId === "book")).toMatchObject({ limit: 5, count: 5 });
+    // The same plan without the carried items counts INT 16 and would name two.
+    expect(plan({ ...state, inventory: undefined }, { kind: "removeLevels", fromLevel: 2 }, catalog2014).drops.preparedSpellIds).toEqual([book(5), book(6)]);
+  });
+
+  describe("19-R2: another class's lost level lowers the Wizard's limit through its ability increase", () => {
+    const FT = "fighter" as PcClassId;
+    const improvement = option(742, "classFeature", "Ability Score Improvement", {
+      choices: [{ key: "asi", label: "Increase", kind: "ability", count: 1, amount: 2, values: [{ value: "str", label: "Strength" }, { value: "int", label: "Intelligence" }] }],
+    });
+    const fighter = option(743, "class", "Fighter", { references: [gains(4, improvement)] });
+    const multiclass = new Map([formula, improvement, fighter].map(entry => [entry.id, entry]));
+    /** Wizard 2 (levels 1–2) then Fighter 4 (3–6), whose increase at level 6 went to `ability`; INT 16 with it when INT. */
+    function wizardFighter(ability: PcAbility, prepared: PcSpellId[]): State {
+      const base = withScores(wizardTwo(prepared), { int: ability === "int" ? 16 : 14, str: ability === "str" ? 12 : 10 });
+      const build: PcBuild = {
+        ...base.build,
+        classes: [...base.build.classes, { id: FT, origin: pcBuildOrigin(fighter), level: 4, hitDie: 10 }],
+        levels: [...base.build.levels!, ...[3, 4, 5, 6].map(level => ({ level, classId: FT, hp: { method: "average" as const, value: 6 }, spells: [] }))],
+        features: [{
+          id: "feature-f-asi" as PcFeatureId, name: improvement.name, source: { ...pcCatalogOrigin(improvement), applied: [`choice.asi.${ability}`] },
+          category: "class", level: 4, classId: FT, acquiredAtLevel: 6, choices: [{ key: "asi", selections: [{ key: ability, label: ability }] }], paragraphs: [],
+        }],
+      };
+      return { ...base, build };
+    }
+    const limit = (state: State) => calculatePcSheet(state.entity, state.build, state.play).spellPreparation.find(row => row.sourceId === "book");
+
+    test("Undo of the Fighter's 4th level takes INT 16 to 14 and the Wizard's newest preparation above the new limit", () => {
+      const state = wizardFighter("int", [book(3), book(1), book(5), book(2), featSpell.id, book(4)]);
+      expect(limit(state)).toMatchObject({ limit: 5, count: 5 });
+      const result = plan(state, { kind: "removeLevels", fromLevel: 6 }, multiclass);
+      expect(result.entity.abilityScores?.int).toBe(14);
+      expect(result.drops.preparedSpellIds).toEqual([book(4)]);
+      expect(labels(result.removes, "spell")).toEqual(["Book 4 (no longer prepared)"]);
+      expect(result.build.spellSources).toEqual(state.build.spellSources);
+      expect(bookCount(state, result)).toMatchObject({ limit: 4, count: 4 });
+    });
+
+    test("an increase that did not raise INT leaves the Wizard's limit and preparations alone", () => {
+      const state = wizardFighter("str", [1, 2, 3, 4].map(book).concat(featSpell.id));
+      expect(limit(state)).toMatchObject({ limit: 4, count: 4 });
+      const result = plan(state, { kind: "removeLevels", fromLevel: 6 }, multiclass);
+      expect(result.entity.abilityScores?.str).toBe(10);
+      expect(result.drops.preparedSpellIds).toEqual([]);
+      expect(labels(result.removes, "spell")).toEqual([]);
+    });
+  });
+
+  // ─── Fix round 2 ────────────────────────────────────────────────────────────
+  describe("19-R3: a moved level's trim is worked out on the build its acquisitions leave", () => {
+    const FT = "fighter" as PcClassId;
+    const surge = option(745, "classFeature", "Action Surge");
+    const fighter = option(746, "class", "Fighter", { references: [gains(2, surge)] });
+    const options = new Map([formula, surge, fighter].map(entry => [entry.id, entry]));
+    /** Wizard 1 / Fighter 1 / Wizard 2 in character-level order, INT 16, with book 1–5 and the feat's spell prepared. */
+    function wizardFighterWizard(): State {
+      const base = withScores(wizardTwo([1, 2, 3, 4, 5].map(book).concat(featSpell.id)), { int: 16 });
+      const build: PcBuild = {
+        ...base.build,
+        classes: [...base.build.classes, { id: FT, origin: pcBuildOrigin(fighter), level: 1, hitDie: 10 }],
+        levels: [{ level: 1, classId: WZ, spells: [1, 2, 3, 4, 5, 6] }, { level: 2, classId: FT, spells: [], hp: { method: "average", value: 6 } },
+          { level: 3, classId: WZ, spells: [7, 8], hp: { method: "average", value: 4 } }],
+      };
+      return { ...base, build };
+    }
+    const move: PcChange = { kind: "class", level: 3, toClassId: FT };
+    /** What the acquisition preview leaves: the plan's build with Fighter 2's Action Surge, and `int` if a line raised it. */
+    const acquired = (result: PcChangePlan, int?: number) => ({
+      build: { ...result.build, features: [...result.build.features, { id: "feature-surge" as PcFeatureId, name: surge.name, source: pcCatalogOrigin(surge),
+        category: "class" as const, level: 2, classId: FT, choices: [], paragraphs: [] }] },
+      entity: { ...ENTITY, ...result.entity, ...(int ? { abilityScores: { ...ENTITY.abilityScores, ...result.entity.abilityScores, int } } : {}) },
+    });
+
+    test("an acquisition that leaves the limit alone keeps the plan's trim, rows and drops", () => {
+      const state = wizardFighterWizard();
+      expect(limitOf(state)).toMatchObject({ limit: 5, count: 5 });
+      const result = plan(state, move, options);
+      expect(pcPlanUnprepared(result)).toEqual([book(5)]);
+      expect(pcAcquiredTrim(state, result, acquired(result))).toBe(result);
+    });
+
+    test("an acquisition that raises the limit takes the trim back from the rows, drops and confirmed list", () => {
+      const state = wizardFighterWizard();
+      const result = plan(state, move, options);
+      expect(labels(result.removes, "spell")).toEqual(["Book 7", "Book 8", "Book 5 (no longer prepared)"]);
+      // INT 18 from the new level's line: 4 + 1 at Wizard 1, so the five stay prepared.
+      const settled = pcAcquiredTrim(state, result, acquired(result, 18));
+      expect(pcPlanUnprepared(settled)).toEqual([]);
+      expect(labels(settled.removes, "spell")).toEqual(["Book 7", "Book 8"]);
+      expect(labels(settled.removes)).toEqual(labels(result.removes).filter(label => label !== "Book 5 (no longer prepared)"));
+      expect(settled.drops).toEqual({ ...result.drops, preparedSpellIds: [] });
+      expect(settled.build).toBe(result.build);
+    });
+
+    test("an acquisition that lowers the limit further names the next newest too, in the plan's place", () => {
+      const state = wizardFighterWizard();
+      const result = plan(state, move, options);
+      // INT 14 after the line: 2 + 1, so two of the five go, the newest first in stored order.
+      const settled = pcAcquiredTrim(state, result, acquired(result, 14));
+      expect(pcPlanUnprepared(settled)).toEqual([book(4), book(5)]);
+      expect(labels(settled.removes, "spell")).toEqual(["Book 7", "Book 8", "Book 4 (no longer prepared)", "Book 5 (no longer prepared)"]);
+    });
+  });
 });

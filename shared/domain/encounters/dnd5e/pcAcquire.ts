@@ -454,6 +454,25 @@ export function pcProgressionGrantIds(owner: Pick<PcCatalogOptionDetail, "refere
     .map(reference => reference.option.id));
 }
 
+/**
+ * The spells a package's spell choice never takes, by lower-case name (Q72). In a group of exactly two packages, where
+ * the choice's package names no spell and the other names its spells and asks for none, the choice is that grant's
+ * "if you already know it, a different spell" (Cold Caster's Ray of Frost, Light Bringer's Light): the named spell,
+ * in any printing, is not offered there. Any other shape excludes nothing.
+ */
+export function pcSiblingNamedSpells(option: Pick<PcCatalogOptionDetail, "metadata" | "choices">, choice: PcCatalogChoice): ReadonlySet<string> {
+  const branch = choice.kind === "spell" ? choice.branch : undefined;
+  const group = branch && option.metadata.groups?.find(entry => entry.id === branch.groupId);
+  if (!branch || group?.alternatives.length !== 2) return new Set();
+  const packages = (own: boolean) => new Set((option.metadata.spellGroups ?? [])
+    .filter(entry => entry.branch?.groupId === branch.groupId && (entry.branch.alternativeId === branch.alternativeId) === own).map(entry => entry.id));
+  const named = (ids: Set<string>) => (option.metadata.spellSuggestions ?? [])
+    .filter(spell => spell.mode !== "expanded" && spell.spellGrant && ids.has(spell.spellGrant.groupId));
+  const asks = option.choices.some(entry => entry.kind === "spell" && entry.branch?.groupId === branch.groupId && entry.branch.alternativeId !== branch.alternativeId);
+  if (asks || named(packages(true)).length > 0) return new Set();
+  return new Set(named(packages(false)).map(spell => spell.name.toLowerCase()));
+}
+
 /** A stored progression pick its owner now grants outright, and the pick's own feature, which stays once as that grant. */
 export interface PcPickNowGranted {
   choiceKey: string;

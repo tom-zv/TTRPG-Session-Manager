@@ -28,17 +28,20 @@ function vault(content: string) {
   const state = {
     file: { path, content, hash: "hash-1" } as NoteDTO,
     saves: [] as Save[],
-    refuse: undefined as undefined | (() => HttpResponse<never> | Response),
+    refuse: undefined as undefined | (() => HttpResponse<never> | Response | Promise<Response>),
+    /** Holds each PUT until it settles, so a save stays in flight. */
+    hold: undefined as undefined | Promise<void>,
   };
   server.use(
     http.get("/api/notes/note", () => json(state.file)),
     http.put("/api/notes/note", async ({ request }) => {
-      const body = await request.text();
+      const body = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await request.arrayBuffer());
       state.saves.push({
         path: new URL(request.url).searchParams.get("path"),
         ifMatch: request.headers.get("If-Match"),
         body,
       });
+      await state.hold;
       if (state.refuse) return state.refuse();
       state.file = { path, content: body, hash: `hash-${state.saves.length + 1}` };
       return json(state.file);
@@ -112,6 +115,52 @@ test("The outline shows readable heading text, nests subsections, and jumps to t
   }
 });
 
+test.each([
+  { kind: "empty", prefix: "", body: "", separator: "\n" },
+  { kind: "BOM only before prose", prefix: "\uFEFF", body: "%%hidden%%\nA room.", separator: "\n" },
+  { kind: "frontmatter and mixed endings", prefix: "\uFEFF---\r\ntitle: Inn\n---\r\n", body: "===\n%%hidden%%\r\nA room.", separator: "\r\n\r\n" },
+])("Add action saves one block at the start of the body ($kind).", async ({ prefix, body, separator }) => {
+  const user = userEvent.setup();
+  const state = vault(prefix + body);
+  renderView();
+
+  const add = await screen.findByRole("button", { name: "Add action" });
+  await waitFor(() => expect(add).toBeEnabled());
+  await user.click(add);
+  await saveSoundAction(user, "Creak");
+
+  expect(await screen.findByRole("button", { name: "Creak" })).toBeVisible();
+  expect(state.saves).toEqual([{
+    path, ifMatch: '"hash-1"', body: prefix + "%%ttrpg Creak :: sfx:41%%" + separator + body,
+  }]);
+});
+
+test("While a top action is saving, neither placement nor the editor can start another write.", async () => {
+  const user = userEvent.setup();
+  const state = vault("## Inn\n");
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  state.refuse = async () => {
+    await pending;
+    return apiError(412, "Note changed");
+  };
+  renderView();
+  const section = await screen.findByRole("button", { name: "Add action under Inn" });
+  const add = screen.getByRole("button", { name: "Add action" });
+  await user.click(add);
+  try {
+    await saveSoundAction(user, "Creak");
+    await waitFor(() => expect(state.saves).toHaveLength(1));
+    expect(add).toBeDisabled();
+    expect(section).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+  } finally {
+    release();
+  }
+  await screen.findByRole("alert");
+  expect(add).toBeEnabled();
+});
+
 test("Adding an action under a heading saves the note with the marker after that heading.", async () => {
   const user = userEvent.setup();
   // The quoted and the underlined heading are rendered too, and must not shift the later ones.
@@ -120,7 +169,7 @@ test("Adding an action under a heading saves the note with the marker after that
   renderView();
 
   expect(await screen.findByRole("button", { name: "Add action under The Inn" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Add action at the top of the note" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add action" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Add action under Quoted" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Add action under The Inn" }));
   await saveSoundAction(user, "Creak");
@@ -234,11 +283,15 @@ test("A compound cue can change its playlist start, reopen with the edited track
   }
 });
 
-test("When the server says the note changed, the page says so, nothing is lost silently, and Reload shows the file's current text.", async () => {
+test.each([
+  ["Add action", "%%ttrpg Creak :: sfx:41%%\n## Inn\nOld text.\n"],
+  ["Add action under Inn", "## Inn\n%%ttrpg Creak :: sfx:41%%\nOld text.\n"],
+])("A 412 after %s retains the marker and Reload shows the file's current text without retrying.", async (name, body) => {
   const user = userEvent.setup();
   const state = vault("## Inn\nOld text.\n");
   renderView();
-  await user.click(await screen.findByRole("button", { name: "Add action under Inn" }));
+  await screen.findByText("Old text.");
+  await user.click(screen.getByRole("button", { name }));
   state.file = { path, content: "## Inn\nWritten in Obsidian.\n", hash: "hash-obsidian" };
   state.refuse = () => apiError(412, "The note changed");
 
@@ -248,7 +301,7 @@ test("When the server says the note changed, the page says so, nothing is lost s
   expect(alert).toHaveTextContent("Note changed on disk");
   expect(alert).toHaveTextContent("%%ttrpg Creak :: sfx:41%%");
   expect(screen.getByText("Old text.")).toBeVisible();
-  expect(state.saves).toEqual([{ path, ifMatch: '"hash-1"', body: "## Inn\n%%ttrpg Creak :: sfx:41%%\nOld text.\n" }]);
+  expect(state.saves).toEqual([{ path, ifMatch: '"hash-1"', body }]);
 
   await user.click(within(alert).getByRole("button", { name: "Reload" }));
 
@@ -260,11 +313,12 @@ test("When the server says the note changed, the page says so, nothing is lost s
 
 // Review 11-R1: after a refetch the cache holds a consistent text and hash, so the server's If-Match
 // would accept the save; only the dialog's own hash stops old offsets landing in new text.
-test("An action dialog opened on an older version of the note saves nothing and says the note changed.", async () => {
+test.each(["Add action", "Add action under Inn"])("%s opened on an older version saves nothing and says the note changed.", async name => {
   const user = userEvent.setup();
   const state = vault("## Inn\nA room.\n");
   const { queryClient } = renderView();
-  await user.click(await screen.findByRole("button", { name: "Add action under Inn" }));
+  await screen.findByText("A room.");
+  await user.click(screen.getByRole("button", { name }));
 
   // The old insert offset now falls at a line start, so only the hash check can stop the save.
   state.file = { path, content: "Intro.\n## Inn\nA room.\n", hash: "hash-moved" };
@@ -465,7 +519,7 @@ test.each([
   await user.keyboard("{Control>}s{/Control}");
   await waitFor(() => expect(state.saves).toHaveLength(1));
   // The draft's own base goes with the save, never the hash just read.
-  expect(state.saves[0]).toMatchObject({ ifMatch: '"hash-1"', body: "Recovered\r\ntext." });
+  expect(state.saves[0]).toMatchObject({ ifMatch: '"hash-1"', body: record.draft });
 });
 
 // ===== Passage continuity between the rendered note and the editor =====
@@ -525,13 +579,17 @@ function fakeNoteLayout(place: Place = oneColumn) {
 }
 
 async function renderLongNote(props: { twoColumns?: boolean } = {}) {
-  vault(longNote);
-  const view = (visible: boolean) => (
-    <NoteView path={path} notePaths={[path]} assetPaths={[]} isVisible={visible} onToggleColumns={() => undefined} {...props} />
+  const state = vault(longNote);
+  const view = (visible: boolean, activePane = true) => (
+    <NoteView path={path} notePaths={[path]} assetPaths={[]} isVisible={visible} isActivePane={activePane} onToggleColumns={() => undefined} {...props} />
   );
   const rendered = renderWithProviders(view(true), { route: "/notes", user: testUser() });
   await screen.findByRole("heading", { name: "Round two" });
-  return { setVisible: (visible: boolean) => rendered.rerender(view(visible)) };
+  return {
+    vault: state,
+    setVisible: (visible: boolean) => rendered.rerender(view(visible)),
+    setActivePane: (active: boolean) => rendered.rerender(view(true, active)),
+  };
 }
 
 /** Presses Edit from the keyboard, which leaves the page's text selection alone. */
@@ -593,6 +651,73 @@ test("Closing the editor from a header command returns focus to the note heading
   await user.keyboard("{Enter}");
 
   expect(screen.getByRole("heading", { level: 2, name: "Session" })).toHaveFocus();
+});
+
+test.each(["pointer", "keyboard"] as const)("Save and view by %s returns focus to the note heading once the save has finished.", async method => {
+  const user = userEvent.setup();
+  fakeNoteLayout();
+  const { vault: state } = await renderLongNote();
+  const text = await editFromKeyboard(user);
+  await user.type(text, " more");
+  let release = () => undefined as void;
+  state.hold = new Promise<void>(resolve => { release = resolve; });
+
+  const saveAndView = screen.getByRole("button", { name: "Save and view" });
+  if (method === "pointer") await user.click(saveAndView);
+  else {
+    saveAndView.focus();
+    await user.keyboard("{Enter}");
+  }
+  // The button is disabled while the save runs. Browsers drop focus from a control that becomes disabled; jsdom does not.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save and view" })).toBeDisabled());
+  (document.activeElement as HTMLElement).blur();
+  expect(document.body).toHaveFocus();
+  release();
+
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
+  expect(screen.getByRole("heading", { level: 2, name: "Session" })).toHaveFocus();
+});
+
+test("Save and view leaves focus alone when the GM moved it elsewhere during the save.", async () => {
+  const user = userEvent.setup();
+  fakeNoteLayout();
+  const { vault: state } = await renderLongNote();
+  const text = await editFromKeyboard(user);
+  await user.type(text, " more");
+  let release = () => undefined as void;
+  state.hold = new Promise<void>(resolve => { release = resolve; });
+  const other = document.createElement("button");
+  document.body.append(other);
+
+  await user.click(screen.getByRole("button", { name: "Save and view" }));
+  (document.activeElement as HTMLElement).blur();
+  other.focus();
+  release();
+
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
+  expect(other).toHaveFocus();
+  other.remove();
+});
+
+test("Save and view does not focus the heading when another pane became active during the save.", async () => {
+  const user = userEvent.setup();
+  fakeNoteLayout();
+  const { vault: state, setActivePane } = await renderLongNote();
+  const text = await editFromKeyboard(user);
+  await user.type(text, " more");
+  let release = () => undefined as void;
+  state.hold = new Promise<void>(resolve => { release = resolve; });
+
+  await user.click(screen.getByRole("button", { name: "Save and view" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save and view" })).toBeDisabled());
+  (document.activeElement as HTMLElement).blur();
+  // The GM pressed a non-focusable part of the other pane: focus stays on the body, this pane is visible but inactive.
+  setActivePane(false);
+  release();
+
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
+  expect(screen.getByRole("heading", { level: 2, name: "Session" })).not.toHaveFocus();
+  expect(document.body).toHaveFocus();
 });
 
 test("Closing a restored missing note does not carry its editor passage onto the next note.", async () => {

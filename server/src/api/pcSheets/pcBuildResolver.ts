@@ -11,7 +11,7 @@ import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
   PC_AWARD_MARK, PC_CLAIM_MARK, PC_REPLACED_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
   pcAcquireOwner, pcBackgroundCustomTakes, pcClaimedTraining, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
-  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
+  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcSiblingNamedSpells, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
   PC_ASIDE_MARK, pcAsideMark, pcAsideOf, pcObsoleteGrantMarks, pcOwningClassId, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
@@ -606,6 +606,9 @@ export class BuildResolver {
           const found = selection.spellId === undefined || selection.catalogId !== undefined || selection.weight !== undefined ? null
             : await fetchSpellById(this.connection, selection.spellId, { isGm: false, campaignId: this.viewer.campaignId });
           if (!found || !spellFits(definition.filter, found)) throw issue(`selections.${s}.spellId`, "The spell is not available.");
+          if (pcSiblingNamedSpells(owner, definition).has(found.spell.name.toLowerCase())) {
+            throw issue(`selections.${s}.spellId`, `${owner.name} grants ${found.spell.name} in its other package: choose a different spell.`);
+          }
           selections.push({ key: "", label: found.spell.name, paragraphs: textParagraphs(found.spell.description), spellId: found.spell.id });
         }
         if (new Set(selections.map(selection => selection.spellId)).size !== selections.length) throw issue("selections", "A selection is repeated.");
@@ -1091,7 +1094,9 @@ export class BuildResolver {
         const id = spell.spellId ?? (await this.findSpells([spell]))(spell);
         const found = id === undefined ? null : await this.spell(id);
         const choice = option.choices.find(choice => choice.key === spell.choice);
-        if (!found || (choice?.kind === "spell" && !spellFits(choice.filter, found))) throw issue(at, "The spell is not available.");
+        if (!found || (choice?.kind === "spell" && (!spellFits(choice.filter, found) || pcSiblingNamedSpells(option, choice).has(found.spell.name.toLowerCase())))) {
+          throw issue(at, "The spell is not available.");
+        }
         spells.set(key, acquiredSpell(found));
       }
     }

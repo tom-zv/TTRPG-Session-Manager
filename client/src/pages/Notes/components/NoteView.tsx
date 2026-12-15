@@ -14,7 +14,7 @@ import {
 import { LuNewspaper } from "react-icons/lu";
 import { useLocation } from "react-router-dom";
 import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/actionMarker.js";
-import { listHeadings, scanActions, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
+import { listHeadings, scanActions, scanObsidianSpans, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
 import type { NoteAction } from "shared/domain/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -174,7 +174,7 @@ interface NoteViewProps {
   onIntentDone?: (token: number) => void;
 }
 
-type DialogTarget = { offset: number; headingLabel: string } | { target: FoundAction | MarkerProblem };
+type DialogTarget = { offset: number; headingLabel?: string } | { target: FoundAction | MarkerProblem };
 
 /** An open action picker, with its button and the note version its offset or target was read from. */
 type DialogState = { path: string; hash: string; anchor: HTMLElement } & DialogTarget;
@@ -309,11 +309,18 @@ export function NoteView({
     focusEditorFor.current = { id: started.id, passage };
     updateEdit(started);
   };
+  // The pane's visibility as of the latest render; a save that finishes late reads it, not the render it started in.
+  const paneInUse = useRef(false);
+  paneInUse.current = isActive && isActivePane;
   const closeEditor = () => {
     const field = editorField();
     returnPassage.current = { path, passage: field ? textareaPassage(field) : null };
     updateEdit(current => current?.id === editId ? null : current);
-    if (bodyRef.current?.contains(document.activeElement) || commandsSlot?.contains(document.activeElement)) {
+    // Focus lost while a save ran (the disabled Save and view button drops it to BODY) comes back too,
+    // unless the GM has since moved to another pane or tab: focusing here would make this pane active again.
+    if (!paneInUse.current) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || bodyRef.current?.contains(active) || commandsSlot?.contains(active)) {
       titleRef.current?.focus();
     }
   };
@@ -455,12 +462,20 @@ export function NoteView({
   };
 
   // Leaving the note closes its dialog: it must not float over another note or page.
-  if (dialog && (!isActive || dialog.path !== path)) setDialog(null);
+  if (dialog && (!isActive || !isActivePane || currentEdit || dialog.path !== path)) setDialog(null);
 
   const open = (anchor: HTMLElement, at: DialogTarget) => {
     // Only the open picker's own button can be pressed without closing it first.
     if (dialog) setDialog(null);
     else if (note.data) setDialog({ path: note.data.path, hash: note.data.hash, anchor, ...at });
+  };
+
+  const addAtTop = (anchor: HTMLElement) => {
+    if (!note.data) return;
+    const { content } = note.data;
+    const [first] = scanObsidianSpans(content);
+    const offset = first?.kind === "frontmatter" ? first.end : Number(content.startsWith("\uFEFF"));
+    open(anchor, { offset });
   };
 
   const report = (notePath: string, status: EditStatus, action?: NoteAction, isLink = false) => {
@@ -503,8 +518,9 @@ export function NoteView({
     : null;
 
   const actionCount = useMemo(() => note.data ? scanActions(note.data.content).actions.length : 0, [note.data]);
-  const dialogSubtitle = dialog && "offset" in dialog && dialog.headingLabel
-    ? `Under ${dialog.headingLabel}`
+  const addingAtTop = dialog && "offset" in dialog && dialog.headingLabel === undefined;
+  const dialogSubtitle = dialog && "offset" in dialog
+    ? addingAtTop ? "Top of note" : `Under ${dialog.headingLabel}`
     : undefined;
   const dialogLinkText = dialog && "target" in dialog && "form" in dialog.target && dialog.target.wrapped && note.data
     ? note.data.content.slice(dialog.target.wrapped.start, dialog.target.wrapped.end).trim()
@@ -567,6 +583,12 @@ export function NoteView({
       title: "Edit note (e)",
       disabled: !note.data || note.isError || edits.pending,
       onClick: openEditor,
+    }, {
+      label: "Add action",
+      icon: <FiZap aria-hidden="true" />,
+      title: "Add action at the top of the note",
+      disabled: !canEditOpenNote || note.isFetching || !isActive,
+      onClick: addAtTop,
     }] : []),
     ...(showColumnsToggle ? [{
       label: "Columns",
@@ -622,7 +644,11 @@ export function NoteView({
           )}
         </div>
         {(showEdit || showColumnsToggle || showOutlineToggle) && path !== null && (
-          <NoteReaderActions actions={readerActions} isActive={isActive} />
+          <NoteReaderActions
+            actions={readerActions}
+            isActive={isActive && isActivePane}
+            onClosePicker={addingAtTop ? () => setDialog(null) : undefined}
+          />
         )}
         {/* The editor puts its commands here, where Edit was. */}
         <div ref={setCommandsSlot} className={styles.editorCommands} hidden={!currentEdit} />
@@ -789,6 +815,7 @@ export function NoteView({
       <ActionDialog
         isOpen={dialog !== null}
         anchor={dialog?.anchor ?? null}
+        returnFocusRef={titleRef}
         // An invalid marker has nothing to start from, but is still being edited.
         initial={dialog && "target" in dialog ? editing?.initial ?? { label: "", effects: [] } : undefined}
         mode={dialog && "target" in dialog ? "edit" : "add"}

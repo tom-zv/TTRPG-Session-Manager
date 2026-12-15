@@ -5,7 +5,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcFieldIssue, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand,
+  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcFieldIssue, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eIdentifiedInventory, DnD5eIdentifiedInventoryItem, DnD5eStoredInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -18,7 +18,7 @@ import {
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
-import { pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { updateCoreEntity } from "../compendium/entities/entityModel.js";
@@ -155,7 +155,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     state = { ...state, build: await resolver.levelSpells(state.build, state.entity) };
     // A baseline rank stays with a claimant of its value until the last release (15-R9).
     state = { ...state, build: await resolver.carriedRanks(locked.row.build, state.build) };
-    return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch);
+    return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
+      save.unprepared);
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;
@@ -189,9 +190,13 @@ function refuseUnavailableLevel(viewer: PcSheetViewer, locked: LockedSheet, requ
   throw new ValidationError("Invalid character build.", [{ path: "build.classes", message: "No level is available for this character yet." }]);
 }
 
-/** Stores a resolved build and its stat-block patch under the locked revision plus one, or nothing when both are unchanged. */
+/**
+ * Stores a resolved build and its stat-block patch under the locked revision plus one, or nothing when both are unchanged.
+ * `confirmed`, the preparations a confirmed level change showed it would unprepare, must match the locked trim (19-R3).
+ */
 async function storeBuild(
   connection: PoolConnection, entityId: number, viewer: PcSheetViewer, locked: LockedSheet, resolved: PcBuild, patch: NonNullable<PcBuildSave["entity"]>,
+  confirmed?: readonly PcSpellId[],
 ): Promise<{ sheet: PcSheet; changed: boolean }> {
   const currentDomain = dnd5eEntityDbToDomain(locked.entity);
   const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
@@ -203,9 +208,20 @@ async function storeBuild(
   }
 
   const lockedPlay = locked.row.play ?? initialPcPlayState();
-  const play = reconcilePcPlayState(build, lockedPlay);
+  const reconciled = reconcilePcPlayState(build, lockedPlay);
   const carried = await attachItemRules(connection, locked.inventory.items, inventoryViewer(viewer));
-  const calculated = calculatePcSheet(entity, build, play, carried);
+  const settled = calculatePcSheet(entity, build, reconciled, carried);
+  // A class that lost levels gives back the newest preparations above its lowered limit (Q69), as the change plan showed.
+  const stored = locked.row.build;
+  const unprepared = stored ? pcExcessPreparations(
+    { build: stored, calculated: () => calculatePcSheet(currentDomain, stored, lockedPlay, carried) }, { build, calculated: settled }, reconciled.preparedSpellIds,
+  ) : [];
+  // Another write since the preview (a preparation changed) would unprepare spells the player did not confirm.
+  if (confirmed && (confirmed.length !== unprepared.length || unprepared.some(id => !confirmed.includes(id)))) {
+    throw await conflict(connection, locked, viewer, "stale", "The character has changed.", "play");
+  }
+  const play = unprepared.length ? { ...reconciled, preparedSpellIds: reconciled.preparedSpellIds.filter(id => !unprepared.includes(id)) } : reconciled;
+  const calculated = play === reconciled ? settled : calculatePcSheet(entity, build, play, carried);
   const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated) });
   const currentHp = patch.hp !== undefined ? clampPcCurrentHp(locked.currentHp, patch.hp) : locked.currentHp;
   const currentDb = dnd5eEntityToWriteDb({ ...currentDomain, ...acquireEntity(currentDomain) }) as Record<string, unknown>;

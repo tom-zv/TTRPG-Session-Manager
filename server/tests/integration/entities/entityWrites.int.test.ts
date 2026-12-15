@@ -1,8 +1,10 @@
-import { expect, test } from 'vitest';
+import type { RowDataPacket } from 'mysql2';
+import { expect, test, vi } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { CreateEntityRequest } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
-import { createGm } from '../../support/factories.js';
+import { corePool, withTransaction } from 'src/db.js';
+import { createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
 const entitiesUrl = '/api/dnd5e/entities';
@@ -17,8 +19,44 @@ async function setup() {
     const response = await post(data).expect(201);
     return (response.body as { entity: DnD5eEntityDetails }).entity;
   };
-  return { post, put, get, create };
+  const assign = (id: number, userId: number) =>
+    asToken(http.put(`${entitiesUrl}/${id}/controllers`), token).send({ userIds: [userId] });
+  return { post, put, get, create, assign };
 }
+
+test('assigning controllers to two different PCs at once saves both assignments', async () => {
+  const { create, assign, get } = await setup();
+  const bram = await create({ name: 'Bram', role: 'pc' });
+  const aria = await create({ name: 'Aria', role: 'pc' });
+  const [first, second] = await Promise.all([createPlayer(), createPlayer()]);
+
+  // Hold the foreign key checks so both replacements delete from the empty table before either inserts.
+  const writes: Promise<number>[] = [];
+  try {
+    await withTransaction(corePool, async blocker => {
+      await blocker.execute('SELECT id FROM core.users WHERE id IN (?, ?) FOR UPDATE', [first.user.id, second.user.id]);
+      writes.push(
+        assign(bram.templateId, first.user.id).then(response => response.status),
+        assign(aria.templateId, second.user.id).then(response => response.status),
+      );
+      await vi.waitFor(async () => {
+        const [waits] = await blocker.query<RowDataPacket[]>(
+          `SELECT DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID FROM performance_schema.data_lock_waits w
+           JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+           WHERE l.OBJECT_SCHEMA = 'core' AND l.OBJECT_NAME = 'users'`,
+        );
+        expect(waits).toHaveLength(2);
+      }, { timeout: 3000 });
+    });
+  } finally {
+    // Drain both requests after releasing the locks even if the wait times out.
+    await Promise.allSettled(writes);
+  }
+
+  expect(await Promise.all(writes)).toEqual([200, 200]);
+  expect((await get(bram.templateId).expect(200)).body).toMatchObject({ entity: { controllerUserIds: [first.user.id] } });
+  expect((await get(aria.templateId).expect(200)).body).toMatchObject({ entity: { controllerUserIds: [second.user.id] } });
+});
 
 test('POST and PUT return field issues for malformed writes and leave stored data intact', async () => {
   const { post, put, get, create } = await setup();
