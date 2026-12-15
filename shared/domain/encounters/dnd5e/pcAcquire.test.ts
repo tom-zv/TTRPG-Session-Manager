@@ -2595,11 +2595,11 @@ describe("catalog vitals are marks on their accepted owner (catalog-vitals 02)",
 
     test("a refresh that drops the selected formula clears the selection", () => {
       const before = selected([owner("feature-ud", barbarianDefense)]);
-      const refreshed = refreshPcOrigin(before, "feature:feature-ud", { ...barbarianDefense, revision: 2, metadata: {} })!;
+      const refreshed = refreshPcOrigin(before, "feature:feature-ud" as PcOriginRef, { ...barbarianDefense, revision: 2, metadata: {} })!;
       expect(refreshed.features[0].source.applied).toBeUndefined();
       expect(refreshed.armor.selectedId).toBeUndefined();
       expect(validatePcBuild(refreshed)).toEqual([]);
-      expect(refreshPcOrigin(before, "feature:feature-ud", { ...barbarianDefense, revision: 2 })!.armor.selectedId).toBe(PC_ARMOR_FORMULAS.barbarian.id);
+      expect(refreshPcOrigin(before, "feature:feature-ud" as PcOriginRef, { ...barbarianDefense, revision: 2 })!.armor.selectedId).toBe(PC_ARMOR_FORMULAS.barbarian.id);
     });
   });
 });

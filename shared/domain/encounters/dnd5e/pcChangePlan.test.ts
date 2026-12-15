@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
 import type { PcChange, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
 import type {
-  PcAbility, PcAttack, PcAttackId, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcLevelRecord, PcManualPoolId, PcPlayState, PcPoolDefinition,
+  PcAbility, PcAttack, PcAttackId, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcLevelRecord, PcManualPoolId, PcPlayState, PcPoolDefinition,
   PcInventoryRow, PcPoolId, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -16,6 +16,7 @@ import {
 import { pcTotalLevel } from "./pcLevels.js";
 import { pcExcessPreparations } from "./pcSpellGrants.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
+import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects } from "./pcVitals.js";
 
 // ─── Catalog ──────────────────────────────────────────────────────────────────
 
@@ -2129,6 +2130,107 @@ describe("initiative, Jack of All Trades and movement after a change (08)", () =
     const manual = plan(typed, { kind: "species" }, catalog);
     expect(labels(manual.removes, "speed")).toEqual([]);
     expect(sheet(applyPlan(typed, manual)).speeds).toEqual({ walk: 30, fly: 20 });
+  });
+});
+
+describe("catalog vitals leave with their owner (catalog-vitals 02)", () => {
+  const tough = option(970, "feat", "Tough", { metadata: { hitPointBonus: { by: "level", amount: 2 } } });
+  const dwarf = option(971, "species", "Dwarf", { metadata: { hitPointBonus: { by: "level", amount: 1 } } });
+  const human = option(972, "species", "Human");
+  const verdan = option(973, "species", "Verdan", { metadata: { sizeByLevel: [{ level: 1, size: "small" }, { level: 5, size: "medium" }] } });
+  const resilience = feature(974, "Draconic Resilience", 3, "subclassFeature");
+  resilience.metadata = { hitPointBonus: { by: "class", amount: 1 }, armorFormulas: [PC_ARMOR_FORMULAS.draconic2024] };
+  const sorcerer = option(975, "class", "Sorcerer", { metadata: { hitDie: { count: 1, faces: 6 } } });
+  const draconic = option(976, "subclass", "Draconic Sorcery", { parent: identity(sorcerer), references: [gains(3, resilience)] });
+  const wild = option(977, "subclass", "Wild Magic", { parent: identity(sorcerer) });
+  const defense = feature(978, "Unarmored Defense", 1);
+  defense.metadata = { armorFormulas: [PC_ARMOR_FORMULAS.barbarian] };
+  const barbarian = option(979, "class", "Barbarian", { metadata: { hitDie: { count: 1, faces: 12 } }, references: [gains(1, defense)] });
+  const catalog = new Map([tough, dwarf, human, verdan, resilience, sorcerer, draconic, wild, defense, barbarian].map(entry => [entry.id, entry]));
+  const SORC = "sorcerer" as PcClassId;
+  const FIGHTER = "fighter" as PcClassId;
+  const BARB = "barbarian" as PcClassId;
+  const fighter = (level: number): PcClass => ({ id: FIGHTER, origin: { name: "Fighter" }, level, hitDie: 10 });
+  const start = (build: PcBuild): State => ({ build, entity: ENTITY, play: initialPcPlayState() });
+  const marks = (build: PcBuild) => [build.species, ...build.classes.flatMap(entry => [entry.origin, entry.subclass]), ...build.features.map(entry => entry.source)]
+    .flatMap(origin => (origin?.applied ?? []).filter(mark => mark.startsWith("effect.")));
+
+  /** S-Dwarf (Fighter 3) after Tough: two owners, two marks. */
+  const dwarfWithTough = () => {
+    const species = acquire(dwarf, start(withClasses([fighter(3)], { species: pcBuildOrigin(dwarf) })), {}, catalog);
+    return acquire(tough, species, {}, catalog);
+  };
+
+  test("replacing or clearing the species leaves Tough's mark; the Dwarf's goes (H4)", () => {
+    const state = dwarfWithTough();
+    expect(marks(state.build)).toEqual(["effect.hp=level:1", "effect.hp=level:2"]);
+    expect(pcHitPointBonus(state.build)).toBe(9);
+    for (const change of [{ kind: "species" }, { kind: "species", to: pcCatalogOrigin(human) }] as const) {
+      const after = applyPlan(state, plan(state, change, catalog)).build;
+      expect(marks(after)).toEqual(["effect.hp=level:2"]);
+      expect(pcHitPointBonus(after)).toBe(6);
+      expect(validatePcBuild(after)).toEqual([]);
+    }
+  });
+
+  /** Sorcerer 5 of the Draconic Sorcery and Fighter 2, the Fighter levels last, with Draconic Resilience selected. */
+  const draconicSorcerer = (order: "sorcererFirst" | "fighterFirst") => {
+    const classes: PcClass[] = [{ id: SORC, origin: pcBuildOrigin(sorcerer), level: 5, hitDie: 6, subclass: pcBuildOrigin(draconic) }, fighter(2)];
+    const levels = order === "sorcererFirst" ? classRecords(classes[0], classes[1]) : classRecords(classes[1], classes[0]);
+    const state = acquire(draconic, start(withClasses(classes, { levels })), { classId: SORC }, catalog);
+    return { ...state, build: { ...state.build, armor: { options: [], selectedId: PC_ARMOR_FORMULAS.draconic2024.id, manual: null } } };
+  };
+
+  test("Undo of a Fighter level keeps Draconic Resilience at the Sorcerer's +5; Undo of a Sorcerer level takes 1 (H10)", () => {
+    const state = draconicSorcerer("sorcererFirst");
+    expect(state.build.features.map(entry => [entry.name, entry.classId, entry.source.applied])).toEqual([
+      ["Draconic Resilience", SORC, ["effect.hp=class:1", "effect.armor=formula:draconic-2024"]],
+    ]);
+    expect(pcHitPointBonus(state.build)).toBe(5);
+    expect(validatePcBuild(state.build)).toEqual([]);
+    const fighterUndone = applyPlan(state, plan(state, { kind: "removeLevels", fromLevel: 7 }, catalog)).build;
+    expect(fighterUndone.classes.map(entry => entry.level)).toEqual([5, 1]);
+    expect(pcHitPointBonus(fighterUndone)).toBe(5);
+    const late = draconicSorcerer("fighterFirst");
+    const sorcererUndone = applyPlan(late, plan(late, { kind: "removeLevels", fromLevel: 7 }, catalog)).build;
+    expect(sorcererUndone.classes.map(entry => entry.level)).toEqual([4, 2]);
+    expect(pcHitPointBonus(sorcererUndone)).toBe(4);
+    expect(sorcererUndone.armor.selectedId).toBe(PC_ARMOR_FORMULAS.draconic2024.id);
+  });
+
+  test("a subclass swap drops Draconic Resilience, its marks and the selection it granted, in one valid build", () => {
+    const state = draconicSorcerer("sorcererFirst");
+    const result = plan(state, { kind: "subclass", classId: SORC, to: pcCatalogOrigin(wild) }, catalog);
+    expect(labels(result.removes, "feature")).toEqual(["Draconic Resilience"]);
+    expect(marks(result.build)).toEqual([]);
+    expect(pcHitPointBonus(result.build)).toBe(0);
+    expect(result.build.armor).toEqual({ options: [], manual: null });
+    expect(validatePcBuild(result.build)).toEqual([]);
+    // A level loss below the feature's level also takes the formula and the selection.
+    const lowered = plan(state, { kind: "removeLevels", fromLevel: 3 }, catalog).build;
+    expect([marks(lowered), lowered.armor.selectedId]).toEqual([[], undefined]);
+    expect(validatePcBuild(lowered)).toEqual([]);
+  });
+
+  test("Undo of the level that brought the Barbarian clears its selected formula (A8)", () => {
+    const classes: PcClass[] = [fighter(1), { id: BARB, origin: pcBuildOrigin(barbarian), level: 1, hitDie: 12 }];
+    const state = acquire(barbarian, start(withClasses(classes)), { classId: BARB }, catalog);
+    const selected = { ...state, build: { ...state.build, armor: { options: [], selectedId: PC_ARMOR_FORMULAS.barbarian.id, manual: null } } };
+    expect(pcVitalEffects(selected.build).armor?.map(entry => [entry.id, entry.classGranted])).toEqual([[PC_ARMOR_FORMULAS.barbarian.id, true]]);
+    const undone = plan(selected, { kind: "removeLevels", fromLevel: 2 }, catalog).build;
+    expect(undone.classes.map(entry => entry.id)).toEqual([FIGHTER]);
+    expect([marks(undone), undone.armor]).toEqual([[], { options: [], manual: null }]);
+    expect(validatePcBuild(undone)).toEqual([]);
+  });
+
+  test("replacing Verdan drops the size schedule and leaves the stat block's size alone (Z3)", () => {
+    const state = acquire(verdan, start(withClasses([fighter(5)], { species: pcBuildOrigin(verdan) })), {}, catalog);
+    expect(marks(state.build)).toEqual(["effect.size=small@1,medium@5"]);
+    expect(pcDerivedSize(state.build, 5)).toBe("medium");
+    const result = plan(state, { kind: "species", to: pcCatalogOrigin(human) }, catalog);
+    expect(marks(result.build)).toEqual([]);
+    expect(pcDerivedSize(result.build, 5)).toBeUndefined();
+    expect(result.entity).not.toHaveProperty("size");
   });
 });
 

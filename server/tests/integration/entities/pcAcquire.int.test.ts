@@ -7,6 +7,7 @@ import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeature, PcFeatur
 import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
+import { PC_ARMOR_FORMULAS } from 'shared/domain/encounters/dnd5e/pcVitals.js';
 import { dnd5ePool } from 'src/db.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { FEATURE_BENEFITS } from 'src/imports/5etools/convert/featureBenefits.js';
@@ -3861,5 +3862,69 @@ describe('a moved level\'s preparation trim (Q69 fix round 2)', () => {
     expect(saved.build.features.map(feature => feature.name)).toEqual(['Action Surge', 'Keen Drill']);
     expect(saved.play.preparedSpellIds).toEqual(sheet.play.preparedSpellIds);
     expect(saved.calculated.spellPreparation[0]).toMatchObject({ limit: 5, count: 5 });
+  });
+});
+
+describe('catalog vitals marks through the real save (catalog-vitals 02)', () => {
+  const take = (option: PcCatalogOptionDetail, sheet: PcSheet, build = sheet.build, characterLevel = 3): PcAcquireRequest => ({
+    optionId: option.id,
+    keys: resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel }).lines
+      .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
+  });
+  const marks = (build: PcBuild | undefined) => build && [build.species, ...build.features.map(feature => feature.source)]
+    .flatMap(origin => (origin?.applied ?? []).filter(mark => mark.startsWith('effect.')));
+
+  test('a player takes a Dwarf and Tough; a forged mark or an unplanned key changes nothing; removing Tough leaves the Dwarf', async () => {
+    const made = await setup();
+    const leveled = await made.acquired(3);
+    const dwarf = await made.detail((await made.create({ kind: 'species', name: 'Dwarf', description: 'Stout.', metadata: { hitPointBonus: { by: 'level', amount: 1 } } })).id);
+    const tough = await made.detail((await made.create({ kind: 'feat', name: 'Tough', description: 'Hardy.', metadata: { hitPointBonus: { by: 'level', amount: 2 } } })).id);
+    const build = { ...leveled.sheet.build, species: pcBuildOrigin(dwarf) };
+    const species = (await made.save({ expectedRevision: leveled.sheet.revisions.build, build, acquire: [take(dwarf, leveled.sheet, build)] }, made.owner.token).expect(200)).body as PcSheet;
+    const both = (await made.save({ expectedRevision: species.revisions.build, build: species.build, acquire: [take(tough, species)] }, made.owner.token).expect(200)).body as PcSheet;
+    expect(marks(both.build)).toEqual(['effect.hp=level:1', 'effect.hp=level:2']);
+    expect(marks((await made.stored())?.build)).toEqual(['effect.hp=level:1', 'effect.hp=level:2']);
+
+    // A refused key leaves the stored sheet as it was.
+    const before = await made.stored();
+    await made.save({ expectedRevision: both.revisions.build, build: both.build, acquire: [{ optionId: tough.id, keys: [`${tough.id}:feature:999999`] }] }, made.owner.token).expect(400);
+    expect(await made.stored()).toEqual(before);
+    // A mark the request adds to a held owner is not the player's to grant: the stored owner's marks stay.
+    const forged = { ...both.build, features: both.build.features.map(feature => feature.source.catalogId === tough.id
+      ? { ...feature, source: { ...feature.source, applied: ['effect.hp=flat:40', ...feature.source.applied ?? []] } } : feature) };
+    const resent = await made.save({ expectedRevision: both.revisions.build, build: forged }, made.owner.token);
+    expect(resent.status).toBe(200);
+    expect(marks((await made.stored())?.build)).toEqual(['effect.hp=level:1', 'effect.hp=level:2']);
+
+    const current = await made.read();
+    const withoutTough = { ...current.build, features: current.build.features.filter(feature => feature.source.catalogId !== tough.id) };
+    const removed = (await made.save({ expectedRevision: current.revisions.build, build: withoutTough }, made.owner.token).expect(200)).body as PcSheet;
+    expect(marks(removed.build)).toEqual(['effect.hp=level:1']);
+    expect(marks((await made.stored())?.build)).toEqual(['effect.hp=level:1']);
+  });
+
+  test('a per-class-level feature added from the Compendium records its class; removing the formula owner clears the selection in that save', async () => {
+    const made = await setup();
+    const leveled = await made.acquired(3);
+    const resilience = await made.detail((await made.create({
+      kind: 'classFeature', name: 'Draconic Resilience', description: 'Scales.', level: 1, parentId: leveled.option.id,
+      metadata: { hitPointBonus: { by: 'class', amount: 1 }, armorFormulas: [PC_ARMOR_FORMULAS.draconic2024] },
+    })).id, made.owner.token);
+    const feature: PcFeature = { id: 'feature-resilience' as PcFeatureId, name: resilience.name, category: 'class', source: { name: resilience.name, catalogId: resilience.id }, choices: [], paragraphs: [] };
+    const added = (await made.save({ expectedRevision: leveled.sheet.revisions.build, build: { ...leveled.sheet.build, features: [...leveled.sheet.build.features, feature] } }, made.owner.token).expect(200)).body as PcSheet;
+    const held = added.build.features.find(entry => entry.id === feature.id);
+    expect(held).toMatchObject({ classId: ID, source: { applied: ['effect.hp=class:1', 'effect.armor=formula:draconic-2024'] } });
+
+    const armor: PcBuild['armor'] = { options: [], selectedId: PC_ARMOR_FORMULAS.draconic2024.id, manual: null };
+    const selected = (await made.save({ expectedRevision: added.revisions.build, build: { ...added.build, armor } }, made.owner.token).expect(200)).body as PcSheet;
+    expect(selected.build.armor.selectedId).toBe('formula:draconic-2024');
+    const gone = { ...selected.build, features: selected.build.features.filter(entry => entry.id !== feature.id) };
+    const removed = (await made.save({ expectedRevision: selected.revisions.build, build: gone }, made.owner.token).expect(200)).body as PcSheet;
+    expect(removed.build.armor).toEqual({ options: [], manual: null });
+    expect((await made.stored())?.build.armor).toEqual({ options: [], manual: null });
+    // A formula no held owner grants is refused, and nothing is stored.
+    const before = await made.stored();
+    await made.save({ expectedRevision: removed.revisions.build, build: { ...removed.build, armor } }, made.owner.token).expect(400);
+    expect(await made.stored()).toEqual(before);
   });
 });
