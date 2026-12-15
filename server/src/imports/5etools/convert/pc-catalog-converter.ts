@@ -8,7 +8,7 @@ import {
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
-import type { PcPrerequisiteBranch } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
+import type { PcPrerequisiteBranch, PcPrerequisiteClause } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import { PC_COIN_VALUES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
@@ -1561,17 +1561,55 @@ function prerequisiteLevel(value: unknown): number | undefined {
   return integer(isRecord(value) ? value.level : value, 1, 20);
 }
 
-function normalizePrerequisites(raw: unknown, context: NormalizeContext): PcCatalogStoredSection[] {
-  return records(raw).flatMap((branch, index) => {
+/** A level clause from upstream `level`, or undefined when its shape is not understood. */
+function levelClause(value: unknown): PcPrerequisiteClause | undefined {
+  const minimum = prerequisiteLevel(value);
+  if (!minimum) return undefined;
+  if (!isRecord(value)) return { kind: "level", minimum };
+  const subject = (field: unknown): { name: string; source?: string } | null | undefined => {
+    if (field === undefined) return undefined;
+    const name = isRecord(field) ? text(field.name) : undefined;
+    if (!name || !isRecord(field) || field.source !== undefined && !text(field.source)) return null;
+    const source = text(field.source);
+    return source ? { name, source } : { name };
+  };
+  const classSubject = subject(value.class);
+  const subclassSubject = subject(value.subclass);
+  if (classSubject === null || subclassSubject === null || subclassSubject && !classSubject) return undefined;
+  return {
+    kind: "level", minimum,
+    ...(classSubject ? { class: classSubject } : {}),
+    ...(subclassSubject ? { subclass: subclassSubject } : {}),
+  };
+}
+
+/**
+ * The rendered prerequisite sections and, beside them, one rule branch per original alternative,
+ * built from the resolved upstream before any text is flattened. A branch keeps every reference
+ * position its text is guarded by, even when it renders no text.
+ */
+function normalizePrerequisites(raw: unknown, context: NormalizeContext): { sections: PcCatalogStoredSection[]; rules: PcPrerequisiteBranch[] } {
+  const sections: PcCatalogStoredSection[] = [];
+  const rules: PcPrerequisiteBranch[] = [];
+  let index = 0;
+  for (const branch of asArray(raw)) {
+    if (!isRecord(branch)) {
+      rules.push({ requires: [], clauses: [{ kind: "unsupported" }] });
+      continue;
+    }
+    const textKey = `prerequisite-${++index}`;
     const requires: number[] = [];
+    const clauses: PcPrerequisiteClause[] = [];
+    const guidance = (field: string, value: unknown) => clauses.push({ kind: "guidance", field, value });
     const addText = (value: string) => {
-      processText(value, context, requires, `prerequisite-${index + 1}`);
+      processText(value, context, requires, textKey);
       return render5eToolsText(value);
     };
     const parts: string[] = [];
     for (const [key, value] of Object.entries(branch)) {
       const kind = KIND_BY_TAG.get(key.toLowerCase());
       if (key === "level") {
+        clauses.push(levelClause(value) ?? { kind: "unsupported" });
         const level = prerequisiteLevel(value);
         const classInfo = isRecord(value) && isRecord(value.class) ? value.class : undefined;
         const className = text(classInfo?.name);
@@ -1589,12 +1627,17 @@ function normalizePrerequisites(raw: unknown, context: NormalizeContext): PcCata
           }
         }
         if (level) parts.push(`${[subclassName, className].filter(Boolean).join(" ") || "Character"} level ${level}+`);
+      } else if (value === undefined || value === null || value === false) {
+        continue;
       } else if (key === "ability") {
+        guidance(key, value);
         const groups = records(value).map(group => Object.entries(group).map(([ability, score]) => `${ABILITY_NAMES[ability] ?? ability} ${String(score)}+`).join(" and "));
         if (groups.length) parts.push(groups.join(" or "));
       } else if (key.toLowerCase().startsWith("spellcasting") || key === "pact") {
+        guidance(key, value);
         if (value) parts.push(key === "pact" ? `Pact of the ${titleCase(String(value))}` : "Spellcasting");
       } else if (kind && kind !== "lineage") {
+        guidance(key, value);
         const names = strings(value).flatMap(uid => {
           const target = decodeUid(kind, uid);
           const position = context.reference("mention", kind, uid);
@@ -1603,12 +1646,14 @@ function normalizePrerequisites(raw: unknown, context: NormalizeContext): PcCata
         });
         if (names.length) parts.push(names.join(" or "));
       } else if (key === "spell") {
+        guidance(key, value);
         const labels = asArray(value).flatMap(entry => {
           const label = isRecord(entry) ? text(entry.entry) ?? text(entry.entrySummary) : text(entry)?.split(/[|#]/)[0];
           return label ? [addText(label)] : [];
         });
         if (labels.length) parts.push(labels.join(" or "));
       } else if (key === "proficiency") {
+        guidance(key, value);
         const labels = records(value).flatMap(group => Object.entries(group).map(([type, name]) => `${String(name)} ${type} proficiency`));
         if (labels.length) parts.push(labels.join(" or "));
       } else {
@@ -1616,15 +1661,21 @@ function normalizePrerequisites(raw: unknown, context: NormalizeContext): PcCata
           const readable = isRecord(entry) ? text(entry.entry) ?? text(entry.entrySummary) ?? text(entry.name) : text(entry);
           return readable ? [addText(readable)] : [];
         });
-        if (labels.length) parts.push(labels.join(" or "));
-        else if (value) {
+        if (labels.length) {
+          guidance(key, value);
+          parts.push(labels.join(" or "));
+        } else if (value) {
+          clauses.push({ kind: "unsupported" });
           parts.push(titleCase(key));
           context.unsupported(`Unsupported prerequisite "${key}".`);
         }
       }
     }
-    return parts.length ? [{ text: parts.join(" and "), requires: requires.length ? [...new Set(requires)] : undefined }] : [];
-  });
+    const guards = [...new Set(requires)];
+    rules.push({ requires: guards, clauses: clauses.length ? clauses : [{ kind: "unsupported" }] });
+    if (parts.length) sections.push({ text: parts.join(" and "), requires: guards.length ? guards : undefined });
+  }
+  return { sections, rules };
 }
 
 function abilityCode(value: unknown): PcAbility | undefined {
@@ -1914,7 +1965,10 @@ function normalizeRow(
       : []),
   ];
   row.content.sections = normalizeSections(entries, context);
-  row.content.prerequisites = normalizePrerequisites(raw.prerequisite, context);
+  const prerequisites = normalizePrerequisites(raw.prerequisite, context);
+  row.content.prerequisites = prerequisites.sections;
+  // Only voluntary picks are judged. A row without prerequisites states that it has none.
+  if (row.kind === "feat" || row.kind === "optionalFeature") row.content.prerequisiteRules = prerequisites.rules;
   for (const reference of row.references) {
     const target = index.get(reference.target.key);
     if (!target) plan.unresolved.push({ label: row.key, message: `Missing ${reference.relation} "${reference.target.key}".` });
@@ -2071,10 +2125,15 @@ function stripLineageSpeciesGrants(
       return next;
     };
 
+    // A rule keeps only guards that still exist, like its section. Mentions are never dropped here.
+    const remapRule = (rule: PcPrerequisiteBranch): PcPrerequisiteBranch =>
+      ({ ...rule, requires: rule.requires.flatMap(index => indexMap.has(index) ? [indexMap.get(index)!] : []) });
+
     row.content = {
       ...row.content,
       sections: row.content.sections.map(remapSection),
       ...(row.content.prerequisites ? { prerequisites: row.content.prerequisites.map(remapSection) } : {}),
+      ...(row.content.prerequisiteRules ? { prerequisiteRules: row.content.prerequisiteRules.map(remapRule) } : {}),
       metadata,
       choices: keptChoices,
     };

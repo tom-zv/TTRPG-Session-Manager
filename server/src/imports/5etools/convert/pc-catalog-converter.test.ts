@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { PcClass } from "shared/DTO/pcSheets/types.js";
+import type { PcClass, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE, spellcastingSlots } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcCatalogFixtureInputs } from "../../../../tests/fixtures/5eToolsPcCatalog.js";
 import { pcBuilderGhostwiseInputs, pcBuilderRealInputs } from "../../../../tests/fixtures/5eToolsPcBuilder.js";
@@ -10,6 +10,9 @@ import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
+import {
+  decodePcPrerequisites, evaluatePcPrerequisites, pcPrerequisiteContext, type PcPrerequisiteClass,
+} from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 
 const plan2024 = () => buildPcCatalogImportPlan(pcCatalogFixtureInputs(), createSourceFilter({ only: ["XPHB"] }));
 
@@ -2458,5 +2461,163 @@ describe("calculated initiative, Jack of All Trades and movement (08)", () => {
     expect(rows.find(row => row.key === "class:monk|phb")?.content.metadata.unarmoredMovementByLevel).toBeUndefined();
     expect(unsupported).toContainEqual({ label: "class:monk|phb", message: "Unarmored Movement has no speed bonus table." });
     rows.forEach(valid);
+  });
+});
+
+describe("prerequisite rules beside the rendered text (catalog prerequisites 02)", () => {
+  // Literal upstream prerequisites from the pinned 5etools data (01b77a4f), names and sources as printed.
+  const feat = (name: string, source: string, prerequisite?: unknown) => ({ name, source, entries: [`${name}.`], ...(prerequisite ? { prerequisite } : {}) });
+  const optional = (name: string, source: string, featureType: string[], prerequisite?: unknown) =>
+    ({ name, source, featureType, entries: [`${name}.`], ...(prerequisite ? { prerequisite } : {}) });
+  const pinned = {
+    athlete: feat("Athlete", "XPHB", [{ level: 4, ability: [{ str: 13 }] }, { level: 4, ability: [{ dex: 13 }] }]),
+    warCaster: feat("War Caster", "XPHB", [{ level: 4, spellcasting2020: true }]),
+    alert: feat("Alert", "XPHB"),
+    dragonmark: feat("Aberrant Dragonmark", "ERLW", [{ other: "No other dragonmark" }]),
+    xphbStep: optional("Ascendant Step", "XPHB", ["EI"], [{ level: { level: 5, class: { name: "Warlock", source: "XPHB", visibleStats: true } } }]),
+    phbStep: optional("Ascendant Step", "PHB", ["EI"], [{ level: { level: 9, class: { name: "Warlock" } } }]),
+    cloak: optional("Cloak of Flies", "XGE", ["EI"], [{ level: { level: 5, class: { name: "Warlock" } } }]),
+    thirsting: optional("Thirsting Blade", "XPHB", ["EI"],
+      [{ level: { level: 5, class: { name: "Warlock", source: "XPHB", visibleStats: true } }, optionalfeature: ["pact of the blade|xphb"] }]),
+    blade: optional("Pact of the Blade", "XPHB", ["EI"]),
+    hill: optional("Hill Rune", "TCE", ["RN"], [{ level: { level: 7, class: { name: "Fighter" }, subclass: { name: "Rune Knight", source: "TCE" } } }]),
+    clench: optional("Clench of the North Wind", "PHB", ["ED"], [{ level: { level: 6, class: { name: "Monk" }, subclass: { name: "Four Elements" } } }]),
+    boots: optional("Boots of the Winding Path", "TCE", ["AI:TCE"],
+      [{ level: { level: 6, class: { name: "Artificer", source: "TCE" } }, item: ["A pair of boots (requires attunement)"] }]),
+  };
+  const plan = (extra: { feats?: unknown[]; optionalFeatures?: unknown[] } = {}) => buildPcCatalogImportPlan({
+    ...pcCatalogFixtureInputs(),
+    feats: { feat: [pinned.athlete, pinned.warCaster, pinned.alert, pinned.dragonmark, ...extra.feats ?? []] },
+    optionalFeatures: { optionalfeature: [
+      pinned.xphbStep, pinned.phbStep, pinned.cloak, pinned.thirsting, pinned.blade, pinned.hill, pinned.clench, pinned.boots,
+      ...extra.optionalFeatures ?? [],
+    ] },
+  }, createSourceFilter({ exclude: [], includeReprinted: true }));
+  const option = (rows: PcCatalogImportRow[], name: string, source: string) => {
+    const row = rows.find(entry => entry.name === name && entry.source === source);
+    if (!row) throw new Error(`Missing option ${name} (${source})`);
+    return row;
+  };
+  const positionOf = (row: PcCatalogImportRow, key: string) => {
+    const position = row.references.findIndex(reference => reference.target.key === key);
+    expect(position).toBeGreaterThanOrEqual(0);
+    return position;
+  };
+
+  const warlockId = "w" as PcClassId;
+  const fighterId = "f" as PcClassId;
+  const warlock = (level: number, source = "XPHB"): PcPrerequisiteClass => ({ id: warlockId, level, identity: { name: "Warlock", source } });
+  const fighter = (level: number, subclass?: PcPrerequisiteClass["subclass"]): PcPrerequisiteClass =>
+    ({ id: fighterId, level, identity: { name: "Fighter", source: "XPHB" }, ...(subclass === undefined ? {} : { subclass }) });
+  const decide = (row: PcCatalogImportRow, classes: PcPrerequisiteClass[], visible = row.references.map((_, index) => index)) =>
+    evaluatePcPrerequisites(decodePcPrerequisites(plain(row.content).prerequisiteRules, new Set(visible)), pcPrerequisiteContext(classes)!);
+  /** As the content JSON column stores it. */
+  const plain = (content: PcCatalogImportRow["content"]) => JSON.parse(JSON.stringify(content)) as Record<string, unknown>;
+
+  test("Athlete keeps both literal alternatives, each a conjunction of its level and its intact ability group", () => {
+    const athlete = option(plan().rows, "Athlete", "XPHB");
+    expect(athlete.content.prerequisiteRules).toEqual([
+      { requires: [], clauses: [{ kind: "level", minimum: 4 }, { kind: "guidance", field: "ability", value: [{ str: 13 }] }] },
+      { requires: [], clauses: [{ kind: "level", minimum: 4 }, { kind: "guidance", field: "ability", value: [{ dex: 13 }] }] },
+    ]);
+    expect(athlete.content.prerequisites?.map(({ text }) => text)).toEqual(["Character level 4+ and Strength 13+", "Character level 4+ and Dexterity 13+"]);
+    expect(athlete.level).toBe(4);
+    expect(decide(athlete, [warlock(3)])).toBe("unmet");
+    expect(decide(athlete, [warlock(4)])).toBe("unknown");
+  });
+
+  test("XPHB Ascendant Step names its printing and is guarded by it; PHB Ascendant Step and Cloak of Flies name none", () => {
+    const { rows } = plan();
+    const xphb = option(rows, "Ascendant Step", "XPHB");
+    const classPosition = positionOf(xphb, "class:warlock|xphb");
+    expect(xphb.content.prerequisiteRules).toEqual([
+      { requires: [classPosition], clauses: [{ kind: "level", minimum: 5, class: { name: "Warlock", source: "XPHB" } }] },
+    ]);
+    expect(option(rows, "Ascendant Step", "PHB").content.prerequisiteRules).toEqual([
+      { requires: [], clauses: [{ kind: "level", minimum: 9, class: { name: "Warlock" } }] },
+    ]);
+    // Wildcard printing: no source, so either Warlock printing qualifies.
+    const cloak = option(rows, "Cloak of Flies", "XGE");
+    expect(cloak.content.prerequisiteRules).toEqual([{ requires: [], clauses: [{ kind: "level", minimum: 5, class: { name: "Warlock" } }] }]);
+
+    expect(decide(xphb, [warlock(4)])).toBe("unmet");
+    expect(decide(xphb, [warlock(5)])).toBe("met");
+    expect(decide(xphb, [warlock(5, "PHB")])).toBe("unmet");
+    expect(decide(option(rows, "Ascendant Step", "PHB"), [warlock(5)])).toBe("unmet");
+    expect(decide(cloak, [warlock(5, "PHB")])).toBe("met");
+    expect(decide(cloak, [warlock(5)])).toBe("met");
+    expect(decide(cloak, [fighter(5)])).toBe("unmet");
+  });
+
+  test("a hidden guard makes its alternative opaque", () => {
+    const xphb = option(plan().rows, "Ascendant Step", "XPHB");
+    const hidden = positionOf(xphb, "class:warlock|xphb");
+    const visible = xphb.references.map((_, index) => index).filter(index => index !== hidden);
+    expect(decide(xphb, [warlock(4)], visible)).toBe("unknown");
+    expect(decide(xphb, [warlock(4)])).toBe("unmet");
+  });
+
+  test("subclass minimums keep the subclass as printed, short names included", () => {
+    const { rows } = plan();
+    const hill = option(rows, "Hill Rune", "TCE");
+    expect(hill.content.prerequisiteRules).toEqual([
+      { requires: [], clauses: [{ kind: "level", minimum: 7, class: { name: "Fighter" }, subclass: { name: "Rune Knight", source: "TCE" } }] },
+    ]);
+    const runeKnight = { name: "Rune Knight", source: "TCE" };
+    expect(decide(hill, [fighter(7, runeKnight)])).toBe("met");
+    expect(decide(hill, [fighter(6, runeKnight)])).toBe("unmet");
+    expect(decide(hill, [fighter(7, { name: "Champion", source: "XPHB" })])).toBe("unmet");
+    expect(option(rows, "Clench of the North Wind", "PHB").content.prerequisiteRules).toEqual([
+      { requires: [], clauses: [{ kind: "level", minimum: 6, class: { name: "Monk" }, subclass: { name: "Four Elements" } }] },
+    ]);
+  });
+
+  test("items, prior options, spellcasting and prose stay guidance with their upstream value; unknown fields are unsupported", () => {
+    const { rows, unsupported } = plan({ feats: [feat("Odd", "XPHB", [{ level: 2 }, { weird: true }, "loose", { level: { level: 3, subclass: { name: "Champion" } } }, {}])] });
+    const boots = option(rows, "Boots of the Winding Path", "TCE");
+    expect(boots.content.prerequisiteRules).toEqual([{
+      requires: [positionOf(boots, "class:artificer|tce")],
+      clauses: [
+        { kind: "level", minimum: 6, class: { name: "Artificer", source: "TCE" } },
+        { kind: "guidance", field: "item", value: ["A pair of boots (requires attunement)"] },
+      ],
+    }]);
+    const thirsting = option(rows, "Thirsting Blade", "XPHB");
+    expect(thirsting.content.prerequisiteRules).toEqual([{
+      requires: [positionOf(thirsting, "class:warlock|xphb"), positionOf(thirsting, "optionalFeature:pact of the blade|xphb")],
+      clauses: [
+        { kind: "level", minimum: 5, class: { name: "Warlock", source: "XPHB" } },
+        { kind: "guidance", field: "optionalfeature", value: ["pact of the blade|xphb"] },
+      ],
+    }]);
+    // At Warlock 5 the pact is still undecided: never "met".
+    expect(decide(thirsting, [warlock(5)])).toBe("unknown");
+    expect(option(rows, "War Caster", "XPHB").content.prerequisiteRules).toEqual([
+      { requires: [], clauses: [{ kind: "level", minimum: 4 }, { kind: "guidance", field: "spellcasting2020", value: true }] },
+    ]);
+    expect(option(rows, "Aberrant Dragonmark", "ERLW").content.prerequisiteRules).toEqual([
+      { requires: [], clauses: [{ kind: "guidance", field: "other", value: "No other dragonmark" }] },
+    ]);
+    const odd = option(rows, "Odd", "XPHB");
+    expect(odd.content.prerequisiteRules).toEqual([
+      { requires: [], clauses: [{ kind: "level", minimum: 2 }] },
+      { requires: [], clauses: [{ kind: "unsupported" }] },
+      { requires: [], clauses: [{ kind: "unsupported" }] },
+      { requires: [], clauses: [{ kind: "unsupported" }] },
+      { requires: [], clauses: [{ kind: "unsupported" }] },
+    ]);
+    // Text rendering is unchanged: the unknown field still shows its name and is reported.
+    expect(odd.content.prerequisites?.map(({ text }) => text)).toEqual(["Character level 2+", "Weird", "Champion level 3+"]);
+    expect(unsupported).toContainEqual({ label: odd.key, message: 'Unsupported prerequisite "weird".' });
+    expect(decide(odd, [warlock(1)])).toBe("unknown");
+  });
+
+  test("a pick without prerequisites states none; other kinds carry no rules", () => {
+    const { rows } = plan();
+    expect(option(rows, "Alert", "XPHB").content.prerequisiteRules).toEqual([]);
+    expect(plain(option(rows, "Pact of the Blade", "XPHB").content).prerequisiteRules).toEqual([]);
+    expect(decide(option(rows, "Alert", "XPHB"), [])).toBe("met");
+    expect(byName(rows, "Fighter", "class").content.prerequisiteRules).toBeUndefined();
+    expect(byName(rows, "Elf", "species").content.prerequisiteRules).toBeUndefined();
   });
 });
