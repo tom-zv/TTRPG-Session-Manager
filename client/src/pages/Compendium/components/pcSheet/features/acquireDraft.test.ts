@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeatureChoice, PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcAttunementLimit } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
@@ -584,5 +584,33 @@ describe("a feat's spell packages are one question answered by ID (12)", () => {
     expect(node.choices.map(choice => choice.key)).toEqual(["branch.spell-package", "spells-2-known-1"]);
     const sent = planned.requests.flatMap(request => request.selections ?? []).map(entry => entry.key);
     expect(sent).not.toContain("spells-1-known-1");
+  });
+
+  describe("a held subclass's package spell is answered by its own answer, not by another spell on the class (12-R3)", () => {
+    const wizard = emptyCaster.build.classes[0].id;
+    const subclass: PcCatalogOptionDetail = {
+      ...studied, id: 1801, kind: "subclass", name: "Pickyborn", level: 3, parent: { id: 1700, name: "Wizard", kind: "class" },
+      choices: [{ ...pick("spells-1", [1]), level: 3 }, { ...pick("spells-2", [2]), level: 3 }],
+    } as PcCatalogOptionDetail;
+    const known = { options: new Map([[subclass.id, subclass]]), failed: new Set([1700]) };
+    const manualSpell = { id: "spell-manual" as PcSpellId, name: "Magic Missile", source: "XPHB", spellId: 103, level: 1, availability: "preparable" as const };
+    const wizardAt = (choices: PcFeatureChoice[], spells: PcSpell[]): PcBuild => ({
+      ...emptyCaster.build,
+      classes: [{ id: wizard, origin: { name: "Wizard", catalogId: 1700 }, subclass: { name: "Pickyborn", catalogId: subclass.id, choices }, level: 3, hitDie: 6 }],
+      spellSources: [{ id: "wizard-spells" as PcSpellSourceId, origin: { name: "Wizard", catalogId: 1700 }, classId: wizard, spells }],
+    });
+    const asked = (build: PcBuild) => openDecisions(build, emptyCaster.entity, known).decisions.flatMap(decision => "choice" in decision && decision.choice ? [decision.choice.key] : []);
+
+    test("another level 1 spell the player copied by hand leaves the package pick open", () => {
+      expect(asked(wizardAt([answer("spells-1")], [manualSpell]))).toEqual(["spells-1-known-1"]);
+    });
+
+    test("the pick's own structured answer closes it, and a half answer keeps asking", () => {
+      expect(asked(wizardAt([answer("spells-1"), spell("spells-1", 103)], [manualSpell]))).toEqual([]);
+      const twoPicks = { ...subclass, choices: [{ ...pick("spells-1", [1]), count: 2, level: 3 }, { ...pick("spells-2", [2]), level: 3 }] } as PcCatalogOptionDetail;
+      const two = { options: new Map([[twoPicks.id, twoPicks]]), failed: new Set([1700]) };
+      expect(openDecisions(wizardAt([answer("spells-1"), spell("spells-1", 103)], [manualSpell]), emptyCaster.entity, two).decisions
+        .flatMap(decision => "choice" in decision && decision.choice ? [decision.choice.key] : [])).toEqual(["spells-1-known-1"]);
+    });
   });
 });

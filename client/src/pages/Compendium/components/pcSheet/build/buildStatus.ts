@@ -277,6 +277,9 @@ function recordOf(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build:
       return counted(build.features.filter(feature => owner && feature.from?.ref === owner && feature.from.choice === choice.key)
         .map(feature => feature.name), choice.count);
     case "spell":
+      // A grant-backed pick (a package's spell, not a class list) is answered by its own structured answer: another spell
+      // of that rank on the source, a manual one included, never stands in for it (12-R3).
+      if (!choice.filter.known) return { answered: false, values: [] };
       return counted(build.spellSources.filter(source => entry ? source.classId === entry.id : source.origin.catalogId === option.id).flatMap(source => source.spells)
         .filter(spell => !choice.filter.levels?.length || choice.filter.levels.includes(spell.level)).map(spell => spell.name), choice.count);
   }
