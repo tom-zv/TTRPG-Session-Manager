@@ -10,7 +10,9 @@ import { runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixture
 import { createFakeCatalog, spellSummary } from "../testSupport/catalogFixtures.js";
 import { newPc, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
 import { applyLocally, renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
+import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { BuildChip } from "./BuildChip.js";
+import { LooseEnds } from "./LooseEnds.js";
 import { BuildView } from "./BuildView.js";
 import { unpreparedText, withClassSpells } from "./classSpells.js";
 
@@ -449,4 +451,70 @@ test.each([true, false])("Mage 3 uses its own list and respects lower-level perm
   expect(recorder.saves[0].build.spellSources).toMatchObject([{
     classId: songId, origin: { catalogId: mage.id, name: "Mage" }, spells: [{ spellId: 912, level: 2, inSpellbook: true }],
   }]);
+});
+
+// ─── 11-R1, 11-R2: the reminder counts the awards the class gave, not copies or manual spells ──────────────
+
+function renderReminder(sheet: PcSheet) {
+  const catalog = createFakeCatalog({ options: [] });
+  return renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><LooseEnds /></PcCatalogAdapterContext.Provider>, { sheet });
+}
+
+describe("loose ends count only the class's own awards (11-R1, 11-R2)", () => {
+  const origin = { name: "Wizard", book: "XPHB", catalogId: 801, catalogRevision: 1, choices: [] };
+  const book = (id: number, name: string): PcSpell => ({ ...spell(id, name, 1, "preparable"), inSpellbook: true });
+  /** Wizard 2 (book 6 then 2 more): six level 1 awards, `second` awards at level 2, and a copied spell no record names. */
+  function wizardTwo(second: number[]): PcSheet {
+    const base = classless();
+    const ids = [900, 901, 902, 903, 904, 905];
+    const spells = [...ids, ...second, 911].map(id => book(id, `Spell ${id}`));
+    return reprojectSheet(base, {
+      build: {
+        ...base.build, startingClassId: songId,
+        classes: [{ id: songId, origin, level: 2, hitDie: 6, rules: { spellcasting: wizardCasting } }],
+        levels: [{ level: 1, classId: songId, spells: ids }, { level: 2, classId: songId, spells: second }],
+        spellSources: [{ id: sourceId, origin, classId: songId, ritualFromSpellbook: true, spells }],
+      },
+      play: { ...base.play, preparedSpellIds: spells.slice(0, 5).map(row => row.id) },
+    });
+  }
+
+  test("a copied spell does not stand in for a missing award: one new award of two leaves one book entry", async () => {
+    renderReminder(wizardTwo([909]));
+    expect(await screen.findByText(/1 spellbook entry to pick/)).toBeVisible();
+  });
+
+  test("both awards held, the copy is extra and the reminder clears", async () => {
+    renderReminder(wizardTwo([909, 910]));
+    await waitFor(() => expect(screen.queryByText(/spellbook entr/)).not.toBeInTheDocument());
+  });
+
+  describe("a Warlock's fixed-level award", () => {
+    const warlockOrigin = { name: "Warlock", book: "WoW", catalogId: 802, catalogRevision: 1, choices: [] };
+    const spellcasting: PcCatalogSpellcastingRules = {
+      ability: "cha", progression: "pact", preparation: "known", countByLevel: [1], fixedUnlocks: [{ level: 11, spellLevel: 6, count: 1 }],
+    };
+    const slotless = (): PcSpell => ({ ...spell(952, "Eyebite", 6, "alwaysPrepared"), withSlot: false });
+    function warlock(marks: string[], recordedIds: number[]): PcSheet {
+      const base = classless();
+      return reprojectSheet(base, {
+        build: {
+          ...base.build, startingClassId: songId,
+          classes: [{ id: songId, origin: { ...warlockOrigin, ...(marks.length ? { applied: marks } : {}) }, level: 11, hitDie: 8, rules: { spellcasting } }],
+          levels: Array.from({ length: 11 }, (_, index) => ({ level: index + 1, classId: songId, spells: index === 10 ? recordedIds : [] })),
+          spellSources: [{ id: sourceId, origin: warlockOrigin, classId: songId, spells: [slotless()] }],
+        },
+      });
+    }
+
+    test("a manual slotless spell of that rank leaves the reminder open", async () => {
+      renderReminder(warlock([], []));
+      expect(await screen.findByText(/1 fixed-level spell\b/)).toBeVisible();
+    });
+
+    test("an award its mark and unlock name clears it, even when added after the level", async () => {
+      renderReminder(warlock([pcSpellMark("spell-952" as PcSpellId, "fixed", 11, "classLevel")], [952]));
+      await waitFor(() => expect(screen.queryByText(/fixed-level/)).not.toBeInTheDocument());
+    });
+  });
 });

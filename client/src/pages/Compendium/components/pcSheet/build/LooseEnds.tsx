@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import { isTextSuggestion, type PcCatalogEquipmentSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { pcFixedSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import type { PcBuild, PcCalculatedSheet, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
@@ -65,10 +66,11 @@ function spellsToPick(build: PcBuild, asked: PcClassId | undefined, { spellPrepa
     const casting = classCasting(entry);
     if (!casting.book && !casting.fixed) continue;
     const held = build.spellSources.find(source => source.classId === entry.id && !source.featureId)?.spells ?? [];
-    books += Math.max(0, (casting.book?.total ?? 0) - held.filter(spell => spell.inSpellbook).length);
+    // Only the awards this class gave count (11-R1, R2): a book entry its level records name, a fixed spell its own
+    // mark and unlock row name (`pcFixedSpell`). A copied spell, a manual one or any slotless one is the player's own.
     const recorded = new Set(build.levels?.filter(record => record.classId === entry.id).flatMap(record => record.spells));
-    fixed += Math.max(0, (casting.fixed?.total ?? 0) - held.filter(spell => spell.withSlot === false
-      && spell.spellId !== undefined && recorded.has(spell.spellId)).length);
+    books += Math.max(0, (casting.book?.total ?? 0) - held.filter(spell => spell.inSpellbook && spell.spellId !== undefined && recorded.has(spell.spellId)).length);
+    fixed += Math.max(0, (casting.fixed?.total ?? 0) - held.filter(spell => pcFixedSpell(entry, spell)).length);
   }
   const parts = [
     ...(cantrips > 0 ? [plural(cantrips, "cantrip")] : []),
