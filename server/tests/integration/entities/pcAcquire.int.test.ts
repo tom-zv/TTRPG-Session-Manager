@@ -3602,3 +3602,82 @@ describe('Cold Caster\'s "a different Wizard cantrip" package (Q72)', () => {
     expect(names(await read())).toEqual(['Ray of Frost']);
   });
 });
+
+describe('Undo\'s preparation trim (Q69 fix round 1)', () => {
+  const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
+  /** The ids a change plan unprepares while their spells stay in the build: what the client confirms. */
+  const unpreparedBy = (plan: ReturnType<typeof resolveChangePlan>) => plan.drops.preparedSpellIds
+    .filter(id => plan.build.spellSources.some(source => source.spells.some(spell => spell.id === id)));
+
+  /** A Wizard 2 with six book spells at INT `int`, every one of them preparable, nothing prepared yet. */
+  async function wizardTwo(spellcasting: NonNullable<PcCatalogCreateInput['metadata']>['spellcasting'], int: number) {
+    const made = await setup();
+    const { read, save, command, createSpell, create, detail, levelTo, onList, owner } = made;
+    const wizard = await detail((await create({ kind: 'class', name: 'Wizard', description: 'Book.', metadata: { spellcasting } })).id);
+    const book: { name: string; spellId: number; id: string; level: number; availability: string; inSpellbook: boolean }[] = [];
+    for (let index = 0; index < 6; index++) {
+      const name = `Book spell ${index}`;
+      const spellId = await createSpell(name);
+      await onList(spellId, wizard.id);
+      book.push({ name, spellId, id: `book-${index}`, level: 1, availability: 'preparable', inSpellbook: true });
+    }
+    const first = await read();
+    const request = levelTo(first, wizard, 2);
+    await save({ ...request, entity: { abilityScores: { ...first.entity.abilityScores, int } }, build: { ...request.build,
+      spellSources: [{ id: 'book', classId: ID, origin: { name: 'Wizard', catalogId: wizard.id }, spells: book, ritualFromSpellbook: true }],
+      levels: [{ classId: ID, level: 1, spells: book.map(row => row.spellId) }, { classId: ID, level: 2, spells: [] }] } }).expect(200);
+    const prepare = async (sheet: PcSheet, id: string, prepared = true) => (await command({ kind: 'setPrepared', sourceId: 'book', spellId: id,
+      prepared, expected: expected(sheet) }).expect(200)).body as PcSheet;
+    const undo = (sheet: PcSheet) => resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 2 }, new Map([[wizard.id, wizard]]));
+    const put = (sheet: PcSheet, plan: ReturnType<typeof undo>, unprepared = unpreparedBy(plan)) =>
+      made.save({ expectedRevision: sheet.revisions.build, build: plan.build, entity: plan.entity, unprepared }, owner.token);
+    return { ...made, wizard, book, prepare, undo, put };
+  }
+
+  test('19-R1: with an item that sets INT, the preview names exactly what the save unprepares', async () => {
+    const { read, book, prepare, undo, put, replaceInventory, gm } = await wizardTwo({
+      ability: 'int', progression: 'full', preparation: 'prepared', countFormula: { ability: 'int', levelFactor: 1 }, bookByLevel: [6, 2], allowLowerBookLevels: true,
+    }, 16);
+    const headband = ((await asToken(createHttpAgent().post('/api/dnd5e/items'), gm.token).send({
+      name: 'Headband', source: 'HB', category: 'wondrous item', rarity: 'uncommon', requiresAttunement: false, aliases: [],
+      details: { effects: [{ kind: 'abilityScore', ability: 'int', mode: 'set', value: 19 }] }, placement: { campaignIds: null, hidden: false },
+    }).expect(201)).body as { item: { id: number } }).item;
+    await replaceInventory([{ name: 'Headband', quantity: 1, itemId: headband.id, equipped: true }]);
+    let sheet = await read();
+    // INT 19 from the item: 4 + 2 at Wizard 2, 4 + 1 at Wizard 1 (INT 16 alone would give 3 + 2 and 3 + 1).
+    for (const spell of book) sheet = await prepare(sheet, spell.id);
+    expect(sheet.calculated.spellPreparation[0]).toMatchObject({ limit: 6, count: 6 });
+    const plan = undo(sheet);
+    expect(unpreparedBy(plan)).toEqual(['book-5']);
+    await put(sheet, plan).expect(200);
+    const saved = await read();
+    expect(saved.play.preparedSpellIds).toEqual(sheet.play.preparedSpellIds.filter(id => !plan.drops.preparedSpellIds.includes(id)));
+    expect(saved.calculated.spellPreparation[0]).toMatchObject({ limit: 5, count: 5 });
+    expect(saved.build.spellSources[0].spells.map(spell => spell.id)).toEqual(book.map(spell => spell.id));
+  });
+
+  test('19-R3: a preparation changed after the preview refuses the confirmed trim with a 409, and a fresh confirmation saves', async () => {
+    const { read, book, prepare, undo, put, stored } = await wizardTwo({
+      ability: 'int', progression: 'full', preparation: 'prepared', countByLevel: [4, 5], bookByLevel: [6, 2], allowLowerBookLevels: true,
+    }, 10);
+    let sheet = await read();
+    for (const spell of book.slice(0, 5)) sheet = await prepare(sheet, spell.id);
+    const confirmed = undo(sheet);
+    expect(unpreparedBy(confirmed)).toEqual(['book-4']);
+    // Another controller unprepares and prepares Book spell 0 again before the save takes the lock: it is now the newest.
+    let moved = await prepare(sheet, 'book-0', false);
+    moved = await prepare(moved, 'book-0');
+    expect(moved.revisions.build).toBe(sheet.revisions.build);
+    const refused = (await put(sheet, confirmed).expect(409)).body as PcSheetConflict;
+    expect(refused).toMatchObject({ reason: 'stale', domain: 'play' });
+    const unchanged = await read();
+    expect(unchanged.revisions).toEqual(moved.revisions);
+    expect(unchanged.play.preparedSpellIds).toEqual(['book-1', 'book-2', 'book-3', 'book-4', 'book-0']);
+    expect((await stored())?.build.classes[0].level).toBe(2);
+    // The client's fresh plan from the latest sheet names the new newest, and its confirmation saves.
+    const fresh = undo(unchanged);
+    expect(unpreparedBy(fresh)).toEqual(['book-0']);
+    await put(unchanged, fresh).expect(200);
+    expect((await read()).play.preparedSpellIds).toEqual(['book-1', 'book-2', 'book-3', 'book-4']);
+  });
+});
