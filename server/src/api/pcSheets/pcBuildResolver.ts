@@ -444,7 +444,42 @@ export class BuildResolver {
     if (short) throw buildIssue(`build.background.custom.${short.part}`, short.message);
     // A skill or tool the build's other sources still give stays when a part goes (p4e-R3): they are read only then.
     const others = pcBackgroundCustomTakes(stored, state.build) ? await this.otherGrants(state.build) : NO_OTHER_GRANTS;
-    return applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined, others);
+    return this.restoredPackageFeat(stored, applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined, others));
+  }
+
+  /**
+   * The same background giving up its Another feat (switched off, or Reset to standard) takes its package's own feat
+   * back here, from its stored answers (13-F003): the client's restore line is built from the player's catalog, which
+   * leaves out a feat the campaign hides now. The feat is read as the campaign holds it, as its removal is (14b-R12). A
+   * restore line the save also sends finds it held, so one copy is kept. Nothing of the option reaches the viewer but
+   * the saved feature.
+   */
+  private async restoredPackageFeat(
+    stored: PcBuild | null, state: { build: PcBuild; entity: PcAcquireEntity },
+  ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+    const background = state.build.background;
+    const catalogId = background?.catalogId;
+    if (catalogId === undefined || stored?.background?.catalogId !== catalogId) return state;
+    if (stored.background.custom?.feat === undefined || background?.custom?.feat !== undefined) return state;
+    const held = await this.ownedDetail(catalogId);
+    if (!held) return state;
+    // A pick whose target the campaign hides now is still the package's: its choice is read with every target.
+    const whole: PcCatalogOptionDetail = { ...held, choices: held.choices.map(choice => "options" in choice
+      ? { ...choice, options: choice.options.map(({ hidden: _hidden, ...target }) => target) } as PcCatalogChoice : choice) };
+    const context = { build: state.build, entity: state.entity, characterLevel: Math.max(1, pcTotalLevel(state.build)) };
+    const feats = (option: PcCatalogOptionDetail) => resolveAcquirePlan(option, context).lines
+      .filter(line => line.apply?.kind === "feature" && line.apply.optionKind === "feat" && !line.alreadyPresent);
+    const lines = [...feats(held), ...feats(whole)].filter((line, at, all) => all.findIndex(other => other.key === line.key) === at);
+    const options = new Map<number, PcCatalogOptionDetail>();
+    for (const { apply } of lines) {
+      const detail = apply?.kind === "feature" ? await this.ownedDetail(apply.optionId) : null;
+      if (detail) options.set(detail.id, detail);
+    }
+    const restored = lines.filter(({ apply }) => apply?.kind === "feature" && options.has(apply.optionId));
+    if (restored.length === 0) return state;
+    return applyAcquireLines(whole, context, restored, {
+      options, spells: new Map(), recordAwards: true, newId: prefix => `${prefix}-${randomUUID()}`, stored: this.stored,
+    });
   }
 
   /** What the build's held sources other than its background give in skills and tools (`pcOtherGrants`). */

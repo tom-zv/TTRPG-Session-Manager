@@ -394,7 +394,10 @@ async function packages(filter: SourceFilter) {
   const command = (body: object) => asToken(http.post(url('/commands')), player.token).send(body);
   /** A GM's edit of a homebrew option, as the editor sends it whole. */
   const replace = (id: number, input: object) => asToken(http.put(`${options}/${id}`), gm.token).send(input).expect(200);
-  return { read, put, save, request, pick, linked, detail, detailOf, takeBackground, hide, show, create, replace, command, idOf };
+  /** Hides or shows one option by ID, when two share a name (PHB and XPHB Lucky). */
+  const setHidden = (optionId: number, hidden: boolean) => asToken(http.put(`${options}/${optionId}/visibility`), gm.token).send({ hidden }).expect(200);
+  const gmRead = async () => (await asToken(http.get(url()), gm.token).expect(200)).body as PcSheet;
+  return { read, put, save, request, pick, linked, detail, detailOf, takeBackground, hide, show, create, replace, command, idOf, setHidden, gmRead };
 }
 const XPHB_DEFAULT = () => createSourceFilter({});
 const EVERY_SOURCE = () => createSourceFilter({ exclude: [], includeReprinted: true });
@@ -1109,6 +1112,88 @@ describe('a hidden package feat still gives back its points (14b-R12)', () => {
       expect(shown.build.features.map(feature => feature.id)).toEqual(['feature-own-boon']);
     });
   }
+});
+
+// 13-F003: turning Another feat off, or Reset to standard, gives the package its own feat back on the server, from the
+// stored answer, even while the campaign hides that feat: the client's restore line is built from what the player can see.
+describe('a reset restores the package\'s feat the campaign hides (13-F003)', () => {
+  const own = (id: string, option: PcCatalogOptionDetail) => ({ id, name: option.name, category: 'feat' as const, paragraphs: [], source: { name: option.name, catalogId: option.id }, choices: [] });
+  const packageFeats = (sheet: PcSheet) => sheet.build.features.filter(feature => feature.from?.ref === 'background');
+
+  /** The background taken with `alternative`, its feat then swapped for Another feat (with `extra` custom parts) and hidden. */
+  async function swappedHidden(name: string, alternative: string, other: string, extra: object = {}, hidden = true) {
+    const world = await packages(EVERY_SOURCE());
+    const background = await world.detail('background', name);
+    const taken = ok(await world.takeBackground(background, [world.pick('branch.feats', alternative)]));
+    const [held] = packageFeats(taken);
+    const heldId = held.source.catalogId!;
+    const replacement = await world.detail('feat', other);
+    const custom = await world.save({ expectedRevision: taken.revisions.build, build: { ...taken.build,
+      background: { ...taken.build.background!, custom: { feat: 'feature-other', ...extra } }, features: [...taken.build.features, own('feature-other', replacement)] } });
+    expect(packageFeats(custom)).toEqual([]);
+    if (hidden) await world.setHidden(heldId, true);
+    return { ...world, background, taken, held, heldId, sheet: await world.read() };
+  }
+
+  /** The player's save with no restore line (the hidden feat is not in the player's catalog) and what it sends back. */
+  async function checkRestored(world: Awaited<ReturnType<typeof swappedHidden>>, response: { status: number; body: unknown }) {
+    const saved = ok(response);
+    expect(packageFeats(saved).map(feature => [feature.name, feature.from])).toEqual([[world.held.name, world.held.from]]);
+    expect(saved.build.background?.choices).toEqual(world.taken.build.background?.choices);
+    expect(saved.build.features.some(feature => feature.id === 'feature-other')).toBe(false);
+    // The player reads the restored feat as the saved sheet shows it, with no link to the hidden option.
+    expect(saved).toEqual(await world.read());
+    expect(JSON.stringify(saved)).not.toContain(`"catalogId":${world.heldId}`);
+    // The GM reads the stored link, and showing the feat again adds no second copy.
+    expect(packageFeats(await world.gmRead()).map(feature => feature.source.catalogId)).toEqual([world.heldId]);
+    await world.setHidden(world.heldId, false);
+    expect(packageFeats(await world.read()).map(feature => [feature.name, feature.source.catalogId])).toEqual([[world.held.name, world.heldId]]);
+  }
+
+  test('Rewarded Lucky → Alert, Lucky hidden: turning Another feat off keeps the custom skills and restores one Lucky', async () => {
+    const world = await swappedHidden('Rewarded', 'feats-1', 'Alert', { skills: ['arcana', 'history'] });
+    const { sheet } = world;
+    expect(sheet.build.skills.arcana?.rank).toBe('proficient');
+    const custom = { ...sheet.build.background!.custom! };
+    delete custom.feat;
+    const response = await world.put({ expectedRevision: sheet.revisions.build,
+      build: { ...sheet.build, background: { ...sheet.build.background!, custom }, features: sheet.build.features.filter(feature => feature.id !== 'feature-other') } });
+    await checkRestored(world, response);
+    const after = await world.read();
+    expect(after.build.background?.custom).toEqual({ skills: ['arcana', 'history'] });
+    expect(after.build.skills.arcana?.rank).toBe('proficient');
+  });
+
+  test('Ruined Alert → Lucky, Alert hidden: Reset to standard restores one Alert', async () => {
+    const world = await swappedHidden('Ruined', 'feats-1', 'Lucky');
+    const { sheet } = world;
+    const background = { ...sheet.build.background! };
+    delete background.custom;
+    const response = await world.put({ expectedRevision: sheet.revisions.build,
+      build: { ...sheet.build, background, features: sheet.build.features.filter(feature => feature.id !== 'feature-other') } });
+    await checkRestored(world, response);
+  });
+
+  test('the visible control: Reset to standard with the client\'s restore line saves exactly one Alert', async () => {
+    const world = await swappedHidden('Ruined', 'feats-1', 'Lucky', {}, false);
+    const { sheet, background: ruined } = world;
+    const background = { ...sheet.build.background! };
+    delete background.custom;
+    const build = { ...sheet.build, background, features: sheet.build.features.filter(feature => feature.id !== 'feature-other') };
+    const restore = world.request(ruined, sheet, build, []);
+    expect(restore.keys).toEqual([`${ruined.id}:feature:choice.feats-1.${world.heldId}`]);
+    const saved = ok(await world.put({ expectedRevision: sheet.revisions.build, build, acquire: [restore] }));
+    expect(packageFeats(saved).map(feature => [feature.name, feature.source.catalogId])).toEqual([['Alert', world.heldId]]);
+    expect(packageFeats(await world.read())).toHaveLength(1);
+  });
+
+  test('a save that keeps Another feat restores nothing', async () => {
+    const world = await swappedHidden('Ruined', 'feats-1', 'Lucky');
+    const { sheet } = world;
+    const saved = await world.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, progressionNotes: 'Still Lucky.' } });
+    expect(packageFeats(saved)).toEqual([]);
+    expect(saved.build.features.some(feature => feature.id === 'feature-other')).toBe(true);
+  });
 });
 
 // 09-R6: a held feature's typed training question (the real XPHB Musician: three instruments) is closed only by its count of real
