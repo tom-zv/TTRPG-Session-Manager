@@ -13,7 +13,7 @@ import { acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, type Acqu
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
 import { sameJson } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
-import { useAcquirePreview } from "../features/useAcquirePreview.js";
+import { useAcquirePreview, usePickRefusal } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { heldItems, type BuildStatus, type StopKey } from "./buildStatus.js";
 import { placingAt } from "./FinishedStop.js";
@@ -314,6 +314,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
       : { ...(part === "species" && asksLineage ? withoutLineage(previous) : previous), [part]: picked };
   const items = picked ? changedAcquisitions(previous, next) : [];
   const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: { ...sheet.entity, abilityScores: scores }, previous }, items, answers);
+  const refusal = usePickRefusal(preview);
   const title = `Link ${part === "subclass" ? "subclass" : part} to the Compendium`;
   if (!picked) {
     return (
@@ -334,6 +335,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
     <Dialog isOpen title={title} onClose={onClose} className={styles.dialog}>
       <div className={styles.dialogBody}>
         <p>{picked.name} replaces the typed entry{part === "background" && sheet.build.background?.custom ? ", and the typed background's increases, feat and proficiencies go" : ""}. Lines named like something you already have start unticked.</p>
+        {refusal.message && <p role="alert">{refusal.message}</p>}
         <AcquirePlanList preview={preview} answers={answers} onAnswers={setAnswers} refused={refused} disabled={command.locked} />
         {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
         <CommandNote command={command} />
@@ -341,16 +343,17 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
-            disabled={preview.loading || othersLoading || preview.invalid || command.locked}
+            disabled={!!refusal.message || preview.loading || othersLoading || preview.invalid || command.locked}
             loading={command.pending}
             onClick={() => void save({
               expectedRevision: sheet.revisions.build, build: next, ...(scoresMoved ? { entity: { abilityScores: scores } } : {}),
               ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
             }).then(outcome => {
               if (outcome?.kind === "invalid") {
+                refusal.record(outcome.issues, preview.requests);
                 setRefused(refusedLines(preview, outcome.issues).lines);
                 refresh();
-              }
+              } else if (outcome?.kind === "conflict") refresh();
             })}
           >Link and confirm</Button>
         </div>

@@ -341,7 +341,8 @@ export class BuildResolver {
     selections: readonly PcFeatureChoice[] = [], decrease?: PcScoreDecrease,
     { retarget = true, accepted }: { retarget?: boolean; accepted?: ReadonlyMap<string, ReadonlySet<number>> } = {},
   ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
-    if (!option.metadata.groups?.length) return state;
+    // Replacing a linked answer can displace a feature even outside a package.
+    if (!option.metadata.groups?.length && !selections.length) return state;
     const full = await this.branchDetail(option);
     const selected = pcSelectedBranches(full, selections, pcOriginAt(state.build, owner)?.choices ?? []);
     const options = new Map<number, PcCatalogOptionDetail>();

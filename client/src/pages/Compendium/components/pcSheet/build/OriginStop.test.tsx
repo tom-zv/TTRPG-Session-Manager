@@ -1117,3 +1117,42 @@ describe("Languages and species follow the rules (F2)", () => {
     expect(stop.queryByRole("region", { name: "Background" })).not.toBeInTheDocument();
   });
 });
+
+describe("07-R1: an unmet feat taken from outside a species' list", () => {
+  const VERSA = 83, LUCKY = 84;
+  const versa: PcCatalogOptionDetail = {
+    id: VERSA, kind: "species", name: "Versa", source: "IRONVALE", origin: "homebrew", revision: 1, sections: [], references: [],
+    metadata: { sizes: ["Small"] }, choices: [{ kind: "feat", key: "versatile", label: "Choose a feat", count: 1, filter: { families: ["O"] } }],
+  };
+  const lucky: PcCatalogOptionDetail = {
+    id: LUCKY, kind: "feat", name: "Lucky", source: "XPHB", origin: "imported", edition: "2024", families: ["G"], revision: 1,
+    sections: [{ text: "Lucky." }], metadata: {}, choices: [], references: [],
+  };
+
+  test("the tag stays in the row's answer after another decision takes focus, and Reset clears it", async () => {
+    const user = userEvent.setup();
+    const { stop } = renderOrigin({}, adapter => ({
+      ...adapter,
+      useEligible: request => {
+        const rows = [lucky].filter(option => !request.ids || request.ids.includes(option.id));
+        return { status: "ready", retry: () => {}, data: {
+          rows, offset: 0, limit: 25, total: rows.length, unmetHidden: false, unmetIds: request.ids?.includes(LUCKY) ? [LUCKY] : [],
+        } };
+      },
+    }), [versa, lucky]);
+    await choose(user, stop, "Species", "Versa");
+    await focusOn(user, stop, "Choose a feat");
+    await user.click(await stop.findByRole("button", { name: "Pick outside this list for Choose a feat" }));
+    const picker = within(await screen.findByRole("dialog", { name: /^Pick outside this list/ }));
+    await user.click(await picker.findByRole("option", { name: /^Lucky\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Lucky" }));
+    const featRow = () => row(stop, "Choose a feat");
+    expect(await featRow().findByText(/Prerequisite not met/)).toBeVisible();
+    await focusOn(user, stop, "Species");
+    expect(stop.queryByRole("button", { name: "Reset to standard for Choose a feat" })).not.toBeInTheDocument();
+    expect(await featRow().findByText(/Prerequisite not met/)).toBeVisible();
+    await focusOn(user, stop, "Choose a feat");
+    await user.click(stop.getByRole("button", { name: "Reset to standard for Choose a feat" }));
+    expect(stop.queryByText(/Prerequisite not met/)).not.toBeInTheDocument();
+  });
+});

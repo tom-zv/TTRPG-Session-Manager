@@ -856,6 +856,37 @@ describe("species and lineage walking speed marks (P8-speed)", () => {
   });
 });
 
+test("editing two answers together keeps each copy with its choice, even when one has custom text", () => {
+  const [x, y, z] = ["Lucky", "Skilled", "Alert"].map((name, i) => option(501 + i, "feat", name));
+  const options = new Map([x, y, z].map(target => [target.id, target]));
+  const owner = option(10, "class", "Runeguard", { choices: ["first", "second"].map((key, i) => ({
+    kind: "feat", key, label: key, count: i + 1, filter: { families: [] },
+  })) });
+  const answer = (key: string, ...targets: PcCatalogOptionDetail[]) => ({
+    key, selections: targets.map(({ id, name }) => ({ key: `new-${id}`, label: name, catalogId: id })),
+  });
+  let nextId = 0;
+  const take = (before: PcBuild, ...selections: PcFeatureChoice[]) => {
+    const ref = `class:${ID}` as const;
+    const state = pcWithoutDisplacedBranches({ build: pcWithOriginAnswers(before, ref, selections), entity }, ref, owner, new Map(), { answers: selections, options });
+    const context = { ...state, classId: ID, characterLevel: 3, selections };
+    return applyAcquireLines(owner, context, resolveAcquirePlan(owner, context).lines, {
+      options, spells: new Map(), newId: prefix => `${prefix}-${++nextId}`,
+    }).build;
+  };
+  const before = take(withClass(), answer("first", y), answer("second", x));
+  const original = before.features.find(feature => feature.source.catalogId === x.id)!;
+  const custom = { ...original, sourceParagraphs: original.paragraphs, paragraphs: ["My luck."] };
+  const both = take({ ...before, features: before.features.map(feature => feature === original ? custom : feature) },
+    answer("first", x), answer("second", x, z));
+  const copies = both.features.filter(feature => feature.source.catalogId === x.id);
+  expect(copies).toMatchObject([custom, { from: { ref: `class:${ID}`, choice: "first" }, paragraphs: original.paragraphs }]);
+  const replaced = take(both, answer("second", y, z));
+  expect(replaced.features.filter(feature => feature.source.catalogId === x.id)).toEqual([{ ...custom, from: undefined }, copies[1]]);
+  const retained = both.features.find(feature => feature.source.catalogId === z.id)!;
+  expect(replaced.features).toContainEqual(retained);
+});
+
 // 05-R4/R5: an owner's progression picks stay its live family, less the optional features it grants outright (the 2014
 // Way of the Four Elements' Elemental Attunement). Only visible grants of the pick's families count, and only for its
 // progression picks.
@@ -1413,6 +1444,18 @@ describe("exclusive packages (14b)", () => {
     }
     // One hidden feat is not offered; the others are.
     expect(pcBranchChoices(rewarded(lucky, feat(202, "Magic Initiate", true), skilled))[0]).toMatchObject({ values: [{ value: "feats-1" }, { value: "feats-3" }] });
+  });
+
+  test("a selected package gets its own feat even when a different origin has the same choice key and target", () => {
+    const detail = rewarded(lucky, initiate, skilled);
+    const answer = pick("branch.feats", "feats-1");
+    const build = start(detail, [answer]);
+    const other: PcFeature = {
+      id: "species-feat" as PcFeatureId, name: lucky.name, category: "feat", choices: [], paragraphs: [],
+      source: { name: lucky.name, catalogId: lucky.id }, from: { ref: "species", choice: "feats-1" },
+    };
+    const taken = take(detail, { ...build, features: [other] }, [answer]);
+    expect(taken.build.features).toMatchObject([other, { from: { ref: "background", choice: "feats-1" } }]);
   });
 
   test("Haunted One asks Survivor or a Dark Gift; the Dark Gift branch asks its feat and never grants Survivor", () => {

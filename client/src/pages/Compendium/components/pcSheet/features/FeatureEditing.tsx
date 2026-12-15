@@ -9,6 +9,7 @@ import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import { configFromPool, namesUnavailableLink, removeFeature, replaceFeature, useBuildSave, type BuildSave } from "./buildChanges.js";
+import { usePickRefusal } from "./useAcquirePreview.js";
 import { ChoiceFields } from "./ChoiceFields.js";
 import { PcFeatureEditor } from "./PcFeatureEditor.js";
 import { eligibleChoices, useHeldChoices } from "./useHeldChoices.js";
@@ -66,6 +67,8 @@ function ChoicesEditor({ feature, option, onClose, emptyNote }: { feature: PcFea
   const save = useBuildSave();
   const held = useHeldChoices(feature, option);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const refusal = usePickRefusal(held);
+  const details = catalog?.useDetails(feature.source.catalogId ? [feature.source.catalogId] : []);
   const [unavailable, setUnavailable] = useState(false);
   if (held.definitions.length === 0 && !held.blocked) return emptyNote;
   return (
@@ -75,7 +78,7 @@ function ChoicesEditor({ feature, option, onClose, emptyNote }: { feature: PcFea
       aria-label={`Edit choices for ${feature.name}`}
       onSubmit={async event => {
         event.preventDefault();
-        if (held.blocked) return;
+        if (held.blocked || refusal.message) return;
         const result = held.commit(catalog?.canAuthor);
         setErrors(result.errors);
         if (Object.keys(result.errors).length > 0) return;
@@ -84,14 +87,18 @@ function ChoicesEditor({ feature, option, onClose, emptyNote }: { feature: PcFea
           describe: () => `Choices for ${feature.name} saved.`,
         }, result.requests.length > 0 ? result.requests : undefined);
         if (outcome?.kind === "ok") onClose();
-        else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
+        else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) {
+          if (!refusal.record(outcome.issues, result.requests, result.choices)) setUnavailable(true);
+          details?.refresh();
+        } else if (outcome?.kind === "conflict") details?.refresh();
       }}
     >
-      <ChoiceFields definitions={held.definitions} value={held.drafts} onChange={held.setDrafts} errors={errors} owner={option} feature={held.legacy ? feature : undefined} review={held.node?.review} />
+      <ChoiceFields definitions={held.definitions} value={held.drafts} onChange={held.setDrafts} errors={errors} owner={option} feature={feature} node={held.node} review={held.node?.review} />
+      {refusal.message && <p role="alert">{refusal.message}</p>}
       {unavailable && <p className={styles.error} role="alert">No longer available. A chosen option was hidden or removed; nothing was saved.</p>}
       <SaveFeedback save={save} />
       <div className={styles.actions}>
-        <Button size="sm" type="submit" variant="primary" disabled={save.command.locked || held.blocked} loading={save.command.pending}>Save choices</Button>
+        <Button size="sm" type="submit" variant="primary" disabled={save.command.locked || held.blocked || !!refusal.message} loading={save.command.pending}>Save choices</Button>
         <Button size="sm" onClick={onClose}>Cancel</Button>
       </div>
     </form>

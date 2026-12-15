@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import type { PcBuild } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcBuild, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
+import type { ChoiceDrafts } from "./choosers/draft.js";
 import type { PcCatalogAdapter, PcCatalogDetails } from "../catalogAdapter.js";
 import { previewAcquire, type AcquireAnswers, type AcquireItem, type AcquirePreview } from "./acquireDraft.js";
 
@@ -48,4 +49,35 @@ function useStable<T>(value: T): T {
   const last = useRef<{ key: string; value: T }>(null);
   if (last.current?.key !== key) last.current = { key, value };
   return last.current.value;
+}
+
+/** Keep a refused pick editable. A change elsewhere must not submit that same target again. */
+export function usePickRefusal(current: { drafts: ChoiceDrafts } | AcquirePreview) {
+  const [refused, setRefused] = useState<{ node?: string; key: string; field: "spellId" | "catalogId"; target: number; label: string }>();
+  const drafts = "requestNodes" in current
+    ? current.nodes.find(node => node.id === refused?.node)?.drafts
+    : current.drafts;
+  const blocked = refused && drafts?.[refused.key]?.picks.some(pick => pick[refused.field] === refused.target);
+  const message = blocked ? `${refused.label} is no longer available. Choose another option or remove this pick.` : undefined;
+
+  function record(
+    issues: readonly { path: string }[], requests: readonly PcAcquireRequest[], choices: readonly PcFeatureChoice[] = [],
+  ) {
+    for (const { path } of issues) {
+      const acquired = /^acquire\.(\d+)\.selections\.(\d+)\.selections\.(\d+)\.(?:catalogId|spellId)$/.exec(path);
+      const saved = /^build\..+\.choices\.(\d+)\.selections\.(\d+)\.(?:catalogId|spellId)$/.exec(path);
+      const request = Number(acquired?.[1]);
+      const answer = acquired ? requests[request]?.selections?.[Number(acquired[2])] : saved && choices[Number(saved[1])];
+      const pick = answer?.selections[Number(acquired?.[3] ?? saved?.[2])];
+      const field = path.endsWith(".catalogId") ? "catalogId" : "spellId";
+      const target = pick?.[field];
+      if (!answer || !pick || target === undefined) continue;
+      const node = "requestNodes" in current
+        ? (acquired ? current.requestNodes[request] : current.nodes[0]?.id) : undefined;
+      setRefused({ node, key: answer.key, field, target, label: pick.label });
+      return true;
+    }
+    return false;
+  }
+  return { message, record };
 }

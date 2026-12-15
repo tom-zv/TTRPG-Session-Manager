@@ -87,6 +87,78 @@ async function setup() {
 }
 
 describe('acquiring catalog options with a build save', () => {
+  test('Undo Warlock 5 keeps the Ascendant Step and Levitate picked on reopening Warlock 2', async () => {
+    const { save, read, create, createSpell, detail, levelTo, owner } = await setup();
+    const levitate = await createSpell('Levitate', false, 2);
+    const [mind, blast, step, cloak] = await Promise.all(['Eldritch Mind', 'Agonizing Blast', 'Ascendant Step', 'Cloak of Flies'].map(name =>
+      create({ kind: 'optionalFeature', name, families: ['EI'], description: 'An invocation.',
+        metadata: name === 'Ascendant Step' ? { spellSuggestions: [{ name: 'Levitate', source: 'IRONVALE', mode: 'innate' }] } : {} })));
+    const key = (level: number) => `optionalfeatureProgression-1-${level}`;
+    const warlock = await detail((await create({
+      kind: 'class', name: 'Warlock', description: 'A pact.', choices: [2, 5].map(level => ({
+        kind: 'optionalFeature', key: key(level), label: 'Invocations', level, count: 2, filter: { families: ['EI'] },
+      })),
+    })).id);
+    const catalog = new Map([warlock, mind, blast, step, cloak].map(option => [option.id, option]));
+    const take = async (sheet: PcSheet, level: number, award: number, ...targets: PcCatalogOptionDetail[]) => {
+      const { build, expectedRevision } = levelTo(sheet, warlock, level);
+      const selections = [{ key: key(award), selections: targets.map(({ id, name }) => ({ key: `new-${id}`, label: name, catalogId: id })) }];
+      const lines = resolveAcquirePlan(warlock, { build, entity: sheet.entity, classId: ID, characterLevel: level, selections }).lines
+        .filter(line => line.apply?.kind === 'feature' && !line.alreadyPresent);
+      const acquire: PcAcquireRequest[] = [{ optionId: warlock.id, classId: ID, selections, keys: lines.map(line => line.key) }];
+      // The preview follows each newly added invocation with its own confirmed grants.
+      if (lines.some(line => line.apply?.kind === 'feature' && line.apply.optionId === step.id)) {
+        acquire.push({ optionId: step.id, classId: ID, keys: [`${step.id}:spellSource:own`, `${step.id}:spell:levitate|ironvale`] });
+      }
+      await save({ expectedRevision, build, acquire }).expect(200);
+      return read();
+    };
+    const two = await take(await read(), 2, 2, mind, blast);
+    const five = await take(two, 5, 5, step, cloak);
+    const edited = await take(five, 5, 2, blast, step);
+    const steps = (sheet: PcSheet) => sheet.build.features.filter(feature => feature.source.catalogId === step.id);
+    const spells = (sheet: PcSheet) => sheet.build.spellSources.flatMap(source =>
+      source.spells.filter(spell => spell.spellId === levitate).map(spell => ({ featureId: source.featureId, id: spell.id })));
+    const undo = resolveChangePlan(edited, { kind: 'removeLevels', fromLevel: 5 }, catalog);
+    await save({ expectedRevision: edited.revisions.build, build: undo.build, entity: undo.entity }, owner.token).expect(200);
+    const after = await read();
+    expect(steps(after)).toMatchObject([{ from: { ref: `class:${ID}`, choice: key(2) } }]);
+    expect(steps(edited)).toEqual([...steps(five), ...steps(after)]);
+    expect(spells(after)).toMatchObject([{ featureId: steps(after)[0].id }]);
+    expect(spells(five)).toMatchObject([{ featureId: steps(five)[0].id }]);
+    expect(spells(edited)).toEqual([...spells(five), ...spells(after)]);
+    expect(after.build.classes[0].origin.choices).toMatchObject([{ key: key(2), selections: [{ catalogId: blast.id }, { catalogId: step.id }] }]);
+  });
+
+  test('replacing a class pick without packages releases only displaced copies and keeps customized text', async () => {
+    const { save, read, create, detail, levelTo } = await setup();
+    const [first, second, third, fourth] = await Promise.all(['First', 'Second', 'Third', 'Fourth'].map(name =>
+      create({ kind: 'feat', name, description: 'A boon.' })));
+    const option = await detail((await create({
+      kind: 'class', name: 'Boonguard', description: 'Guards boons.', metadata: classRules,
+      choices: [{ key: 'boons', label: 'Boons', kind: 'feat', count: 2, filter: { families: [] } }],
+    })).id);
+    const take = async (sheet: PcSheet, ...targets: PcCatalogOptionDetail[]) => {
+      const { build, expectedRevision } = levelTo(sheet, option, 1);
+      const selections = [{ key: 'boons', selections: targets.map(({ id, name }) => ({ key: `new-${id}`, label: name, catalogId: id })) }];
+      const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, classId: ID, characterLevel: 1, selections }).lines
+        .filter(line => line.kind === 'feature' && line.apply && !line.alreadyPresent).map(line => line.key);
+      await save({ expectedRevision, build, acquire: [{ optionId: option.id, classId: ID, classLevel: 1, selections, keys }] }).expect(200);
+      return read();
+    };
+    const held = await take(await read(), first, second);
+    const retained = held.build.features.find(feature => feature.source.catalogId === second.id)!;
+    expect(retained.from).toEqual({ ref: `class:${ID}`, choice: 'boons' });
+    const replaced = await take(held, second, third);
+    expect(replaced.build.features.map(feature => feature.source.catalogId)).toEqual([second.id, third.id]);
+    expect(replaced.build.features[0].id).toBe(retained.id);
+    const features = replaced.build.features.map(feature => feature.id === retained.id
+      ? { ...feature, sourceParagraphs: feature.paragraphs, paragraphs: ['My custom boon.'] } : feature);
+    const edited = await take({ ...replaced, build: { ...replaced.build, features } }, third, fourth);
+    expect(edited.build.features.find(feature => feature.id === retained.id)).toMatchObject({ paragraphs: ['My custom boon.'] });
+    expect(edited.build.features.filter(feature => feature.from).map(feature => feature.source.catalogId)).toEqual([third.id, fourth.id]);
+  });
+
   test('undo after moving an earlier level saves the Fighter 2 grant and removes only the Fighter 3 grant', async () => {
     const { save, read, create, detail, owner } = await setup();
     const surge = await create({ kind: 'classFeature', name: 'Action Surge', description: 'Surge.', level: 2 });

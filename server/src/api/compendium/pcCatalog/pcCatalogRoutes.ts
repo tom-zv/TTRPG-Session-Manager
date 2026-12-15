@@ -20,6 +20,7 @@ const router = express.Router();
 router.use(userAuth());
 router.get("/", controller.listOptions);
 router.post("/resolve", catalogJson, controller.resolveOptions); // {@option} mentions (OptionResolveRequest)
+router.post("/eligible", catalogJson, trimBodyStrings, controller.eligibleOptions);
 router.get("/:id", controller.getOption);
 router.get("/:id/usage", requireGm, controller.getUsage);
 router.post("/", requireGm, catalogJson, trimBodyStrings, controller.createOption);

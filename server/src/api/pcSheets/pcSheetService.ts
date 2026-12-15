@@ -38,6 +38,7 @@ import {
 } from "./pcSheetAccess.js";
 import { conflict, project, rejected } from "./pcSheetView.js";
 import { BuildResolver } from "./pcBuildResolver.js";
+import { FreePickTracker } from "./pcBuildEligibility.js";
 
 // ─── Character sheet service ──────────────────────────────────────────────────
 // GET, PUT /build and POST /commands under /api/dnd5e/entities/:id/pc-sheet?campaignId=. Owners
@@ -134,6 +135,9 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       entry.origin = await retained(entry.origin);
       if (entry.subclass) entry.subclass = await retained(entry.subclass);
     }
+    // Which picks stay held is followed through every stage: one released here and taken again later is new (D5, 04-R1).
+    const picks = new FreePickTracker(locked.row.build);
+    picks.see(resolved);
     // An owner or answer the save dropped outside a change plan releases the training it gave (02-R5).
     // A package this save's acquisition of the background answers sets the custom quotas (14b-R5); the acquisition judges it.
     const drafted = resolved.background?.catalogId === undefined ? []
@@ -141,10 +145,12 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: lowered }, drafted);
     state = await resolver.releasedIncreases(state, decrease);
     state = pcReconcileTraits(locked.row.build, state);
+    picks.see(state.build);
     for (const [index, request] of (save.acquire ?? []).entries()) {
       const moved = requested.levels?.find(record => record.classId === request.classId
         && previous?.levels?.some(old => old.level === record.level && old.classId !== record.classId));
       state = await resolver.acquire(state, request, `acquire.${index}`, moved?.level, decrease);
+      picks.see(state.build);
     }
     // A lineage taken or gone gives back or restores the species grants it replaces (14b); an unchanged one keeps them (R9).
     const replaced = await resolver.lineageReplacement(state, previous);
@@ -155,6 +161,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     state = { ...state, build: await resolver.levelSpells(state.build, state.entity) };
     // A baseline rank stays with a claimant of its value until the last release (15-R9).
     state = { ...state, build: await resolver.carriedRanks(locked.row.build, state.build) };
+    // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
+    await picks.refuse(resolver, state.build, save.acquire);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
       save.unprepared);
   }, "READ COMMITTED");
@@ -377,6 +385,7 @@ async function refreshOrigin(
     if (replaced !== state) state = { ...replaced, build: build ? await resolver.released(build, replaced.build) : replaced.build };
     // A refresh that took a grant hands its baseline rank to a surviving claimant, or drops it with the value (15-R9).
     state = { ...state, build: await resolver.carriedRanks(build, state.build) };
+    await new FreePickTracker(build).refuse(resolver, state.build);
     const saved = await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {});
     const issues = [...fitted?.issues ?? [], ...granted];
     // A withdrawn suggestion or a raised gate can remove a spell without dropping a

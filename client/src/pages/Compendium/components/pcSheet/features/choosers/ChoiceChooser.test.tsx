@@ -9,7 +9,7 @@ import { NERIS_IDS as N, emptyCaster, nerisVoss, reprojectSheet } from "../../te
 import { renderSheet } from "../../testSupport/renderSheet.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
-import { PcCatalogAdapterContext } from "../../catalogAdapter.js";
+import { PcCatalogAdapterContext, type PcCatalogAdapter } from "../../catalogAdapter.js";
 import { catalogOption, createFakeCatalog, spellSummary } from "../../testSupport/catalogFixtures.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "../ChoiceFields.js";
 import { ChoiceChooser, type ChoiceChooserProps } from "./ChoiceChooser.js";
@@ -593,5 +593,122 @@ describe("Cold Caster's \"a different cantrip\" package (Q72)", () => {
   test("without the named sibling package the same choice offers Ray of Frost", async () => {
     renderChooser(different, { owner: { ...coldCaster, metadata: { ...coldCaster.metadata, spellSuggestions: [] } }, catalog: { spells } });
     expect(await screen.findByRole("checkbox", { name: "Ray of Frost" })).toBeVisible();
+  });
+});
+
+describe("assignment options", () => {
+  const step = catalogOption({ id: 881, name: "Ascendant Step", kind: "optionalFeature", source: "XPHB", origin: "imported", families: ["EI"] });
+  const cloak = catalogOption({ ...step, id: 882, name: "Cloak of Flies", source: "XGE" });
+  const invocation: PcCatalogChoice = {
+    kind: "optionalFeature", key: "optionalfeatureProgression-1-2", label: "Invocations", count: 1,
+    filter: { families: ["EI"], sources: ["XPHB", "XGE"] },
+  };
+  const hint = "Some options need prerequisites this character does not meet. Search by name to find them.";
+  const eligibility = { classes: [], picks: [] };
+  const renderPicker = (definition: PcCatalogChoice, useEligible: NonNullable<PcCatalogAdapter["useEligible"]>) => {
+    const { adapter } = createFakeCatalog({ options: [step, cloak] });
+    let latest: ChoiceDrafts = {};
+    renderWithProviders(
+      <PcCatalogAdapterContext.Provider value={{ ...adapter, useEligible }}>
+        <Harness definition={definition} eligibility={eligibility} report={drafts => { latest = drafts; }} />
+      </PcCatalogAdapterContext.Provider>,
+    );
+    return () => choicesFromDrafts([definition], latest).choices;
+  };
+
+  test("only typed search reveals unmet options, and a chosen one stays tagged and removable after clearing", async () => {
+    const user = userEvent.setup();
+    const saved = renderPicker(invocation, request => {
+      expect(request).not.toHaveProperty("match");
+      const rows = request.includeUnmet ? [step] : [];
+      return { status: "ready", retry: () => {}, data: { rows, total: rows.length, limit: 100, offset: 0,
+        unmetIds: rows.map(row => row.id), unmetHidden: !request.includeUnmet } };
+    });
+    expect(screen.getByText(hint)).toBeVisible();
+    await user.click(tile("XPHB"));
+    expect(screen.queryByRole("checkbox", { name: step.name })).toBeNull();
+    const filter = screen.getByRole("searchbox");
+    await user.type(filter, "Step");
+    expect(screen.queryByText(hint)).toBeNull();
+    const pick = screen.getByRole("checkbox", { name: step.name });
+    expect(pick).toHaveAccessibleDescription(/Prerequisite not met/);
+    await user.click(tile(step.name));
+    expect(screen.getAllByText("Prerequisite not met")).toHaveLength(2);
+    await user.click(tile("Choose Ascendant Step"));
+    expect(saved()[0].selections[0].catalogId).toBe(step.id);
+    await user.clear(filter);
+    expect(screen.getByText(hint)).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: step.name })).toHaveAccessibleDescription("Prerequisite not met");
+    await user.click(tile("Remove Ascendant Step"));
+    expect(screen.queryByRole("checkbox", { name: step.name })).toBeNull();
+    expect(saved()).toEqual([]);
+  });
+
+  test("server totals drive paging and both allowed printings survive the exact family check", async () => {
+    const user = userEvent.setup();
+    renderPicker(invocation, ({ offset = 0, sources, families, choice, ids }) => {
+      if (ids) return { data: undefined, status: "loading", retry: () => {} };
+      const filtered = sources?.length === 1;
+      expect(choice).toBeUndefined();
+      expect(families).toEqual(["EI"]);
+      expect(sources).toEqual(filtered ? ["XGE"] : ["XPHB", "XGE"]);
+      const rows = filtered ? [cloak] : offset ? [step] : [step, cloak];
+      return { status: "ready", retry: () => {}, data: { rows, total: filtered ? 1 : 101, limit: 100, offset, unmetIds: [], unmetHidden: false } };
+    });
+    for (const row of [step, cloak]) expect(screen.getByRole("checkbox", { name: row.name })).toBeVisible();
+    await user.click(tile("Next page"));
+    expect(screen.getByText("101–101 of 101")).toBeVisible();
+    await user.click(tile("XGE"));
+    expect(screen.getByRole("checkbox", { name: cloak.name })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+    await user.click(tile("XGE"));
+    expect(screen.getByText("1–100 of 101")).toBeVisible();
+  });
+
+  test("editing a pick keeps its page and sends the other awards, including the same key on another owner", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createFakeCatalog({ options: [step, cloak] });
+    const choice = { owner: `class:${N.warlock}` as const, optionId: 42, key: invocation.key };
+    const others = [
+      { ...choice, key: "earlier", targetId: 40 },
+      { ...choice, owner: `subclass:${N.warlock}` as const, optionId: 43, targetId: 41 },
+    ];
+    const useEligible: NonNullable<PcCatalogAdapter["useEligible"]> = ({ ids, offset = 0, picks }) => {
+      if (ids) return { data: undefined, status: "loading", retry: () => {} };
+      expect(picks).toEqual(others);
+      return { status: "ready", retry: () => {}, data: { rows: offset ? [cloak] : [step], total: 101, limit: 100, offset, unmetIds: [], unmetHidden: false } };
+    };
+    const picker = (picked: boolean) => (
+      <PcCatalogAdapterContext.Provider value={{ ...adapter, useEligible }}>
+        <Harness definition={invocation} report={() => {}} eligibility={{ classes: [], choice,
+          picks: picked ? [...others, { ...choice, targetId: cloak.id }] : others }} />
+      </PcCatalogAdapterContext.Provider>
+    );
+    const { rerender } = renderWithProviders(picker(false));
+    await user.click(tile("Next page"));
+    await user.click(screen.getByRole("checkbox", { name: cloak.name }));
+    rerender(picker(true));
+    expect(screen.getByText("101–101 of 101")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: cloak.name })).toBeChecked();
+  });
+
+  test("a host without eligibility selects explicit links directly without searching the library", async () => {
+    const user = userEvent.setup();
+    const { calls, saved } = renderChooser(
+      { kind: "catalog", key: "explicit", label: "Choose features", count: 1, options: [step] },
+      { eligibility, catalog: { options: [cloak] } },
+    );
+    expect(calls.searches).toEqual([]);
+    await user.click(screen.getByRole("button", { name: step.name }));
+    expect(saved().choices[0].selections[0].catalogId).toBe(step.id);
+  });
+
+  test("explicit choices send only visible IDs and never restore a target omitted by the server", () => {
+    renderPicker({ kind: "catalog", key: "explicit", label: "Choose features", count: 1, options: [step, { ...cloak, hidden: true }] }, request => {
+      expect(request.ids).toEqual(request.includeUnmet ? [] : [step.id]);
+      return { status: "ready", retry: () => {}, data: { rows: [], total: 0, limit: 100, offset: 0, unmetIds: [], unmetHidden: false } };
+    });
+    expect(screen.getByText("No options match.")).toBeVisible();
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 });

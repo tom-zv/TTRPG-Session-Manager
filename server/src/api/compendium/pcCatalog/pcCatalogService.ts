@@ -14,7 +14,7 @@ import campaignService from "src/api/campaigns/campaignService.js";
 import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { dnd5ePool, withTransaction, type SqlExecutor } from "src/db.js";
 import {
-  insertPcCatalogOption, isPendingLink, lockStoredPcCatalogOption, pcCatalogAuthoring, pcCatalogParentId, readPcCatalogOption,
+  carryPcPrerequisiteRules, insertPcCatalogOption, isPendingLink, lockStoredPcCatalogOption, pcCatalogAuthoring, pcCatalogParentId, readPcCatalogOption,
   resolvePcCatalogOfficial, updatePcCatalogOption, type PcCatalogStoredLink, type PcCatalogStoredOption, type PcCatalogVisibility,
 } from "./pcCatalogOptionModel.js";
 import { notifyRenameRepair, writeWithRepair, prepareRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
@@ -289,7 +289,7 @@ async function replaceOption(scope: PcCatalogVisibility, id: number, input: PcCa
     const stored = await lockStoredPcCatalogOption(connection, id);
     assertIncomingLinks(await model.lockIncomingLinks(connection, id), stored, input);
     const campaignIds = availability === "all" ? null : [...(await model.lockOptionCampaigns(connection, id)).keys()];
-    const option = await buildOption(connection, input, campaignIds, { id, stored });
+    const option = carryPcPrerequisiteRules(stored, await buildOption(connection, input, campaignIds, { id, stored }));
     let renamed: RenameResult | undefined;
     if (!sameOption(stored, option)) {
       await registerOptionSource(connection, option.source);

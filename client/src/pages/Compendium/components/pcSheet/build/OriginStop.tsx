@@ -9,13 +9,14 @@ import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "s
 import { Button } from "src/components/Button/Button.js";
 import { capitalize } from "src/utils/text.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
+import { eligibilityDraft, usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import {
   acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
 } from "../features/acquireDraft.js";
 import { addFeature, catalogOrigin, catalogParagraphs, newLocalId, removeFeature, sameJson } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
+import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import {
@@ -401,7 +402,11 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
         ...row,
         label: choice.kind === "weightedAbility" ? "Ability score increases" : row.label,
         note,
-        ...(outside ? { answer: `${outside.name} (outside the list)`, state: "done" as const } : {}),
+        ...(outside ? {
+          // The tag rides the row's answer, so it stays when another decision takes focus (D4).
+          answer: <>{`${outside.name} (outside the list)`}<PendingOptionTag eligibility={eligibilityDraft(preview.build)} picks={[{ key: outside.feature.id, label: outside.name, catalogId: outside.optionId }]} /></>,
+          state: "done" as const,
+        } : {}),
         workspace: (
           <>
             {row.workspace}
@@ -783,6 +788,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
           presentation="modal"
           title={`Pick outside this list: ${outsidePick.label}`}
           filter={{ kind: "feat" }}
+          assignment={eligibilityDraft(preview.build)}
           onClose={() => setOutsidePick(null)}
           onPick={option => {
             const { decision, label } = outsidePick;

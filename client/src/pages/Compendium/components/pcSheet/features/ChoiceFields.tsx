@@ -3,9 +3,11 @@ import { pcChoiceBranch, pcDragonmarkSources, pcAcquireChoices, pcOpenSubstitute
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcHoldsTraining, pcTypedAnswer, pcTypedLines, pcTypedMessage } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { PcSheetAdapterContext } from "../adapter.js";
-import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { choiceEligibility } from "../build/choiceDecisions.js";
+import type { AcquireNode } from "./acquireDraft.js";
+import { eligibilityDraft, usePcCatalogAdapter } from "../catalogAdapter.js";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcFeature, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcFeature, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
 import { ChoiceChooser } from "./choosers/ChoiceChooser.js";
 import type { ChoiceDraft, ChoiceDrafts } from "./choosers/draft.js";
 import styles from "./FeaturesTab.module.css";
@@ -129,6 +131,8 @@ export function choicesFromDrafts(definitions: PcCatalogChoice[], drafts: Choice
 }
 
 type ChoiceFieldsProps = {
+  node?: AcquireNode;
+  proposed?: PcBuild;
   definitions: PcCatalogChoice[];
   value: ChoiceDrafts;
   onChange: (value: ChoiceDrafts) => void;
@@ -150,7 +154,7 @@ type ChoiceFieldsProps = {
  * A catalog option's choices (surfaces U9), each under its legend as the chooser for its kind. It only
  * presents them; the save's validators and the server decide what is accepted.
  */
-export function ChoiceFields({ definitions: listed, value, onChange, errors = {}, scores, owner, feature, review: reviewed = [] }: ChoiceFieldsProps) {
+export function ChoiceFields({ node, proposed, definitions: listed, value, onChange, errors = {}, scores, owner, feature, review: reviewed = [] }: ChoiceFieldsProps) {
   const sheet = useContext(PcSheetAdapterContext)?.sheet;
   const catalog = usePcCatalogAdapter();
   const [initial] = useState(value);
@@ -158,12 +162,12 @@ export function ChoiceFields({ definitions: listed, value, onChange, errors = {}
   const sources = owner && sheet ? pcDragonmarkSources(owner, sheet.build) : [];
   const details = catalog?.useDetails(sources);
   // The owner is the saved copy of the feature being edited: a new copy, or a plan's own choices, were asked by the preview (09-R4).
-  const asked = owner && sheet && feature
+  const asked = owner && sheet && feature && !node
     ? askedSubstitutes(owner, { build: sheet.build, characterLevel: pcTotalLevel(sheet.build), classId: feature?.classId, featureId: feature?.id }, listed)
     : { choices: listed, review: [...reviewed] };
   // A held feature asks only what its selected spell package, or other alternative, holds. The alternative is the stored answer's
   // ID, never its label; one that is not answered asks none of its group's choices (the stops ask the group first).
-  const stored = owner?.metadata.groups?.length && sheet && feature ? sheet.build.features.find(entry => entry.id === feature.id)?.choices : undefined;
+  const stored = owner?.metadata.groups?.length && sheet && feature && !node ? sheet.build.features.find(entry => entry.id === feature.id)?.choices : undefined;
   const selected = owner && stored ? pcSelectedBranches(owner, [], stored) : undefined;
   const inSelectedPackage = (choice: PcCatalogChoice) => {
     const branch = owner && selected ? pcChoiceBranch(owner, choice) : undefined;
@@ -187,6 +191,13 @@ export function ChoiceFields({ definitions: listed, value, onChange, errors = {}
     return { ...choice, values: choice.values.filter(entry => !pcHoldsTraining(sheet.build, "save", entry.value)
       || (!original?.dirty && original?.picks.some(pick => pick.key === entry.value))) };
   };
+  // Held editors expose the reached node but save the feature directly. Overlay only its edited answers.
+  const build = proposed ?? sheet?.build;
+  const context = build && node && !proposed ? {
+    ...build,
+    features: build.features.map(entry => entry.id === feature?.id
+      ? { ...entry, choices: choicesFromDrafts(definitions, value, entry.choices).choices } : entry),
+  } : build;
   if (definitions.length === 0) return null;
   return (
     <div className={styles.choices}>
@@ -211,6 +222,7 @@ export function ChoiceFields({ definitions: listed, value, onChange, errors = {}
               error={error}
               scores={scores}
               owner={owner}
+              eligibility={context && (node ? choiceEligibility(context, node, definition) : eligibilityDraft(context))}
               // A kept pick whose trigger is gone is left as it is until the trigger returns (policy 1): no replacement.
               disabled={asked.review.includes(definition.key)}
               // The chooser leaves the choice's own picks out of what reads as held, so a saved pick being changed stays pickable

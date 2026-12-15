@@ -1,3 +1,4 @@
+import type { PcEligibilityPage, PcEligibilityRequest } from "shared/DTO/pcCatalog/eligibility.js";
 import type {
   PcCatalogCampaigns, PcCatalogCampaignsResult, PcCatalogCreateInput, PcCatalogDeleteConflict, PcCatalogDuplicateInput,
   PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionInput, PcCatalogPage, PcCatalogQuery,
@@ -62,6 +63,11 @@ async function write<T>(path: string, campaignId: number | null, method: "POST" 
 }
 
 export const PcCatalogApi = {
+  async eligible({ campaignId, ...body }: PcEligibilityRequest, signal?: AbortSignal): Promise<PcEligibilityPage> {
+    const page = await request<PcEligibilityPage>("/eligible", { campaignId }, { method: "POST", body, signal });
+    if (page === null) throw new Error("The PC option response was empty.");
+    return page;
+  },
   list: (query: PcCatalogQuery, signal?: AbortSignal) => request<PcCatalogPage>("", query, { signal }),
   detail: (id: number, campaignId: number | null, signal?: AbortSignal) =>
     request<PcCatalogOptionDetail>(`/${id}`, campaignId === null ? {} : { campaignId }, { signal }),

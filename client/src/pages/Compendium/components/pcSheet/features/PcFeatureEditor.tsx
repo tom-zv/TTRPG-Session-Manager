@@ -4,12 +4,14 @@ import type { PcFeature, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/ty
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
+import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { FEATURE_CATEGORY_LABELS, splitRunIn } from "../play/FeaturePreview.js";
 import {
   configFromPool, isRedactedCatalogFeature, namesUnavailableLink, OPTIONAL_TIMING_OPTIONS, replaceFeature, sameJson, useBuildSave,
   type BuildSave, type ResourceConfig,
 } from "./buildChanges.js";
+import { usePickRefusal } from "./useAcquirePreview.js";
 import { ChoiceFields } from "./ChoiceFields.js";
 import { useHeldChoices } from "./useHeldChoices.js";
 import { FeatureEditor, filledSections, useDiscard } from "./FeatureEditor.js";
@@ -71,6 +73,7 @@ type PcFeatureEditorProps = {
  */
 export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, removal, onClose, returnFocusRef }: PcFeatureEditorProps) {
   const { sheet } = usePcSheetAdapter();
+  const catalog = usePcCatalogAdapter();
   const save = useBuildSave();
   const nameRef = useRef<HTMLInputElement>(null);
   const ids = { timing: useId(), note: useId() };
@@ -96,6 +99,8 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
   const [choosing, setChoosing] = useState(false);
   const [choiceErrors, setChoiceErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
+  const refusal = usePickRefusal(held);
+  const details = catalog?.useDetails(feature.source.catalogId ? [feature.source.catalogId] : []);
   const [unavailable, setUnavailable] = useState(false);
 
   const set = (patch: Partial<typeof fields>) => setFields(current => ({ ...current, ...patch }));
@@ -109,6 +114,7 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
   const discard = useDiscard(dirty, onClose);
 
   const submit = async () => {
+    if (refusal.message) return;
     setError(undefined);
     setUnavailable(false);
     const level = fields.level.trim() === "" ? undefined : Number(fields.level);
@@ -161,7 +167,10 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
       }, edited);
     }, { describe: () => `Feature details saved for ${name}.` }, raised);
     if (outcome?.kind === "ok") onClose();
-    else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
+    else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) {
+      if (!refusal.record(outcome.issues, answers?.requests ?? [], answers?.choices)) setUnavailable(true);
+      details?.refresh();
+    } else if (outcome?.kind === "conflict") details?.refresh();
   };
 
   const { sourceParagraphs } = feature;
@@ -211,12 +220,13 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
         feedback={
           <>
             {error && <p className={styles.note} role="alert">{error}</p>}
+            {refusal.message && <p role="alert">{refusal.message}</p>}
             {unavailable && <p className={styles.note} role="alert">No longer available. A chosen option was hidden or removed; nothing was saved.</p>}
             {renderFeedback(save)}
           </>
         }
         saveLabel="Save changes"
-        saveDisabled={!fields.name.trim() || !dirty || save.command.locked || (choosing && held.blocked)}
+        saveDisabled={!!refusal.message || !fields.name.trim() || !dirty || save.command.locked || (choosing && held.blocked)}
         saving={save.command.pending}
         onSubmit={() => void submit()}
         discard={discard}
@@ -225,7 +235,7 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
           <fieldset className={styles.group}>
             <legend>Choices</legend>
             {choosing ? (
-              <ChoiceFields definitions={held.definitions} value={held.drafts} errors={choiceErrors} owner={owner} feature={held.legacy ? feature : undefined} review={held.node?.review}
+              <ChoiceFields definitions={held.definitions} value={held.drafts} errors={choiceErrors} owner={owner} feature={feature} node={held.node} review={held.node?.review}
                 onChange={held.setDrafts} />
             ) : (
               <div className={styles.discard}>

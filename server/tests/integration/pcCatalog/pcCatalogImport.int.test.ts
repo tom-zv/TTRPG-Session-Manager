@@ -10,11 +10,13 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogPage } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeature } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { Spell, SpellInput } from "shared/domain/dnd5e/spell.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { initialPcBuild, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { corePool, dnd5ePool } from "../../../src/db.js";
 import { findAssignablePcOption, readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { import5eToolsPcCatalog } from "src/imports/5etools/5eToolsPcCatalogImportService.js";
+import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { buildPcCatalogImportPlan, type PcCatalogInputs } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import { createSourceFilter } from "src/imports/5etools/convert/source-filter.js";
 import { pcCatalogFixtures } from "../../fixtures/5eToolsPcCatalog.js";
@@ -310,6 +312,167 @@ test("a re-import that only adds a link to a missing option stores it", async ()
     position: prior.length, relation: "progression", target_key: "classFeature:action surge|fighter|xphb|20|xphb", target_id: null,
   }]);
 }, 30_000);
+
+describe("prerequisite rules on re-import", () => {
+  const importRows = async (optionalFeatures: unknown[] = []) => {
+    const { fighter, warlock, ...fixtures } = pcCatalogFixtures();
+    fixtures.optionalFeatures.optionalfeature.push(...optionalFeatures as typeof fixtures.optionalFeatures.optionalfeature);
+    const plan = buildPcCatalogImportPlan({
+      ...fixtures, classFiles: [{ file: "class/fighter.json", data: fighter }, { file: "class/warlock.json", data: warlock }],
+    }, createSourceFilter({ only: ["XPHB"] }));
+    expect(plan.invalid).toEqual([]);
+    return import5eToolsPcCatalog(plan, { revision: "rules-revision", mode: "upsert", continueOnError: false });
+  };
+  interface StoredRow extends RowDataPacket {
+    id: number;
+    import_key: string;
+    revision: number;
+    updated_at: Date;
+    locally_edited: number;
+    deleted: number;
+    is_hidden: number;
+    rules: unknown;
+    official_rules: unknown;
+  }
+  const rows = async () => (await dnd5ePool.execute<StoredRow[]>(
+    `SELECT id, import_key, revision, updated_at, locally_edited, deleted_at IS NOT NULL AS deleted, is_hidden,
+       content->'$.prerequisiteRules' AS rules, official->'$.content.prerequisiteRules' AS official_rules
+     FROM dnd5e.pc_catalog_options WHERE import_key IS NOT NULL ORDER BY id`))[0];
+  const byKey = async (key: string) => (await rows()).find(row => row.import_key === key)!;
+
+  test("an unforced upsert adds rules to unedited rows only, keeps placement, and a repeat changes nothing", async () => {
+    await importRows();
+    const { home } = await campaigns();
+    const keys = { blast: "optionalFeature:agonizing blast|xphb", alert: "feat:alert|xphb", archery: "feat:archery|xphb", initiate: "feat:magic initiate|xphb" };
+    const blast = await byKey(keys.blast);
+    expect(blast.rules).toEqual([{ requires: [expect.any(Number)], clauses: expect.any(Array) }]);
+    expect(blast.official_rules).toEqual(blast.rules);
+    expect((await byKey(keys.alert)).rules).toEqual([]);
+    expect((await byKey("class:fighter|xphb")).rules).toBeNull();
+    const ruled = new Set((await rows()).flatMap(row => row.rules === null ? [] : [row.import_key]));
+    expect([...ruled]).toEqual(expect.arrayContaining(Object.values(keys)));
+
+    // Rows as an import before rules left them: an edited one, a deleted one and a placed, hidden one.
+    await dnd5ePool.execute(`UPDATE dnd5e.pc_catalog_options
+      SET content = JSON_REMOVE(content, '$.prerequisiteRules'), official = JSON_REMOVE(official, '$.content.prerequisiteRules')
+      WHERE JSON_CONTAINS_PATH(content, 'one', '$.prerequisiteRules')`);
+    const placed = (await byKey(keys.blast)).id;
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET is_hidden = 1, availability = 'listed' WHERE id = ?", [placed]);
+    await dnd5ePool.execute("INSERT INTO dnd5e.pc_catalog_campaigns (option_id, campaign_id, is_hidden) VALUES (?, ?, 0)", [placed, home.id]);
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET locally_edited = 1 WHERE import_key = ?", [keys.alert]);
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET deleted_at = CURRENT_TIMESTAMP WHERE import_key = ?", [keys.archery]);
+    const prior = await rows();
+    expect(prior.every(row => row.rules === null && row.official_rules === null)).toBe(true);
+
+    expect(await importRows()).toMatchObject({ inserted: 0, updated: ruled.size - 2, unchanged: prior.length - ruled.size, skipped: 2, failed: [] });
+    const after = await rows();
+    expect(after.map(row => row.id)).toEqual(prior.map(row => row.id));
+    expect(after.find(row => row.id === placed)).toMatchObject({ is_hidden: 1, rules: blast.rules, locally_edited: 0 });
+    expect((await dnd5ePool.execute<RowDataPacket[]>(
+      "SELECT campaign_id, is_hidden FROM dnd5e.pc_catalog_campaigns WHERE option_id = ?", [placed]))[0]).toEqual([{ campaign_id: home.id, is_hidden: 0 }]);
+    // The edited and the deleted row keep their content; only their official version gains the rules.
+    expect(await byKey(keys.alert)).toMatchObject({ locally_edited: 1, rules: null, official_rules: [] });
+    expect(await byKey(keys.archery)).toMatchObject({ deleted: 1, rules: null, official_rules: [] });
+    expect(await byKey(keys.initiate)).toMatchObject({ rules: [], official_rules: [] });
+    for (const row of after.filter(row => !ruled.has(row.import_key))) {
+      expect(row).toEqual(prior.find(entry => entry.id === row.id));
+    }
+
+    // updated_at has whole seconds, so move it back to make an unwanted write show.
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET updated_at = '2020-01-01 00:00:00'");
+    const settled = await rows();
+    expect(await importRows()).toMatchObject({ inserted: 0, updated: 0, unchanged: prior.length - 2, skipped: 2 });
+    expect(await rows()).toEqual(settled);
+  }, 30_000);
+  test("the first upsert with rules keeps a renamed spell suggestion and guards the rules by the live links", async () => {
+    // XPHB Ascendant Step as pinned: a Warlock 5 prerequisite and an at-will Levitate.
+    const step = {
+      name: "Ascendant Step", source: "XPHB", featureType: ["EI"],
+      prerequisite: [{ level: { level: 5, class: { name: "Warlock", source: "XPHB", visibleStats: true } } }],
+      additionalSpells: [{ innate: { _: ["levitate|xphb"] } }],
+      entries: ["You can cast {@spell Levitate|XPHB} on yourself without expending a spell slot."],
+    };
+    const key = "optionalFeature:ascendant step|xphb";
+    expect(await import5eToolsSpells([{
+      name: "Levitate", source: "XPHB", page: 291, level: 2, school: "T", time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } }, components: { v: true, s: true },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 10 }, concentration: true }], entries: ["Rise."],
+    }])).toMatchObject({ inserted: 1 });
+    await importRows([step]);
+    const { id } = await byKey(key);
+    const warlockPosition = (await links(id)).find(link => link.target_key === "class:warlock|xphb")!.position;
+    expect((await byKey(key)).rules).toEqual([{ requires: [warlockPosition], clauses: [expect.objectContaining({ kind: "level", minimum: 5 })] }]);
+    // As an import before rules left it.
+    await dnd5ePool.execute(`UPDATE dnd5e.pc_catalog_options
+      SET content = JSON_REMOVE(content, '$.prerequisiteRules'), official = JSON_REMOVE(official, '$.content.prerequisiteRules')
+      WHERE JSON_CONTAINS_PATH(content, 'one', '$.prerequisiteRules')`);
+
+    // The GM renames the spell, which repairs the suggestion without marking the option edited.
+    const http = createHttpAgent();
+    const { token } = await createGm();
+    const [[levitate]] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id FROM dnd5e.spells WHERE name = 'Levitate' AND source = 'XPHB'");
+    const { spell } = (await asToken(http.get(`/api/dnd5e/spells/${levitate.id}`), token).expect(200)).body as { spell: Spell };
+    // The GM form's snapshot of the spell.
+    const asInput = ({ id: _id, gm: _gm, origin: _origin, formerly: _formerly, derivedFromId: _derived, locallyEdited: _edited, ...rest }: Spell): SpellInput => rest;
+    expect((await asToken(http.put(`/api/dnd5e/spells/${spell.id}`), token).send({ ...asInput(spell), name: "Float" }).expect(200)).body)
+      .toMatchObject({ renamed: { options: 1 } });
+    const suggestions = async () => (await dnd5ePool.execute<RowDataPacket[]>(
+      "SELECT content->'$.metadata.spellSuggestions' AS suggestions FROM dnd5e.pc_catalog_options WHERE id = ?", [id]))[0][0].suggestions as unknown;
+    const renamed = await suggestions();
+    expect(renamed).toEqual([expect.objectContaining({ name: "Float", source: "XPHB" })]);
+    expect(await byKey(key)).toMatchObject({ locally_edited: 0, rules: null, official_rules: null });
+    const before = await byKey(key);
+
+    expect(await importRows([step])).toMatchObject({ failed: [] });
+    expect(await suggestions()).toEqual(renamed);
+    expect(await byKey(key)).toMatchObject({
+      locally_edited: 0, revision: before.revision + 1,
+      rules: [{ requires: [warlockPosition], clauses: [expect.objectContaining({ kind: "level", minimum: 5 })] }],
+    });
+    expect((await byKey(key)).official_rules).toEqual((await byKey(key)).rules);
+    expect((await links(id)).find(link => link.position === warlockPosition)).toMatchObject({ target_key: "class:warlock|xphb" });
+
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET updated_at = '2020-01-01 00:00:00'");
+    const settled = await rows();
+    expect(await importRows([step])).toMatchObject({ inserted: 0, updated: 0, failed: [] });
+    expect(await rows()).toEqual(settled);
+    expect(await suggestions()).toEqual(renamed);
+  }, 30_000);
+  test("the first upsert with rules gives a pick whose guard target was pending before this run the rules at its live link", async () => {
+    const step = {
+      name: "Ascendant Step", source: "XPHB", featureType: ["EI"],
+      prerequisite: [{ level: { level: 5, class: { name: "Warlock", source: "XPHB", visibleStats: true } } }],
+      entries: ["You can rise into the air."],
+    };
+    const key = "optionalFeature:ascendant step|xphb";
+    await importRows([step]);
+    const { id } = await byKey(key);
+    const warlock = (await links(id)).find(link => link.target_key === "class:warlock|xphb")!;
+    expect(warlock.target_id).toEqual(expect.any(Number));
+    // As a partial import before rules left it: Warlock failed, so the link waits on its key. This
+    // run writes Warlock before the optional features and resolves the link only at its end.
+    await dnd5ePool.execute(`UPDATE dnd5e.pc_catalog_options
+      SET content = JSON_REMOVE(content, '$.prerequisiteRules'), official = JSON_REMOVE(official, '$.content.prerequisiteRules')
+      WHERE JSON_CONTAINS_PATH(content, 'one', '$.prerequisiteRules')`);
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_relations SET target_id = NULL WHERE option_id = ? AND position = ?", [id, warlock.position]);
+    const before = await byKey(key);
+    expect(before).toMatchObject({ locally_edited: 0, rules: null, official_rules: null });
+
+    expect(await importRows([step])).toMatchObject({ failed: [] });
+    const after = await byKey(key);
+    expect(after.rules).toEqual([{ requires: [warlock.position], clauses: [expect.objectContaining({ kind: "level", minimum: 5 })] }]);
+    expect(after.official_rules).toEqual(after.rules);
+    expect(after).toMatchObject({ locally_edited: 0, revision: before.revision + 1 });
+    expect((await links(id)).find(link => link.position === warlock.position)).toEqual(warlock);
+
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET updated_at = '2020-01-01 00:00:00'");
+    const settled = await rows();
+    const settledLinks = await links(id);
+    expect(await importRows([step])).toMatchObject({ inserted: 0, updated: 0, failed: [] });
+    expect(await rows()).toEqual(settled);
+    expect(await links(id)).toEqual(settledLinks);
+  }, 30_000);
+});
 
 describe("PC option assignment lookup", () => {
   test("keeps pending reference text and offers only resolved, visible choices", async () => {
