@@ -248,13 +248,19 @@ function withOwnedScaling(pool: PcPoolDefinition, previous: PcPoolDefinition | u
  * `custom` with an `aside.` mark on its background for each package pick the stored build owned and Another feat, turned
  * on by this save for the same background, displaced (17-R1–R3): the slot and the exact target, the only evidence a
  * later reset restores from (`BuildResolver.restoredPackageFeat`). A copy the player edited stays theirs and is no pick.
+ * Only a copy `before` (the build the customization ran on) still held is displaced: one the save removed directly was
+ * released (`withoutLostPackages`, 17-R5).
  */
-function withAsidePicks(stored: PcBuild | null, custom: { build: PcBuild; entity: PcAcquireEntity }): { build: PcBuild; entity: PcAcquireEntity } {
+function withAsidePicks(
+  stored: PcBuild | null, before: PcBuild, custom: { build: PcBuild; entity: PcAcquireEntity },
+): { build: PcBuild; entity: PcAcquireEntity } {
   const background = custom.build.background;
   if (background?.catalogId === undefined || stored?.background?.catalogId !== background.catalogId) return custom;
   if (background.custom?.feat === undefined || stored.background.custom?.feat !== undefined) return custom;
   const left = new Set(custom.build.features.map(feature => feature.id));
-  const marks = stored.features.flatMap(feature => feature.from?.ref === "background" && feature.source.catalogId !== undefined && !left.has(feature.id)
+  const held = new Set(before.features.map(feature => feature.id));
+  const marks = stored.features.flatMap(feature => feature.from?.ref === "background" && feature.source.catalogId !== undefined
+    && held.has(feature.id) && !left.has(feature.id)
     ? [pcAsideMark(feature.from.choice, feature.source.catalogId)] : []);
   if (marks.length === 0) return custom;
   const applied = [...new Set([...background.applied ?? [], ...marks])];
@@ -462,7 +468,7 @@ export class BuildResolver {
     // A skill or tool the build's other sources still give stays when a part goes (p4e-R3): they are read only then.
     const others = pcBackgroundCustomTakes(stored, state.build) ? await this.otherGrants(state.build) : NO_OTHER_GRANTS;
     const applied = applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined, others);
-    return this.restoredPackageFeat(stored, withAsidePicks(stored, applied));
+    return this.restoredPackageFeat(stored, withAsidePicks(stored, state.build, applied));
   }
 
   /**
@@ -1559,8 +1565,9 @@ export class BuildResolver {
    * A package whose own pick the save gave up reopens its question (14b-R11, Q53): a feat the selected alternative made by
    * itself (no stored answer, `from` its choice) that the build no longer holds takes the owner's `branch.<groupId>` answer
    * with it, as a lost pick reopens its choice (10r7-R1). The owner's other answers and marks stay (Q39). Not while a
-   * custom part stands in for the pick (Another feat keeps the standard answer for Reset), nor when the save selects
-   * another alternative.
+   * stored custom part stands in for the pick (Another feat keeps the standard answer for Reset), nor when the save selects
+   * another alternative. A copy the save removes itself while turning Another feat on is released as well: the custom part
+   * displaces only what it finds held (17-R5).
    */
   private async withoutLostPackages(stored: PcBuild, build: PcBuild): Promise<PcBuild> {
     let next = build;
@@ -1573,7 +1580,8 @@ export class BuildResolver {
       const choice = option?.choices.find(entry => entry.key === from.choice);
       const branch = choice?.branch;
       if (!choice || !branch || !("options" in choice) || answers.some(answer => answer.key === choice.key)) continue;
-      if (origin.custom && pcReplacedByCustom(choice, origin.custom)) continue;
+      const was = pcOriginAt(stored, from.ref) as PcBuildOrigin | undefined;
+      if (was?.custom && pcReplacedByCustom(choice, was.custom)) continue;
       const key = `branch.${branch.groupId}`;
       if (answers.find(answer => answer.key === key)?.selections[0]?.key !== branch.alternativeId) continue;
       next = pcWithoutOriginAnswers(next, from.ref, new Set([key]));

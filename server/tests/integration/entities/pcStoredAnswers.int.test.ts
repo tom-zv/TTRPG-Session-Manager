@@ -1345,6 +1345,56 @@ describe('a reset restores exactly the package pick Another feat set aside (17-R
     expect(packageFeats(saved).map(feature => [feature.name, feature.from])).toEqual([['Gift of the Ether', { ref: 'background', choice: 'feats-2' }]]);
     expect(packageFeats(await world.gmRead()).map(feature => feature.source.catalogId)).toEqual([ether.id]);
   });
+
+  // 17-R5: a package feat the player removes in the very save that turns Another feat on was released, not set aside.
+  test('R5: Rewarded\'s Lucky omitted as Another feat goes on is released, reopening the package, and a hidden reset restores nothing', async () => {
+    const world = await packages(EVERY_SOURCE());
+    const rewarded = await world.detail('background', 'Rewarded');
+    const taken = ok(await world.takeBackground(rewarded, [world.pick('branch.feats', 'feats-1')]));
+    const [lucky] = packageFeats(taken);
+    expect([lucky.name, lucky.from]).toEqual(['Lucky', { ref: 'background', choice: 'feats-1' }]);
+    const luckyId = lucky.source.catalogId!;
+    const before = await world.gmRead();
+    const saved = await world.save({ expectedRevision: taken.revisions.build, build: { ...taken.build,
+      background: { ...taken.build.background!, custom: { feat: 'feature-other', skills: ['arcana', 'history'] } },
+      features: [own('feature-other', await world.detail('feat', 'Alert'))] } });
+    expect(feats(saved)).toEqual([['Alert', undefined]]);
+    expect(saved).toEqual(await world.read());
+    // The package answer goes; the custom parts, the fixed skills and the background's other marks stay.
+    const released = await world.gmRead();
+    expect(released.build.background?.choices ?? []).toEqual([]);
+    expect(released.build.background?.custom).toEqual({ feat: 'feature-other', skills: ['arcana', 'history'] });
+    expect(released.build.background?.applied ?? []).toEqual(before.build.background?.applied ?? []);
+    expect(released.build.skills.arcana?.rank).toBe('proficient');
+    await world.setHidden(luckyId, true);
+    const reset = ok(await world.put({ expectedRevision: saved.revisions.build, build: { ...saved.build,
+      background: { ...saved.build.background!, custom: { skills: ['arcana', 'history'] } }, features: [] } }));
+    expect(packageFeats(reset)).toEqual([]);
+    expect(reset).toEqual(await world.read());
+    const gm = await world.gmRead();
+    expect(packageFeats(gm)).toEqual([]);
+    expect(gm.build.background?.choices ?? []).toEqual([]);
+    expect(pcAcquireChoices(rewarded, { build: gm.build, characterLevel: 1 }).map(choice => choice.key)).toContain('branch.feats');
+    expect(gm.build.background?.applied ?? []).toEqual(before.build.background?.applied ?? []);
+    expect(gm.build.skills.arcana?.rank).toBe('proficient');
+  });
+
+  test('R5 control: the standard swap (Lucky sent) keeps the package and sets Lucky aside, which a hidden reset restores once', async () => {
+    const world = await packages(EVERY_SOURCE());
+    const rewarded = await world.detail('background', 'Rewarded');
+    const taken = ok(await world.takeBackground(rewarded, [world.pick('branch.feats', 'feats-1')]));
+    const luckyId = packageFeats(taken)[0].source.catalogId!;
+    const swapped = await swap(world, taken);
+    expect(feats(swapped)).toEqual([['Alert', undefined]]);
+    const gm = await world.gmRead();
+    expect(gm.build.background?.choices).toEqual(taken.build.background?.choices);
+    expect(gm.build.background?.applied).toContain(`aside.feats-1=${luckyId}`);
+    await world.setHidden(luckyId, true);
+    const saved = ok(await reset(world, await world.read()));
+    expect(packageFeats(saved).map(feature => [feature.name, feature.from])).toEqual([['Lucky', { ref: 'background', choice: 'feats-1' }]]);
+    expect(saved).toEqual(await world.read());
+    expect(packageFeats(await world.gmRead()).map(feature => feature.source.catalogId)).toEqual([luckyId]);
+  });
 });
 
 // 09-R6: a held feature's typed training question (the real XPHB Musician: three instruments) is closed only by its count of real
