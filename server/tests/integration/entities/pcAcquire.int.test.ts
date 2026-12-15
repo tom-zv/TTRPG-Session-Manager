@@ -3271,3 +3271,145 @@ describe('catalog spell grants', () => {
     await command({ kind: 'setPrepared', sourceId: 'book', spellId: book[5].id, prepared: true, expected: expected(lowered) }).expect(409);
   });
 });
+
+describe('spell packages saved as the client sends them (12 fix round 1)', () => {
+  const daily = { uses: 1, per: 'group', recovery: 'long' } as const;
+  const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
+  const FEAT = 'feature-initiate' as PcFeatureId;
+  const alternatives = [{ id: 'cleric', label: 'Cleric' }, { id: 'wizard', label: 'Wizard' }, { id: 'notes', label: 'Notes' }];
+  const branch = (id: string): PcFeatureChoice => ({ key: 'branch.spell-package', selections: [{ key: id, label: id }] });
+  const pick = (key: string, ...spells: { spellId: number; name: string }[]): PcFeatureChoice => ({
+    key, selections: spells.map(spell => ({ key: `pick-${spell.spellId}`, spellId: spell.spellId, label: spell.name })),
+  });
+
+  async function packaged() {
+    const made = await setup();
+    const shield = { spellId: await made.createSpell('Shield'), name: 'Shield' };
+    const missile = { spellId: await made.createSpell('Magic Missile'), name: 'Magic Missile' };
+    const bless = { spellId: await made.createSpell('Bless'), name: 'Bless' };
+    const option = await made.detail((await made.create({ kind: 'feat', name: 'Initiate', description: 'Choose magic.', metadata: {
+      groups: [{ id: 'spell-package', label: 'Package', alternatives }],
+      spellGroups: [
+        { id: 'cleric', label: 'Cleric', ability: 'wis', branch: { groupId: 'spell-package', alternativeId: 'cleric' } },
+        { id: 'wizard', label: 'Wizard', ability: 'int', branch: { groupId: 'spell-package', alternativeId: 'wizard' } },
+      ],
+    }, choices: [
+      ...['cleric', 'wizard'].map(id => ({
+        kind: 'spell' as const, key: `${id}-pick`, label: 'Spell', count: 1, mode: 'innate' as const, filter: { levels: [1] },
+        branch: { groupId: 'spell-package', alternativeId: id }, spellGrant: { groupId: id, withSlot: false, daily },
+      })),
+      { kind: 'manual' as const, key: 'notes-text', label: 'Notes', text: 'Use the rules text.', branch: { groupId: 'spell-package', alternativeId: 'notes' } },
+    ] })).id);
+    const feature = (choices: PcFeatureChoice[]): PcBuild['features'][number] => ({
+      id: FEAT, category: 'feat', source: { name: option.name, catalogId: option.id }, name: option.name, choices, paragraphs: [],
+    });
+    const lines = (sheet: PcSheet, selections: PcFeatureChoice[], build = sheet.build) => resolveAcquirePlan(option, { build, characterLevel: 1, featureId: FEAT, selections })
+      .lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+    /** The Features form's Add: the feature carries the active answer, the request names the lines it grants. */
+    const add = (sheet: PcSheet, choices: PcFeatureChoice[]) => {
+      const build = { ...sheet.build, features: [...sheet.build.features, feature(choices)] };
+      return made.save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, featureId: FEAT, keys: lines(sheet, choices, build) }] }, made.owner.token);
+    };
+    /** A held editor's save: the kept answers replace the feature's, and the request carries the answers given with only the lines they add. */
+    const edit = (sheet: PcSheet, kept: PcFeatureChoice[], given: PcFeatureChoice[]) => {
+      const before = new Set(lines(sheet, []));
+      const build = { ...sheet.build, features: sheet.build.features.map(held => held.id === FEAT ? { ...held, choices: kept } : held) };
+      const keys = lines(sheet, given, build).filter(key => !before.has(key));
+      return made.save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, featureId: FEAT, selections: given, keys }] }, made.owner.token);
+    };
+    return { ...made, shield, missile, bless, option, add, edit };
+  }
+
+  test('Add keeps the selected package and its pick after a reload; without the package answer the pick is refused; a manual-only package keeps its branch', async () => {
+    const { add, read, shield, option } = await packaged();
+    const first = await read();
+    // The raw feature of the earlier form: the pick without the synthetic package answer.
+    await add(first, [pick('wizard-pick', shield)]).expect(400);
+    expect((await read()).revisions).toEqual(first.revisions);
+    const saved = (await add(first, [branch('wizard'), pick('wizard-pick', shield)]).expect(200)).body as PcSheet;
+    expect(saved.build.spellSources).toMatchObject([{ ability: 'int', featureId: FEAT, spells: [{ spellId: shield.spellId, withSlot: false }] }]);
+    expect(saved.build.pools).toHaveLength(1);
+    const reloaded = await read();
+    expect(reloaded.build.features.find(held => held.id === FEAT)?.choices.map(row => row.key)).toEqual(['branch.spell-package', 'wizard-pick']);
+    expect(reloaded.build.spellSources).toEqual(saved.build.spellSources);
+    expect(resolveAcquirePlan(option, { build: reloaded.build, characterLevel: 1, featureId: FEAT }).lines.filter(line => line.apply && !line.alreadyPresent && line.kind === 'spell')).toEqual([]);
+  });
+
+  test('a manual-only package is saved with its branch and adds nothing', async () => {
+    const { add, read } = await packaged();
+    const saved = (await add(await read(), [branch('notes')]).expect(200)).body as PcSheet;
+    expect(saved.build.spellSources).toEqual([]);
+    const reloaded = await read();
+    expect(reloaded.build.features.find(held => held.id === FEAT)?.choices.map(row => [row.key, row.selections[0].key])).toEqual([['branch.spell-package', 'notes']]);
+  });
+
+  test('a held pick replaced and a package switched after the save replace the copy and its payment together, beside an independent copy', async () => {
+    const { add, edit, read, command, shield, missile, bless } = await packaged();
+    const first = await read();
+    const independent = { id: 'manual-source', origin: { name: 'Manual' }, spells: [{ id: 'manual-copy', name: 'Shield', spellId: shield.spellId, level: 1, availability: 'preparable' as const }] };
+    const base = (await add({ ...first, build: { ...first.build, spellSources: [independent] } }, [branch('wizard'), pick('wizard-pick', shield)]).expect(200)).body as PcSheet;
+    const feat = base.build.spellSources.find(source => source.featureId === FEAT)!;
+    const oldPool = feat.spells[0].freeUsePoolId!;
+    const spent = (await command({ kind: 'cast', sourceId: feat.id, spellId: feat.spells[0].id, payment: { kind: 'freeUse', poolId: oldPool }, expected: expected(base) }).expect(200)).body as PcSheet;
+    expect(spent.play.spent[oldPool]).toBe(1);
+
+    // Replace the pick inside the package.
+    const replaced = (await edit(spent, [branch('wizard'), pick('wizard-pick', missile)], [pick('wizard-pick', missile)]).expect(200)).body as PcSheet;
+    const afterReplace = replaced.build.spellSources.find(source => source.featureId === FEAT)!;
+    expect(afterReplace).toMatchObject({ ability: 'int', spells: [{ spellId: missile.spellId }] });
+    expect(afterReplace.spells).toHaveLength(1);
+    // The group's one daily use is the package's, not the spell's: a new pick keeps the pool and what was spent of it.
+    expect(afterReplace.spells[0].freeUsePoolId).toBe(oldPool);
+    expect(replaced.play.spent[oldPool]).toBe(1);
+    expect(replaced.build.pools.map(pool => pool.id)).toEqual([oldPool]);
+    expect(replaced.build.spellSources.find(source => source.id === 'manual-source')?.spells).toEqual(independent.spells);
+
+    // Switch the package: the first one's answer, copy and payment go; the second's arrive.
+    const switched = (await edit(replaced, [branch('cleric'), pick('cleric-pick', bless)], [branch('cleric'), pick('cleric-pick', bless)]).expect(200)).body as PcSheet;
+    const afterSwitch = switched.build.spellSources.find(source => source.featureId === FEAT)!;
+    expect(afterSwitch).toMatchObject({ ability: 'wis', spells: [{ spellId: bless.spellId }] });
+    expect(afterSwitch.spells).toHaveLength(1);
+    expect(switched.build.pools).toHaveLength(1);
+    expect(switched.build.pools[0].id).toBe(afterSwitch.spells[0].freeUsePoolId);
+    expect(switched.build.pools[0].id).not.toBe(oldPool);
+    expect(switched.play.spent[oldPool]).toBeUndefined();
+    expect(switched.build.features.find(held => held.id === FEAT)?.choices.map(row => row.key)).toEqual(['branch.spell-package', 'cleric-pick']);
+    expect(switched.build.spellSources.find(source => source.id === 'manual-source')?.spells).toEqual(independent.spells);
+    const reloaded = await read();
+    expect(reloaded.build.spellSources).toEqual(switched.build.spellSources);
+    expect(reloaded.build.pools).toEqual(switched.build.pools);
+    expect(reloaded.play.spent).toEqual({});
+  });
+
+  test('a half-answered held pick is completed with the full answer: both local copies survive the save and a reload', async () => {
+    const { create, detail, createSpell, save, read, owner } = await setup();
+    const light = { spellId: await createSpell('Light', false, 0), name: 'Light' };
+    const spark = { spellId: await createSpell('Spark', false, 0), name: 'Spark' };
+    const option = await detail((await create({ kind: 'feat', name: 'Cantrip Initiate', description: 'Two cantrips.', choices: [
+      { kind: 'spell', key: 'cantrips', label: 'Cantrips', count: 2, mode: 'known', filter: { levels: [0] } },
+    ] })).id);
+    const feat: PcBuild['features'][number] = { id: FEAT, category: 'feat', source: { name: option.name, catalogId: option.id }, name: option.name, choices: [], paragraphs: [] };
+    const first = await read();
+    const held = (await save({ expectedRevision: first.revisions.build, build: { ...first.build, features: [feat] } }, owner.token).expect(200)).body as PcSheet;
+    const answer = (...spells: typeof light[]): PcFeatureChoice => ({ key: 'cantrips', selections: spells.map(spell => ({ key: `pick-${spell.spellId}`, spellId: spell.spellId, label: spell.name })) });
+    const keysOf = (sheet: PcSheet, selections: PcFeatureChoice[]) => resolveAcquirePlan(option, { build: sheet.build, characterLevel: 1, featureId: FEAT, selections })
+      .lines.filter(line => line.apply && !line.alreadyPresent && line.kind === 'spell').map(line => line.key);
+    const one = (await save({ expectedRevision: held.revisions.build, build: held.build, acquire: [{ optionId: option.id, featureId: FEAT, selections: [answer(light)], keys: keysOf(held, [answer(light)]) }] }, owner.token).expect(200)).body as PcSheet;
+    const [copy] = one.build.spellSources[0].spells;
+    expect(one.build.spellSources[0].spells.map(row => row.spellId)).toEqual([light.spellId]);
+
+    // After a reload the open pick still holds the first cantrip; finishing it sends both and only the new line.
+    const reloaded = await read();
+    expect(reloaded.build.features[0].choices[0].selections.map(row => row.spellId)).toEqual([light.spellId]);
+    const full = [answer(light, spark)];
+    const keys = keysOf(reloaded, full);
+    expect(keys).toHaveLength(1);
+    const done = (await save({ expectedRevision: reloaded.revisions.build, build: reloaded.build, acquire: [{ optionId: option.id, featureId: FEAT, selections: full, keys }] }, owner.token).expect(200)).body as PcSheet;
+    expect(done.build.spellSources[0].spells.map(row => row.spellId)).toEqual([light.spellId, spark.spellId]);
+    expect(done.build.spellSources[0].spells[0].id).toBe(copy.id);
+    const after = await read();
+    expect(after.build.spellSources).toEqual(done.build.spellSources);
+    expect(after.build.features[0].choices[0].selections.map(row => row.spellId)).toEqual([light.spellId, spark.spellId]);
+    expect(keysOf(after, full)).toEqual([]);
+  });
+});
