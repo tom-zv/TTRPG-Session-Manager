@@ -1,3 +1,4 @@
+import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
@@ -1155,4 +1156,25 @@ describe("07-R1: an unmet feat taken from outside a species' list", () => {
     await user.click(stop.getByRole("button", { name: "Reset to standard for Choose a feat" }));
     expect(stop.queryByText(/Prerequisite not met/)).not.toBeInTheDocument();
   });
+});
+
+test("a species formula starts unchecked, includes the additive bonus once and saves only on request", async () => {
+  const user = userEvent.setup();
+  const sheet = fresh();
+  const { stop, recorder } = renderOrigin({ sheet: reprojectSheet(sheet, {
+    build: { ...sheet.build, armor: { options: [], manual: null } },
+  }) }, adapter => adapter, [{
+    ...gnomeling, id: 791, name: "Shellkin", metadata: {
+      armorFormulas: [PC_ARMOR_FORMULAS.tortle], armorBonus: { when: "always", amount: 1 },
+      sizeByLevel: [{ level: 1, size: "medium" }],
+    },
+  }]);
+  await choose(user, stop, "Species", "Shellkin");
+  expect(await stop.findByText(/Armor Class 18 with Natural Armor/)).toBeVisible();
+  expect(stop.getByText(/Size small → medium \(Shellkin\)/)).toBeVisible();
+  const offer = stop.getByRole("checkbox", { name: "Use it" });
+  expect(offer).not.toBeChecked();
+  await user.click(offer);
+  await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+  expect(recorder.saves[0].build.armor.selectedId).toBe("formula:tortle");
 });

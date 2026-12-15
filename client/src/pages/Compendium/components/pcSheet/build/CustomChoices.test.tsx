@@ -1286,3 +1286,73 @@ describe("an entry the Compendium changed since it was taken (owner's look, 2026
     expect(row.getAllByRole("button").map(button => button.textContent)).toEqual(["Show"]);
   });
 });
+
+function dwarf(credit: number, hp: number) {
+  const sheet = ready();
+  const classId = RUNE_IDS.classId;
+  const tough: PcFeature = {
+    id: "feature-tough" as PcFeatureId, name: "Tough", category: "feat", choices: [], paragraphs: [],
+    source: { name: "Tough", applied: ["effect.hp=level:2"] },
+  };
+  return reprojectSheet(sheet, {
+    entity: { ...sheet.entity, hp, abilityScores: { ...sheet.entity.abilityScores, con: 14 } },
+    build: {
+      ...sheet.build, hpCredit: credit, species: { name: "Dwarf", book: "XPHB", applied: ["effect.hp=level:1"] },
+      features: [...sheet.build.features, tough],
+      classes: [{ ...sheet.build.classes[0], hitDie: 10 }],
+      levels: [10, 6, 6].map((value, index) => ({ level: index + 1, classId, hp: { method: index ? "average" : "max", value }, spells: [] })),
+    },
+  });
+}
+
+test.each([3, 9])("Derive restores 28 recorded plus all 9 benefits with %i credited", async credit => {
+  const user = userEvent.setup();
+  const sheet = dwarf(credit, 40);
+  const { recorder } = renderBuild(reprojectSheet(sheet, { build: {
+    ...sheet.build, customNotes: [{ decision: "hp", kind: "typedValue", label: "Maximum HP typed: 40" }],
+  } }));
+  await openStop(user);
+  await user.click(screen.getByRole("button", { name: /^Derive\b/ }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Derive maximum hit points" }));
+  expect(dialog.getByText(/Maximum HP 40 → 37/)).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Confirm" }));
+  expect(recorder.saves[0]).toMatchObject({ entity: { hp: 37 }, typedMaximum: true, confirmedMaximum: { maximum: 37, credit: 9 } });
+  expect(recorder.saves[0].build.customNotes).toBeUndefined();
+});
+
+test.each([false, true])("a d6 level at CON +2 confirms 37 → 46 with a base gain of 6 (typed %s)", async typed => {
+  const user = userEvent.setup();
+  const wizard: PcCatalogOptionDetail = { ...runeguard, id: 797, name: "Wizard", metadata: { hitDie: { count: 1, faces: 6 } }, references: [] };
+  const { recorder } = renderBuild(dwarf(9, 37), [...runeguardCatalog(), wizard]);
+  const stop = await openStop(user);
+  await user.click(stop.getByRole("button", { name: "Change class…" }));
+  await user.click(await stop.findByRole("option", { name: /^Wizard\b/ }));
+  await user.click(await stop.findByRole("button", { name: "Select Wizard" }));
+  await user.click(stop.getByRole("button", { name: "Hit points" }));
+  if (typed) {
+    await user.click(stop.getByRole("radio", { name: "Type a total" }));
+    await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), "46");
+  }
+  expect(stop.getByText(/Max HP 37 → 46 .*Dwarf \+1, Tough \+2/)).toBeVisible();
+  await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+  const save = recorder.saves[0];
+  expect(save).toMatchObject({ entity: { hp: typed ? 46 : 43 }, confirmedMaximum: { maximum: 46, credit: 12 } });
+  expect(save.typedMaximum).toBe(typed ? true : undefined);
+  expect(save.build.levels?.at(-1)?.hp?.value).toBe(4);
+});
+
+test("Undo removes a level's gain and both benefits from the confirmed maximum", async () => {
+  const user = userEvent.setup();
+  const sheet = dwarf(12, 46);
+  const wizard = "wizard" as PcClassId;
+  const { recorder } = renderBuild(reprojectSheet(sheet, { build: {
+    ...sheet.build, classes: [...sheet.build.classes, { id: wizard, origin: { name: "Wizard" }, level: 1, hitDie: 6 }],
+    levels: [...sheet.build.levels!, { level: 4, classId: wizard, hp: { method: "average", value: 4 }, spells: [] }],
+  } }));
+  await user.click(screen.getByRole("button", { name: "Build" }));
+  await user.click(screen.getByRole("button", { name: "Level 4" }));
+  await user.click(await screen.findByRole("button", { name: "Undo this level" }));
+  expect(await screen.findByText(/Max HP 46 → 37 .*Dwarf -1, Tough -2/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Confirm change" }));
+  expect(recorder.saves[0]).toMatchObject({ entity: { hp: 40 }, confirmedMaximum: { maximum: 37, credit: 9 } });
+});
