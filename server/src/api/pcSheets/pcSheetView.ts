@@ -6,8 +6,8 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
-import { PC_ATTUNEMENT_MARK, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcAsideOf, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
@@ -49,6 +49,7 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
   const optionIds = [...new Set([
     ...pcBuildOrigins(build).flatMap(({ origin }) => origin.catalogId ?? []),
     ...selections.flatMap(selection => selection.catalogId ?? []),
+    ...(build.background?.applied ?? []).flatMap(mark => pcAsideOf(mark)?.id ?? []),
   ])];
   const spellIds = [...new Set(selections.flatMap(selection => selection.spellId ?? []))];
   if (optionIds.length > 0) {
@@ -76,13 +77,14 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
 }
 
 /**
- * A hidden origin as the viewer reads it: no link and none of the server's marks, except the attunement limit it holds
- * (15-R7). The server enforces that limit on the locked build, so the viewer's sheet reports the same one. Saved back
- * unchanged, the stored origin is restored; a typed origin keeps no mark (`BuildResolver`).
+ * A hidden origin as the viewer reads it: no link and none of the server's marks, except the mechanical ones the sheet
+ * calculates from: the attunement limit it holds (15-R7) and the effects it grants (initiative, Jack of All Trades, a
+ * walking-relative speed; 08-R1). The server calculates from the locked build, so the viewer's sheet reports the same
+ * totals. Saved back unchanged, the stored origin is restored; a typed origin keeps no mark (`BuildResolver`).
  */
 function hiddenOrigin(origin: PcOrigin): PcOrigin {
-  const limits = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK));
-  return limits.length > 0 ? { ...typedOrigin(origin), applied: limits } : typedOrigin(origin);
+  const kept = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_EFFECT_MARK));
+  return kept.length > 0 ? { ...typedOrigin(origin), applied: kept } : typedOrigin(origin);
 }
 
 /** An origin as the viewer may read it: a hidden link goes. */
@@ -90,11 +92,22 @@ function redactOrigin(origin: PcOrigin, scope: LinkScope): PcOrigin {
   return origin.catalogId === undefined || scope.options.has(origin.catalogId) ? origin : hiddenOrigin(origin);
 }
 
-/** A class, subclass, species or background as the viewer may read it: a hidden one keeps its stored answers, each answer's hidden link gone (10-r7). */
+/**
+ * A class, subclass, species or background as the viewer may read it: a hidden one keeps its stored answers, each answer's
+ * hidden link gone (10-r7), and a package pick set aside for a target the viewer cannot read leaves no mark (17-R1–R3).
+ */
 function redactBuildOrigin(origin: PcBuildOrigin, scope: LinkScope): PcBuildOrigin {
   if (origin.catalogId === undefined) return origin;
   const choices = origin.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) }));
-  return scope.options.has(origin.catalogId) ? { ...origin, choices } : { ...hiddenOrigin(origin), choices };
+  if (!scope.options.has(origin.catalogId)) return { ...hiddenOrigin(origin), choices };
+  const applied = origin.applied?.filter(mark => {
+    const aside = pcAsideOf(mark);
+    return !aside || scope.options.has(aside.id);
+  });
+  if (!applied || applied.length === origin.applied?.length) return { ...origin, choices };
+  const shown: PcBuildOrigin = { ...origin, choices, applied };
+  if (applied.length === 0) delete shown.applied;
+  return shown;
 }
 
 /** An origin without its catalog link and what the server keeps beside it. A background keeps its custom parts. */

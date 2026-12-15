@@ -1,9 +1,6 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSectionInput } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
-import { pcAbilityAward, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
-import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import type { PcFeature, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -13,49 +10,12 @@ import {
   configFromPool, isRedactedCatalogFeature, namesUnavailableLink, OPTIONAL_TIMING_OPTIONS, replaceFeature, sameJson, useBuildSave,
   type BuildSave, type ResourceConfig,
 } from "./buildChanges.js";
-import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
+import { ChoiceFields } from "./ChoiceFields.js";
+import { useHeldChoices } from "./useHeldChoices.js";
 import { FeatureEditor, filledSections, useDiscard } from "./FeatureEditor.js";
 import { applyUses, featureManualPools, poolScaling, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeatureEditor.module.css";
-
-const TRAINING_CHOICES: ReadonlySet<PcCatalogChoice["kind"]> = new Set(["skill", "expertise", "proficiency"]);
-
-/**
- * The acquire request for a feature's changed ability and training answers (02-R5, R6): the changed answers with the plan lines of
- * their new picks, so the save applies and judges them on the server, which releases what a replaced pick gave.
- */
-export function trainingAcquire(feature: PcFeature, option: PcCatalogOptionDetail, build: PcBuild, answers: readonly PcFeatureChoice[]): PcAcquireRequest | undefined {
-  const optionId = feature.source.catalogId;
-  if (optionId === undefined) return undefined;
-  const before = (key: string) => feature.choices.find(choice => choice.key === key);
-  // A typed training fallback (a manual choice with a destination) is acquired like any pick: one line per value (09-R2).
-  const trains = (definition: PcCatalogChoice) => TRAINING_CHOICES.has(definition.kind) || (definition.kind === "manual" && definition.training !== undefined);
-  const changed = answers.filter(answer => (pcAbilityAward(option, answer.key) || option.choices.some(definition => definition.key === answer.key && trains(definition)))
-    && JSON.stringify(answer) !== JSON.stringify(before(answer.key)));
-  if (changed.length === 0) return undefined;
-  const lines = resolveAcquirePlan(option, {
-    build, characterLevel: pcTotalLevel(build), classId: feature.classId, featureId: feature.id, selections: [...answers],
-  }).lines;
-  const keys = changed.flatMap(answer => {
-    const prefix = `choice.${answer.key}.`;
-    // A replacement can move a different weight to the same ability. Confirm the whole new award.
-    const award = pcAbilityAward(option, answer.key);
-    if (award) return answer.selections.flatMap(({ key }) => [
-      `${optionId}:abilityIncrease:${prefix}${key}`,
-      ...(award.kind === "ability" && award.linkedSave ? [`${optionId}:save:${prefix}${key}`] : []),
-    ]);
-    // A typed value is kept by its stable key, whichever key an older answer stored it under.
-    const typed = option.choices.some(definition => definition.key === answer.key && definition.kind === "manual");
-    const kept = new Set(before(answer.key)?.selections.flatMap(selection => typed ? [selection.key, pcTrainingKey(selection.label)] : [selection.key]));
-    return lines.filter(line => line.apply && !line.alreadyPresent).flatMap(line => {
-      const detail = line.key.slice(line.key.indexOf(":", String(optionId).length + 1) + 1);
-      // A pick at Expertise has a second line, `<pick>.expertise`, which belongs to the same pick.
-      return detail.startsWith(prefix) && !kept.has(detail.slice(prefix.length).replace(/\.expertise$/, "")) ? [line.key] : [];
-    });
-  });
-  return { optionId, featureId: feature.id, selections: changed, keys };
-}
 
 type Category = PcFeature["category"];
 const CATEGORY_OPTIONS = (Object.keys(FEATURE_CATEGORY_LABELS) as Category[]).map(value => ({ value, label: FEATURE_CATEGORY_LABELS[value] }));
@@ -131,10 +91,9 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
     });
   });
   const [uses, setUses] = useState(openingUses);
-  // The definitions and their option stay with the answers, so a catalog refresh cannot drop a pending answer.
-  const [choosing, setChoosing] = useState<{
-    definitions: PcCatalogChoice[]; owner?: PcCatalogOptionDetail; drafts: ChoiceDrafts;
-  }>();
+  // The questions are the shared acquisition flow's: the held package's, at the levels reached, so a changed answer is acquired in this save.
+  const held = useHeldChoices(feature, owner);
+  const [choosing, setChoosing] = useState(false);
   const [choiceErrors, setChoiceErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
   const [unavailable, setUnavailable] = useState(false);
@@ -145,7 +104,7 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
   const paragraphs = rulesParagraphs(rules);
   const rulesChanged = !sameJson(paragraphs, opening.paragraphs);
   const usesChanged = (entry: UsesDraft, index: number) => !sameJson(entry.value, openingUses[index].value);
-  const choicesChanged = Object.values(choosing?.drafts ?? {}).some(draft => draft.dirty);
+  const choicesChanged = choosing && held.dirty;
   const dirty = (Object.keys(fields) as (keyof typeof fields)[]).some(changed) || rulesChanged || choicesChanged || uses.some(usesChanged);
   const discard = useDiscard(dirty, onClose);
 
@@ -167,14 +126,14 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
       const { config } = checked[index];
       return { ...entry, error: config && "error" in config ? config.error : undefined };
     }));
-    const answers = choosing && choicesChanged ? choicesFromDrafts(choosing.definitions, choosing.drafts, feature.choices) : undefined;
+    const answers = choosing && choicesChanged ? held.commit() : undefined;
     setChoiceErrors(answers?.errors ?? {});
     if (checked.some(({ config }) => config && "error" in config) || Object.keys(answers?.errors ?? {}).length > 0) return;
 
     const name = fields.name.trim();
-    // A changed skill, tool or Expertise answer is acquired as in Edit choices: the server grants and judges its new picks
-    // and releases what a replaced pick gave (02-R13).
-    const raised = answers && choosing?.owner ? trainingAcquire(feature, choosing.owner, sheet.build, answers.choices) : undefined;
+    // A changed answer is acquired as in Edit choices: the server grants and judges its new picks (training, spells, uses) and
+    // releases what a replaced pick gave, in this save (02-R13, 12-R4).
+    const raised = answers?.requests.length ? answers.requests : undefined;
     const outcome = await save.save(build => {
       const edited = replaceFeature(build, feature.id, current => {
         const next = rulesChanged ? withRules(current, paragraphs) : { ...current };
@@ -200,7 +159,7 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
         if (!entry.changed || (entry.config && "error" in entry.config)) return next;
         return applyUses(next, feature.id, entry.poolId, entry.config, entry.opening);
       }, edited);
-    }, { describe: () => `Feature details saved for ${name}.` }, raised ? [raised] : undefined);
+    }, { describe: () => `Feature details saved for ${name}.` }, raised);
     if (outcome?.kind === "ok") onClose();
     else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
   };
@@ -257,23 +216,23 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
           </>
         }
         saveLabel="Save changes"
-        saveDisabled={!fields.name.trim() || !dirty || save.command.locked}
+        saveDisabled={!fields.name.trim() || !dirty || save.command.locked || (choosing && held.blocked)}
         saving={save.command.pending}
         onSubmit={() => void submit()}
         discard={discard}
       >
-        {(choosing || definitions.length > 0) && (
+        {(choosing || definitions.length > 0 || held.definitions.length > 0) && (
           <fieldset className={styles.group}>
             <legend>Choices</legend>
             {choosing ? (
-              <ChoiceFields definitions={choosing.definitions} value={choosing.drafts} errors={choiceErrors} owner={choosing.owner} feature={feature}
-                onChange={drafts => setChoosing({ ...choosing, drafts })} />
+              <ChoiceFields definitions={held.definitions} value={held.drafts} errors={choiceErrors} owner={owner} feature={held.legacy ? feature : undefined} review={held.node?.review}
+                onChange={held.setDrafts} />
             ) : (
               <div className={styles.discard}>
                 <span className={styles.note}>
                   {feature.choices.flatMap(choice => choice.selections.map(selection => selection.label)).join(", ") || "Nothing chosen yet."}
                 </span>
-                <Button size="sm" onClick={() => setChoosing({ definitions, owner, drafts: draftsFromChoices(definitions, feature.choices) })}>Edit choices</Button>
+                <Button size="sm" onClick={() => setChoosing(true)}>Edit choices</Button>
               </div>
             )}
           </fieldset>

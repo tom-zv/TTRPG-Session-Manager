@@ -181,7 +181,8 @@ type FactRow = { label: string; values: string[]; tone?: "warning" };
 
 function defenseRows(sheet: PcSheet): FactRow[] {
   const { entity, calculated } = sheet;
-  const speeds = Object.entries(entity.speeds).filter(([mode, value]) => mode !== "walk" && value > 0)
+  // The speeds the character moves at now (items, Unarmored Movement, a speed equal to the walk); Details edits the base.
+  const speeds = Object.entries(calculated.speeds).filter(([mode, value]) => mode !== "walk" && value !== undefined && value > 0)
     .map(([mode, value]) => `${mode} ${value} ft`);
   return [
     { label: "Senses", values: [`Passive Perception ${calculated.passivePerception.total}`, ...(entity.senses ?? [])] },

@@ -29,7 +29,7 @@ import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
 import { StartingClassContext } from "../build/LooseEnds.js";
 import { StopSummary, summaryGroups } from "../build/StopSummary.js";
 import {
-  ClassSpellsAskedContext, ClassSpellsPanel, classSpellAsk, classSpellsAnswer, NO_CLASS_SPELLS, prepareClassSpells, setUnprepared, spellsToPrepare,
+  ClassSpellsAskedContext, ClassSpellsPanel, classSpellAsk, classSpellAdditions, classSpellsAnswer, NO_CLASS_SPELLS, prepareClassSpells, setUnprepared, spellsToPrepare,
   useClassSpellData, withClassSpells, type ClassSpellPicks,
 } from "../build/classSpells.js";
 import {
@@ -256,13 +256,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // come with the acquire) against what its source held before the level.
   const spellEntry = ready && !manualClass ? preview.build.classes.find(entry => entry.id === nextEntry?.id) : undefined;
   const modifiers = Object.fromEntries(Object.entries(preview.entity.abilityScores).map(([key, score]) => [key, modifier(score)])) as Record<PcAbility, number>;
-  const spellAsk = catalog && spellEntry ? classSpellAsk(spellEntry, previous, modifiers) : undefined;
+  const spellAsk = catalog && spellEntry ? classSpellAsk(spellEntry, previous, modifiers, sheet.play.preparedSpellIds) : undefined;
   const spellPicks = (spellAsk && state.spells?.[spellAsk.classId]) ?? NO_CLASS_SPELLS;
-  // Picks beyond what the class allows now (its rules or level changed since) are not sent.
-  const spellsCapped: ClassSpellPicks = spellAsk
-    ? { cantrips: spellPicks.cantrips.slice(0, spellAsk.cantrips), spells: spellPicks.spells.slice(0, spellAsk.spells) } : NO_CLASS_SPELLS;
-  // Each pick carries its level and book into the build; a pick whose spell is still being read keeps Confirm waiting (L3).
-  const spellData = useClassSpellData(spellAsk, spellsCapped);
+  const spellData = useClassSpellData(spellAsk, spellPicks);
   const spellsTaken = spellData.picks;
   // A typed class without a chosen die has none: no number is shown until it is chosen (X22).
   const faces = state.newClass && state.newClass.hitDie === undefined ? undefined : nextEntry?.hitDie;
@@ -312,7 +308,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     ];
     // The level as it was taken (design §3.1). Without hit points while an encounter controls them.
     // The class spells picked here are the level's own, so its finished stop can list them (10-r7).
-    const spellIds = spellAsk ? [...spellsTaken.cantrips, ...spellsTaken.spells].flatMap(pick => pick.spellId !== undefined && pick.spell ? [pick.spellId] : []) : [];
+    const spellIds = spellAsk ? classSpellAdditions(spellsTaken).flatMap(pick => pick.spellId !== undefined && pick.spell ? [pick.spellId] : []) : [];
     const record: PcLevelRecord | undefined = nextEntry && {
       level: newLevel, classId: nextEntry.id,
       ...(!bound && validRoll && hpMethod && rolled !== undefined ? { hp: { method: hpMethod, value: rolled } } : {}),
@@ -698,7 +694,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       workspace: (
         <ClassSpellsPanel
           ask={spellAsk}
-          picks={spellPicks}
+          picks={spellsTaken}
           onPicks={picks => set({ spells: { ...state.spells, [spellAsk.classId]: picks } })}
           disabled={command.locked}
         />
@@ -826,7 +822,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // The summary under the rows: what the save adds, each once, read-only.
   const summaryExtra = [
     { group: "Features", lines: [...(levelFeat ? [levelFeat.name] : []), ...Object.values(state.outside ?? {}).map(entry => entry.name), ...(manualClass ? state.given ?? [] : [])] },
-    { group: "Spells", lines: [...[...spellsTaken.cantrips, ...spellsTaken.spells].map(pick => pick.label), ...packageSpellsTaken(preview)] },
+    { group: "Spells", lines: [...classSpellAdditions(spellsTaken).map(pick => pick.label), ...packageSpellsTaken(preview)] },
   ];
   // Closed, the summary still says what the level gives, in words (owner's eye).
   const summaryCount = summaryGroups(preview, summaryExtra);

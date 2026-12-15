@@ -646,7 +646,9 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "text": "Does your Bard beat a drum while chanting the deeds of ancient heroes? Strum a lute while crooning romantic tunes? Perform arias of stirring power? Recite dramatic monologues from classic tragedies? Use the rhythm of a folk dance to coordinate the movement of allies in battle? Compose naughty limericks?\nWhen you play a Bard, consider the style of artistic performance you favor, the moods you might invoke, and the themes that inspire your own creations. Are your poems inspired by moments of natural beauty, or are they brooding reflections on loss? Do you prefer lofty hymns or rowdy tavern songs? Are you drawn to laments for the fallen or celebrations of joy? Do you dance merry jigs or perform elaborate interpretive choreography? Do you focus on one style of performance or strive to master them all?"
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "jackOfAllTrades": "skills"
+  },
   "choices": [],
   "references": [
    {
@@ -1196,6 +1198,12 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "count": 1,
     "faces": 8
    },
+   "spellGroups": [
+    {
+     "id": "spells-1",
+     "label": "Spell package 1"
+    }
+   ],
    "savingThrows": [
     "dex",
     "cha"
@@ -1257,13 +1265,21 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
      "mode": "prepared",
      "name": "power word heal",
      "level": 20,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "groupId": "spells-1",
+      "levelBasis": "classLevel"
+     }
     },
     {
      "mode": "prepared",
      "name": "power word kill",
      "level": 20,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "groupId": "spells-1",
+      "levelBasis": "classLevel"
+     }
     }
    ],
    "equipmentSuggestions": [
@@ -1691,6 +1707,28 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
      "label": "Simple",
      "value": "simple"
     }
+   ],
+   "unarmoredMovementByLevel": [
+    0,
+    10,
+    10,
+    10,
+    10,
+    15,
+    15,
+    15,
+    15,
+    20,
+    20,
+    20,
+    20,
+    25,
+    25,
+    25,
+    25,
+    30,
+    30,
+    30
    ]
   },
   "choices": [
@@ -1882,7 +1920,9 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "text": "Immediately after you roll Initiative, you can swap your Initiative with the Initiative of one willing ally in the same combat. You can't make this swap if you or the ally has the Incapacitated condition."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "initiative": "proficiency"
+  },
   "choices": [],
   "references": [],
   "revision": 1
@@ -2746,24 +2786,55 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    "senses": {
     "darkvision": 120
    },
+   "spellGroups": [
+    {
+     "id": "spells-1",
+     "label": "Spell package 1",
+     "abilityChoiceKey": "spellcasting-ability"
+    }
+   ],
    "spellSuggestions": [
     {
      "mode": "known",
      "name": "dancing lights",
      "level": 1,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "groupId": "spells-1",
+      "levelBasis": "characterLevel"
+     }
     },
     {
      "mode": "innate",
      "name": "faerie fire",
      "level": 3,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     },
     {
      "mode": "innate",
      "name": "darkness",
      "level": 5,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     }
    ]
   },
@@ -2847,18 +2918,45 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    "sizes": [
     "medium"
    ],
+   "spellGroups": [
+    {
+     "id": "spells-1",
+     "label": "Spell package 1",
+     "abilityChoiceKey": "spellcasting-ability"
+    }
+   ],
    "spellSuggestions": [
     {
      "mode": "innate",
      "name": "detect magic",
      "level": 3,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     },
     {
      "mode": "innate",
      "name": "misty step",
      "level": 5,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     }
    ]
   },
@@ -2887,6 +2985,7 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    {
     "key": "spells-1-known-1-_-1",
     "kind": "spell",
+    "mode": "known",
     "count": 1,
     "label": "Choose spells",
     "level": 1,
@@ -2897,6 +2996,10 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
      "classes": [
       "Wizard"
      ]
+    },
+    "spellGrant": {
+     "groupId": "spells-1",
+     "levelBasis": "characterLevel"
     }
    }
   ],
@@ -2960,24 +3063,55 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
    "speeds": {
     "walk": 35
    },
+   "spellGroups": [
+    {
+     "id": "spells-1",
+     "label": "Spell package 1",
+     "abilityChoiceKey": "spellcasting-ability"
+    }
+   ],
    "spellSuggestions": [
     {
      "mode": "known",
      "name": "druidcraft",
      "level": 1,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "groupId": "spells-1",
+      "levelBasis": "characterLevel"
+     }
     },
     {
      "mode": "innate",
      "name": "longstrider",
      "level": 3,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     },
     {
      "mode": "innate",
      "name": "pass without trace",
      "level": 5,
-     "source": "xphb"
+     "source": "xphb",
+     "spellGrant": {
+      "daily": {
+       "per": "group",
+       "uses": 1,
+       "recovery": "long"
+      },
+      "groupId": "spells-1",
+      "withSlot": false,
+      "levelBasis": "characterLevel"
+     }
     }
    ]
   },
@@ -3838,12 +3972,19 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
   "page": 66,
   "sections": [],
   "metadata": {
+   "spellGroups": [
+    {
+     "id": "spells-1",
+     "label": "Spell package 1"
+    }
+   ],
    "subclassEntryLevel": 3
   },
   "choices": [
    {
     "key": "spells-1-prepared-6-1",
     "kind": "spell",
+    "mode": "prepared",
     "count": 1,
     "label": "Choose spells",
     "level": 6,
@@ -3859,11 +4000,16 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
       "Druid",
       "Wizard"
      ]
+    },
+    "spellGrant": {
+     "groupId": "spells-1",
+     "levelBasis": "classLevel"
     }
    },
    {
     "key": "spells-1-prepared-6-2",
     "kind": "spell",
+    "mode": "prepared",
     "count": 1,
     "label": "Choose spells",
     "level": 6,
@@ -3879,6 +4025,10 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
       "Druid",
       "Wizard"
      ]
+    },
+    "spellGrant": {
+     "groupId": "spells-1",
+     "levelBasis": "classLevel"
     }
    }
   ],
@@ -4698,6 +4848,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Alert",
       "page": 200,
+      "applied": [
+       "effect.initiative=proficiency"
+      ],
       "catalogId": 9023,
       "catalogRevision": 1
      },
@@ -4716,6 +4869,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Musician",
       "page": 201,
+      "applied": [
+       "award.background"
+      ],
       "catalogId": 9024,
       "catalogRevision": 1
      },
@@ -4735,6 +4891,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Bardic Inspiration",
       "page": 59,
+      "applied": [
+       "award.class:class-1"
+      ],
       "catalogId": 9004,
       "catalogRevision": 1
      },
@@ -4755,6 +4914,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Spellcasting",
       "page": 59,
+      "applied": [
+       "award.class:class-1"
+      ],
       "catalogId": 9016,
       "catalogRevision": 1
      },
@@ -5036,7 +5198,30 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     {
      "id": "class-1",
      "level": 1,
-     "rules": {},
+     "rules": {
+      "unarmoredMovementByLevel": [
+       0,
+       10,
+       10,
+       10,
+       10,
+       15,
+       15,
+       15,
+       15,
+       20,
+       20,
+       20,
+       20,
+       25,
+       25,
+       25,
+       25,
+       30,
+       30,
+       30
+      ]
+     },
      "hitDie": 8,
      "origin": {
       "book": "XPHB",
@@ -5069,6 +5254,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Martial Arts",
       "page": 101,
+      "applied": [
+       "award.class:class-1"
+      ],
       "catalogId": 9012,
       "catalogRevision": 1
      },
@@ -5090,6 +5278,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Unarmored Defense",
       "page": 101,
+      "applied": [
+       "award.class:class-1"
+      ],
       "catalogId": 9018,
       "catalogRevision": 1
      },

@@ -7,9 +7,11 @@ import {
   applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills, pcFeatureChoiceAnswered,
   pcAbilityIssue, pcAcquireEntity, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { pcRulesClass, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
-import { calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import {
+  calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS, pcGrantedEffects, pcJackOfAllTrades,
+} from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
 import { askedSubstitutes, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import type { Pick } from "./choosers/draft.js";
@@ -26,6 +28,8 @@ export type AcquireItem = {
   featureId?: PcFeatureId;
   /** The saved build already has this feature's answers. */
   answered?: boolean;
+  /** A held feature's answers are being edited: every question it reaches is asked, not only the unanswered ones (12-R4, R5). */
+  editing?: boolean;
   /**
    * Picks a held class's, species' or background's half-answered choice holds, by choice key: its stored answer. The
    * chooser starts from them.
@@ -65,7 +69,11 @@ export type AcquireNode = {
   lines: AcquireLineView[];
   choices: PcCatalogChoice[];
   earlierChoices: PcCatalogChoice[];
+  /** Every question the option reaches now, in order, whether asked or not. */
+  reached: PcCatalogChoice[];
   drafts: ChoiceDrafts;
+  /** The answers given here to the questions this option reaches now, as sent: a package's other questions are never in it. */
+  given: PcFeatureChoice[];
   errors: Record<string, string>;
   /** Training substitutes the character answered whose trigger is gone (policy 1): kept as picked and flagged for review. */
   review: string[];
@@ -195,7 +203,7 @@ export function previewAcquire(
     const selections = given.length > 0 ? answersMerged(feature?.choices ?? [], given) : undefined;
     // A substitute kept after its trigger went is asked again, as a row to look at, though it is answered (09-R3).
     const { review } = askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections }, reached);
-    const asked = reached.filter(choice => fresh || !isAnswered(choice) || review.includes(choice.key));
+    const asked = reached.filter(choice => fresh || item.editing || !isAnswered(choice) || review.includes(choice.key));
     if (feature && selections) {
       build = { ...build, features: build.features.map(entry => entry === feature ? { ...entry, choices: selections } : entry) };
     }
@@ -293,11 +301,17 @@ export function previewAcquire(
       return { ...choice, values: choice.values.filter(value => offers(value.value) || picked.some(pick => pick.key === value.value)) };
     });
     nodes.push({
-      id, option, depth, fresh, lines, errors, review,
-      choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)),
+      id, option, depth, fresh, lines, errors, review, given,
+      choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)), reached: offered,
       drafts: {
         // A half-answered typed training choice starts from the values it still holds, one per line.
         ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, manualKeys.has(key) ? { picks: [], text: picks.map(pick => pick.label).join("\n") } : { picks }])),
+        // A held feature's spell pick given in part keeps what it holds, so the next pick completes the answer sent (12-R2).
+        ...Object.fromEntries(reached.flatMap(choice => {
+          const held = !item.answered && feature && choice.kind === "spell" && !isAnswered(choice)
+            ? feature.choices.find(entry => entry.key === choice.key)?.selections : undefined;
+          return held?.length ? [[choice.key, { picks: held }]] : [];
+        })),
         ...draftsFromChoices(reached, item.answered ? [] : stored), ...typed,
       },
     });
@@ -419,10 +433,12 @@ export type LostRule = { label: string; poolId?: PcPoolId; classId?: PcClassId }
 export function lostRules(entity: DnD5eEntityDetails, before: PcBuild, after: PcBuild): LostRule[] {
   const pools = (build: PcBuild) => calculatePcSheet(entity, build, initialPcPlayState()).pools.filter(pool => pool.kind === "arcaneRecovery");
   const left = new Set(pools(after).map(pool => pool.id));
-  const jack = (build: PcBuild) => build.jackOfAllTrades ?? build.classes.some(entry => entry.level >= 2 && pcRulesClass(entry) === "bard");
+  // Jack of All Trades is lost only where the class name gave it and nothing gives it after: an accepted feature's mark
+  // or the player's own setting keeps it, so keeping it as a setting is offered only for the name fallback (08-R6).
+  const byName = (build: PcBuild) => build.jackOfAllTrades === undefined && pcGrantedEffects(build).jack.size === 0 && pcJackOfAllTrades(build) !== undefined;
   return [
     ...pools(before).filter(pool => !left.has(pool.id)).map(pool => ({ label: pool.label, poolId: pool.id, classId: pool.classId })),
-    ...(jack(before) && !jack(after) ? [{ label: "Jack of All Trades" }] : []),
+    ...(byName(before) && pcJackOfAllTrades(after) === undefined ? [{ label: "Jack of All Trades" }] : []),
   ];
 }
 

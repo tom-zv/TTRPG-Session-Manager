@@ -122,7 +122,9 @@ const applyPlan = (state: State, result: PcChangePlan): State => ({ ...state, bu
 function shape({ build, entity }: State) {
   const poolLabel = (id: PcPoolId) => build.pools.find(pool => pool.id === id)?.label ?? id;
   return {
-    classes: build.classes,
+    classes: build.classes.map(entry => !entry.subclass ? entry : {
+      ...entry, subclass: { ...entry.subclass, applied: entry.subclass.applied?.map(mark => mark.replace(/spell-\d+$/, "spell")) },
+    }),
     features: build.features.map(({ name, source, classId, level, acquiredAtLevel, poolIds, paragraphs }) =>
       ({ name, source, classId, level, acquiredAtLevel, paragraphs, pools: poolIds?.map(poolLabel) })),
     pools: build.pools.map(({ label, scaling, source, resourceKey }) => ({ label, scaling, source, resourceKey })),
@@ -200,6 +202,95 @@ describe("replacing a subclass", () => {
     expect(labels(result.removes)).toEqual(["Stone Charges", "Shield"]);
     expect(result.keeps).toEqual([]);
     expect(result.build.features).toContainEqual({ ...hidden, poolIds: [] });
+  });
+
+  test("09a-R2: a subclass change leaves a hidden feat with no class link to its own owner", () => {
+    const state = stoneboundTamsin();
+    const charge = state.build.features[2];
+    const hidden = { ...charge, source: { name: charge.name } };
+    const hide: PcFeature = { id: "feature-hide" as PcFeatureId, name: "Tough Hide", source: { name: "Tough Hide" }, category: "feat", choices: [], paragraphs: ["Hard."] };
+    const build = { ...state.build, features: [...state.build.features.slice(0, 2), hidden, hide] };
+    const catalog = new Map(CATALOG);
+    catalog.delete(stoneCharge.id);
+    const result = plan({ ...state, build, catalogStates: { [`feature:${hidden.id}`]: "current" as const, [`feature:${hide.id}`]: "current" as const } },
+      { kind: "subclass", classId: RG, to: pcCatalogOrigin(skyward) }, catalog);
+
+    expect(result.pending).toEqual([{ what: "feature", id: hidden.id, label: "Stone Charge" }]);
+    expect(result.build.features).toContainEqual(hide);
+    expect(labels(result.keeps)).toEqual([]);
+  });
+
+  test("08-R4: clearing a subclass checks a hidden feat its feature granted in turn, which the save removes", () => {
+    const alert = option(241, "feat", "Alert");
+    const readiness = option(242, "subclassFeature", "Readiness", { level: 3, references: [{ relation: "grant", option: identity(alert) }] });
+    const vigil = option(243, "subclass", "Vigil", { parent: identity(runeguard), references: [gains(3, readiness)] });
+    const full = new Map([...CATALOG, ...[alert, readiness, vigil].map(entry => [entry.id, entry] as const)]);
+    const start: State = { build: withClasses([{ id: RG, origin: pcBuildOrigin(runeguard), level: 3, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
+    const withClass = acquire(runeguard, start, { classId: RG }, full);
+    const subclassed = acquire(vigil, { ...withClass, build: { ...withClass.build, classes: withClass.build.classes.map(entry => ({ ...entry, subclass: pcBuildOrigin(vigil) })) } },
+      { classId: RG }, full);
+    // Readiness's own plan grants Alert, as the server records it: the award names Readiness, and Alert carries no class.
+    const ready = subclassed.build.features.find(entry => entry.name === "Readiness")!;
+    const context = { build: subclassed.build, entity: subclassed.entity, featureId: ready.id, characterLevel: 3 };
+    const lines = resolveAcquirePlan(readiness, context).lines.filter(line => line.apply?.kind === "feature" && line.apply.optionId === alert.id);
+    const stored = applyAcquireLines(readiness, context, lines, { recordAwards: true, options: full, spells: new Map(), newId: () => "feature-alert" }).build;
+    const held = stored.features.find(entry => entry.name === "Alert")!;
+    expect([ready.classId, held.classId, held.source.applied]).toEqual([RG, undefined, [`award.feature:${ready.id}`]]);
+
+    // The player reads Alert hidden: no link, no marks, and Readiness's detail without the hidden grant.
+    const redacted = { ...held, source: { name: "Alert" } };
+    const visible = new Map([...full].filter(([id]) => id !== alert.id).map(([id, detail]) =>
+      [id, id === readiness.id ? { ...detail, references: [] } : detail] as const));
+    const state = { ...subclassed, build: { ...stored, features: stored.features.map(entry => entry.id === held.id ? redacted : entry) },
+      catalogStates: { [`feature:${held.id}`]: "current" as const } };
+    const result = plan(state, { kind: "subclass", classId: RG }, visible);
+    expect(labels(result.removes, "feature")).toEqual(["Readiness"]);
+    expect(result.pending).toEqual([{ what: "feature", id: held.id, label: "Alert" }]);
+    // The save, judged on the locked sheet, removes it too.
+    const saved = pcWithoutLostAwards(stored, { ...result.build, features: result.build.features.map(entry => entry.id === held.id ? held : entry) },
+      new Set(stored.features.map(entry => entry.id)), full);
+    expect(featureNames(saved)).not.toContain("Alert");
+    // Undo 3 → 2 takes the subclass with Readiness: the same check.
+    const undo = plan(state, { kind: "removeLevels", fromLevel: 3 }, visible);
+    expect(undo.build.classes[0].subclass).toBeUndefined();
+    expect(undo.pending).toEqual([{ what: "feature", id: held.id, label: "Alert" }]);
+  });
+
+  test("08-R8: Undo of the level that brought a granting feature checks its hidden award while the subclass stays", () => {
+    const alert = option(244, "feat", "Alert");
+    const readiness = option(245, "subclassFeature", "Readiness", { level: 4, references: [{ relation: "grant", option: identity(alert) }] });
+    const vigil = option(246, "subclass", "Vigil", { parent: identity(runeguard), references: [gains(4, readiness)] });
+    const full = new Map([...CATALOG, ...[alert, readiness, vigil].map(entry => [entry.id, entry] as const)]);
+    const start: State = { build: withClasses([{ id: RG, origin: pcBuildOrigin(runeguard), level: 5, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
+    const withClass = acquire(runeguard, start, { classId: RG }, full);
+    const subclassed = acquire(vigil, { ...withClass, build: { ...withClass.build, classes: withClass.build.classes.map(entry => ({ ...entry, subclass: pcBuildOrigin(vigil) })) } },
+      { classId: RG }, full);
+    const ready = subclassed.build.features.find(entry => entry.name === "Readiness")!;
+    const context = { build: subclassed.build, entity: subclassed.entity, featureId: ready.id, characterLevel: 5 };
+    const lines = resolveAcquirePlan(readiness, context).lines.filter(line => line.apply?.kind === "feature" && line.apply.optionId === alert.id);
+    const stored = applyAcquireLines(readiness, context, lines, { recordAwards: true, options: full, spells: new Map(), newId: () => "feature-alert" }).build;
+    const held = stored.features.find(entry => entry.name === "Alert")!;
+    expect([ready.classId, held.classId, held.source.applied]).toEqual([RG, undefined, [`award.feature:${ready.id}`]]);
+
+    const redacted = { ...held, source: { name: "Alert" } };
+    const visible = new Map([...full].filter(([id]) => id !== alert.id).map(([id, detail]) =>
+      [id, id === readiness.id ? { ...detail, references: [] } : detail] as const));
+    const state = { ...subclassed, build: { ...stored, features: stored.features.map(entry => entry.id === held.id ? redacted : entry) },
+      catalogStates: { [`feature:${held.id}`]: "current" as const } };
+    const settle = (build: PcBuild) => pcWithoutLostAwards(stored, { ...build, features: build.features.map(entry => entry.id === held.id ? held : entry) },
+      new Set(stored.features.map(entry => entry.id)), full);
+
+    // 5 → 4: no linked feature leaves, so the hidden feat stays quiet, and the save keeps it.
+    const quiet = plan(state, { kind: "removeLevels", fromLevel: 5 }, visible);
+    expect([labels(quiet.removes, "feature"), quiet.pending, quiet.keeps]).toEqual([[], [], []]);
+    expect(featureNames(settle(quiet.build))).toContain("Alert");
+
+    // 4 → 3: Readiness and Runic Surge leave while Vigil stays at 3. Alert is checked on save, and the locked save removes it.
+    const result = plan(state, { kind: "removeLevels", fromLevel: 4 }, visible);
+    expect(labels(result.removes, "feature")).toEqual(["Runic Surge", "Readiness"]);
+    expect(result.build.classes[0].subclass).toEqual(subclassed.build.classes[0].subclass);
+    expect(result.pending).toEqual([{ what: "feature", id: held.id, label: "Alert" }]);
+    expect(featureNames(settle(result.build))).not.toContain("Alert");
   });
 
   test("a subclass that made its class cast takes its spell list, its casting and the slots with it", () => {
@@ -522,7 +613,15 @@ describe("replacing a background or species", () => {
     expect(result.build).not.toHaveProperty("background");
   });
 
-  test("without base scores a +2/+1 split cannot be told apart, so it is kept rather than guessed", () => {
+  test("a background replaced before setting base scores releases the saved split and its feat once", () => {
+    const quarry = quarryTamsin(false);
+    quarry.build.background = { ...quarry.build.background!, choices: picks };
+    const result = plan(quarry, { kind: "background", to: pcCatalogOrigin(scribe) }, catalog);
+    expect(result.entity.abilityScores).toEqual(BASE);
+    expect(labels(result.removes, "abilityIncrease")).toEqual(["Quarry Hand: STR +2", "Quarry Hand: CON +1", "Tough Hide: CON +1"]);
+  });
+
+  test("without base scores or a saved answer a +2/+1 split is kept rather than guessed", () => {
     const quarry = quarryTamsin(false);
     const result = plan(quarry, { kind: "background", to: pcCatalogOrigin(scribe) }, catalog);
     expect(result.entity.abilityScores).toEqual({ ...BASE, str: 17, con: 14 });
@@ -1909,7 +2008,8 @@ describe("keyed feature benefits leave with their owner (15)", () => {
   test("15-R8: a hidden fixed or picked save is uncertain, but a typed feature is independent", () => {
     const state = withSubclass(gloom, ironMind);
     const hidden = (choices: PcFeatureChoice[]): State => ({ ...state, build: { ...state.build, features: [...state.build.features, {
-      id: "steady" as PcFeatureId, name: "Steady", source: { name: "Steady", book: "homebrew" }, category: "feat", choices, paragraphs: [],
+      // A subclass award always carries its class (09a-R2).
+      id: "steady" as PcFeatureId, name: "Steady", source: { name: "Steady", book: "homebrew" }, category: "feat", classId: RG, choices, paragraphs: [],
     }] } });
     const redacted = clear(hidden(answer("save-1", { value: "save:wis", label: "Wisdom" })));
     expect(redacted.build.saves.wis?.rank).toBe("proficient");
@@ -1945,4 +2045,83 @@ test("Undo across character level five removes Large Form and its spent ID from 
   ]);
   const cleared = plan(applyPlan(state, undo), { kind: "species" }, catalog);
   expect(cleared.build.pools).toEqual([]);
+});
+
+describe("initiative, Jack of All Trades and movement after a change (08)", () => {
+  const table = [0, 10, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20, 20, 25, 25, 25, 25, 30, 30, 30];
+  const monk = option(950, "class", "Monk", { metadata: { hitDie: { count: 1, faces: 8 }, unarmoredMovementByLevel: table } });
+  const harengon = option(951, "species", "Harengon", { metadata: { speeds: { walk: 30 }, initiative: "proficiency" } });
+  const owlin = option(952, "species", "Owlin", { metadata: { speeds: { walk: 30 }, walkingSpeeds: [{ mode: "fly", restriction: "noMediumOrHeavyArmor" }] } });
+  const alert = option(953, "feat", "Alert", { metadata: { initiative: "proficiency" } });
+  const catalog = new Map([monk, harengon, owlin, alert].map(entry => [entry.id, entry]));
+  const sheet = (state: State) => calculatePcSheet(state.entity, state.build, state.play);
+  const MONK = "monk" as PcClassId;
+  const FIGHTER = "fighter" as PcClassId;
+  const slow = { ...ENTITY, speeds: { walk: 25 } };
+
+  test("Undo across a Monk threshold rebuilds the bonus from the Monk's own level, and moving the level away does too", () => {
+    const classes = [
+      { id: MONK, origin: pcBuildOrigin(monk), level: 6, hitDie: 8 },
+      { id: FIGHTER, origin: { name: "Fighter" }, level: 2, hitDie: 10 },
+    ] satisfies PcBuild["classes"];
+    // Monk levels 1–6 are the character's first six; Fighter takes 7 and 8.
+    const build = { ...withClasses(classes), levels: classRecords(classes[0], classes[1]) };
+    const state = acquire(monk, { build, entity: ENTITY, play: initialPcPlayState() }, { classId: MONK }, catalog);
+    expect(state.build.classes[0].rules?.unarmoredMovementByLevel).toEqual(table);
+    // Character level 8, Monk 6: +15.
+    expect(sheet(state).speeds.walk).toBe(45);
+    // Undoing the Fighter levels keeps the bonus; the character level never counts.
+    const fighterGone = plan(state, { kind: "removeLevels", fromLevel: 7 }, catalog);
+    expect(sheet(applyPlan(state, fighterGone)).speeds.walk).toBe(45);
+    const monkFive = plan(state, { kind: "removeLevels", fromLevel: 6 }, catalog);
+    expect(applyPlan(state, monkFive).build.classes.map(entry => entry.level)).toEqual([5]);
+    expect(sheet(applyPlan(state, monkFive)).speeds.walk).toBe(40);
+    // Level 6 moved to the Fighter: Monk 5 again.
+    const moved = plan(state, { kind: "class", level: 6, toClassId: FIGHTER }, catalog);
+    expect(sheet(applyPlan(state, moved)).speeds.walk).toBe(40);
+    // The stat block's own walking speed never holds the bonus.
+    expect([monkFive.entity.speeds, moved.entity.speeds]).toEqual([{ walk: 30 }, { walk: 30 }]);
+  });
+
+  test("clearing Harengon keeps Alert's initiative proficiency, and clearing both leaves the player's own value", () => {
+    const start = withClasses([{ id: RG, origin: { name: "Fighter" }, level: 1, hitDie: 10 }], { species: pcBuildOrigin(harengon), initiative: { adjustment: 1 } });
+    const species = acquire(harengon, { build: start, entity: slow, play: initialPcPlayState() }, {}, catalog);
+    const both = acquire(alert, species, {}, catalog);
+    // DEX 14, proficiency +2, adjustment +1.
+    expect(sheet(both).initiative.total).toBe(5);
+    const cleared = plan(both, { kind: "species" }, catalog);
+    expect(sheet(applyPlan(both, cleared)).initiative).toMatchObject({ rank: "proficient", adjustment: 1, total: 5 });
+    const withoutFeat = { ...both, build: { ...both.build, features: [] } };
+    expect(sheet(applyPlan(withoutFeat, plan(withoutFeat, { kind: "species" }, catalog))).initiative).toMatchObject({ rank: "none", adjustment: 1, total: 3 });
+  });
+
+  test("clearing Owlin lists its flight with the walking speed it follows; a manual flying speed stays the player's", () => {
+    const start = withClasses([{ id: RG, origin: { name: "Fighter" }, level: 1, hitDie: 10 }], { species: pcBuildOrigin(owlin) });
+    const taken = acquire(owlin, { build: start, entity: slow, play: initialPcPlayState() }, {}, catalog);
+    expect(sheet(taken).speeds).toEqual({ walk: 30, fly: 30 });
+    const cleared = plan(taken, { kind: "species" }, catalog);
+    expect(labels(cleared.removes, "speed")).toEqual(["Fly speed equal to walking speed"]);
+    expect(sheet(applyPlan(taken, cleared)).speeds).toEqual({ walk: 30 });
+    // Another owner of the same speed keeps it: listed as kept.
+    const wings: PcFeature = { id: "feature-wings" as PcFeatureId, name: "Wings", source: { name: "Wings", catalogId: 960, applied: ["effect.walking=fly"] }, category: "feat", choices: [], paragraphs: [] };
+    const shared = { ...taken, build: { ...taken.build, features: [wings] } };
+    const kept = plan(shared, { kind: "species" }, catalog);
+    // The walking speed itself is always kept on a species change.
+    expect([labels(kept.removes, "speed"), labels(kept.keeps, "speed")]).toEqual([[], ["Walk speed 30 ft.", "Fly speed equal to walking speed"]]);
+    expect(sheet(applyPlan(shared, kept)).speeds).toEqual({ walk: 30, fly: 30 });
+    const typed = { ...taken, entity: { ...taken.entity, speeds: { walk: 30, fly: 20 } } };
+    const manual = plan(typed, { kind: "species" }, catalog);
+    expect(labels(manual.removes, "speed")).toEqual([]);
+    expect(sheet(applyPlan(typed, manual)).speeds).toEqual({ walk: 30, fly: 20 });
+  });
+});
+
+test("removing a subclass leaves an independently written copy of its spell on the same class source", () => {
+  const state = stoneboundTamsin();
+  const source = state.build.spellSources[0];
+  const manual = { ...source.spells[0], id: "independent-shield" as PcSpellId, note: "Copied independently" };
+  const withCopy = { ...state, build: { ...state.build, spellSources: [{ ...source, spells: [...source.spells, manual] }] } };
+  const result = plan(withCopy, { kind: "subclass", classId: RG });
+  expect(result.build.spellSources[0].spells).toEqual([manual]);
+  expect(result.removes.filter(row => row.what === "spell").map(row => row.id)).toEqual([source.spells[0].id]);
 });

@@ -111,7 +111,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const focus = useDecisionFocus();
   const [refused, setRefused] = useState<{ lines: Record<string, string>; other: string[] }>({ lines: {}, other: [] });
   const [issues, setIssues] = useState<string[]>([]);
-  /** The increase lines of a new background or species, by line id: ticked unless the player unticked them. */
+  /** Increase lines to take with an origin or an answer to one of its open choices. */
   const [originIncreases, setOriginIncreases] = useState<string[]>([]);
   useEffect(() => {
     onPendingChange?.(command.pending);
@@ -217,6 +217,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   })();
   const outsideFeatures = Object.values(state.outside ?? {});
   const withOutside = outsideFeatures.reduce((build, entry) => addFeature(removeFeature(build, entry.feature.id), entry.feature), withFeat);
+  // The preview runs over the build as the save leaves it once the custom parts are applied, as the server applies them.
+  const { others, options: otherOptions } = useOtherGrants(previous);
+  const prepared = applyPcBackgroundCustom(previous, withOutside, { ...sheet.entity, abilityScores: before }, backgroundOption, others);
   // A held background or species with something open is read again, so it can be answered here: its
   // choices as rows, and each line it gives outright but the build lacks as a row with a tick (08-R2).
   type HeldOpen = { kind: "background" | "species" | "feature"; origin: PcOrigin; optionId: number; item: AcquireItem; id: string; lines: Extract<OpenDecision, { kind: "line" | "manual" }>[] };
@@ -230,12 +233,12 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     return lines.length > 0 ? [{ kind, origin, optionId, item: lines[0].item, id: String(optionId), lines }] : [];
   });
   // A feature taken with the origin (Magic Initiate from a background, a species' feat) keeps its open choices
-  // here, where they were first asked (p4-U3).
+  // here, where they were first asked (p4-U3). One this save gives up (a package feat Another feat replaces) asks nothing (13-F002).
   const heldFeatures = [...new Set(openLines.flatMap(decision => decision.item.featureId === undefined ? [] : [acquireItemId(decision.item)]))]
     .flatMap((id): HeldOpen[] => {
       const lines = openLines.filter(decision => acquireItemId(decision.item) === id);
       const item = lines[0]?.item;
-      const feature = previous.features.find(entry => entry.id === item?.featureId);
+      const feature = prepared.build.features.find(entry => entry.id === item?.featureId);
       return item && feature ? [{ kind: "feature", origin: { name: feature.name }, optionId: item.optionId, item, id, lines }] : [];
     });
   const heldOpen = [...heldOrigins, ...heldFeatures];
@@ -244,15 +247,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     ...changedAcquisitions(previous, next), ...heldOpen.map(({ item }) => item), ...newFeatItem,
     ...outsideFeatures.map(entry => ({ optionId: entry.optionId, featureId: entry.feature.id })),
   ].filter((item, at, all) => all.findIndex(other => acquireItemId(other) === acquireItemId(item)) === at);
-  // A base chosen here (or stored), or a character with no level yet, holds no origin increases: a new
-  // background's or species' are meant (design §8).
-  const increasesMeant = stored !== undefined || (scoresTouched && placed !== undefined) || previous.classes.length === 0;
-  const answers = useMemo<AcquireAnswers>(() => increasesMeant && originIncreases.length > 0
+  const answers = useMemo<AcquireAnswers>(() => originIncreases.length > 0
     ? { ...state.answers, ticks: { ...Object.fromEntries(originIncreases.map(id => [id, true])), ...state.answers.ticks } }
-    : state.answers, [increasesMeant, originIncreases, state.answers]);
-  // The preview runs over the build as the save leaves it once the custom parts are applied, as the server applies them.
-  const { others, options: otherOptions } = useOtherGrants(previous);
-  const prepared = applyPcBackgroundCustom(previous, withOutside, { ...sheet.entity, abilityScores: before }, backgroundOption, others);
+    : state.answers, [originIncreases, state.answers]);
   const { preview, refresh } = useAcquirePreview(
     catalog, { build: prepared.build, entity: { ...sheet.entity, abilityScores: prepared.entity.abilityScores }, previous }, items, answers,
   );
@@ -265,11 +262,15 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const sent = new Set(preview.requests.flatMap(request => request.keys));
   const standardKeys = standard.request?.keys.filter(key => !sent.has(key)) ?? [];
   const requests = standard.request && standardKeys.length > 0 ? [...preview.requests, { ...standard.request, keys: standardKeys }] : preview.requests;
+  const restoredFeats = standard.lines.filter(({ line }) => line.kind === "feature" && standardKeys.includes(line.key));
   const loading = preview.loading || standard.loading;
-  const newOrigins = [newBackground?.catalogId, newSpecies?.catalogId].filter(id => id !== undefined);
+  // A choice made here needs its increase keys with the answer, even before the base is set.
+  // Fixed increases may already be in manual scores, and a held origin's fixed lines have their own checkboxes.
+  const takeFixed = stored !== undefined || (scoresTouched && placed !== undefined) || previous.classes.length === 0;
   const foundIncreases = preview.nodes
-    .filter(node => node.depth === 0 && newOrigins.includes(node.option.id))
-    .flatMap(node => node.lines.filter(view => view.state === "add" && view.line.kind === "abilityIncrease" && view.line.unticked === "abilityIncrease"))
+    .filter(node => node.depth === 0 && (node.option.kind === "background" || node.option.kind === "species"))
+    .flatMap(node => node.lines.filter(({ state, line }) => state === "add" && line.apply?.kind === "abilityIncrease"
+      && (line.apply.mark.startsWith("choice.") || (node.fresh && takeFixed))))
     .map(view => view.id);
   if (foundIncreases.join("\n") !== originIncreases.join("\n")) setOriginIncreases(foundIncreases);
   const after = preview.entity.abilityScores;
@@ -394,9 +395,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
       const decision = outsideDecision(node, choice);
       const outside = decision ? state.outside?.[decision] : undefined;
       const earlierText = origin && node.depth === 0 ? typedEarlier(origin, choice) : [];
-      const increasesWait = isAbilityChoice(choice) && !increasesMeant && newOrigins.includes(node.option.id);
-      const note = earlierText.length > 0 ? `Typed earlier: ${earlierText.join(", ")}`
-        : increasesWait ? "Set the scores under Ability scores so these are added." : row.note;
+      const note = earlierText.length > 0 ? `Typed earlier: ${earlierText.join(", ")}` : row.note;
       const without = <T,>(record: Record<string, T> | undefined) => Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => key !== decision));
       return {
         ...row,
@@ -464,8 +463,8 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     const owner = kind === "feature" ? entry.featureId !== undefined
       : entry.optionId !== undefined && entry.optionId === previous[kind]?.catalogId && !(kind === "background" ? newBackground : newSpecies);
     if (!owner || (kind === "background" && entry.choice && backgroundOption && pcChoiceReplacedByCustom(backgroundOption, entry.choice, drafted))) return [];
-    // A stored custom feat being replaced here leaves with its answers, and they come back if the change is undone (F2-R4).
-    if (kind === "feature" && !withOutside.features.some(feature => feature.id === entry.featureId)) return [];
+    // As with open rows, keep answers only for features that survive the preview's custom parts.
+    if (kind === "feature" && !prepared.build.features.some(feature => feature.id === entry.featureId)) return [];
     const shown = entry.values.join(", ") || "Answered";
     // Named by the rule the open rows follow ("Elf · Lineage"), so a choice reads the same open and answered.
     const label = entry.choice?.kind === "weightedAbility" ? "Ability score increases" : entry.choice ? choiceRowLabel(entry.choice, entry.source) : entry.label;
@@ -742,7 +741,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
       decisions={decisions}
       focus={focus}
       onSubmit={() => void submit()}
-      summary={stopSummary(shown, "What your origin adds")}
+      summary={stopSummary(shown, "What your origin adds", [
+        { group: "Features", lines: restoredFeats.map(({ line }) => line.label) },
+      ])}
       after={(
         <>
           {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}

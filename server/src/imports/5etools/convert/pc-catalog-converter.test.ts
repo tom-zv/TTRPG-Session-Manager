@@ -7,6 +7,7 @@ import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
+import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
 
@@ -76,6 +77,161 @@ describe("PC option import planning", () => {
     expect(blast.content.choices).toContainEqual(expect.objectContaining({ kind: "spell", filter: { classes: ["Warlock"], damageTypes: ["force", "fire"], levels: [0], known: true } }));
     expect(blast.content.sections.map(section => section.text)).toContain("Apply the bonus to the spell you chose.");
     expect(unsupported).toContainEqual(expect.objectContaining({ label: blast.key, message: expect.stringContaining("@fancytag") }));
+  });
+
+  test("only the selected XPHB Magic Initiate variant's daily level-one pick grants slot permission", () => {
+    const lists = ["Cleric", "Druid", "Wizard"];
+    const spells = (name: string, ability: unknown) => ({
+      name: `${name} Spells`, ability, known: { _: [{ choose: `level=0|class=${name}`, count: 2 }] },
+      innate: { _: { daily: { 1: [{ choose: `level=1|class=${name}` }] } } },
+    });
+    const current = lists.map(name => spells(name, { choose: ["int", "wis", "cha"] }));
+    const classic = Object.entries({ Bard: "cha", Cleric: "wis", Druid: "wis", Sorcerer: "cha", Warlock: "cha", Wizard: "int" });
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [
+        { name: "Magic Initiate", source: "XPHB", additionalSpells: current,
+          _versions: lists.map((name, i) => ({ name: `Magic Initiate; ${name}`, source: "XPHB", additionalSpells: [current[i]] })) },
+        { name: "Magic Initiate", source: "PHB", additionalSpells: classic.map(([name, ability]) => spells(name, ability)) },
+        { name: "Magic Initiate; Wizard", source: "HB", additionalSpells: [current[2]] },
+      ] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(invalid).toEqual([]);
+    const variants = rows.filter(row => row.source === "XPHB");
+    const parent = byName(variants, "Magic Initiate").content;
+    expect(parent.choices.map(choice => choice.kind)).toEqual(["variant"]);
+    expect(parent.metadata.spellGroups).toBeUndefined();
+    const daily = { uses: 1, per: "group", recovery: "long" };
+    for (const name of lists) {
+      const { choices, metadata } = byName(variants, `Magic Initiate – ${name}`).content;
+      const groupId = metadata.spellGroups?.[0].id;
+      expect(metadata.spellGroups).toMatchObject([{ abilityChoiceKey: "spellcasting-ability" }]);
+      expect(choices).toMatchObject([
+        { kind: "ability", key: "spellcasting-ability", values: [{ value: "int" }, { value: "wis" }, { value: "cha" }] },
+        { kind: "spell", count: 2, mode: "known", filter: { classes: [name], levels: [0] }, spellGrant: { groupId } },
+        { kind: "spell", count: 1, mode: "innate", filter: { classes: [name], levels: [1] }, spellGrant: { groupId, daily, withSlot: true } },
+      ]);
+      expect(choices[1]).not.toHaveProperty("spellGrant.withSlot");
+      expect(choices[1]).not.toHaveProperty("spellGrant.daily");
+    }
+    const original = byName(rows.filter(row => row.source === "PHB"), "Magic Initiate").content;
+    expect(original.metadata.groups?.[0].alternatives).toHaveLength(6);
+    expect(original.choices).toHaveLength(12);
+    for (const [name, ability] of classic) {
+      const group = original.metadata.spellGroups?.find(entry => entry.label === `${name} Spells`);
+      expect(group).toMatchObject({ ability, branch: { alternativeId: group?.id } });
+      expect(original.choices.filter(choice => choice.branch?.alternativeId === group?.id)).toMatchObject([
+        { count: 2, filter: { classes: [name], levels: [0] } },
+        { count: 1, filter: { classes: [name], levels: [1] }, spellGrant: { groupId: group?.id, daily, withSlot: false } },
+      ]);
+    }
+    expect(byName(rows.filter(row => row.source === "HB"), "Magic Initiate – Wizard").content.choices[2])
+      .toMatchObject({ spellGrant: { daily, withSlot: false } });
+  });
+
+  test("named and unnamed packages keep branch-local picks and separate shared and per-spell payments", () => {
+    const feat = { name: "Three Doors", source: "HB", additionalSpells: [
+      { name: "Dawn", ability: "wis", expanded: { 1: ["sunbeam"] } },
+      { ability: { choose: ["int", "cha"] }, innate: { 3: { daily: {
+        1: ["fog cloud", { choose: "level=1|class=Druid" }],
+        "1e": ["shield", { choose: "level=1|class=Wizard" }],
+      } } } },
+      { known: { _: ["light#c"] }, prepared: { 5: { daily: { "2e": ["darkness"] } } } },
+    ] };
+    const { rows } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), feats: { feat: [feat] } }, createSourceFilter({ only: ["HB"] }));
+    const { metadata, choices } = byName(rows, feat.name).content;
+    expect(validatePcCatalogOption({ kind: "feat", name: feat.name, description: "Choose one.", metadata, choices })).toMatchObject({ ok: true });
+    const groups = metadata.spellGroups ?? [];
+    expect(groups.map(group => group.label)).toEqual(["Dawn", "Spell package 2", "Spell package 3"]);
+    expect(metadata.groups).toEqual([{ id: "spell-package", label: "Spell package", alternatives: groups.map(({ id, label }) => ({ id, label })) }]);
+    const groupId = groups[1].id;
+    const branch = { groupId: "spell-package", alternativeId: groupId };
+    const shared = { groupId, levelBasis: "characterLevel", daily: { uses: 1, per: "group", recovery: "long" }, withSlot: false };
+    const each = { ...shared, daily: { ...shared.daily, per: "spell" } };
+    expect(groups[1]).toMatchObject({ branch, abilityChoiceKey: choices[0].key });
+    expect(choices).toMatchObject([
+      { kind: "ability", context: "spellcasting", branch },
+      { kind: "spell", branch, level: 3, mode: "innate", spellGrant: shared, filter: { classes: ["Druid"] } },
+      { kind: "spell", branch, level: 3, mode: "innate", spellGrant: each, filter: { classes: ["Wizard"] } },
+    ]);
+    expect(metadata.spellSuggestions).toMatchObject([
+      { name: "sunbeam", mode: "expanded", spellGrant: { groupId: groups[0].id } },
+      { name: "fog cloud", group: "Spell package 2", level: 3, spellGrant: shared },
+      { name: "shield", group: "Spell package 2", level: 3, spellGrant: each },
+      { name: "light", mode: "known", spellGrant: { groupId: groups[2].id } },
+      { name: "darkness", level: 5, mode: "prepared", spellGrant: { ...each, groupId: groups[2].id, daily: { ...each.daily, uses: 2 } } },
+    ]);
+    expect(metadata.spellSuggestions?.[0].spellGrant).toEqual({ groupId: groups[0].id, levelBasis: "characterLevel" });
+    const [, fog, shield] = metadata.spellSuggestions ?? [];
+    const picks = choices.filter(choice => choice.kind === "spell");
+    const list = pcSharedDailyListKey(fog);
+    expect(list).toBeDefined();
+    expect(pcSharedDailyListKey(picks[0])).toBe(list);
+    expect(pcSharedDailyListKey(shield)).toBeUndefined();
+    expect(pcSharedDailyListKey(picks[1])).toBeUndefined();
+  });
+
+  test("daily counts can change at a later unlock but cannot conflict between a spell and a pick in one list", () => {
+    const plan = (innate: object) => buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [{ name: "Rites", source: "HB", additionalSpells: [{ innate }] }] },
+    }, createSourceFilter({ only: ["HB"] }));
+    const pick = { choose: "level=1|class=Druid" };
+    const { rows, invalid } = plan({ 3: { daily: { 1: ["fog cloud"] } }, 5: { daily: { 2: [pick] } } });
+    expect(invalid).toEqual([]);
+    const { metadata, choices } = byName(rows, "Rites").content;
+    expect(metadata.spellSuggestions).toMatchObject([{ level: 3, spellGrant: { daily: { uses: 1 } } }]);
+    expect(choices).toMatchObject([{ level: 5, spellGrant: { daily: { uses: 2 } } }]);
+    const conflict = plan({ 3: { daily: { 1: ["fog cloud"], 2: [pick] } } });
+    expect(conflict.invalid).toContainEqual(expect.objectContaining({ label: "feat:rites|hb", message: expect.stringContaining("daily") }));
+  });
+
+  test("unsupported spell payments stay manual without losing a supported sibling", () => {
+    const innate = { _: {
+      rest: { 1: ["shield"] }, resource: { 2: [{ choose: "level=2" }] }, ritual: ["identify"], daily: { 1: ["jump"] },
+    } };
+    const { rows, unsupported } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [{ name: "Rites", source: "HB", additionalSpells: [{ innate }] }] },
+    }, createSourceFilter({ only: ["HB"] }));
+    const { metadata, choices } = byName(rows, "Rites").content;
+    expect(metadata.spellSuggestions).toMatchObject([{ name: "jump", spellGrant: { daily: { uses: 1 } } }]);
+    expect(choices).toEqual([]);
+    for (const key of ["rest", "resource", "ritual"]) {
+      expect(unsupported).toContainEqual(expect.objectContaining({ label: "feat:rites|hb", message: expect.stringContaining(key) }));
+    }
+  });
+
+  test("a class gate never becomes an immediate grant, and malformed daily data never grants a use", () => {
+    const caster = { name: "Caller", source: "HB", additionalSpells: [{ innate: {
+      3: { daily: { 1: ["shield"], 0: ["slow"], "101e": ["blur"], pb: ["jump"] } },
+      21: ["darkness"], s1: ["light"], 5: { daily: { "1e": [{ choose: "level=2|class=Bard" }] } },
+    } }] };
+    const { rows, unsupported } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), classFiles: [{ file: "class/caller.json", data: { class: [caster] } }],
+    }, createSourceFilter({ only: ["HB"] }));
+    const { choices, metadata } = byName(rows, "Caller").content;
+    expect(metadata.spellSuggestions).toMatchObject([{ name: "shield", level: 3, spellGrant: { levelBasis: "classLevel", withSlot: false } }]);
+    expect(choices).toMatchObject([{ level: 5, spellGrant: { levelBasis: "classLevel", daily: { per: "spell" } } }]);
+    expect(unsupported).toContainEqual(expect.objectContaining({ label: "class:caller|hb", message: expect.stringContaining("daily") }));
+  });
+
+  test("a lineage drops inherited spell groups with their casting question, retaining the question for a new spell", () => {
+    const magic = { ability: { choose: ["int", "wis"] }, known: { 1: ["light#c"] } };
+    const lineage = { source: "HB", raceName: "Ancestor", raceSource: "HB" };
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), races: {
+        race: [{ name: "Ancestor", source: "HB", additionalSpells: [magic] }],
+        subrace: [
+          { ...lineage, name: "Day" },
+          { ...lineage, name: "Night", additionalSpells: [{ ...magic, innate: { 3: ["darkness"] } }] },
+        ],
+      },
+    }, createSourceFilter({ only: ["HB"] }));
+    const day = byName(rows, "Day").content;
+    expect(day.metadata.spellGroups).toBeUndefined();
+    expect(day.choices).toEqual([]);
+    const { metadata, choices } = byName(rows, "Night").content;
+    expect(metadata.spellSuggestions).toMatchObject([{ name: "darkness" }]);
+    expect(choices).toMatchObject([{ kind: "ability", key: metadata.spellGroups?.[0].abilityChoiceKey }]);
+    expect(validatePcCatalogOption({ kind: "lineage", name: "Night", description: "Magic.", metadata, choices })).toMatchObject({ ok: true });
   });
 
   test("keeps class and subclass prerequisite text when the source is unspecified", () => {
@@ -251,6 +407,48 @@ describe("PC option import planning", () => {
     const again = buildPcCatalogImportPlan({ ...empty, classFiles: reversed }, filter).rows
       .filter(row => row.name === "Ability Score Improvement" || row.name === "Epic Boon");
     expect(new Map(again.map(row => [row.key, row]))).toEqual(new Map([...shared, ...boons].map(row => [row.key, row])));
+  });
+
+  test("both Wizard and Warlock printings and resolved WoW copies retain their separate spell awards", () => {
+    const wizard = {
+      name: "Wizard", casterProgression: "full", spellsKnownProgressionFixed: [6, 2],
+      spellsKnownProgressionFixedAllowLowerLevel: true, cantripProgression: [3, 3, 3, 4],
+    };
+    const warlock = {
+      name: "Warlock", casterProgression: "pact",
+      spellsKnownProgressionFixedByLevel: { 11: { 6: 1 }, 13: { 7: 1 }, 15: { 8: 1 }, 17: { 9: 1 } },
+    };
+    const data = { class: [
+      { ...wizard, source: "PHB", preparedSpells: "<$level$> + <$int_mod$>" },
+      { ...wizard, source: "XPHB", preparedSpellsProgression: [4, 5] },
+      { name: "Mage", source: "WoW", _copy: { name: "Wizard", source: "XPHB" } },
+      { ...warlock, source: "PHB", spellsKnownProgression: [2, 3] },
+      { ...warlock, source: "XPHB", preparedSpellsProgression: [2, 3] },
+      { name: "Warlock", source: "WoW", _copy: { name: "Warlock", source: "XPHB" } },
+      { ...wizard, name: "Partial", source: "HB", spellsKnownProgressionFixed: [6, 101], preparedSpellsProgression: [4] },
+      { ...warlock, name: "Broken", source: "HB", spellsKnownProgressionFixedByLevel: { 11: { 6: 1 }, 13: { 10: 1 } } },
+    ] };
+    const plan = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), classFiles: [{ file: "class/casters.json", data }],
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(plan.invalid).toEqual([]);
+    const rules = (name: string, source: string) => byName(plan.rows.filter(row => row.source === source), name, "class").content.metadata.spellcasting;
+    for (const source of ["PHB", "XPHB", "WoW"]) {
+      expect(rules(source === "WoW" ? "Mage" : "Wizard", source)).toMatchObject({
+        bookByLevel: [6, 2], allowLowerBookLevels: true, cantripsByLevel: [3, 3, 3, 4],
+        ...(source === "PHB" ? { countFormula: { ability: "int", levelFactor: 1 } } : { countByLevel: [4, 5] }),
+      });
+      expect(rules("Warlock", source)).toMatchObject({
+        progression: "pact", preparation: source === "PHB" ? "known" : "prepared", countByLevel: [2, 3],
+        fixedUnlocks: [
+          { level: 11, spellLevel: 6, count: 1 }, { level: 13, spellLevel: 7, count: 1 },
+          { level: 15, spellLevel: 8, count: 1 }, { level: 17, spellLevel: 9, count: 1 },
+        ],
+      });
+    }
+    expect(rules("Partial", "HB")).toEqual({ progression: "full", preparation: "prepared", cantripsByLevel: [3, 3, 3, 4], countByLevel: [4] });
+    expect(rules("Broken", "HB")).toEqual({ progression: "pact", preparation: "none" });
+    expect(plan.unsupported.map(item => item.label)).toEqual(expect.arrayContaining(["class:partial|hb", "class:broken|hb"]));
   });
 
   test("maps class and subclass spellcasting progressions, tables, formulas, and custom slot rows", () => {
@@ -807,6 +1005,19 @@ describe("starting equipment (N21)", () => {
 
 describe("lineage rows hold only their difference from their species (P8-speed)", () => {
   const realPlan = () => buildPcCatalogImportPlan(pcBuilderRealInputs(), createSourceFilter({ only: ["XPHB", "SCAG"] }));
+
+  test("Drow unlocks Faerie Fire and Darkness with independent daily uses", () => {
+    const drow = byName(realPlan().rows, "Elf – Drow Lineage", "lineage");
+    const spells = drow.content.metadata.spellSuggestions?.filter(spell => spell.spellGrant?.daily) ?? [];
+    const daily = { uses: 1, per: "group", recovery: "long" };
+    expect(spells).toMatchObject([
+      { name: "faerie fire", level: 3, spellGrant: { daily } },
+      { name: "darkness", level: 5, spellGrant: { daily } },
+    ]);
+    const lists = spells.map(pcSharedDailyListKey);
+    expect(lists).not.toContain(undefined);
+    expect(lists[0]).not.toBe(lists[1]);
+  });
 
   test("real Dragonborn (Red) and High Elf drop every grant equal to their species while Wood Elf keeps 35 ft. and Drow keeps 120 ft. darkvision", () => {
     const { rows } = realPlan();
@@ -1384,7 +1595,8 @@ describe("training values by destination (02)", () => {
     expect(weapons("Rogue").find(entry => entry.label === "Whip")).toEqual({ kind: "weapon", value: "whip", label: "Whip", source: "XPHB" });
     for (const name of ["Monk", "Rogue"]) {
       expect(byName(rows, name, "class").content.choices.filter(entry => entry.kind === "manual")).toEqual([]);
-      expect(unsupported.filter(issue => issue.label === byName(rows, name, "class").key)).toEqual([]);
+      // This Monk has no class table, so its missing Unarmored Movement table is reported apart (08).
+      expect(unsupported.filter(issue => issue.label === byName(rows, name, "class").key && !issue.message.startsWith("Unarmored Movement"))).toEqual([]);
     }
   });
 
@@ -2166,5 +2378,85 @@ describe("named counters and existing resource costs", () => {
       expect(row.content.metadata.consumes).toBeUndefined();
       expect(unsupported).toContainEqual({ label: row.key, message: expect.stringMatching(problem) });
     }
+  });
+});
+
+describe("calculated initiative, Jack of All Trades and movement (08)", () => {
+  const empty = { classFiles: [], backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] }, races: { race: [] } };
+  const speedTable = [0, 10, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20, 20, 25, 25, 25, 25, 30, 30, 30];
+  const monkRows = () => speedTable.map((value, index) => [`d${index}`, index, { type: "bonusSpeed", value }]);
+  const monk = (source: string) => ({ name: "Monk", source, hd: { number: 1, faces: 8 }, proficiency: ["str", "dex"],
+    classTableGroups: [{ colLabels: ["Martial Arts", "Points", "Unarmored Movement"], rows: monkRows() }] });
+  const jack = (source: string) => ({ name: "Jack of All Trades", source, className: "Bard", classSource: source, level: 2, entries: ["Half proficiency."] });
+  const plan = (patch: Record<string, unknown>) => buildPcCatalogImportPlan({ ...empty, ...patch } as Parameters<typeof buildPcCatalogImportPlan>[0],
+    createSourceFilter({ exclude: [], includeReprinted: true }));
+  const valid = ({ key, kind, name, content: { metadata, choices } }: PcCatalogImportRow) =>
+    // A stored lineage choice names its variants by reference position, which authoring does not take.
+    expect([key, validatePcCatalogOption({ kind, name, description: "Rules.", metadata, choices: choices.filter(choice => choice.kind !== "lineage") })])
+      .toMatchObject([key, { ok: true }]);
+
+  test("the real XPHB Alert, Jack of All Trades and Monk carry their reviewed rules", () => {
+    const { rows, invalid } = buildPcCatalogImportPlan(pcBuilderRealInputs(), createSourceFilter({ only: ["XPHB"] }));
+    expect(invalid).toEqual([]);
+    expect(byName(rows, "Alert", "feat").content.metadata.initiative).toBe("proficiency");
+    expect(byName(rows, "Jack of All Trades").content.metadata.jackOfAllTrades).toBe("skills");
+    expect(byName(rows, "Monk", "class").content.metadata.unarmoredMovementByLevel).toEqual(speedTable);
+    // A feat or feature without a reviewed rule gets none of them.
+    for (const row of rows.filter(entry => !["Alert", "Jack of All Trades", "Monk"].includes(entry.name))) {
+      expect([row.name, row.content.metadata.initiative, row.content.metadata.jackOfAllTrades, row.content.metadata.unarmoredMovementByLevel])
+        .toEqual([row.name, undefined, undefined, undefined]);
+    }
+  });
+
+  test("each printing keys its own rule: PHB Alert adds +5, Harengon proficiency, the 2014 Jack also covers initiative", () => {
+    const { rows, invalid } = plan({
+      feats: { feat: [{ name: "Alert", source: "PHB", entries: ["+5 to initiative."] }, { name: "Alert", source: "XPHB", entries: ["Proficiency."] }] },
+      races: { race: ["MPMM", "WBtW"].map(source => ({ name: "Harengon", source, size: ["M"], speed: 30, entries: ["Hare-Trigger."] })) },
+      classFiles: [{ file: "class/bard.json", data: { classFeature: [jack("PHB"), jack("XPHB")] } }],
+    });
+    expect(invalid).toEqual([]);
+    const effects = rows.map(row => [row.key, row.content.metadata.initiative ?? row.content.metadata.jackOfAllTrades]);
+    expect(effects).toEqual(expect.arrayContaining([
+      ["feat:alert|phb", "plusFive"], ["feat:alert|xphb", "proficiency"],
+      ["species:harengon|mpmm", "proficiency"], ["species:harengon|wbtw", "proficiency"],
+      ["classFeature:jack of all trades|bard|phb|2|phb", "skillsAndInitiative"], ["classFeature:jack of all trades|bard|xphb|2|xphb", "skills"],
+    ]));
+    expect(effects).toHaveLength(6);
+    rows.forEach(valid);
+  });
+
+  test("a speed equal to the walking speed is a relation with its printing's restriction, never a copied number", () => {
+    const { rows, invalid } = plan({ races: {
+      race: [
+        { name: "Owlin", source: "SCC", size: ["M"], speed: { walk: 30, fly: true }, entries: ["Flight."] },
+        { name: "Tabaxi", source: "MPMM", size: ["M"], speed: { walk: 30, climb: true }, entries: ["Claws."] },
+        { name: "Aarakocra", source: "PHB", size: ["M"], speed: { walk: 25, fly: 50 }, entries: ["Flight."] },
+      ],
+      subrace: [{ name: "Snowy", raceName: "Owlin", raceSource: "SCC", source: "SCC", speed: { walk: 30, fly: true }, entries: ["White."] }],
+    } });
+    expect(invalid).toEqual([]);
+    const owlin = byName(rows, "Owlin", "species");
+    expect(owlin.content.metadata).toMatchObject({ speeds: { walk: 30 }, walkingSpeeds: [{ mode: "fly", restriction: "noMediumOrHeavyArmor" }] });
+    expect(byName(rows, "Tabaxi", "species").content.metadata).toMatchObject({ speeds: { walk: 30 }, walkingSpeeds: [{ mode: "climb" }] });
+    // A fixed flying speed stays a number.
+    expect(byName(rows, "Aarakocra", "species").content.metadata).toMatchObject({ speeds: { walk: 25, fly: 50 } });
+    expect(byName(rows, "Aarakocra", "species").content.metadata.walkingSpeeds).toBeUndefined();
+    // The lineage's copy of its species' flight, unrestricted in its own row, adds nothing that would escape the restriction.
+    const snowy = rows.find(row => row.kind === "lineage")!;
+    expect(snowy.content.metadata.walkingSpeeds).toBeUndefined();
+    rows.forEach(valid);
+  });
+
+  test("Unarmored Movement reads the reviewed Monk printings' speed column; any other class with one gets nothing", () => {
+    const other = { ...monk("XPHB"), name: "Runner" };
+    const bare = { ...monk("PHB"), classTableGroups: [] };
+    const { rows, unsupported } = plan({ classFiles: [
+      { file: "class/monk.json", data: { class: [monk("XPHB"), bare, other] } },
+    ] });
+    expect(rows.find(row => row.key === "class:monk|xphb")?.content.metadata.unarmoredMovementByLevel).toEqual(speedTable);
+    expect(rows.find(row => row.key === "class:runner|xphb")?.content.metadata.unarmoredMovementByLevel).toBeUndefined();
+    expect(rows.find(row => row.key === "class:monk|phb")?.content.metadata.unarmoredMovementByLevel).toBeUndefined();
+    expect(unsupported).toContainEqual({ label: "class:monk|phb", message: "Unarmored Movement has no speed bonus table." });
+    rows.forEach(valid);
   });
 });

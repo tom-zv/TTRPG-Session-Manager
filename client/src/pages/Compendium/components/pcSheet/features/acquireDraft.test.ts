@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeatureChoice, PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcAttunementLimit } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
 import { pcWithReleasedLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { openDecisions } from "../build/buildStatus.js";
-import { previewAcquire, withTypedAnswers, type AcquireAnswers } from "./acquireDraft.js";
+import { acquireItemId, keepRules, lostRules, previewAcquire, withTypedAnswers, type AcquireAnswers } from "./acquireDraft.js";
 
 const SKILLS = ["arcana", "history", "insight", "stealth"].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
 const skillExpert: PcCatalogOptionDetail = {
@@ -515,6 +515,123 @@ describe("a new feature's typed training answer is requested as one pick and one
     expect(request("Horn\nhorn\nViol")).toMatchObject({
       selections: [{ key: "tools", selections: [{ key: "horn", label: "Horn" }, { key: "viol", label: "Viol" }] }],
       keys: [`${kit.id}:training:choice.tools.horn`, `${kit.id}:training:choice.tools.viol`],
+    });
+  });
+});
+
+describe("Jack of All Trades from the class name (08-R6)", () => {
+  const bardId = "bard" as PcClassId;
+  /** A Bard 2 linked to the Compendium; without a rules block the class name still gives Jack. */
+  const bard = (rules: PcBuild["classes"][number]["rules"], features: PcBuild["features"] = [], patch: Partial<PcBuild> = {}): PcBuild => ({
+    ...emptyCaster.build, startingClassId: bardId, classes: [{ id: bardId, origin: { name: "Bard", catalogId: 700, choices: [] }, level: 2, hitDie: 8, rules }],
+    levels: [1, 2].map(level => ({ level, classId: bardId, spells: [] })), features, ...patch,
+  });
+  const jack = { id: "feature-jack" as PcFeatureId, name: "Jack of All Trades", category: "class" as const, classId: bardId, level: 2, choices: [], paragraphs: [],
+    source: { name: "Jack of All Trades", catalogId: 701, applied: ["effect.jack=skills"] } };
+
+  test("is offered to keep only when the name rule gave it and nothing gives it after", () => {
+    expect(lostRules(emptyCaster.entity, bard(undefined), bard({}))).toEqual([{ label: "Jack of All Trades" }]);
+    // The accepted feature still gives it after the refresh: nothing is lost, and no setting would outlive the feature.
+    expect(lostRules(emptyCaster.entity, bard(undefined, [jack]), bard({}, [jack]))).toEqual([]);
+    // Neither a feature's mark nor the player's own setting came from the name.
+    expect(lostRules(emptyCaster.entity, bard({}, [jack]), bard({}))).toEqual([]);
+    expect(lostRules(emptyCaster.entity, bard(undefined, [], { jackOfAllTrades: true }), bard({}, [], { jackOfAllTrades: true }))).toEqual([]);
+    expect(keepRules(bard({}), [{ label: "Jack of All Trades" }]).jackOfAllTrades).toBe(true);
+  });
+});
+
+describe("a feat's spell packages are one question answered by ID (12)", () => {
+  const pkg = (id: string) => ({ groupId: "spell-package", alternativeId: id });
+  const pick = (id: string, levels: number[]): PcCatalogChoice => ({
+    kind: "spell", key: `${id}-known-1`, label: "Choose spells", count: 1, filter: { levels, classes: ["Wizard"] }, mode: "known", branch: pkg(id), spellGrant: { groupId: id },
+  });
+  const studied: PcCatalogOptionDetail = {
+    id: 1800, kind: "feat", name: "Studied", source: "XPHB", origin: "imported", sections: [{ text: "Two traditions." }], references: [],
+    metadata: {
+      groups: [{ id: "spell-package", label: "Spell package", alternatives: [{ id: "spells-1", label: "Spell package 1" }, { id: "spells-2", label: "Spell package 2" }] }],
+      spellGroups: [{ id: "spells-1", label: "Spell package 1", branch: pkg("spells-1") }, { id: "spells-2", label: "Spell package 2", branch: pkg("spells-2") }],
+    },
+    choices: [pick("spells-1", [1]), pick("spells-2", [2])],
+  };
+  const catalog = { options: new Map([[studied.id, studied]]), failed: new Set<number>() };
+  const featureId = "feat-1" as PcFeatureId;
+  const held = (choices: PcFeatureChoice[]): PcBuild => ({
+    ...emptyCaster.build, features: [{ id: featureId, name: "Studied", source: { name: "Studied", catalogId: studied.id }, category: "feat", paragraphs: [], choices }],
+  });
+  const answer = (id: string): PcFeatureChoice => ({ key: "branch.spell-package", selections: [{ key: id, label: "Spell package 2" }] });
+  const spell = (id: string, spellId: number): PcFeatureChoice => ({ key: `${id}-known-1`, selections: [{ key: `new-spell-${spellId}`, label: "Held", spellId }] });
+  const open = (build: PcBuild) => openDecisions(build, emptyCaster.entity, catalog).decisions.flatMap(decision => "choice" in decision && decision.choice ? [decision.choice.key] : []);
+
+  test("an unanswered question is the only open decision; a selected package opens its own pick alone, and a finished one nothing", () => {
+    expect(open(held([]))).toEqual(["branch.spell-package"]);
+    expect(open(held([answer("spells-2")]))).toEqual(["spells-2-known-1"]);
+    expect(open(held([answer("spells-2"), spell("spells-2", 105)]))).toEqual([]);
+  });
+
+  test("an answer of the package left behind is not an open decision of the one selected, and is not asked again", () => {
+    expect(open(held([answer("spells-1"), spell("spells-2", 105)]))).toEqual(["spells-1-known-1"]);
+  });
+
+  test("a draft kept for the other package is not sent: only the selected package's pick goes with the answer", () => {
+    const drafts = {
+      "branch.spell-package": { picks: [{ key: "spells-2", label: "Spell package 2" }], dirty: true },
+      "spells-1-known-1": { picks: [{ key: "new-spell-103", label: "Magic Missile", spellId: 103 }], dirty: true },
+      "spells-2-known-1": { picks: [{ key: "new-spell-105", label: "Misty Step", spellId: 105 }], dirty: true },
+    };
+    const item = { optionId: studied.id, featureId };
+    const planned = previewAcquire({ build: held([]), entity: emptyCaster.entity }, [item], { ticks: {}, choices: { [acquireItemId(item)]: drafts } }, catalog);
+    const [node] = planned.nodes;
+    expect(node.choices.map(choice => choice.key)).toEqual(["branch.spell-package", "spells-2-known-1"]);
+    const sent = planned.requests.flatMap(request => request.selections ?? []).map(entry => entry.key);
+    expect(sent).not.toContain("spells-1-known-1");
+  });
+
+  describe("a half-answered held spell pick finishes as one full answer (12-R2)", () => {
+    const initiate: PcCatalogOptionDetail = {
+      ...studied, id: 1802, name: "Initiate", metadata: {}, choices: [{ kind: "spell", key: "cantrips", label: "Cantrips", count: 2, filter: { levels: [0], classes: ["Wizard"] }, mode: "known" }],
+    };
+    const world = { options: new Map([[initiate.id, initiate]]), failed: new Set<number>() };
+    const first: PcFeatureChoice = { key: "cantrips", selections: [{ key: "new-spell-1", label: "Light", spellId: 1 }] };
+    const build: PcBuild = {
+      ...emptyCaster.build, features: [{ id: featureId, name: "Initiate", source: { name: "Initiate", catalogId: initiate.id }, category: "feat", paragraphs: [], choices: [first] }],
+    };
+    const item = { optionId: initiate.id, featureId };
+
+    test("the saved first pick seeds the draft; the second pick sends both, and an untouched draft sends nothing", () => {
+      const quiet = previewAcquire({ build, entity: emptyCaster.entity }, [item], { ticks: {}, choices: {} }, world);
+      expect(quiet.nodes[0].drafts.cantrips.picks.map(entry => entry.key)).toEqual(["new-spell-1"]);
+      expect(quiet.requests.flatMap(request => request.selections ?? [])).toEqual([]);
+      const picks = [...quiet.nodes[0].drafts.cantrips.picks, { key: "new-spell-2", label: "Shocking Grasp", spellId: 2 }];
+      const done = previewAcquire({ build, entity: emptyCaster.entity }, [item], { ticks: {}, choices: { [acquireItemId(item)]: { cantrips: { picks, dirty: true } } } }, world);
+      expect(done.requests.flatMap(request => request.selections ?? [])).toEqual([{ key: "cantrips", selections: picks }]);
+    });
+  });
+
+  describe("a held subclass's package spell is answered by its own answer, not by another spell on the class (12-R3)", () => {
+    const wizard = emptyCaster.build.classes[0].id;
+    const subclass: PcCatalogOptionDetail = {
+      ...studied, id: 1801, kind: "subclass", name: "Pickyborn", level: 3, parent: { id: 1700, name: "Wizard", kind: "class" },
+      choices: [{ ...pick("spells-1", [1]), level: 3 }, { ...pick("spells-2", [2]), level: 3 }],
+    } as PcCatalogOptionDetail;
+    const known = { options: new Map([[subclass.id, subclass]]), failed: new Set([1700]) };
+    const manualSpell = { id: "spell-manual" as PcSpellId, name: "Magic Missile", source: "XPHB", spellId: 103, level: 1, availability: "preparable" as const };
+    const wizardAt = (choices: PcFeatureChoice[], spells: PcSpell[]): PcBuild => ({
+      ...emptyCaster.build,
+      classes: [{ id: wizard, origin: { name: "Wizard", catalogId: 1700, choices: [] }, subclass: { name: "Pickyborn", catalogId: subclass.id, choices }, level: 3, hitDie: 6 }],
+      spellSources: [{ id: "wizard-spells" as PcSpellSourceId, origin: { name: "Wizard", catalogId: 1700, choices: [] }, classId: wizard, spells }],
+    });
+    const asked = (build: PcBuild) => openDecisions(build, emptyCaster.entity, known).decisions.flatMap(decision => "choice" in decision && decision.choice ? [decision.choice.key] : []);
+
+    test("another level 1 spell the player copied by hand leaves the package pick open", () => {
+      expect(asked(wizardAt([answer("spells-1")], [manualSpell]))).toEqual(["spells-1-known-1"]);
+    });
+
+    test("the pick's own structured answer closes it, and a half answer keeps asking", () => {
+      expect(asked(wizardAt([answer("spells-1"), spell("spells-1", 103)], [manualSpell]))).toEqual([]);
+      const twoPicks = { ...subclass, choices: [{ ...pick("spells-1", [1]), count: 2, level: 3 }, { ...pick("spells-2", [2]), level: 3 }] } as PcCatalogOptionDetail;
+      const two = { options: new Map([[twoPicks.id, twoPicks]]), failed: new Set([1700]) };
+      expect(openDecisions(wizardAt([answer("spells-1"), spell("spells-1", 103)], [manualSpell]), emptyCaster.entity, two).decisions
+        .flatMap(decision => "choice" in decision && decision.choice ? [decision.choice.key] : [])).toEqual(["spells-1-known-1"]);
     });
   });
 });

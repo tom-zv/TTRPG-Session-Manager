@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolConnection } from "mysql2/promise";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeatureChoice,
+  PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeatureChoice,
   PcFeatureChoiceSelection, PcFeature, PcFieldIssue, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -14,16 +14,18 @@ import {
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
-  pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithAttunementMark, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
-  isPcBranchChoice, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
+  PC_ASIDE_MARK, pcAsideMark, pcAsideOf, pcObsoleteGrantMarks, pcOwningClassId, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
+  isPcBranchChoice, pcChoiceBranch, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { PC_SPELL_POOL, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import {
   pcHoldsTraining, pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory,
 } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { findAssignablePcOption, readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
-import { fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
+import { fetchListOptionIds, fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { samePcJson } from "./pcSheetModel.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
 import { linkScope, redactSelection, typedOrigin, type LinkScope } from "./pcSheetView.js";
@@ -129,6 +131,39 @@ function acquiredSpell({ spell }: SpellWithTags): Omit<PcSpell, "id" | "availabi
   };
 }
 
+/** Catalog payments belong to the accepted local spell copy. A normal build save can remove
+ * that copy or edit its notes, but cannot move the grant, redirect its use or raise its capacity. */
+function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
+  const owned = new Set(stored && pcTrainingOwners(stored).flatMap(owner => pcSpellMarks(owner.origin).map(mark => mark.id)));
+  const granted = new Map(stored?.spellSources.flatMap(source => source.spells.filter(spell => owned.has(spell.id))
+    .map(spell => [spell.id, { source, spell }] as const)));
+  const pools = stored?.pools.filter(pool => pool.id.startsWith(PC_SPELL_POOL)) ?? [];
+  const spellSources = build.spellSources.map((source, index) => {
+    const path = `build.spellSources.${index}`;
+    const spells = source.spells.map((spell, at) => {
+      const previous = granted.get(spell.id);
+      if (!previous) {
+        if (spell.freeUsePoolId?.startsWith(PC_SPELL_POOL)) throw buildIssue(`${path}.spells.${at}.freeUsePoolId`, "This use belongs to another spell.");
+        return spell;
+      }
+      const old = previous.source;
+      if (old.id !== source.id || old.classId !== source.classId || old.featureId !== source.featureId
+        || old.origin.catalogId !== source.origin.catalogId || spell.spellId !== previous.spell.spellId) {
+        throw buildIssue(`${path}.spells.${at}`, "A granted spell must stay on its own source.");
+      }
+      const { note, attackOverride, dcOverride } = spell;
+      return { ...previous.spell, note, attackOverride, dcOverride };
+    });
+    const held = stored?.spellSources.find(row => row.id === source.id);
+    if (!held || !held.spells.some(spell => owned.has(spell.id))) return { ...source, spells };
+    return { ...source, spells, ability: held.ability, ritualFromSpellbook: held.ritualFromSpellbook };
+  });
+  for (const pool of build.pools) {
+    if (pool.id.startsWith(PC_SPELL_POOL) && !pools.some(row => row.id === pool.id)) throw buildIssue("build.pools", "This use is assigned by a spell grant.");
+  }
+  return { ...build, spellSources, pools: [...build.pools.filter(pool => !pool.id.startsWith(PC_SPELL_POOL)), ...pools] };
+}
+
 /** Linked picks get server-owned keys (`pick-<n>`), so a redacted pick never shows its target's ID. */
 function withPickKeys(selections: PcFeatureChoiceSelection[]): PcFeatureChoiceSelection[] {
   const used = new Set(selections.map(selection => selection.key).filter(key => key !== ""));
@@ -170,14 +205,20 @@ function withOwnedRules(entry: PcClass, previous: PcClass | undefined): PcClass 
   };
   const spellcasting = block("spellcasting", entry.origin, previous?.origin);
   const subclassSpellcasting = block("subclassSpellcasting", entry.subclass, previous?.subclass);
-  const arcaneRecovery = entry.origin.catalogId === undefined ? entry.rules?.arcaneRecovery
-    : previous?.origin.catalogId === entry.origin.catalogId && previous.rules?.arcaneRecovery;
+  // The class's own capabilities (Arcane Recovery, Unarmored Movement) follow the class block.
+  const capability = <K extends "arcaneRecovery" | "unarmoredMovementByLevel">(key: K) => entry.origin.catalogId === undefined ? entry.rules?.[key]
+    : previous?.origin.catalogId === entry.origin.catalogId ? previous.rules?.[key] : undefined;
+  const arcaneRecovery = capability("arcaneRecovery");
+  const unarmoredMovementByLevel = capability("unarmoredMovementByLevel");
   const ruled = entry.origin.catalogId === undefined ? entry.rules !== undefined
     : previous?.origin.catalogId === entry.origin.catalogId && previous.rules !== undefined;
   const next = { ...entry };
   delete next.rules;
   return ruled || subclassSpellcasting
-    ? { ...next, rules: { ...(spellcasting ? { spellcasting } : {}), ...(subclassSpellcasting ? { subclassSpellcasting } : {}), ...(arcaneRecovery ? { arcaneRecovery } : {}) } }
+    ? { ...next, rules: {
+      ...(spellcasting ? { spellcasting } : {}), ...(subclassSpellcasting ? { subclassSpellcasting } : {}), ...(arcaneRecovery ? { arcaneRecovery } : {}),
+      ...(unarmoredMovementByLevel ? { unarmoredMovementByLevel } : {}),
+    } }
     : next;
 }
 
@@ -201,6 +242,29 @@ function withOwnedScaling(pool: PcPoolDefinition, previous: PcPoolDefinition | u
     ...next, ...(held?.resourceKey !== undefined ? { resourceKey: held.resourceKey } : {}),
     ...(pool.scaling && held?.scaling ? { scaling: held.scaling } : {}),
   };
+}
+
+/**
+ * `custom` with an `aside.` mark on its background for each package pick the stored build owned and Another feat, turned
+ * on by this save for the same background, displaced (17-R1–R3): the slot and the exact target, the only evidence a
+ * later reset restores from (`BuildResolver.restoredPackageFeat`). A copy the player edited stays theirs and is no pick.
+ * Only a copy `before` (the build the customization ran on) still held is displaced: one the save removed directly was
+ * released (`withoutLostPackages`, 17-R5).
+ */
+function withAsidePicks(
+  stored: PcBuild | null, before: PcBuild, custom: { build: PcBuild; entity: PcAcquireEntity },
+): { build: PcBuild; entity: PcAcquireEntity } {
+  const background = custom.build.background;
+  if (background?.catalogId === undefined || stored?.background?.catalogId !== background.catalogId) return custom;
+  if (background.custom?.feat === undefined || stored.background.custom?.feat !== undefined) return custom;
+  const left = new Set(custom.build.features.map(feature => feature.id));
+  const held = new Set(before.features.map(feature => feature.id));
+  const marks = stored.features.flatMap(feature => feature.from?.ref === "background" && feature.source.catalogId !== undefined
+    && held.has(feature.id) && !left.has(feature.id)
+    ? [pcAsideMark(feature.from.choice, feature.source.catalogId)] : []);
+  if (marks.length === 0) return custom;
+  const applied = [...new Set([...background.applied ?? [], ...marks])];
+  return { ...custom, build: { ...custom.build, background: { ...background, applied } } };
 }
 
 /**
@@ -356,7 +420,7 @@ export class BuildResolver {
     await this.typedMarks(resolved, held, path);
     // A newly linked one holds its option's attunement limit at once, request or not (15-R1).
     const detail = held ? null : await this.option(catalogId);
-    return { ...detail ? pcWithAttunementMark(resolved, detail) : resolved, catalogId, choices: held?.catalogId !== undefined ? held.choices : [] };
+    return { ...detail ? pcWithOptionMarks(resolved, detail) : resolved, catalogId, choices: held?.catalogId !== undefined ? held.choices : [] };
   }
 
   /**
@@ -403,7 +467,69 @@ export class BuildResolver {
     if (short) throw buildIssue(`build.background.custom.${short.part}`, short.message);
     // A skill or tool the build's other sources still give stays when a part goes (p4e-R3): they are read only then.
     const others = pcBackgroundCustomTakes(stored, state.build) ? await this.otherGrants(state.build) : NO_OTHER_GRANTS;
-    return applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined, others);
+    const applied = applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined, others);
+    return this.restoredPackageFeat(stored, withAsidePicks(stored, state.build, applied));
+  }
+
+  /**
+   * The same background giving up its Another feat (switched off, or Reset to standard) takes back here exactly the
+   * package picks it set aside (13-F003, 17-R1–R3): each `aside.` mark the server wrote from the owned copy Another feat
+   * displaced names its slot and target. The client's restore line is built from the player's catalog, which leaves out a
+   * feat the campaign hides now, and it carries no explicit pick's answer. A pick is restored only while the package
+   * that slot belongs to is still selected, its stored answer (if any) still names the target and the catalog still offers
+   * that target there, read with every target as its removal is (14b-R12). A fixed grant, a retargeted slot or anything
+   * without a mark is left to the normal visible acquisition. A restore line the save also sends finds the copy held, so
+   * one is kept. The marks go once Another feat does. Nothing of the option reaches the viewer but the saved feature.
+   */
+  private async restoredPackageFeat(
+    stored: PcBuild | null, state: { build: PcBuild; entity: PcAcquireEntity },
+  ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+    const background = state.build.background;
+    const catalogId = background?.catalogId;
+    if (catalogId === undefined || stored?.background?.catalogId !== catalogId) return state;
+    if (stored.background.custom?.feat === undefined || background?.custom?.feat !== undefined) return state;
+    const aside = (background?.applied ?? []).flatMap(mark => pcAsideOf(mark) ?? []);
+    if (aside.length === 0) return state;
+    const applied = (background?.applied ?? []).filter(mark => !mark.startsWith(PC_ASIDE_MARK));
+    const kept: PcBuildOrigin = { ...background!, applied };
+    if (applied.length === 0) delete kept.applied;
+    const cleared = { ...state, build: { ...state.build, background: kept } };
+    const held = await this.ownedDetail(catalogId);
+    if (!held) return cleared;
+    // A pick whose target the campaign hides now is still the package's: its choice is read with every target.
+    const whole: PcCatalogOptionDetail = { ...held, choices: held.choices.map(choice => "options" in choice
+      ? { ...choice, options: choice.options.map(({ hidden: _hidden, ...target }) => target) } as PcCatalogChoice : choice) };
+    const answers = kept.choices ?? [];
+    const selected = pcSelectedBranches(whole, [], answers);
+    const evidenced = new Map<string, PcCatalogChoice>();
+    for (const { key, id } of aside) {
+      const choice = whole.choices.find(entry => entry.key === key);
+      if (!choice?.branch || selected.get(choice.branch.groupId) !== choice.branch.alternativeId) continue;
+      // An explicit pick is still the stored answer of its slot; an automatic one (no answer) only a listed target.
+      const answer = answers.find(entry => entry.key === key);
+      if (answer ? !answer.selections.some(pick => pick.catalogId === id) : !("options" in choice)) continue;
+      if ("options" in choice ? !choice.options.some(target => target.id === id) : choice.kind !== "feat" && choice.kind !== "optionalFeature") continue;
+      evidenced.set(`${catalogId}:feature:choice.${key}.${id}`, choice);
+    }
+    if (evidenced.size === 0) return cleared;
+    // The stored answers replay an explicit pick; an automatic one is the slot's only target.
+    const context = { build: cleared.build, entity: cleared.entity, characterLevel: Math.max(1, pcTotalLevel(cleared.build)), selections: answers };
+    const lines = resolveAcquirePlan(whole, context).lines.filter(line => evidenced.has(line.key) && line.apply?.kind === "feature" && !line.alreadyPresent);
+    const options = new Map<number, PcCatalogOptionDetail>();
+    for (const { key, apply } of lines) {
+      const detail = apply?.kind === "feature" ? await this.ownedDetail(apply.optionId) : null;
+      // A filtered slot still takes its target as the catalog stands, as a new pick of it would (`choice` above).
+      const choice = evidenced.get(key);
+      const fits = detail !== null && (!choice || "options" in choice || choice.kind !== "feat" && choice.kind !== "optionalFeature"
+        || (detail.kind === choice.kind && (choice.filter.families.length === 0 || (detail.families ?? []).some(family => choice.filter.families.includes(family)))
+          && (!choice.filter.sources?.length || choice.filter.sources.includes(detail.source))));
+      if (detail && fits) options.set(detail.id, detail);
+    }
+    const restored = lines.filter(({ apply }) => apply?.kind === "feature" && options.has(apply.optionId));
+    if (restored.length === 0) return cleared;
+    return applyAcquireLines(whole, context, restored, {
+      options, spells: new Map(), recordAwards: true, newId: prefix => `${prefix}-${randomUUID()}`, stored: this.stored,
+    });
   }
 
   /** What the build's held sources other than its background give in skills and tools (`pcOtherGrants`). */
@@ -611,6 +737,8 @@ export class BuildResolver {
         if (!hidden) judged.push(selection);
       }
       const definition = pcChoiceDefinition(detail, choice.key);
+      const branch = definition && pcChoiceBranch(detail, definition);
+      const inactive = branch && pcSelectedBranches(detail, stored).get(branch.groupId) !== branch.alternativeId;
       const fit = async (selections: PcFeatureChoiceSelection[]) => {
         try {
           await this.choice(definition!, { ...choice, selections }, undefined, choice.key, detail);
@@ -623,9 +751,10 @@ export class BuildResolver {
       // The picks that stay: all when the answer fits or cannot be judged, the fitting ones of a training answer, else none.
       const hidden = judged.length < choice.selections.length;
       let keep: PcFeatureChoiceSelection[] | undefined;
-      if (!definition) keep = hidden ? choice.selections : undefined;
+      if (inactive || (definition?.kind === "spell" && definition.mode === "expanded")) keep = undefined;
+      else if (!definition) keep = hidden ? choice.selections : undefined;
       else if ((judged.length === 0 && hidden) || await fit(judged)) keep = choice.selections;
-      else if (TRAINING_CHOICES.includes(definition.kind)) {
+      else if (TRAINING_CHOICES.includes(definition.kind) || definition.kind === "spell") {
         const kept: PcFeatureChoiceSelection[] = [];
         for (const selection of judged) if (await fit([...kept, selection])) kept.push(selection);
         if (kept.length > 0 || hidden) keep = choice.selections.filter(selection => !judged.includes(selection) || kept.includes(selection));
@@ -643,6 +772,98 @@ export class BuildResolver {
       });
     }
     return { choices, issues, dropped };
+  }
+
+  /** Level stops identify new class picks by compendium ID. Resolve each once on this class's
+   * own list, at the class level reached by that record, independently of feature copies. */
+  async levelSpells(input: PcBuild, entity: PcAcquireEntity): Promise<PcBuild> {
+    let build = input;
+    const previous = this.stored;
+    const known = new Set(previous?.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
+    const viewer = { isGm: false, campaignId: this.viewer.campaignId };
+    for (const entry of input.classes) {
+      const { spellcasting, subclassSpellcasting } = entry.rules ?? {};
+      const list = spellcasting && spellcasting.progression !== "none" ? entry.origin : entry.subclass;
+      const records = input.levels?.filter(row => row.classId === entry.id) ?? [];
+      const old = previous?.levels?.filter(row => row.classId === entry.id) ?? [];
+      const source = input.spellSources.find(row => row.classId === entry.id && !row.featureId);
+      const held = previous?.spellSources.find(row => row.classId === entry.id && !row.featureId);
+      const added = new Map<string, PcSpell>();
+      const marks: string[] = [];
+      const heldSpells = [...held?.spells ?? []];
+      for (const [index, record] of records.entries()) {
+        const path = `build.levels.${record.level - 1}.spells`;
+        const earlier = old.find(row => row.level === record.level);
+        if (earlier && (spellcasting || subclassSpellcasting) && list?.catalogId) {
+          if (!samePcJson(earlier.spells, record.spells)) throw buildIssue(path, "A saved level cannot acquire new spells.");
+          continue;
+        }
+        if (!record.spells.length) continue;
+        if (!spellcasting && !subclassSpellcasting) {
+          if (entry.origin.catalogId && (await this.option(entry.origin.catalogId))?.metadata.spellcasting) {
+            throw buildIssue(path, "Acquire the class's casting rules first.");
+          }
+          continue;
+        }
+        if (!list?.catalogId) continue; // A class written by hand keeps its manual list.
+        if (!source || (held && source.id !== held.id) || (source.origin.catalogId !== entry.origin.catalogId && source.origin.catalogId !== list.catalogId)
+          || input.spellSources.filter(row => row.classId === entry.id && !row.featureId).length !== 1) {
+          throw buildIssue(path, "Choose spells on the class's own source.");
+        }
+        const level = index + 1;
+        const casting = classCasting({ ...entry, level });
+        const fixed = new Map(casting.fixed?.unlocks.filter(row => row.level === level).map(row => [row.spellLevel, row.count]));
+        let cantrips = (casting.cantripLimit ?? 0) - heldSpells.filter(spell => spell.level === 0).length;
+        const modifiers = Object.fromEntries(Object.entries(entity.abilityScores).map(([key, score]) => [key, Math.floor((score - 10) / 2)])) as Record<PcAbility, number>;
+        let ordinary = casting.book?.additions ?? (casting.preparedLimit(modifiers) ?? 0)
+          - heldSpells.filter(spell => spell.level > 0 && spell.availability !== "alwaysPrepared" && spell.withSlot !== false).length;
+        for (const [at, spellId] of record.spells.entries()) {
+          const invalid = () => buildIssue(`${path}.${at}`, "This spell is not available for this class level.");
+          const [pick, ...duplicates] = source.spells.filter(spell => spell.spellId === spellId);
+          if (!pick || duplicates.length || known.has(pick.id) || heldSpells.some(spell => spell.spellId === spellId)
+            || pcTrainingOwners(input).some(owner => pcSpellMarks(owner.origin).some(mark => mark.id === pick.id))) throw invalid();
+          const found = await this.spell(spellId);
+          if (!found || found.spell.level !== pick.level || !(await fetchListOptionIds(this.connection, viewer, { spellId })).includes(list.catalogId)) throw invalid();
+          const rank = found.spell.level;
+          const special = pick.availability === "alwaysPrepared" || pick.withSlot === false;
+          if (special) {
+            const remaining = fixed.get(rank) ?? 0;
+            if (!remaining || pick.availability !== "alwaysPrepared" || pick.withSlot !== false) throw invalid();
+            fixed.set(rank, remaining - 1);
+          } else if (rank === 0) {
+            if (--cantrips < 0) throw invalid();
+          } else if (--ordinary < 0 || rank > casting.maxSpellLevel || (casting.book && !casting.book.allowLowerLevels && rank < casting.maxSpellLevel)) {
+            throw invalid();
+          }
+          const spell: PcSpell = {
+            ...acquiredSpell(found), id: pick.id,
+            availability: special ? "alwaysPrepared" : rank === 0 || (casting.knowsSpells && !casting.book) ? "learned" : "preparable",
+            ...(casting.book && rank > 0 && !special ? { inSpellbook: true } : {}),
+          };
+          if (special) {
+            const pool = pcSpellPool(`class:${entry.id}`, source.origin, spell, `fixed.${level}`)!;
+            build = pcWithSpellPool(build, pool);
+            spell.withSlot = false;
+            spell.freeUsePoolId = pool.id;
+          }
+          marks.push(pcSpellMark(spell.id, special ? "fixed" : "level", level, "classLevel"));
+          added.set(spell.id, spell);
+          heldSpells.push(spell);
+        }
+      }
+      if (!source || !marks.length) continue;
+      build = {
+        ...build,
+        classes: build.classes.map(row => row !== entry ? row : {
+          ...entry, origin: { ...entry.origin, applied: [...entry.origin.applied ?? [], ...marks] },
+        }),
+        spellSources: build.spellSources.map(row => row !== source ? row : {
+          ...source, ...(classCasting(entry).book ? { ritualFromSpellbook: true } : {}),
+          spells: source.spells.map(spell => added.get(spell.id) ?? spell),
+        }),
+      };
+    }
+    return build;
   }
 
   private spell(id: number): Promise<SpellWithTags | null> {
@@ -739,7 +960,8 @@ export class BuildResolver {
       // An answer belongs to the package its group selects, as merged with the stored answers: a pick of another is refused (14b).
       const selected = pcSelectedBranches(option, selections, stored);
       const stray = selections.findIndex(answer => {
-        const branch = option.choices.find(choice => choice.key === answer.key)?.branch;
+        const choice = option.choices.find(choice => choice.key === answer.key);
+        const branch = choice && pcChoiceBranch(option, choice);
         return branch !== undefined && selected.get(branch.groupId) !== branch.alternativeId;
       });
       if (stray >= 0) {
@@ -841,6 +1063,15 @@ export class BuildResolver {
     }
 
     const added = lines.filter(line => confirmed.has(line.key) && !line.alreadyPresent);
+    if (added.some(line => line.kind === "spell" || line.kind === "spellSource")) {
+      const feature = build.features.find(candidate => `feature:${candidate.id}` === owner);
+      if (feature?.classId && classId && feature.classId !== classId) throw issue("classId", "Choose the feature's owning class.");
+      const caster = build.classes.find(candidate => candidate.id === (feature?.classId ?? classId));
+      if (CLASS_OPTION_KINDS.includes(option.kind) && option.parent && caster
+        && option.parent.id !== caster.origin.catalogId && option.parent.id !== caster.subclass?.catalogId) {
+        throw issue("classId", "This spell grant belongs to another class.");
+      }
+    }
     // Taking a package pick's target replaces the owner's other copies of that pick, by the accepted line and its
     // choice, whether or not the request repeats the answer (Q54).
     const accepted = isPcBuildOriginRef(owner) ? this.acceptedPicks(option, lines, added) : new Map<string, Set<number>>();
@@ -859,7 +1090,8 @@ export class BuildResolver {
         const { spell } = apply;
         const id = spell.spellId ?? (await this.findSpells([spell]))(spell);
         const found = id === undefined ? null : await this.spell(id);
-        if (!found) throw issue(at, `${spell.name} is not available.`);
+        const choice = option.choices.find(choice => choice.key === spell.choice);
+        if (!found || (choice?.kind === "spell" && !spellFits(choice.filter, found))) throw issue(at, "The spell is not available.");
         spells.set(key, acquiredSpell(found));
       }
     }
@@ -930,11 +1162,17 @@ export class BuildResolver {
    * a substitute not asked for, a fabricated key. `taken`: the stored answers, already judged when they were taken.
    */
   private refuseUnmade(
-    option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[], taken: readonly PcFeatureChoice[], lines: readonly { key: string }[],
+    option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[], taken: readonly PcFeatureChoice[], lines: readonly PcAcquireLine[],
     at: (choice: number, pick: number) => string,
   ): void {
     for (const [c, answer] of answers.entries()) {
       const definition = option.choices.find(choice => choice.key === answer.key);
+      if (definition?.kind === "spell" && !definition.filter.known) {
+        const invalid = answer.selections.findIndex(pick => !taken.some(old => old.key === answer.key && old.selections.some(selected => selected.spellId === pick.spellId))
+          && !lines.some(({ apply }) => apply?.kind === "spell" && apply.spell.choice === answer.key && apply.spell.spellId === pick.spellId));
+        if (invalid >= 0) throw buildIssue(at(c, invalid), "This spell is not available for this package or level.");
+        continue;
+      }
       if (!definition || !TRAINING_CHOICES.includes(definition.kind)) continue;
       const accepted = new Set(taken.find(choice => choice.key === answer.key)?.selections.map(pick => pick.key));
       const made = (pick: PcFeatureChoiceSelection) => accepted.has(pick.key) || lines.some(line => line.key.endsWith(`:choice.${answer.key}.${pick.key}`)
@@ -1256,7 +1494,14 @@ export class BuildResolver {
     }
     const features = [];
     for (const [index, feature] of build.features.entries()) {
-      features.push(await this.feature(feature, byId(stored?.features, feature.id), `build.features.${index}`, entity));
+      const previous = byId(stored?.features, feature.id);
+      const resolved = await this.feature(feature, previous, `build.features.${index}`, entity);
+      // A Compendium add with its own class (none named) and no acquire request of its own follows the one class holding its
+      // parent, as an acquisition records it, so its costs link that class's pools (13-F001).
+      const catalogId = resolved.source.catalogId;
+      const detail = resolved.classId === undefined && catalogId !== undefined && previous?.source.catalogId !== catalogId ? await this.option(catalogId) : null;
+      const classId = detail ? pcOwningClassId(detail, { ...build, classes }) : undefined;
+      features.push(classId ? { ...resolved, classId } : resolved);
     }
     const spellSources = [];
     for (const [index, source] of build.spellSources.entries()) {
@@ -1297,6 +1542,7 @@ export class BuildResolver {
         resolved = pcWithoutLostAwards(stored, resolved, hidden, options);
       }
     }
+    resolved = withStoredSpells(resolved, stored);
     // A feature acquired for a choice no longer answers it once that origin goes or links another option.
     const kept = (ref: NonNullable<PcFeature["from"]>["ref"]) => {
       const now = pcOriginAt(resolved, ref)?.catalogId;
@@ -1319,8 +1565,9 @@ export class BuildResolver {
    * A package whose own pick the save gave up reopens its question (14b-R11, Q53): a feat the selected alternative made by
    * itself (no stored answer, `from` its choice) that the build no longer holds takes the owner's `branch.<groupId>` answer
    * with it, as a lost pick reopens its choice (10r7-R1). The owner's other answers and marks stay (Q39). Not while a
-   * custom part stands in for the pick (Another feat keeps the standard answer for Reset), nor when the save selects
-   * another alternative.
+   * stored custom part stands in for the pick (Another feat keeps the standard answer for Reset), nor when the save selects
+   * another alternative. A copy the save removes itself while turning Another feat on is released as well: the custom part
+   * displaces only what it finds held (17-R5).
    */
   private async withoutLostPackages(stored: PcBuild, build: PcBuild): Promise<PcBuild> {
     let next = build;
@@ -1333,7 +1580,8 @@ export class BuildResolver {
       const choice = option?.choices.find(entry => entry.key === from.choice);
       const branch = choice?.branch;
       if (!choice || !branch || !("options" in choice) || answers.some(answer => answer.key === choice.key)) continue;
-      if (origin.custom && pcReplacedByCustom(choice, origin.custom)) continue;
+      const was = pcOriginAt(stored, from.ref) as PcBuildOrigin | undefined;
+      if (was?.custom && pcReplacedByCustom(choice, was.custom)) continue;
       const key = `branch.${branch.groupId}`;
       if (answers.find(answer => answer.key === key)?.selections[0]?.key !== branch.alternativeId) continue;
       next = pcWithoutOriginAnswers(next, from.ref, new Set([key]));

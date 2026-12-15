@@ -1,8 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcFeature, PcFeatureChoice, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -418,5 +418,150 @@ describe("training substitutes by owner and by trigger", () => {
       expect(lute.queryByText(/needs review/)).not.toBeInTheDocument();
       expect(lute.getByRole("button", { name: /^Fife/ })).toBeEnabled();
     });
+  });
+});
+
+// ─── 12-R4, R5: a held spell-package feat, edited in both held editors ──────────────────────────────────
+
+describe("a held feat with alternative spell packages (12-R4, R5)", () => {
+  const pkg = (id: string) => ({ groupId: "spell-package", alternativeId: id });
+  const pick = (id: string, key: string, level: number, gate?: number): PcCatalogChoice => ({
+    kind: "spell", key, label: `Level ${level} spell`, count: 1, filter: { levels: [level], classes: ["Wizard"] }, mode: "known", branch: pkg(id), spellGrant: { groupId: id },
+    ...(gate !== undefined ? { level: gate } : {}),
+  });
+  const studied: PcCatalogOptionDetail = {
+    id: 1800, kind: "feat", name: "Studied Initiate", source: "XPHB", origin: "imported", sections: [{ text: "Two traditions." }], references: [],
+    metadata: {
+      groups: [{ id: "spell-package", label: "Spell package", alternatives: [{ id: "spells-1", label: "Spell package 1" }, { id: "spells-2", label: "Spell package 2" }] }],
+      spellGroups: [{ id: "spells-1", label: "Spell package 1", branch: pkg("spells-1") }, { id: "spells-2", label: "Spell package 2", branch: pkg("spells-2") }],
+    },
+    choices: [
+      pick("spells-1", "spells-1-known-1", 1), pick("spells-1", "spells-1-late", 2, 9), pick("spells-2", "spells-2-known-1", 2),
+      { kind: "manual", key: "motto", label: "Motto", text: "Write one." },
+    ],
+  };
+  const FEAT = "feature-studied" as PcFeatureId;
+  const answer = (id: string): PcFeatureChoice => ({ key: "branch.spell-package", selections: [{ key: id, label: id === "spells-1" ? "Spell package 1" : "Spell package 2" }] });
+  const spell = (key: string, name: string, spellId: number): PcFeatureChoice => ({ key, selections: [{ key: `new-spell-${spellId}`, label: name, spellId }] });
+  const motto: PcFeatureChoice = { key: "motto", selections: [{ key: "manual", label: "Keep going" }] };
+  const held = (choices: PcFeatureChoice[]): PcSheet => reprojectSheet(nerisVoss, { build: {
+    ...nerisVoss.build,
+    features: [...nerisVoss.build.features, { id: FEAT, name: "Studied Initiate", source: { name: "Studied Initiate", book: "XPHB", catalogId: studied.id }, category: "feat", choices, paragraphs: [] }],
+  } });
+  function render(sheet: PcSheet) {
+    const catalog = createFakeCatalog({ options: [studied] });
+    const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={FEAT} /></PcCatalogAdapterContext.Provider>, { sheet });
+    return { recorder, saved: () => recorder.saves.at(-1)! };
+  }
+  const openChoices = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    return within(await screen.findByRole("form", { name: "Edit choices for Studied Initiate" }));
+  };
+  const sentKeys = (save: { acquire?: readonly { keys: readonly string[] }[] }) => save.acquire?.flatMap(request => request.keys) ?? [];
+
+  test("a replaced pick is acquired in the same save and the unrelated answer is kept; a pick of a level not reached is not offered", async () => {
+    const user = userEvent.setup();
+    const { saved } = render(held([answer("spells-1"), spell("spells-1-known-1", "Magic Missile", 103), motto]));
+    const form = await openChoices(user);
+    expect(form.getByRole("button", { name: "Spell package 1" })).toHaveAttribute("aria-pressed", "true");
+    expect(form.queryByRole("group", { name: /Level 2 spell/ })).toBeNull();
+    await user.click(form.getByRole("checkbox", { name: "Magic Missile" }));
+    await user.click(form.getByRole("checkbox", { name: "Shield" }));
+    await user.click(form.getByRole("button", { name: "Save choices" }));
+    await waitFor(() => expect(screen.queryByRole("form", { name: /Edit choices/ })).toBeNull());
+    const { build, acquire } = saved();
+    expect(build.features.find(entry => entry.id === FEAT)!.choices.map(choice => [choice.key, choice.selections[0].label])).toEqual([
+      ["branch.spell-package", "Spell package 1"], ["spells-1-known-1", "Shield"], ["motto", "Keep going"],
+    ]);
+    expect(sentKeys({ acquire }).filter(key => key.includes(":spell:"))).toHaveLength(1);
+    expect(acquire?.[0]).toMatchObject({ optionId: studied.id, featureId: FEAT, selections: [{ key: "spells-1-known-1" }] });
+  });
+
+  test("switching package leaves nothing of the first behind and acquires only the second's pick", async () => {
+    const user = userEvent.setup();
+    const { saved } = render(held([answer("spells-1"), spell("spells-1-known-1", "Magic Missile", 103), motto]));
+    const form = await openChoices(user);
+    await user.click(form.getByRole("button", { name: "Spell package 2" }));
+    expect(form.queryByRole("checkbox", { name: "Magic Missile" })).toBeNull();
+    await user.click(form.getByRole("checkbox", { name: "Misty Step" }));
+    await user.click(form.getByRole("button", { name: "Save choices" }));
+    await waitFor(() => expect(screen.queryByRole("form", { name: /Edit choices/ })).toBeNull());
+    const { build, acquire } = saved();
+    expect(build.features.find(entry => entry.id === FEAT)!.choices.map(choice => choice.key)).toEqual(["branch.spell-package", "motto", "spells-2-known-1"]);
+    expect(JSON.stringify(acquire)).not.toContain("spells-1");
+    expect(acquire?.[0].selections?.map(choice => choice.key)).toEqual(["branch.spell-package", "spells-2-known-1"]);
+    expect(sentKeys({ acquire }).filter(key => key.includes(":spell:"))).toHaveLength(1);
+  });
+
+  test("an unanswered package asks its question first and no pick before it", async () => {
+    const user = userEvent.setup();
+    render(held([]));
+    const form = await openChoices(user);
+    expect(form.getByRole("button", { name: "Spell package 1" })).toBeVisible();
+    expect(form.queryByRole("checkbox", { name: "Shield" })).toBeNull();
+    await user.click(form.getByRole("button", { name: "Spell package 2" }));
+    expect(await form.findByRole("checkbox", { name: "Misty Step" })).toBeVisible();
+  });
+
+  test("Edit feature saves the same replacement with its acquisition", async () => {
+    const user = userEvent.setup();
+    const { saved } = render(held([answer("spells-1"), spell("spells-1-known-1", "Magic Missile", 103), motto]));
+    const dialog = await open(user);
+    await user.click(dialog.getByRole("button", { name: "Edit choices" }));
+    await user.click(dialog.getByRole("button", { name: "Spell package 2" }));
+    await user.click(await dialog.findByRole("checkbox", { name: "Misty Step" }));
+    await user.click(dialog.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const { build, acquire } = saved();
+    expect(build.features.find(entry => entry.id === FEAT)!.choices.map(choice => choice.key)).toEqual(["branch.spell-package", "motto", "spells-2-known-1"]);
+    expect(sentKeys({ acquire }).filter(key => key.includes(":spell:"))).toHaveLength(1);
+  });
+});
+
+describe("a held ability award changed to overlap its old distribution (12-R7)", () => {
+  const values = ["str", "dex", "con"].map(value => ({ value, label: value.toUpperCase() }));
+  const boost: PcCatalogOptionDetail = {
+    id: 1900, kind: "feat", name: "Keen Body", source: "XPHB", origin: "imported", sections: [{ text: "Grow." }], references: [], metadata: {},
+    choices: [{ kind: "weightedAbility", key: "boost", label: "Increase", distributions: [[2], [1, 1]], values, ceiling: 20 }],
+  };
+  const FEAT = "feature-keen" as PcFeatureId;
+  const saved = (keys: string[]): PcFeatureChoice => ({ key: "boost", selections: keys.map(key => ({ key, label: key.toUpperCase() })) });
+  const sheet = (): PcSheet => reprojectSheet(nerisVoss, { build: {
+    ...nerisVoss.build,
+    features: [...nerisVoss.build.features, { id: FEAT, name: "Keen Body", source: { name: "Keen Body", book: "XPHB", catalogId: boost.id, applied: ["choice.boost.dex"] }, category: "feat", choices: [saved(["dex"])], paragraphs: [] }],
+  } });
+  const tile = (scope: ReturnType<typeof within>, name: string) => scope.getByRole("button", { name: new RegExp(`^${name}`) });
+
+  async function change(user: ReturnType<typeof userEvent.setup>, scope: ReturnType<typeof within>, save: string) {
+    await user.click(await scope.findByRole("button", { name: "+1 / +1" }));
+    await user.click(tile(scope, "DEX"));
+    await user.click(tile(scope, "CON"));
+    await user.click(scope.getByRole("button", { name: save }));
+  }
+  const expectWhole = (acquire: readonly { keys: readonly string[] }[] | undefined) => {
+    expect(acquire?.flatMap(request => request.keys).sort()).toEqual(["1900:abilityIncrease:choice.boost.con", "1900:abilityIncrease:choice.boost.dex"]);
+  };
+
+  test("Edit choices confirms every key of the new award, the point that stays included", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options: [boost] });
+    const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={FEAT} /></PcCatalogAdapterContext.Provider>, { sheet: sheet() });
+    await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    await change(user, within(await screen.findByRole("form", { name: "Edit choices for Keen Body" })), "Save choices");
+    await waitFor(() => expect(recorder.saves.length).toBe(1));
+    expectWhole(recorder.saves[0].acquire);
+    expect(recorder.saves[0].build.features.find(entry => entry.id === FEAT)!.choices[0].selections.map(pick => pick.key)).toEqual(["dex", "con"]);
+  });
+
+  test("Edit feature sends the same whole award", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options: [boost] });
+    const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={FEAT} /></PcCatalogAdapterContext.Provider>, { sheet: sheet() });
+    await user.click(await screen.findByRole("button", { name: "Edit feature" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Edit choices" }));
+    await change(user, dialog, "Save changes");
+    await waitFor(() => expect(recorder.saves.length).toBe(1));
+    expectWhole(recorder.saves[0].acquire);
   });
 });

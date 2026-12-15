@@ -5,13 +5,14 @@ import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeature
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
   applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
-  pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
+  pcReconcileSpellGrants, pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
   pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
   pcFeatureChoiceAnswered, pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks, pcWithShareMarks,
+  pcCatalogOrigin, pcOwningClassId, pcWithFeatureMarks,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
-import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, validatePcBuild } from "./pcSheet.js";
+import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, reconcilePcPlayState, validatePcBuild } from "./pcSheet.js";
 import { pcWithoutReleasedTraining } from "./pcChangePlan.js";
 
 const entity: DnD5eEntityDetails = {
@@ -52,7 +53,7 @@ function acquire(detail: PcCatalogOptionDetail, build: PcBuild, context: Partial
   let next = 0;
   return applyAcquireLines(detail, { ...input, entity: input.entity ?? entity }, lines.filter(line => include(line.key)), {
     options: new Map([detail, runes, ward, strike].map(entry => [entry.id, entry])),
-    spells: new Map(lines.filter(line => line.kind === "spell").map(line => [line.key, { name: line.label, level: 1 }])),
+    spells: new Map(lines.filter(line => line.kind === "spell").map(line => [line.key, { name: line.label, level: 1, ...(line.apply?.kind === "spell" && line.apply.spell.spellId ? { spellId: line.apply.spell.spellId } : {}) }])),
     newId: prefix => `${prefix}-${build.features.length}-${next += 1}`,
   });
 }
@@ -1737,23 +1738,54 @@ describe("defenses and sense benefits", () => {
     expect(take("force").entity.resistances).toBeUndefined();
   });
 
-  test("Planar Infusion makes one branch answer determine both resistance and cantrip", () => {
+  describe("Scion's Planar Infusion", () => {
+    const planes = [{ id: "the-outlands", label: "The Outlands" }, { id: "evil-outer-plane", label: "Evil Outer Plane" }];
+    const spellGroups = planes.map(({ id, label }) => ({
+      id: `cantrip-${id}`, label, branch: { groupId: "planar-infusion", alternativeId: id }, abilityChoiceKey: `spellcasting-ability-cantrip-${id}`,
+    }));
     const scion = option(1703, "feat", "Scion of the Outer Planes", { metadata: {
-      groups: [{ id: "planar-infusion", label: "Plane", alternatives: [{ id: "the-outlands", label: "The Outlands" }, { id: "evil-outer-plane", label: "Evil Outer Plane" }] }],
+      groups: [{ id: "planar-infusion", label: "Plane", alternatives: planes }],
       defenses: [
-        { category: "resistances", value: "psychic", branch: { groupId: "planar-infusion", alternativeId: "the-outlands" } },
-        { category: "resistances", value: "necrotic", branch: { groupId: "planar-infusion", alternativeId: "evil-outer-plane" } },
+        { category: "resistances", value: "psychic", branch: spellGroups[0].branch },
+        { category: "resistances", value: "necrotic", branch: spellGroups[1].branch },
       ],
-      spellGroups: [
-        { id: "a", label: "The Outlands", branch: { groupId: "planar-infusion", alternativeId: "the-outlands" } },
-        { id: "b", label: "Evil Outer Plane", branch: { groupId: "planar-infusion", alternativeId: "evil-outer-plane" } },
-      ],
-      spellSuggestions: [{ spellGrant: { groupId: "a" }, name: "Mage Hand", source: "PHB", mode: "known" },
-        { spellGrant: { groupId: "b" }, name: "Chill Touch", source: "PHB", mode: "known" }],
-    } });
-    const taken = acquire(scion, withClass(), { selections: [{ key: "branch.planar-infusion", selections: [{ key: "the-outlands", label: "The Outlands" }] }] });
-    expect(taken.entity.resistances).toEqual([{ damageType: "psychic" }]);
-    expect(taken.build.spellSources.flatMap(source => source.spells.map(spell => spell.name))).toEqual(["Mage Hand"]);
+      spellGroups,
+      spellSuggestions: [{ spellGrant: { groupId: "cantrip-the-outlands" }, name: "Mage Hand", source: "PHB", mode: "known" },
+        { spellGrant: { groupId: "cantrip-evil-outer-plane" }, name: "Chill Touch", source: "PHB", mode: "known" }],
+    }, choices: spellGroups.map(({ abilityChoiceKey, branch }) => ({
+      kind: "ability", key: abilityChoiceKey, label: "Spellcasting ability", count: 1, context: "spellcasting", branch,
+      values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }, { value: "cha", label: "Charisma" }],
+    })) });
+    const evil = { key: "branch.planar-infusion", selections: [{ key: "evil-outer-plane", label: "Evil Outer Plane" }] };
+    const wisdom = { key: "spellcasting-ability-cantrip-evil-outer-plane", selections: [{ key: "wis", label: "Wisdom" }] };
+
+    test("one branch answer determines both resistance and cantrip before the ability is chosen", () => {
+      const selections = [{ key: "branch.planar-infusion", selections: [{ key: "the-outlands", label: "The Outlands" }] }];
+      const taken = acquire(scion, withClass(), { selections });
+      expect(taken.entity.resistances).toEqual([{ damageType: "psychic" }]);
+      expect(taken.build.spellSources.flatMap(source => source.spells.map(spell => spell.name))).toEqual(["Mage Hand"]);
+    });
+
+    test("a non-first plane grants its resistance and cantrip with its chosen casting ability", () => {
+      const selections = [evil, wisdom];
+      const source = fresh(scion, withClass(), { selections }).find(line => line.kind === "spellSource");
+      expect(source).toBeDefined();
+      expect(source?.unticked).toBeUndefined();
+      const taken = acquire(scion, withClass(), { selections });
+      expect(taken.entity.resistances).toEqual([{ damageType: "necrotic" }]);
+      expect(taken.build.spellSources).toMatchObject([{ ability: "wis", spells: [{ name: "Chill Touch" }] }]);
+    });
+
+    test("an inactive plane cannot answer for the selected one, which can still be answered later", () => {
+      const selections = [evil, { key: "spellcasting-ability-cantrip-the-outlands", selections: [{ key: "int", label: "Intelligence" }] }];
+      expect(fresh(scion, withClass(), { selections }).find(line => line.kind === "spellSource")?.unticked).toBe("choice");
+      const { build } = acquire(scion, withClass(), { selections });
+      expect(build.spellSources[0]).not.toHaveProperty("ability");
+      const [feature] = build.features;
+      const held = { ...build, features: [{ ...feature, choices: [evil] }] };
+      const after = acquire(scion, held, { featureId: feature.id, selections: [wisdom] }, () => false);
+      expect(after.build.spellSources).toEqual([{ ...build.spellSources[0], ability: "wis" }]);
+    });
   });
 
   test("Keenness adds once to the best range and Stone Rune only describes its condition", () => {
@@ -2049,6 +2081,39 @@ describe("counters on the feature's own class", () => {
     expect(refreshPcOrigin(ambiguous, ref, consumer)!.features[0].poolIds ?? []).toEqual([]);
   });
 
+  test("13-F001: a held class feature added with its own class follows the sole class of its parent, so its cost links that pool; an ambiguous owner stays unlinked", () => {
+    const burst = option(855, "classFeature", "Rune Burst", { parent: runeguard, metadata: { consumes: [{ resourceKey: "runes", amount: 1 }] } });
+    const held = (build: PcBuild, patch: Partial<PcFeature> = {}): PcBuild => ({ ...build, features: [...build.features, {
+      id: "feature-burst" as PcFeatureId, name: burst.name, category: "class", source: pcWithFeatureMarks(pcCatalogOrigin(burst), burst), choices: [], paragraphs: [], ...patch,
+    }] });
+    const sole = acquire(runeguard, withClass(), { classId: ID }, key => key.includes(":pool:")).build;
+    expect(pcOwningClassId(burst, sole)).toBe(ID);
+    const linked = acquire(burst, held(sole), { featureId: "feature-burst" as PcFeatureId }).build;
+    expect(linked.features.at(-1)).toMatchObject({ classId: ID, poolIds: [sole.pools[0].id] });
+
+    const classes = [classOf(), classOf({ id: "second" as PcClassId })];
+    const two = acquire(runeguard, withClass(classes[0], { classes }), { classId: ID }, key => key.includes(":pool:")).build;
+    expect(pcOwningClassId(burst, two)).toBeUndefined();
+    const ambiguous = acquire(burst, held(two), { featureId: "feature-burst" as PcFeatureId }).build.features.at(-1);
+    expect(ambiguous?.classId).toBeUndefined();
+    expect(ambiguous?.poolIds ?? []).toEqual([]);
+    // Nothing to link: a feature without costs or counters is not given a class.
+    expect(pcOwningClassId({ ...burst, metadata: {} }, sole)).toBeUndefined();
+  });
+
+  test("13-F001: an explicit unlink of a feature added with its own class survives level-up, a refresh and a later acquisition", () => {
+    const burst = option(855, "classFeature", "Rune Burst", { parent: runeguard, metadata: { consumes: [{ resourceKey: "runes", amount: 1 }] } });
+    const first = acquire(runeguard, withClass(), { classId: ID }, key => key.includes(":pool:")).build;
+    const feature: PcFeature = { id: "feature-burst" as PcFeatureId, name: burst.name, category: "class", source: pcWithFeatureMarks(pcCatalogOrigin(burst), burst), choices: [], paragraphs: [] };
+    const linked = acquire(burst, { ...first, features: [feature] }, { featureId: feature.id }).build;
+    const untracked = detachRemovedClasses(linked, { ...linked, features: [{ ...linked.features[0], poolIds: [] }] }, entity);
+    expect(untracked.features[0].source.applied).toContain("unlinked.runes");
+    const levelled = refreshPcOrigin({ ...untracked, classes: [{ ...untracked.classes[0], level: 4 }] }, `class:${ID}`, runeguard)!;
+    expect(levelled.features[0].poolIds).toEqual([]);
+    expect(refreshPcOrigin(levelled, `feature:${feature.id}`, burst)!.features[0].poolIds).toEqual([]);
+    expect(acquire(burst, levelled, { featureId: feature.id }).build.features[0].poolIds).toEqual([]);
+  });
+
   test("an explicit unlink survives the class pool leaving and returning, while a new consumer can use it", () => {
     const consumer = option(851, "optionalFeature", "Channel", { metadata: { consumes: [{ resourceKey: "runes", amount: 1 }] } });
     const first = acquire(runeguard, withClass(), { classId: ID }, key => key.includes(":pool:")).build;
@@ -2078,5 +2143,228 @@ describe("counters on the feature's own class", () => {
     const after = refreshPcOrigin({ ...before, classes: [{ ...wizard, level: 14 }, artificer] }, `feature:${before.features[0].id}`, portent)!;
     expect(totals(after, 18)).toEqual([[dice.id, 3, 2], [stature.id, 4, 4]]);
     expect(fresh(portent, after, { featureId: before.features[0].id })).toEqual([]);
+  });
+});
+
+describe("initiative, Jack of All Trades and movement go with their accepted owner (08)", () => {
+  const sheet = (build: PcBuild, of = entity) => calculatePcSheet(of, build, initialPcPlayState());
+  const alert = option(801, "feat", "Alert", { source: "XPHB", metadata: { initiative: "proficiency" } });
+  const alert2014 = option(802, "feat", "Alert", { source: "PHB", metadata: { initiative: "plusFive" } });
+  const harengon = option(803, "species", "Harengon", { metadata: { speeds: { walk: 30 }, initiative: "proficiency" } });
+  const owlin = option(804, "species", "Owlin", { metadata: { speeds: { walk: 30 }, walkingSpeeds: [{ mode: "fly", restriction: "noMediumOrHeavyArmor" }] } });
+  const jack = option(805, "classFeature", "Jack of All Trades", { level: 2, metadata: { jackOfAllTrades: "skills" } });
+  const table = [0, 10, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20, 20, 25, 25, 25, 25, 30, 30, 30];
+  const monk = option(806, "class", "Monk", { metadata: { hitDie: { count: 1, faces: 8 }, unarmoredMovementByLevel: table } });
+  const withSpecies = (detail: PcCatalogOptionDetail): PcBuild => ({ ...withClass(classOf({ level: 1 })), species: { name: detail.name, catalogId: detail.id, choices: [] } });
+  // A character who walks 25 before taking a 30-foot species.
+  const slow = { entity: { ...entity, speeds: { walk: 25 } }, characterLevel: 1 };
+  const featOf = (build: PcBuild, detail: PcCatalogOptionDetail) => build.features.find(feature => feature.source.catalogId === detail.id)!;
+
+  test("XPHB Alert and Harengon each mark their owner; proficiency counts once and goes with the last owner", () => {
+    const species = acquire(harengon, withSpecies(harengon), slow).build;
+    expect(species.species?.applied).toEqual(["speed.walk.30", "effect.initiative=proficiency"]);
+    const both = acquire(alert, species, { characterLevel: 1 }).build;
+    expect(featOf(both, alert).source.applied).toEqual(["effect.initiative=proficiency"]);
+    // DEX 14 and proficiency +2: one rank, never two.
+    expect(sheet(both).initiative).toMatchObject({ rank: "proficient", total: 4 });
+    const withoutFeat = { ...both, features: both.features.filter(feature => feature.source.catalogId !== alert.id) };
+    expect(sheet(withoutFeat).initiative.total).toBe(4);
+    expect(sheet({ ...withoutFeat, species: undefined }).initiative.total).toBe(2);
+    // Declining the feat's line grants nothing.
+    expect(acquire(alert, species, { characterLevel: 1 }, () => false).build.features).toEqual([]);
+  });
+
+  test("the 2014 Alert keeps its +5 beside the player's own adjustment, and refresh follows the catalog's rule", () => {
+    const build = acquire(alert2014, { ...withClass(classOf({ level: 1 })), initiative: { adjustment: 1 } }, { characterLevel: 1 }).build;
+    expect(sheet(build).initiative).toMatchObject({ granted: 5, adjustment: 1, total: 8 });
+    const ref = `feature:${featOf(build, alert2014).id}` as const;
+    const reprinted = refreshPcOrigin(build, ref, { ...alert2014, revision: 2, metadata: { initiative: "proficiency" } })!;
+    expect(featOf(reprinted, alert2014).source.applied).toEqual(["effect.initiative=proficiency"]);
+    expect(sheet(reprinted).initiative).toMatchObject({ rank: "proficient", adjustment: 1, total: 5 });
+    expect(featOf(refreshPcOrigin(build, ref, { ...alert2014, revision: 3, metadata: {} })!, alert2014).source.applied).toBeUndefined();
+  });
+
+  test("a Jack of All Trades granted by its class's plan carries its mark from creation", () => {
+    const bard = option(807, "class", "Bard", { references: [gains(2, jack)] });
+    const build = withClass(classOf({ level: 2, origin: { name: "Bard", catalogId: bard.id, choices: [] }, rules: {} }));
+    const context = { build, entity, classId: ID, characterLevel: 2 };
+    const lines = resolveAcquirePlan(bard, context).lines.filter(line => line.key === `${bard.id}:feature:${jack.id}`);
+    const { build: next } = applyAcquireLines(bard, context, lines, { recordAwards: true, options: new Map([[jack.id, jack]]), spells: new Map(), newId: prefix => `${prefix}-1` });
+    expect(featOf(next, jack).source.applied).toEqual(["effect.jack=skills", `award.class:${ID}`]);
+    expect(sheet(next).skills.history).toMatchObject({ rank: "half", total: 1 });
+    // A class with catalog rules has no name rule: without the feature, no Jack.
+    expect(sheet(build).skills.history.rank).toBe("none");
+  });
+
+  test("Owlin's flight is a line of its own: accepted it follows the walking speed, declined it adds nothing", () => {
+    const lines = fresh(owlin, withSpecies(owlin), slow).filter(line => line.kind === "speed");
+    expect(lines.map(line => [line.key, line.label])).toEqual([
+      [`${owlin.id}:speed:walk`, "Walk speed 30 ft."],
+      [`${owlin.id}:speed:fly.walking`, "Fly speed equal to walking speed (not in medium or heavy armor)"],
+    ]);
+    const taken = acquire(owlin, withSpecies(owlin), slow);
+    expect(taken.build.species?.applied).toEqual(["speed.walk.30", "effect.walking=fly/noMediumOrHeavyArmor"]);
+    // The stat block holds no copied flying speed: the sheet derives it from the current walking speed.
+    expect(taken.entity.speeds).toEqual({ walk: 30 });
+    expect(sheet(taken.build, { ...entity, ...taken.entity }).speeds).toEqual({ walk: 30, fly: 30 });
+    expect(sheet(taken.build, { ...entity, speeds: { walk: 35 } }).speeds).toEqual({ walk: 35, fly: 35 });
+    expect(sheet(taken.build, { ...entity, speeds: { walk: 35, fly: 20 } }).speeds).toEqual({ walk: 35, fly: 20 });
+    // Both are held: a later walking speed offers neither again.
+    expect(fresh(owlin, taken.build, { entity: { ...entity, speeds: { walk: 35 } }, characterLevel: 1 })).toEqual([]);
+    const declined = acquire(owlin, withSpecies(owlin), slow, key => !key.endsWith("fly.walking"));
+    expect(declined.build.species?.applied).toEqual(["speed.walk.30"]);
+    expect(sheet(declined.build).speeds).toEqual({ walk: 30 });
+  });
+
+  test("refresh keeps an unchanged walking-relative speed and drops one whose rule changed, offering it again", () => {
+    const taken = acquire(owlin, withSpecies(owlin), slow).build;
+    expect(refreshPcOrigin(taken, "species", { ...owlin, revision: 2 })!.species?.applied).toEqual(taken.species?.applied);
+    const free = { ...owlin, revision: 3, metadata: { ...owlin.metadata, walkingSpeeds: [{ mode: "fly" as const }] } };
+    const refreshed = refreshPcOrigin(taken, "species", free)!;
+    expect(refreshed.species?.applied).toEqual(["speed.walk.30"]);
+    expect(fresh(free, refreshed, { characterLevel: 1 }).map(line => line.label)).toEqual(["Fly speed equal to walking speed"]);
+    expect(acquire(free, refreshed, { characterLevel: 1 }).build.species?.applied).toEqual(["speed.walk.30", "effect.walking=fly"]);
+  });
+
+  test("another line taken on a held owner keeps the effects it accepted; only an explicit refresh takes the catalog's (08-R5)", () => {
+    const taken = acquire(owlin, withSpecies(owlin), slow).build;
+    const species = { ...taken.species!, catalogRevision: 1 };
+    const held = { ...taken, species };
+    // Revision 2 drops the flight, grants initiative and raises the walk: the player takes only the new walk.
+    const revised = { ...owlin, revision: 2, metadata: { speeds: { walk: 35 }, initiative: "proficiency" as const } };
+    const context = { build: held, entity: { ...entity, speeds: { walk: 30 } }, characterLevel: 1 };
+    const walk = resolveAcquirePlan(revised, context).lines.filter(line => line.key === `${owlin.id}:speed:walk`);
+    expect(walk).toHaveLength(1);
+    const data = { options: new Map(), spells: new Map(), newId: () => "unused", stored: held };
+    const next = applyAcquireLines(revised, context, walk, data);
+    expect(next.entity.speeds).toEqual({ walk: 35 });
+    expect(next.build.species).toMatchObject({ catalogRevision: 1, applied: ["effect.walking=fly/noMediumOrHeavyArmor", "speed.walk.35"] });
+    expect(sheet(next.build, { ...entity, ...next.entity })).toMatchObject({ speeds: { walk: 35, fly: 35 }, initiative: { rank: "none" } });
+    // An explicitly accepted replacement relation still replaces the held one.
+    const free = { ...owlin, revision: 2, metadata: { ...owlin.metadata, walkingSpeeds: [{ mode: "fly" as const }] } };
+    const relation = resolveAcquirePlan(free, context).lines.filter(line => line.key === `${owlin.id}:speed:fly.walking`);
+    expect(applyAcquireLines(free, context, relation, data).build.species?.applied).toEqual(["speed.walk.30", "effect.walking=fly"]);
+    // The explicit refresh reconciles the revision and the marks together, and offers nothing it dropped silently.
+    const refreshed = refreshPcOrigin(next.build, "species", revised)!;
+    expect(refreshed.species).toMatchObject({ catalogRevision: 2, applied: ["speed.walk.35", "effect.initiative=proficiency"] });
+    expect(sheet(refreshed, { ...entity, ...next.entity })).toMatchObject({ speeds: { walk: 35 }, initiative: { rank: "proficient" } });
+  });
+
+  test("a Monk's movement table is copied onto its class rules, kept through refresh and replaced with the catalog's", () => {
+    const build = withClass(classOf({ level: 6, origin: { name: "Monk", catalogId: monk.id, choices: [] } }));
+    const taken = acquire(monk, build, { classId: ID, characterLevel: 6 }).build;
+    expect(taken.classes[0].rules).toEqual({ unarmoredMovementByLevel: table });
+    expect(sheet(taken).speeds.walk).toBe(45);
+    const halved = table.map(value => value / 5 * 2.5);
+    const refreshed = refreshPcOrigin(taken, `class:${ID}`, { ...monk, revision: 2, metadata: { ...monk.metadata, unarmoredMovementByLevel: halved } })!;
+    expect(refreshed.classes[0].rules?.unarmoredMovementByLevel).toEqual(halved);
+    expect(refreshPcOrigin(taken, `class:${ID}`, { ...monk, revision: 3, metadata: { hitDie: monk.metadata.hitDie } })!.classes[0].rules).toEqual({});
+    expect(validatePcBuild(taken)).toEqual([]);
+  });
+});
+
+describe("spell packages and their daily allowances", () => {
+  const daily = { uses: 1, per: "group", recovery: "long" } as const;
+  const spellGrant = { groupId: "drow", levelBasis: "characterLevel", daily, withSlot: false } as const;
+  const each = { ...spellGrant, daily: { ...daily, per: "spell" as const } };
+  const lineage = option(561, "lineage", "Drow", {
+    metadata: {
+      spellGroups: [{ id: "drow", label: "Drow Magic", ability: "cha" }],
+      spellSuggestions: [
+        { name: "Faerie Fire", source: "XPHB", mode: "innate", level: 3, spellGrant },
+        { name: "Darkness", source: "XPHB", mode: "innate", level: 5, spellGrant },
+        { name: "Shield", source: "XPHB", mode: "innate", level: 3, spellGrant: each },
+        { name: "Fog Cloud", source: "XPHB", mode: "prepared", level: 3, spellGrant },
+        { name: "Jump", source: "XPHB", mode: "innate", spellGrant: { groupId: "drow" } },
+      ],
+    },
+    choices: [
+      { key: "shared", kind: "spell", count: 1, filter: {}, label: "Pick", mode: "innate", level: 3, spellGrant },
+      { key: "each", kind: "spell", count: 2, filter: {}, label: "Pick", mode: "innate", level: 3, spellGrant: each },
+    ],
+  });
+  const selections = [
+    { key: "shared", selections: [{ key: "one", label: "Charm", spellId: 90 }] },
+    { key: "each", selections: [{ key: "two", label: "Blur", spellId: 91 }, { key: "three", label: "Hold", spellId: 92 }] },
+  ];
+
+  const [fire, darkness] = lineage.metadata.spellSuggestions!.slice(0, 2).map(spell => ({ ...spell, spellGrant: each }));
+  const drow = (spellSuggestions: PcCatalogMetadata["spellSuggestions"], revision = 2) => ({
+    ...lineage, revision, choices: [], metadata: { ...lineage.metadata, spellSuggestions },
+  });
+  const fighter = withClass(classOf({ origin: { name: "Fighter", choices: [] }, level: 5 }));
+  const held = acquire(drow([fire, darkness], 1), fighter).build;
+  const ref = `feature:${held.features[0].id}` as const;
+  const [light, dark] = held.spellSources[0].spells;
+  const spent = { ...initialPcPlayState(), spent: { [light.freeUsePoolId!]: 1, [dark.freeUsePoolId!]: 1 } };
+
+  test("refresh keeps Darkness and its spent use when the unlock moves from 5 to 3, even after losing two levels", () => {
+    const refreshed = refreshPcOrigin(held, ref, drow([fire, { ...darkness, level: 3 }]))!;
+    expect(refreshed.spellSources[0].spells).toEqual([light, dark]);
+    expect(reconcilePcPlayState(refreshed, spent).spent).toEqual(spent.spent);
+    const third = { ...fighter.classes[0], level: 3 };
+    const lowered = pcReconcileSpellGrants(refreshed, { ...refreshed, classes: [third], levels: classRecords(third) });
+    expect(lowered.spellSources[0].spells).toEqual([light, dark]);
+  });
+
+  test("refresh moves Darkness from its own allowance to the revised daily list and back", () => {
+    const shared = { ...spellGrant, withSlot: true, daily: { ...daily, uses: 2 } };
+    const revised = drow([fire, { ...darkness, spellGrant: shared }]);
+    const refreshed = refreshPcOrigin(held, ref, revised)!;
+    const pool = acquire(revised, fighter).build.spellSources[0].spells[1].freeUsePoolId!;
+    expect(pool).not.toBe(dark.freeUsePoolId);
+    expect(refreshed.spellSources[0].spells).toEqual([light, { ...dark, freeUsePoolId: pool, withSlot: true }]);
+    expect(refreshed.pools).toMatchObject([{ id: light.freeUsePoolId }, { id: pool, capacity: 2 }]);
+    expect(reconcilePcPlayState(refreshed, spent).spent).toEqual({ [light.freeUsePoolId!]: 1 });
+    const separate = refreshPcOrigin(refreshed, ref, drow([fire, darkness], 3))!;
+    expect(separate.spellSources[0].spells).toEqual([light, dark]);
+  });
+
+  test.each([
+    ["withdrawn", [fire]],
+    ["no longer reached", [fire, { ...darkness, level: 6 }]],
+    ["offered from another source", [fire, { ...darkness, source: "PHB" }]],
+  ] as const)("refresh releases only Darkness and its allowance when it is %s", (_, offers) => {
+    const refreshed = refreshPcOrigin(held, ref, drow([...offers]))!;
+    expect(refreshed.spellSources[0].spells).toEqual([light]);
+    expect(refreshed.pools).toMatchObject([{ id: light.freeUsePoolId }]);
+    expect(reconcilePcPlayState(refreshed, spent).spent).toEqual({ [light.freeUsePoolId!]: 1 });
+  });
+
+  test("a second grant of Darkness unlocks independently without duplicating the same offer", () => {
+    const early = { ...darkness, level: 3, spellGrant };
+    const repeated = drow([darkness, early, early]);
+    const third = withClass({ ...fighter.classes[0], level: 3 });
+    const taken = acquire(repeated, third).build;
+    expect(taken.spellSources[0].spells).toHaveLength(1);
+    const fifth = { ...taken, classes: fighter.classes, levels: fighter.levels };
+    const lines = resolveAcquirePlan(repeated, { build: fifth, characterLevel: 5 }).lines.filter(line => line.kind === "spell");
+    expect(lines.map(line => [line.level, !!line.alreadyPresent])).toEqual([[5, false], [3, true]]);
+  });
+
+  test("an unlock, mode and owner scope one list, while each selected spell has its own allowance", () => {
+    const early = acquire(lineage, withClass(), { selections }).build;
+    expect(early.spellSources[0].spells.map(spell => spell.name)).not.toContain("Darkness");
+    const fifth = classOf({ level: 5 });
+    const build = acquire(lineage, { ...early, classes: [fifth], levels: classRecords(fifth) }).build;
+    const [source] = build.spellSources;
+    const pool = (name: string) => source.spells.find(spell => spell.name === name)!.freeUsePoolId;
+    expect(source.ability).toBe("cha");
+    expect(pool("Charm")).toBe(pool("Faerie Fire"));
+    expect(pool("Jump")).toBeUndefined();
+    expect(source.spells.find(spell => spell.name === "Jump")?.atWill).toBeUndefined();
+    const uses = ["Faerie Fire", "Darkness", "Shield", "Fog Cloud", "Blur", "Hold"].map(pool);
+    expect(new Set(uses).size).toBe(6);
+    expect(new Set(build.pools.map(entry => entry.id))).toEqual(new Set(uses));
+    const second = { ...build.features[0], id: "second" as PcFeatureId, source: { name: lineage.name, catalogId: lineage.id } };
+    const both = acquire(lineage, { ...build, features: [...build.features, second] }, { featureId: second.id, characterLevel: 5 }).build;
+    expect(both.spellSources).toHaveLength(2);
+    expect(both.pools).toHaveLength(12);
+    const refreshed = refreshPcOrigin(both, `feature:${second.id}`, { ...lineage, revision: 2,
+      metadata: { ...lineage.metadata, spellGroups: [{ id: "drow", label: "Drow Magic", ability: "wis" }] },
+    })!;
+    expect(refreshed.spellSources[0]).toEqual(source);
+    expect(refreshed.pools.filter(row => uses.includes(row.id))).toEqual(build.pools);
+    expect(refreshed.spellSources[1]).toMatchObject({ ability: "wis", origin: { catalogRevision: 2 } });
   });
 });

@@ -3,6 +3,7 @@ import {
   type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail,
   type PcCatalogOptionSummary, type PcCatalogQuery, type PcCatalogSection, type PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
+import { pcBranchChoices } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { useAsyncAction } from "../../provenance/useAsyncAction.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -153,6 +154,8 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
 }) {
   const headingId = useId();
   const facts = keyFacts(detail);
+  const groups = pcBranchChoices(detail);
+  const choices = detail.choices.filter(choice => !choice.branch);
   const references = [...detail.references].sort((a, b) => (a.level ?? 0) - (b.level ?? 0));
   return (
     <article className={`${styles.detail} ${previewStyles.preview}`} aria-labelledby={headingId}>
@@ -179,11 +182,17 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
         </div>
       )}
       <ProvenanceNote origin={detail.origin} source={detail.source} />
-      {detail.choices.length > 0 && (
+      {(groups.length > 0 || choices.length > 0) && (
         <section aria-label="Choices">
           <h5 className={styles.subheading}>Choices</h5>
           <ul className={styles.plainList}>
-            {detail.choices.map(choice => (
+            {groups.map(group => (
+              <li key={group.key}>
+                <strong>{group.label}</strong>
+                {group.kind === "proficiency" && group.values.length > 0 && `: ${group.values.map(value => value.label).join(" or ")}`}
+              </li>
+            ))}
+            {choices.map(choice => (
               <li key={choice.key}><strong>{choice.label}:</strong> {choice.kind === "manual" ? <LinkedText text={choice.text} /> : choiceSummary(choice)}</li>
             ))}
           </ul>

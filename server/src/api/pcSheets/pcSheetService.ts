@@ -14,10 +14,11 @@ import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import {
-  detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcAcquireEntity as acquireEntity, pcOriginAt, pcPicksNowGranted, pcReconcileTraits, pcReleaseAbilityAnswers, type PcScoreDecrease,
+  pcReconcileSpellGrants, detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcAcquireEntity as acquireEntity, pcOriginAt, pcPicksNowGranted, pcReconcileTraits, pcReleaseAbilityAnswers, type PcScoreDecrease,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { updateCoreEntity } from "../compendium/entities/entityModel.js";
@@ -151,6 +152,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     if (save.acquire?.length || replaced !== state) state = { ...replaced, build: await resolver.released(previous, replaced.build) };
     // An owner linked, levelled or answered without an acquisition records what it does not own (02-R1, R6).
     state = await resolver.settleOwners(state);
+    state = { ...state, build: await resolver.levelSpells(state.build, state.entity) };
     // A baseline rank stays with a claimant of its value until the last release (15-R9).
     state = { ...state, build: await resolver.carriedRanks(locked.row.build, state.build) };
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch);
@@ -194,7 +196,7 @@ async function storeBuild(
   const currentDomain = dnd5eEntityDbToDomain(locked.entity);
   const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
   const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
-  const build = normalizePcBuildOverrides(resolved, entity, locked.row.build);
+  const build = normalizePcBuildOverrides(pcReconcileSpellGrants(locked.row.build, resolved), entity, locked.row.build);
   const issues = validatePcBuild(build);
   if (issues.length > 0) {
     throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));
@@ -359,10 +361,20 @@ async function refreshOrigin(
     if (replaced !== state) state = { ...replaced, build: build ? await resolver.released(build, replaced.build) : replaced.build };
     // A refresh that took a grant hands its baseline rank to a surviving claimant, or drops it with the value (15-R9).
     state = { ...state, build: await resolver.carriedRanks(build, state.build) };
-    return {
-      ...await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {}),
-      issues: [...fitted?.issues ?? [], ...granted],
-    };
+    const saved = await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {});
+    const issues = [...fitted?.issues ?? [], ...granted];
+    // A withdrawn suggestion or a raised gate can remove a spell without dropping a
+    // choice. Report the held copy once, alongside the answers already reported above.
+    const kept = new Set(saved.sheet.build.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
+    const previous = new Map(build?.spellSources.flatMap(source => source.spells.map(spell => [spell.id, spell] as const)));
+    for (const mark of pcSpellMarks(held)) {
+      const spell = previous.get(mark.id);
+      if (!spell || kept.has(mark.id)) continue;
+      if (mark.choice && dropped.some(answer => pcSpellKey(answer.key) === mark.choice
+        && answer.selections.some(pick => pick.spellId === spell.spellId))) continue;
+      issues.push({ field: "spellSources.spells", message: spell.name });
+    }
+    return { ...saved, issues };
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return issues?.length ? { ...sheet, refreshIssues: issues } : sheet;

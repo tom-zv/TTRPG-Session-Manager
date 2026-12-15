@@ -190,6 +190,23 @@ describe("Play on a wide sheet", () => {
     expect(skillButtons()).toHaveLength(18);
   });
 
+  test("08-R2: the speed and other speeds are the calculated ones: an item, an accepted flight and the stat block's base", () => {
+    const owlin = { ...nerisVoss.build, species: { name: "Owlin", catalogId: 9001, choices: [], applied: ["effect.walking=fly"] } };
+    const flying = reprojectSheet(nerisVoss, { build: owlin });
+    const { unmount } = renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet: flying });
+    expect(within(region("Combat vitals")).getByText("Speed").nextElementSibling).toHaveTextContent("30 ft");
+    expect(screen.getByText("fly 30 ft")).toBeInTheDocument();
+    unmount();
+    const sheet = reprojectSheet(nerisVoss, {
+      build: owlin,
+      inventory: [{ rowId: "r-boots", name: "Boots of Striding", quantity: 1, equipped: true, rules: { effects: [{ kind: "speed", mode: "walk", value: 50 }] } }],
+    });
+    expect([sheet.entity.speeds, sheet.calculated.speeds]).toEqual([{ walk: 30 }, { walk: 50, fly: 50 }]);
+    renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet });
+    expect(within(region("Combat vitals")).getByText("Speed").nextElementSibling).toHaveTextContent("50 ft");
+    expect(screen.getByText("fly 50 ft")).toBeInTheDocument();
+  });
+
   test("item bonuses carry their item's name in the Armor Class and skill previews", async () => {
     const user = userEvent.setup();
     const sheet = reprojectSheet(nerisVoss, {
@@ -667,6 +684,50 @@ describe("Choosing what Actions and Limited uses show", () => {
     renderSheet(<PlayTab layout="compact" />, { sheet: nerisVoss });
     const open = await chooser(user, "limited uses");
     expect(open.getByRole("checkbox", { name: /Magical Cunning/ })).not.toBeChecked();
+  });
+});
+
+describe("a granted spell's payment flags reach the cast popup (12, step 10)", () => {
+  const timed = { castingTime: "1 bonus action", range: "Self", duration: "Instantaneous", components: "V", paragraphs: [] };
+  /** Neris's Find Familiar with the flags a catalog grant stored on it. */
+  const granted = (flags: { withSlot: boolean; ritual: boolean }) => reprojectSheet(nerisVoss, { build: {
+    ...nerisVoss.build,
+    spellSources: nerisVoss.build.spellSources.map(source => ({
+      ...source,
+      spells: source.spells.map(spell => spell.id === NERIS_IDS.findFamiliar ? { ...spell, ...flags, details: timed } : spell),
+    })),
+  } });
+  const cast = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(within(region("Actions")).getByRole("button", { name: "Cast Find Familiar" }));
+    return screen.getByRole("dialog", { name: "Cast Find Familiar" });
+  };
+
+  test("slot permission and a free use are both offered, and the free one is spent without touching a slot", async () => {
+    const user = userEvent.setup();
+    renderSheet(<PlayTab layout="wide" />, { sheet: granted({ withSlot: true, ritual: false }) });
+    const popup = await cast(user);
+    const labels = (element: HTMLElement) => castChoices(element).map(button => button.textContent ?? "");
+    expect(labels(popup)[0]).toMatch(/^Magic Initiate free cast/);
+    expect(labels(popup).some(label => /^Level 1 slot/.test(label))).toBe(true);
+    await user.click(castChoices(popup)[0]);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cast Find Familiar" })).not.toBeInTheDocument());
+    const again = labels(await cast(user));
+    expect(again.some(label => /^Magic Initiate free cast/.test(label))).toBe(false);
+    expect(again.some(label => /^Level 1 slot/.test(label))).toBe(true);
+  });
+
+  test("a grant without slot permission offers its free use alone, and nothing once it is spent", async () => {
+    const user = userEvent.setup();
+    renderSheet(<PlayTab layout="wide" />, { sheet: granted({ withSlot: false, ritual: false }) });
+    const popup = await cast(user);
+    expect(castChoices(popup).map(button => button.textContent)).toEqual([expect.stringMatching(/^Magic Initiate free cast/)]);
+    await user.click(castChoices(popup)[0]);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cast Find Familiar" })).not.toBeInTheDocument());
+    // Nothing else can pay for it: the action says so instead of offering a slot.
+    const spent = within(region("Actions")).queryByRole("button", { name: "Cast Find Familiar" });
+    expect(spent === null || spent.hasAttribute("disabled") || spent.getAttribute("aria-disabled") === "true").toBe(true);
+    if (spent) await user.click(spent);
+    expect(screen.queryByRole("button", { name: /Level \d slot/ })).not.toBeInTheDocument();
   });
 });
 

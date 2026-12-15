@@ -56,20 +56,21 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
 
   const item: AcquireItem = useMemo(() => ({ optionId: detail.id, featureId, answered: true, ...(classId ? { classId } : {}) }), [detail.id, featureId, classId]);
   const items = useMemo(() => [item], [item]);
-  const rootDrafts: ChoiceDrafts = answers.choices[acquireItemId(item)] ?? {};
-  // The feature carries its own answers, so the save checks them like any feature's.
-  const { choices } = choicesFromDrafts(detail.choices, rootDrafts);
-  // "Follows class" links the feature to that class, so that class's plan counts it as held (and no other class's does).
+  // The feature starts without answers: the preview reads the typed drafts against the questions reached now, a package's
+  // question included, so the save below carries only the active package's full answer, never a left-behind one (12-R1).
   const feature: PcFeature = {
     id: featureId, name: detail.name, source: catalogOrigin(detail), category: PC_KIND_CATEGORY[detail.kind],
     ...(detail.level !== undefined ? { level: detail.level } : {}), ...(timing ? { timing } : {}), ...(classId ? { classId } : {}),
-    choices, paragraphs: catalogParagraphs(detail),
+    choices: [], paragraphs: catalogParagraphs(detail),
   };
   const uses = resourceFromDraft(resource);
   const featureKey = JSON.stringify(feature);
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- `featureKey` stands for `feature`
   const base = useMemo(() => ({ build: addFeature(sheet.build, feature), entity: sheet.entity }), [sheet.build, sheet.entity, featureKey]);
   const { preview, refresh } = useAcquirePreview(catalog, base, items, answers);
+  const root = preview.nodes.find(node => node.id === acquireItemId(item));
+  const choices = root?.given ?? [];
+  const reachedChoices = [...(root?.choices ?? []), ...(root?.earlierChoices ?? [])];
 
   const lines = preview.nodes.flatMap(node => node.lines);
   const planHasPool = lines.some(line => line.line.kind === "pool");
@@ -85,7 +86,7 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
     setUnavailable(false);
     setRefused({ lines: {}, other: [] });
     const outcome = await save(
-      build => addFeature(build, feature, trackedUses), { describe: () => `${detail.name} added.` }, preview.requests,
+      build => addFeature(build, { ...feature, choices }, trackedUses), { describe: () => `${detail.name} added.` }, preview.requests,
     );
     if (outcome?.kind === "ok") onDone(featureId);
     else if (outcome?.kind === "invalid") {
@@ -135,7 +136,7 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
           <li>{detail.name}</li>
           {choices.map(choice => (
             <li key={choice.key}>
-              {detail.choices.find(definition => definition.key === choice.key)?.label}: {choice.selections.map(pick => pick.label).join(", ")}
+              {reachedChoices.find(definition => definition.key === choice.key)?.label ?? detail.choices.find(definition => definition.key === choice.key)?.label}: {choice.selections.map(pick => pick.label).join(", ")}
             </li>
           ))}
           {timingLabel && <li>Action timing: {timingLabel}</li>}

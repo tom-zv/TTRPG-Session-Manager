@@ -212,7 +212,7 @@ export function PlayVitals() {
   const vitalsId = useId();
   const bound = isBound(context);
   const editable = !bound && (["setHp", "setTempHp", "damage"] as const).some(kind => canRun(context, kind));
-  const { vitals, calculated, entity } = sheet;
+  const { vitals, calculated } = sheet;
   const hp = hpLabel(vitals.currentHp, vitals.maxHp, vitals.tempHp);
   const showVitals = editingVitals && editable;
   const numbers = (
@@ -259,7 +259,7 @@ export function PlayVitals() {
           </div>
           <div className={styles.statCell}>
             <dt>Speed</dt>
-            <dd className={styles.statValue}>{entity.speeds.walk ?? 0} ft</dd>
+            <dd className={styles.statValue}>{calculated.speeds.walk ?? 0} ft</dd>
           </div>
         </dl>
         <InspirationToggle short />

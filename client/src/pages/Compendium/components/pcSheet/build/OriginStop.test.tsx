@@ -5,7 +5,8 @@ import { act, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { ItemRef } from "shared/domain/dnd5e/item.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -14,6 +15,7 @@ import { runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixture
 import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { boundNeris, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
+import { openDecisions, type OpenDecision } from "./buildStatus.js";
 import { OriginStop } from "./OriginStop.js";
 
 beforeEach(() => {
@@ -91,6 +93,42 @@ const ARRAY = { Strength: 8, Dexterity: 13, Constitution: 14, Intelligence: 15, 
 const ARRAY_BASE = { str: 8, dex: 13, con: 14, int: 15, wis: 12, cha: 10 };
 
 describe("Confirm Origin is one build save", () => {
+  test.each(["before", "after"])("a held Sage's increases send both keys when answered %s the base array", async order => {
+    const user = userEvent.setup();
+    const sage: PcCatalogOptionDetail = {
+      id: 91, kind: "background", name: "Sage", source: "XPHB", origin: "imported", edition: "2024", sections: [], metadata: {}, references: [],
+      choices: [{
+        kind: "weightedAbility", key: "ability-1", label: "Ability Scores", distributions: [[2, 1], [1, 1, 1]],
+        values: [{ value: "con", label: "Constitution" }, { value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }],
+      }],
+    };
+    const base = fresh();
+    const array = { ...ARRAY_BASE, dex: 14, con: 13 };
+    const sheet = reprojectSheet(base, {
+      build: { ...base.build, background: { name: sage.name, catalogId: sage.id, choices: [] },
+        originScores: order === "after" ? { method: "array", base: array } : undefined },
+      entity: { ...base.entity, abilityScores: order === "after" ? array : { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } },
+    });
+    const options = [...runeguardCatalog(), sage];
+    const catalog = createFakeCatalog({ options });
+    const { decisions } = openDecisions(sheet.build, sheet.entity, { options: new Map(options.map(option => [option.id, option])), failed: new Set() });
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><OriginStop open={decisions.filter(entry => entry.stop === "origin")} /></PcCatalogAdapterContext.Provider>,
+      { sheet },
+    );
+    const stop = within(screen.getByRole("form", { name: "Origin" }));
+    await focusOn(user, stop, "Ability score increases");
+    const increases = decision(stop, "Ability score increases");
+    await user.click(increases.getByRole("button", { name: /^Intelligence/ }));
+    await user.click(increases.getByRole("button", { name: /^Constitution/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.acquire).toMatchObject([{ optionId: sage.id, selections: [{ key: "ability-1", distribution: [2, 1] }],
+      keys: [`${sage.id}:abilityIncrease:choice.ability-1.int`, `${sage.id}:abilityIncrease:choice.ability-1.con`] }]);
+    expect(save.entity?.abilityScores).toBeUndefined();
+  });
+
   test("background with +2/+1, species with its size, and the standard array: origin scores, the scores before the increases, and the ticked lines' keys", async () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin();
@@ -125,15 +163,14 @@ describe("Confirm Origin is one build save", () => {
     expect(row(stop, "Background").getByText("Acolyte")).toBeVisible();
   });
 
-  test("a new background's increases are added once the scores are set here; both are sent", async () => {
+  test("a new background's chosen increases apply to the current scores and follow a new array in the same draft", async () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin();
     await chooseAcolyte(user, stop);
-    // A character with levels and no origin scores holds its increases already: they wait for the scores.
-    expect(row(stop, "Ability score increases").getByText("Set the scores under Ability scores so these are added.")).toBeVisible();
+    await focusOn(user, stop, "Ability scores");
+    expect(decision(stop, "Ability scores").getByLabelText("Intelligence final 18")).toBeVisible();
     await placeArray(user, stop, ARRAY);
     expect(decision(stop, "Ability scores").getByLabelText("Intelligence final 17")).toBeVisible();
-    expect(row(stop, "Ability score increases").queryByText(/Set the scores/)).not.toBeInTheDocument();
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const keys = recorder.saves[0].acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
@@ -766,8 +803,7 @@ describe("a Customize switch takes effect at once (F2)", () => {
     expect(save.acquire?.find(request => request.optionId === 85)?.keys).toEqual(expect.arrayContaining(["85:skill:performance", `85:feature:${STREET_MUSICIAN}`]));
   });
 
-  test("14b-R6: Another feat takes the place of a background's whole feat package: its question leaves the rows and Confirm acquires no package feat", async () => {
-    const user = userEvent.setup();
+  function featPackage() {
     const feat = (id: number, name: string): PcCatalogOptionDetail => ({
       id, kind: "feat", name, source: "PHB", origin: "imported", sections: [{ text: `${name} rules.` }], metadata: {}, choices: [], references: [],
     });
@@ -781,6 +817,93 @@ describe("a Customize switch takes effect at once (F2)", () => {
         branch: { groupId: "feats", alternativeId: `feats-${at + 1}` } })),
       references: [lucky, skilled].map(target => ({ relation: "grant" as const, option: identity(target) })),
     };
+    return { rewarded, lucky, skilled };
+  }
+
+  test("turning off Another feat previews exactly the stored package feat that Confirm restores", async () => {
+    const user = userEvent.setup();
+    const { rewarded, lucky, skilled } = featPackage();
+    const base = fresh();
+    const id = "custom-feat" as PcFeatureId;
+    const sheet = reprojectSheet(base, { build: {
+      ...base.build,
+      features: [...base.build.features, { id, name: streetMusician.name, category: "feat", source: { name: streetMusician.name, catalogId: STREET_MUSICIAN }, choices: [], paragraphs: [] }],
+      background: { name: rewarded.name, catalogId: rewarded.id, custom: { feat: id },
+        choices: [{ key: "branch.feats", selections: [{ key: "feats-2", label: "Skilled" }] }] },
+    } });
+    const { stop, recorder } = renderOrigin({ sheet }, undefined, [rewarded, lucky, skilled, streetMusician]);
+    await switchOn(user, stop, /Another feat/);
+    await user.click(await stop.findByText(/^What your origin adds/));
+    const features = within(stop.getByRole("region", { name: "Features" }));
+    expect(features.getAllByRole("listitem").map(item => item.textContent)).toEqual(["Skilled"]);
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.background?.custom).toBeUndefined();
+    expect(save.build.features.some(feature => feature.id === id)).toBe(false);
+    expect(save.acquire?.flatMap(request => request.keys)).toEqual(["89:feature:choice.feats-2.88"]);
+  });
+
+  test("13-F002: Another feat in place of a partly completed Lucky sends no line of the displaced Lucky; a retained feat's open line still goes", async () => {
+    const user = userEvent.setup();
+    const { rewarded, lucky: plain, skilled } = featPackage();
+    const pool = (key: string, label: string) => ({ key, label, capacity: { kind: "fixed" as const, amount: 3 }, recovery: [{ on: "long" as const, kind: "all" as const }] });
+    const lucky: PcCatalogOptionDetail = { ...plain, metadata: { resources: [pool("luck-points", "Luck Points")] } };
+    const keen: PcCatalogOptionDetail = { ...plain, id: 90, name: "Keen Mind", metadata: { resources: [pool("keen-focus", "Keen Focus")] } };
+    const base = fresh();
+    const [luckyId, keenId] = ["feature-lucky" as PcFeatureId, "feature-keen" as PcFeatureId];
+    const held = (id: PcFeatureId, option: PcCatalogOptionDetail, from?: PcFeature["from"]): PcFeature => ({
+      id, name: option.name, category: "feat", source: { name: option.name, catalogId: option.id }, choices: [], paragraphs: [], ...from ? { from } : {},
+    });
+    const sheet = reprojectSheet(base, { build: {
+      ...base.build,
+      features: [...base.build.features, held(luckyId, lucky, { ref: "background", choice: "feats-1" }), held(keenId, keen)],
+      background: { name: rewarded.name, catalogId: rewarded.id, choices: [{ key: "branch.feats", selections: [{ key: "feats-1", label: "Lucky" }] }] },
+    } });
+    // Each held feat's counter is left open, as the build status finds it.
+    const openLine = (option: PcCatalogOptionDetail, featureId: PcFeatureId): OpenDecision => {
+      const item = { optionId: option.id, featureId, answered: true };
+      const line = resolveAcquirePlan(option, { build: sheet.build, featureId, characterLevel: 3 }).lines.find(entry => entry.kind === "pool")!;
+      return { kind: "line", key: `${featureId}:${line.key}`, stop: "origin", label: line.label, source: option.name, item, line };
+    };
+    const open = [openLine(lucky, luckyId), openLine(keen, keenId)];
+    const answered = [
+      { key: "lucky-pick", stop: "origin" as const, label: "Lucky choice", source: lucky.name, values: ["Wisdom"], featureId: luckyId },
+      { key: "keen-pick", stop: "origin" as const, label: "Keen choice", source: keen.name, values: ["Intelligence"], featureId: keenId },
+    ];
+    const catalog = createFakeCatalog({ options: [...runeguardCatalog(), ...catalogOptions(), rewarded, lucky, skilled, keen] });
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><OriginStop open={open} answered={answered} /></PcCatalogAdapterContext.Provider>, { sheet },
+    );
+    const stop = within(screen.getByRole("form", { name: "Origin" }));
+    expect(await stop.findByRole("listitem", { name: "Luck Points" })).toBeVisible();
+    // Both counters are ticked to be added, as a player who left Luck Points open would find them.
+    for (const [label, from] of [["Luck Points", "Lucky"], ["Keen Focus", "Keen Mind"]]) {
+      await focusOn(user, stop, label);
+      await user.click(await decision(stop, label).findByRole("checkbox", { name: `Add ${label} from ${from}` }));
+      expect(row(stop, label).getByText("Added on Confirm")).toBeVisible();
+    }
+    await switchOn(user, stop, /Another feat/);
+    expect(row(stop, "Lucky choice").getByText("Wisdom")).toBeVisible();
+    await focusOn(user, stop, "Feat");
+    await user.click(await decision(stop, "Feat").findByRole("checkbox", { name: /^Cinder Ward\b/ }));
+    await focusOn(user, stop, "Ward effect");
+    await user.click(decision(stop, "Ward effect").getByRole("button", { name: /^Frost shell/ }));
+    await waitFor(() => expect(stop.queryByRole("listitem", { name: "Luck Points" })).not.toBeInTheDocument());
+    expect(stop.queryByRole("listitem", { name: "Lucky choice" })).not.toBeInTheDocument();
+    expect(row(stop, "Keen choice").getByText("Intelligence")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    // The build is sent as the client holds it; the server takes the package's Lucky with the custom part.
+    expect(save.build.background?.custom?.feat).toBeDefined();
+    expect(save.acquire?.some(request => request.featureId === luckyId || request.keys.some(key => key.includes("luck-points")))).toBe(false);
+    expect(save.acquire?.find(request => request.featureId === keenId)?.keys).toEqual([`${keen.id}:pool:keen-focus`]);
+  });
+
+  test("14b-R6: Another feat takes the place of a background's whole feat package: its question leaves the rows and Confirm acquires no package feat", async () => {
+    const user = userEvent.setup();
+    const { rewarded, lucky, skilled } = featPackage();
     const { stop, recorder } = renderOrigin({}, undefined, [rewarded, lucky, skilled]);
     await choose(user, stop, "Background", "Rewarded");
     expect(await stop.findByRole("listitem", { name: "Choose a feat" })).toBeVisible();
