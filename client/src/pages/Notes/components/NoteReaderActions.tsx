@@ -10,7 +10,7 @@ export interface NoteReaderAction {
   label: string;
   ariaLabel?: string;
   icon: ReactNode;
-  onClick: () => void;
+  onClick: (anchor: HTMLButtonElement) => void;
   title?: string;
   pressed?: boolean;
   disabled?: boolean;
@@ -65,12 +65,15 @@ export function NoteReaderActions({ actions, isActive }: {
         aria-pressed={action.pressed}
         disabled={action.disabled}
         className={[styles.readerAction, action.className].filter(Boolean).join(" ")}
-        onClick={() => {
+        onClick={event => {
+          // Compact options unmount on selection. Keep the picker beside the persistent trigger.
+          const anchor = compact ? triggerRef.current : event.currentTarget;
+          if (!anchor) return;
           if (compact) {
             setOpen(false);
-            triggerRef.current?.focus();
+            anchor.focus();
           }
-          action.onClick();
+          action.onClick(anchor);
         }}
       >
         {action.label}

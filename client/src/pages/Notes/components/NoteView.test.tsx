@@ -28,12 +28,12 @@ function vault(content: string) {
   const state = {
     file: { path, content, hash: "hash-1" } as NoteDTO,
     saves: [] as Save[],
-    refuse: undefined as undefined | (() => HttpResponse<never> | Response),
+    refuse: undefined as undefined | (() => HttpResponse<never> | Response | Promise<Response>),
   };
   server.use(
     http.get("/api/notes/note", () => json(state.file)),
     http.put("/api/notes/note", async ({ request }) => {
-      const body = await request.text();
+      const body = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await request.arrayBuffer());
       state.saves.push({
         path: new URL(request.url).searchParams.get("path"),
         ifMatch: request.headers.get("If-Match"),
@@ -112,6 +112,52 @@ test("The outline shows readable heading text, nests subsections, and jumps to t
   }
 });
 
+test.each([
+  { kind: "empty", prefix: "", body: "", separator: "\n" },
+  { kind: "BOM only before prose", prefix: "\uFEFF", body: "%%hidden%%\nA room.", separator: "\n" },
+  { kind: "frontmatter and mixed endings", prefix: "\uFEFF---\r\ntitle: Inn\n---\r\n", body: "===\n%%hidden%%\r\nA room.", separator: "\r\n\r\n" },
+])("Add action saves one block at the start of the body ($kind).", async ({ prefix, body, separator }) => {
+  const user = userEvent.setup();
+  const state = vault(prefix + body);
+  renderView();
+
+  const add = await screen.findByRole("button", { name: "Add action" });
+  await waitFor(() => expect(add).toBeEnabled());
+  await user.click(add);
+  await saveSoundAction(user, "Creak");
+
+  expect(await screen.findByRole("button", { name: "Creak" })).toBeVisible();
+  expect(state.saves).toEqual([{
+    path, ifMatch: '"hash-1"', body: prefix + "%%ttrpg Creak :: sfx:41%%" + separator + body,
+  }]);
+});
+
+test("While a top action is saving, neither placement nor the editor can start another write.", async () => {
+  const user = userEvent.setup();
+  const state = vault("## Inn\n");
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  state.refuse = async () => {
+    await pending;
+    return apiError(412, "Note changed");
+  };
+  renderView();
+  const section = await screen.findByRole("button", { name: "Add action under Inn" });
+  const add = screen.getByRole("button", { name: "Add action" });
+  await user.click(add);
+  try {
+    await saveSoundAction(user, "Creak");
+    await waitFor(() => expect(state.saves).toHaveLength(1));
+    expect(add).toBeDisabled();
+    expect(section).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+  } finally {
+    release();
+  }
+  await screen.findByRole("alert");
+  expect(add).toBeEnabled();
+});
+
 test("Adding an action under a heading saves the note with the marker after that heading.", async () => {
   const user = userEvent.setup();
   // The quoted and the underlined heading are rendered too, and must not shift the later ones.
@@ -120,7 +166,7 @@ test("Adding an action under a heading saves the note with the marker after that
   renderView();
 
   expect(await screen.findByRole("button", { name: "Add action under The Inn" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Add action at the top of the note" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add action" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Add action under Quoted" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Add action under The Inn" }));
   await saveSoundAction(user, "Creak");
@@ -234,11 +280,15 @@ test("A compound cue can change its playlist start, reopen with the edited track
   }
 });
 
-test("When the server says the note changed, the page says so, nothing is lost silently, and Reload shows the file's current text.", async () => {
+test.each([
+  ["Add action", "%%ttrpg Creak :: sfx:41%%\n## Inn\nOld text.\n"],
+  ["Add action under Inn", "## Inn\n%%ttrpg Creak :: sfx:41%%\nOld text.\n"],
+])("A 412 after %s retains the marker and Reload shows the file's current text without retrying.", async (name, body) => {
   const user = userEvent.setup();
   const state = vault("## Inn\nOld text.\n");
   renderView();
-  await user.click(await screen.findByRole("button", { name: "Add action under Inn" }));
+  await screen.findByText("Old text.");
+  await user.click(screen.getByRole("button", { name }));
   state.file = { path, content: "## Inn\nWritten in Obsidian.\n", hash: "hash-obsidian" };
   state.refuse = () => apiError(412, "The note changed");
 
@@ -248,7 +298,7 @@ test("When the server says the note changed, the page says so, nothing is lost s
   expect(alert).toHaveTextContent("Note changed on disk");
   expect(alert).toHaveTextContent("%%ttrpg Creak :: sfx:41%%");
   expect(screen.getByText("Old text.")).toBeVisible();
-  expect(state.saves).toEqual([{ path, ifMatch: '"hash-1"', body: "## Inn\n%%ttrpg Creak :: sfx:41%%\nOld text.\n" }]);
+  expect(state.saves).toEqual([{ path, ifMatch: '"hash-1"', body }]);
 
   await user.click(within(alert).getByRole("button", { name: "Reload" }));
 
@@ -260,11 +310,12 @@ test("When the server says the note changed, the page says so, nothing is lost s
 
 // Review 11-R1: after a refetch the cache holds a consistent text and hash, so the server's If-Match
 // would accept the save; only the dialog's own hash stops old offsets landing in new text.
-test("An action dialog opened on an older version of the note saves nothing and says the note changed.", async () => {
+test.each(["Add action", "Add action under Inn"])("%s opened on an older version saves nothing and says the note changed.", async name => {
   const user = userEvent.setup();
   const state = vault("## Inn\nA room.\n");
   const { queryClient } = renderView();
-  await user.click(await screen.findByRole("button", { name: "Add action under Inn" }));
+  await screen.findByText("A room.");
+  await user.click(screen.getByRole("button", { name }));
 
   // The old insert offset now falls at a line start, so only the hash check can stop the save.
   state.file = { path, content: "Intro.\n## Inn\nA room.\n", hash: "hash-moved" };
@@ -465,7 +516,7 @@ test.each([
   await user.keyboard("{Control>}s{/Control}");
   await waitFor(() => expect(state.saves).toHaveLength(1));
   // The draft's own base goes with the save, never the hash just read.
-  expect(state.saves[0]).toMatchObject({ ifMatch: '"hash-1"', body: "Recovered\r\ntext." });
+  expect(state.saves[0]).toMatchObject({ ifMatch: '"hash-1"', body: record.draft });
 });
 
 // ===== Passage continuity between the rendered note and the editor =====

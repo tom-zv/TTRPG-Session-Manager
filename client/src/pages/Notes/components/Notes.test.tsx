@@ -346,6 +346,7 @@ test("A note that cannot be loaded shows the server's message.", async () => {
   renderNotes(noteUrl(overview));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Note not found");
+  expect(reader().getByRole("button", { name: "Add action" })).toBeDisabled();
 });
 
 test("After going to another page and back, the page shows the same note.", async () => {
@@ -610,6 +611,7 @@ test("Editing hides the column toggle without losing the reader's selected layou
 
   await user.click(screen.getByRole("button", { name: "Edit" }));
   expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add action" })).not.toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Note text" }).closest("[data-columns]")).toBeNull();
 
   await user.click(screen.getByRole("button", { name: "Back to note" }));
@@ -640,9 +642,33 @@ test("A narrow reader moves its controls into Note actions and returns focus whe
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Note actions" })).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Add action" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog", { name: "Note actions" })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Sound effect" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   } finally {
     measureHeader.mockRestore();
   }
+});
+
+test("Switching tabs closes the top action picker without carrying it to another note.", async () => {
+  await renderDragWorkspace();
+  fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }), { ctrlKey: true });
+  await reader().findByText("Text of Atlas Primer.md");
+  fireEvent.click(reader().getByRole("button", { name: "Add action" }));
+  expect(screen.getByRole("option", { name: "Sound effect" })).toBeVisible();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  expect(reader().getByText("Text of Overview.md")).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "Atlas Primer" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
 test("A narrow tab strip lets the user switch to and close a tab from its options.", async () => {
