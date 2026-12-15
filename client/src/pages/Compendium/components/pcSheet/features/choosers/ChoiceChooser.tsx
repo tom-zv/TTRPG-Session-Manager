@@ -7,7 +7,7 @@ import { RichText } from "../../../RichText/RichText.js";
 import { AbilityChooser } from "./AbilityChooser.js";
 import { ChipChooser, skillAbility, type Chip } from "./ChipChooser.js";
 import { proficiencyKindOf, valueLabel } from "./valueLabels.js";
-import { eligibilityDraft, type PcEligibilityDraft } from "../../catalogAdapter.js";
+import { eligibilityDraft, usePcCatalogAdapter, type PcEligibilityDraft } from "../../catalogAdapter.js";
 import { OptionChooser } from "./OptionChooser.js";
 import { SpellChooser } from "./SpellChooser.js";
 import { spellFitsFilter } from "./fits.js";
@@ -78,6 +78,7 @@ function holdsExpertise(build: PcBuild | undefined, value: PcCatalogValue, kind:
  */
 export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, eligibility, saved, disabled, owner }: ChoiceChooserProps) {
   const textId = useId();
+  const catalog = usePcCatalogAdapter();
   const setPicks = (picks: Pick[]) => onChange({ ...draft, picks, dirty: true });
   let body;
   switch (definition.kind) {
@@ -112,7 +113,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     case "lineage":
     case "variant":
     case "catalog": {
-      if (definition.kind === "catalog" && (eligibility || build)) {
+      if (definition.kind === "catalog" && catalog?.useEligible && (eligibility || build)) {
         body = <OptionChooser definition={definition} eligibility={eligibility ?? (build && eligibilityDraft(build))} picks={draft.picks} onChange={setPicks} disabled={disabled} />;
         break;
       }

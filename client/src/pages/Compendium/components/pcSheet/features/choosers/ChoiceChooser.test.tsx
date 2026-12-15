@@ -692,6 +692,17 @@ describe("assignment options", () => {
     expect(screen.getByRole("checkbox", { name: cloak.name })).toBeChecked();
   });
 
+  test("a host without eligibility selects explicit links directly without searching the library", async () => {
+    const user = userEvent.setup();
+    const { calls, saved } = renderChooser(
+      { kind: "catalog", key: "explicit", label: "Choose features", count: 1, options: [step] },
+      { eligibility, catalog: { options: [cloak] } },
+    );
+    expect(calls.searches).toEqual([]);
+    await user.click(screen.getByRole("button", { name: step.name }));
+    expect(saved().choices[0].selections[0].catalogId).toBe(step.id);
+  });
+
   test("explicit choices send only visible IDs and never restore a target omitted by the server", () => {
     renderPicker({ kind: "catalog", key: "explicit", label: "Choose features", count: 1, options: [step, { ...cloak, hidden: true }] }, request => {
       expect(request.ids).toEqual(request.includeUnmet ? [] : [step.id]);
