@@ -73,7 +73,7 @@ describe("F3-R2: Expertise edited in Features", () => {
 
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].acquire).toEqual([{
-      optionId: EXPERTISE.id, featureId: FEATURE,
+      optionId: EXPERTISE.id, featureId: FEATURE, classId: "class-1",
       selections: [{ key: "expertise-1", rank: "expertise", selections: [expect.objectContaining({ key: "deception" }), expect.objectContaining({ key: "stealth" })] }],
       keys: [`${EXPERTISE.id}:skill:choice.expertise-1.deception`, `${EXPERTISE.id}:skill:choice.expertise-1.stealth`],
     }]);
@@ -97,7 +97,7 @@ describe("F3-R2: Expertise edited in Features", () => {
 
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].acquire).toEqual([{
-      optionId: EXPERTISE.id, featureId: FEATURE,
+      optionId: EXPERTISE.id, featureId: FEATURE, classId: "class-1",
       selections: [{ key: "expertise-1", rank: "expertise", selections: [expect.objectContaining({ key: "insight" }), expect.objectContaining({ key: "persuasion" })] }],
       keys: [`${EXPERTISE.id}:skill:choice.expertise-1.insight`, `${EXPERTISE.id}:skill:choice.expertise-1.persuasion`],
     }]);

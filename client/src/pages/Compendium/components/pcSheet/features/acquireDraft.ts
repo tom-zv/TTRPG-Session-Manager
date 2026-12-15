@@ -28,6 +28,8 @@ export type AcquireItem = {
   featureId?: PcFeatureId;
   /** The saved build already has this feature's answers. */
   answered?: boolean;
+  /** A held feature's answers are being edited: every question it reaches is asked, not only the unanswered ones (12-R4, R5). */
+  editing?: boolean;
   /**
    * Picks a held class's, species' or background's half-answered choice holds, by choice key: its stored answer. The
    * chooser starts from them.
@@ -67,6 +69,8 @@ export type AcquireNode = {
   lines: AcquireLineView[];
   choices: PcCatalogChoice[];
   earlierChoices: PcCatalogChoice[];
+  /** Every question the option reaches now, in order, whether asked or not. */
+  reached: PcCatalogChoice[];
   drafts: ChoiceDrafts;
   /** The answers given here to the questions this option reaches now, as sent: a package's other questions are never in it. */
   given: PcFeatureChoice[];
@@ -199,7 +203,7 @@ export function previewAcquire(
     const selections = given.length > 0 ? answersMerged(feature?.choices ?? [], given) : undefined;
     // A substitute kept after its trigger went is asked again, as a row to look at, though it is answered (09-R3).
     const { review } = askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections }, reached);
-    const asked = reached.filter(choice => fresh || !isAnswered(choice) || review.includes(choice.key));
+    const asked = reached.filter(choice => fresh || item.editing || !isAnswered(choice) || review.includes(choice.key));
     if (feature && selections) {
       build = { ...build, features: build.features.map(entry => entry === feature ? { ...entry, choices: selections } : entry) };
     }
@@ -298,7 +302,7 @@ export function previewAcquire(
     });
     nodes.push({
       id, option, depth, fresh, lines, errors, review, given,
-      choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)),
+      choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)), reached: offered,
       drafts: {
         // A half-answered typed training choice starts from the values it still holds, one per line.
         ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, manualKeys.has(key) ? { picks: [], text: picks.map(pick => pick.label).join("\n") } : { picks }])),

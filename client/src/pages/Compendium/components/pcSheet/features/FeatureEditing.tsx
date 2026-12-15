@@ -1,7 +1,6 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
-import { pcExpertiseOffers, pcExpertiseSkills } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -10,8 +9,9 @@ import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import { configFromPool, namesUnavailableLink, removeFeature, replaceFeature, useBuildSave, type BuildSave } from "./buildChanges.js";
-import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
-import { PcFeatureEditor, trainingAcquire } from "./PcFeatureEditor.js";
+import { ChoiceFields } from "./ChoiceFields.js";
+import { PcFeatureEditor } from "./PcFeatureEditor.js";
+import { eligibleChoices, useHeldChoices } from "./useHeldChoices.js";
 import { applyUses, featureManualPools, poolScaling, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeaturesTab.module.css";
@@ -46,25 +46,9 @@ function RemoveSection({ feature, onRemoved }: { feature: PcFeature; onRemoved: 
   );
 }
 
-/** A feature's choices as Features offers them: an Expertise choice lists the skills the character is proficient in, as at a stop (N2), and what it holds already (F3-R2). */
-function eligibleChoices(definitions: readonly PcCatalogChoice[], build: PcBuild, feature: PcFeature): PcCatalogChoice[] {
-  const eligible = pcExpertiseSkills(build, `feature:${feature.id}`);
-  return definitions.map(definition => definition.kind !== "expertise" ? definition : {
-    ...definition,
-    values: definition.values.filter(value => pcExpertiseOffers(value, eligible, build)
-      || feature.choices.some(choice => choice.key === definition.key && choice.selections.some(selection => selection.key === value.value))),
-  });
-}
-
 function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => void }) {
   const catalog = usePcCatalogAdapter();
   const load = catalog?.useDetail(feature.source.catalogId ?? null);
-  const save = useBuildSave();
-  const { sheet } = usePcSheetAdapter();
-  const definitions = eligibleChoices(load?.data?.choices ?? [], sheet.build, feature);
-  const [drafts, setDrafts] = useState<ChoiceDrafts | null>(null);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [unavailable, setUnavailable] = useState(false);
   const note = (message: string, status?: "status") => (
     <div className={styles.form}>
       <p className={styles.muted} role={status}>{message}</p>
@@ -73,9 +57,17 @@ function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => 
   );
   if (!load || load.status === "error") return note("The catalog entry is not available, so its choices cannot be changed here.");
   if (load.status === "loading" || !load.data) return note("Loading choices…", "status");
-  const option = load.data;
-  if (definitions.length === 0) return note("This option has no choices.");
-  const value = drafts ?? draftsFromChoices(definitions, feature.choices);
+  return <ChoicesEditor feature={feature} option={load.data} onClose={onClose} emptyNote={note("This option has no choices.")} />;
+}
+
+/** The held feature's questions as the shared acquisition flow asks them: its package first, only the levels reached, and a changed answer acquired with the save. */
+function ChoicesEditor({ feature, option, onClose, emptyNote }: { feature: PcFeature; option: PcCatalogOptionDetail; onClose: () => void; emptyNote: ReactNode }) {
+  const catalog = usePcCatalogAdapter();
+  const save = useBuildSave();
+  const held = useHeldChoices(feature, option);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [unavailable, setUnavailable] = useState(false);
+  if (held.definitions.length === 0 && !held.blocked) return emptyNote;
   return (
     <form
       noValidate
@@ -83,23 +75,23 @@ function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => 
       aria-label={`Edit choices for ${feature.name}`}
       onSubmit={async event => {
         event.preventDefault();
-        const result = choicesFromDrafts(definitions, value, feature.choices, catalog?.canAuthor);
+        if (held.blocked) return;
+        const result = held.commit(catalog?.canAuthor);
         setErrors(result.errors);
         if (Object.keys(result.errors).length > 0) return;
         setUnavailable(false);
-        const raised = trainingAcquire(feature, option, sheet.build, result.choices);
         const outcome = await save.save(build => replaceFeature(build, feature.id, current => ({ ...current, choices: result.choices })), {
           describe: () => `Choices for ${feature.name} saved.`,
-        }, raised ? [raised] : undefined);
+        }, result.requests.length > 0 ? result.requests : undefined);
         if (outcome?.kind === "ok") onClose();
         else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
       }}
     >
-      <ChoiceFields definitions={definitions} value={value} onChange={setDrafts} errors={errors} owner={load.data} feature={feature} />
+      <ChoiceFields definitions={held.definitions} value={held.drafts} onChange={held.setDrafts} errors={errors} owner={option} feature={held.legacy ? feature : undefined} review={held.node?.review} />
       {unavailable && <p className={styles.error} role="alert">No longer available. A chosen option was hidden or removed; nothing was saved.</p>}
       <SaveFeedback save={save} />
       <div className={styles.actions}>
-        <Button size="sm" type="submit" variant="primary" disabled={save.command.locked} loading={save.command.pending}>Save choices</Button>
+        <Button size="sm" type="submit" variant="primary" disabled={save.command.locked || held.blocked} loading={save.command.pending}>Save choices</Button>
         <Button size="sm" onClick={onClose}>Cancel</Button>
       </div>
     </form>
