@@ -3059,6 +3059,44 @@ describe('catalog spell grants', () => {
   const daily = { uses: 1, per: 'group', recovery: 'long' } as const;
   const pick = (key: string, spellId: number) => ({ key, selections: [{ key: 'pick', spellId, label: 'Forged' }] });
 
+  test('refresh joins a spent daily list without refilling it and reports only a withdrawn spell', async () => {
+    const { save, command, read, create, detail, createSpell, edit } = await setup();
+    await createSpell('Faerie Fire');
+    await createSpell('Darkness', false, 2);
+    const fire = { name: 'Faerie Fire', source: 'IRONVALE', mode: 'innate', spellGrant: { groupId: 'gift', daily } } as const;
+    const darkness = { ...fire, name: 'Darkness' };
+    const gift = await detail((await create({ kind: 'feat', name: 'Gift', description: 'Magic.', metadata: {
+      spellGroups: [{ id: 'gift', label: 'Magic', ability: 'wis' }],
+      spellSuggestions: [fire, { ...darkness, spellGrant: { groupId: 'gift', daily: { ...daily, per: 'spell' } } }],
+    } })).id);
+    const { build } = await read();
+    const keys = resolveAcquirePlan(gift, { build, characterLevel: 1 }).lines.filter(row => row.apply).map(row => row.key);
+    const held = (await save({ build, expectedRevision: 0, acquire: [{ optionId: gift.id, keys }] }).expect(200)).body as PcSheet;
+    const [source] = held.build.spellSources;
+    const [light, dark] = source.spells;
+    const poolId = light.freeUsePoolId!;
+    expect(dark.freeUsePoolId).not.toBe(poolId);
+    const used = (await command({ kind: 'cast', sourceId: source.id, spellId: light.id,
+      payment: { kind: 'freeUse', poolId }, expected: expected(held) }).expect(200)).body as PcSheet;
+    const refresh = async (sheet: PcSheet) => (await command({ kind: 'refreshOrigin', originRef: `feature:${source.featureId}`,
+      expected: { build: sheet.revisions.build } }).expect(200)).body as PcSheet;
+    await edit(gift.id, { metadata: { ...gift.metadata, spellSuggestions: [fire, darkness] } });
+    const joined = await refresh(used);
+    expect(joined.refreshIssues).toBeUndefined();
+    expect(joined.build.spellSources[0].spells).toEqual([light, { ...dark, freeUsePoolId: poolId }]);
+    expect(joined.build.pools).toMatchObject([{ id: poolId }]);
+    expect(joined.play.spent[poolId]).toBe(1);
+    await command({ kind: 'cast', sourceId: source.id, spellId: dark.id,
+      payment: { kind: 'freeUse', poolId }, expected: expected(joined) }).expect(409);
+    await edit(gift.id, { metadata: { ...gift.metadata, spellSuggestions: [fire] } });
+    const released = await refresh(joined);
+    expect(released.refreshIssues).toEqual([{ field: 'spellSources.spells', message: 'Darkness' }]);
+    expect(released.play.spent[poolId]).toBe(1);
+    const saved = await read();
+    expect(saved.build.spellSources[0].spells).toEqual([light]);
+    expect(saved.refreshIssues).toBeUndefined();
+  });
+
   test('the selected feat grants one free cast, then a slot, without spending the independent book copy', async () => {
     const { save, command, read, create, detail, createSpell, levelTo, onList, owner, edit } = await setup();
     const wizard = await detail((await create({ kind: 'class', name: 'Wizard', description: 'Book.', metadata: {

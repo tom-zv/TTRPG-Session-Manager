@@ -5,13 +5,13 @@ import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeature
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
   applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcWithOriginAnswers, refreshPcOrigin,
-  pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
+  pcReconcileSpellGrants, pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
   pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
   pcFeatureChoiceAnswered, pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks, pcWithShareMarks,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
-import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, validatePcBuild } from "./pcSheet.js";
+import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, reconcilePcPlayState, validatePcBuild } from "./pcSheet.js";
 import { pcWithoutReleasedTraining } from "./pcChangePlan.js";
 
 const entity: DnD5eEntityDetails = {
@@ -2253,6 +2253,60 @@ describe("spell packages and their daily allowances", () => {
     { key: "shared", selections: [{ key: "one", label: "Charm", spellId: 90 }] },
     { key: "each", selections: [{ key: "two", label: "Blur", spellId: 91 }, { key: "three", label: "Hold", spellId: 92 }] },
   ];
+
+  const [fire, darkness] = lineage.metadata.spellSuggestions!.slice(0, 2).map(spell => ({ ...spell, spellGrant: each }));
+  const drow = (spellSuggestions: PcCatalogMetadata["spellSuggestions"], revision = 2) => ({
+    ...lineage, revision, choices: [], metadata: { ...lineage.metadata, spellSuggestions },
+  });
+  const fighter = withClass(classOf({ origin: { name: "Fighter", choices: [] }, level: 5 }));
+  const held = acquire(drow([fire, darkness], 1), fighter).build;
+  const ref = `feature:${held.features[0].id}` as const;
+  const [light, dark] = held.spellSources[0].spells;
+  const spent = { ...initialPcPlayState(), spent: { [light.freeUsePoolId!]: 1, [dark.freeUsePoolId!]: 1 } };
+
+  test("refresh keeps Darkness and its spent use when the unlock moves from 5 to 3, even after losing two levels", () => {
+    const refreshed = refreshPcOrigin(held, ref, drow([fire, { ...darkness, level: 3 }]))!;
+    expect(refreshed.spellSources[0].spells).toEqual([light, dark]);
+    expect(reconcilePcPlayState(refreshed, spent).spent).toEqual(spent.spent);
+    const third = { ...fighter.classes[0], level: 3 };
+    const lowered = pcReconcileSpellGrants(refreshed, { ...refreshed, classes: [third], levels: classRecords(third) });
+    expect(lowered.spellSources[0].spells).toEqual([light, dark]);
+  });
+
+  test("refresh moves Darkness from its own allowance to the revised daily list and back", () => {
+    const shared = { ...spellGrant, withSlot: true, daily: { ...daily, uses: 2 } };
+    const revised = drow([fire, { ...darkness, spellGrant: shared }]);
+    const refreshed = refreshPcOrigin(held, ref, revised)!;
+    const pool = acquire(revised, fighter).build.spellSources[0].spells[1].freeUsePoolId!;
+    expect(pool).not.toBe(dark.freeUsePoolId);
+    expect(refreshed.spellSources[0].spells).toEqual([light, { ...dark, freeUsePoolId: pool, withSlot: true }]);
+    expect(refreshed.pools).toMatchObject([{ id: light.freeUsePoolId }, { id: pool, capacity: 2 }]);
+    expect(reconcilePcPlayState(refreshed, spent).spent).toEqual({ [light.freeUsePoolId!]: 1 });
+    const separate = refreshPcOrigin(refreshed, ref, drow([fire, darkness], 3))!;
+    expect(separate.spellSources[0].spells).toEqual([light, dark]);
+  });
+
+  test.each([
+    ["withdrawn", [fire]],
+    ["no longer reached", [fire, { ...darkness, level: 6 }]],
+    ["offered from another source", [fire, { ...darkness, source: "PHB" }]],
+  ] as const)("refresh releases only Darkness and its allowance when it is %s", (_, offers) => {
+    const refreshed = refreshPcOrigin(held, ref, drow([...offers]))!;
+    expect(refreshed.spellSources[0].spells).toEqual([light]);
+    expect(refreshed.pools).toMatchObject([{ id: light.freeUsePoolId }]);
+    expect(reconcilePcPlayState(refreshed, spent).spent).toEqual({ [light.freeUsePoolId!]: 1 });
+  });
+
+  test("a second grant of Darkness unlocks independently without duplicating the same offer", () => {
+    const early = { ...darkness, level: 3, spellGrant };
+    const repeated = drow([darkness, early, early]);
+    const third = withClass({ ...fighter.classes[0], level: 3 });
+    const taken = acquire(repeated, third).build;
+    expect(taken.spellSources[0].spells).toHaveLength(1);
+    const fifth = { ...taken, classes: fighter.classes, levels: fighter.levels };
+    const lines = resolveAcquirePlan(repeated, { build: fifth, characterLevel: 5 }).lines.filter(line => line.kind === "spell");
+    expect(lines.map(line => [line.level, !!line.alreadyPresent])).toEqual([[5, false], [3, true]]);
+  });
 
   test("an unlock, mode and owner scope one list, while each selected spell has its own allowance", () => {
     const early = acquire(lineage, withClass(), { selections }).build;

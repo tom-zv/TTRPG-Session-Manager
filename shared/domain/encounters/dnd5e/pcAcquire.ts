@@ -374,6 +374,12 @@ type SpellOffer = Pick<PcCatalogSuggestion, "spellGrant" | "mode" | "level">;
 const spellGroup = (option: PcCatalogOptionDetail, offer: SpellOffer) =>
   option.metadata.spellGroups?.find(group => group.id === offer.spellGrant?.groupId);
 
+// The owner holds this mark. A pick's key includes the choice and spell ID.
+// A suggestion's key includes the spell and printing. Gates and payments can change on refresh.
+function spellLine(key: string, { spellGrant, branch }: PcGrantSpell) {
+  return spellGrant ? pcSpellKey(key, spellGrant.groupId, branch?.groupId, branch?.alternativeId) : pcSpellKey(key);
+}
+
 /** A spell pick may inherit its branch without repeating it on the choice itself. */
 export function pcChoiceBranch(option: PcCatalogOptionDetail, choice: PcCatalogChoice) {
   return choice.branch ?? (choice.kind === "spell" ? spellGroup(option, choice)?.branch : undefined);
@@ -1932,7 +1938,24 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   const withClass = castsWithClass(option, entry);
   const sources = withClass ? classSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
-  const suggestions = (metadata.spellSuggestions ?? []).filter(spell => spellOffered(option, spell, selected, context, limit));
+  // Number repeated grants within a package before filtering by level, so reaching a
+  // second copy cannot change the identity of one already held.
+  const repeats = new Map<string, Set<string>>();
+  const suggestions = (metadata.spellSuggestions ?? []).flatMap(suggestion => {
+    const { name, source, group, spellGrant, mode, level } = suggestion;
+    if (mode === "expanded") return [];
+    let detail = [group, name, source].filter(Boolean).join("|").toLowerCase();
+    if (spellGrant) {
+      detail = "grant." + pcSpellKey(spellGrant.groupId, name.toLowerCase(), source.toLowerCase());
+      const variants = repeats.get(detail) ?? new Set<string>();
+      // Deduplicate the same offer within this revision only. Keep payment out of the saved key.
+      const variant = JSON.stringify([mode, spellGrant.levelBasis, level, spellGrant.daily?.per]);
+      if (variants.has(variant)) return [];
+      repeats.set(detail, variants.add(variant));
+      if (variants.size > 1) detail += `.${variants.size}`;
+    }
+    return spellOffered(option, suggestion, selected, context, limit) ? [{ suggestion, detail }] : [];
+  });
   const spellChoices = choices.filter(choice => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-"));
   const castingChoice = withClass ? undefined : choices.find(isCastingAbilityChoice);
   const grantsCasting = withClass ? metadata.spellcasting !== undefined
@@ -1948,23 +1971,20 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const addSpell = (spell: PcGrantSpell, detail: string, offer: SpellOffer, unticked?: "choice") => {
     const group = spellGroup(option, offer);
     const ability = group && groupAbility(option, spellAnswers, group);
-    const line = pcSpellKey(`${option.id}:spell:${detail}`);
+    const grant = {
+      ...spell, ...(offer.level ? { level: offer.level } : {}), ...(offer.spellGrant ? { spellGrant: offer.spellGrant } : {}),
+      ...(group?.branch ? { branch: group.branch } : {}), ...(ability ? { ability } : {}),
+    };
+    const line = spellLine(`${option.id}:spell:${detail}`, grant);
     const present = marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
       || (!offer.spellGrant && sources.some(source => source.spells.some(known =>
         spell.spellId !== undefined && known.spellId !== undefined ? known.spellId === spell.spellId
           : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))));
-    add("spell", detail, spell.name, {
-      apply: { kind: "spell", spell: {
-        ...spell, ...(offer.level ? { level: offer.level } : {}), ...(offer.spellGrant ? { spellGrant: offer.spellGrant } : {}),
-        ...(group?.branch ? { branch: group.branch } : {}), ...(ability ? { ability } : {}),
-      } }, unticked, level: offer.level, present,
-    });
+    add("spell", detail, spell.name, { apply: { kind: "spell", spell: grant }, unticked, level: offer.level, present });
   };
   const packages = option.choices.some(choice => choice.key === "spell-package");
-  for (const suggestion of suggestions) {
-    const { name, source, mode, group, level, spellGrant } = suggestion;
-    const detail = spellGrant ? "grant." + pcSpellKey(spellGrant.groupId, mode, spellGrant.levelBasis, level, spellGrant.daily?.per, name.toLowerCase(), source.toLowerCase())
-      : [group, name, source].filter(Boolean).join("|").toLowerCase();
+  for (const { suggestion, detail } of suggestions) {
+    const { name, source, mode } = suggestion;
     addSpell({ name, source, mode: mode === "known" || mode === "innate" ? mode : "prepared" }, detail, suggestion, packages ? "choice" : undefined);
   }
 
@@ -2464,7 +2484,7 @@ export function applyAcquireLines(
         const source = build.spellSources.find(entry => entry.id === sourceId);
         const entry = classEntry();
         if (!owner || !source) break;
-        const line = pcSpellKey(key);
+        const line = spellLine(key, apply.spell);
         const added = grantedSpell({ ...spell, id: data.newId("spell") as PcSpellId }, apply.spell, source, entry);
         const pool = pcSpellPool(owner, pcCatalogOrigin(option), added, line, apply.spell);
         if (pool) {
@@ -2585,7 +2605,7 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
   const entry = updated.classes.find(row => row.id === classId);
   const characterLevel = Math.max(1, updated.classes.reduce((sum, row) => sum + row.level, 0));
   const { lines } = resolveAcquirePlan(option, { build: updated, classId, featureId, characterLevel, selections, answered: true });
-  const offers = new Map(lines.flatMap(({ key, apply }) => apply?.kind === "spell" ? [[pcSpellKey(key), apply.spell] as const] : []));
+  const offers = new Map(lines.flatMap(({ key, apply }) => apply?.kind === "spell" ? [[spellLine(key, apply.spell), apply.spell] as const] : []));
   const ability = castingAbility(option, selections, selectedCastingChoice(option, pcSelectedBranches(option, selections)));
   let next = updated;
   const retained = new Map<string, string>();
