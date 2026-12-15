@@ -14,7 +14,7 @@ import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import {
-  detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcAcquireEntity as acquireEntity, pcOriginAt, pcPicksNowGranted, pcReconcileTraits, pcReleaseAbilityAnswers, type PcScoreDecrease,
+  pcReconcileSpellGrants, detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcAcquireEntity as acquireEntity, pcOriginAt, pcPicksNowGranted, pcReconcileTraits, pcReleaseAbilityAnswers, type PcScoreDecrease,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
@@ -151,6 +151,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     if (save.acquire?.length || replaced !== state) state = { ...replaced, build: await resolver.released(previous, replaced.build) };
     // An owner linked, levelled or answered without an acquisition records what it does not own (02-R1, R6).
     state = await resolver.settleOwners(state);
+    state = { ...state, build: await resolver.levelSpells(state.build, state.entity) };
     // A baseline rank stays with a claimant of its value until the last release (15-R9).
     state = { ...state, build: await resolver.carriedRanks(locked.row.build, state.build) };
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch);
@@ -194,7 +195,7 @@ async function storeBuild(
   const currentDomain = dnd5eEntityDbToDomain(locked.entity);
   const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
   const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
-  const build = normalizePcBuildOverrides(resolved, entity, locked.row.build);
+  const build = normalizePcBuildOverrides(pcReconcileSpellGrants(locked.row.build, resolved), entity, locked.row.build);
   const issues = validatePcBuild(build);
   if (issues.length > 0) {
     throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));

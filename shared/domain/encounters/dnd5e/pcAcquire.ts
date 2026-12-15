@@ -2551,6 +2551,47 @@ function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, cho
  * answers that still fit (02-R5). Undefined when the origin does not link this option.
  */
 export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
+  const updated = refreshSnapshot(build, ref, option, choices);
+  if (!updated) return undefined;
+  const owner = pcTrainingOwners(updated).find(candidate => candidate.ref === ref);
+  if (!owner) return updated;
+  const { classId, featureId, selections } = owner;
+  const marks = pcSpellMarks(owner.origin);
+  if (!marks.length) return updated;
+  const entry = updated.classes.find(row => row.id === classId);
+  const characterLevel = Math.max(1, updated.classes.reduce((sum, row) => sum + row.level, 0));
+  const { lines } = resolveAcquirePlan(option, { build: updated, classId, featureId, characterLevel, selections, answered: true });
+  const offers = new Map(lines.flatMap(({ key, apply }) => apply?.kind === "spell" ? [[pcSpellKey(key), apply.spell] as const] : []));
+  const ability = castingAbility(option, selections, selectedCastingChoice(option, pcSelectedBranches(option, selections)));
+  let next = updated;
+  const retained = new Map<string, string>();
+  const spellSources = updated.spellSources.map(source => {
+    const spells = source.spells.map(spell => {
+      const mark = marks.find(candidate => candidate.id === spell.id);
+      if (!mark || mark.line === "level" || mark.line === "fixed") return spell;
+      const offer = offers.get(mark.line);
+      if (!offer) return spell;
+      const basis = offer.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
+      retained.set(mark.mark, pcSpellMark(spell.id, mark.line, offer.level, basis, offer.choice, offer.branch));
+      const { freeUsePoolId: _pool, withSlot: _slot, ability: _ability, ...copy } = spell;
+      const refreshed = grantedSpell(copy, offer, source, entry);
+      const pool = pcSpellPool(ref, pcCatalogOrigin(option), refreshed, mark.line, offer);
+      if (pool) {
+        next = pcWithSpellPool(next, pool);
+        refreshed.freeUsePoolId = pool.id;
+      }
+      return refreshed;
+    });
+    return { ...source, spells, ...(ownSource(option, ref)(source) ? { ability } : {}) };
+  });
+  const old = new Set(marks.filter(mark => mark.line !== "level" && mark.line !== "fixed").map(mark => mark.mark));
+  next = updateOwnerOrigin({ ...next, spellSources }, ref, origin => ({
+    ...origin, applied: origin.applied?.flatMap(mark => old.has(mark) ? retained.get(mark) ?? [] : mark),
+  }));
+  return pcReconcileSpellGrants(build, next);
+}
+
+function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
   if (pcOriginAt(build, ref)?.catalogId !== option.id) return undefined;
   const granted = pcPicksNowGranted(build, ref, option);
   const { kind, id } = parsePcOriginRef(ref);
