@@ -45,10 +45,10 @@ async function linkedClasses(executor: SqlExecutor, { campaignId, classes }: PcE
   const ids = classes.flatMap(entry => [entry.catalogId, entry.subclassId]).filter(id => id != null);
   const links = await readEligibilityLinks(executor, campaignId, [...new Set(ids)]);
   return classes.map(({ id, level, catalogId, subclassId }) => {
-    const parent = catalogId && links.get(catalogId);
-    const child = subclassId && links.get(subclassId);
+    const parent = catalogId === undefined ? undefined : links.get(catalogId);
+    const child = subclassId == null ? undefined : links.get(subclassId);
     return {
-      id, level, identity: identity(parent || undefined, "class"),
+      id, level, identity: identity(parent, "class"),
       subclass: subclassId === undefined ? undefined
         : child && parent && child.parent_id === parent.id ? identity(child, "subclass") : null,
     };
@@ -68,7 +68,9 @@ function classOwner(classes: PcEligibilityClass[], owner: string) {
   const entry = classes.find(entry => entry.id === id);
   const optionId = kind === "class" ? entry?.catalogId : kind === "subclass" ? entry?.subclassId : undefined;
   if (!entry || !optionId) throw unavailable();
-  return { classId: entry.id, optionId, kind };
+  const matches = (option: PcCatalogOptionDetail) => option.id === optionId && option.kind === kind
+    && (kind !== "subclass" || !option.parent || entry.catalogId === undefined || option.parent.id === entry.catalogId);
+  return { classId: entry.id, optionId, matches };
 }
 
 async function resolveChoice(executor: SqlExecutor, { campaignId, classes, choice }: PcEligibilityRequest) {
@@ -83,13 +85,13 @@ async function resolveChoice(executor: SqlExecutor, { campaignId, classes, choic
   const bound = { owner, definition, grants };
   if (option.kind === "class" || option.kind === "subclass") {
     const link = classOwner(classes, owner);
-    if (link.optionId !== optionId || from) throw unavailable();
+    if (from || !link.matches(option)) throw unavailable();
     return { ...bound, award: definition.level ? { classId: link.classId, level: definition.level } : undefined };
   }
   if (from) {
     const link = classOwner(classes, from.owner);
     const parent = await findAssignablePcOption({ campaignId, optionId: link.optionId }, executor);
-    if (!parent || parent.kind !== link.kind) throw unavailable();
+    if (!parent || !link.matches(parent)) throw unavailable();
     const level = nestedLevel(parent, option, from.key);
     return { ...bound, award: level ? { classId: link.classId, level } : undefined };
   }

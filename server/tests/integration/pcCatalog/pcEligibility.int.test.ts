@@ -216,7 +216,7 @@ test("a renamed subclass uses its canonical short name, class parent and printin
 });
 
 test("a free discipline excludes grants and other slots' held or pending picks even under search, but can replay its own", async () => {
-  const { gm, player, preview } = await setup();
+  const { gm, player, preview, post } = await setup();
   const monk = await option("Monk", { kind: "class", key: "class:monk|phb" });
   const slot = (level: number) => `optionalfeatureProgression-1-${level}`;
   const optionId = await option("Four Elements", { kind: "subclass", key: "subclass:four elements|monk|phb|phb",
@@ -234,6 +234,8 @@ test("a free discipline excludes grants and other slots' held or pending picks e
     classes: [{ id: "m", level: 11, catalogId: monk, subclassId: optionId }], choice: at(11),
     picks: [{ ...at(3), targetId: held }, { ...at(6), targetId: pending }, { ...at(11), targetId: own }],
   };
+  const fighter = await option("Fighter", { kind: "class", key: "class:fighter|phb" });
+  await post({ ...request, classes: [{ ...request.classes[0], catalogId: fighter }] }).expect(404);
   for (const { token } of [player, gm]) {
     const page = await preview(request, token);
     expect(ids(page)).toEqual([own]);
