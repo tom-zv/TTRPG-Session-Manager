@@ -17,9 +17,11 @@ export interface NoteReaderAction {
   className?: string;
 }
 
-export function NoteReaderActions({ actions, isActive }: {
+export function NoteReaderActions({ actions, isActive, onClosePicker }: {
   actions: NoteReaderAction[];
   isActive: boolean;
+  /** While the trigger anchors the picker, pressing it again dismisses that picker. */
+  onClosePicker?: () => void;
 }) {
   const actionsRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -93,10 +95,10 @@ export function NoteReaderActions({ actions, isActive }: {
             icon={<FiMoreHorizontal aria-hidden="true" />}
             aria-label="Note actions"
             aria-haspopup="dialog"
-            aria-expanded={open}
+            aria-expanded={open || Boolean(onClosePicker)}
             aria-controls={open ? menuId : undefined}
             title="Note actions"
-            onClick={() => setOpen(value => !value)}
+            onClick={onClosePicker ?? (() => setOpen(value => !value))}
           />
           {open && isActive && (
             <Popover

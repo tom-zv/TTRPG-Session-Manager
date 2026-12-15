@@ -511,8 +511,9 @@ export function NoteView({
     : null;
 
   const actionCount = useMemo(() => note.data ? scanActions(note.data.content).actions.length : 0, [note.data]);
+  const addingAtTop = dialog && "offset" in dialog && dialog.headingLabel === undefined;
   const dialogSubtitle = dialog && "offset" in dialog
-    ? dialog.headingLabel ? `Under ${dialog.headingLabel}` : "Top of note"
+    ? addingAtTop ? "Top of note" : `Under ${dialog.headingLabel}`
     : undefined;
   const dialogLinkText = dialog && "target" in dialog && "form" in dialog.target && dialog.target.wrapped && note.data
     ? note.data.content.slice(dialog.target.wrapped.start, dialog.target.wrapped.end).trim()
@@ -636,7 +637,11 @@ export function NoteView({
           )}
         </div>
         {(showEdit || showColumnsToggle || showOutlineToggle) && path !== null && (
-          <NoteReaderActions actions={readerActions} isActive={isActive && isActivePane} />
+          <NoteReaderActions
+            actions={readerActions}
+            isActive={isActive && isActivePane}
+            onClosePicker={addingAtTop ? () => setDialog(null) : undefined}
+          />
         )}
         {/* The editor puts its commands here, where Edit was. */}
         <div ref={setCommandsSlot} className={styles.editorCommands} hidden={!currentEdit} />
