@@ -1064,7 +1064,21 @@ export const REAL_OPTIONS: PcCatalogOptionDetail[] = [
     "text": "While you aren't wearing armor or wielding a Shield, your base Armor Class equals 10 plus your Dexterity and Wisdom modifiers."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "armorFormulas": [
+    {
+     "id": "formula:monk",
+     "base": 10,
+     "armor": "none",
+     "label": "Unarmored Defense (Monk)",
+     "shield": "forbidden",
+     "abilities": [
+      "dex",
+      "wis"
+     ]
+    }
+   ]
+  },
   "choices": [],
   "references": [
    {
@@ -5279,6 +5293,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "name": "Unarmored Defense",
       "page": 101,
       "applied": [
+       "effect.armor=formula:monk",
        "award.class:class-1"
       ],
       "catalogId": 9018,
