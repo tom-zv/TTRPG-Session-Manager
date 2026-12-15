@@ -87,6 +87,35 @@ async function setup() {
 }
 
 describe('acquiring catalog options with a build save', () => {
+  test('replacing a class pick without packages releases only displaced copies and keeps customized text', async () => {
+    const { save, read, create, detail, levelTo } = await setup();
+    const [first, second, third, fourth] = await Promise.all(['First', 'Second', 'Third', 'Fourth'].map(name =>
+      create({ kind: 'feat', name, description: 'A boon.' })));
+    const option = await detail((await create({
+      kind: 'class', name: 'Boonguard', description: 'Guards boons.', metadata: classRules,
+      choices: [{ key: 'boons', label: 'Boons', kind: 'feat', count: 2, filter: { families: [] } }],
+    })).id);
+    const take = async (sheet: PcSheet, ...targets: PcCatalogOptionDetail[]) => {
+      const { build, expectedRevision } = levelTo(sheet, option, 1);
+      const selections = [{ key: 'boons', selections: targets.map(({ id, name }) => ({ key: `new-${id}`, label: name, catalogId: id })) }];
+      const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, classId: ID, characterLevel: 1, selections }).lines
+        .filter(line => line.kind === 'feature' && line.apply && !line.alreadyPresent).map(line => line.key);
+      await save({ expectedRevision, build, acquire: [{ optionId: option.id, classId: ID, classLevel: 1, selections, keys }] }).expect(200);
+      return read();
+    };
+    const held = await take(await read(), first, second);
+    const retained = held.build.features.find(feature => feature.source.catalogId === second.id)!;
+    expect(retained.from).toEqual({ ref: `class:${ID}`, choice: 'boons' });
+    const replaced = await take(held, second, third);
+    expect(replaced.build.features.map(feature => feature.source.catalogId)).toEqual([second.id, third.id]);
+    expect(replaced.build.features[0].id).toBe(retained.id);
+    const features = replaced.build.features.map(feature => feature.id === retained.id
+      ? { ...feature, sourceParagraphs: feature.paragraphs, paragraphs: ['My custom boon.'] } : feature);
+    const edited = await take({ ...replaced, build: { ...replaced.build, features } }, third, fourth);
+    expect(edited.build.features.find(feature => feature.id === retained.id)).toMatchObject({ paragraphs: ['My custom boon.'] });
+    expect(edited.build.features.filter(feature => feature.from).map(feature => feature.source.catalogId)).toEqual([third.id, fourth.id]);
+  });
+
   test('undo after moving an earlier level saves the Fighter 2 grant and removes only the Fighter 3 grant', async () => {
     const { save, read, create, detail, owner } = await setup();
     const surge = await create({ kind: 'classFeature', name: 'Action Surge', description: 'Surge.', level: 2 });
