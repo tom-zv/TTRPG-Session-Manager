@@ -1,5 +1,5 @@
 import { useContext, useState } from "react";
-import { pcDragonmarkSources, pcAcquireChoices, pcOpenSubstitutes, pcSubstitutesForReview, type PcAcquireContext } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcChoiceBranch, pcDragonmarkSources, pcAcquireChoices, pcOpenSubstitutes, pcSelectedBranches, pcSubstitutesForReview, type PcAcquireContext } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcHoldsTraining, pcTypedAnswer, pcTypedLines, pcTypedMessage } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { PcSheetAdapterContext } from "../adapter.js";
@@ -161,7 +161,15 @@ export function ChoiceFields({ definitions: listed, value, onChange, errors = {}
   const asked = owner && sheet && feature
     ? askedSubstitutes(owner, { build: sheet.build, characterLevel: pcTotalLevel(sheet.build), classId: feature?.classId, featureId: feature?.id }, listed)
     : { choices: listed, review: [...reviewed] };
-  const definitions = asked.choices;
+  // A held feature asks only what its selected spell package, or other alternative, holds. The alternative is the stored answer's
+  // ID, never its label; one that is not answered asks none of its group's choices (the stops ask the group first).
+  const stored = owner?.metadata.groups?.length && sheet && feature ? sheet.build.features.find(entry => entry.id === feature.id)?.choices : undefined;
+  const selected = owner && stored ? pcSelectedBranches(owner, [], stored) : undefined;
+  const inSelectedPackage = (choice: PcCatalogChoice) => {
+    const branch = owner && selected ? pcChoiceBranch(owner, choice) : undefined;
+    return !branch || selected?.get(branch.groupId) === branch.alternativeId;
+  };
+  const definitions = asked.choices.filter(inSelectedPackage);
   const eligible = (choice: PcCatalogChoice): PcCatalogChoice => {
     // Two training substitutes never take the same value: what the other holds is left out of this list.
     if (choice.kind === "proficiency" && choice.substituteFor) {

@@ -4,12 +4,14 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
-import { emptyCaster } from "../../testSupport/fixtures.js";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import { NERIS_IDS as N, emptyCaster, nerisVoss, reprojectSheet } from "../../testSupport/fixtures.js";
+import { renderSheet } from "../../testSupport/renderSheet.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { PcCatalogAdapterContext } from "../../catalogAdapter.js";
 import { catalogOption, createFakeCatalog, spellSummary } from "../../testSupport/catalogFixtures.js";
-import { choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "../ChoiceFields.js";
+import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "../ChoiceFields.js";
 import { ChoiceChooser, type ChoiceChooserProps } from "./ChoiceChooser.js";
 
 beforeEach(installLayoutApis);
@@ -515,5 +517,49 @@ describe("a value that grants Expertise (09-R5)", () => {
     const expert = { ...emptyCaster.build, skills: { arcana: { rank: "expertise" as const } } };
     renderChooser(blessing, { held: { skills: new Set<string>(), proficiencies: new Set<string>() }, build: expert, saved: [{ key: "skill:arcana", label: "Arcana" }], answers: [{ key: "blessing", selections: [{ key: "skill:arcana", label: "Arcana" }] }] });
     expect(screen.getByRole("button", { name: /^Arcana/ })).toBeEnabled();
+  });
+});
+
+describe("a held feature's spell packages are read by ID (12)", () => {
+  const pkg = (id: string) => ({ groupId: "spell-package", alternativeId: id });
+  const pick = (id: string, label: string, filter: { levels: number[]; classes: string[] }): PcCatalogChoice => ({
+    kind: "spell", key: `${id}-known-3`, label, count: 1, filter, level: 3, mode: "known", branch: pkg(id), spellGrant: { groupId: id },
+  });
+  const owner: PcCatalogOptionDetail = {
+    ...catalogOption({ id: 7000, kind: "feat", name: "Studied" }),
+    metadata: {
+      groups: [{ id: "spell-package", label: "Spell package", alternatives: [{ id: "spells-1", label: "Spell package 1" }, { id: "spells-2", label: "Spell package 2" }] }],
+      spellGroups: [{ id: "spells-1", label: "Spell package 1", branch: pkg("spells-1") }, { id: "spells-2", label: "Spell package 2", branch: pkg("spells-2") }],
+    },
+    choices: [pick("spells-1", "First list", { levels: [1], classes: ["Cleric"] }), pick("spells-2", "Second list", { levels: [1], classes: ["Wizard"] })],
+  };
+  const held = (selected: string | undefined) => reprojectSheet(nerisVoss, { build: {
+    ...nerisVoss.build,
+    features: nerisVoss.build.features.map(feature => feature.id === N.magicInitiate
+      ? { ...feature, choices: selected ? [{ key: "branch.spell-package", selections: [{ key: selected, label: "A label that must not matter" }] }] : [] } : feature),
+  } });
+  const render = (sheet = held("spells-2")) => {
+    const spells = [spellSummary(401, "Bless", 1, ["Cleric"]), spellSummary(402, "Shield", 1, ["Wizard"])];
+    const catalog = createFakeCatalog({ spells });
+    const value: ChoiceDrafts = {};
+    return renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}>
+        <ChoiceFields definitions={owner.choices} value={value} onChange={() => {}} owner={owner} feature={{ id: N.magicInitiate }} />
+      </PcCatalogAdapterContext.Provider>,
+      { sheet },
+    );
+  };
+
+  test("only the selected package's spell choices are asked, whatever the packages are called", async () => {
+    render();
+    expect((await screen.findAllByRole("group", { name: /Second list/ })).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("group", { name: /First list/ })).toEqual([]);
+    expect(await screen.findByRole("checkbox", { name: "Shield" })).toBeVisible();
+    expect(screen.queryByRole("checkbox", { name: "Bless" })).not.toBeInTheDocument();
+  });
+
+  test("with no package selected none of them is asked", () => {
+    render(held(undefined));
+    expect(screen.queryAllByRole("group", { name: /list/ })).toEqual([]);
   });
 });
