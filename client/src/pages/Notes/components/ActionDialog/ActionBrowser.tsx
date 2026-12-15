@@ -260,6 +260,7 @@ export function ActionBrowser({
     ? term ? "All actions" : "Action types"
     : level.kind === "type" ? pluralName(level.type) : level.name;
 
+  const showSoundFolder = foldersLoaded && (sfxTree || rows.some(row => row.folderPath !== undefined));
   const cancelEffect = onCancel && (
     <Button className={styles.cancelEffect} size="sm" variant="ghost" onClick={onCancel}>Cancel effect</Button>
   );
@@ -317,15 +318,20 @@ export function ActionBrowser({
             onExpandedIdsChange: setExpandedIds,
             onChoose: target => chooseTarget("sfx", target, fileRowId(target)),
           } : undefined}
-          renderSoundFolder={foldersLoaded && (sfxTree || rows.some(row => row.folderPath !== undefined))
-            ? path => (
-              <div className={styles.soundFolder} tabIndex={-1}>
-                {path !== undefined && (
-                  <span role="status" aria-label="Sound folder">{path || "Library root"}</span>
-                )}
+          soundFolder={{
+            visible: showSoundFolder,
+            render: path => (
+              <div
+                className={showSoundFolder ? styles.soundFolder : "visually-hidden"}
+                role="status"
+                aria-label="Sound folder"
+                tabIndex={-1}
+                onMouseDown={event => event.preventDefault()}
+              >
+                {path !== undefined && (path || "Library root")}
               </div>
-            )
-            : undefined}
+            ),
+          }}
           fieldStart={scopedType && (
             <span {...kindProps(scopedType, styles.scopeChip)}>
               {kindIcon(scopedType)}

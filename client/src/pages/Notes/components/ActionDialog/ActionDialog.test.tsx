@@ -127,6 +127,8 @@ test.each(["all actions", "Sound effect"])("Deep Door Creak matches in %s show t
   const west = await option(/Door Creak.*West \/ Town \/ House \/ Doors/);
   await user.hover(east);
   expect(trail()).toHaveTextContent("East / Town / House / Doors");
+  await user.click(trail());
+  expect(search()).toHaveFocus();
   await user.keyboard("{ArrowDown}");
   expect(west).toHaveAttribute("aria-selected", "true");
   expect(trail()).toHaveTextContent("West / Town / House / Doors");
@@ -140,13 +142,15 @@ test("Root matches keep duplicate IDs and the trail clears on other actions or n
   await user.type(search(), "bell");
   expect(await option(/Bell.*#46/)).toBeVisible();
   expect(await option(/Bell.*#47/)).toBeVisible();
+  const folderStatus = trail();
   expect(trail()).toHaveTextContent("Library root");
   await user.keyboard("s");
-  expect(screen.queryByRole("status", { name: "Sound folder" })).toBeNull();
+  expect(trail()).toBeEmptyDOMElement();
   await user.clear(search());
   await user.keyboard("door");
   await user.hover(await option(/Door Sequence/));
-  expect(screen.queryByRole("status", { name: "Sound folder" })).toBeNull();
+  expect(trail()).toBe(folderStatus);
+  expect(trail()).toBeEmptyDOMElement();
 });
 
 test("Searching inside Sound effects switches to flat path-labelled matches and clearing restores the tree state.", async () => {
@@ -371,7 +375,7 @@ test("Reopening a saved sound expands its ancestor folders even when files resol
   await user.click(await screen.findByRole("button", { name: /Edit effect 1.*Door Creak/i }));
   expect(await treeitem("Door Creak 0:04")).toBeVisible();
 
-  expect(screen.queryByRole("status", { name: "Sound folder" })).toBeNull();
+  expect(trail()).toBeEmptyDOMElement();
   releaseFolders();
   expect(await treeitem("Doors")).toHaveAttribute("aria-expanded", "true");
   expect(await treeitem("Wooden")).toHaveAttribute("aria-expanded", "true");

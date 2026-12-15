@@ -90,7 +90,10 @@ interface PickerBrowserProps<T extends PickerTarget> {
   noDefaultActive?: boolean;
   tree?: PickerTree<T>;
   /** Opt in to following the pointer and showing the highlighted sound's folder outside the scroll area. */
-  renderSoundFolder?: (path: string | undefined) => ReactNode;
+  soundFolder?: {
+    visible: boolean;
+    render: (path: string | undefined) => ReactNode;
+  };
   /** Before the text in the search field, such as a scope chip. */
   fieldStart?: ReactNode;
   fieldEnd?: ReactNode;
@@ -119,7 +122,7 @@ export const enterHint = (
  */
 export function PickerBrowser<T extends PickerTarget = PickerTarget>({
   inputRef, label, placeholder, view, onViewChange, rows, listLabel, fallbackRow, noDefaultActive = false, tree,
-  renderSoundFolder, fieldStart, fieldEnd, scopeLabel, notices = [], emptyText, hints, footerAction, onBack, onShiftEnter,
+  soundFolder, fieldStart, fieldEnd, scopeLabel, notices = [], emptyText, hints, footerAction, onBack, onShiftEnter,
 }: PickerBrowserProps<T>) {
   const { query, active, limit } = view;
   const [scrollTop, setScrollTop] = useState(0);
@@ -192,7 +195,7 @@ export function PickerBrowser<T extends PickerTarget = PickerTarget>({
     ? activeRow.kind === "folder" ? activeRow.fullPath : activeRow.target.folderPath
     : activeRow?.folderPath;
   const activeId = activeRow?.id;
-  const followPointer = (id: string) => renderSoundFolder && id !== activeId
+  const followPointer = (id: string) => soundFolder?.visible && id !== activeId
     ? () => onViewChange({ active: id })
     : undefined;
   const activeDomId = activeId ? `${listId}-${activeId}` : undefined;
@@ -474,7 +477,7 @@ export function PickerBrowser<T extends PickerTarget = PickerTarget>({
         {notices.map(notice => <p role="status" className={styles.notice} key={notice}>{notice}</p>)}
         {isEmpty && notices.length === 0 && <p className={styles.emptyState} role="status">{emptyText}</p>}
       </div>
-      {renderSoundFolder?.(folderPath)}
+      {soundFolder?.render(soundFolder.visible ? folderPath : undefined)}
       <PickerFooter hints={hints}>{footerAction}</PickerFooter>
       <p className="visually-hidden" role="status">{statusText}</p>
     </>
