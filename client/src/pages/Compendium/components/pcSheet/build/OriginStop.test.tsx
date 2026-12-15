@@ -5,7 +5,8 @@ import { act, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { ItemRef } from "shared/domain/dnd5e/item.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -14,6 +15,7 @@ import { runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixture
 import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { boundNeris, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
+import type { OpenDecision } from "./buildStatus.js";
 import { OriginStop } from "./OriginStop.js";
 
 beforeEach(() => {
@@ -805,6 +807,56 @@ describe("a Customize switch takes effect at once (F2)", () => {
     expect(save.build.background?.custom).toBeUndefined();
     expect(save.build.features.some(feature => feature.id === id)).toBe(false);
     expect(save.acquire?.flatMap(request => request.keys)).toEqual(["89:feature:choice.feats-2.88"]);
+  });
+
+  test("13-F002: Another feat in place of a partly completed Lucky sends no line of the displaced Lucky; a retained feat's open line still goes", async () => {
+    const user = userEvent.setup();
+    const { rewarded, lucky: plain, skilled } = featPackage();
+    const pool = (key: string, label: string) => ({ key, label, capacity: { kind: "fixed" as const, amount: 3 }, recovery: [{ on: "long" as const, kind: "all" as const }] });
+    const lucky: PcCatalogOptionDetail = { ...plain, metadata: { resources: [pool("luck-points", "Luck Points")] } };
+    const keen: PcCatalogOptionDetail = { ...plain, id: 90, name: "Keen Mind", metadata: { resources: [pool("keen-focus", "Keen Focus")] } };
+    const base = fresh();
+    const [luckyId, keenId] = ["feature-lucky" as PcFeatureId, "feature-keen" as PcFeatureId];
+    const held = (id: PcFeatureId, option: PcCatalogOptionDetail, from?: PcFeature["from"]): PcFeature => ({
+      id, name: option.name, category: "feat", source: { name: option.name, catalogId: option.id }, choices: [], paragraphs: [], ...from ? { from } : {},
+    });
+    const sheet = reprojectSheet(base, { build: {
+      ...base.build,
+      features: [...base.build.features, held(luckyId, lucky, { ref: "background", choice: "feats-1" }), held(keenId, keen)],
+      background: { name: rewarded.name, catalogId: rewarded.id, choices: [{ key: "branch.feats", selections: [{ key: "feats-1", label: "Lucky" }] }] },
+    } });
+    // Each held feat's counter is left open, as the build status finds it.
+    const openLine = (option: PcCatalogOptionDetail, featureId: PcFeatureId): OpenDecision => {
+      const item = { optionId: option.id, featureId, answered: true };
+      const line = resolveAcquirePlan(option, { build: sheet.build, featureId, characterLevel: 3 }).lines.find(entry => entry.kind === "pool")!;
+      return { kind: "line", key: `${featureId}:${line.key}`, stop: "origin", label: line.label, source: option.name, item, line };
+    };
+    const open = [openLine(lucky, luckyId), openLine(keen, keenId)];
+    const catalog = createFakeCatalog({ options: [...runeguardCatalog(), ...catalogOptions(), rewarded, lucky, skilled, keen] });
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><OriginStop open={open} /></PcCatalogAdapterContext.Provider>, { sheet },
+    );
+    const stop = within(screen.getByRole("form", { name: "Origin" }));
+    expect(await stop.findByRole("listitem", { name: "Luck Points" })).toBeVisible();
+    // Both counters are ticked to be added, as a player who left Luck Points open would find them.
+    for (const [label, from] of [["Luck Points", "Lucky"], ["Keen Focus", "Keen Mind"]]) {
+      await focusOn(user, stop, label);
+      await user.click(await decision(stop, label).findByRole("checkbox", { name: `Add ${label} from ${from}` }));
+      expect(row(stop, label).getByText("Added on Confirm")).toBeVisible();
+    }
+    await switchOn(user, stop, /Another feat/);
+    await focusOn(user, stop, "Feat");
+    await user.click(await decision(stop, "Feat").findByRole("checkbox", { name: /^Cinder Ward\b/ }));
+    await focusOn(user, stop, "Ward effect");
+    await user.click(decision(stop, "Ward effect").getByRole("button", { name: /^Frost shell/ }));
+    await waitFor(() => expect(stop.queryByRole("listitem", { name: "Luck Points" })).not.toBeInTheDocument());
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    // The build is sent as the client holds it; the server takes the package's Lucky with the custom part.
+    expect(save.build.background?.custom?.feat).toBeDefined();
+    expect(save.acquire?.some(request => request.featureId === luckyId || request.keys.some(key => key.includes("luck-points")))).toBe(false);
+    expect(save.acquire?.find(request => request.featureId === keenId)?.keys).toEqual([`${keen.id}:pool:keen-focus`]);
   });
 
   test("14b-R6: Another feat takes the place of a background's whole feat package: its question leaves the rows and Confirm acquires no package feat", async () => {

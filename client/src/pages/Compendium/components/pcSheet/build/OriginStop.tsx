@@ -217,6 +217,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   })();
   const outsideFeatures = Object.values(state.outside ?? {});
   const withOutside = outsideFeatures.reduce((build, entry) => addFeature(removeFeature(build, entry.feature.id), entry.feature), withFeat);
+  // The preview runs over the build as the save leaves it once the custom parts are applied, as the server applies them.
+  const { others, options: otherOptions } = useOtherGrants(previous);
+  const prepared = applyPcBackgroundCustom(previous, withOutside, { ...sheet.entity, abilityScores: before }, backgroundOption, others);
   // A held background or species with something open is read again, so it can be answered here: its
   // choices as rows, and each line it gives outright but the build lacks as a row with a tick (08-R2).
   type HeldOpen = { kind: "background" | "species" | "feature"; origin: PcOrigin; optionId: number; item: AcquireItem; id: string; lines: Extract<OpenDecision, { kind: "line" | "manual" }>[] };
@@ -230,12 +233,12 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     return lines.length > 0 ? [{ kind, origin, optionId, item: lines[0].item, id: String(optionId), lines }] : [];
   });
   // A feature taken with the origin (Magic Initiate from a background, a species' feat) keeps its open choices
-  // here, where they were first asked (p4-U3).
+  // here, where they were first asked (p4-U3). One this save gives up (a package feat Another feat replaces) asks nothing (13-F002).
   const heldFeatures = [...new Set(openLines.flatMap(decision => decision.item.featureId === undefined ? [] : [acquireItemId(decision.item)]))]
     .flatMap((id): HeldOpen[] => {
       const lines = openLines.filter(decision => acquireItemId(decision.item) === id);
       const item = lines[0]?.item;
-      const feature = previous.features.find(entry => entry.id === item?.featureId);
+      const feature = prepared.build.features.find(entry => entry.id === item?.featureId);
       return item && feature ? [{ kind: "feature", origin: { name: feature.name }, optionId: item.optionId, item, id, lines }] : [];
     });
   const heldOpen = [...heldOrigins, ...heldFeatures];
@@ -250,9 +253,6 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const answers = useMemo<AcquireAnswers>(() => increasesMeant && originIncreases.length > 0
     ? { ...state.answers, ticks: { ...Object.fromEntries(originIncreases.map(id => [id, true])), ...state.answers.ticks } }
     : state.answers, [increasesMeant, originIncreases, state.answers]);
-  // The preview runs over the build as the save leaves it once the custom parts are applied, as the server applies them.
-  const { others, options: otherOptions } = useOtherGrants(previous);
-  const prepared = applyPcBackgroundCustom(previous, withOutside, { ...sheet.entity, abilityScores: before }, backgroundOption, others);
   const { preview, refresh } = useAcquirePreview(
     catalog, { build: prepared.build, entity: { ...sheet.entity, abilityScores: prepared.entity.abilityScores }, previous }, items, answers,
   );
