@@ -890,26 +890,24 @@ export class BuildResolver {
     return pcReconcileTraits(stored, state, { ref, lines });
   }
 
-  private async findSpells(refs: { name: string; source?: string }[]): Promise<(ref: { name: string; source?: string }) => number | undefined> {
-    const lookup = buildSpellLookup(await fetchSpellRefIndex(this.connection, [...new Set(refs.map(ref => ref.name))]));
-    return ref => resolveSpell(lookup, { name: ref.name, source: ref.source })?.id;
+  private async spellLookup(refs: { name: string }[]) {
+    return buildSpellLookup(await fetchSpellRefIndex(this.connection, [...new Set(refs.map(ref => ref.name))]));
   }
 
   private async grantSpell(option: PcCatalogOptionDetail, spell: PcGrantSpell): Promise<SpellWithTags | null> {
     if (spell.spellId !== undefined) return this.spell(spell.spellId);
-    const ref = { name: spell.name.trim(), source: spell.source };
-    const find = await this.findSpells([ref]);
-    const exact = find(ref);
+    const name = spell.name.trim();
+    const lookup = await this.spellLookup([{ name }]);
+    const exact = resolveSpell(lookup, spell);
     // The index includes hidden and out-of-campaign spells. A match must pass its own visibility check.
-    if (exact !== undefined) return this.spell(exact);
-    if (option.origin !== "imported" || spell.choice !== undefined || ref.source?.trim().toLowerCase() !== "phb") return null;
+    if (exact) return this.spell(exact.id);
+    if (option.origin !== "imported" || spell.choice !== undefined || spell.source?.trim().toLowerCase() !== "phb") return null;
 
-    const id = find({ name: ref.name, source: "XPHB" });
-    if (id === undefined) return null;
-    const found = await this.spell(id);
-    const key = spellKey(ref.name, "XPHB");
-    // Both the unique import identity and the live name must match, excluding aliases, renames and homebrew.
-    return found && found.spell.import_key === key && spellKey(found.spell.name, found.spell.source) === key ? found : null;
+    // Only a live canonical name qualifies, never an alias or a former name. Verify its immutable import identity too.
+    const candidates = lookup.byName.get(name.toLowerCase())?.filter(row => row.source.trim().toLowerCase() === "xphb");
+    if (candidates?.length !== 1) return null;
+    const found = await this.spell(candidates[0].id);
+    return found?.spell.import_key === spellKey(name, "XPHB") ? found : null;
   }
 
   /**
@@ -926,7 +924,7 @@ export class BuildResolver {
     };
     const unlinked = sources.flatMap(source => source.spells)
       .filter(spell => spell.spellId === undefined && spell.source !== undefined && !isSame(spell));
-    const find = unlinked.length ? await this.findSpells(unlinked) : undefined;
+    const lookup = unlinked.length ? await this.spellLookup(unlinked) : undefined;
     const linkedSources: PcSpellSource[] = [];
     for (const [s, source] of sources.entries()) {
       const spells: PcSpell[] = [];
@@ -938,7 +936,7 @@ export class BuildResolver {
           }
         } else if (isSame(spell)) spellId = held.get(spell.id)?.spellId;
         else if (spell.source !== undefined) {
-          const match = find?.(spell);
+          const match = lookup && resolveSpell(lookup, spell)?.id;
           if (match !== undefined && await fetchSpellById(this.connection, match, viewer)) spellId = match;
         }
         spells.push(spellId === undefined || spellId === spell.spellId ? spell : { ...spell, spellId });
