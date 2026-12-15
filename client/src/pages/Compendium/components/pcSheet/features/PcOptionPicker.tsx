@@ -8,7 +8,7 @@ import { ENTITY_LIMITS } from "shared/domain/encounters/dnd5e/entityValidation.j
 import { Button } from "src/components/Button/Button.js";
 import { useDebouncedValue } from "src/hooks/useDebouncedValue.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
+import { usePcCatalogAdapter, type PcCatalogAdapter, type PcEligibilityDraft } from "../catalogAdapter.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
 import { OptionPicker } from "./OptionAuthoringForm.js";
 import { OptionPreview, PARENT_FILTER_KINDS, type PcOptionFilter } from "./OptionLibrary.js";
@@ -20,6 +20,8 @@ type PcOptionPickerProps = {
   isOpen: boolean;
   title: string;
   filter: PcOptionFilter;
+  /** Proposed character for assignment. Omit for ordinary catalog and origin browsing. */
+  assignment?: PcEligibilityDraft;
   /** `inline` draws the picker in place (the Build view's workspace), with focus in its search field. */
   presentation?: "anchored" | "modal" | "inline";
   anchorRef?: RefObject<HTMLElement | null>;
@@ -65,7 +67,7 @@ export function PcOptionPicker(props: PcOptionPickerProps) {
 }
 
 /** The picker in place: a titled region that takes focus in its search field; Escape or Close leaves it. */
-function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", onCustom, footer, excludeIds }: PcOptionPickerProps) {
+function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", onCustom, footer, excludeIds, assignment }: PcOptionPickerProps) {
   const catalog = usePcCatalogAdapter();
   const searchRef = useRef<HTMLInputElement>(null);
   const regionRef = useRef<HTMLElement>(null);
@@ -109,6 +111,7 @@ function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", on
           onCustom={onCustom}
           footer={footer}
           excludeIds={excludeIds}
+          assignment={assignment}
         />
       ) : <p role="status">Option lookup is not available here.</p>}
     </section>
@@ -117,7 +120,7 @@ function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", on
 
 function FloatingPicker({
   isOpen, title, filter, anchorRef, presentation,
-  returnFocusRef, onPick, onClose, pickLabel = "Select", onCustom, footer, excludeIds,
+  returnFocusRef, onPick, onClose, pickLabel = "Select", onCustom, footer, excludeIds, assignment,
 }: PcOptionPickerProps) {
   const catalog = usePcCatalogAdapter();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -161,6 +164,7 @@ function FloatingPicker({
           onCustom={onCustom}
           footer={footer}
           excludeIds={excludeIds}
+          assignment={assignment}
         />
       ) : <p role="status">Option lookup is not available here.</p>)}
     </Dialog>
@@ -210,7 +214,7 @@ function usePickerRows(catalog: PcCatalogAdapter, matches: PcCatalogOptionSummar
  * field: arrows move in the list, Enter on a row opens its detail and Enter again picks it, Escape goes
  * back (from a linked option, then from the detail) and only then leaves the picker.
  */
-function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom, footer, excludeIds }: {
+function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom, footer, excludeIds, assignment }: {
   catalog: PcCatalogAdapter;
   filter: PcOptionFilter;
   searchRef: RefObject<HTMLInputElement | null>;
@@ -218,6 +222,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   pickLabel: string;
   onCustom?: PcOptionPickerProps["onCustom"];
   footer?: PcOptionPickerProps["footer"];
+  assignment?: PcEligibilityDraft;
   excludeIds?: PcOptionPickerProps["excludeIds"];
 }) {
   const id = useId();
@@ -262,7 +267,15 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   if (filter.parentId !== undefined && (activeKind === "subclass" || activeKind === "lineage")) {
     query.parentId = filter.parentId;
   }
-  const page = catalog.useSearch(query);
+  const assigning = !!assignment && !!catalog.useEligible && catalog.campaignId !== null;
+  const choice = assignment?.choice;
+  const eligible = catalog.useEligible?.({
+    ...query, ...assignment ?? { classes: [] },
+    picks: assignment?.picks?.filter(pick => pick.owner !== choice?.owner || pick.key !== choice.key),
+    excludeIds: [...excludeIds ?? []], includeUnmet: !!query.q,
+  }, { enabled: assigning });
+  const ordinary = catalog.useSearch(query, { enabled: !assigning });
+  const page = assigning && eligible ? eligible : ordinary;
   const matches = (page.status === "ready" ? page.data?.rows ?? [] : []).filter(row => !excludeIds?.has(row.id));
   const { rows, loading, failed, retry } = usePickerRows(catalog, matches);
   const activeIndex = rows.findIndex(row => row.id === activeId);
@@ -270,10 +283,15 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   const linked = trail.at(-1);
   const shownId = linked?.id ?? active?.id ?? null;
   const detail = catalog.useDetail(shownId);
+  // References need a fresh verdict of their own, independent of the list's search and filters.
+  const check = catalog.useEligible?.({
+    ...assignment ?? { classes: [] }, ids: shownId === null ? [] : [shownId], includeUnmet: true,
+  }, { enabled: assigning && shownId !== null });
+  const available = !assigning || (check?.status === "ready" && check.data?.rows.some(row => row.id === shownId));
   const shown = detail.status === "ready" && detail.data?.id === shownId ? detail.data : undefined;
-  // Only the row's own option can be picked; a linked one is read, then left with Back. One hidden from players
-  // (a GM reads those too) is shown but not offered: a character's save takes only what its players can see (P5-U6).
-  const selected = linked === undefined && !shown?.placement?.hidden ? shown : undefined;
+  // Browsing references stays read-only. Assignment can follow a link within the caller's allowed kind.
+  const allowed = !linked || (assigning && (!filter.kind || filter.kind === shown?.kind));
+  const selected = shown && allowed && available && !shown.placement?.hidden && !excludeIds?.has(shown.id) ? shown : undefined;
   const rowId = active ? `${listId}-${active.id}` : undefined;
 
   useEffect(() => {
@@ -301,6 +319,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
 
   /** Back one step: from a linked option to the one before it, else from the detail to the list. */
   const back = () => {
+    pendingPick.current = null;
     if (trail.length > 0) setTrail(trail.slice(0, -1));
     else setOpen(false);
     searchRef.current?.focus({ preventScroll: true });
@@ -342,6 +361,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
     resetPage(setKind)(next);
   };
   const openReference = (reference: PcCatalogOptionIdentity) => {
+    pendingPick.current = null;
     focusBack.current = true;
     setTrail([...trail, reference]);
   };
@@ -357,11 +377,13 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
     } else if (event.key === "Enter") {
       event.preventDefault();
       if (!active) return;
-      if (!open || linked) {
+      if (linked && assigning) {
+        if (selected) onPick(selected);
+      } else if (!open || linked) {
         setTrail([]);
         setOpen(true);
       } else if (selected) onPick(selected);
-      else if (detail.status === "loading") pendingPick.current = active.id;
+      else if (!assigning && detail.status === "loading") pendingPick.current = active.id;
     }
   };
   const moreFilters = filter.kind === undefined
@@ -475,9 +497,13 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
                 >
                   <span className={styles.resultName}>{row.name}</span>{" "}
                   <span className={styles.resultMeta}>{[formatOptionMeta(row, activeKind), row.placement?.hidden ? "Hidden from players" : ""].filter(Boolean).join(" · ")}</span>
+                  {assigning && eligible?.data?.unmetIds.includes(row.id) && <span>Prerequisite not met</span>}
                 </li>
               ))}
             </ul>
+          )}
+          {assigning && eligible?.data?.unmetHidden && (
+            <p className={styles.status}>Some options need prerequisites this character does not meet. Search by name to find them.</p>
           )}
           {page.status === "ready" && page.data && (offset > 0 || page.data.total > PAGE_SIZE) && (
             <nav aria-label="Option pages" className={fields.pager}>
@@ -541,6 +567,13 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
             {linked === undefined && shown?.placement?.hidden && (
               <p className={styles.status} role="note">Hidden from players, so a character cannot take it. Show it to players in the Compendium first.</p>
             )}
+            {assigning && check?.status === "error" && (
+              <div role="alert">Could not check this option. <Button size="sm" onClick={check.retry}>Retry</Button></div>
+            )}
+            {assigning && check?.status === "ready" && !available && (
+              <div role="alert">This option is not available. <Button size="sm" onClick={retry}>Refresh options</Button></div>
+            )}
+            {assigning && shown && check?.data?.unmetIds.includes(shown.id) && <p>Prerequisite not met</p>}
             {shown ? (
               <OptionPreview detail={shown} fixedKind={linked ? undefined : activeKind} onOpenReference={openReference} />
             ) : detail.status === "loading" ? <p role="status">Loading option…</p> : (

@@ -4,7 +4,9 @@ import type { PcClassId, PcFeature, PcFeatureId, PcTiming } from "shared/DTO/pcS
 import { isPcOriginKind, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
+import { choiceEligibility } from "../build/choiceDecisions.js";
+import { PendingOptionTag } from "./choosers/OptionChooser.js";
+import { eligibilityDraft, usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import {
@@ -15,7 +17,7 @@ import { acquireItemId, NO_ANSWERS, refusedLines, type AcquireAnswers, type Acqu
 import { AcquirePlanList } from "./AcquirePlanList.js";
 import { ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import { suggestTiming } from "./suggestTiming.js";
-import { useAcquirePreview } from "./useAcquirePreview.js";
+import { useAcquirePreview, usePickRefusal } from "./useAcquirePreview.js";
 import styles from "./FeaturesTab.module.css";
 
 type AcquireOptionFormProps = {
@@ -68,6 +70,7 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- `featureKey` stands for `feature`
   const base = useMemo(() => ({ build: addFeature(sheet.build, feature), entity: sheet.entity }), [sheet.build, sheet.entity, featureKey]);
   const { preview, refresh } = useAcquirePreview(catalog, base, items, answers);
+  const refusal = usePickRefusal(preview);
   const root = preview.nodes.find(node => node.id === acquireItemId(item));
   const choices = root?.given ?? [];
   const reachedChoices = [...(root?.choices ?? []), ...(root?.earlierChoices ?? [])];
@@ -79,23 +82,27 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
   const asksClass = sheet.build.classes.length > 0
     && (CLASS_FEATURE_KINDS.includes(detail.kind) || lines.some(line => line.line.unticked === "class"));
 
+  const blocked = !!refusal.message || unavailable || preview.unavailable.includes(detail.id) || preview.invalid || preview.loading;
   const submit = async () => {
     const trackedUses = planHasPool ? undefined : uses;
     setResourceError(trackedUses && "error" in trackedUses ? trackedUses.error : undefined);
-    if (preview.invalid || preview.loading || (trackedUses && "error" in trackedUses)) return;
-    setUnavailable(false);
+    if (blocked || (trackedUses && "error" in trackedUses)) return;
     setRefused({ lines: {}, other: [] });
     const outcome = await save(
       build => addFeature(build, { ...feature, choices }, trackedUses), { describe: () => `${detail.name} added.` }, preview.requests,
     );
     if (outcome?.kind === "ok") onDone(featureId);
     else if (outcome?.kind === "invalid") {
-      if (outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
+      if (refusal.record(outcome.issues, preview.requests, choices)) refresh();
+      else if (outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
         // The Compendium changed since the preview was read: read it again and name what was refused.
         setRefused(refusedLines(preview, outcome.issues));
         refresh();
-      } else if (namesUnavailableLink(outcome.issues)) setUnavailable(true);
-    }
+      } else if (namesUnavailableLink(outcome.issues)) {
+        setUnavailable(true);
+        refresh();
+      }
+    } else if (outcome?.kind === "conflict") refresh();
   };
 
   return (
@@ -108,7 +115,9 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
         void submit();
       }}
     >
-      <h4 className={styles.formHeading}>Add {detail.name}</h4>
+      <h4 className={styles.formHeading}>Add {detail.name}
+        <PendingOptionTag eligibility={eligibilityDraft(preview.build)} picks={[{ key: featureId, label: detail.name, catalogId: detail.id }]} />
+      </h4>
       {detail.prerequisiteText && <p className={styles.muted}>Prerequisite (guidance): {detail.prerequisiteText}</p>}
       {asksClass && (
         <div className={styles.field}>
@@ -134,11 +143,16 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
         <h5 className={styles.subheading}>Summary</h5>
         <ul className={styles.plainList}>
           <li>{detail.name}</li>
-          {choices.map(choice => (
-            <li key={choice.key}>
-              {reachedChoices.find(definition => definition.key === choice.key)?.label ?? detail.choices.find(definition => definition.key === choice.key)?.label}: {choice.selections.map(pick => pick.label).join(", ")}
-            </li>
-          ))}
+          {choices.map(choice => {
+            const definition = reachedChoices.find(entry => entry.key === choice.key) ?? detail.choices.find(entry => entry.key === choice.key);
+            const eligibility = root && definition && choiceEligibility(preview.build, root, definition);
+            return (
+              <li key={choice.key}>
+                {definition?.label}: {choice.selections.map(pick => pick.label).join(", ")}
+                {eligibility && <PendingOptionTag eligibility={eligibility} picks={choice.selections} />}
+              </li>
+            );
+          })}
           {timingLabel && <li>Action timing: {timingLabel}</li>}
           {!planHasPool && uses && !("error" in uses) && <li>{uses.capacity} uses · {recoveryLabel(recoveryRules(uses))}</li>}
           {ticked > 0 && <li>{ticked} {ticked === 1 ? "line" : "lines"} ticked above</li>}
@@ -152,6 +166,7 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
       {Object.keys(refused.lines).length > 0 && (
         <p className={styles.error} role="alert">The Compendium changed since this opened. Check the marked lines and add again.</p>
       )}
+      {refusal.message && <p role="alert">{refusal.message}</p>}
       {preview.unavailable.length > 0 || unavailable ? (
         <p className={styles.error} role="alert">No longer available. This option was hidden or removed after you opened it; nothing was added.</p>
       ) : (
@@ -163,7 +178,7 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
         </ul>
       )}
       <div className={styles.actions}>
-        <Button type="submit" variant="primary" disabled={command.locked || preview.loading || preview.invalid} loading={command.pending}>
+        <Button type="submit" variant="primary" disabled={command.locked || blocked} loading={command.pending}>
           Add to character
         </Button>
         <Button onClick={onCancel}>Cancel</Button>
@@ -177,10 +192,13 @@ function TextOnlyAcquireForm({ detail, onDone, onCancel }: AcquireOptionFormProp
   const catalog = usePcCatalogAdapter();
   const { command, localIssues, save } = useBuildSave();
   const [drafts, setDrafts] = useState<ChoiceDrafts>({});
+  const refusal = usePickRefusal({ drafts });
+  const details = catalog?.useDetails([detail.id]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [unavailable, setUnavailable] = useState(false);
 
   const submit = async () => {
+    if (refusal.message || unavailable) return;
     const { choices, errors: choiceErrors } = choicesFromDrafts(detail.choices, drafts, [], catalog?.canAuthor);
     setErrors(choiceErrors);
     if (Object.keys(choiceErrors).length > 0) return;
@@ -188,10 +206,12 @@ function TextOnlyAcquireForm({ detail, onDone, onCancel }: AcquireOptionFormProp
       id: newLocalId("feature") as PcFeatureId, name: detail.name, source: catalogOrigin(detail), category: PC_KIND_CATEGORY[detail.kind],
       ...(detail.level !== undefined ? { level: detail.level } : {}), choices, paragraphs: catalogParagraphs(detail),
     };
-    setUnavailable(false);
     const outcome = await save(build => addFeature(build, feature), { describe: () => `${detail.name} added.` });
     if (outcome?.kind === "ok") onDone(feature.id);
-    else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) setUnavailable(true);
+    else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) {
+      if (!refusal.record(outcome.issues, [], choices)) setUnavailable(true);
+      details?.refresh();
+    } else if (outcome?.kind === "conflict") details?.refresh();
   };
 
   return (
@@ -211,6 +231,7 @@ function TextOnlyAcquireForm({ detail, onDone, onCancel }: AcquireOptionFormProp
         </p>
       )}
       <ChoiceFields definitions={detail.choices} value={drafts} onChange={setDrafts} errors={errors} owner={detail} />
+      {refusal.message && <p role="alert">{refusal.message}</p>}
       {unavailable ? (
         <p className={styles.error} role="alert">No longer available. This option was hidden or removed after you opened it; nothing was added.</p>
       ) : (
@@ -222,7 +243,7 @@ function TextOnlyAcquireForm({ detail, onDone, onCancel }: AcquireOptionFormProp
         </ul>
       )}
       <div className={styles.actions}>
-        <Button type="submit" variant="primary" disabled={command.locked} loading={command.pending}>Add to character</Button>
+        <Button type="submit" variant="primary" disabled={command.locked || !!refusal.message || unavailable} loading={command.pending}>Add to character</Button>
         <Button onClick={onCancel}>Cancel</Button>
       </div>
     </form>

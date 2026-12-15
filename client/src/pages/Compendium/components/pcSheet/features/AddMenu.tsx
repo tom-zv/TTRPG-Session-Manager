@@ -3,7 +3,8 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { ActionMenu, type ActionMenuItem } from "../../ActionMenu/ActionMenu.js";
-import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { usePcSheetAdapter } from "../adapter.js";
+import { eligibilityDraft, usePcCatalogAdapter } from "../catalogAdapter.js";
 import { AcquireOptionForm } from "./AcquireOptionForm.js";
 import { AttackForm } from "./AttackForm.js";
 import { LocalFeatureForm } from "./LocalFeatureForm.js";
@@ -41,6 +42,7 @@ type AddMenuProps = {
 
 /** Adds to the character without leaving the tab. Render it only for viewers who may edit the build. */
 export function AddMenu({ label, icon, triggerClassName, offer, onAdded, floating }: AddMenuProps) {
+  const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const [adding, setAdding] = useState<Adding | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -65,6 +67,7 @@ export function AddMenu({ label, icon, triggerClassName, offer, onAdded, floatin
           isOpen={adding?.kind === "picker"}
           title="Add a feature"
           filter={ANY_OPTION}
+          assignment={eligibilityDraft(sheet.build)}
           presentation="modal"
           returnFocusRef={triggerRef}
           pickLabel="Choose"

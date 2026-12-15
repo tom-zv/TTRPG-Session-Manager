@@ -1,5 +1,7 @@
 import type { PcAcquireLine, PcBuild } from "shared/DTO/pcSheets/types.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
+import { PendingOptionTag } from "./choosers/OptionChooser.js";
+import { choiceEligibility } from "../build/choiceDecisions.js";
 import { ChoiceFields } from "./ChoiceFields.js";
 import type { AcquireAnswers, AcquireLineView, AcquireNode, AcquirePreview } from "./acquireDraft.js";
 import styles from "./AcquirePlanList.module.css";
@@ -95,6 +97,7 @@ export function AcquirePlanList({
         <PlanNode
           key={view.node.id}
           view={view}
+          build={preview.build}
           answers={answers}
           onAnswers={onAnswers}
           onChoices={drafts => answer(view.node, drafts)}
@@ -109,7 +112,8 @@ export function AcquirePlanList({
   );
 }
 
-function PlanNode({ view, answers, onAnswers, onChoices, refused, disabled }: {
+function PlanNode({ build, view, answers, onAnswers, onChoices, refused, disabled }: {
+  build: PcBuild;
   view: NodeView;
   answers: AcquireAnswers;
   onAnswers: (next: AcquireAnswers) => void;
@@ -122,7 +126,15 @@ function PlanNode({ view, answers, onAnswers, onChoices, refused, disabled }: {
   const ticking = lines.some(line => line.state === "add" && !line.ticked) || lines.some(line => refused[line.id] !== undefined);
   const tick = (line: AcquireLineView, ticked: boolean) =>
     onAnswers({ ...answers, ticks: { ...answers.ticks, [line.id]: ticked } });
-  const lineProps = { onTick: tick, refused, disabled };
+  const tag = ({ line }: AcquireLineView) => {
+    const target = line.apply?.kind === "feature" ? line.apply.optionId : undefined;
+    if (!target) return;
+    const choice = node.reached.find(entry => line.key === `${node.option.id}:feature:choice.${entry.key}.${target}`);
+    const eligibility = choice && choiceEligibility(build, node, choice);
+    const pick = choice && node.drafts[choice.key]?.picks.find(entry => entry.catalogId === target);
+    return eligibility && pick ? <PendingOptionTag eligibility={eligibility} picks={[pick]} /> : null;
+  };
+  const lineProps = { onTick: tick, refused, disabled, tag };
 
   return (
     <section className={styles.node} data-depth={Math.min(node.depth, 2)} aria-label={`What ${node.option.name} adds`}>
@@ -133,12 +145,12 @@ function PlanNode({ view, answers, onAnswers, onChoices, refused, disabled }: {
         </h5>
       </div>
       {node.choices.length > 0 && (
-        <ChoiceFields definitions={node.choices} value={node.drafts} onChange={onChoices} errors={node.errors} owner={node.option} review={node.review} />
+        <ChoiceFields node={node} proposed={build} definitions={node.choices} value={node.drafts} onChange={onChoices} errors={node.errors} owner={node.option} review={node.review} />
       )}
       {earlierChoices.length > 0 && (
         <details className={styles.earlier}>
           <summary>Open choices from earlier levels ({earlierChoices.length})</summary>
-          <ChoiceFields definitions={earlierChoices} value={node.drafts} onChange={onChoices} errors={node.errors} owner={node.option} review={node.review} />
+          <ChoiceFields node={node} proposed={build} definitions={earlierChoices} value={node.drafts} onChange={onChoices} errors={node.errors} owner={node.option} review={node.review} />
         </details>
       )}
       <div className={styles.groups}>
@@ -161,7 +173,8 @@ function PlanNode({ view, answers, onAnswers, onChoices, refused, disabled }: {
   );
 }
 
-function PlanLines({ lines, ticking, onTick, refused, disabled }: {
+function PlanLines({ lines, ticking, onTick, refused, disabled, tag }: {
+  tag: (line: AcquireLineView) => React.ReactNode;
   lines: AcquireLineView[];
   /** Draws each line with its tick box; otherwise a plain list of what is added. */
   ticking: boolean;
@@ -175,7 +188,7 @@ function PlanLines({ lines, ticking, onTick, refused, disabled }: {
     const items = (
       <ul className={styles.lines} data-ticking={ticking || undefined}>
         {shown.map(line => (
-          <PlanLine key={line.id} line={line} ticking={ticking} onTick={onTick} refusal={refused[line.id]} disabled={disabled} />
+          <PlanLine tag={tag(line)} key={line.id} line={line} ticking={ticking} onTick={onTick} refusal={refused[line.id]} disabled={disabled} />
         ))}
       </ul>
     );
@@ -201,14 +214,15 @@ function lineNote(line: AcquireLineView): { text: string; tone: "muted" | "waiti
   return { text: line.reason, tone: line.state === "open" ? "waiting" : "muted" };
 }
 
-function PlanLine({ line, ticking, onTick, refusal, disabled }: {
+function PlanLine({ line, ticking, onTick, refusal, disabled, tag }: {
+  tag: React.ReactNode;
   line: AcquireLineView; ticking: boolean; onTick: (line: AcquireLineView, ticked: boolean) => void; refusal?: string; disabled: boolean;
 }) {
   const note = lineNote(line);
   // Plain, a line left out (ticked off) is never drawn: the list is open whenever one is.
   const text = (
     <span className={styles.lineText}>
-      <span className={styles.lineName}>{line.line.label}</span>
+      <span className={styles.lineName}>{line.line.label}{tag}</span>
       {line.detail && <span className={styles.detail}>{line.detail}</span>}
       {note && <span className={styles.reason} data-tone={note.tone}>{note.text}</span>}
     </span>
