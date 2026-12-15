@@ -1,0 +1,246 @@
+import type { ResultSetHeader } from "mysql2/promise";
+import { expect, test } from "vitest";
+import type { PcEligibilityPage } from "shared/DTO/pcCatalog/eligibility.js";
+import type { PcCatalogKind, PcCatalogPage, PcCatalogRelationKind } from "shared/DTO/pcCatalog/types.js";
+import { dnd5ePool } from "src/db.js";
+import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
+import { asToken, createHttpAgent } from "../../support/http.js";
+
+const mount = "/api/dnd5e/pc-options";
+const url = `${mount}/eligible`;
+const ids = (page: PcCatalogPage) => page.rows.map(row => row.id);
+const minimum = (level: number, requires: number[] = []) =>
+  [{ requires, clauses: [{ kind: "level", minimum: level }] }];
+const family = (key: string, level: number, families: string[], sources?: string[]) =>
+  ({ key, level, label: key, kind: "optionalFeature", count: 1, filter: { families, sources } });
+
+async function setup() {
+  const http = createHttpAgent();
+  const [gm, player] = await Promise.all([createGm(), createPlayer()]);
+  const campaign = await createCampaign(gm.user, { members: [player.user] });
+  const scope = { campaignId: campaign.id };
+  const post = (body: object, token = player.token) =>
+    asToken(http.post(url).query(scope), token).send({ classes: [], ...body });
+  const preview = async (body: object, token?: string) => (await post(body, token).expect(200)).body as PcEligibilityPage;
+  const list = async (query: object) =>
+    (await asToken(http.get(mount).query({ ...scope, ...query }), player.token).expect(200)).body as PcCatalogPage;
+  return { http, gm, player, scope, post, preview, list };
+}
+
+// Hand-authored live JSON, independent of the importer's normalization and of the GM write projection.
+async function option(name: string, extra: {
+  kind?: PcCatalogKind; source?: string; level?: number; families?: string[]; hidden?: boolean;
+  key?: string; officialName?: string; rules?: unknown; prerequisites?: unknown; choices?: unknown[];
+} = {}) {
+  const content = {
+    sections: [], metadata: {}, choices: extra.choices ?? [],
+    prerequisites: extra.prerequisites, prerequisiteRules: extra.rules,
+  };
+  const [result] = await dnd5ePool.execute<ResultSetHeader>(
+    `INSERT INTO dnd5e.pc_catalog_options
+      (kind, name, source, edition, level, families, is_hidden, import_key, official, search_text, content)
+     VALUES (?, ?, ?, '2024', ?, ?, ?, ?, ?, '', ?)`,
+    [extra.kind ?? "feat", name, extra.source ?? "XPHB", extra.level ?? null, JSON.stringify(extra.families ?? []),
+      extra.hidden ? 1 : 0, extra.key ?? null, extra.officialName ? JSON.stringify({ name: extra.officialName }) : null,
+      JSON.stringify(content)],
+  );
+  return result.insertId;
+}
+
+async function link(owner: number, position: number, relation: PcCatalogRelationKind, kind: PcCatalogKind, target: number | null, level?: number) {
+  await dnd5ePool.execute(
+    `INSERT INTO dnd5e.pc_catalog_relations (option_id, position, relation, target_kind, target_id, target_key, level)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`, [owner, position, relation, kind, target, target === null ? "feat:pending|phb" : null, level ?? null],
+  );
+}
+
+test("only a campaign viewer can preview a bounded draft with reconciled history and server-owned rules", async () => {
+  const { http, scope, gm, post } = await setup();
+  await http.post(url).query(scope).send({ classes: [] }).expect(401);
+  await post({}, (await createPlayer()).token).expect(404);
+  await asToken(http.post(url), gm.token).send({ classes: [] }).expect(400);
+  await asToken(http.post(url).query({ campaignId: 0 }), gm.token).send({ classes: [] }).expect(400);
+  for (const body of [
+    { ids: [0] }, { ids: Array(501).fill(1) }, { excludeIds: [2_147_483_648] }, { limit: 101 }, { offset: -1 },
+    { sources: Array(101).fill("XPHB") }, { families: [""] }, { includeUnmet: "yes" },
+    { classes: [{ id: "w", level: 2, catalogId: -1 }] }, { classes: [{ id: "w", level: 1 }, { id: "w", level: 1 }] },
+    { classes: [{ id: "w", level: 20 }, { id: "f", level: 1 }] },
+    { classes: [{ id: "w", level: 2 }], levels: [{ level: 1, classId: "w" }] },
+    { classes: [{ id: "w", level: 1 }], levels: [{ level: 1, classId: "f" }] },
+    { choice: { owner: "class:w", optionId: 1, key: "pick", classLevel: 20 } },
+    { picks: [{ owner: "class:w", optionId: 1, key: "pick", targetId: -1 }] }, { prerequisiteRules: [] },
+  ]) {
+    const response = await post(body).expect(400);
+    expect(response.body.details).toEqual([expect.objectContaining({ path: Object.keys(body).at(-1) })]);
+  }
+});
+
+test("both roles page after family, source, chip, exclusion and prerequisite checks across more than 100 earlier misses", async () => {
+  const { gm, player, preview, list } = await setup();
+  const owner = await option("Renamed", { kind: "class", key: "class:warlock|xphb",
+    choices: [family("invocations", 2, ["EI", "EI2", "EI3"], ["XPHB", "TCE", "PHB"])] });
+  const base = { kind: "optionalFeature", level: 5 } as const;
+  const misses: number[] = [];
+  for (let i = 0; i < 101; i++) {
+    misses.push(await option("A Boon", { ...base, families: ["EI"], rules: minimum(5) }));
+  }
+  const extra = { ...base, families: ["EI2"], source: "TCE", rules: [] };
+  const first = await option("Z Boon", extra);
+  const second = await option("Z Boon", { ...extra, families: ["EI"] });
+  const excluded = await option("A Boon", extra);
+  await option("A Boon", { ...extra, families: ["EI3"] });
+  await option("A Boon", { ...extra, source: "PHB" });
+  await option("A Boon", { ...extra, families: ["ei"] });
+  await option("A Boon", { ...extra, source: "tce" });
+  const request = {
+    classes: [{ id: "w", level: 2, catalogId: owner }], choice: { owner: "class:w", optionId: owner, key: "invocations" },
+    families: ["EI", "EI2", "ei"], sources: ["XPHB", "TCE", "tce"], excludeIds: [excluded], limit: 1, edition: "2024",
+  };
+  for (const { token } of [player, gm]) {
+    const page = await preview(request, token);
+    expect(page).toMatchObject({ total: 2, offset: 0, limit: 1, unmetHidden: true, unmetIds: [] });
+    expect(ids(page)).toEqual([first]);
+    expect(ids(await preview({ ...request, offset: 1 }, token))).toEqual([second]);
+    expect(await preview({ ...request, offset: 2 }, token)).toMatchObject({ rows: [], total: 2, unmetHidden: true });
+    const searched = await preview({ ...request, q: "boon", includeUnmet: true, offset: 100, limit: 2 }, token);
+    expect(searched).toMatchObject({ total: 103, unmetHidden: false, unmetIds: [misses[100]] });
+    expect(ids(searched)).toEqual([misses[100], first]);
+    expect(await preview({ ...request, q: "A Boon", includeUnmet: true }, token))
+      .toMatchObject({ total: 101, unmetIds: [misses[0]] });
+    expect(await preview({ ...request, source: "TCE", level: 5 }, token)).toMatchObject({ total: 2, unmetHidden: false });
+    expect(await preview({ ...request, level: 2 }, token)).toMatchObject({ total: 0, unmetHidden: false });
+    expect(ids(await preview({ ...request, ids: [...misses, second] }, token))).toEqual([second]);
+  }
+  expect((await list({ level: 5, kind: base.kind, source: "XPHB" })).total).toBe(101);
+  expect((await list({ level: 2, kind: base.kind })).total).toBe(0);
+});
+
+test("a hidden parent, guarded alternative or pending relation cannot signal through rows, search, tags or the omission hint", async () => {
+  const { gm, player, preview, list, post } = await setup();
+  const hidden = await option("Secret", { hidden: true });
+  const child = await option("Child", { rules: minimum(8), choices: [family("pick", 2, ["EI"])] });
+  await link(child, 0, "parent", "feat", hidden);
+  const open = await option("Open");
+  const guarded = async (name: string, target: number | null, text: string) => {
+    const id = await option(name, { rules: [...minimum(9), ...minimum(6, [2, 4])], prerequisites: [{ text, requires: [2, 4] }] });
+    await link(id, 2, "mention", "feat", open);
+    await link(id, 4, "mention", "feat", target);
+    return id;
+  };
+  const opaque = await guarded("Veil", child, "secret needle");
+  const pending = await guarded("Wait", null, "pending needle");
+  const visible = await guarded("Shown", open, "public needle");
+  for (const { token } of [player, gm]) {
+    const request = { ids: [hidden, child, pending, opaque] };
+    const page = await preview(request, token);
+    expect(ids(page)).toEqual([pending, opaque]);
+    expect(page).toMatchObject({ total: 2, unmetIds: [], unmetHidden: false });
+    expect(JSON.stringify(page)).not.toMatch(/placement|rules|requires|needle|positions|prerequisite/i);
+    expect(await preview({ ...request, includeUnmet: true }, token)).toEqual(page);
+    for (const q of ["secret needle", "pending needle", "invented needle"]) {
+      expect(await preview({ q }, token)).toMatchObject({ total: 0, unmetHidden: false, unmetIds: [] });
+      expect(await preview({ q, includeUnmet: true }, token)).toMatchObject({ total: 0, unmetHidden: false, unmetIds: [] });
+    }
+    expect(await preview({ q: "public needle" }, token)).toMatchObject({ total: 0, unmetHidden: true });
+    expect(await preview({ q: "public needle", includeUnmet: true }, token)).toMatchObject({ total: 1, unmetIds: [visible] });
+    expect(await preview({ q: "public needle", match: "name" }, token)).toMatchObject({ total: 0, unmetHidden: false });
+    const bound = (optionId: number) => post({ choice: { owner: "feature:f", optionId, key: "pick" } }, token).expect(404);
+    expect((await bound(child)).body).toEqual((await bound(2_147_483_647)).body);
+  }
+  expect(ids(await list({ q: "secret needle" }))).toEqual([]);
+  expect(ids(await list({ q: "public needle" }))).toEqual([visible]);
+});
+
+test("explicit options keep printed order and use the award prefix, including a nested feature awarded by its class", async () => {
+  const { preview, post } = await setup();
+  const ascendant = await option("Ascendant", { rules: [{ requires: [], clauses: [
+    { kind: "level", minimum: 5, class: { name: "Warlock", source: "XPHB" } },
+  ] }] });
+  const fourth = await option("Fourth", { rules: minimum(4) });
+  const free = await option("Free");
+  const outside = await option("Outside");
+  const choices = [{ kind: "catalog", key: "pick", label: "Pick", count: 1, positions: [1, 2, 3] }];
+  const feature = await option("Nested", { kind: "classFeature", choices });
+  const warlock = await option("GM rename", { kind: "class", key: "class:warlock|xphb", choices: [
+    { ...choices[0], level: 2 }, { ...choices[0], key: "future", level: 6 },
+  ] });
+  for (const id of [warlock, feature]) {
+    await link(id, 1, "mention", "feat", fourth);
+    await link(id, 2, "mention", "feat", free);
+    await link(id, 3, "mention", "feat", ascendant);
+  }
+  await link(warlock, 4, "progression", "classFeature", feature, 2);
+  const fighter = await option("Warlock", { kind: "class", key: "class:fighter|phb" });
+  const classes = [{ id: "w", level: 5, catalogId: warlock }, { id: "f", level: 3, catalogId: fighter }];
+  const choice = { owner: "class:w", optionId: warlock, key: "pick" };
+  const history = (order: string) => [...order].map((classId, i) => ({ classId, level: i + 1 }));
+  const early = { classes, choice, levels: history("wwfffwww"), ids: [outside, ascendant, free, fourth] };
+  expect(ids(await preview(early))).toEqual([free]);
+  const later = await preview({ ...early, levels: history("fffwwwww") });
+  expect(ids(later)).toEqual([fourth, free]);
+  expect(later.unmetHidden).toBe(true);
+  expect(ids(await preview({ classes, choice }))).toEqual([fourth, free]);
+  const tagged = await preview({ ...early, includeUnmet: true });
+  expect(ids(tagged)).toEqual([fourth, free, ascendant]);
+  expect(tagged.unmetIds).toEqual([fourth, ascendant]);
+  expect(ids(await preview({ classes, ids: [ascendant, fourth] }))).toEqual([ascendant, fourth]);
+  expect(ids(await preview({ classes, choice, ids: [outside, free] }))).toEqual([free]);
+  expect(ids(await preview({ classes, choice, ids: [] }))).toEqual([]);
+  const nested = { owner: "feature:n", optionId: feature, key: "pick", from: { owner: "class:w" } };
+  expect(await preview({ ...early, choice: nested, includeUnmet: true })).toEqual(tagged);
+  await post({ classes, choice: { ...choice, key: "future" } }).expect(404);
+  await post({ classes, choice: { ...choice, owner: "class:f" } }).expect(404);
+  await post({ classes, choice: { ...nested, from: { owner: "class:f" } } }).expect(404);
+});
+
+test("a renamed subclass uses its canonical short name, class parent and printing, leaving unavailable evidence unknown", async () => {
+  const { preview } = await setup();
+  const fighter = await option("Renamed fighter", { kind: "class", key: "class:fighter|phb" });
+  const rune = await option("Renamed rune", { kind: "subclass", key: "subclass:rune knight|fighter|phb|tce", officialName: "Rune Knight (Fighter)" });
+  const champion = await option("Rune Knight", { kind: "subclass", key: "subclass:champion|fighter|phb|phb" });
+  const hidden = await option("Hidden", { kind: "subclass", key: "subclass:hidden|fighter|phb|phb", hidden: true });
+  for (const id of [rune, champion, hidden]) await link(id, 0, "parent", "class", fighter);
+  const hill = (name: string, source: string) => option(name, { rules: [{ requires: [], clauses: [{
+    kind: "level", minimum: 7, class: { name: "Fighter" }, subclass: { name, source },
+  }] }] });
+  const short = await hill("Rune Knight", "TCE");
+  const full = await hill("Rune Knight (Fighter)", "TCE");
+  const other = await hill("Rune Knight", "PHB");
+  const check = (subclassId?: number | null) => preview({ ids: [short, full, other], includeUnmet: true,
+    classes: [{ id: "f", level: 7, catalogId: fighter, subclassId }] });
+  expect((await check(rune)).unmetIds).toEqual([other]);
+  expect((await check(champion)).unmetIds).toEqual([short, full, other]);
+  expect((await check()).unmetIds).toEqual([short, full, other]);
+  expect((await check(null)).unmetIds).toEqual([]);
+  expect((await check(hidden)).unmetIds).toEqual([]);
+});
+
+test("a free discipline excludes grants and other slots' held or pending picks even under search, but can replay its own", async () => {
+  const { gm, player, preview } = await setup();
+  const monk = await option("Monk", { kind: "class", key: "class:monk|phb" });
+  const slot = (level: number) => `optionalfeatureProgression-1-${level}`;
+  const optionId = await option("Four Elements", { kind: "subclass", key: "subclass:four elements|monk|phb|phb",
+    choices: [3, 6, 11].map(level => family(slot(level), level, ["ED"])) });
+  await link(optionId, 0, "parent", "class", monk);
+  const discipline = { kind: "optionalFeature" as const, families: ["ED"] };
+  const grant = await option("Art A", discipline);
+  const held = await option("Art B", discipline);
+  const pending = await option("Art C", discipline);
+  const own = await option("Art D", discipline);
+  const next = await option("Art E", { ...discipline, rules: minimum(17) });
+  await link(optionId, 1, "grant", "optionalFeature", grant, 3);
+  const at = (level: number) => ({ owner: "subclass:m", optionId, key: slot(level) });
+  const request = {
+    classes: [{ id: "m", level: 11, catalogId: monk, subclassId: optionId }], choice: at(11),
+    picks: [{ ...at(3), targetId: held }, { ...at(6), targetId: pending }, { ...at(11), targetId: own }],
+  };
+  for (const { token } of [player, gm]) {
+    const page = await preview(request, token);
+    expect(ids(page)).toEqual([own]);
+    expect(page).toMatchObject({ total: 1, unmetHidden: true });
+    const revealed = await preview({ ...request, q: "Art", includeUnmet: true }, token);
+    expect(ids(revealed)).toEqual([own, next]);
+    expect(revealed).toMatchObject({ total: 2, unmetIds: [next], unmetHidden: false });
+    expect(await preview({ ...request, ids: [grant, held, pending] }, token)).toMatchObject({ total: 0, unmetHidden: false });
+  }
+});
