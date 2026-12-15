@@ -526,7 +526,7 @@ describe("a held feature's spell packages are read by ID (12)", () => {
     kind: "spell", key: `${id}-known-3`, label, count: 1, filter, level: 3, mode: "known", branch: pkg(id), spellGrant: { groupId: id },
   });
   const owner: PcCatalogOptionDetail = {
-    ...catalogOption({ id: 7000, kind: "feat", name: "Studied" }),
+    ...catalogOption({ id: 7000, kind: "feat", name: "Studied", source: "XPHB", origin: "imported" }),
     metadata: {
       groups: [{ id: "spell-package", label: "Spell package", alternatives: [{ id: "spells-1", label: "Spell package 1" }, { id: "spells-2", label: "Spell package 2" }] }],
       spellGroups: [{ id: "spells-1", label: "Spell package 1", branch: pkg("spells-1") }, { id: "spells-2", label: "Spell package 2", branch: pkg("spells-2") }],
