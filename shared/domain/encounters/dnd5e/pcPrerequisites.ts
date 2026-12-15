@@ -114,6 +114,7 @@ function evaluateClause(clause: PcPrerequisiteClause, context: PcPrerequisiteCon
   if (!candidates.length) return "unmet";
   const [entry] = candidates;
   if (candidates.length > 1 || !entry.identity) return "unknown";
+  if (entry.max < minimum) return "unmet";
   if (subclass) {
     if (entry.subclass === null) return "unknown";
     if (!entry.subclass || !matches(entry.subclass, subclass)) return "unmet";
