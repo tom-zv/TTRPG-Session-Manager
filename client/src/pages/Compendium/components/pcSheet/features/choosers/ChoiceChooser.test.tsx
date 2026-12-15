@@ -616,9 +616,10 @@ describe("assignment options", () => {
     return () => choicesFromDrafts([definition], latest).choices;
   };
 
-  test("only name search reveals unmet options, and a chosen one stays tagged and removable after clearing", async () => {
+  test("only typed search reveals unmet options, and a chosen one stays tagged and removable after clearing", async () => {
     const user = userEvent.setup();
     const saved = renderPicker(invocation, request => {
+      if (request.q) expect(request).not.toHaveProperty("match");
       const rows = request.includeUnmet ? [step] : [];
       return { status: "ready", retry: () => {}, data: { rows, total: rows.length, limit: 100, offset: 0,
         unmetIds: rows.map(row => row.id), unmetHidden: !request.includeUnmet } };
@@ -645,9 +646,15 @@ describe("assignment options", () => {
 
   test("server totals drive paging and both allowed printings survive the exact family check", async () => {
     const user = userEvent.setup();
-    renderPicker(invocation, ({ offset = 0, sources }) => {
-      const rows = sources?.length ? [cloak] : offset ? [step] : [step, cloak];
-      return { status: "ready", retry: () => {}, data: { rows, total: sources?.length ? 1 : 101, limit: 100, offset, unmetIds: [], unmetHidden: false } };
+    renderPicker(invocation, ({ offset = 0, sources, families, choice, ids }) => {
+      if (!ids) {
+        expect(choice).toBeUndefined();
+        expect(families).toEqual(["EI"]);
+        expect(sources).toEqual(sources?.length === 1 ? ["XGE"] : ["XPHB", "XGE"]);
+      }
+      const filtered = sources?.length === 1;
+      const rows = filtered ? [cloak] : offset ? [step] : [step, cloak];
+      return { status: "ready", retry: () => {}, data: { rows, total: filtered ? 1 : 101, limit: 100, offset, unmetIds: [], unmetHidden: false } };
     });
     for (const row of [step, cloak]) expect(screen.getByRole("checkbox", { name: row.name })).toBeVisible();
     await user.click(tile("Next page"));
@@ -657,6 +664,32 @@ describe("assignment options", () => {
     expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
     await user.click(tile("XGE"));
     expect(screen.getByText("1–100 of 101")).toBeVisible();
+  });
+
+  test("editing a pick keeps its page and sends the other awards, including the same key on another owner", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createFakeCatalog({ options: [step, cloak] });
+    const choice = { owner: `class:${N.warlock}` as const, optionId: 42, key: invocation.key };
+    const others = [
+      { ...choice, key: "earlier", targetId: 40 },
+      { ...choice, owner: `subclass:${N.warlock}` as const, optionId: 43, targetId: 41 },
+    ];
+    const useEligible: NonNullable<PcCatalogAdapter["useEligible"]> = ({ ids, offset = 0, picks }) => {
+      if (!ids) expect(picks).toEqual(others);
+      return { status: "ready", retry: () => {}, data: { rows: offset ? [cloak] : [step], total: 101, limit: 100, offset, unmetIds: [], unmetHidden: false } };
+    };
+    const picker = (picked: boolean) => (
+      <PcCatalogAdapterContext.Provider value={{ ...adapter, useEligible }}>
+        <Harness definition={invocation} report={() => {}} eligibility={{ classes: [], choice,
+          picks: picked ? [...others, { ...choice, targetId: cloak.id }] : others }} />
+      </PcCatalogAdapterContext.Provider>
+    );
+    const { rerender } = renderWithProviders(picker(false));
+    await user.click(tile("Next page"));
+    await user.click(screen.getByRole("checkbox", { name: cloak.name }));
+    rerender(picker(true));
+    expect(screen.getByText("101–101 of 101")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: cloak.name })).toBeChecked();
   });
 
   test("explicit choices send only visible IDs and never restore a target omitted by the server", () => {

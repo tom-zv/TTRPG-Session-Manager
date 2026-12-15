@@ -57,11 +57,15 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
   const [family, setFamily] = useState<ReadonlySet<string>>(new Set());
   const [source, setSource] = useState<ReadonlySet<string>>(new Set());
   const search = q.trim();
+  const choice = eligibility?.choice;
+  // The server excludes this award. Ticking its rows must not change the page or query key.
   const request = {
     ...eligibility ?? { classes: [] },
+    picks: eligibility?.picks?.filter(pick => pick.owner !== choice?.owner || pick.key !== choice.key),
     ...(explicit ? { ids: definition.options.filter(row => !row.hidden).map(row => row.id) } : { kind: definition.kind }),
-    q: search || undefined, match: "name" as const, includeUnmet: !!search,
-    families: [...family], sources: [...source], excludeIds: [...exclude ?? []], limit: PAGE,
+    q: search || undefined, includeUnmet: !!search,
+    families: family.size ? [...family] : families, sources: source.size ? [...source] : sources,
+    excludeIds: [...exclude ?? []], limit: PAGE,
   };
   const identity = JSON.stringify([catalog?.campaignId, definition.key, request]);
   const [position, setPosition] = useState({ identity, offset: 0 });
