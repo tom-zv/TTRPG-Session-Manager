@@ -2,7 +2,7 @@ import { useState } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -1026,5 +1026,51 @@ describe("Compendium drift (design §2 step 8)", () => {
     const notices = within(screen.getByRole("region", { name: "Compendium changes" }));
     expect(notices.getByText(/removed from the Compendium/)).toHaveTextContent("Runeguard was removed from the Compendium. Tamsin Reed keeps its copy.");
     expect(notices.queryByRole("button", { name: "Review update" })).not.toBeInTheDocument();
+  });
+});
+
+// ─── 12-R1: Add keeps the selected spell package's full answer ──────────────────────────────────────────
+
+describe("Adding a feat with alternative spell packages (12-R1)", () => {
+  const pkg = (id: string) => ({ groupId: "spell-package", alternativeId: id });
+  const pick = (id: string, level: number): PcCatalogChoice => ({
+    kind: "spell", key: `${id}-known-1`, label: `Level ${level} spell`, count: 1, filter: { levels: [level], classes: ["Wizard"] }, mode: "known", branch: pkg(id), spellGrant: { groupId: id },
+  });
+  const studied: PcCatalogOptionDetail = {
+    id: 1800, kind: "feat", name: "Studied Initiate", source: "XPHB", origin: "imported", sections: [{ text: "Two traditions." }], references: [],
+    metadata: {
+      groups: [{ id: "spell-package", label: "Spell package", alternatives: [{ id: "spells-1", label: "Spell package 1" }, { id: "spells-2", label: "Spell package 2" }] }],
+      spellGroups: [{ id: "spells-1", label: "Spell package 1", branch: pkg("spells-1") }, { id: "spells-2", label: "Spell package 2", branch: pkg("spells-2") }],
+    },
+    choices: [pick("spells-1", 1), pick("spells-2", 2)],
+  };
+
+  async function openForm(user: ReturnType<typeof userEvent.setup>) {
+    const view = renderFeatures({}, nerisVoss, { options: [studied] });
+    await openAddMenu(user, "Browse catalog");
+    const picker = screen.getByRole("dialog", { name: "Add a feature" });
+    await user.click(await within(picker).findByRole("option", { name: /Studied Initiate/ }));
+    await user.click(await within(picker).findByRole("button", { name: "Choose Studied Initiate" }));
+    return { ...view, form: within(await screen.findByRole("form", { name: "Add Studied Initiate" })) };
+  }
+
+  test("the second package and its spell are saved with the package answer; the first package's draft is left behind", async () => {
+    const user = userEvent.setup();
+    const { recorder, form } = await openForm(user);
+    await user.click(await form.findByRole("button", { name: "Spell package 1" }));
+    await user.click(form.getByRole("checkbox", { name: "Magic Missile" }));
+    await user.click(form.getByRole("button", { name: "Spell package 2" }));
+    await user.click(form.getByRole("checkbox", { name: "Misty Step" }));
+    expect(form.queryByRole("checkbox", { name: "Magic Missile" })).toBeNull();
+    const summary = within(screen.getByRole("region", { name: "Summary" }));
+    expect(summary.getByText(/Spell package: Spell package 2/)).toBeVisible();
+    expect(summary.queryByText(/Magic Missile/)).toBeNull();
+    await user.click(form.getByRole("button", { name: "Add to character" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [{ build, acquire }] = recorder.saves;
+    const added = build.features.find(feature => feature.source.catalogId === studied.id)!;
+    expect(added.choices.map(choice => choice.key)).toEqual(["branch.spell-package", "spells-2-known-1"]);
+    expect(added.choices[0].selections[0].key).toBe("spells-2");
+    expect(JSON.stringify(acquire)).not.toContain("spells-1-known-1");
   });
 });

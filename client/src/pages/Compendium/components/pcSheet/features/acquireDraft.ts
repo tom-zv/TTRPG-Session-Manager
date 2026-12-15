@@ -68,6 +68,8 @@ export type AcquireNode = {
   choices: PcCatalogChoice[];
   earlierChoices: PcCatalogChoice[];
   drafts: ChoiceDrafts;
+  /** The answers given here to the questions this option reaches now, as sent: a package's other questions are never in it. */
+  given: PcFeatureChoice[];
   errors: Record<string, string>;
   /** Training substitutes the character answered whose trigger is gone (policy 1): kept as picked and flagged for review. */
   review: string[];
@@ -295,7 +297,7 @@ export function previewAcquire(
       return { ...choice, values: choice.values.filter(value => offers(value.value) || picked.some(pick => pick.key === value.value)) };
     });
     nodes.push({
-      id, option, depth, fresh, lines, errors, review,
+      id, option, depth, fresh, lines, errors, review, given,
       choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)),
       drafts: {
         // A half-answered typed training choice starts from the values it still holds, one per line.
