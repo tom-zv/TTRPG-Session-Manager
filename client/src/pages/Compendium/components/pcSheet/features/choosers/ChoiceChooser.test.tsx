@@ -619,7 +619,7 @@ describe("assignment options", () => {
   test("only typed search reveals unmet options, and a chosen one stays tagged and removable after clearing", async () => {
     const user = userEvent.setup();
     const saved = renderPicker(invocation, request => {
-      if (request.q) expect(request).not.toHaveProperty("match");
+      expect(request).not.toHaveProperty("match");
       const rows = request.includeUnmet ? [step] : [];
       return { status: "ready", retry: () => {}, data: { rows, total: rows.length, limit: 100, offset: 0,
         unmetIds: rows.map(row => row.id), unmetHidden: !request.includeUnmet } };
@@ -647,12 +647,11 @@ describe("assignment options", () => {
   test("server totals drive paging and both allowed printings survive the exact family check", async () => {
     const user = userEvent.setup();
     renderPicker(invocation, ({ offset = 0, sources, families, choice, ids }) => {
-      if (!ids) {
-        expect(choice).toBeUndefined();
-        expect(families).toEqual(["EI"]);
-        expect(sources).toEqual(sources?.length === 1 ? ["XGE"] : ["XPHB", "XGE"]);
-      }
+      if (ids) return { data: undefined, status: "loading", retry: () => {} };
       const filtered = sources?.length === 1;
+      expect(choice).toBeUndefined();
+      expect(families).toEqual(["EI"]);
+      expect(sources).toEqual(filtered ? ["XGE"] : ["XPHB", "XGE"]);
       const rows = filtered ? [cloak] : offset ? [step] : [step, cloak];
       return { status: "ready", retry: () => {}, data: { rows, total: filtered ? 1 : 101, limit: 100, offset, unmetIds: [], unmetHidden: false } };
     });
@@ -675,7 +674,8 @@ describe("assignment options", () => {
       { ...choice, owner: `subclass:${N.warlock}` as const, optionId: 43, targetId: 41 },
     ];
     const useEligible: NonNullable<PcCatalogAdapter["useEligible"]> = ({ ids, offset = 0, picks }) => {
-      if (!ids) expect(picks).toEqual(others);
+      if (ids) return { data: undefined, status: "loading", retry: () => {} };
+      expect(picks).toEqual(others);
       return { status: "ready", retry: () => {}, data: { rows: offset ? [cloak] : [step], total: 101, limit: 100, offset, unmetIds: [], unmetHidden: false } };
     };
     const picker = (picked: boolean) => (

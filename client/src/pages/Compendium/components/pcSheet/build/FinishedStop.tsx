@@ -185,6 +185,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     : previous;
   // The held options with something open here, read against the build as it is: what they gave earlier
   // stays unticked, so the save carries only what is answered here. A subclass chosen here is new.
+  const answerOf = (answer: AnsweredChoice) => answer.values.join(", ") || "Answered";
   const answeredHere = status.answered.filter(answer => answer.stop === key);
   const editable = answeredHere.flatMap(answer => {
     const { optionId, choice } = answer;
@@ -366,7 +367,8 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       // A substitute kept after its trigger went stays open for review, unchanged (09-R3).
       const reviewing = node.review.includes(choice.key);
       answered = described.done && !node.errors[choice.key] && !reviewing;
-      answer = reviewing ? `${described.text} · Needs review: the training this replaces is no longer held` : described.text;
+      const text = decision.kind === "answered" && !draft?.dirty ? answerOf(decision) : described.text;
+      answer = reviewing ? `${text} · Needs review: the training this replaces is no longer held` : text;
       if (eligibility && draft?.picks.length) answer = <>{answer}<PendingOptionTag eligibility={eligibility} picks={draft.picks} /></>;
       typed = choice.kind === "manual" ? undefined : typedFor(decision.item, choice.key);
       if (answered && typed) retyped.push({ item: decision.item, key: choice.key });
@@ -564,7 +566,6 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     rows.push(...choiceRowsOf(feat?.source.catalogId === undefined ? undefined : { optionId: feat.source.catalogId, featureId: feat.id }));
   }
   // What the class and subclass choices here were answered with, as the build holds it (N10): done rows, and in the summary.
-  const answerOf = (answer: AnsweredChoice) => answer.values.join(", ") || "Answered";
   for (const answer of answeredHere) {
     const edit = editable.find(row => row.key === answer.key);
     if (edit) {
@@ -675,6 +676,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
 
   const heading = `Level ${stop.level}`;
   const hasOpen = decisions.length > 0;
+  const editing = editable.some(({ item, choice }) => answers.choices[acquireItemId(item)]?.[choice.key]?.dirty);
   const headingNote = entry && classLevel !== undefined ? `${entry.origin.name} ${classLevel}${hasOpen ? "" : " · finished"}` : hasOpen ? undefined : "Finished";
   // A refused line drawn in its own row says so there; the others are listed with a way to leave them out (L4).
   const inRows = new Set(decisions.flatMap(decision => decision.kind === "line" ? nodeOf(decision.item)?.lines.filter(view => view.line.key === decision.line.key).map(view => view.id) ?? [] : []));
@@ -714,9 +716,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           <CommandNote command={command} />
         </>
       )}
-      hint={hasOpen ? blocked ?? `${decisions.length} open ${decisions.length === 1 ? "decision" : "decisions"}. Answers are saved as one change; the level stays as it was taken.` : "Nothing to confirm on a finished stop."}
+      hint={hasOpen
+        ? blocked ?? `${decisions.length} open ${decisions.length === 1 ? "decision" : "decisions"}. Answers are saved as one change; the level stays as it was taken.`
+        : editing ? blocked ?? "Save the updated answers for this level." : "Nothing to confirm on a finished stop."}
       hintId={hintId}
-      actions={hasOpen && (
+      actions={(hasOpen || editing) && (
         <>
           <Button variant="ghost" onClick={reset}>Clear answers</Button>
           <Button
