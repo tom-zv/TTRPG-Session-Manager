@@ -9,7 +9,7 @@ import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin as tamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
+import { boundNeris, reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { acquireAsServer } from "../testSupport/realShapes.js";
 import { reconfigurePool } from "../features/buildChanges.js";
@@ -1355,4 +1355,18 @@ test("Undo removes a level's gain and both benefits from the confirmed maximum",
   expect(await screen.findByText(/Max HP 46 → 37 .*Dwarf -1, Tough -2/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Confirm change" }));
   expect(recorder.saves[0]).toMatchObject({ entity: { hp: 40 }, confirmedMaximum: { maximum: 37, credit: 9 } });
+});
+
+test("Derive cannot remove the typed note while an encounter controls HP", async () => {
+  const user = userEvent.setup();
+  const sheet = dwarf(3, 40);
+  const { recorder } = renderBuild(reprojectSheet(sheet, { context: boundNeris.context, build: {
+    ...sheet.build, customNotes: [{ decision: "hp", kind: "typedValue", label: "Maximum HP typed: 40" }],
+  } }));
+  await user.click(screen.getByRole("button", { name: "Build" }));
+  await user.click(await screen.findByRole("button", { name: /^Derive\b/ }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Derive maximum hit points" }));
+  expect(dialog.getByText(/after the encounter/)).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  expect(recorder.saves).toEqual([]);
 });

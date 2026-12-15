@@ -4,7 +4,7 @@ import { applyPcBackgroundCustom, pcBuildOrigin, withoutPcBackgroundCustom } fro
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { pcAdjustedMaximum, pcHitPointBonus } from "shared/domain/encounters/dnd5e/pcVitals.js";
-import { previewVitals, VitalsPreview } from "./VitalsPreview.js";
+import { previewVitals, VitalsPreview, withRestoredFeats } from "./VitalsPreview.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { isBound, usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
@@ -78,7 +78,7 @@ export function CustomChoicesList({ status, onShow, onReopen, blocked }: CustomC
           </li>
         ))}
       </ul>
-      {asking && <ResetDialog key={asking.decision} mark={asking} onClose={closeAsking} />}
+      {asking && <ResetDialog key={asking.decision} mark={status.marks.find(mark => mark.decision === asking.decision) ?? asking} onClose={closeAsking} />}
     </section>
   );
 }
@@ -209,7 +209,7 @@ function useLineRequest(decision: string) {
   const request: PcAcquireRequest | undefined = node && item ? {
     optionId: node.option.id, ...(item.classId ? { classId: item.classId } : {}), ...(item.featureId ? { featureId: item.featureId } : {}), keys: [lineKey],
   } : undefined;
-  return { request, loading: preview.loading, label: node?.lines.find(view => view.line.key === lineKey)?.line.label };
+  return { request, loading: preview.loading, line: node?.lines.find(view => view.line.key === lineKey) };
 }
 
 /** A confirmed pool line restores the class rule in place, keeping the manual counter's links valid. */
@@ -218,13 +218,18 @@ function AcquireAgain({ mark, follow, onClose }: { mark: CustomMark; follow: boo
   const { sheet } = adapter;
   const found = useLineRequest(mark.decision);
   const level = /^level:(\d+):/.exec(mark.decision);
-  const label = found.label ?? mark.label;
+  const label = found.line?.line.label ?? mark.label;
+  const [answers, setAnswers] = useState(NO_ANSWERS);
+  const vitals = previewVitals(sheet, {
+    build: withRestoredFeats(sheet.build, found.line ? [found.line] : []), entity: sheet.entity,
+  }, answers);
   const gone = found.request === undefined && !found.loading;
   return (
     <MarkDialog
       title={follow ? "Follow the class again" : "Reset to standard"}
       message={(
         <div className={styles.dialogBody}>
+          {!found.loading && !gone && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
           <p>{gone ? `${label} can no longer be added from the Compendium.`
             : follow ? `The class counts ${label} again${level ? ` from level ${level[1]}` : ""}, and your own counter goes.`
               : `${label} is added${level ? ` at level ${level[1]}` : ""}, as the standard choice.`}</p>
@@ -236,7 +241,7 @@ function AcquireAgain({ mark, follow, onClose }: { mark: CustomMark; follow: boo
       onConfirm={() => {
         if (!found.request || found.loading) return;
         const placed = level ? placingAt(adapter, Number(level[1])) : adapter;
-        void save({ expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision), acquire: [found.request] }, placed);
+        void save({ expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision), acquire: [found.request] }, placed, vitals.confirm);
       }}
       onCancel={onClose}
     />
@@ -262,6 +267,10 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
   const prepared = applyPcBackgroundCustom(sheet.build, next, sheet.entity, option, others);
   const standard = useStandardParts({ build: prepared.build, entity: { ...sheet.entity, ...prepared.entity } }, optionId, [part]);
   const { lines } = standard;
+  const [answers, setAnswers] = useState(NO_ANSWERS);
+  const vitals = previewVitals(sheet, {
+    build: withRestoredFeats(prepared.build, lines), entity: { ...sheet.entity, ...prepared.entity },
+  }, answers);
   const custom = background?.custom;
   const gone = part === "abilities" ? (custom?.abilities ?? []).map(({ ability, amount }) => `${ability.toUpperCase()} +${amount}`)
     : part === "feat" ? sheet.build.features.filter(feature => feature.id === custom?.feat).map(feature => feature.name)
@@ -273,6 +282,7 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
       title="Reset to standard"
       message={(
         <div className={styles.dialogBody}>
+          {!standard.loading && !loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
           <p>{back}{gone.length > 0 ? ` ${gone.join(", ")} ${gone.length === 1 ? "goes" : "go"}.` : ""}</p>
           {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
           <CommandNote command={command} />
@@ -281,7 +291,7 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
       confirmLabel="Confirm"
       onConfirm={() => {
         if (standard.loading || loading || optionId === undefined) return;
-        void save({ expectedRevision: sheet.revisions.build, build: next, ...(standard.request ? { acquire: [standard.request] } : {}) });
+        void save({ expectedRevision: sheet.revisions.build, build: next, ...(standard.request ? { acquire: [standard.request] } : {}) }, adapter, vitals.confirm);
       }}
       onCancel={onClose}
     />

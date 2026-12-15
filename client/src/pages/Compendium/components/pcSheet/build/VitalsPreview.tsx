@@ -2,7 +2,7 @@ import type { PcBuild, PcBuildSave, PcSheet } from "shared/DTO/pcSheets/types.js
 import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcAdjustedMaximum, pcArmorBonus, pcEffectOwners, pcHitPointBonus, pcOwedHitPoints, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isBound } from "../adapter.js";
-import type { AcquireAnswers, AcquirePreview } from "../features/acquireDraft.js";
+import type { AcquireAnswers, AcquireLineView, AcquirePreview } from "../features/acquireDraft.js";
 import styles from "./VitalsPreview.module.css";
 
 const signed = (value: number) => value > 0 ? `+${value}` : String(value);
@@ -34,7 +34,7 @@ function changes(before: Map<string, number>, after: Map<string, number>) {
   });
 }
 
-export function previewMaximum(sheet: PcSheet, build: PcBuild, base = sheet.entity.hp, typed = false) {
+function previewMaximum(sheet: PcSheet, build: PcBuild, base = sheet.entity.hp, typed = false) {
   const stored = sheet.build.hpCredit ?? 0;
   const credit = pcHitPointBonus(build);
   const owed = pcOwedHitPoints(credit, stored);
@@ -43,8 +43,14 @@ export function previewMaximum(sheet: PcSheet, build: PcBuild, base = sheet.enti
   return { owed, confirmedMaximum };
 }
 
+/** A reset takes only the chosen plan lines, leaving other available features out. */
+export function withRestoredFeats(build: PcBuild, lines: AcquireLineView[]): PcBuild {
+  const feats = lines.flatMap(view => view.ticked && view.grantedFeature ? [view.grantedFeature] : []);
+  return feats.length ? { ...build, features: [...build.features, ...feats] } : build;
+}
+
 /** The selection belongs to this draft. Validate the raw build before attaching an ID granted by its acquire requests. */
-export function previewVitals(sheet: PcSheet, preview: AcquirePreview, answers: AcquireAnswers, base?: number, typed = false) {
+export function previewVitals(sheet: PcSheet, preview: Pick<AcquirePreview, "build" | "entity">, answers: AcquireAnswers, base?: number, typed = false) {
   const { build } = preview;
   const { owed, confirmedMaximum } = previewMaximum(sheet, build, base, typed);
   const { maximum } = confirmedMaximum;
@@ -54,7 +60,7 @@ export function previewVitals(sheet: PcSheet, preview: AcquirePreview, answers: 
   const hpSources = changes(before.hp, after.hp);
   const acSources = changes(before.ac, after.ac);
   const offers = ac.formulas.filter(entry => !sheet.calculated.ac.formulas.some(held => held.id === entry.id));
-  const key = offers.map(entry => entry.id).join();
+  const key = offers.map(entry => entry.id).sort().join();
   const selected = answers.armor?.offers === key ? answers.armor.selected : offers.find(entry => entry.classGranted)?.id;
   const chosen = ac.manual === undefined ? offers.find(entry => entry.id === selected) : undefined;
   const confirm = (save: PcBuildSave): PcBuildSave => ({
@@ -82,7 +88,9 @@ export function VitalsPreview({ sheet, vitals, answers, onAnswers, disabled, sho
     <div className={styles.effects}>
       {hp && <p>{hp}</p>}
       {changedSize && <p>Size {old.size} → {size} ({vitals.species ?? "species"})</p>}
-      {changedAc && <p>Armor Class {old.ac.total} → {total}{acSources.length > 0 && ` (${acSources.join(", ")})`}</p>}
+      {changedAc && (ac.manual === undefined
+        ? <p>Armor Class {old.ac.total} → {total}{acSources.length > 0 && ` (${acSources.join(", ")})`}</p>
+        : <p>Manual AC {ac.manual} takes precedence{acSources.length > 0 && ` over ${acSources.join(", ")}`}.</p>)}
       {offers.map(entry => (
         <div key={entry.id}>
           <p>{entry.eligible ? `Armor Class ${entry.total} with ${entry.label} (now ${old.ac.total})` : `${entry.label}: ${entry.reason} Fallback AC ${entry.total}.`}</p>
@@ -92,7 +100,7 @@ export function VitalsPreview({ sheet, vitals, answers, onAnswers, disabled, sho
                 onChange={event => onAnswers({ ...answers, armor: { offers: key, selected: event.target.checked ? entry.id : undefined } })} />
               Use it
             </label>
-          ) : <p>Manual AC {ac.manual} takes precedence.</p>}
+          ) : !changedAc && <p>Manual AC {ac.manual} takes precedence.</p>}
         </div>
       ))}
     </div>

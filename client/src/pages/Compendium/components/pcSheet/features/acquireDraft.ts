@@ -51,6 +51,8 @@ export const NO_ANSWERS: AcquireAnswers = { ticks: {}, choices: {} };
 export type AcquireLineView = {
   id: string;
   line: PcAcquireLine;
+  /** The projected copy when this line is restored separately from the rest of the plan. */
+  grantedFeature?: PcFeature;
   /** `open`: waits for an answer. `fixed`: part of what is being added, not a choice of its own. */
   state: "add" | "held" | "open" | "fixed";
   ticked: boolean;
@@ -369,9 +371,14 @@ export function previewAcquire(
       build = next.build;
       entity = pcAcquireEntity(next.entity);
       if (depth >= MAX_DEPTH) continue;
-      const added = new Set(build.features.filter(entry => !before.has(entry.id)).map(entry => entry.source.catalogId));
+      const added = new Map(build.features.filter(entry => !before.has(entry.id)).map(entry => [entry.source.catalogId, entry]));
       for (const { key, apply } of group) {
-        if (apply?.kind === "feature" && added.has(apply.optionId)) visit({ optionId: apply.optionId, ...(classId ? { classId } : {}) }, `${id}>${key}`, depth + 1);
+        if (apply?.kind !== "feature") continue;
+        const granted = added.get(apply.optionId);
+        if (!granted) continue;
+        const view = lines.find(candidate => candidate.line.key === key);
+        if (view) view.grantedFeature = granted;
+        visit({ optionId: apply.optionId, ...(classId ? { classId } : {}) }, `${id}>${key}`, depth + 1);
       }
     }
   };

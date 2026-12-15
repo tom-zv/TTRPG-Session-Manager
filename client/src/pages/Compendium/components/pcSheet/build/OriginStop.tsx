@@ -1,4 +1,4 @@
-import { previewVitals, VitalsPreview } from "./VitalsPreview.js";
+import { previewVitals, VitalsPreview, withRestoredFeats } from "./VitalsPreview.js";
 import { useContext, useEffect, useId, useMemo, useState } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureChoice, PcFeatureId, PcCustomNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -335,7 +335,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   // Common held by default is saved with the stop's answers; on its own it is nothing to confirm.
   const changed = Boolean(newBackground || newSpecies || newLineage) || (languagesChanged && state.languages !== undefined) || scoresTouched || requests.length > 0
     || customChanged || !sameJson(typedAnswers, withOutside) || notes.length > 0;
-  const vitals = previewVitals(sheet, preview, state.answers, hp);
+  const vitals = previewVitals(sheet, {
+    build: withRestoredFeats(preview.build, restoredFeats), entity: preview.entity,
+  }, state.answers, hp);
   useStopEffects([
     ...(previous.classes.length > 0 ? [{ label: "Level", now: String(level) }] : []),
     !loading && vitals.maximum !== sheet.entity.hp ? { label: "Max HP", was: String(sheet.entity.hp), now: String(vitals.maximum) } : { label: "Max HP", now: String(sheet.entity.hp) },

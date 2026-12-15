@@ -832,14 +832,16 @@ describe("a Customize switch takes effect at once (F2)", () => {
       background: { name: rewarded.name, catalogId: rewarded.id, custom: { feat: id },
         choices: [{ key: "branch.feats", selections: [{ key: "feats-2", label: "Skilled" }] }] },
     } });
-    const { stop, recorder } = renderOrigin({ sheet }, undefined, [rewarded, lucky, skilled, streetMusician]);
+    const { stop, recorder } = renderOrigin({ sheet }, undefined, [rewarded, lucky, { ...skilled, metadata: { hitPointBonus: { by: "level", amount: 2 } } }, streetMusician]);
     await switchOn(user, stop, /Another feat/);
+    expect(await stop.findByText("Max HP 7 → 13 (Skilled +6)")).toBeVisible();
     await user.click(await stop.findByText(/^What your origin adds/));
     const features = within(stop.getByRole("region", { name: "Features" }));
     expect(features.getAllByRole("listitem").map(item => item.textContent)).toEqual(["Skilled"]);
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const [save] = recorder.saves;
+    expect(save.confirmedMaximum).toEqual({ maximum: 13, credit: 6 });
     expect(save.build.background?.custom).toBeUndefined();
     expect(save.build.features.some(feature => feature.id === id)).toBe(false);
     expect(save.acquire?.flatMap(request => request.keys)).toEqual(["89:feature:choice.feats-2.88"]);
