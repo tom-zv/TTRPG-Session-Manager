@@ -586,6 +586,27 @@ describe("a feat's spell packages are one question answered by ID (12)", () => {
     expect(sent).not.toContain("spells-1-known-1");
   });
 
+  describe("a half-answered held spell pick finishes as one full answer (12-R2)", () => {
+    const initiate: PcCatalogOptionDetail = {
+      ...studied, id: 1802, name: "Initiate", metadata: {}, choices: [{ kind: "spell", key: "cantrips", label: "Cantrips", count: 2, filter: { levels: [0], classes: ["Wizard"] }, mode: "known" }],
+    };
+    const world = { options: new Map([[initiate.id, initiate]]), failed: new Set<number>() };
+    const first: PcFeatureChoice = { key: "cantrips", selections: [{ key: "new-spell-1", label: "Light", spellId: 1 }] };
+    const build: PcBuild = {
+      ...emptyCaster.build, features: [{ id: featureId, name: "Initiate", source: { name: "Initiate", catalogId: initiate.id }, category: "feat", paragraphs: [], choices: [first] }],
+    };
+    const item = { optionId: initiate.id, featureId };
+
+    test("the saved first pick seeds the draft; the second pick sends both, and an untouched draft sends nothing", () => {
+      const quiet = previewAcquire({ build, entity: emptyCaster.entity }, [item], { ticks: {}, choices: {} }, world);
+      expect(quiet.nodes[0].drafts.cantrips.picks.map(entry => entry.key)).toEqual(["new-spell-1"]);
+      expect(quiet.requests.flatMap(request => request.selections ?? [])).toEqual([]);
+      const picks = [...quiet.nodes[0].drafts.cantrips.picks, { key: "new-spell-2", label: "Shocking Grasp", spellId: 2 }];
+      const done = previewAcquire({ build, entity: emptyCaster.entity }, [item], { ticks: {}, choices: { [acquireItemId(item)]: { cantrips: { picks, dirty: true } } } }, world);
+      expect(done.requests.flatMap(request => request.selections ?? [])).toEqual([{ key: "cantrips", selections: picks }]);
+    });
+  });
+
   describe("a held subclass's package spell is answered by its own answer, not by another spell on the class (12-R3)", () => {
     const wizard = emptyCaster.build.classes[0].id;
     const subclass: PcCatalogOptionDetail = {

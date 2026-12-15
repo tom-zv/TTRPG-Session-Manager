@@ -300,6 +300,12 @@ export function previewAcquire(
       drafts: {
         // A half-answered typed training choice starts from the values it still holds, one per line.
         ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, manualKeys.has(key) ? { picks: [], text: picks.map(pick => pick.label).join("\n") } : { picks }])),
+        // A held feature's spell pick given in part keeps what it holds, so the next pick completes the answer sent (12-R2).
+        ...Object.fromEntries(reached.flatMap(choice => {
+          const held = !item.answered && feature && choice.kind === "spell" && !isAnswered(choice)
+            ? feature.choices.find(entry => entry.key === choice.key)?.selections : undefined;
+          return held?.length ? [[choice.key, { picks: held }]] : [];
+        })),
         ...draftsFromChoices(reached, item.answered ? [] : stored), ...typed,
       },
     });
