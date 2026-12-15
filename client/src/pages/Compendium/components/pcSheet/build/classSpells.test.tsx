@@ -277,7 +277,14 @@ function renderCaster(sheet: PcSheet, option: PcCatalogOptionDetail, spells = wi
     sheet,
     saveBuild: (change, current) => {
       // The class snapshot normally comes back from the server's acquire.
-      const classes = change.build.classes.map(entry => ({ ...entry, rules: { spellcasting: option.metadata.spellcasting } }));
+      // It also marks each awarded local copy on its class (`pcReconcileSpellGrants`), which the reminder counts.
+      const classes = change.build.classes.map(entry => {
+        const held = change.build.spellSources.find(source => source.classId === entry.id && !source.featureId)?.spells ?? [];
+        const awards = (change.build.levels ?? []).filter(record => record.classId === entry.id).flatMap(record => record.spells
+          .flatMap(spellId => held.filter(row => row.spellId === spellId && row.inSpellbook).slice(0, 1).map(row => pcSpellMark(row.id, "level", record.level, "classLevel"))));
+        const applied = [...new Set([...entry.origin.applied ?? [], ...awards])];
+        return { ...entry, origin: { ...entry.origin, ...(applied.length ? { applied } : {}) }, rules: { spellcasting: option.metadata.spellcasting } };
+      });
       return saveLocally(current, { ...change, build: { ...change.build, classes } });
     },
     ...options,
@@ -463,15 +470,20 @@ function renderReminder(sheet: PcSheet) {
 describe("loose ends count only the class's own awards (11-R1, 11-R2)", () => {
   const origin = { name: "Wizard", book: "XPHB", catalogId: 801, catalogRevision: 1, choices: [] };
   const book = (id: number, name: string): PcSpell => ({ ...spell(id, name, 1, "preparable"), inSpellbook: true });
-  /** Wizard 2 (book 6 then 2 more): six level 1 awards, `second` awards at level 2, and a copied spell no record names. */
-  function wizardTwo(second: number[]): PcSheet {
+  /**
+   * Wizard 2 (book 6 then 2 more): six level 1 awards and `second` awards at level 2, each with the level mark its local copy
+   * carries, and a copied spell no record names. `copies` are further local copies of a printing; `removed` awarded copies are gone.
+   */
+  function wizardTwo(second: number[], { copies = [], removed = [] }: { copies?: PcSpell[]; removed?: number[] } = {}): PcSheet {
     const base = classless();
     const ids = [900, 901, 902, 903, 904, 905];
-    const spells = [...ids, ...second, 911].map(id => book(id, `Spell ${id}`));
+    const awarded = [...ids, ...second].filter(id => !removed.includes(id));
+    const spells = [...awarded, 911].map(id => book(id, `Spell ${id}`)).concat(copies);
+    const marks = [...ids, ...second].map(id => pcSpellMark(`spell-${id}` as PcSpellId, "level", id < 909 ? 1 : 2, "classLevel"));
     return reprojectSheet(base, {
       build: {
         ...base.build, startingClassId: songId,
-        classes: [{ id: songId, origin, level: 2, hitDie: 6, rules: { spellcasting: wizardCasting } }],
+        classes: [{ id: songId, origin: { ...origin, applied: marks }, level: 2, hitDie: 6, rules: { spellcasting: wizardCasting } }],
         levels: [{ level: 1, classId: songId, spells: ids }, { level: 2, classId: songId, spells: second }],
         spellSources: [{ id: sourceId, origin, classId: songId, ritualFromSpellbook: true, spells }],
       },
@@ -487,6 +499,19 @@ describe("loose ends count only the class's own awards (11-R1, 11-R2)", () => {
   test("both awards held, the copy is extra and the reminder clears", async () => {
     renderReminder(wizardTwo([909, 910]));
     await waitFor(() => expect(screen.queryByText(/spellbook entr/)).not.toBeInTheDocument());
+  });
+
+  test("a manual copy of an awarded printing is not a second award (12-R6)", async () => {
+    // Seven awards held, the eighth missing, and a hand-copied duplicate of the level 2 printing under its own local ID.
+    const copy: PcSpell = { ...book(909, "Spell 909"), id: "spell-copy-909" as PcSpellId };
+    renderReminder(wizardTwo([909], { copies: [copy] }));
+    expect(await screen.findByText(/1 spellbook entry to pick/)).toBeVisible();
+  });
+
+  test("removing the awarded copy reopens the award although a manual copy of the printing stays", async () => {
+    const copy: PcSpell = { ...book(910, "Spell 910"), id: "spell-copy-910" as PcSpellId };
+    renderReminder(wizardTwo([909, 910], { copies: [copy], removed: [910] }));
+    expect(await screen.findByText(/1 spellbook entry to pick/)).toBeVisible();
   });
 
   describe("a Warlock's fixed-level award", () => {

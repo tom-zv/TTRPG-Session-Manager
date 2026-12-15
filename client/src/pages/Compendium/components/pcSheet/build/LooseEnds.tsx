@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import { isTextSuggestion, type PcCatalogEquipmentSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { pcFixedSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { pcFixedSpell, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import type { PcBuild, PcCalculatedSheet, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
@@ -69,7 +69,9 @@ function spellsToPick(build: PcBuild, asked: PcClassId | undefined, { spellPrepa
     // Only the awards this class gave count (11-R1, R2): a book entry its level records name, a fixed spell its own
     // mark and unlock row name (`pcFixedSpell`). A copied spell, a manual one or any slotless one is the player's own.
     const recorded = new Set(build.levels?.filter(record => record.classId === entry.id).flatMap(record => record.spells));
-    books += Math.max(0, (casting.book?.total ?? 0) - held.filter(spell => spell.inSpellbook && spell.spellId !== undefined && recorded.has(spell.spellId)).length);
+    // A second local copy of an awarded printing has no level mark of its own, so only the awarded copy counts (12-R6).
+    const awarded = new Set(pcSpellMarks(entry.origin).filter(mark => mark.line === "level").map(mark => mark.id));
+    books += Math.max(0, (casting.book?.total ?? 0) - held.filter(spell => spell.inSpellbook && spell.spellId !== undefined && recorded.has(spell.spellId) && awarded.has(spell.id)).length);
     fixed += Math.max(0, (casting.fixed?.total ?? 0) - held.filter(spell => pcFixedSpell(entry, spell)).length);
   }
   const parts = [
