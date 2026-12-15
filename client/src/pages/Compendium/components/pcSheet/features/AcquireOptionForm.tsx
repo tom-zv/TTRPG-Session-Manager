@@ -93,8 +93,11 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
     );
     if (outcome?.kind === "ok") onDone(featureId);
     else if (outcome?.kind === "invalid") {
-      if (refusal.record(outcome.issues, preview.requests, choices)) refresh();
-      else if (outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
+      if (refusal.record(outcome.issues, preview.requests, choices)) {
+        // The named warning follows the draft. A duplicate command note would outlive the pick.
+        if (outcome.issues.length === 1) command.dismiss();
+        refresh();
+      } else if (outcome.issues.some(issue => issue.path.startsWith("acquire."))) {
         // The Compendium changed since the preview was read: read it again and name what was refused.
         setRefused(refusedLines(preview, outcome.issues));
         refresh();
@@ -210,6 +213,7 @@ function TextOnlyAcquireForm({ detail, onDone, onCancel }: AcquireOptionFormProp
     if (outcome?.kind === "ok") onDone(feature.id);
     else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) {
       if (!refusal.record(outcome.issues, [], choices)) setUnavailable(true);
+      else if (outcome.issues.length === 1) command.dismiss();
       details?.refresh();
     } else if (outcome?.kind === "conflict") details?.refresh();
   };

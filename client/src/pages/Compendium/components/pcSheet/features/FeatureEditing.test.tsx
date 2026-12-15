@@ -212,15 +212,16 @@ describe("a held option's progression pick leaves out its own grant on both edit
     expect(recorder.saves[1].build.features.find(feature => feature.id === STUDENT)?.choices[0].selections[0].catalogId).toBe(other.id);
   });
 
-  test("a refusal on a granted feature marks its own nested answer and leaves the parent editable", async () => {
+  test("replacing a refused nested pick clears both the warning and the generic refusal in Add", async () => {
     const user = userEvent.setup();
     const parent = catalogOption({
       id: 935, name: "Element Training", kind: "feat", source: "HB", origin: "homebrew",
       sections: [{ text: "Choose a discipline." }], references: [{ relation: "grant", option: link(student) }],
     });
-    const { adapter } = createFakeCatalog({ options: [parent, student, attunement, fangs] });
+    const other = discipline(934, "Water Whip");
+    const { adapter } = createFakeCatalog({ options: [parent, student, attunement, fangs, other] });
     adapter.useEligible = ({ choice }) => {
-      const rows = choice?.optionId === student.id && choice.owner.startsWith("feature:") && choice.key === student.choices[0].key ? [fangs] : [];
+      const rows = choice?.optionId === student.id && choice.owner.startsWith("feature:") && choice.key === student.choices[0].key ? [fangs, other] : [];
       return { status: "ready", retry: () => {}, data: { rows, limit: 100, total: rows.length, offset: 0, unmetHidden: false, unmetIds: [] } };
     };
     renderSheet(
@@ -239,7 +240,11 @@ describe("a held option's progression pick leaves out its own grant on both edit
     expect(await screen.findByText(/Fangs of the Fire Snake is no longer available/)).toBeVisible();
     expect(save).toBeDisabled();
     await user.click(box);
+    await user.click(screen.getByRole("checkbox", { name: other.name }));
     expect(save).toBeEnabled();
+    expect(screen.queryByText(/Fangs of the Fire Snake is no longer available/)).not.toBeInTheDocument();
+    expect(screen.queryByText("The option is not available.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
   });
 
   test("direct Edit choices offers the same", async () => {
