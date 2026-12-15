@@ -1136,7 +1136,7 @@ describe('a reset restores the package\'s feat the campaign hides (13-F003)', ()
     expect((await world.gmRead()).build.background?.applied).toContain(mark);
     if (hidden) await world.setHidden(heldId, true);
     const sheet = await world.read();
-    if (hidden) expect(JSON.stringify(sheet.build.background)).not.toContain('aside.');
+    expect(JSON.stringify(sheet.build.background).includes(mark)).toBe(!hidden);
     expect((await world.gmRead()).build.background?.applied).toContain(mark);
     return { ...world, background, taken, held, heldId, sheet };
   }
