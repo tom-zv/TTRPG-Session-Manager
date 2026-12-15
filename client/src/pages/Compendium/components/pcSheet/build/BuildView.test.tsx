@@ -1121,4 +1121,33 @@ describe("07: independent feat picks are judged on the pending build", () => {
     expect(assigned.length).toBeGreaterThan(0);
     expect(assigned.every(request => request.choice === undefined)).toBe(true);
   });
+  test("an unmet feat taken from outside a choice's list keeps its tag in that row after another decision takes focus (07-R1)", async () => {
+    const user = userEvent.setup();
+    const classTalent = { ...asiClass, choices: [{ kind: "feat" as const, key: "talent", label: "Class talent", count: 1, level: 4, filter: { families: ["T"] } }] };
+    const options = [classTalent, runeSight, runeWard, runicSurge, asiFeature, asiFeat, tough];
+    const view = renderBuild({}, options);
+    view.catalog.adapter.useEligible = request => {
+      const rows = options.filter(option => option.kind === "feat" && (!request.ids || request.ids.includes(option.id)));
+      return { status: "ready", retry: () => {}, data: {
+        rows, offset: 0, limit: 25, total: rows.length, unmetHidden: false, unmetIds: request.ids?.includes(ASI.other) ? [ASI.other] : [],
+      } };
+    };
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 4" }));
+    await user.click(await stop.findByRole("button", { name: "Class talent" }));
+    await user.click(stop.getByRole("button", { name: "Pick another feat…" }));
+    const picker = within(await stop.findByRole("region", { name: /^Pick another feat/ }));
+    await user.click(await picker.findByRole("option", { name: /^Tough\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Tough" }));
+    const talentRow = () => within(stop.getByRole("listitem", { name: /^Class talent/ }));
+    expect(await talentRow().findByText(/Prerequisite not met/)).toBeVisible();
+    // Another decision takes focus: the workspace holding Reset is gone, the row's answer keeps the tag.
+    await user.click(within(stop.getByRole("listitem", { name: "Choose a feat" })).getByRole("button", { name: "Change…" }));
+    expect(stop.queryByRole("button", { name: "Reset to standard" })).not.toBeInTheDocument();
+    expect(await talentRow().findByText(/Prerequisite not met/)).toBeVisible();
+    // Reset still lives in the workspace and clears the tag with the pick.
+    await user.click(await stop.findByRole("button", { name: "Class talent" }));
+    await user.click(stop.getByRole("button", { name: "Reset to standard" }));
+    expect(stop.queryByText(/Prerequisite not met/)).not.toBeInTheDocument();
+  });
 });

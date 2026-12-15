@@ -477,10 +477,12 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     const outside = state.outside?.[decision];
     if (outside) {
       return {
-        ...row, state: "done", answer: `${outside.name} (outside the list)`,
+        ...row, state: "done",
+        // The tag rides the row's answer, so it stays when another decision takes focus (D4).
+        answer: <>{`${outside.name} (outside the list)`}<PendingOptionTag eligibility={eligibilityDraft(preview.build)} picks={[{ key: outside.feature.id, label: outside.name, catalogId: outside.optionId }]} /></>,
         workspace: (
           <div className={styles.another}>
-            <p className={styles.muted}>{outside.name} is taken from outside this list.<PendingOptionTag eligibility={eligibilityDraft(preview.build)} picks={[{ key: outside.feature.id, label: outside.name, catalogId: outside.optionId }]} /></p>
+            <p className={styles.muted}>{outside.name} is taken from outside this list.</p>
             <Button size="sm" variant="ghost" onClick={() => set({ outside: Object.fromEntries(Object.entries(state.outside ?? {}).filter(([key]) => key !== decision)) })}>
               Reset to standard
             </Button>

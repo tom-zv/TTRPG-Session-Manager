@@ -402,13 +402,17 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
         ...row,
         label: choice.kind === "weightedAbility" ? "Ability score increases" : row.label,
         note,
-        ...(outside ? { answer: `${outside.name} (outside the list)`, state: "done" as const } : {}),
+        ...(outside ? {
+          // The tag rides the row's answer, so it stays when another decision takes focus (D4).
+          answer: <>{`${outside.name} (outside the list)`}<PendingOptionTag eligibility={eligibilityDraft(preview.build)} picks={[{ key: outside.feature.id, label: outside.name, catalogId: outside.optionId }]} /></>,
+          state: "done" as const,
+        } : {}),
         workspace: (
           <>
             {row.workspace}
             {decision && catalog && (outside ? (
               <p className={styles.inlineGroup}>
-                <span className={styles.muted}>{`Outside the list: ${outside.name}`}<PendingOptionTag eligibility={eligibilityDraft(preview.build)} picks={[{ key: outside.feature.id, label: outside.name, catalogId: outside.optionId }]} /></span>
+                <span className={styles.muted}>{`Outside the list: ${outside.name}`}</span>
                 <Button size="sm" variant="ghost" aria-label={`Reset to standard for ${choice.label}`} onClick={() => update({ outside: without(state.outside) })}>Reset to standard</Button>
               </p>
             ) : (
