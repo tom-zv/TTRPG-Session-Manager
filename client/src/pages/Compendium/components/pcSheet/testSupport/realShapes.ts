@@ -14,12 +14,18 @@ import { REAL_OPTIONS, REAL_SHEETS } from "./realShapes.generated.js";
 /** A sheet response's stored parts, as the JSON the player read returned (its nulls and plain-string IDs included). */
 export type PcRealSheet = { build: unknown; entity: unknown; play: unknown; featureCatalog?: unknown; catalogStates?: unknown };
 
+/** A catalog option as the JSON the player read returned: its branded IDs (armor, formula) are plain strings there. */
+export type PcRealOption = unknown;
+
+/** The generated options, read as the catalog detail the read returned (the drift test compares them to it). */
+const OPTIONS = REAL_OPTIONS as PcCatalogOptionDetail[];
+
 /** Every imported option, as a player of the campaign reads it (a GM's read adds only authoring and placement). */
-export const realCatalog = (): PcCatalogOptionDetail[] => REAL_OPTIONS.map(option => structuredClone(option));
+export const realCatalog = (): PcCatalogOptionDetail[] => OPTIONS.map(option => structuredClone(option));
 
 /** One imported option by kind and name, as the player read returns it. */
 export function realOption(kind: PcCatalogKind, name: string): PcCatalogOptionDetail {
-  const found = REAL_OPTIONS.find(option => option.kind === kind && option.name === name);
+  const found = OPTIONS.find(option => option.kind === kind && option.name === name);
   if (!found) throw new Error(`No real ${kind} named ${name}`);
   return structuredClone(found);
 }

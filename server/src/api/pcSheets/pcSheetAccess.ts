@@ -42,7 +42,7 @@ const COMMANDS = Object.keys({
   setHp: true, damage: true, setPrepared: true, spendPool: true, restorePool: true, correctPool: true, cast: true, rest: true,
   setTempHp: true, setConditions: true, setExhaustion: true, setInspiration: true, setXp: true, addCoin: true,
   spendCoin: true, consumeItem: true, spendCharge: true, setCharges: true,
-  endAttunement: true, attune: true, refreshOrigin: true, grantLevel: true,
+  endAttunement: true, attune: true, refreshOrigin: true, grantLevel: true, settleMaxHp: true,
 } satisfies Record<PcSheetCommandKind, true>) as PcSheetCommandKind[];
 
 /** Commands only a GM holds. */

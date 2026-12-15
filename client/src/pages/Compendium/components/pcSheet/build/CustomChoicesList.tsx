@@ -3,10 +3,11 @@ import type { PcAcquireRequest, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId }
 import { applyPcBackgroundCustom, pcBuildOrigin, withoutPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
-import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { pcAdjustedMaximum, pcHitPointBonus } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { previewVitals, VitalsPreview, withRestoredFeats } from "./VitalsPreview.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
+import { isBound, usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, type AcquireAnswers } from "../features/acquireDraft.js";
@@ -77,7 +78,7 @@ export function CustomChoicesList({ status, onShow, onReopen, blocked }: CustomC
           </li>
         ))}
       </ul>
-      {asking && <ResetDialog key={asking.decision} mark={asking} onClose={closeAsking} />}
+      {asking && <ResetDialog key={asking.decision} mark={status.marks.find(mark => mark.decision === asking.decision) ?? asking} onClose={closeAsking} />}
     </section>
   );
 }
@@ -86,8 +87,8 @@ export function CustomChoicesList({ status, onShow, onReopen, blocked }: CustomC
  * A yes/no question of a mark's way back. Like ConfirmDialog, but its message sits in a `div` (it holds lists
  * and notes) and its controls are tall enough for a touch.
  */
-function MarkDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
-  title: string; message: ReactNode; confirmLabel: string; onConfirm: () => void; onCancel: () => void;
+function MarkDialog({ title, message, confirmLabel, onConfirm, onCancel, disabled }: {
+  title: string; message: ReactNode; disabled?: boolean; confirmLabel: string; onConfirm: () => void; onCancel: () => void;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   return (
@@ -95,7 +96,7 @@ function MarkDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
       <div className={styles.dialogBody}>{message}</div>
       <div className={styles.dialogActions}>
         <Button ref={cancelRef} onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" onClick={onConfirm}>{confirmLabel}</Button>
+        <Button variant="primary" disabled={disabled} onClick={onConfirm}>{confirmLabel}</Button>
       </div>
     </Dialog>
   );
@@ -135,12 +136,12 @@ function useMarkSave(onClose: () => void) {
   const adapter = usePcSheetAdapter();
   const command = useCommand();
   const [issues, setIssues] = useState<string[]>([]);
-  const save = async (change: PcBuildSave, through: PcSheetAdapter = adapter) => {
+  const save = async (change: PcBuildSave, through: PcSheetAdapter = adapter, confirm?: (change: PcBuildSave) => PcBuildSave) => {
     const decoded = validatePcBuildSave(change);
     const invalid = decoded.ok ? validatePcBuild(change.build).map(issue => issue.message) : decoded.issues.map(issue => issue.message);
     setIssues(invalid);
     if (invalid.length > 0 || !decoded.ok) return undefined;
-    const outcome = await command.submit(() => through.saveBuild(decoded.value), { describe: () => "Reset to standard." });
+    const outcome = await command.submit(() => through.saveBuild(confirm ? confirm(decoded.value) : decoded.value), { describe: () => "Reset to standard." });
     if (outcome?.kind === "ok") onClose();
     return outcome;
   };
@@ -150,19 +151,26 @@ function useMarkSave(onClose: () => void) {
 function DeriveHitPoints({ mark, total, onClose }: { mark: CustomMark; total: number; onClose: () => void }) {
   const { adapter, command, issues, save } = useMarkSave(onClose);
   const { sheet } = adapter;
-  const maximum = Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], total));
+  const bound = isBound(adapter.context);
+  const credit = pcHitPointBonus(sheet.build);
+  const maximum = pcAdjustedMaximum(total, credit);
   return (
     <MarkDialog
       title="Derive maximum hit points"
       message={(
         <div className={styles.dialogBody}>
-          <p>Maximum HP {sheet.entity.hp} → {maximum}, the sum of the hit points recorded for each level.</p>
+          {bound ? <p>The encounter controls hit points. Derive maximum HP after the encounter.</p>
+            : <p>Maximum HP {sheet.entity.hp} → {maximum} ({total} recorded{credit > 0 && ` + ${credit} from benefits`}).</p>}
           {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
           <CommandNote command={command} />
         </div>
       )}
       confirmLabel="Confirm"
-      onConfirm={() => void save({ expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision), entity: { hp: maximum } })}
+      disabled={bound || command.locked}
+      onConfirm={() => void save({
+        expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision),
+        entity: { hp: maximum }, typedMaximum: true, confirmedMaximum: { maximum, credit },
+      })}
       onCancel={onClose}
     />
   );
@@ -201,7 +209,7 @@ function useLineRequest(decision: string) {
   const request: PcAcquireRequest | undefined = node && item ? {
     optionId: node.option.id, ...(item.classId ? { classId: item.classId } : {}), ...(item.featureId ? { featureId: item.featureId } : {}), keys: [lineKey],
   } : undefined;
-  return { request, loading: preview.loading, label: node?.lines.find(view => view.line.key === lineKey)?.line.label };
+  return { request, loading: preview.loading, line: node?.lines.find(view => view.line.key === lineKey) };
 }
 
 /** A confirmed pool line restores the class rule in place, keeping the manual counter's links valid. */
@@ -210,13 +218,18 @@ function AcquireAgain({ mark, follow, onClose }: { mark: CustomMark; follow: boo
   const { sheet } = adapter;
   const found = useLineRequest(mark.decision);
   const level = /^level:(\d+):/.exec(mark.decision);
-  const label = found.label ?? mark.label;
+  const label = found.line?.line.label ?? mark.label;
+  const [answers, setAnswers] = useState(NO_ANSWERS);
+  const vitals = previewVitals(sheet, {
+    build: withRestoredFeats(sheet.build, found.line ? [found.line] : []), entity: sheet.entity,
+  }, answers);
   const gone = found.request === undefined && !found.loading;
   return (
     <MarkDialog
       title={follow ? "Follow the class again" : "Reset to standard"}
       message={(
         <div className={styles.dialogBody}>
+          {!found.loading && !gone && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
           <p>{gone ? `${label} can no longer be added from the Compendium.`
             : follow ? `The class counts ${label} again${level ? ` from level ${level[1]}` : ""}, and your own counter goes.`
               : `${label} is added${level ? ` at level ${level[1]}` : ""}, as the standard choice.`}</p>
@@ -228,7 +241,7 @@ function AcquireAgain({ mark, follow, onClose }: { mark: CustomMark; follow: boo
       onConfirm={() => {
         if (!found.request || found.loading) return;
         const placed = level ? placingAt(adapter, Number(level[1])) : adapter;
-        void save({ expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision), acquire: [found.request] }, placed);
+        void save({ expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision), acquire: [found.request] }, placed, vitals.confirm);
       }}
       onCancel={onClose}
     />
@@ -254,6 +267,10 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
   const prepared = applyPcBackgroundCustom(sheet.build, next, sheet.entity, option, others);
   const standard = useStandardParts({ build: prepared.build, entity: { ...sheet.entity, ...prepared.entity } }, optionId, [part]);
   const { lines } = standard;
+  const [answers, setAnswers] = useState(NO_ANSWERS);
+  const vitals = previewVitals(sheet, {
+    build: withRestoredFeats(prepared.build, lines), entity: { ...sheet.entity, ...prepared.entity },
+  }, answers);
   const custom = background?.custom;
   const gone = part === "abilities" ? (custom?.abilities ?? []).map(({ ability, amount }) => `${ability.toUpperCase()} +${amount}`)
     : part === "feat" ? sheet.build.features.filter(feature => feature.id === custom?.feat).map(feature => feature.name)
@@ -265,6 +282,7 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
       title="Reset to standard"
       message={(
         <div className={styles.dialogBody}>
+          {!standard.loading && !loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
           <p>{back}{gone.length > 0 ? ` ${gone.join(", ")} ${gone.length === 1 ? "goes" : "go"}.` : ""}</p>
           {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
           <CommandNote command={command} />
@@ -273,7 +291,7 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
       confirmLabel="Confirm"
       onConfirm={() => {
         if (standard.loading || loading || optionId === undefined) return;
-        void save({ expectedRevision: sheet.revisions.build, build: next, ...(standard.request ? { acquire: [standard.request] } : {}) });
+        void save({ expectedRevision: sheet.revisions.build, build: next, ...(standard.request ? { acquire: [standard.request] } : {}) }, adapter, vitals.confirm);
       }}
       onCancel={onClose}
     />
@@ -314,6 +332,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
       : { ...(part === "species" && asksLineage ? withoutLineage(previous) : previous), [part]: picked };
   const items = picked ? changedAcquisitions(previous, next) : [];
   const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: { ...sheet.entity, abilityScores: scores }, previous }, items, answers);
+  const vitals = previewVitals(sheet, preview, answers);
   const refusal = usePickRefusal(preview);
   const title = `Link ${part === "subclass" ? "subclass" : part} to the Compendium`;
   if (!picked) {
@@ -336,6 +355,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
       <div className={styles.dialogBody}>
         <p>{picked.name} replaces the typed entry{part === "background" && sheet.build.background?.custom ? ", and the typed background's increases, feat and proficiencies go" : ""}. Lines named like something you already have start unticked.</p>
         {refusal.message && <p role="alert">{refusal.message}</p>}
+        {!preview.loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
         <AcquirePlanList preview={preview} answers={answers} onAnswers={setAnswers} refused={refused} disabled={command.locked} />
         {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
         <CommandNote command={command} />
@@ -348,7 +368,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
             onClick={() => void save({
               expectedRevision: sheet.revisions.build, build: next, ...(scoresMoved ? { entity: { abilityScores: scores } } : {}),
               ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
-            }).then(outcome => {
+            }, adapter, vitals.confirm).then(outcome => {
               if (outcome?.kind === "invalid") {
                 refusal.record(outcome.issues, preview.requests);
                 setRefused(refusedLines(preview, outcome.issues).lines);

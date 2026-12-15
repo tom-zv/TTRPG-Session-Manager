@@ -1,3 +1,4 @@
+import { previewVitals, VitalsPreview } from "./VitalsPreview.js";
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FiPlus } from "react-icons/fi";
@@ -235,6 +236,9 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const hpAnswered = hpOpen !== undefined && !bound && validRoll && (hp.method === "average" || hp.value.trim() !== "");
   const gained = hpAnswered && roll !== undefined ? Math.max(1, roll + con) : undefined;
 
+  const baseHp = gained === undefined ? undefined : Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained);
+  const vitals = previewVitals(sheet, preview, answers, baseHp);
+
   // A reopened decision answered here is a standard answer: its note goes in the same save.
   const answeredReopened = new Set<string>();
   // A choice answered here that the character had typed an answer to before it became a list (R1): the typed mark goes in the same save.
@@ -264,7 +268,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
       build: { ...withoutTypedAnswers(withStandardAnswers(withTypedAnswers(withoutReplacedTwins(next, twins), preview), answeredReopened), retyped), ...(levels ? { levels } : {}) },
-      ...(gained !== undefined ? { entity: { hp: Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained) } } : {}),
+      ...(baseHp !== undefined ? { entity: { hp: baseHp } } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
     const decoded = validatePcBuildSave(change);
@@ -272,7 +276,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     setIssues([...problems, ...invalid]);
     setRefused({ lines: {}, other: [] });
     if (problems.length > 0 || invalid.length > 0 || !decoded.ok) return;
-    const outcome = await command.submit(() => adapter.saveBuild(decoded.value), {
+    const outcome = await command.submit(() => adapter.saveBuild(vitals.confirm(decoded.value)), {
       describe: () => `Answers saved for level ${stop.level}.`,
     });
     if (outcome?.kind === "ok") reset();
@@ -532,7 +536,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       key: hpOpen?.key ?? "hp",
       label: "Hit points",
       state: bound ? "done" : hpAnswered ? "done" : "open",
-      answer: bound ? "The encounter controls hit points" : gained !== undefined ? `+${gained} · Max HP ${sheet.entity.hp} → ${sheet.entity.hp + gained}` : "Not recorded",
+      answer: bound ? "The encounter controls hit points" : gained !== undefined ? `Max HP ${sheet.entity.hp} → ${vitals.maximum}` : "Not recorded",
       workspace: bound ? <p className={styles.muted}>The encounter controls hit points. Enter them once it ends.</p> : (
         <div className={styles.hpRow}>
           <label className={styles.check}>
@@ -704,6 +708,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       onSubmit={() => void submit()}
       after={(
         <>
+          {changed() && !preview.loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
           {!hole && addMenu}
           {drifted.map(({ ref, origin, state }) => (
             <p key={ref} className={styles.notice} role="status">

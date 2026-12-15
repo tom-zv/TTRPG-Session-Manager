@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { relinkFeaturePreferences } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -167,7 +167,7 @@ export type BuildSave = {
    * Validates the edited build with step 01's validators and, when valid, sends one revisioned
    * build save, with the acquire plan lines the user confirmed. Returns undefined when nothing was sent.
    */
-  save: (edit: (build: PcBuild) => PcBuild, options?: SubmitOptions, acquire?: PcAcquireRequest[]) => Promise<PcCommandOutcome | undefined>;
+  save: (edit: (build: PcBuild) => PcBuild, options?: SubmitOptions, acquire?: PcAcquireRequest[], confirm?: (change: PcBuildSave) => PcBuildSave) => Promise<PcCommandOutcome | undefined>;
   clear: () => void;
 };
 
@@ -177,7 +177,7 @@ export function useBuildSave(): BuildSave {
   const command = useCommand();
   const [localIssues, setLocalIssues] = useState<WriteIssue[]>([]);
 
-  const save: BuildSave["save"] = async (edit, options, acquire) => {
+  const save: BuildSave["save"] = async (edit, options, acquire, confirm) => {
     const { sheet } = adapter;
     const build = edit(sheet.build);
     const change = { expectedRevision: sheet.revisions.build, build, ...(acquire?.length ? { acquire } : {}) };
@@ -185,7 +185,7 @@ export function useBuildSave(): BuildSave {
     const issues = decoded.ok ? toWriteIssues(validatePcBuild(build)) : decoded.issues;
     setLocalIssues(issues);
     if (issues.length > 0) return undefined;
-    return command.submit(() => adapter.saveBuild(change), options);
+    return command.submit(() => adapter.saveBuild(confirm ? confirm(change) : change), options);
   };
 
   return {

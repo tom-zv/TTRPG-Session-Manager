@@ -9,6 +9,7 @@ import {
   reconcilePcPlayState, validatePcBuild,
 } from "./pcSheet.js";
 import { validatePcBuildSave } from "./pcSheetValidation.js";
+import { PC_ARMOR_FORMULAS } from "./pcVitals.js";
 
 const entity: DnD5eEntityDetails = {
   templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
@@ -191,6 +192,119 @@ describe("PC sheet projection", () => {
     });
     expect(sheet.calculated.ac).toMatchObject({ total: 15, unarmored: 12, selectedId: armorId });
     expect(sheet.calculated.attacks[0]).toMatchObject({ rollValue: 7, damageValues: [{ expression: "2d8", type: "cold" }] });
+  });
+});
+
+describe("catalog vitals on the calculated sheet", () => {
+  const character = { ...entity, abilityScores: { ...entity.abilityScores, con: 16, wis: 18, cha: 10 } };
+  const { barbarian, monk, draconic2024, tortle, tortleTtp } = PC_ARMOR_FORMULAS;
+  const shield: PcInventoryRow = {
+    rowId: "shield", name: "Shield", quantity: 1, equipped: true,
+    rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] },
+  };
+  const armor = (weight: string): PcInventoryRow => ({
+    rowId: weight, name: weight, quantity: 1, equipped: true,
+    rules: { category: `${weight} armor`, effects: [{ kind: "armorClass", mode: "base", value: 18, dexCap: 0 }] },
+  });
+  const build: PcBuild = {
+    ...initialPcBuild(character), armor: { options: [], manual: null },
+    classes: [{ ...pcClass("Barbarian", 4), origin: { name: "Barbarian", applied: ["effect.armor=formula:barbarian"] } },
+      { ...pcClass("Monk", 1), origin: { name: "Monk", applied: ["effect.armor=formula:monk"] } }],
+  };
+  const select = (selectedId: PcArmorId, source = build): PcBuild => ({ ...source, armor: { ...source.armor, selectedId } });
+  const calculate = (source: PcBuild, ...items: PcInventoryRow[]) => calculatePcSheet(character, source, initialPcPlayState(), items);
+
+  test("a bonus can be owed in either direction without changing the stored maximum or current HP", () => {
+    const dwarf = { ...build, species: { name: "Dwarf", applied: ["effect.hp=level:1"] }, hpCredit: 3 };
+    const sheet = project(dwarf);
+    expect(sheet.calculated.hp).toEqual({ bonus: 5, owed: 2 });
+    expect(sheet.vitals).toMatchObject({ maxHp: 20, currentHp: 20 });
+    expect(project({ ...dwarf, species: undefined }).calculated.hp).toEqual({ bonus: 0, owed: -3 });
+  });
+
+  test("a shield raises Barbarian but suspends Monk until removed, without switching to Barbarian", () => {
+    expect(calculate(select(barbarian.id)).ac.total).toBe(15);
+    expect(calculate(select(barbarian.id), shield).ac.total).toBe(17);
+    const selected = select(monk.id);
+    expect(calculate(selected).ac.total).toBe(16);
+    expect(calculate(selected, shield).ac).toMatchObject({
+      total: 14, selectedId: monk.id, formulas: [
+        { id: barbarian.id, total: 17, eligible: true },
+        { id: monk.id, total: 14, eligible: false, reason: expect.stringMatching(/shield/i) },
+      ],
+    });
+    expect(calculate(selected, { ...shield, equipped: false }).ac.total).toBe(16);
+  });
+
+  test("only the chosen base applies, and losing its owner leaves the other base unselected", () => {
+    const dragon = { ...pcClass("Sorcerer", 1), subclass: { name: "Draconic", applied: ["effect.armor=formula:draconic-2024"] } };
+    const both = { ...build, classes: [build.classes[0], dragon] };
+    expect(calculate(select(draconic2024.id, both)).ac).toMatchObject({ total: 12, formulas: [{ total: 15 }, { total: 12 }] });
+    expect(calculate(select(barbarian.id, both)).ac.total).toBe(15);
+    const removed = { ...select(barbarian.id, both), classes: [dragon] };
+    expect(calculate(removed).ac).toMatchObject({ total: 12, selectedId: undefined, formulas: [{ id: draconic2024.id }] });
+    expect(calculate(removed, armor("heavy")).ac.total).toBe(18);
+    expect(removed.armor.selectedId).toBe(barbarian.id);
+  });
+
+  test("worn armor replaces the unarmored fallback even when Dexterity would give a higher total", () => {
+    const agile = { ...character, abilityScores: { ...character.abilityScores, dex: 30 } };
+    for (const source of [build, select(monk.id)]) {
+      const { ac } = calculatePcSheet(agile, source, initialPcPlayState(), [armor("heavy")]);
+      expect(ac).toMatchObject({ total: 18, unarmored: 20, formulas: [{ total: 18 }, { total: 18 }] });
+    }
+  });
+
+  test("Tortle MPMM falls back to worn armor while the original shell ignores its base and magic", () => {
+    const shell = (id: PcArmorId) => select(id, {
+      ...build, classes: [], species: { name: "Tortle", applied: [`effect.armor=${id}`] },
+    });
+    expect(calculate(shell(tortle.id), shield).ac.total).toBe(19);
+    for (const weight of ["light", "medium", "heavy"]) {
+      expect(calculate(shell(tortle.id), armor(weight), shield).ac).toMatchObject({ total: 20, formulas: [{ eligible: false }] });
+    }
+    const plate = armor("heavy");
+    plate.rules?.effects?.push({ kind: "armorClass", mode: "bonus", value: 1 });
+    const original = calculate(shell(tortleTtp.id), plate, shield);
+    expect(original.ac).toMatchObject({ total: 19, formulas: [{ eligible: true, total: 19 }] });
+    expect(original.itemModifiers.map(item => item.overruled)).toEqual([true, true, undefined]);
+  });
+
+  test("Defense needs body armor and Soul of the Forge needs heavy armor, while unconditional AC follows the base", () => {
+    const bonuses = select(barbarian.id, {
+      ...build, species: { name: "Warforged", applied: ["effect.armorBonus=always:1"] },
+      features: ["body", "heavy"].map(when => ({
+        id: when as PcFeature["id"], category: "class", name: when, choices: [], paragraphs: [],
+        source: { name: when, applied: [`effect.armorBonus=${when}:1`] },
+      })),
+    });
+    expect(calculate(bonuses).ac.total).toBe(16);
+    expect(calculate(bonuses, shield).ac.total).toBe(18);
+    expect(calculate(bonuses, armor("medium")).ac.total).toBe(20);
+    expect(calculate(bonuses, armor("heavy")).ac.total).toBe(21);
+    const manual = { ...bonuses, armor: { ...bonuses.armor, manual: 18 } };
+    const pinned = calculate(manual, armor("heavy"), shield);
+    expect(pinned.ac).toMatchObject({ manual: 18, total: 18, selectedId: barbarian.id, formulas: [{ total: 23 }, { total: 23 }] });
+    expect(pinned.itemModifiers.every(item => item.overruled)).toBe(true);
+    expect(calculate({ ...manual, armor: { ...manual.armor, manual: null } }).ac.total).toBe(16);
+  });
+
+  test("class offers never replace an existing typed AC or an opt-out during calculation", () => {
+    expect(calculate({ ...build, armor: { options: [] } }).ac).toMatchObject({ manual: 13, total: 13 });
+    expect(calculate(build).ac).toMatchObject({ total: 12, selectedId: undefined, formulas: [{ classGranted: true }, { classGranted: true }] });
+  });
+
+  test("Verdan follows level in both directions until overridden, and replacement keeps the last written size", () => {
+    const verdan = { name: "Verdan", applied: ["effect.size=small@1,medium@5"] };
+    const size = (level: number, sizeOverride?: PcBuild["sizeOverride"]) =>
+      calculate({ ...build, classes: [pcClass("Fighter", level)], species: verdan, sizeOverride }).size;
+    expect([4, 5, 4].map(level => size(level))).toEqual(["small", "medium", "small"]);
+    expect([5, 4, 5].map(level => size(level, "large"))).toEqual(["large", "large", "large"]);
+    expect(size(5, null)).toBe("medium");
+    expect(size(4, "medium")).toBe("medium");
+    expect(size(4, null)).toBe("small");
+    expect(calculate({ ...build, species: { name: "Human" }, sizeOverride: "large" }).size).toBe("medium");
+    expect(project(build, { ...entity, size: "tiny" }).calculated.size).toBe("tiny");
   });
 });
 

@@ -1,7 +1,7 @@
 import type {
   PcAbility, PcAttack, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
   PcFeature, PcFieldIssue, PcInventoryRow, PcItemBonus, PcItemModifier, PcModifierInput, PcPlayState,
-  PcOrigin, PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
+  PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
   PcWalkingSpeed,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -12,7 +12,11 @@ import {
   overruleItemArmorClass, pcWornArmor, projectItemEffects, suggestedAttacks,
 } from "./pcItemEffects.js";
 import { reconcilePcLevels } from "./pcLevels.js";
-import { ABILITY_KEYS } from "./playerCharacter.js";
+import {
+  pcArmorBonus, pcArmorFormulas, pcDerivedSize, pcEffectOwners, pcFallbackArmorClass, pcHitPointBonus, pcOwedHitPoints, pcVitalEffects,
+  type PcVitalEffects,
+} from "./pcVitals.js";
+import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 
 export const PC_SHEET_VERSION = 1;
 export const PC_LIMITS = {
@@ -231,7 +235,7 @@ function deriveAttacks(
 }
 
 type LegacyEntity = Pick<DnD5eEntityDetails, "skills" | "saves" | "passivePerception" | "abilityScores" | "ac">
-  & Partial<Pick<DnD5eEntityDetails, "speeds" | "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities">>;
+  & Partial<Pick<DnD5eEntityDetails, "size" | "speeds" | "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities">>;
 
 function splitLegacyTotals(legacy: Record<string, string> | undefined, keys: readonly string[]) {
   const standard: Record<string, string> = {};
@@ -262,6 +266,7 @@ export function calculatePcSheet(
   const oldSkills = splitLegacyTotals(entity.skills, Object.keys(PC_SKILL_ABILITIES));
   const oldSaves = splitLegacyTotals(entity.saves, ABILITY_KEYS);
   const effects = pcGrantedEffects(build);
+  const bonus = pcHitPointBonus(build, build.classes, effects);
   const jack = pcJackOfAllTrades(build, effects);
   const totalFor = (ability: PcAbility, old: string | undefined, bonuses: PcItemBonus[], input?: PcModifierInput, rank?: PcRank, granted?: number) =>
     calculatePcModifier(ability, scores[ability], proficiency,
@@ -285,13 +290,18 @@ export function calculatePcSheet(
       + (option.shieldBonus ?? 0) + (option.adjustment ?? 0),
   }));
   const selectedArmor = options.find(option => option.id === build.armor.selectedId);
+  const formulas = pcArmorFormulas(build, items, modifiers, effects, selectedArmor || build.armor.manual != null ? undefined : itemModifiers);
+  const selectedFormula = selectedArmor ? undefined : formulas.find(entry => entry.id === build.armor.selectedId);
+  const selectedId = selectedArmor?.id ?? selectedFormula?.id;
   // Without an explicit null, the stat block's AC is a manual one. It also holds the last written total,
   // so adding item effects to it would add them again on every save.
-  const manual = build.armor.manual ?? (selectedArmor || build.armor.manual === null ? undefined : entity.ac);
+  const manual = build.armor.manual ?? (selectedId || build.armor.manual === null ? undefined : entity.ac);
   if (manual !== undefined) overruleItemArmorClass(itemModifiers);
   const ownShield = selectedArmor?.shieldBonus ?? 0;
-  const armorClass = manual
-    ?? itemArmorClass(itemModifiers, items, { base: (selectedArmor?.total ?? unarmored) - ownShield, shield: ownShield }, modifiers.dex);
+  // An ineligible formula already reports the fallback, including the same item and catalog bonuses.
+  const armorClass = manual ?? selectedFormula?.total ?? (selectedArmor
+    ? itemArmorClass(itemModifiers, items, { base: selectedArmor.total - ownShield, shield: ownShield }, modifiers.dex)
+    : pcFallbackArmorClass(itemModifiers, items, modifiers.dex)) + pcArmorBonus(build, items, effects);
   const cantripMultiplier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
   const itemCasting = {
     attack: itemBonusTotal(itemBonuses(itemModifiers, "spellAttack")), dc: itemBonusTotal(itemBonuses(itemModifiers, "spellDc")),
@@ -322,7 +332,9 @@ export function calculatePcSheet(
     initiative: totalFor("dex", undefined, checkBonuses, build.initiative,
       effects.initiative.has("proficiency") ? "proficient" : jack === "skillsAndInitiative" ? "half" : "none",
       effects.initiative.has("plusFive") ? 5 : 0),
-    ac: { total: armorClass, unarmored, manual, options, selectedId: selectedArmor?.id },
+    hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
+    size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
+    ac: { total: armorClass, unarmored, manual, options, formulas, selectedId },
     attacks: deriveAttacks(build.attacks, modifiers, proficiency, spells, cantripMultiplier),
     suggestedAttacks: deriveAttacks(suggestedAttacks(items, itemModifiers, modifiers, build), modifiers, proficiency, spells, cantripMultiplier)
       .map(attack => ({ ...attack, rowId: attack.id.slice("item:".length) })),
@@ -347,31 +359,27 @@ export function calculatePcSheet(
  * Server-owned on an accepted owner's `applied`: an effect its option grants. `effect.initiative=proficiency` or `=plusFive`,
  * `effect.jack=skills` or `=skillsAndInitiative`, and an accepted speed equal to the walking speed,
  * `effect.walking=fly` or `effect.walking=fly/noMediumOrHeavyArmor`. The sheet derives from the owners that remain, so
- * a removed owner takes its effect with it and two owners of one effect give it once.
+ * a removed owner takes its effect with it. HP bonuses stack across distinct catalog identities.
  */
 export const PC_EFFECT_MARK = "effect.";
-export const pcEffectMark = (effect: "initiative" | "jack" | "walking", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
+export const pcEffectMark = (effect: "initiative" | "jack" | "walking" | "hp" | "armor" | "armorBonus" | "size", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
 export const pcWalkingMark = ({ mode, restriction }: PcWalkingSpeed): string => pcEffectMark("walking", restriction ? `${mode}/${restriction}` : mode);
 
 const WALKING_MODES: readonly string[] = ["climb", "swim", "fly", "burrow"];
 const RESTRICTIONS: readonly string[] = ["noHeavyArmor", "noMediumOrHeavyArmor"];
 
-export interface PcGrantedEffects {
+export interface PcGrantedEffects extends PcVitalEffects {
   initiative: Set<"proficiency" | "plusFive">;
   jack: Set<"skills" | "skillsAndInitiative">;
   walking: PcWalkingSpeed[];
 }
 
-/** Every owner the build holds: classes and subclasses, species, background and features. */
-const heldOwners = (build: PcBuild): PcOrigin[] =>
-  [...build.classes.flatMap(entry => [entry.origin, entry.subclass]), build.species, build.background, ...build.features.map(feature => feature.source)]
-    .filter((origin): origin is PcOrigin => origin !== undefined);
-
 /** The effects the build's remaining owners hold. A mark the sheet does not know counts for nothing. */
 export function pcGrantedEffects(build: PcBuild): PcGrantedEffects {
-  const effects: PcGrantedEffects = { initiative: new Set(), jack: new Set(), walking: [] };
+  const owners = pcEffectOwners(build);
+  const effects: PcGrantedEffects = { initiative: new Set(), jack: new Set(), walking: [], ...pcVitalEffects(build, owners) };
   const walking = new Map<string, PcWalkingSpeed>();
-  for (const mark of heldOwners(build).flatMap(origin => origin.applied ?? [])) {
+  for (const mark of owners.flatMap(({ origin }) => origin.applied ?? [])) {
     if (!mark.startsWith(PC_EFFECT_MARK)) continue;
     const [effect, value = ""] = mark.slice(PC_EFFECT_MARK.length).split("=", 2);
     if (effect === "initiative" && (value === "proficiency" || value === "plusFive")) effects.initiative.add(value);
@@ -439,7 +447,7 @@ export const PC_ATTUNEMENT_MARK = "attunement.";
  */
 export function pcAttunementLimit(build: PcBuild): number {
   if (build.attunementLimit !== undefined) return build.attunementLimit;
-  const granted = heldOwners(build).flatMap(origin => origin.applied ?? []).flatMap(mark => {
+  const granted = pcEffectOwners(build).flatMap(({ origin }) => origin.applied ?? []).flatMap(mark => {
     const limit = mark.startsWith(PC_ATTUNEMENT_MARK) ? Number(mark.slice(PC_ATTUNEMENT_MARK.length)) : undefined;
     return isPcInteger(limit, 1, PC_LIMITS.combatBonus) ? [limit] : [];
   });
@@ -530,7 +538,10 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   checkIds("spellSources.spells", build.spellSources.flatMap(source => source.spells));
   checkIds("pools", build.pools);
   if (build.startingClassId !== undefined && !classes.has(build.startingClassId)) issue("startingClassId", "Unknown class.");
-  if (build.armor.selectedId !== undefined && !armor.has(build.armor.selectedId)) issue("armor.selectedId", "Unknown armor calculation.");
+  if (build.armor.selectedId !== undefined && !armor.has(build.armor.selectedId)
+    && !pcVitalEffects(build).armor?.some(entry => entry.id === build.armor.selectedId)) {
+    issue("armor.selectedId", "Unknown armor calculation.");
+  }
   if (build.classes.some(entry => !isPcInteger(entry.level, 1, PC_LIMITS.level))
     || build.classes.reduce((sum, entry) => sum + entry.level, 0) > PC_LIMITS.level) {
     issue("classes", "Class levels must be positive and sum to at most 20.");
@@ -553,6 +564,8 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   if (build.customNotes && new Set(build.customNotes.map(note => note.decision)).size !== build.customNotes.length) {
     issue("customNotes", "Each decision has at most one note.");
   }
+  if (build.hpCredit !== undefined && !isPcInteger(build.hpCredit)) issue("hpCredit", "Invalid maximum HP credit.");
+  if (build.sizeOverride != null && !PLAYER_CHARACTER_SIZES.includes(build.sizeOverride)) issue("sizeOverride", "Invalid size.");
   if (build.attunementLimit !== undefined && !isPcInteger(build.attunementLimit, 0, PC_LIMITS.combatBonus)) issue("attunementLimit", "Invalid attunement limit.");
   if (build.proficiencyOverride !== undefined && !isPcInteger(build.proficiencyOverride, 0, PC_LIMITS.proficiency)) {
     issue("proficiencyOverride", "Invalid proficiency bonus.");

@@ -1,3 +1,4 @@
+import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
@@ -131,9 +132,10 @@ describe("Confirm Origin is one build save", () => {
 
   test("background with +2/+1, species with its size, and the standard array: origin scores, the scores before the increases, and the ticked lines' keys", async () => {
     const user = userEvent.setup();
-    const { stop, recorder } = renderOrigin();
+    const hardy = { ...gnomeling, id: 985, name: "Hardy", metadata: { ...gnomeling.metadata, hitPointBonus: { by: "level" as const, amount: 1 } } };
+    const { stop, recorder } = renderOrigin({}, undefined, [hardy]);
     await chooseAcolyte(user, stop);
-    await choose(user, stop, "Species", "Gnomeling");
+    await choose(user, stop, "Species", "Hardy");
     await user.click(decision(stop, "Species").getByRole("radio", { name: "Small" }));
     await placeArray(user, stop, ARRAY);
 
@@ -143,12 +145,14 @@ describe("Confirm Origin is one build save", () => {
     expect(within(scores.getByRole("group", { name: "Wisdom" })).getByLabelText("Wisdom final 13")).toBeVisible();
     // Constitution 13 → 14 raises its modifier: three levels gain a hit point each.
     expect(scores.getByText(/Maximum HP 7 → 10/)).toBeVisible();
+    expect(stop.getByText("Max HP 7 → 13 (Hardy +3)")).toBeVisible();
 
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const [save] = recorder.saves;
     expect(save.build.background).toMatchObject({ name: "Acolyte", catalogId: CATALOG_IDS.acolyte });
-    expect(save.build.species).toMatchObject({ name: "Gnomeling", catalogId: GNOMELING });
+    expect(save.build.species).toMatchObject({ name: "Hardy", catalogId: hardy.id });
+    expect(save.confirmedMaximum).toEqual({ maximum: 13, credit: 3 });
     expect(save.build.originScores).toEqual({ method: "array", base: ARRAY_BASE });
     // The server applies the ticked increases on top, so the totals become 17 Intelligence and 13 Wisdom.
     expect(save.entity).toEqual({ abilityScores: ARRAY_BASE, size: "small", hp: 10 });
@@ -157,7 +161,7 @@ describe("Confirm Origin is one build save", () => {
       `${CATALOG_IDS.acolyte}:abilityIncrease:choice.abilities.int`,
       `${CATALOG_IDS.acolyte}:abilityIncrease:choice.abilities.wis`,
     ]));
-    expect(save.acquire?.some(request => request.optionId === GNOMELING)).toBe(true);
+    expect(save.acquire?.some(request => request.optionId === hardy.id)).toBe(true);
     // The stop starts over from the saved build: background and species are answered, with no Change.
     await waitFor(() => expect(row(stop, "Background").queryByRole("button", { name: ROW_ACTIONS })).not.toBeInTheDocument());
     expect(row(stop, "Background").getByText("Acolyte")).toBeVisible();
@@ -831,14 +835,16 @@ describe("a Customize switch takes effect at once (F2)", () => {
       background: { name: rewarded.name, catalogId: rewarded.id, custom: { feat: id },
         choices: [{ key: "branch.feats", selections: [{ key: "feats-2", label: "Skilled" }] }] },
     } });
-    const { stop, recorder } = renderOrigin({ sheet }, undefined, [rewarded, lucky, skilled, streetMusician]);
+    const { stop, recorder } = renderOrigin({ sheet }, undefined, [rewarded, lucky, { ...skilled, metadata: { hitPointBonus: { by: "level", amount: 2 } } }, streetMusician]);
     await switchOn(user, stop, /Another feat/);
+    expect(await stop.findByText("Max HP 7 → 13 (Skilled +6)")).toBeVisible();
     await user.click(await stop.findByText(/^What your origin adds/));
     const features = within(stop.getByRole("region", { name: "Features" }));
     expect(features.getAllByRole("listitem").map(item => item.textContent)).toEqual(["Skilled"]);
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const [save] = recorder.saves;
+    expect(save.confirmedMaximum).toEqual({ maximum: 13, credit: 6 });
     expect(save.build.background?.custom).toBeUndefined();
     expect(save.build.features.some(feature => feature.id === id)).toBe(false);
     expect(save.acquire?.flatMap(request => request.keys)).toEqual(["89:feature:choice.feats-2.88"]);
@@ -1155,4 +1161,25 @@ describe("07-R1: an unmet feat taken from outside a species' list", () => {
     await user.click(stop.getByRole("button", { name: "Reset to standard for Choose a feat" }));
     expect(stop.queryByText(/Prerequisite not met/)).not.toBeInTheDocument();
   });
+});
+
+test("a species formula starts unchecked, includes the additive bonus once and saves only on request", async () => {
+  const user = userEvent.setup();
+  const sheet = fresh();
+  const { stop, recorder } = renderOrigin({ sheet: reprojectSheet(sheet, {
+    build: { ...sheet.build, armor: { options: [], manual: null } },
+  }) }, adapter => adapter, [{
+    ...gnomeling, id: 791, name: "Shellkin", metadata: {
+      armorFormulas: [PC_ARMOR_FORMULAS.tortle], armorBonus: { when: "always", amount: 1 },
+      sizeByLevel: [{ level: 1, size: "medium" }],
+    },
+  }]);
+  await choose(user, stop, "Species", "Shellkin");
+  expect(await stop.findByText(/Armor Class 18 with Natural Armor/)).toBeVisible();
+  expect(stop.getByText(/Size small → medium \(Shellkin\)/)).toBeVisible();
+  const offer = stop.getByRole("checkbox", { name: "Use it" });
+  expect(offer).not.toBeChecked();
+  await user.click(offer);
+  await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+  expect(recorder.saves[0].build.armor.selectedId).toBe("formula:tortle");
 });

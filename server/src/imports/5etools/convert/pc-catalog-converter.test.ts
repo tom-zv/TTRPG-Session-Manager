@@ -9,6 +9,7 @@ import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
 import {
   decodePcPrerequisites, evaluatePcPrerequisites, pcPrerequisiteContext, type PcPrerequisiteClass,
@@ -2461,6 +2462,114 @@ describe("calculated initiative, Jack of All Trades and movement (08)", () => {
     expect(rows.find(row => row.key === "class:monk|phb")?.content.metadata.unarmoredMovementByLevel).toBeUndefined();
     expect(unsupported).toContainEqual({ label: "class:monk|phb", message: "Unarmored Movement has no speed bonus table." });
     rows.forEach(valid);
+  });
+});
+
+describe("catalog vitals by reviewed identity (catalog-vitals 02, design §7)", () => {
+  // Names and sources as printed in the pinned 5etools data (01b77a4f); rules from expectations.md and 01.families.md.
+  const empty = { classFiles: [], backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] }, races: { race: [] } };
+  const plan = (patch: Record<string, unknown>) => buildPcCatalogImportPlan({ ...empty, ...patch } as Parameters<typeof buildPcCatalogImportPlan>[0],
+    createSourceFilter({ exclude: [], includeReprinted: true }));
+  const text = (name: string) => [`${name} rules.`];
+  const feat = (name: string, source: string) => ({ name, source, entries: text(name) });
+  const race = (name: string, source: string, size = ["M"]) => ({ name, source, size, speed: 30, entries: text(name) });
+  const subrace = (name: string, raceName: string, raceSource: string, source = raceSource) => ({ name, raceName, raceSource, source, entries: text(name) });
+  const classFeature = (name: string, className: string, source: string, level: number) =>
+    ({ name, source, className, classSource: source, level, entries: text(name) });
+  const subclassFeature = (name: string, className: string, classSource: string, subclassShortName: string, subclassSource: string, level: number, source = subclassSource) =>
+    ({ name, source, className, classSource, subclassShortName, subclassSource, level, entries: text(name) });
+  const inputs = {
+    feats: { feat: [feat("Tough", "PHB"), feat("Tough", "XPHB"), feat("Boon of Fortitude", "XPHB"), feat("Defense", "XPHB"), feat("Dragon Hide", "XGE")] },
+    optionalFeatures: { optionalfeature: [{ ...feat("Defense", "PHB"), featureType: ["FS:F"] }] },
+    races: {
+      race: [
+        race("Dwarf", "XPHB"), { name: "Dwarf", source: "WoW", _copy: { name: "Dwarf", source: "XPHB" } }, race("Dwarf (Kaladesh)", "PSK"), race("Dwarf", "PHB"),
+        race("Human (Innistrad)", "PSI"), race("Goblin", "PSZ", ["S"]), race("Autognome", "AAG", ["S"]), race("Thri-kreen", "AAG", ["S", "M"]),
+        race("Tortle", "MPMM", ["S", "M"]), race("Tortle", "TTP"), race("Warforged", "EFA", ["S", "M"]), race("Warforged", "ERLW"),
+        race("Troglodyte", "DMG"), race("Lizardfolk", "DMG"), race("Lizardfolk", "MPMM"), race("Lizardfolk", "VGM"), race("Loxodon", "GGR"),
+        race("Locathah", "LR"), race("Simic Hybrid", "GGR"), { ...race("Verdan", "AI"), size: ["V"] },
+      ],
+      subrace: [subrace("Hill", "Dwarf", "PHB"), subrace("Mountain", "Dwarf", "PHB"), subrace("Stensia", "Human (Innistrad)", "PSI"), subrace("Ixalan", "Goblin", "PSZ", "PSX")],
+    },
+    classFiles: [
+      { file: "class/class-barbarian.json", data: { classFeature: [classFeature("Unarmored Defense", "Barbarian", "PHB", 1), classFeature("Unarmored Defense", "Barbarian", "XPHB", 1)] } },
+      { file: "class/class-monk.json", data: { classFeature: [classFeature("Unarmored Defense", "Monk", "PHB", 1), classFeature("Unarmored Defense", "Monk", "XPHB", 1)] } },
+      { file: "class/class-bard.json", data: { subclassFeature: [
+        subclassFeature("Dazzling Footwork", "Bard", "XPHB", "Dance", "XPHB", 3), subclassFeature("Unarmored Defense", "Bard", "XPHB", "Dance", "XPHB", 3),
+      ] } },
+      { file: "class/class-sorcerer.json", data: { subclassFeature: [
+        subclassFeature("Draconic Resilience", "Sorcerer", "PHB", "Draconic", "PHB", 1), subclassFeature("Draconic Resilience", "Sorcerer", "XPHB", "Draconic", "XPHB", 3),
+      ] } },
+      { file: "class/class-mystic.json", data: { subclassFeature: [
+        subclassFeature("Immortal Durability", "Mystic", "UATheMysticClass", "Immortal", "UATheMysticClass", 1),
+      ] } },
+      { file: "class/class-paladin.json", data: { subclassFeature: [subclassFeature("Genie's Splendor", "Paladin", "XPHB", "Noble Genies", "FRHoF", 3)] } },
+      { file: "class/class-cleric.json", data: { subclassFeature: [subclassFeature("Soul of the Forge", "Cleric", "PHB", "Forge", "XGE", 6)] } },
+      { file: "class/class-wizard.json", data: { subclassFeature: [subclassFeature("Undead Thralls", "Wizard", "PHB", "Necromancy", "PHB", 6)] } },
+      { file: "class/class-druid.json", data: { subclassFeature: [subclassFeature("Circle Forms", "Druid", "XPHB", "Moon", "XPHB", 3)] } },
+    ],
+  };
+  const formula = (key: keyof typeof PC_ARMOR_FORMULAS) => ({ armorFormulas: [PC_ARMOR_FORMULAS[key]] });
+  const perLevel = (amount: number) => ({ hitPointBonus: { by: "level", amount } });
+  const perClassLevel = { hitPointBonus: { by: "class", amount: 1 } };
+  const bonus = (when: string, amount: number) => ({ armorBonus: { when, amount } });
+
+  test("each assigned identity carries exactly its rule, and nothing else carries one", () => {
+    const { rows, invalid } = plan(inputs);
+    expect(invalid).toEqual([]);
+    const vitals = Object.fromEntries(rows.flatMap(({ key, content: { metadata } }) => {
+      const picked = Object.fromEntries((["hitPointBonus", "armorFormulas", "armorBonus", "sizeByLevel"] as const).flatMap(field => metadata[field] ? [[field, metadata[field]]] : []));
+      return Object.keys(picked).length ? [[key, picked]] : [];
+    }));
+    expect(vitals).toEqual({
+      "feat:tough|phb": perLevel(2),
+      "feat:tough|xphb": perLevel(2),
+      "lineage:stensia|human (innistrad)|psi|psi": perLevel(2),
+      "species:dwarf|xphb": perLevel(1),
+      "species:dwarf|wow": perLevel(1),
+      "species:dwarf (kaladesh)|psk": perLevel(1),
+      "lineage:hill|dwarf|phb|phb": perLevel(1),
+      "subclassFeature:draconic resilience|sorcerer|phb|draconic|phb|1|phb": { ...perClassLevel, ...formula("draconic2014") },
+      "subclassFeature:draconic resilience|sorcerer|xphb|draconic|xphb|3|xphb": { ...perClassLevel, ...formula("draconic2024") },
+      "subclassFeature:immortal durability|mystic|uathemysticclass|immortal|uathemysticclass|1|uathemysticclass": { ...perClassLevel, ...formula("immortal") },
+      "feat:boon of fortitude|xphb": { hitPointBonus: { by: "flat", amount: 40 } },
+      "classFeature:unarmored defense|barbarian|phb|1|phb": formula("barbarian"),
+      "classFeature:unarmored defense|barbarian|xphb|1|xphb": formula("barbarian"),
+      "classFeature:unarmored defense|monk|phb|1|phb": formula("monk"),
+      "classFeature:unarmored defense|monk|xphb|1|xphb": formula("monk"),
+      "subclassFeature:unarmored defense|bard|xphb|dance|xphb|3|xphb": formula("dance"),
+      "subclassFeature:genie's splendor|paladin|xphb|noble genies|frhof|3|frhof": formula("genie"),
+      "species:autognome|aag": formula("autognome"),
+      "species:thri-kreen|aag": formula("thriKreen"),
+      "species:goblin|psz": formula("goblin"),
+      "species:tortle|mpmm": formula("tortle"),
+      "species:tortle|ttp": formula("tortleTtp"),
+      "species:warforged|efa": bonus("always", 1),
+      "species:warforged|erlw": bonus("always", 1),
+      "species:troglodyte|dmg": bonus("always", 1),
+      "species:lizardfolk|dmg": bonus("always", 3),
+      "feat:defense|xphb": bonus("body", 1),
+      "optionalFeature:defense|phb": bonus("body", 1),
+      "subclassFeature:soul of the forge|cleric|phb|forge|xge|6|xge": bonus("heavy", 1),
+      "species:verdan|ai": { sizeByLevel: [{ level: 1, size: "small" }, { level: 5, size: "medium" }] },
+    });
+    rows.forEach(({ key, kind, name, content: { metadata, choices } }) =>
+      expect([key, validatePcCatalogOption({ kind, name, description: "Rules.", metadata, choices: choices.filter(choice => choice.kind !== "lineage") })])
+        .toMatchObject([key, { ok: true }]));
+  });
+
+  test("the two Tortle shells stay distinct, Monk and Dance forbid a shield, and formulas follow the shared definitions", () => {
+    const { rows } = plan(inputs);
+    const armor = (key: string) => rows.find(row => row.key === key)?.content.metadata.armorFormulas?.[0];
+    expect(armor("species:tortle|mpmm")).toEqual({ id: "formula:tortle", label: "Natural Armor (Tortle)", base: 17, abilities: [], armor: "cannotWear", shield: "allowed" });
+    expect(armor("species:tortle|ttp")).toEqual({ id: "formula:tortle-ttp", label: "Natural Armor (Tortle)", base: 17, abilities: [], armor: "any", shield: "allowed" });
+    expect(armor("classFeature:unarmored defense|monk|xphb|1|xphb")).toMatchObject({ base: 10, abilities: ["dex", "wis"], armor: "none", shield: "forbidden" });
+    expect(armor("subclassFeature:unarmored defense|bard|xphb|dance|xphb|3|xphb")).toMatchObject({ base: 10, abilities: ["dex", "cha"], armor: "none", shield: "forbidden" });
+    expect(armor("classFeature:unarmored defense|barbarian|xphb|1|xphb")).toMatchObject({ base: 10, abilities: ["dex", "con"], armor: "none", shield: "allowed" });
+    expect(armor("species:goblin|psz")).toMatchObject({ base: 11, abilities: ["dex"], armor: "none" });
+    // Each row owns its own copy: changing one leaves the shared definition alone.
+    armor("species:goblin|psz")!.abilities.push("con");
+    expect(PC_ARMOR_FORMULAS.goblin.abilities).toEqual(["dex"]);
   });
 });
 

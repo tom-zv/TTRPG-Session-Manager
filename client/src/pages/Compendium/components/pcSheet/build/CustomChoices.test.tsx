@@ -1,3 +1,4 @@
+import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -9,7 +10,7 @@ import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin as tamsin, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
+import { boundNeris, reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { acquireAsServer } from "../testSupport/realShapes.js";
 import { reconfigurePool } from "../features/buildChanges.js";
@@ -147,6 +148,8 @@ describe("a rule set aside at a stop", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].entity).toEqual({ hp: 40 });
+    // The total is the whole maximum, said explicitly (catalog-vitals D1).
+    expect(recorder.saves[0].typedMaximum).toBe(true);
     expect(recorder.saves[0].build.customNotes).toEqual([{ decision: "hp", kind: "typedValue", label: expect.stringContaining("40") }]);
     // The new record has hit points of its own, so every level has one and the sum can be derived.
     expect(recorder.saves[0].build.levels?.at(-1)?.hp?.method).toBe("manual");
@@ -157,6 +160,37 @@ describe("a rule set aside at a stop", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(2));
     expect(recorder.saves[1].build.customNotes).toBeUndefined();
     expect(recorder.saves[1].entity?.hp).toEqual(expect.any(Number));
+  });
+
+  test("a typed total holds the owed catalog HP bonus, so the level's record leaves it out (catalog-vitals D1)", async () => {
+    const recorded = async (sheet: PcSheet) => {
+      const user = userEvent.setup();
+      const { recorder, unmount } = renderBuild(sheet);
+      const stop = await openStop(user);
+      await user.click(stop.getByRole("button", { name: "Hit points" }));
+      await user.click(stop.getByRole("radio", { name: "Type a total" }));
+      await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), "40");
+      await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      unmount();
+      return recorder.saves[0];
+    };
+    const sheet = ready();
+    const levels = [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 }, spells: [] }));
+    const plain = await recorded(reprojectSheet(sheet, { build: { ...sheet.build, levels } }));
+    // A species worth +1 per level, its 3 already inside the maximum, and a Tough worth +2 per level never credited: at
+    // level 4 the bonus is 4 + 8 = 12 and 12 − 3 = 9 is owed, which the typed 40 holds.
+    const tough: PcFeature = {
+      id: "feature-tough" as PcFeatureId, name: "Tough", category: "feat", choices: [], paragraphs: [],
+      source: { name: "Tough", applied: ["effect.hp=level:2"] },
+    };
+    const marked = await recorded(reprojectSheet(sheet, { build: {
+      ...sheet.build, levels, hpCredit: 3, species: { name: "Dwarf", choices: [], applied: ["effect.hp=level:1"] },
+      features: [...sheet.build.features, tough],
+    } }));
+    expect(marked.entity).toEqual(plain.entity);
+    expect(marked.typedMaximum).toBe(true);
+    expect(marked.build.levels?.at(-1)?.hp).toEqual({ method: "manual", value: plain.build.levels!.at(-1)!.hp!.value - 9 });
   });
 
   test("a way back's dialog opens without console errors, and closing it returns focus to the mark's row, or the heading when it is gone", async () => {
@@ -1252,4 +1286,118 @@ describe("an entry the Compendium changed since it was taken (owner's look, 2026
     expect(row.getByText(/removed from the Compendium/i)).toBeInTheDocument();
     expect(row.getAllByRole("button").map(button => button.textContent)).toEqual(["Show"]);
   });
+});
+
+function dwarf(credit: number, hp: number) {
+  const sheet = ready();
+  const classId = RUNE_IDS.classId;
+  const tough: PcFeature = {
+    id: "feature-tough" as PcFeatureId, name: "Tough", category: "feat", choices: [], paragraphs: [],
+    source: { name: "Tough", applied: ["effect.hp=level:2"] },
+  };
+  return reprojectSheet(sheet, {
+    entity: { ...sheet.entity, hp, abilityScores: { ...sheet.entity.abilityScores, con: 14 } },
+    build: {
+      ...sheet.build, hpCredit: credit, species: { name: "Dwarf", book: "XPHB", applied: ["effect.hp=level:1"] },
+      features: [...sheet.build.features, tough],
+      classes: [{ ...sheet.build.classes[0], hitDie: 10 }],
+      levels: [10, 6, 6].map((value, index) => ({ level: index + 1, classId, hp: { method: index ? "average" : "max", value }, spells: [] })),
+    },
+  });
+}
+
+test.each([3, 9])("Derive restores 28 recorded plus all 9 benefits with %i credited", async credit => {
+  const user = userEvent.setup();
+  const sheet = dwarf(credit, 40);
+  const { recorder } = renderBuild(reprojectSheet(sheet, { build: {
+    ...sheet.build, customNotes: [{ decision: "hp", kind: "typedValue", label: "Maximum HP typed: 40" }],
+  } }));
+  await openStop(user);
+  await user.click(screen.getByRole("button", { name: /^Derive\b/ }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Derive maximum hit points" }));
+  expect(dialog.getByText(/Maximum HP 40 → 37/)).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Confirm" }));
+  expect(recorder.saves[0]).toMatchObject({ entity: { hp: 37 }, typedMaximum: true, confirmedMaximum: { maximum: 37, credit: 9 } });
+  expect(recorder.saves[0].build.customNotes).toBeUndefined();
+});
+
+test.each([[false, 9], [true, 9], [false, 3]] as const)("a d6 level at CON +2 includes prior pending HP once (typed %s, credited %i)", async (typed, credit) => {
+  const user = userEvent.setup();
+  const wizard: PcCatalogOptionDetail = { ...runeguard, id: 797, name: "Wizard", metadata: { hitDie: { count: 1, faces: 6 } }, references: [] };
+  const start = 28 + credit;
+  const { recorder } = renderBuild(dwarf(credit, start), [...runeguardCatalog(), wizard]);
+  const stop = await openStop(user);
+  await user.click(stop.getByRole("button", { name: "Change class…" }));
+  await user.click(await stop.findByRole("option", { name: /^Wizard\b/ }));
+  await user.click(await stop.findByRole("button", { name: "Select Wizard" }));
+  await user.click(stop.getByRole("button", { name: "Hit points" }));
+  if (typed) {
+    await user.click(stop.getByRole("radio", { name: "Type a total" }));
+    await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), "46");
+  }
+  expect(stop.getByText(`Max HP ${start} → 46 (Dwarf +1, Tough +2)`, { exact: false })).toBeVisible();
+  expect(stop.queryAllByText(/Dwarf \+3, Tough \+6.*included: 3.*Pending: \+6/)).toHaveLength(credit === 3 ? 1 : 0);
+  await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+  const save = recorder.saves[0];
+  expect(save).toMatchObject({ entity: { hp: typed ? 46 : start + 6 }, confirmedMaximum: { maximum: 46, credit: 12 } });
+  expect(save.typedMaximum).toBe(typed ? true : undefined);
+  expect(save.build.levels?.at(-1)?.hp?.value).toBe(4);
+});
+
+test("Undo removes a level's gain and both benefits from the confirmed maximum", async () => {
+  const user = userEvent.setup();
+  const sheet = dwarf(12, 46);
+  const wizard = "wizard" as PcClassId;
+  const { recorder } = renderBuild(reprojectSheet(sheet, { build: {
+    ...sheet.build, classes: [...sheet.build.classes, { id: wizard, origin: { name: "Wizard" }, level: 1, hitDie: 6 }],
+    levels: [...sheet.build.levels!, { level: 4, classId: wizard, hp: { method: "average", value: 4 }, spells: [] }],
+  } }));
+  await user.click(screen.getByRole("button", { name: "Build" }));
+  await user.click(screen.getByRole("button", { name: "Level 4" }));
+  await user.click(await screen.findByRole("button", { name: "Undo this level" }));
+  expect(await screen.findByText(/Max HP 46 → 37 .*Dwarf -1, Tough -2/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Confirm change" }));
+  expect(recorder.saves[0]).toMatchObject({ entity: { hp: 40 }, confirmedMaximum: { maximum: 37, credit: 9 } });
+});
+
+test("Derive cannot remove the typed note while an encounter controls HP", async () => {
+  const user = userEvent.setup();
+  const sheet = dwarf(3, 40);
+  const { recorder } = renderBuild(reprojectSheet(sheet, { context: boundNeris.context, build: {
+    ...sheet.build, customNotes: [{ decision: "hp", kind: "typedValue", label: "Maximum HP typed: 40" }],
+  } }));
+  await user.click(screen.getByRole("button", { name: "Build" }));
+  await user.click(await screen.findByRole("button", { name: /^Derive\b/ }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Derive maximum hit points" }));
+  expect(dialog.getByText(/after the encounter/)).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  expect(recorder.saves).toEqual([]);
+});
+
+test.each([true, false])("a shield blocks the checked Monk offer without changing the player's choice (accepted %s)", async accepted => {
+  const user = userEvent.setup();
+  const sheet = ready();
+  const { barbarian, monk } = PC_ARMOR_FORMULAS;
+  const option: PcCatalogOptionDetail = { ...runeguard, id: 798, name: "Monk", references: [],
+    metadata: { hitDie: { count: 1, faces: 8 }, armorFormulas: [monk] } };
+  const armored = reprojectSheet(sheet, {
+    entity: { ...sheet.entity, abilityScores: { ...sheet.entity.abilityScores, dex: 14, con: 16, wis: 18 } },
+    inventory: [{ rowId: "shield", name: "Shield", quantity: 1, equipped: true,
+      rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] } }],
+    build: { ...sheet.build, armor: { options: [], manual: null, selectedId: barbarian.id },
+      features: [...sheet.build.features, { id: "training" as PcFeatureId, name: "Training", category: "feat",
+        source: { name: "Training", applied: ["effect.armor=formula:barbarian"] }, choices: [], paragraphs: [] }] },
+  });
+  expect(armored.calculated.ac.total).toBe(17);
+  const { recorder } = renderBuild(armored, [...runeguardCatalog(), option]);
+  const stop = await openStop(user);
+  await user.click(stop.getByRole("button", { name: "Change class…" }));
+  await user.click(await stop.findByRole("option", { name: /^Monk\b/ }));
+  await user.click(await stop.findByRole("button", { name: "Select Monk" }));
+  expect(await stop.findByText(/Monk.*shield.*Fallback AC 14/)).toBeVisible();
+  const offer = stop.getByRole("checkbox", { name: "Use it" });
+  expect(offer).toBeChecked();
+  if (!accepted) await user.click(offer);
+  await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+  expect(recorder.saves[0].build.armor.selectedId).toBe(accepted ? monk.id : barbarian.id);
 });

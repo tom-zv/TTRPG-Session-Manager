@@ -1,3 +1,4 @@
+import { previewVitals, VitalsPreview } from "../build/VitalsPreview.js";
 import { useId, useMemo, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcClassId, PcFeature, PcFeatureId, PcTiming } from "shared/DTO/pcSheets/types.js";
@@ -68,8 +69,9 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
   const uses = resourceFromDraft(resource);
   const featureKey = JSON.stringify(feature);
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- `featureKey` stands for `feature`
-  const base = useMemo(() => ({ build: addFeature(sheet.build, feature), entity: sheet.entity }), [sheet.build, sheet.entity, featureKey]);
+  const base = useMemo(() => ({ build: addFeature(sheet.build, feature), entity: sheet.entity, stored: sheet.build }), [sheet.build, sheet.entity, featureKey]);
   const { preview, refresh } = useAcquirePreview(catalog, base, items, answers);
+  const vitals = previewVitals(sheet, preview, answers);
   const refusal = usePickRefusal(preview);
   const root = preview.nodes.find(node => node.id === acquireItemId(item));
   const choices = root?.given ?? [];
@@ -89,7 +91,7 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
     if (blocked || (trackedUses && "error" in trackedUses)) return;
     setRefused({ lines: {}, other: [] });
     const outcome = await save(
-      build => addFeature(build, { ...feature, choices }, trackedUses), { describe: () => `${detail.name} added.` }, preview.requests,
+      build => addFeature(build, { ...feature, choices }, trackedUses), { describe: () => `${detail.name} added.` }, preview.requests, vitals.confirm,
     );
     if (outcome?.kind === "ok") onDone(featureId);
     else if (outcome?.kind === "invalid") {
@@ -133,6 +135,7 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
       )}
       <section aria-label="This adds">
         <h5 className={styles.subheading}>This adds</h5>
+        {!preview.loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
         <AcquirePlanList preview={preview} answers={answers} onAnswers={setAnswers} refused={refused.lines} disabled={command.locked} showUnavailable={false} />
       </section>
       <div className={styles.field}>

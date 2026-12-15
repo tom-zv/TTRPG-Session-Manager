@@ -1,3 +1,4 @@
+import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -275,4 +276,26 @@ describe("O9: a choice of the class's first level is drawn once", () => {
       { key: "skills", selections: [{ key: "athletics", label: "Athletics" }, { key: "religion", label: "Religion" }] },
     ]);
   });
+});
+
+test.each(["default", "decline", "manual"])("a new class feature offers its AC once on the level save (%s)", async choice => {
+  const user = userEvent.setup();
+  const sheet = classless(10);
+  const { recorder } = renderLevelOne(reprojectSheet(sheet, {
+    entity: { ...sheet.entity, ac: 19, abilityScores: { ...sheet.entity.abilityScores, dex: 14, wis: 18 } },
+    build: { ...sheet.build, armor: choice === "manual" ? { options: [] } : { options: [], manual: null } },
+  }), runeguardCatalog().map(option => option.id === runeSight.id
+    ? { ...option, metadata: { armorFormulas: [PC_ARMOR_FORMULAS.monk] } } : option));
+  const stop = await pickRuneguard(user);
+  expect(await stop.findByText(/Armor Class 16 with Unarmored Defense/)).toBeVisible();
+  if (choice === "manual") {
+    expect(stop.getByText(/Manual AC 19/)).toBeVisible();
+    expect(stop.queryByRole("checkbox", { name: "Use it" })).toBeNull();
+  } else {
+    const offer = stop.getByRole("checkbox", { name: "Use it" });
+    expect(offer).toBeChecked();
+    if (choice === "decline") await user.click(offer);
+  }
+  await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+  expect(recorder.saves[0].build.armor.selectedId).toBe(choice === "default" ? "formula:monk" : undefined);
 });
