@@ -5,7 +5,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import {
   PC_AWARD_MARK, detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcClaimedTraining, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
-  pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcPriorRanks, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutFeature, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
+  pcReconcileSpellGrants, pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcPriorRanks, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutFeature, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
@@ -74,7 +74,6 @@ interface Draft {
   /** The answer the change sets: the new option is not a remaining answer, its acquire runs after the plan. */
   replaced?: Extract<PcChange, { kind: "subclass" | "species" | "background" }>;
   retakenBackground?: PcBuildOrigin;
-  goneSpells: Set<string>;
   gonePools: Set<string>;
   increases: PcChangeRemoval[];
   lastRemoves: PcChangeRemoval[];
@@ -94,7 +93,7 @@ export function resolveChangePlan(
   const { build } = input;
   const draft: Draft = {
     input, options, total: pcTotalLevel(build), classes: build.classes, build, scores: { ...input.entity.abilityScores }, hp: input.entity.hp,
-    goneOrigins: new Set(), goneFeatures: new Set(), goneOptions: [], goneDetails: [], goneSpells: new Set(), gonePools: new Set(), increases: [], lastRemoves: [], keeps: [], pending: [], touched: new Set(),
+    goneOrigins: new Set(), goneFeatures: new Set(), goneOptions: [], goneDetails: [], gonePools: new Set(), increases: [], lastRemoves: [], keeps: [], pending: [], touched: new Set(),
   };
   switch (change.kind) {
     case "subclass": {
@@ -278,9 +277,7 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   } else if (entry.subclass) {
     const kept = subtractMarks(draft, entry.subclass, subclass, contextOf(draft, classId), level);
     lowered.subclass = answersThroughLevel(kept ? withApplied(entry.subclass, kept) : entry.subclass, subclass, level);
-    if (subclass) dropSuggestedSpells(draft, classId, subclass, level);
   }
-  if (option) dropSuggestedSpells(draft, classId, option, level);
   draft.classes = draft.classes.map(candidate => candidate.id === classId ? lowered : candidate);
 
   // A use whose table starts above the new level, as the acquire plan leaves it out until then.
@@ -622,8 +619,7 @@ function dropOrigin(draft: Draft, origin: PcOrigin, ref: PcOriginRef, scope?: Sc
       for (const reference of option.references) if (reference.option.kind === "feat") fixed.delete(reference.option.id);
     }
     dropCopies(draft, option, fixed, scope, 0);
-    if (scope !== undefined) dropSuggestedSpells(draft, scope, option);
-    else holdFilteredPicks(draft, origin, option);
+    if (scope === undefined) holdFilteredPicks(draft, origin, option);
   }
   // Only the locked sheet can tie a redacted award to this origin. Names identify
   // custom text to show in Keeps, never ownership of a hidden feature.
@@ -751,32 +747,7 @@ function dropOrHold(draft: Draft, feature: PcFeature, depth = 0) {
   subtractMarks(draft, feature.source, option, contextOf(draft, feature.classId, feature.id), undefined, feature.name);
   if (!option) return;
   draft.goneDetails.push(option);
-  if (feature.classId !== undefined) dropSuggestedSpells(draft, feature.classId, option);
   if (depth < DEPTH) dropCopies(draft, option, grantedCopies(draft, option, feature.classId), feature.classId, depth + 1);
-}
-
-/**
- * Spells an option added to its class's own list go when the option suggests them; with `aboveLevel`,
- * only those it suggests above that class level. A spell the player put on the list (`preparable`) stays,
- * and so does one the class itself suggests at a level it still has.
- */
-function dropSuggestedSpells(draft: Draft, classId: PcClassId, option: PcCatalogOptionDetail, aboveLevel?: number) {
-  const entry = draft.input.build.classes.find(candidate => candidate.id === classId);
-  if (!entry) return;
-  const classOption = entry.origin.catalogId !== undefined && entry.origin.catalogId !== option.id ? draft.options.get(entry.origin.catalogId) : undefined;
-  const classLevel = aboveLevel ?? entry.level;
-  const suggestions = (from: PcCatalogOptionDetail | undefined, spell: { name: string; source?: string }) => (from?.metadata.spellSuggestions ?? [])
-    .filter(suggestion => suggestion.mode !== "expanded" && same(suggestion.name, spell.name) && (!spell.source || same(suggestion.source, spell.source)));
-  const goes = (level: number | undefined) => aboveLevel === undefined || (level !== undefined && level > aboveLevel);
-  for (const source of draft.input.build.spellSources) {
-    if (source.classId !== classId) continue;
-    for (const spell of source.spells) {
-      if (spell.availability === "preparable") continue;
-      const own = suggestions(option, spell);
-      const byClass = suggestions(classOption, spell).some(suggestion => suggestion.level === undefined || suggestion.level <= classLevel);
-      if (own.length > 0 && own.every(suggestion => goes(suggestion.level)) && !byClass) draft.goneSpells.add(spell.id);
-    }
-  }
 }
 
 /** Only the grants of the answers that go are candidates for removal. */
@@ -1200,13 +1171,15 @@ function settle(draft: Draft): ChangePlan {
   });
   // A level names compendium spell ids, scoped to its class. A hand-added spell can
   // keep the source alive even after its last class level goes (the link is detached below).
-  const spellSources = draft.build.spellSources.flatMap(source => {
+  const granted = pcReconcileSpellGrants(before, { ...draft.build, classes: draft.classes, features, pools });
+  const spellSources = granted.spellSources.flatMap(source => {
     if (source.featureId && draft.goneFeatures.has(source.featureId)) return [];
     const classList = source.classId !== undefined && source.featureId === undefined;
     const recorded = classList ? (before.levels ?? []).filter(record => record.classId === source.classId) : [];
     const lost = new Set(recorded.filter(record => !draft.build.levels?.some(next => next.level === record.level && next.classId === record.classId))
       .flatMap(record => record.spells));
-    const spells = source.spells.filter(spell => !draft.goneSpells.has(spell.id) && (spell.spellId === undefined || !lost.has(spell.spellId)));
+    const marked = before.classes.find(entry => entry.id === source.classId)?.origin.applied?.some(mark => mark.startsWith("spell."));
+    const spells = marked ? source.spells : source.spells.filter(spell => spell.spellId === undefined || !lost.has(spell.spellId));
     if (!source.featureId && goneWith(source.origin.catalogId, source.classId)) {
       if (!classList || spells.length === 0) return [];
       for (const spell of spells) draft.keeps.push({ what: "spell", id: spell.id, label: spell.name, kept: "unattributed" });
@@ -1214,7 +1187,7 @@ function settle(draft: Draft): ChangePlan {
     return [{ ...source, spells }];
   });
 
-  let build: PcBuild = { ...draft.build, classes: draft.classes, features, pools, spellSources };
+  let build: PcBuild = { ...granted, attacks: draft.build.attacks, spellSources };
   if (build.levels?.length === 0) delete build.levels;
   if (build.startingClassId !== undefined && !build.classes.some(entry => entry.id === build.startingClassId)) delete build.startingClassId;
   const keptPools = new Set(pools.map(pool => pool.id));

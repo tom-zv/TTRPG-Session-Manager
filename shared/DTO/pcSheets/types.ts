@@ -3,7 +3,7 @@ import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../dom
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost } from "../../domain/dnd5e/item.js";
 import type {
-  PcCatalogBranch, PcCatalogDefense, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcastingRules, PcProgressionTable,
+  PcCatalogBranch, PcCatalogDefense, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable,
 } from "../pcCatalog/types.js";
 
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
@@ -646,7 +646,10 @@ export type PcBuildPatch =
   | { kind: "defense"; category: PcCatalogDefense; value: string; conditionNote?: string; grantId?: string; choice?: string; branch?: PcCatalogBranch }
   | { kind: "abilityIncrease"; ability: PcAbility; amount: number; mark: string }
   | { kind: "spellSource" }
-  | { kind: "spell"; spell: { name: string; source?: string; spellId?: number; mode: "known" | "innate" | "prepared" } }
+  | { kind: "spell"; spell: {
+    name: string; source?: string; spellId?: number; mode: "known" | "innate" | "prepared";
+    spellGrant?: PcCatalogSpellGrant; level?: number; ability?: PcAbility; choice?: string; branch?: PcCatalogBranch;
+  } }
   | { kind: "pool"; resource: PcCatalogResource }
   | { kind: "feature"; optionId: PcCatalogOptionId; name: string; optionKind: PcCatalogKind; level?: number };
 

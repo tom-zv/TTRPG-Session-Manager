@@ -5,6 +5,7 @@ import type {
   PcWalkingSpeed,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
+import { PC_SPELL_POOL, pcFixedSpell } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
@@ -176,7 +177,7 @@ function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbili
       const abilityModifier = ability === undefined ? undefined : modifiers[ability];
       const base = abilityModifier === undefined ? undefined : abilityModifier + proficiency;
       // Class preparation caps do not limit separate feature/item access like Mystic Arcanum.
-      const eligible = spell.level <= maxLevel;
+      const eligible = spell.level <= maxLevel || (entry !== undefined && pcFixedSpell(entry, spell));
       // A known caster's book entries and slotless extras are not spells known.
       const known = casting?.knowsSpells && spell.availability === "learned" && !spell.inSpellbook && spell.withSlot !== false;
       return {
@@ -622,5 +623,9 @@ export function reconcilePcPlayState(build: PcBuild, play: PcPlayState): PcPlayS
     return source.spells.filter(spell => spell.availability === "preparable" && spell.level > 0 && spell.level <= maxLevel).map(spell => spell.id);
   }));
   const preparedSpellIds = play.preparedSpellIds.filter(id => validPrepared.has(id));
-  return preparedSpellIds.length === play.preparedSpellIds.length ? play : { ...play, preparedSpellIds };
+  const retired = (Object.keys(play.spent) as PcPoolId[]).filter(id => id.startsWith(PC_SPELL_POOL) && !build.pools.some(pool => pool.id === id));
+  if (!retired.length && preparedSpellIds.length === play.preparedSpellIds.length) return play;
+  const spent = { ...play.spent };
+  for (const id of retired) delete spent[id];
+  return { ...play, preparedSpellIds, spent };
 }

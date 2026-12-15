@@ -1,11 +1,12 @@
 import type {
-  PcCatalogChoice, PcCatalogDefense, PcCatalogKind, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting, PcCatalogValue,
+  PcCatalogChoice, PcCatalogDefense, PcCatalogKind, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellcasting, PcCatalogSuggestion, PcCatalogValue,
 } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildOrigin, PcBuildPatch, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureChoiceSelection,
   PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcPoolId, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
+import { PC_SPELL_MARK, PC_SPELL_POOL, pcFixedSpell, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import {
@@ -365,8 +366,29 @@ const isCastingAbilityChoice = (choice: PcCatalogChoice) => choice.kind === "abi
 const selectedCastingChoice = (option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>) =>
   option.choices.find(choice => isCastingAbilityChoice(choice) && inSelected(selected)(choice));
 
+type SpellOffer = Pick<PcCatalogSuggestion, "spellGrant" | "mode" | "level">;
+const spellGroup = (option: PcCatalogOptionDetail, offer: SpellOffer) =>
+  option.metadata.spellGroups?.find(group => group.id === offer.spellGrant?.groupId);
+
+function spellOffered(option: PcCatalogOptionDetail, offer: SpellOffer, selected: ReadonlyMap<string, string>, context: PcAcquireContext, limit: number) {
+  const group = spellGroup(option, offer);
+  if (offer.mode === "expanded" || (offer.spellGrant && (!group || !inSelected(selected)(group)))) return false;
+  const basis = offer.spellGrant?.levelBasis;
+  const level = basis === "classLevel" ? context.classLevel ?? owningClass(option, context)?.level ?? 0
+    : basis === "characterLevel" ? context.characterLevel : limit;
+  return offer.level === undefined || offer.level <= level;
+}
+
+function groupAbility(option: PcCatalogOptionDetail, answers: PcFeatureChoice[], group: NonNullable<PcCatalogMetadata["spellGroups"]>[number]) {
+  const choice = option.choices.find(entry => entry.key === group.abilityChoiceKey && isCastingAbilityChoice(entry));
+  return group.ability ?? (choice && abilityOf(selectionsOf(choice, answers)[0]?.key));
+}
+
 /** The ability of a spell source that follows no class. */
 function castingAbility(option: PcCatalogOptionDetail, selections: PcFeatureChoice[], choice: PcCatalogChoice | undefined): PcAbility | undefined {
+  const selected = pcSelectedBranches(option, selections);
+  const groups = option.metadata.spellGroups?.filter(inSelected(selected));
+  if (groups?.length === 1 && (groups[0].ability || groups[0].abilityChoiceKey)) return groupAbility(option, selections, groups[0]);
   const fixed = option.metadata.spellcasting?.ability ?? abilityOf(option.metadata.spellcastingAbility);
   return fixed ?? (choice && abilityOf(selectionsOf(choice, selections)[0]?.key));
 }
@@ -480,14 +502,14 @@ function castsWithClass(option: PcCatalogOptionDetail, entry: PcClass | undefine
 
 const ownSource = (option: PcCatalogOptionDetail, owner: PcOriginRef | undefined) => (source: PcSpellSource) =>
   source.origin.catalogId === option.id && source.classId === undefined
-  && (source.featureId === undefined || `feature:${source.featureId}` === owner);
+  && (owner?.startsWith("feature:") ? `feature:${source.featureId}` === owner : source.featureId === undefined);
 
 /**
  * The spell sources that hold a class's own spells. Without a linked one, that is the source made
  * before class links existed or left by a removed class, which is linked once the plan is applied.
  */
 function classSources(build: PcBuild, entry: PcClass): PcSpellSource[] {
-  const linked = build.spellSources.filter(source => source.classId === entry.id);
+  const linked = build.spellSources.filter(source => source.classId === entry.id && !source.featureId);
   if (linked.length > 0) return linked;
   const unlinked = build.spellSources.find(({ classId, featureId, origin }) => classId === undefined && featureId === undefined
     && [entry.origin, entry.subclass].some(link => link && (origin.catalogId !== undefined
@@ -1030,7 +1052,7 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   // A catalog imported before expanded spell lists were dropped still holds them as typed "Choose spells".
   const reached = [...pcBranchChoices(option), ...own].filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
     && !(custom && pcChoiceReplacedByCustom(option, choice, custom))
-    && (choice.level === undefined || choice.level <= limit)
+    && (choice.kind === "spell" ? spellOffered(option, choice, selected, context, limit) : choice.level === undefined || choice.level <= limit)
     && !("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting));
   if (context.answered) return reached;
   const owner = pcAcquireOwner(option, context);
@@ -1083,7 +1105,7 @@ export const PC_AWARD_MARK = "award.";
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
   || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
-  || mark.startsWith(PC_EFFECT_MARK);
+  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
 export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;
@@ -1372,6 +1394,64 @@ export function pcTrainingOwners(build: PcBuild): PcTrainingOwner[] {
       ...(feature.classId !== undefined ? { classId: feature.classId } : {}),
     })),
   ];
+}
+
+/** Remove only the local copies the lost owner, gate or answer actually awarded. Use the same
+ * evidence in Change, on a direct save and on refresh. A hidden owner is settled on the locked build. */
+export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): PcBuild {
+  const previous = before ? pcTrainingOwners(before) : [];
+  const removed = new Set(previous.flatMap(({ origin }) => pcSpellMarks(origin).map(mark => mark.id)));
+  const spells = new Map(next.spellSources.flatMap(source => source.spells.map(spell => [spell.id, spell] as const)));
+  const total = Math.max(1, next.classes.reduce((sum, entry) => sum + entry.level, 0));
+  let build = next;
+  for (const { ref, origin, selections, classId } of pcTrainingOwners(next)) {
+    const entry = next.classes.find(candidate => candidate.id === classId);
+    const lost = new Set<string>();
+    for (const grant of pcSpellMarks(origin)) {
+      const spell = spells.get(grant.id);
+      const record = grant.line === "fixed" || grant.line === "level";
+      const reached = grant.level <= (grant.classLevel ? entry?.level ?? 0 : total);
+      const fits = spell && reached
+        && (!record || next.levels?.some(row => row.classId === classId && row.spells.includes(spell.spellId!)))
+        && (grant.line !== "fixed" || (entry && pcFixedSpell(entry, spell)))
+        && (!grant.branch || selections.some(answer => pcSpellKey(answer.key, answer.selections[0]?.key) === grant.branch))
+        && (!grant.choice || selections.some(answer => pcSpellKey(answer.key) === grant.choice
+          && answer.selections.some(pick => pick.spellId === spell.spellId)));
+      if (fits) removed.delete(grant.id);
+      else {
+        lost.add(grant.mark);
+        removed.add(grant.id);
+      }
+    }
+    if (lost.size) build = updateOwnerOrigin(build, ref, held => {
+      const kept = { ...held, applied: held.applied?.filter(mark => !lost.has(mark)) };
+      if (!kept.applied?.length) delete kept.applied;
+      return kept;
+    });
+  }
+  const spellSources = build.spellSources.flatMap(source => {
+    const kept = source.spells.filter(spell => !removed.has(spell.id));
+    const detached = source.featureId && !build.features.some(feature => feature.id === source.featureId);
+    const lostOrigin = !source.classId && !source.featureId && source.origin.catalogId !== undefined
+      && previous.some(owner => owner.origin.catalogId === source.origin.catalogId)
+      && !pcTrainingOwners(build).some(owner => owner.origin.catalogId === source.origin.catalogId);
+    if (detached || lostOrigin) {
+      if (!kept.length) return [];
+      const manual = { ...source, spells: kept, origin: { name: source.origin.name } };
+      delete manual.featureId;
+      return [manual];
+    }
+    return [{ ...source, spells: kept }];
+  });
+  const used = new Set(spellSources.flatMap(source => source.spells.map(spell => spell.freeUsePoolId)));
+  const gone = new Set(build.pools.filter(pool => pool.id.startsWith(PC_SPELL_POOL) && !used.has(pool.id)).map(pool => pool.id));
+  const attacks = build.attacks.map(attack => {
+    const { roll } = attack;
+    if (roll.kind !== "spell" || !removed.has(roll.spellId)) return attack;
+    const spell = before?.spellSources.find(source => source.id === roll.sourceId)?.spells.find(entry => entry.id === roll.spellId);
+    return { ...attack, roll: { kind: "manual" as const, text: spell?.name ?? attack.name } };
+  });
+  return withoutPoolLinks({ ...build, attacks, spellSources, pools: build.pools.filter(pool => !gone.has(pool.id)) }, gone);
 }
 
 // ─── Accepted defenses and senses ─────────────────────────────────────────────
@@ -1664,7 +1744,8 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const reached = (level: number | undefined) => level === undefined || level <= limit;
   const owner = pcAcquireOwner(option, context);
   const held = ownerFeature(build, owner);
-  const selections = context.selections ?? held?.choices ?? [];
+  const selections = context.selections ?? held?.choices ?? storedAnswers(option, context);
+  const spellAnswers = [...selections, ...storedAnswers(option, context)];
   const lines = new Map<string, PcAcquireLine>();
   const add = (kind: PcAcquireLine["kind"], detail: string, label: string, line: {
     apply?: PcBuildPatch; present?: boolean; unticked?: PcAcquireLine["unticked"]; level?: number;
@@ -1836,10 +1917,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   const withClass = castsWithClass(option, entry);
   const sources = withClass ? classSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
-  const suggestions = (metadata.spellSuggestions ?? []).filter(spell => {
-    const group = spell.spellGrant && metadata.spellGroups?.find(entry => entry.id === spell.spellGrant?.groupId);
-    return spell.mode !== "expanded" && reached(spell.level) && (!group || inSelected(selected)(group));
-  });
+  const suggestions = (metadata.spellSuggestions ?? []).filter(spell => spellOffered(option, spell, selected, context, limit));
   const spellChoices = choices.filter(choice => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-"));
   const castingChoice = withClass ? undefined : choices.find(isCastingAbilityChoice);
   const grantsCasting = withClass ? metadata.spellcasting !== undefined
@@ -1848,19 +1926,30 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   if (grantsCasting) {
     add("spellSource", withClass ? "class" : "own", `${option.name} spells`, {
       apply: { kind: "spellSource" }, present: sources.some(source => !withClass || source.classId !== undefined),
-      unticked: castingChoice && !castingAbility(option, selections, castingChoice) ? "choice" : undefined,
+      unticked: castingChoice && !castingAbility(option, spellAnswers, castingChoice) ? "choice" : undefined,
     });
   }
-  const addSpell = (spell: Extract<PcBuildPatch, { kind: "spell" }>["spell"], detail: string, unticked?: "choice", level?: number) => add("spell", detail, spell.name, {
-    apply: { kind: "spell", spell }, unticked, level,
-    present: sources.some(source => source.spells.some(known => spell.spellId !== undefined && known.spellId !== undefined
-      ? known.spellId === spell.spellId
-      : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))),
-  });
-  // Alternative spell packages are not a structured choice: the player ticks one package's spells.
+  const marks = pcSpellMarks(owner && pcOriginAt(build, owner));
+  const addSpell = (spell: PcGrantSpell, detail: string, offer: SpellOffer, unticked?: "choice") => {
+    const group = spellGroup(option, offer);
+    const ability = group && groupAbility(option, spellAnswers, group);
+    const line = pcSpellKey(`${option.id}:spell:${detail}`);
+    const present = marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
+      || (!offer.spellGrant && !spell.choice && sources.some(source => source.spells.some(known =>
+        same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))));
+    add("spell", detail, spell.name, {
+      apply: { kind: "spell", spell: {
+        ...spell, ...(offer.level ? { level: offer.level } : {}), ...(offer.spellGrant ? { spellGrant: offer.spellGrant } : {}),
+        ...(group?.branch ? { branch: group.branch } : {}), ...(ability ? { ability } : {}),
+      } }, unticked, level: offer.level, present,
+    });
+  };
   const packages = option.choices.some(choice => choice.key === "spell-package");
-  for (const { name, source, mode, group, level } of suggestions) {
-    addSpell({ name, source, mode: mode === "known" || mode === "innate" ? mode : "prepared" }, [group, name, source].filter(Boolean).join("|").toLowerCase(), packages ? "choice" : undefined, level);
+  for (const suggestion of suggestions) {
+    const { name, source, mode, group, level, spellGrant } = suggestion;
+    const detail = spellGrant ? "grant." + pcSpellKey(spellGrant.groupId, mode, spellGrant.levelBasis, level, spellGrant.daily?.per, name.toLowerCase(), source.toLowerCase())
+      : [group, name, source].filter(Boolean).join("|").toLowerCase();
+    addSpell({ name, source, mode: mode === "known" || mode === "innate" ? mode : "prepared" }, detail, suggestion, packages ? "choice" : undefined);
   }
 
   const reservedExpertise = new Set<PcSkill>();
@@ -2012,8 +2101,8 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       case "spell":
         kind = "spell";
         picks.forEach(pick => {
-          const mode = /-(innate|prepared)-/.exec(choice.key)?.[1] as "innate" | "prepared" | undefined;
-          if (pick.spellId !== undefined) addSpell({ name: pick.label, spellId: pick.spellId, mode: mode ?? "known" }, at(pick.spellId), undefined, choice.level);
+          const mode = choice.mode ?? /-(innate|prepared)-/.exec(choice.key)?.[1];
+          if (pick.spellId !== undefined) addSpell({ name: pick.label, spellId: pick.spellId, mode: mode === "innate" || mode === "prepared" ? mode : "known", choice: choice.key }, at(pick.spellId), choice);
         });
         break;
       default:
@@ -2174,6 +2263,16 @@ function isPoolOf(pool: PcPoolDefinition, option: PcCatalogOptionDetail, resourc
 
 // ─── Applying lines ───────────────────────────────────────────────────────────
 
+function grantedSpell(spell: Omit<PcSpell, "availability">, offer: PcGrantSpell, source: PcSpellSource, entry?: PcClass): PcSpell {
+  const learned = spell.level === 0 || (offer.mode === "known" && source.classId !== undefined && entry && classCasting(entry).knowsSpells);
+  const withSlot = offer.spellGrant?.withSlot ?? (offer.spellGrant?.daily || offer.mode === "innate" ? false : undefined);
+  return {
+    ...spell, availability: learned ? "learned" : "alwaysPrepared",
+    ...(withSlot !== undefined ? { withSlot } : {}),
+    ...(source.classId && offer.ability ? { ability: offer.ability } : {}),
+  };
+}
+
 /** The catalog data a plan line names but does not hold. */
 export interface PcAcquireData {
   /** The server records who awarded the actual copy, never a preview's temporary ID. */
@@ -2207,6 +2306,7 @@ export function applyAcquireLines(
   let owner = pcAcquireOwner(option, context);
   const selections = context.selections ?? ownerFeature(build, owner)?.choices ?? [];
   const castingChoice = selectedCastingChoice(option, selectedBranches(option, context));
+  const spellAnswers = [...selections, ...storedAnswers(option, context)];
 
   // Preview and direct callers also apply a subset of the plan. Never apply half a linked award.
   if (selections.some(answer => pcAbilityAward(option, answer.key)) && lines.some(line => line.kind === "abilityIncrease" || line.kind === "save")) {
@@ -2225,7 +2325,7 @@ export function applyAcquireLines(
       return existing.id;
     }
     const id = data.newId("source") as PcSpellSourceId;
-    const ability = withClass ? undefined : castingAbility(option, selections, castingChoice);
+    const ability = withClass ? undefined : castingAbility(option, spellAnswers, castingChoice);
     const featureId = withClass ? undefined : ownerFeature(build, owner)?.id;
     // A class feature's spells go to the class's source, which is named after the class. The class's marks and answers
     // stay on the class alone: a copy here would be read past the class's redaction (10cut-A2).
@@ -2312,7 +2412,8 @@ export function applyAcquireLines(
         const id = data.newId("feature") as PcFeatureId;
         const isOwner = apply.optionId === option.id;
         const grantClass = isPcOriginKind(option.kind) ? classId : ownerFeature(build, owner)?.classId;
-        const resourceClass = detail.metadata.consumes?.length || detail.metadata.resources?.length ? (isOwner ? classId : grantClass) : undefined;
+        const classSpells = CLASS_KINDS.includes(detail.kind) && (detail.metadata.spellSuggestions?.length || detail.choices.some(choice => choice.kind === "spell"));
+        const resourceClass = classSpells || detail.metadata.consumes?.length || detail.metadata.resources?.length ? (isOwner ? classId : grantClass) : undefined;
         const featureClassId = isOwner ? resourceClass : pcGrantClassId(option.kind, detail.kind, grantClass) ?? resourceClass;
         // A pick of a class's, subclass's, species' or background's choice names that choice (10-r7).
         const pickPrefix = `${option.id}:feature:choice.`;
@@ -2346,11 +2447,17 @@ export function applyAcquireLines(
         const sourceId = ensureSource();
         const source = build.spellSources.find(entry => entry.id === sourceId);
         const entry = classEntry();
-        const learned = spell.level === 0 || (apply.spell.mode === "known" && source?.classId !== undefined && entry && classCasting(entry).knowsSpells);
-        const added: PcSpell = {
-          ...spell, id: data.newId("spell") as PcSpellId, availability: learned ? "learned" : "alwaysPrepared",
-          ...(apply.spell.mode === "innate" && source?.classId !== undefined ? { withSlot: false } : {}),
-        };
+        if (!owner || !source) break;
+        const line = pcSpellKey(key);
+        const added = grantedSpell({ ...spell, id: data.newId("spell") as PcSpellId }, apply.spell, source, entry);
+        const pool = pcSpellPool(owner, pcCatalogOrigin(option), added, line, apply.spell);
+        if (pool) {
+          build = pcWithSpellPool(build, pool);
+          added.freeUsePoolId = pool.id;
+        }
+        const basis = apply.spell.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
+        const mark = pcSpellMark(added.id, line, apply.spell.level, basis, apply.spell.choice, apply.spell.branch);
+        build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...origin.applied ?? [], mark] }));
         build = { ...build, spellSources: replaceWhere(build.spellSources, entry => entry.id === sourceId, entry => ({ ...entry, spells: [...entry.spells, added] })) };
         break;
       }
@@ -2396,9 +2503,9 @@ export function applyAcquireLines(
   // A casting ability answered after the option's own spell source was made (its spells added before the answer) reaches
   // that source, which had none: with or without lines, so the answer alone repairs it. An ability the source holds stays.
   const answered = castingChoice && selectionsOf(castingChoice, selections).length > 0;
-  const ability = answered && !castsWithClass(option, classEntry()) ? castingAbility(option, selections, castingChoice) : undefined;
+  const ability = (answered || option.metadata.spellGroups?.length) && !castsWithClass(option, classEntry()) ? castingAbility(option, spellAnswers, castingChoice) : undefined;
   if (ability) {
-    build = { ...build, spellSources: replaceWhere(build.spellSources, source => ownSource(option, owner)(source) && source.ability === undefined,
+    build = { ...build, spellSources: replaceWhere(build.spellSources, source => ownSource(option, owner)(source) && (source.ability === undefined || !!option.metadata.spellGroups?.length),
       source => ({ ...source, ability })) };
   }
   // A species taken with its lineage, or given one by its answer here, records what the lineage replaces (14b). Only a

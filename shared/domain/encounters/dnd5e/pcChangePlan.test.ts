@@ -122,7 +122,9 @@ const applyPlan = (state: State, result: PcChangePlan): State => ({ ...state, bu
 function shape({ build, entity }: State) {
   const poolLabel = (id: PcPoolId) => build.pools.find(pool => pool.id === id)?.label ?? id;
   return {
-    classes: build.classes,
+    classes: build.classes.map(entry => !entry.subclass ? entry : {
+      ...entry, subclass: { ...entry.subclass, applied: entry.subclass.applied?.map(mark => mark.replace(/spell-\d+$/, "spell")) },
+    }),
     features: build.features.map(({ name, source, classId, level, acquiredAtLevel, poolIds, paragraphs }) =>
       ({ name, source, classId, level, acquiredAtLevel, paragraphs, pools: poolIds?.map(poolLabel) })),
     pools: build.pools.map(({ label, scaling, source, resourceKey }) => ({ label, scaling, source, resourceKey })),

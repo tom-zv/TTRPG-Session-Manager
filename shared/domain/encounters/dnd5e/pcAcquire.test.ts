@@ -2228,3 +2228,48 @@ describe("initiative, Jack of All Trades and movement go with their accepted own
     expect(validatePcBuild(taken)).toEqual([]);
   });
 });
+
+describe("spell packages and their daily allowances", () => {
+  const daily = { uses: 1, per: "group", recovery: "long" } as const;
+  const spellGrant = { groupId: "drow", levelBasis: "characterLevel", daily, withSlot: false } as const;
+  const each = { ...spellGrant, daily: { ...daily, per: "spell" as const } };
+  const lineage = option(561, "lineage", "Drow", {
+    metadata: {
+      spellGroups: [{ id: "drow", label: "Drow Magic", ability: "cha" }],
+      spellSuggestions: [
+        { name: "Faerie Fire", source: "XPHB", mode: "innate", level: 3, spellGrant },
+        { name: "Darkness", source: "XPHB", mode: "innate", level: 5, spellGrant },
+        { name: "Shield", source: "XPHB", mode: "innate", level: 3, spellGrant: each },
+        { name: "Fog Cloud", source: "XPHB", mode: "prepared", level: 3, spellGrant },
+        { name: "Jump", source: "XPHB", mode: "innate", spellGrant: { groupId: "drow" } },
+      ],
+    },
+    choices: [
+      { key: "shared", kind: "spell", count: 1, filter: {}, label: "Pick", mode: "innate", level: 3, spellGrant },
+      { key: "each", kind: "spell", count: 2, filter: {}, label: "Pick", mode: "innate", level: 3, spellGrant: each },
+    ],
+  });
+  const selections = [
+    { key: "shared", selections: [{ key: "one", label: "Charm", spellId: 90 }] },
+    { key: "each", selections: [{ key: "two", label: "Blur", spellId: 91 }, { key: "three", label: "Hold", spellId: 92 }] },
+  ];
+
+  test("an unlock, mode and owner scope one list, while each selected spell has its own allowance", () => {
+    const early = acquire(lineage, withClass(), { selections }).build;
+    expect(early.spellSources[0].spells.map(spell => spell.name)).not.toContain("Darkness");
+    const build = acquire(lineage, early, { characterLevel: 5 }).build;
+    const [source] = build.spellSources;
+    const pool = (name: string) => source.spells.find(spell => spell.name === name)!.freeUsePoolId;
+    expect(source.ability).toBe("cha");
+    expect(pool("Charm")).toBe(pool("Faerie Fire"));
+    expect(pool("Jump")).toBeUndefined();
+    expect(source.spells.find(spell => spell.name === "Jump")?.atWill).toBeUndefined();
+    const uses = ["Faerie Fire", "Darkness", "Shield", "Fog Cloud", "Blur", "Hold"].map(pool);
+    expect(new Set(uses).size).toBe(6);
+    expect(new Set(build.pools.map(entry => entry.id))).toEqual(new Set(uses));
+    const second = { ...build.features[0], id: "second" as PcFeatureId, source: { name: lineage.name, catalogId: lineage.id } };
+    const both = acquire(lineage, { ...build, features: [...build.features, second] }, { featureId: second.id, characterLevel: 5 }).build;
+    expect(both.spellSources).toHaveLength(2);
+    expect(both.pools).toHaveLength(12);
+  });
+});

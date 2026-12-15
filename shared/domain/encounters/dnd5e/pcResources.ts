@@ -6,6 +6,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import { applyDamage } from "./entity.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
+import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire.js";
 import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, pcPoolUsed, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 
@@ -154,7 +155,7 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
   };
   switch (payment.kind) {
     case "atWill":
-      return spell.atWill || spell.level === 0
+      return spell.atWill || (spell.level === 0 && !spell.freeUsePoolId?.startsWith(PC_SPELL_POOL))
         ? { change: {}, cast } : conflict("eligibility", "This spell cannot be cast at will.", "build");
     case "ritual":
       return spell.ritual && (spell.prepared || (spell.inSpellbook && source.ritualFromSpellbook))
