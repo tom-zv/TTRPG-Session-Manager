@@ -3,13 +3,14 @@ import type { DnD5eEncounterState } from "./encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState } from "./entity.js";
 import { isEntityEvent, type DnD5eEncounterEvent, type EntityEvent } from "./events/types.js";
 import { usesDeathSaves } from "./settings.js";
+import { controlsEntity, type EncounterViewer, isInPlay } from "./view.js";
 
-type CombatEventProfile = Pick<DnD5eEntityDetails, "name" | "role" | "settings">;
+type CombatEventProfile = Pick<DnD5eEntityDetails, "name" | "role" | "settings" | "controllerUserIds">;
 
 interface CombatEventContext {
   campaignId: number;
   operationVersion: number;
-  recordedByUserId: number | null;
+  recordedBy: EncounterViewer;
   profilesByTemplateId: ReadonlyMap<number, CombatEventProfile>;
 }
 
@@ -111,7 +112,10 @@ export function deriveCombatEventsFromStep(
     ? beforeState.entityStates.find(entity => entity.instanceId === source.instanceId)
     : undefined;
   const sourceProfile = sourceEntity && context.profilesByTemplateId.get(sourceEntity.templateId);
-  const attributedSource = sourceEntity && sourceProfile ? {
+  // A stale selection loses credit without affecting the already authorized HP change.
+  const canCredit = sourceEntity && sourceProfile &&
+    (context.recordedBy.isGm || (isInPlay(sourceEntity) && controlsEntity(context.recordedBy, sourceProfile)));
+  const attributedSource = canCredit ? {
     sourceInstanceId: sourceEntity.instanceId,
     sourceEntityId: sourceEntity.templateId,
     sourceName: sourceEntity.displayName ?? sourceProfile.name,
@@ -124,7 +128,7 @@ export function deriveCombatEventsFromStep(
     operationVersion: context.operationVersion,
     roundNum: beforeState.currentRound,
     turnIndex: beforeState.currentTurn,
-    recordedByUserId: context.recordedByUserId,
+    recordedByUserId: context.recordedBy.userId ?? null,
     targetInstanceId: before.instanceId,
     targetEntityId: before.templateId,
     targetName: before.displayName ?? targetProfile.name,

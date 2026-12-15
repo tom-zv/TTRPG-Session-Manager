@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import {
   addEntity, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser,
 } from "../../../../tests/fixtures/encounters.js";
@@ -85,6 +86,60 @@ test("A GM can still restore and grant temp HP to a snapshot member whose profil
 
   expect(engine.snapshot().entityStates[0]).toMatchObject({ currentHp: 2, tempHp: 3, inGrave: false });
   expect(engine.combatEvents).toMatchObject([{ target_instance_id: 1, event_type: "damage", effective_amount: 2 }]);
+});
+
+test("Handing back a cleric before a heal is processed removes credit but still heals the target.", async () => {
+  const player = encounterUser(false);
+  const otherPlayerId = 3;
+  let clericControllers = [player.id, otherPlayerId];
+  const engine = new RecordingEncounterEngine(encounterState([
+    encounterEntity(0, { currentHp: 2 }), encounterEntity(1),
+  ]), async ids => ids.map(id => combatProfile(id, {
+    role: "pc", controllerUserIds: id === 101 ? clericControllers : [player.id],
+  })));
+  const source = { kind: "combatant", instanceId: 1 } as const;
+  await engine.dispatch(encounterRequest([{ type: "heal", values: { targetId: 0, amount: 2, source } }]), player);
+
+  const pending = encounterRequest([{ type: "heal", values: { targetId: 0, amount: 6, source } }]);
+  clericControllers = [otherPlayerId];
+  await engine.dispatch(pending, player);
+
+  expect(engine.snapshot().entityStates[0].currentHp).toBe(10);
+  expect(engine.combatEvents).toMatchObject([
+    { source_kind: "combatant", source_instance_id: 1, source_entity_id: 101, effective_amount: 2 },
+    {
+      source_kind: "unknown", source_instance_id: null, source_entity_id: null, source_name: null, source_role: null,
+      recorded_by_user_id: player.id, event_type: "heal", effective_amount: 6,
+    },
+  ]);
+});
+
+test("Player credit stops at automatic burial within a batch and GM credit can still name a hidden source.", async () => {
+  const player = encounterUser(false);
+  const settings = resolveEncounterSettings({ automation: { zeroHpTransfer: "auto" } });
+  const engine = new RecordingEncounterEngine(encounterState([
+    encounterEntity(0), encounterEntity(1), encounterEntity(2, { hidden: true }),
+  ], { settings }), async ids => ids.map(id => combatProfile(id, {
+    role: id === 100 ? "pc" : "creature", controllerUserIds: [player.id],
+  })));
+  const source = { kind: "combatant", instanceId: 1 } as const;
+  const hidden = { kind: "combatant", instanceId: 2 } as const;
+  await engine.dispatch(encounterRequest([
+    { type: "damage", values: { targetId: 1, amount: 10, source } },
+    { type: "damage", values: { targetId: 0, amount: 2, source } },
+    { type: "setTempHp", values: { targetId: 0, tempHp: 3, source: hidden } },
+  ]), player);
+  expect(engine.snapshot().entityStates[0]).toMatchObject({ currentHp: 8, tempHp: 3 });
+  await engine.dispatch(encounterRequest([
+    { type: "damage", values: { targetId: 0, amount: 1, source: hidden } },
+  ]), gm);
+
+  expect(engine.combatEvents).toMatchObject([
+    { event_type: "damage", source_instance_id: 1 },
+    { event_type: "damage", source_kind: "unknown", effective_amount: 2 },
+    { event_type: "temp_hp", source_kind: "unknown", effective_amount: 3 },
+    { event_type: "damage", source_instance_id: 2 },
+  ]);
 });
 
 test("A stale source instance or profile leaves damage intact with unknown attribution.", async () => {
