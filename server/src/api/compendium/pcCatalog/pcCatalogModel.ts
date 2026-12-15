@@ -70,10 +70,9 @@ function listConditions(query: PcCatalogListQuery, preview?: { ids?: number[] })
     // resolved target is visible, matching the detail projection. LOCATE treats % and _ literally.
     // Keep the r.option_id = o.id correlation below: MySQL 8.0 does not count JSON_TABLE's outer
     // reference as a dependency, so without it the section table is built once for all rows.
-    // Preview also treats a pending or missing position as opaque.
-    const guards = preview
-      ? `JSON_CONTAINS(COALESCE(${visiblePositions}, JSON_ARRAY()), section.guards)`
-      : `NOT EXISTS (
+    // Preview reuses this guard, so a section guarded by a pending link is searchable there too.
+    // Its rule decoder still treats that position as opaque (eligibilityCandidates).
+    const guards = `NOT EXISTS (
             SELECT 1 FROM dnd5e.pc_catalog_relations r
             LEFT JOIN visible_options target ON target.id = r.target_id AND target.kind = r.target_kind
             WHERE r.option_id = o.id AND r.target_id IS NOT NULL AND target.id IS NULL

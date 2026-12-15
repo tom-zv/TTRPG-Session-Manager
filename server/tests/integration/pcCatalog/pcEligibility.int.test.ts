@@ -137,7 +137,13 @@ test("a hidden parent, guarded alternative or pending relation cannot signal thr
     expect(page).toMatchObject({ total: 2, unmetIds: [], unmetHidden: false });
     expect(JSON.stringify(page)).not.toMatch(/placement|rules|requires|needle|positions|prerequisite/i);
     expect(await preview({ ...request, includeUnmet: true }, token)).toEqual(page);
-    for (const q of ["secret needle", "pending needle", "invented needle"]) {
+    // A pending guard hides no text: picker search finds it as ordinary search does, and it stays untagged (unknown).
+    for (const includeUnmet of [false, true]) {
+      const found = await preview({ q: "pending needle", includeUnmet }, token);
+      expect(ids(found)).toEqual([pending]);
+      expect(found).toMatchObject({ total: 1, unmetIds: [], unmetHidden: false });
+    }
+    for (const q of ["secret needle", "invented needle"]) {
       expect(await preview({ q }, token)).toMatchObject({ total: 0, unmetHidden: false, unmetIds: [] });
       expect(await preview({ q, includeUnmet: true }, token)).toMatchObject({ total: 0, unmetHidden: false, unmetIds: [] });
     }
@@ -148,6 +154,7 @@ test("a hidden parent, guarded alternative or pending relation cannot signal thr
     expect((await bound(child)).body).toEqual((await bound(2_147_483_647)).body);
   }
   expect(ids(await list({ q: "secret needle" }))).toEqual([]);
+  expect(ids(await list({ q: "pending needle" }))).toEqual([pending]);
   expect(ids(await list({ q: "public needle" }))).toEqual([visible]);
 });
 
