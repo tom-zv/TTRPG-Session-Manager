@@ -334,10 +334,12 @@ const acquire = list(object<PcAcquireRequest>({
 
 /** Decode transport fields. Resolve scoped catalog references and validate the resulting build before saving. */
 export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave> {
-  const invalid = fields(value, "", { expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined, acquire: optional(acquire) });
+  const invalid = fields(value, "", {
+    expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined, acquire: optional(acquire), unprepared: optional(list(featureId)),
+  });
   if (invalid) return { ok: false, issues: [invalid] };
-  const { expectedRevision, build: decodedBuild, entity, acquire: requests } = value as PcBuildSave;
-  const decoded: PcBuildSave = { expectedRevision, build: decodedBuild, ...(requests ? { acquire: requests } : {}) };
+  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared } = value as PcBuildSave;
+  const decoded: PcBuildSave = { expectedRevision, build: decodedBuild, ...(requests ? { acquire: requests } : {}), ...(unprepared ? { unprepared } : {}) };
   if (entity === undefined) return { ok: true, value: decoded };
   const parsed = validateEntityPatch(entity);
   return parsed.ok ? { ok: true, value: { ...decoded, entity: parsed.value } } : parsed;

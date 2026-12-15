@@ -55,8 +55,9 @@ interface GoneOption { id: number; scope: Scope; heldAsFeature: boolean }
 type FilterChoice = Extract<PcCatalogChoice, { kind: "feat" | "optionalFeature" }>;
 
 // Catalog status is keyed by local origin even when its link is redacted. Pending rows
-// belong only to the preview. They never become instructions in the build save.
-type ChangeInput = PcChangeInput & Pick<PcSheet, "catalogStates">;
+// belong only to the preview. They never become instructions in the build save. The carried items, when the sheet
+// has them, enter both calculations as they do on the server, so an item's score counts in the preparation limits.
+type ChangeInput = PcChangeInput & Pick<PcSheet, "catalogStates"> & { inventory?: Pick<PcSheet["inventory"], "items"> };
 type ChangePlan = PcChangePlan & { pending: PcChangeRemoval[] };
 
 interface Draft {
@@ -1218,8 +1219,9 @@ function settle(draft: Draft): ChangePlan {
   const spellsOf = (of: PcBuild) => of.spellSources.flatMap(source => source.spells);
   const [featureIds, poolIds, sourceIds, spellIds] = [ids(build.features), ids(build.pools), ids(build.spellSources), ids(spellsOf(build))];
   // Play state is not this plan's to write: it names what the change leaves without meaning.
-  const sheetBefore = calculatePcSheet(input.entity, before, input.play);
-  const sheetAfter = calculatePcSheet({ ...input.entity, abilityScores: draft.scores }, build, input.play);
+  const items = input.inventory?.items ?? [];
+  const sheetBefore = calculatePcSheet(input.entity, before, input.play, items);
+  const sheetAfter = calculatePcSheet({ ...input.entity, abilityScores: draft.scores }, build, input.play, items);
   const [poolsBefore, poolsAfter] = [new Set(sheetBefore.pools.map(pool => pool.id)), new Set(sheetAfter.pools.map(pool => pool.id))];
   const spellsBefore = ids(spellsOf(before));
   // A class that loses levels gives back its newest preparations above the lowered limit (Q69); the save does the same.

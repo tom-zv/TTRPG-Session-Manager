@@ -702,6 +702,11 @@ export interface PcBuildSave {
     | "traits" | "actions" | "spellcasting">>;
   /** Applied in order to `build` and `entity`. The server resolves every plan itself. */
   acquire?: PcAcquireRequest[];
+  /**
+   * The preparations the confirmed level change unprepares above a lowered limit (Q69), as its preview showed. When the
+   * save under lock would unprepare others, it is refused as stale and nothing changes. Absent: the save is not checked.
+   */
+  unprepared?: PcSpellId[];
 }
 
 interface PcRestSelection {

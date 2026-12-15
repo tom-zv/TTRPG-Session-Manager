@@ -18,10 +18,14 @@ function additions(sheet: PcSheet, plan: PcChangePlan, change: PcChange): Acquir
   return [{ optionId: change.to.catalogId, ...(change.kind === "subclass" ? { classId: change.classId } : {}) }];
 }
 
-/** Report the old names, after checking which ids really disappeared in the saved sheet. */
+/** The preparations a plan takes back while their spells stay in the build: a lowered limit's newest excess (Q69). */
+const unpreparedIds = (plan: PcChangePlan) => plan.drops.preparedSpellIds
+  .filter(id => plan.build.spellSources.some(source => source.spells.some(spell => spell.id === id)));
+
+/** Report the old names, after checking which ids really are no longer prepared in the saved sheet (gone, or kept unprepared). */
 export function droppedNames(before: PcSheet, after: PcSheet, drops: PcChangePlan["drops"]) {
   const spells = before.build.spellSources.flatMap(source => source.spells)
-    .filter(spell => drops.preparedSpellIds.includes(spell.id) && !after.build.spellSources.some(source => source.spells.some(entry => entry.id === spell.id)));
+    .filter(spell => drops.preparedSpellIds.includes(spell.id) && !after.play.preparedSpellIds.includes(spell.id));
   const pools = before.calculated.pools.filter(pool => drops.spentPoolIds.includes(pool.id) && !after.calculated.pools.some(entry => entry.id === pool.id));
   return [
     spells.length ? `No longer prepared: ${spells.map(spell => spell.name).join(", ")}.` : "",
@@ -60,9 +64,13 @@ export function useChangePlan(change: PcChange | undefined) {
   if (plan && !loading && !problem) {
     const entity: NonNullable<PcBuildSave["entity"]> = { ...plan.entity };
     if (bound) delete entity.hp;
+    // A level change names what it unprepares, so the save refuses a trim this preview did not show (19-R3). A moved level
+    // that acquires its new class level is left unchecked: the plan does not see what that acquisition does to a limit.
+    const levels = undo || (change?.kind === "class" && preview.requests.length === 0);
     const decoded = validatePcBuildSave({
       expectedRevision: sheet.revisions.build, build: plan.build, entity,
       ...(preview.requests.length ? { acquire: preview.requests } : {}),
+      ...(levels ? { unprepared: unpreparedIds(plan) } : {}),
     });
     if (decoded.ok) save = decoded.value;
     else error = decoded.issues.map(issue => issue.message).join(" ");
