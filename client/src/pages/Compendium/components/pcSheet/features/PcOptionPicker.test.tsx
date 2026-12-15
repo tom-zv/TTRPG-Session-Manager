@@ -49,8 +49,9 @@ function createDeferredDetailCatalog() {
   };
 }
 
-function renderPicker(filter: PcOptionFilter, { nested = false, modal = false, adapter, onCustom, footer }: {
+function renderPicker(filter: PcOptionFilter, { nested = false, modal = false, assign, adapter, onCustom, footer }: {
   nested?: boolean;
+  assign?: boolean;
   modal?: boolean;
   adapter?: PcCatalogAdapter;
   onCustom?: (name: string) => void;
@@ -69,6 +70,7 @@ function renderPicker(filter: PcOptionFilter, { nested = false, modal = false, a
           isOpen={isOpen}
           title="Pick an option"
           filter={filter}
+          assignment={assign ? { classes: [] } : undefined}
           anchorRef={modal ? undefined : anchor}
           onClose={() => setOpen(false)}
           onPick={option => { onPick(option); setOpen(false); }}
@@ -88,6 +90,52 @@ const palette = () => within(screen.getByRole("dialog", { name: "Pick an option"
 const search = () => palette().getByRole("combobox", { name: "Search options" });
 
 describe("Choosing a PC catalog option", () => {
+  test("assignment checks a linked detail by ID and allows a searched unmet option by keyboard", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createFakeCatalog({ gm: true });
+    const options = catalogOptions();
+    const source = options.find(row => row.id === CATALOG_IDS.acolyte)!;
+    const target = options.find(row => row.id === CATALOG_IDS.initiateCleric)!;
+    adapter.useEligible = ({ ids, includeUnmet, q }) => {
+      const [failed, setFailed] = useState(true);
+      const linked = ids?.includes(target.id);
+      if (linked && failed) return { data: undefined, status: "error", retry: () => setFailed(false) };
+      const rows = includeUnmet && (linked || q) ? [target] : [source];
+      return { status: "ready", retry: () => {}, data: {
+        rows, offset: 0, limit: 25, total: 1, unmetHidden: !includeUnmet, unmetIds: rows.includes(target) ? [target.id] : [],
+      } };
+    };
+    const { onPick } = renderPicker({}, { adapter, assign: true });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    expect(palette().getByText(/Some options need prerequisites/)).toBeVisible();
+    await user.keyboard("{ArrowDown}{Enter}");
+    await user.click(palette().getByRole("button", { name: target.name }));
+    expect(palette().queryByRole("button", { name: /^Select/ })).not.toBeInTheDocument();
+    await user.click(palette().getByRole("button", { name: "Retry" }));
+    expect(palette().getByText("Prerequisite not met")).toBeVisible();
+    expect(palette().getByRole("button", { name: `Select ${target.name}` })).toBeEnabled();
+    await user.click(palette().getByRole("button", { name: "Back to Acolyte" }));
+    await user.type(search(), "cleric");
+    expect(await palette().findByRole("option", { name: /Cleric.*Prerequisite not met/ })).toBeVisible();
+    await user.keyboard("{ArrowDown}{Enter}{Enter}");
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: target.id }));
+  });
+
+  test("Enter cannot confirm an option no longer returned by the assignment detail check", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createFakeCatalog();
+    const row = catalogOptions()[0];
+    adapter.useEligible = ({ ids }) => ({
+      status: "ready", retry: () => {},
+      data: { rows: ids ? [] : [row], limit: 25, offset: 0, total: ids ? 0 : 1, unmetIds: [], unmetHidden: false },
+    });
+    const { onPick } = renderPicker({}, { adapter, assign: true });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    await user.keyboard("{ArrowDown}{Enter}{Enter}");
+    expect(palette().getByRole("alert")).toHaveTextContent(/not available/);
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
   test.each(["background", "species", "class", "subclass", "lineage"] as const)(
     "%s shows only search, edition, and source",
     async kind => {

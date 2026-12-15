@@ -171,6 +171,77 @@ describe("a held option's progression pick leaves out its own grant on both edit
       .toEqual([{ key: "optionalfeatureProgression-1-*", selections: [expect.objectContaining({ catalogId: fangs.id })] }]);
   });
 
+  test.each(["Edit choices", "Edit feature"])("%s keeps a refused pick editable and sends the replacement with its own owner", async route => {
+    const user = userEvent.setup();
+    const other = discipline(934, "Water Whip");
+    const { adapter } = createFakeCatalog({ options: [student, attunement, fangs, other] });
+    const key = student.choices[0].key;
+    adapter.useEligible = ({ choice, picks, ids, includeUnmet, q }) => {
+      const bound = choice?.owner === `feature:${STUDENT}` && choice.key === key && choice.optionId === student.id;
+      const own = picks?.some(pick => pick.owner === choice?.owner && pick.key === key && pick.targetId === fangs.id);
+      const rows = !bound || (!ids && own) ? [] : ids
+        ? [fangs, other].filter(entry => ids.includes(entry.id))
+        : q && includeUnmet ? [fangs] : [other];
+      return { status: "ready", retry: () => {}, data: {
+        rows, limit: 100, total: rows.length, offset: 0, unmetHidden: !includeUnmet,
+        unmetIds: rows.includes(fangs) && (!ids || own) ? [fangs.id] : [],
+      } };
+    };
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={adapter}><Controls id={STUDENT} /></PcCatalogAdapterContext.Provider>,
+      { sheet, saveBuild: change => {
+        const index = change.build.features.findIndex(entry => entry.id === STUDENT);
+        const path = `build.features.${index}.choices.0`;
+        return { kind: "invalid", issues: [{ path: `${path}.selections.0.catalogId`, message: "The option is not available." }] };
+      } },
+    );
+    if (route === "Edit feature") await open(user);
+    await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    expect(await screen.findByText(/Some options need prerequisites/)).toBeVisible();
+    const search = screen.getByRole("searchbox");
+    await user.type(search, "Fangs");
+    await user.click(screen.getByRole("checkbox", { name: fangs.name }));
+    await user.clear(search);
+    expect(screen.getByText("Prerequisite not met")).toBeVisible();
+    const save = screen.getByRole("button", { name: route === "Edit choices" ? "Save choices" : "Save changes" });
+    await user.click(save);
+    expect(await screen.findByText(/Fangs of the Fire Snake is no longer available/)).toBeVisible();
+    expect(save).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: other.name }));
+    await user.click(save);
+    expect(recorder.saves[1].build.features.find(feature => feature.id === STUDENT)?.choices[0].selections[0].catalogId).toBe(other.id);
+  });
+
+  test("a refusal on a granted feature marks its own nested answer and leaves the parent editable", async () => {
+    const user = userEvent.setup();
+    const parent = catalogOption({
+      id: 935, name: "Element Training", kind: "feat", source: "HB", origin: "homebrew",
+      sections: [{ text: "Choose a discipline." }], references: [{ relation: "grant", option: link(student) }],
+    });
+    const { adapter } = createFakeCatalog({ options: [parent, student, attunement, fangs] });
+    adapter.useEligible = ({ choice }) => {
+      const rows = choice?.optionId === student.id && choice.owner.startsWith("feature:") && choice.key === student.choices[0].key ? [fangs] : [];
+      return { status: "ready", retry: () => {}, data: { rows, limit: 100, total: rows.length, offset: 0, unmetHidden: false, unmetIds: [] } };
+    };
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={adapter}>
+        <AcquireOptionForm detail={parent} onDone={() => {}} onCancel={() => {}} />
+      </PcCatalogAdapterContext.Provider>,
+      { sheet: nerisVoss, saveBuild: change => {
+        const index = change.acquire?.findIndex(request => request.optionId === student.id);
+        return { kind: "invalid", issues: [{ path: `acquire.${index}.selections.0.selections.0.catalogId`, message: "The option is not available." }] };
+      } },
+    );
+    const box = await screen.findByRole("checkbox", { name: fangs.name });
+    await user.click(box);
+    const save = screen.getByRole("button", { name: "Add to character" });
+    await user.click(save);
+    expect(await screen.findByText(/Fangs of the Fire Snake is no longer available/)).toBeVisible();
+    expect(save).toBeDisabled();
+    await user.click(box);
+    expect(save).toBeEnabled();
+  });
+
   test("direct Edit choices offers the same", async () => {
     const user = userEvent.setup();
     render();

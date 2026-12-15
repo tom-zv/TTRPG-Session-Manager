@@ -630,6 +630,34 @@ async function openAddMenu(user: ReturnType<typeof userEvent.setup>, entry: "Bro
 }
 
 describe("Adding a feature", () => {
+  test("direct add uses current levels, keeps the searched tag through confirmation and stores an ordinary feature", async () => {
+    const user = userEvent.setup();
+    const boon = catalogOption({ id: 962, kind: "feat", name: "Boon of Speed", source: "XPHB", origin: "imported",
+      prerequisiteText: "Character level 19+", sections: [{ text: "Gain speed." }] });
+    const { adapter } = createFakeCatalog({ options: [boon] });
+    adapter.useEligible = ({ classes, choice, q, ids, includeUnmet }) => {
+      const current = classes[0]?.level === nerisVoss.build.classes[0].level && !choice;
+      const rows = current && includeUnmet && (q === "speed" || ids?.includes(boon.id)) ? [boon] : [];
+      return { status: "ready", retry: () => {}, data: {
+        rows, limit: 25, offset: 0, total: rows.length, unmetHidden: !includeUnmet, unmetIds: rows.map(row => row.id),
+      } };
+    };
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>, { sheet: nerisVoss },
+    );
+    await openAddMenu(user, "Browse catalog");
+    expect(screen.getByText(/Some options need prerequisites/)).toBeVisible();
+    expect(screen.queryByRole("option", { name: /Boon of Speed/ })).not.toBeInTheDocument();
+    await user.type(screen.getByRole("combobox", { name: "Search options" }), "speed");
+    await user.click(await screen.findByRole("option", { name: /Boon of Speed.*Prerequisite not met/ }));
+    expect(screen.getByRole("region", { name: "Option preview" })).toHaveTextContent("Prerequisite not met");
+    await user.click(screen.getByRole("button", { name: "Choose Boon of Speed" }));
+    expect(await screen.findByRole("form", { name: "Add Boon of Speed" })).toHaveTextContent("Prerequisite not met");
+    await user.click(screen.getByRole("button", { name: "Add to character" }));
+    expect(recorder.saves[0].build.features.at(-1)?.source.catalogId).toBe(boon.id);
+    expect(screen.queryByText(/Prerequisite not met/)).not.toBeInTheDocument();
+  });
+
   test("the menu offers the catalog and a custom feature, and Cancel leaves the sheet untouched", async () => {
     const user = userEvent.setup();
     const { recorder } = renderFeatures();
@@ -710,7 +738,7 @@ describe("Adding a feature", () => {
     await user.click(within(form).getByRole("button", { name: "Add to character" }));
 
     expect(await within(form).findByText(/No longer available/)).toBeInTheDocument();
-    expect(within(form).getByRole("button", { name: "Add to character" })).toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Add to character" })).toBeDisabled();
     expect(recorder.saves).toHaveLength(1);
   });
 
