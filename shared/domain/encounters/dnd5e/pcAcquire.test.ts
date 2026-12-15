@@ -9,11 +9,12 @@ import {
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
   pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
   pcFeatureChoiceAnswered, pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks, pcWithShareMarks,
-  pcCatalogOrigin, pcOwningClassId, pcWithFeatureMarks,
+  pcCatalogOrigin, pcOwningClassId, pcWithFeatureMarks, pcWithOptionMarks, pcWithoutLostArmorFormula,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, reconcilePcPlayState, validatePcBuild } from "./pcSheet.js";
 import { pcWithoutReleasedTraining } from "./pcChangePlan.js";
+import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects } from "./pcVitals.js";
 
 const entity: DnD5eEntityDetails = {
   templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
@@ -2441,5 +2442,164 @@ describe("pcSiblingNamedSpells: a package's \"a different spell\" pick (Q72)", (
 
   test("a choice outside any package excludes nothing", () => {
     expect(pcSiblingNamedSpells(coldCaster, { ...ask("spells-2"), branch: undefined }).size).toBe(0);
+  });
+});
+
+describe("catalog vitals are marks on their accepted owner (catalog-vitals 02)", () => {
+  const SORC = "sorcerer" as PcClassId;
+  const FIGHTER = "fighter" as PcClassId;
+  const sorcerer = option(901, "class", "Sorcerer", { metadata: { hitDie: { count: 1, faces: 6 } } });
+  const draconic = option(902, "subclass", "Draconic Sorcery", { parent: sorcerer });
+  const resilience = option(903, "subclassFeature", "Draconic Resilience", {
+    level: 3, parent: draconic, metadata: { hitPointBonus: { by: "class", amount: 1 }, armorFormulas: [PC_ARMOR_FORMULAS.draconic2024] },
+  });
+  const tough = option(904, "feat", "Tough", { metadata: { hitPointBonus: { by: "level", amount: 2 } } });
+  const dwarf = option(905, "species", "Dwarf", { metadata: { hitPointBonus: { by: "level", amount: 1 } } });
+  const verdan = option(906, "species", "Verdan", { metadata: { sizeByLevel: [{ level: 1, size: "small" }, { level: 5, size: "medium" }] } });
+  const tortle = option(907, "species", "Tortle", { metadata: { armorFormulas: [PC_ARMOR_FORMULAS.tortle] } });
+  const warforged = option(908, "species", "Warforged", { metadata: { armorBonus: { when: "always", amount: 1 } } });
+  const barbarianDefense = option(909, "classFeature", "Unarmored Defense", { level: 1, metadata: { armorFormulas: [PC_ARMOR_FORMULAS.barbarian] } });
+  const boon = option(910, "feat", "Boon of Fortitude", { metadata: { hitPointBonus: { by: "flat", amount: 40 } } });
+  const featOf = (build: PcBuild, detail: PcCatalogOptionDetail) => build.features.find(feature => feature.source.catalogId === detail.id)!;
+  const fighter3 = () => withClass(classOf({ id: FIGHTER, level: 3, origin: { name: "Fighter" } }));
+  /** Sorcerer 5 of the Draconic Sorcery and Fighter 2 (H10). */
+  const multiclass = (): PcBuild => {
+    const classes = [
+      classOf({ id: SORC, level: 5, origin: { name: "Sorcerer", catalogId: sorcerer.id, choices: [] }, subclass: { name: draconic.name, catalogId: draconic.id, choices: [] } }),
+      classOf({ id: FIGHTER, level: 2, origin: { name: "Fighter" } }),
+    ];
+    return withClass(classes[0], { classes, levels: classRecords(...classes) });
+  };
+  const heldResilience = (build: PcBuild, patch: Partial<PcFeature> = {}): PcBuild => ({ ...build, features: [...build.features, {
+    id: "feature-resilience" as PcFeatureId, name: resilience.name, category: "subclass", source: pcCatalogOrigin(resilience), choices: [], paragraphs: [], ...patch,
+  }] });
+
+  test("Tough and a Dwarf mark their own owner; both count (H1) and each leaves with its owner", () => {
+    const species = acquire(dwarf, { ...fighter3(), species: { name: dwarf.name, catalogId: dwarf.id, choices: [] } }).build;
+    expect(species.species?.applied).toEqual(["effect.hp=level:1"]);
+    const both = acquire(tough, species).build;
+    expect(featOf(both, tough).source.applied).toEqual(["effect.hp=level:2"]);
+    // Level 3: Dwarf +3 and Tough +6.
+    expect(pcHitPointBonus(both)).toBe(9);
+    expect(pcHitPointBonus({ ...both, features: [] })).toBe(3);
+    expect(pcHitPointBonus({ ...both, species: undefined })).toBe(6);
+    // Declining the feat's lines grants nothing.
+    expect(acquire(tough, species, {}, () => false).build.features).toEqual([]);
+    expect(validatePcBuild(both)).toEqual([]);
+  });
+
+  test("Boon of Fortitude is a flat 40 at any level", () => {
+    const build = acquire(boon, fighter3()).build;
+    expect(featOf(build, boon).source.applied).toEqual(["effect.hp=flat:40"]);
+    expect(pcHitPointBonus(build)).toBe(40);
+    expect(pcHitPointBonus({ ...build, classes: [{ ...build.classes[0], level: 19 }] })).toBe(40);
+  });
+
+  test("Draconic Resilience added on its own follows the one Sorcerer holding its subclass, even in a multiclass (H10)", () => {
+    expect(pcOwningClassId(resilience, multiclass())).toBe(SORC);
+    const linked = acquire(resilience, heldResilience(multiclass()), { featureId: "feature-resilience" as PcFeatureId }).build;
+    expect(featOf(linked, resilience)).toMatchObject({ classId: SORC, source: { applied: ["effect.hp=class:1", "effect.armor=formula:draconic-2024"] } });
+    // Sorcerer levels only: +5, not +7.
+    expect(pcHitPointBonus(linked)).toBe(5);
+    expect(pcHitPointBonus(linked, [{ id: SORC, level: 4 }, { id: FIGHTER, level: 2 }])).toBe(4);
+    expect(pcHitPointBonus(linked, [{ id: SORC, level: 5 }, { id: FIGHTER, level: 1 }])).toBe(5);
+    expect(pcVitalEffects(linked).armor).toEqual([{ ...PC_ARMOR_FORMULAS.draconic2024, classGranted: true }]);
+    // A class-scaled benefit without its class counts for nothing; two classes holding the parent name none.
+    expect(pcHitPointBonus({ ...linked, features: linked.features.map(feature => ({ ...feature, classId: undefined })) })).toBe(0);
+    const twice = multiclass();
+    const ambiguous = { ...twice, classes: twice.classes.map(entry => ({ ...entry, subclass: { name: draconic.name, catalogId: draconic.id, choices: [] } })) };
+    expect(pcOwningClassId(resilience, ambiguous)).toBeUndefined();
+  });
+
+  test("Draconic Resilience granted by its subclass carries the Sorcerer's class from creation", () => {
+    const subclass = { ...draconic, references: [gains(3, resilience)] };
+    const build = multiclass();
+    const context = { build, entity, classId: SORC, characterLevel: 7 };
+    const lines = resolveAcquirePlan(subclass, context).lines.filter(line => line.key === `${subclass.id}:feature:${resilience.id}`);
+    expect(lines).toHaveLength(1);
+    const next = applyAcquireLines(subclass, context, lines, { options: new Map([[resilience.id, resilience]]), spells: new Map(), newId: prefix => `${prefix}-1` }).build;
+    expect(featOf(next, resilience)).toMatchObject({ classId: SORC, source: { applied: ["effect.hp=class:1", "effect.armor=formula:draconic-2024"] } });
+    expect(pcHitPointBonus(next)).toBe(5);
+  });
+
+  test("a refresh that gives a held feature its per-class HP links the Sorcerer; one that drops a benefit drops its mark", () => {
+    const stale = { ...resilience, revision: 1, metadata: {} };
+    const held = heldResilience(multiclass(), { source: pcWithFeatureMarks(pcCatalogOrigin(stale), stale) });
+    expect(featOf(held, resilience).source.applied).toBeUndefined();
+    const ref = "feature:feature-resilience" as PcOriginRef;
+    const refreshed = refreshPcOrigin(held, ref, { ...resilience, revision: 2 })!;
+    expect(featOf(refreshed, resilience)).toMatchObject({ classId: SORC, source: { applied: ["effect.hp=class:1", "effect.armor=formula:draconic-2024"] } });
+    expect(pcHitPointBonus(refreshed)).toBe(5);
+    const dropped = refreshPcOrigin(refreshed, ref, { ...resilience, revision: 3, metadata: { armorFormulas: [PC_ARMOR_FORMULAS.draconic2024] } })!;
+    expect(featOf(dropped, resilience).source.applied).toEqual(["effect.armor=formula:draconic-2024"]);
+    expect(pcHitPointBonus(dropped)).toBe(0);
+  });
+
+  test("Verdan's size schedule, a Tortle's shell and Warforged plating mark the species", () => {
+    const sized = acquire(verdan, { ...fighter3(), species: { name: verdan.name, catalogId: verdan.id, choices: [] } }).build;
+    expect(sized.species?.applied).toEqual(["effect.size=small@1,medium@5"]);
+    expect([pcDerivedSize(sized, 4), pcDerivedSize(sized, 5)]).toEqual(["small", "medium"]);
+    expect(pcDerivedSize({ ...sized, species: undefined }, 5)).toBeUndefined();
+    const shell = acquire(tortle, { ...fighter3(), species: { name: tortle.name, catalogId: tortle.id, choices: [] } }).build;
+    expect(shell.species?.applied).toEqual(["effect.armor=formula:tortle"]);
+    // A species formula is not a class formula (D5 starts only class formulas picked).
+    expect(pcVitalEffects(shell).armor).toEqual([{ ...PC_ARMOR_FORMULAS.tortle, classGranted: false }]);
+    const plated = acquire(warforged, { ...fighter3(), species: { name: warforged.name, catalogId: warforged.id, choices: [] } }).build;
+    expect(plated.species?.applied).toEqual(["effect.armorBonus=always:1"]);
+    expect(pcVitalEffects(plated).armorBonus).toEqual([{ when: "always", amount: 1 }]);
+    // Refreshing to a catalog row without the rule drops the mark; an unchanged one keeps it as it was.
+    expect(refreshPcOrigin(sized, "species", { ...verdan, revision: 2, metadata: {} })!.species?.applied).toBeUndefined();
+    expect(refreshPcOrigin(sized, "species", { ...verdan, revision: 2 })!.species?.applied).toEqual(sized.species?.applied);
+  });
+
+  test("the mark writer replaces stale vitals marks and keeps unrelated ones", () => {
+    const origin = { name: "Tough", catalogId: tough.id, applied: ["grant.skill:athletics", "effect.hp=level:3", "effect.armor=formula:monk", "effect.armorBonus=body:1", "effect.size=small@1"] };
+    expect(pcWithOptionMarks(origin, tough).applied).toEqual(["grant.skill:athletics", "effect.hp=level:2"]);
+    expect(pcWithOptionMarks(origin, { ...tough, metadata: {} }).applied).toEqual(["grant.skill:athletics"]);
+  });
+
+  describe("the selected formula leaves with its last owner", () => {
+    const monkDefense = option(911, "classFeature", "Unarmored Defense", { level: 1, metadata: { armorFormulas: [PC_ARMOR_FORMULAS.monk] } });
+    const owner = (id: string, detail: PcCatalogOptionDetail): PcFeature => ({
+      id: id as PcFeatureId, name: detail.name, category: "class", classId: FIGHTER, source: pcWithFeatureMarks(pcCatalogOrigin(detail), detail), choices: [], paragraphs: [],
+    });
+    const selected = (features: PcFeature[], selectedId = PC_ARMOR_FORMULAS.barbarian.id): PcBuild =>
+      ({ ...fighter3(), features, armor: { options: [], selectedId, manual: null } });
+
+    test("removing the owner clears the selection in the same save, so the save validates (A8)", () => {
+      const before = selected([owner("feature-ud", barbarianDefense)]);
+      expect(validatePcBuild(before)).toEqual([]);
+      const removed = { ...before, features: [] };
+      expect(validatePcBuild(removed).map(issue => issue.field)).toEqual(["armor.selectedId"]);
+      const saved = detachRemovedClasses(before, removed, entity);
+      expect(saved.armor).toEqual({ options: [], manual: null });
+      expect(validatePcBuild(saved)).toEqual([]);
+    });
+
+    test("another owner of the same formula keeps it, and a typed option or another formula is untouched", () => {
+      const before = selected([owner("feature-ud", barbarianDefense), owner("feature-ud2", { ...barbarianDefense, id: 912 })]);
+      const kept = pcWithoutLostArmorFormula(before, { ...before, features: before.features.slice(1) });
+      expect(kept.armor.selectedId).toBe(PC_ARMOR_FORMULAS.barbarian.id);
+      const typed = { id: "armor-typed" as PcBuild["armor"]["options"][number]["id"], label: "Mage Armor", base: 13, ability: "dex" as const };
+      const withTyped = { ...selected([], typed.id), armor: { options: [typed], selectedId: typed.id, manual: null } };
+      expect(pcWithoutLostArmorFormula(withTyped, withTyped)).toBe(withTyped);
+      const monk = selected([owner("feature-ud", barbarianDefense), owner("feature-monk", monkDefense)], PC_ARMOR_FORMULAS.monk.id);
+      expect(pcWithoutLostArmorFormula(monk, { ...monk, features: monk.features.slice(1) }).armor.selectedId).toBe(PC_ARMOR_FORMULAS.monk.id);
+    });
+
+    test("a formula the stored build never granted is not cleared: validation refuses it", () => {
+      const forged = selected([]);
+      expect(detachRemovedClasses(fighter3(), forged, entity).armor.selectedId).toBe(PC_ARMOR_FORMULAS.barbarian.id);
+      expect(validatePcBuild(forged).map(issue => issue.field)).toEqual(["armor.selectedId"]);
+    });
+
+    test("a refresh that drops the selected formula clears the selection", () => {
+      const before = selected([owner("feature-ud", barbarianDefense)]);
+      const refreshed = refreshPcOrigin(before, "feature:feature-ud", { ...barbarianDefense, revision: 2, metadata: {} })!;
+      expect(refreshed.features[0].source.applied).toBeUndefined();
+      expect(refreshed.armor.selectedId).toBeUndefined();
+      expect(validatePcBuild(refreshed)).toEqual([]);
+      expect(refreshPcOrigin(before, "feature:feature-ud", { ...barbarianDefense, revision: 2 })!.armor.selectedId).toBe(PC_ARMOR_FORMULAS.barbarian.id);
+    });
   });
 });

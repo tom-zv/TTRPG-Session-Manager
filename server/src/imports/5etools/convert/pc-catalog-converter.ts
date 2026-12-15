@@ -21,7 +21,7 @@ import { render5eToolsText, renderEntry } from "./text-renderer.js";
 import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weaponsMatching, type WeaponPools } from "./trainingGrants.js";
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
-import { consumption, resourceGrants } from "./resourceGrants.js";
+import { consumption, resourceGrants, vitalGrants } from "./resourceGrants.js";
 import { initiateWithSlot, spellEntries } from "./spellGrants.js";
 
 export interface PcCatalogInputs {
@@ -1952,6 +1952,7 @@ function normalizeRow(
   CURATED_TRAINING[row.key]?.(context);
   featureBenefits(context);
   resourceGrants(row.key, metadata);
+  vitalGrants(row.key, metadata);
   const equipment = normalizeEquipment(raw);
   if (equipment.length) metadata.equipmentSuggestions = equipment;
   normalizeMovement(raw, row);

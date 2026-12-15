@@ -9,6 +9,7 @@ import type { DnD5eEntityDetails } from "./entity.js";
 import { PC_SPELL_MARK, PC_SPELL_POOL, pcFixedSpell, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
+import { pcVitalEffects } from "./pcVitals.js";
 import {
   calculatePcSheet, initialPcPlayState, PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_LIMITS, PC_SKILL_ABILITIES, pcEffectMark, pcWalkingMark,
 } from "./pcSheet.js";
@@ -343,6 +344,10 @@ export function pcAcquireOwner(option: PcCatalogOptionDetail, { build, classId, 
 const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
   owner?.startsWith("feature:") ? build.features.find(feature => `feature:${feature.id}` === owner) : undefined;
 
+/** Costs, counters and per-class-level maximum HP count only toward one class, so they need an unambiguous owner. */
+const followsOneClass = ({ metadata }: PcCatalogOptionDetail) =>
+  !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class";
+
 /** The class a class option belongs to: the one named, else the one that links its parent. */
 function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcClass | undefined {
   const linked = featureId && build.features.find(feature => feature.id === featureId)?.classId;
@@ -350,17 +355,17 @@ function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId 
   const parent = option.parent?.id;
   if (parent === undefined) return undefined;
   const owners = build.classes.filter(entry => entry.origin.catalogId === parent || entry.subclass?.catalogId === parent);
-  if (owners.length > 1 && (option.metadata.consumes?.length || option.metadata.resources?.length)) return undefined;
+  if (owners.length > 1 && followsOneClass(option)) return undefined;
   return owners[0];
 }
 
 /**
- * The class a class option with costs or counters follows when the player names none ("Its own class"): the one class that
- * holds its parent, so its costs reach that class's pools (13-F001). An ambiguous owner, or an option with nothing to link,
- * names none.
+ * The class a class option with costs, counters or maximum HP per class level follows when the player names none ("Its own
+ * class"): the one class that holds its parent, so its costs reach that class's pools (13-F001) and its HP counts that
+ * class's levels (catalog-vitals 02). An ambiguous owner, or an option with nothing to link, names none.
  */
 export function pcOwningClassId(option: PcCatalogOptionDetail, build: PcBuild): PcClassId | undefined {
-  if (!option.metadata.consumes?.length && !option.metadata.resources?.length) return undefined;
+  if (!followsOneClass(option)) return undefined;
   return owningClass(option, { build })?.id;
 }
 
@@ -1292,17 +1297,23 @@ export function pcWithCarriedRanks(
  * `attunement.<limit>` mark (15), and its initiative and Jack of All Trades as `effect.initiative=` and `effect.jack=` marks
  * (08), or none when the option grants none. The sheet reads the held marks (`pcAttunementLimit`, `pcGrantedEffects`), so
  * each goes with its owner. A speed equal to the walking speed is accepted by its own line; its mark stays only while
- * the option still grants that speed with that restriction.
+ * the option still grants that speed with that restriction. Its vitals (catalog-vitals 02) are automatic too: maximum HP
+ * `effect.hp=<by>:<n>`, each armor formula by ID `effect.armor=<id>`, an additive `effect.armorBonus=<when>:<n>` and a
+ * species' `effect.size=<size>@<level>,…`. A refresh that drops one drops its mark.
  */
 export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
-  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds } = option.metadata;
+  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds, hitPointBonus, armorFormulas, armorBonus, sizeByLevel } = option.metadata;
   const walking = new Set((walkingSpeeds ?? []).map(pcWalkingMark));
-  const automatic = pcEffectMark("initiative", ""), jack = pcEffectMark("jack", "");
-  const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !mark.startsWith(automatic) && !mark.startsWith(jack)
+  const automatic = (["initiative", "jack", "hp", "armor", "armorBonus", "size"] as const).map(effect => pcEffectMark(effect, ""));
+  const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)));
   const applied = [
     ...kept, ...attunementLimit === undefined ? [] : [`${PC_ATTUNEMENT_MARK}${attunementLimit}`],
     ...initiative ? [pcEffectMark("initiative", initiative)] : [], ...jackOfAllTrades ? [pcEffectMark("jack", jackOfAllTrades)] : [],
+    ...hitPointBonus ? [pcEffectMark("hp", `${hitPointBonus.by}:${hitPointBonus.amount}`)] : [],
+    ...[...new Set((armorFormulas ?? []).map(entry => entry.id))].map(id => pcEffectMark("armor", id)),
+    ...armorBonus ? [pcEffectMark("armorBonus", `${armorBonus.when}:${armorBonus.amount}`)] : [],
+    ...sizeByLevel?.length ? [pcEffectMark("size", sizeByLevel.map(entry => `${entry.size}@${entry.level}`).join(","))] : [],
   ];
   if (applied.length === (origin.applied ?? []).length && applied.every((mark, index) => mark === origin.applied?.[index])) return origin;
   const next: T = { ...origin, applied };
@@ -2394,9 +2405,10 @@ export function applyAcquireLines(
     build = { ...build, classes: replaceWhere(build.classes, entry => entry.id === classId, update) };
   };
   let owner = pcAcquireOwner(option, context);
-  // A held feature added with its own class records the class it follows, so its costs link that class's pools (13-F001).
+  // A held feature added with its own class records the class it follows, so its costs link that class's pools (13-F001)
+  // and its maximum HP counts that class's levels.
   const held = ownerFeature(build, owner);
-  if (held && held.classId === undefined && classId !== undefined && (option.metadata.consumes?.length || option.metadata.resources?.length)) {
+  if (held && held.classId === undefined && classId !== undefined && followsOneClass(option)) {
     build = { ...build, features: replaceWhere(build.features, feature => feature.id === held.id, feature => ({ ...feature, classId })) };
   }
   const selections = context.selections ?? ownerFeature(build, owner)?.choices ?? [];
@@ -2654,6 +2666,12 @@ function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, cho
  * answers that still fit (02-R5). Undefined when the origin does not link this option.
  */
 export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
+  const refreshed = refreshedPcOrigin(build, ref, option, choices);
+  // A refresh that drops the selected formula from its last owner clears the selection with it.
+  return refreshed && pcWithoutLostArmorFormula(build, refreshed);
+}
+
+function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
   const updated = refreshSnapshot(build, ref, option, choices);
   if (!updated) return undefined;
   const owner = pcTrainingOwners(updated).find(candidate => candidate.ref === ref);
@@ -2750,9 +2768,12 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
       const held = build[kind];
       return held ? { ...next, [kind]: refreshedBuildOrigin(option, held, choices) } : next;
     }
-    default:
+    default: {
+      // A feature refreshed to maximum HP per class level follows the one class holding its parent, as a direct add does.
+      const follows = classId === undefined && metadata.hitPointBonus?.by === "class" ? owningClass(option, { build })?.id : undefined;
       return linkCosts(build, { ...next, features: replaceWhere(next.features, feature => feature.id === id,
-        feature => refreshedFeature(feature, option, choices ?? feature.choices)) });
+        feature => ({ ...refreshedFeature(feature, option, choices ?? feature.choices), ...(follows !== undefined ? { classId: follows } : {}) })) });
+    }
   }
 }
 
@@ -2787,9 +2808,24 @@ function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
  * link. Links to
  * the pools that went, also built-in ones such as spell slots, are dropped.
  */
+/**
+ * The build without a selected catalog armor formula whose last granting owner left between `previous` and `next`
+ * (catalog-vitals design §4): the save that removes the owner clears it, so no later save is refused for it. A typed
+ * option's ID, a formula still granted, and an ID `previous` never granted (refused by `validatePcBuild`) stay.
+ */
+export function pcWithoutLostArmorFormula(previous: PcBuild | null, next: PcBuild): PcBuild {
+  const id = next.armor.selectedId;
+  if (!previous || id === undefined || next.armor.options.some(option => option.id === id)) return next;
+  const grants = (build: PcBuild) => pcVitalEffects(build).armor?.some(entry => entry.id === id) ?? false;
+  if (grants(next) || !grants(previous)) return next;
+  const armor = { ...next.armor };
+  delete armor.selectedId;
+  return { ...next, armor };
+}
+
 export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, entity: DnD5eEntityDetails): PcBuild {
   // Settle direct Compendium links after restoring omitted counters, even on saves without acquire requests.
-  next = linkCosts(previous, previous ? keepConsumedPools(previous, next) : next);
+  next = pcWithoutLostArmorFormula(previous, linkCosts(previous, previous ? keepConsumedPools(previous, next) : next));
   if (!previous) return next;
   const current = new Map(next.classes.map(entry => [entry.id, entry]));
   const before = new Map(previous.classes.map(entry => [entry.id, entry]));
