@@ -38,6 +38,7 @@ import {
 } from "./pcSheetAccess.js";
 import { conflict, project, rejected } from "./pcSheetView.js";
 import { BuildResolver } from "./pcBuildResolver.js";
+import { refuseRepeatedFreePicks } from "./pcBuildEligibility.js";
 
 // ─── Character sheet service ──────────────────────────────────────────────────
 // GET, PUT /build and POST /commands under /api/dnd5e/entities/:id/pc-sheet?campaignId=. Owners
@@ -155,6 +156,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     state = { ...state, build: await resolver.levelSpells(state.build, state.entity) };
     // A baseline rank stays with a claimant of its value until the last release (15-R9).
     state = { ...state, build: await resolver.carriedRanks(locked.row.build, state.build) };
+    // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
+    await refuseRepeatedFreePicks(connection, resolver, campaignId, locked.row.build, state.build, save.acquire);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
       save.unprepared);
   }, "READ COMMITTED");
@@ -377,6 +380,7 @@ async function refreshOrigin(
     if (replaced !== state) state = { ...replaced, build: build ? await resolver.released(build, replaced.build) : replaced.build };
     // A refresh that took a grant hands its baseline rank to a surviving claimant, or drops it with the value (15-R9).
     state = { ...state, build: await resolver.carriedRanks(build, state.build) };
+    await refuseRepeatedFreePicks(connection, resolver, campaignId, build, state.build);
     const saved = await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {});
     const issues = [...fitted?.issues ?? [], ...granted];
     // A withdrawn suggestion or a raised gate can remove a spell without dropping a
