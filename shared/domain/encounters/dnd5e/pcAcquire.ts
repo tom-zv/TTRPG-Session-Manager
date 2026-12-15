@@ -2520,7 +2520,8 @@ export function applyAcquireLines(
         const isOwner = apply.optionId === option.id;
         const grantClass = isPcOriginKind(option.kind) ? classId : ownerFeature(build, owner)?.classId;
         const classSpells = CLASS_KINDS.includes(detail.kind) && (detail.metadata.spellSuggestions?.length || detail.choices.some(choice => choice.kind === "spell"));
-        const resourceClass = classSpells || detail.metadata.consumes?.length || detail.metadata.resources?.length ? (isOwner ? classId : grantClass) : undefined;
+        // Costs, counters and per-class-level HP follow one class, also on a feature acquired fresh (catalog-vitals 02-R1).
+        const resourceClass = classSpells || followsOneClass(detail) ? (isOwner ? classId : grantClass) : undefined;
         const featureClassId = isOwner ? resourceClass : pcGrantClassId(option.kind, detail.kind, grantClass) ?? resourceClass;
         // A pick of a class's, subclass's, species' or background's choice names that choice (10-r7).
         const pickPrefix = `${option.id}:feature:choice.`;

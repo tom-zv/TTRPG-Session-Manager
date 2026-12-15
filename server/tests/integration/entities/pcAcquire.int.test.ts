@@ -7,7 +7,7 @@ import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeature, PcFeatur
 import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
-import { PC_ARMOR_FORMULAS } from 'shared/domain/encounters/dnd5e/pcVitals.js';
+import { PC_ARMOR_FORMULAS, pcHitPointBonus } from 'shared/domain/encounters/dnd5e/pcVitals.js';
 import { dnd5ePool } from 'src/db.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { FEATURE_BENEFITS } from 'src/imports/5etools/convert/featureBenefits.js';
@@ -3926,5 +3926,73 @@ describe('catalog vitals marks through the real save (catalog-vitals 02)', () =>
     const before = await made.stored();
     await made.save({ expectedRevision: removed.revisions.build, build: { ...removed.build, armor } }, made.owner.token).expect(400);
     expect(await made.stored()).toEqual(before);
+  });
+
+  test('02-R1: a per-class-level feature acquired fresh by its own key follows the one class holding its parent; two holders name none', async () => {
+    const made = await setup();
+    const leveled = await made.acquired(3);
+    const resilience = await made.detail((await made.create({
+      kind: 'classFeature', name: 'Draconic Resilience', description: 'Scales.', level: 1, parentId: leveled.option.id,
+      metadata: { hitPointBonus: { by: 'class', amount: 1 }, armorFormulas: [PC_ARMOR_FORMULAS.draconic2024] },
+    })).id, made.owner.token);
+    const request = take(resilience, leveled.sheet);
+    expect(request.keys).toEqual([`${resilience.id}:feature:${resilience.id}`]);
+    const created = (await made.save({ expectedRevision: leveled.sheet.revisions.build, build: leveled.sheet.build, acquire: [request] }, made.owner.token).expect(200)).body as PcSheet;
+    const owned = (build: PcBuild | undefined) => build?.features.filter(entry => entry.source.catalogId === resilience.id);
+    expect(owned(created.build)).toMatchObject([{ classId: ID, source: { applied: ['effect.hp=class:1', 'effect.armor=formula:draconic-2024'] } }]);
+    expect(owned((await made.stored())?.build)).toMatchObject([{ classId: ID }]);
+    expect(pcHitPointBonus(created.build)).toBe(3);
+
+    // A second class holding the same parent: the fresh copy follows neither and counts no class levels.
+    const other = await setup();
+    const runeguard = await other.runeguard();
+    const sheet = await other.read();
+    const second = 'rune-2' as PcClassId;
+    const classes: PcClass[] = [ID, second].map(id => ({ id, origin: { name: runeguard.option.name, catalogId: runeguard.option.id, choices: [] }, level: 2, hitDie: 8 }));
+    const twice = { ...sheet.build, startingClassId: ID, classes, levels: [ID, ID, second, second].map((classId, index) => ({ level: index + 1, classId, spells: [] })) };
+    const held = (await other.save({ expectedRevision: sheet.revisions.build, build: twice }).expect(200)).body as PcSheet;
+    const ambiguous = await other.detail((await other.create({
+      kind: 'classFeature', name: 'Draconic Resilience', description: 'Scales.', level: 1, parentId: runeguard.option.id,
+      metadata: { hitPointBonus: { by: 'class', amount: 1 } },
+    })).id);
+    const unlinked = (await other.save({ expectedRevision: held.revisions.build, build: held.build, acquire: [take(ambiguous, held, held.build, 4)] }).expect(200)).body as PcSheet;
+    const copy = unlinked.build.features.find(entry => entry.source.catalogId === ambiguous.id);
+    expect(copy).toMatchObject({ source: { applied: ['effect.hp=class:1'] } });
+    expect(copy?.classId).toBeUndefined();
+    expect(pcHitPointBonus(unlinked.build)).toBe(0);
+  });
+
+  test('02-R2: replacing a selected formula\'s last owner by a class pick clears the selection; a replacement granting it keeps it', async () => {
+    const { save, read, create, detail, levelTo, stored } = await setup();
+    const grant = { armorFormulas: [PC_ARMOR_FORMULAS.monk] };
+    const [first, plain, again] = await Promise.all([
+      create({ kind: 'feat', name: 'Still Mind', description: 'A boon.', metadata: grant }),
+      create({ kind: 'feat', name: 'Plain Boon', description: 'A boon.' }),
+      create({ kind: 'feat', name: 'Still Body', description: 'A boon.', metadata: grant }),
+    ]);
+    const option = await detail((await create({
+      kind: 'class', name: 'Boonguard', description: 'Guards boons.', metadata: classRules,
+      choices: [{ key: 'boons', label: 'Boons', kind: 'feat', count: 1, filter: { families: [] } }],
+    })).id);
+    const take = (sheet: PcSheet, target: PcCatalogOptionDetail, armor = sheet.build.armor) => {
+      const { build, expectedRevision } = levelTo({ ...sheet, build: { ...sheet.build, armor } }, option, 1);
+      const selections = [{ key: 'boons', selections: [{ key: `new-${target.id}`, label: target.name, catalogId: target.id }] }];
+      const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, classId: ID, characterLevel: 1, selections }).lines
+        .filter(line => line.kind === 'feature' && line.apply && !line.alreadyPresent).map(line => line.key);
+      return save({ expectedRevision, build, acquire: [{ optionId: option.id, classId: ID, classLevel: 1, selections, keys }] });
+    };
+    const held = await take(await read(), first).expect(200).then(() => read());
+    const armor: PcBuild['armor'] = { options: [], selectedId: PC_ARMOR_FORMULAS.monk.id, manual: null };
+    const selected = (await take(held, first, armor).expect(200)).body as PcSheet;
+    expect(selected.build.armor.selectedId).toBe('formula:monk');
+    // The same save re-grants it through the new pick: the selection stays.
+    const regranted = (await take(selected, again).expect(200)).body as PcSheet;
+    expect(regranted.build.features.map(feature => feature.source.catalogId)).toEqual([again.id]);
+    expect(regranted.build.armor.selectedId).toBe('formula:monk');
+    // A pick granting nothing takes the last owner: the save succeeds and stores no selection.
+    const cleared = (await take(regranted, plain).expect(200)).body as PcSheet;
+    expect(cleared.build.features.map(feature => feature.source.catalogId)).toEqual([plain.id]);
+    expect(cleared.build.armor).toEqual({ options: [], manual: null });
+    expect((await stored())?.build.armor).toEqual({ options: [], manual: null });
   });
 });

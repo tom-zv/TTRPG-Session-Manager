@@ -5,7 +5,7 @@ import type {
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
   applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills, pcFeatureChoiceAnswered,
-  pcAbilityIssue, pcAcquireEntity, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, resolveAcquirePlan,
+  pcAbilityIssue, pcAcquireEntity, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, pcWithoutLostArmorFormula, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
@@ -345,6 +345,8 @@ export function previewAcquire(
     }
   };
   for (const item of items) visit(item, acquireItemId(item), 0);
+  // As the save does: a selected formula whose last owner a displaced pick took goes, unless a new pick grants it (02-R2).
+  build = pcWithoutLostArmorFormula(base.previous ?? base.build, build);
   return {
     nodes, requests, requestNodes, build, entity, needed: [...needed], loading, unavailable,
     invalid: nodes.some(node => Object.keys(node.errors).length > 0),

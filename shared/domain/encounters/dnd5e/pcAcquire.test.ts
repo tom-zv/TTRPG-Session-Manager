@@ -2511,6 +2511,21 @@ describe("catalog vitals are marks on their accepted owner (catalog-vitals 02)",
     expect(pcOwningClassId(resilience, ambiguous)).toBeUndefined();
   });
 
+  test("Draconic Resilience acquired fresh on its own (no held copy) follows the one Sorcerer; an ambiguous parent names none (02-R1)", () => {
+    const build = multiclass();
+    const lines = resolveAcquirePlan(resilience, { build, entity, characterLevel: 7 }).lines;
+    expect(lines.map(line => line.key)).toContain(`${resilience.id}:feature:${resilience.id}`);
+    const created = acquire(resilience, build).build;
+    expect(created.features).toHaveLength(1);
+    expect(featOf(created, resilience)).toMatchObject({ classId: SORC, source: { applied: ["effect.hp=class:1", "effect.armor=formula:draconic-2024"] } });
+    expect(pcHitPointBonus(created)).toBe(5);
+    expect(validatePcBuild(created)).toEqual([]);
+    const ambiguous = { ...build, classes: build.classes.map(entry => ({ ...entry, subclass: { name: draconic.name, catalogId: draconic.id, choices: [] } })) };
+    const unlinked = acquire(resilience, ambiguous).build;
+    expect(featOf(unlinked, resilience).classId).toBeUndefined();
+    expect(pcHitPointBonus(unlinked)).toBe(0);
+  });
+
   test("Draconic Resilience granted by its subclass carries the Sorcerer's class from creation", () => {
     const subclass = { ...draconic, references: [gains(3, resilience)] };
     const build = multiclass();

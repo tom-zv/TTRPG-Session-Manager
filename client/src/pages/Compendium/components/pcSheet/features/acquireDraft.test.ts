@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcAttunementLimit } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
 import { pcWithReleasedLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
@@ -633,5 +634,44 @@ describe("a feat's spell packages are one question answered by ID (12)", () => {
       expect(openDecisions(wizardAt([answer("spells-1"), spell("spells-1", 103)], [manualSpell]), emptyCaster.entity, two).decisions
         .flatMap(decision => "choice" in decision && decision.choice ? [decision.choice.key] : [])).toEqual(["spells-1-known-1"]);
     });
+  });
+});
+
+// 02-R2: a pick replaced in the preview takes the selected formula with its last owner, as the save does, unless the new
+// pick grants it again (pcAcquire.int.test.ts proves the save).
+describe("a replaced pick and the selected armor formula (catalog-vitals 02-R2)", () => {
+  const classId = "boonguard" as PcClassId;
+  const feat = (id: number, name: string, metadata: PcCatalogOptionDetail["metadata"] = {}): PcCatalogOptionDetail =>
+    ({ id, kind: "feat", name, source: "XPHB", origin: "imported", sections: [{ text: `${name} rules.` }], metadata, choices: [], references: [] });
+  const stillMind = feat(401, "Still Mind", { armorFormulas: [PC_ARMOR_FORMULAS.monk] });
+  const plain = feat(402, "Plain Boon");
+  const stillBody = feat(403, "Still Body", { armorFormulas: [PC_ARMOR_FORMULAS.monk] });
+  const klass: PcCatalogOptionDetail = {
+    id: 400, kind: "class", name: "Boonguard", source: "XPHB", origin: "imported", sections: [{ text: "Boonguard rules." }], metadata: {}, references: [],
+    choices: [{ key: "boons", label: "Boons", kind: "feat", count: 1, values: [] }],
+  };
+  const pick = (target: PcCatalogOptionDetail) => ({ key: `new-${target.id}`, label: target.name, catalogId: target.id });
+  const held: PcBuild = {
+    ...emptyCaster.build, startingClassId: classId,
+    classes: [{ id: classId, origin: { name: klass.name, catalogId: klass.id, choices: [{ key: "boons", selections: [pick(stillMind)] }] }, level: 1, hitDie: 8 }],
+    levels: [{ level: 1, classId, spells: [] }],
+    features: [{ id: "feature-still" as PcFeatureId, name: stillMind.name, category: "feat", from: { ref: `class:${classId}`, choice: "boons" },
+      source: { name: stillMind.name, catalogId: stillMind.id, applied: ["effect.armor=formula:monk"] }, choices: [], paragraphs: [] }],
+    armor: { options: [], selectedId: PC_ARMOR_FORMULAS.monk.id, manual: null },
+  };
+  const replaceWith = (target: PcCatalogOptionDetail) => {
+    const item = { optionId: klass.id, classId };
+    return previewAcquire({ build: held, entity: emptyCaster.entity, previous: held }, [item],
+      { ticks: {}, choices: { [acquireItemId(item)]: { boons: { picks: [pick(target)], dirty: true } } } },
+      { options: new Map([klass, stillMind, plain, stillBody].map(option => [option.id, option])), failed: new Set() });
+  };
+
+  test("a pick granting nothing clears the selection; one granting the same formula keeps it", () => {
+    const cleared = replaceWith(plain);
+    expect(cleared.build.features.map(entry => entry.source.catalogId)).toEqual([plain.id]);
+    expect(cleared.build.armor).toEqual({ options: [], manual: null });
+    const regranted = replaceWith(stillBody);
+    expect(regranted.build.features.map(entry => entry.source.catalogId)).toEqual([stillBody.id]);
+    expect(regranted.build.armor.selectedId).toBe("formula:monk");
   });
 });

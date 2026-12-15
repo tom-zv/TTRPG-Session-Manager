@@ -14,7 +14,7 @@ import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import {
-  pcReconcileSpellGrants, detachRemovedClasses, isPcBuildOriginRef, parsePcOriginRef, pcAcquireEntity as acquireEntity, pcOriginAt, pcPicksNowGranted, pcReconcileTraits, pcReleaseAbilityAnswers, type PcScoreDecrease,
+  pcReconcileSpellGrants, detachRemovedClasses, pcWithoutLostArmorFormula, isPcBuildOriginRef, parsePcOriginRef, pcAcquireEntity as acquireEntity, pcOriginAt, pcPicksNowGranted, pcReconcileTraits, pcReleaseAbilityAnswers, type PcScoreDecrease,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
@@ -209,7 +209,10 @@ async function storeBuild(
   const currentDomain = dnd5eEntityDbToDomain(locked.entity);
   const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
   const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
-  const build = normalizePcBuildOverrides(pcReconcileSpellGrants(locked.row.build, resolved), entity, locked.row.build);
+  // A selected formula whose last owner the save dropped at any stage (a displaced pick, a refresh) goes with it, unless the
+  // final build grants it again (catalog-vitals 02-R2).
+  const settledArmor = pcWithoutLostArmorFormula(locked.row.build, resolved);
+  const build = normalizePcBuildOverrides(pcReconcileSpellGrants(locked.row.build, settledArmor), entity, locked.row.build);
   const issues = validatePcBuild(build);
   if (issues.length > 0) {
     throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));
