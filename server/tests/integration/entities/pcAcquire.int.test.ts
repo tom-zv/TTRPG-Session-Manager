@@ -1018,6 +1018,32 @@ describe('a partial background retake judges each contribution (Q39, 02-R20–R2
   const expertOpen = (option: PcCatalogOptionDetail, sheet: PcSheet) => resolveAcquirePlan(option, { build: sheet.build, entity: sheet.entity, characterLevel: 1 })
     .lines.some(line => line.key === `${option.id}:training:choice.expert` && line.unticked === 'choice');
 
+  test('a background that shared Lute can relinquish it after the first owner leaves, without claiming a later manual Lute', async () => {
+    const made = await setup();
+    const first = await made.detail((await made.create({ kind: 'species', name: 'Songbird', description: 'Plays.',
+      metadata: { proficiencies: [{ kind: 'tool', value: 'lute', label: 'Lute', grantId: 'instrument' }] } })).id);
+    const option = await busker(made);
+    const blank = await made.read();
+    const trained = await acquire(made, first, blank, { ...blank.build, species: pcBuildOrigin(first) });
+    const both = await take(made, option, trained, { expert: drum });
+    expect(tools(both)).toEqual(['Drum', 'Lute']);
+    expect(await marks(made)).toContain('share.lute=tool:lute');
+    const last = await clear(made, 'species', first, option);
+    expect(tools(last)).toEqual(['Drum', 'Lute']);
+
+    const released = await cleared(made, last, { training: { ...last.build.training, tools: ['Drum'] }, toolExpertise: ['Drum'] });
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'prior.training:tool.lute']);
+    expect(released.build.background?.choices).toEqual(both.build.background?.choices);
+    expect(released.build.toolExpertise).toEqual(['Drum']);
+    expect(tools(released)).toEqual(['Drum']);
+    const manual = await edit(made, released, { training: { ...released.build.training, tools: ['Drum', 'Lute'] } });
+    expect(tools(manual)).toEqual(['Drum', 'Lute']);
+    const after = await clear(made, 'background', option);
+    expect(tools(after)).toEqual(['Lute']);
+    expect(after.build.toolExpertise).toBeUndefined();
+    expect(after.entity.abilityScores).toEqual(blank.entity.abilityScores);
+  });
+
   test('02-R20: a released typed instrument leaves its answer mark and reopens it, the note stays, and a Drum set by hand later stays', async () => {
     const made = await setup();
     const option = await busker(made);
