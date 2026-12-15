@@ -9,13 +9,14 @@ import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "s
 import { Button } from "src/components/Button/Button.js";
 import { capitalize } from "src/utils/text.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
+import { eligibilityDraft, usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import {
   acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
 } from "../features/acquireDraft.js";
 import { addFeature, catalogOrigin, catalogParagraphs, newLocalId, removeFeature, sameJson } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
+import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import {
@@ -407,7 +408,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
             {row.workspace}
             {decision && catalog && (outside ? (
               <p className={styles.inlineGroup}>
-                <span className={styles.muted}>{`Outside the list: ${outside.name}`}</span>
+                <span className={styles.muted}>{`Outside the list: ${outside.name}`}<PendingOptionTag eligibility={eligibilityDraft(preview.build)} picks={[{ key: outside.feature.id, label: outside.name, catalogId: outside.optionId }]} /></span>
                 <Button size="sm" variant="ghost" aria-label={`Reset to standard for ${choice.label}`} onClick={() => update({ outside: without(state.outside) })}>Reset to standard</Button>
               </p>
             ) : (
@@ -783,6 +784,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
           presentation="modal"
           title={`Pick outside this list: ${outsidePick.label}`}
           filter={{ kind: "feat" }}
+          assignment={eligibilityDraft(preview.build)}
           onClose={() => setOutsidePick(null)}
           onPick={option => {
             const { decision, label } = outsidePick;

@@ -9,7 +9,7 @@ import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValid
 import { DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, isBound, usePcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
+import { eligibilityDraft, usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { subclassLevel as subclassArrives } from "../../options/editor/classTableModel.js";
 import { CommandNote } from "../CommandNote.js";
 import {
@@ -20,6 +20,7 @@ import { blankHint } from "../build/blankHint.js";
 import type { ChoiceDraft } from "../features/ChoiceFields.js";
 import { addFeature, catalogOrigin, catalogParagraphs, newLocalId } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
+import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import { asiFeatId, asiFeatOf, choiceNoted, heldItems, isOriginFeature, originChoiceAnswered, withHeldAnswers } from "../build/buildStatus.js";
@@ -408,6 +409,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       title={outsidePicker ? `Pick another ${outsidePicker.kind === "feat" ? "feat" : "option"}: ${outsidePicker.label}` : picker === "feat" ? "Choose a feat" : picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Take this level in another class"}
       filter={outsidePicker ? { kind: outsidePicker.kind === "feat" ? "feat" : undefined } : picker === "feat" ? { kind: "feat" } : picker === "subclass" ? { kind: "subclass", parentId: chosen?.origin.catalogId } : { kind: "class" }}
       excludeIds={picker === "class" ? heldCatalogIds : undefined}
+      // Independent additions are judged on the pending build; class and subclass browsing stay unassigned.
+      assignment={outsidePicker || picker === "feat" ? eligibilityDraft(preview.build) : undefined}
       onClose={closePicker}
       onPick={option => {
         if (outsidePicker) {
@@ -477,7 +480,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
         ...row, state: "done", answer: `${outside.name} (outside the list)`,
         workspace: (
           <div className={styles.another}>
-            <p className={styles.muted}>{outside.name} is taken from outside this list.</p>
+            <p className={styles.muted}>{outside.name} is taken from outside this list.<PendingOptionTag eligibility={eligibilityDraft(preview.build)} picks={[{ key: outside.feature.id, label: outside.name, catalogId: outside.optionId }]} /></p>
             <Button size="sm" variant="ghost" onClick={() => set({ outside: Object.fromEntries(Object.entries(state.outside ?? {}).filter(([key]) => key !== decision)) })}>
               Reset to standard
             </Button>
@@ -665,6 +668,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       <>
         {catalog && <Button size="sm" variant="secondary" onClick={() => openPicker("feat")}>{levelFeat ? "Change…" : "Choose…"}</Button>}
         {state.feat !== undefined && <Button size="sm" variant="ghost" onClick={() => set({ feat: undefined })}>{`Use ${asi.feat.name}`}</Button>}
+        {state.feat?.kind === "picked" && levelFeat?.source.catalogId !== undefined && (
+          <PendingOptionTag eligibility={eligibilityDraft(preview.build)} picks={[{ key: levelFeat.id, label: levelFeat.name, catalogId: levelFeat.source.catalogId }]} />
+        )}
       </>
     ),
     workspace: inWorkspace("feat"),

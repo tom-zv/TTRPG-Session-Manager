@@ -1074,3 +1074,51 @@ test("a feature without a surviving placement or class has its open choice count
   expect(screen.getAllByText("1 open").some(label => !label.closest("nav"))).toBe(true);
   expect(screen.getByRole("button", { name: /Choose rune/ })).toBeVisible();
 });
+
+describe("07: independent feat picks are judged on the pending build", () => {
+  const ASI = { feature: 215, feat: 302, other: 303 } as const;
+  const identity = ({ id, kind, name, source, origin }: PcCatalogOptionDetail) => ({ id, kind, name, source, origin });
+  const asiFeat: PcCatalogOptionDetail = {
+    id: ASI.feat, kind: "feat", name: "Ability Score Improvement", source: "IRONVALE", origin: "homebrew", revision: 1, families: ["G"],
+    sections: [{ text: "Increase one ability score by 2." }], metadata: {}, references: [], choices: [],
+  };
+  const tough: PcCatalogOptionDetail = { ...asiFeat, id: ASI.other, name: "Tough", sections: [{ text: "Tough." }] };
+  const asiFeature: PcCatalogOptionDetail = {
+    id: ASI.feature, kind: "classFeature", name: "Ability Score Improvement", source: "IRONVALE", origin: "homebrew", level: 4, revision: 1,
+    sections: [{ text: "You gain the Ability Score Improvement feat." }], metadata: {}, choices: [],
+    references: [{ relation: "mention", option: identity(asiFeat) }],
+  };
+  const asiClass: PcCatalogOptionDetail = {
+    ...runeguard,
+    references: [
+      { relation: "progression", option: identity(runeSight), level: 1 },
+      { relation: "progression", option: identity(runeWard), level: 3 },
+      { relation: "progression", option: identity(asiFeature), level: 4 },
+    ],
+  };
+
+  test("the ASI feat picker assigns the pending level without a choice binding, and the picked feat shows the pending tag", async () => {
+    const user = userEvent.setup();
+    const options = [asiClass, runeSight, runeWard, asiFeature, asiFeat, tough];
+    const view = renderBuild({}, options);
+    const requests: Parameters<NonNullable<typeof view.catalog.adapter.useEligible>>[0][] = [];
+    view.catalog.adapter.useEligible = request => {
+      requests.push(request);
+      const rows = options.filter(option => option.kind === "feat" && (!request.ids || request.ids.includes(option.id)));
+      return { status: "ready", retry: () => {}, data: {
+        rows, offset: 0, limit: 25, total: rows.length, unmetHidden: false, unmetIds: request.ids?.includes(ASI.other) ? [ASI.other] : [],
+      } };
+    };
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 4" }));
+    await user.click(within(stop.getByRole("listitem", { name: "Choose a feat" })).getByRole("button", { name: "Change…" }));
+    const picker = within((await stop.findAllByRole("region", { name: "Choose a feat" })).at(-1)!);
+    await user.click(await picker.findByRole("option", { name: /^Tough\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Tough" }));
+    expect(await stop.findByText(/Prerequisite not met/)).toBeVisible();
+    // The picker's own list read (a kind, no IDs) carries the pending level.
+    const assigned = requests.filter(request => request.kind === "feat" && !request.ids && request.classes.some(entry => entry.level === 4));
+    expect(assigned.length).toBeGreaterThan(0);
+    expect(assigned.every(request => request.choice === undefined)).toBe(true);
+  });
+});
