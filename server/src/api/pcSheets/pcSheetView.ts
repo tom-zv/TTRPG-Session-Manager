@@ -7,6 +7,7 @@ import type {
 import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { pcAsideOf, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
@@ -82,24 +83,26 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
  * walking-relative speed; 08-R1). The server calculates from the locked build, so the viewer's sheet reports the same
  * totals. Saved back unchanged, the stored origin is restored; a typed origin keeps no mark (`BuildResolver`).
  */
-function hiddenOrigin(origin: PcOrigin): PcOrigin {
+function hiddenOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
   const kept = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_EFFECT_MARK));
+  const group = origin.catalogId !== undefined && scope.vitalGroups.get(origin.catalogId);
+  if (group && kept.some(mark => mark.startsWith("effect.hp=") || mark.startsWith("effect.armorBonus="))) kept.push(group);
   return kept.length > 0 ? { ...typedOrigin(origin), applied: kept } : typedOrigin(origin);
 }
 
 /** An origin as the viewer may read it: a hidden link goes. */
-function redactOrigin(origin: PcOrigin, scope: LinkScope): PcOrigin {
-  return origin.catalogId === undefined || scope.options.has(origin.catalogId) ? origin : hiddenOrigin(origin);
+function redactOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
+  return origin.catalogId === undefined || scope.options.has(origin.catalogId) ? origin : hiddenOrigin(origin, scope);
 }
 
 /**
  * A class, subclass, species or background as the viewer may read it: a hidden one keeps its stored answers, each answer's
  * hidden link gone (10-r7), and a package pick set aside for a target the viewer cannot read leaves no mark (17-R1–R3).
  */
-function redactBuildOrigin(origin: PcBuildOrigin, scope: LinkScope): PcBuildOrigin {
+function redactBuildOrigin(origin: PcBuildOrigin, scope: RedactionScope): PcBuildOrigin {
   if (origin.catalogId === undefined) return origin;
   const choices = origin.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) }));
-  if (!scope.options.has(origin.catalogId)) return { ...hiddenOrigin(origin), choices };
+  if (!scope.options.has(origin.catalogId)) return { ...hiddenOrigin(origin, scope), choices };
   const applied = origin.applied?.filter(mark => {
     const aside = pcAsideOf(mark);
     return !aside || scope.options.has(aside.id);
@@ -139,7 +142,21 @@ export function redactSelection(selection: PcFeatureChoiceSelection, scope: Link
   return redacted;
 }
 
-function redactBuild(build: PcBuild, scope: LinkScope): PcBuild {
+interface RedactionScope extends LinkScope {
+  vitalGroups: ReadonlyMap<number, string>;
+}
+
+function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
+  // Keep every copy's marks for previews that remove the first copy. Only the equality
+  // of duplicate grants matters, so number them locally before stripping their links.
+  const seen = new Set<number>();
+  const vitalGroups = new Map<number, string>();
+  for (const { origin: { catalogId } } of pcEffectOwners(build)) {
+    if (catalogId === undefined || links.options.has(catalogId)) continue;
+    if (seen.has(catalogId) && !vitalGroups.has(catalogId)) vitalGroups.set(catalogId, PC_VITAL_GROUP_MARK + vitalGroups.size);
+    seen.add(catalogId);
+  }
+  const scope = { ...links, vitalGroups };
   return {
     ...build,
     classes: build.classes.map(entry => ({

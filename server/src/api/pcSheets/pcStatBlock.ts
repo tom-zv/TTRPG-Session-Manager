@@ -6,7 +6,8 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
-import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { pcDerivedSize, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_BUILD_ENTITY_FIELDS } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import {
   calculatePcSheet, initialPcPlayState, validatePcBuild, PC_LIMITS, PC_SKILL_ABILITIES,
@@ -58,8 +59,14 @@ export function normalizePcBuildOverrides(
 ): PcBuild {
   const legacySkills = standardTotals(entity.skills, SKILLS);
   const legacySaves = standardTotals(entity.saves, ABILITY_KEYS);
+  // A selected formula opts into derivation. Persist that choice so losing its last owner
+  // cannot turn the last written AC into a manual override when the selection is cleared.
+  const { armor } = build;
+  const deriving = armor.manual === undefined && armor.selectedId !== undefined
+    && !armor.options.some(option => option.id === armor.selectedId);
   return {
     ...build,
+    armor: deriving ? { ...armor, manual: null } : armor,
     skills: explicitTotals(build.skills, SKILLS, key => stored ? stored.skills[key]?.totalOverride : legacySkills.get(key)),
     saves: explicitTotals(build.saves, ABILITY_KEYS, key => stored ? stored.saves[key]?.totalOverride : legacySaves.get(key)),
     passivePerceptionOverride: build.passivePerceptionOverride !== undefined
@@ -81,12 +88,14 @@ function statTotals<K extends string>(totals: Record<K, PcCalculatedModifier>, k
 
 /** The stat-block values a build writes through (custom legacy skill/save keys are kept). */
 export function pcStatBlockFields(build: PcBuild, calculated: PcCalculatedSheet) {
+  const size = pcDerivedSize(build, calculated.level);
   return {
     languages: [...build.training.languages],
     ...(build.story.alignment !== undefined ? { alignment: build.story.alignment } : {}),
     skills: statTotals(calculated.skills, SKILLS, calculated.customSkills),
     saves: statTotals(calculated.saves, ABILITY_KEYS, calculated.customSaves),
     ac: calculated.ac.total,
+    ...(size !== undefined ? { size } : {}),
     passivePerception: calculated.passivePerception.total,
   } satisfies UpdateEntityRequest;
 }
@@ -102,10 +111,13 @@ export async function syncPcStatBlock(connection: PoolConnection, entityId: numb
   const stored = await readEntity(connection, entityId);
   if (!stored || stored.role !== "pc") return;
   const entity = dnd5eEntityDbToDomain(stored);
-  const { ac, skills, saves, passivePerception } =
+  const { ac, skills, saves, passivePerception, size } =
     pcStatBlockFields(build, calculatePcSheet(entity, build, play ?? initialPcPlayState(), rows));
-  const current = { ac: entity.ac, skills: entity.skills ?? {}, saves: entity.saves ?? {}, passivePerception: entity.passivePerception };
-  const next = { ac, skills, saves, passivePerception };
+  const current = {
+    ac: entity.ac, skills: entity.skills ?? {}, saves: entity.saves ?? {}, passivePerception: entity.passivePerception,
+    size: size === undefined ? undefined : entity.size,
+  };
+  const next = { ac, skills, saves, passivePerception, size };
   if (!samePcJson(current, next)) await updateEntity(connection, entityId, dnd5eEntityToWriteDb(next));
 }
 
@@ -191,6 +203,11 @@ export async function syncPcBuildWithTemplateWrite(
     if (data.skills !== undefined) adoptLegacyTotals(edited.skills, data.skills, before.skills, calculated.skills, SKILLS);
     if (data.saves !== undefined) adoptLegacyTotals<PcAbility>(edited.saves, data.saves, before.saves, calculated.saves, ABILITY_KEYS);
     if (data.ac !== undefined && data.ac !== before.ac && data.ac !== calculated.ac.total) edited.armor = { ...edited.armor, manual: data.ac };
+    if (data.size !== undefined && data.size !== before.size && pcVitalEffects(edited).size) {
+      const size = PLAYER_CHARACTER_SIZES.find(candidate => candidate === data.size);
+      if (!size) throw new ValidationError("Invalid entity data.", [{ path: "size", message: "Invalid character size." }]);
+      edited.sizeOverride = size;
+    }
     if (data.passive_perception !== undefined && data.passive_perception !== (before.passivePerception ?? null)
       && data.passive_perception !== calculated.passivePerception.total) {
       edited.passivePerceptionOverride = data.passive_perception;
@@ -218,6 +235,7 @@ export async function syncPcBuildWithTemplateWrite(
       skills: fields.skills,
       saves: fields.saves,
       ac: fields.ac,
+      ...(fields.size !== undefined ? { size: fields.size } : {}),
       passive_perception: fields.passivePerception,
     };
   }

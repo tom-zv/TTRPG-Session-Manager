@@ -5,10 +5,12 @@ import type { DnD5eIdentifiedInventory } from 'shared/domain/encounters/dnd5e/in
 import type { Item, ItemInput } from 'shared/domain/dnd5e/item.js';
 import type { Spell, SpellCreateRequest } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import type { PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import campaignService from 'src/api/campaigns/campaignService.js';
 import { setPcAuthorityReader } from 'src/api/pcSheets/pcSheetAccess.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { calculatePcSheet } from 'shared/domain/encounters/dnd5e/pcSheet.js';
+import { PC_ARMOR_FORMULAS } from 'shared/domain/encounters/dnd5e/pcVitals.js';
 import { resolveAcquirePlan, withoutPcBackgroundCustom } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
@@ -162,6 +164,126 @@ describe('who can read and write a character sheet', () => {
     await command(owner.token, spend).expect(404);
     await read(gm.token);
     expect(await sheetRow(id)).toEqual(stored);
+  });
+});
+
+describe('catalog vitals in the sheet and stat block', () => {
+  test('hidden duplicate grants count once for both viewers and in a preview removing either copy', async () => {
+    const { gm, owner, read, saveBuild, id } = await setup();
+    const metadata = {
+      hitPointBonus: { by: 'level', amount: 2 }, armorBonus: { when: 'always', amount: 1 },
+      armorFormulas: [PC_ARMOR_FORMULAS.barbarian],
+    };
+    const first = await catalogOption('feat', 'Hardy', { metadata });
+    const other = await catalogOption('feat', 'Stout', { metadata });
+    const build: PcBuild = {
+      ...wizard((await read()).build), armor: { options: [], manual: null },
+      features: [feature('a', first), feature('b', first), feature('c', other)],
+    };
+    await saveBuild(gm.token, { expectedRevision: 0, build }).expect(200);
+    await dnd5ePool.execute('UPDATE dnd5e.pc_catalog_options SET is_hidden = 1 WHERE id IN (?, ?)', [first, other]);
+    const full = await read(gm.token);
+    const player = await read();
+    expect(full.build.features.map(entry => entry.source.catalogId)).toEqual([first, first, other]);
+    expect(JSON.stringify(player.build)).not.toMatch(/catalogId|catalogRevision/);
+    expect(player.featureCatalog).toBeUndefined();
+    for (const sheet of [full, player]) {
+      expect(sheet.calculated.hp.bonus).toBe(12);
+      expect(sheet.calculated.ac).toMatchObject({ total: 14, formulas: [{ total: 15 }] });
+      const preview = (features: PcFeature[]) => calculatePcSheet(sheet.entity, { ...sheet.build, features }, sheet.play);
+      const [a, b, c] = sheet.build.features;
+      for (const kept of [[a, b, c], [a, c], [b, c]]) {
+        expect(preview(kept)).toMatchObject({ hp: { bonus: 12 }, ac: { total: 14, formulas: [{ total: 15 }] } });
+      }
+      expect(preview([a, b])).toMatchObject({ hp: { bonus: 6 }, ac: { total: 13, formulas: [{ total: 14 }] } });
+    }
+    const before = await storedBuild(id);
+    await saveBuild(owner.token, { expectedRevision: player.revisions.build, build: player.build }).expect(200);
+    expect(await storedBuild(id)).toEqual(before);
+  });
+
+  test('switching from a typed shield saves the previewed AC, and inventory changes refresh AC without a build write', async () => {
+    const { http, gm, owner, read, saveBuild, legacy, replaceInventory, inventory } = await setup();
+    const { barbarian, monk } = PC_ARMOR_FORMULAS;
+    const grant = await catalogOption('feat', 'Training', { metadata: { armorFormulas: [barbarian, monk] } });
+    const typed = 'typed' as PcArmorId;
+    const initial = await read();
+    const build: PcBuild = {
+      ...initial.build, features: [feature('training', grant)],
+      armor: { selectedId: typed, options: [{ id: typed, label: 'Shield', base: 10, ability: 'dex', shieldBonus: 2 }] },
+    };
+    const entity = { abilityScores: { ...initial.entity.abilityScores, con: 16, wis: 18 } };
+    await saveBuild(owner.token, { expectedRevision: 0, build, entity }).expect(200);
+    expect((await read()).calculated.ac).toMatchObject({
+      total: 14, formulas: [{ id: barbarian.id, eligible: true, total: 15 }, { id: monk.id, eligible: true, total: 16 }],
+    });
+    const select = async (selectedId: PcArmorId, total: number) => {
+      const { build, revisions } = await read();
+      await saveBuild(owner.token, { expectedRevision: revisions.build, build: { ...build, armor: { ...build.armor, selectedId } } }).expect(200);
+      const sheet = await read();
+      expect(sheet.calculated.ac).toMatchObject({ total, selectedId });
+      expect((await legacy()).ac).toBe(total);
+      return sheet.revisions.build;
+    };
+    await select(monk.id, 16);
+    await select(typed, 14);
+    const revision = await select(barbarian.id, 15);
+    const shield = ((await asToken(http.post('/api/dnd5e/items'), gm.token).send({
+      placement: { campaignIds: null, hidden: false }, name: 'Oak Shield', source: 'HB', category: 'shield', rarity: 'common',
+      requiresAttunement: false, aliases: [], details: { effects: [{ kind: 'armorClass', mode: 'bonus', value: 2 }] },
+    } satisfies ItemInput & { placement: unknown }).expect(201)).body as { item: Item }).item;
+    await replaceInventory([{ name: shield.name, itemId: shield.id, quantity: 1 }]);
+    const [row] = (await inventory()).items;
+    for (const [equipped, total] of [[true, 17], [false, 15]] as const) {
+      await replaceInventory([{ ...row, equipped }]);
+      const sheet = await read();
+      expect(sheet.revisions.build).toBe(revision);
+      expect(sheet.calculated.ac).toMatchObject({ total, selectedId: barbarian.id, formulas: [{ total }, { eligible: !equipped }] });
+      expect((await legacy()).ac).toBe(total);
+    }
+    const selected = await read();
+    await saveBuild(owner.token, { expectedRevision: revision, build: { ...selected.build, features: [] } }).expect(200);
+    const removed = await read();
+    expect(removed.build.armor.selectedId).toBeUndefined();
+    expect(removed.calculated.ac.total).toBe(12);
+    expect((await legacy()).ac).toBe(12);
+  });
+
+  test('a typed AC and ordinary size survive a build save, then Verdan writes through and respects a GM correction', async () => {
+    const { gm, read, legacy, saveBuild, editStatBlock, id, replaceInventory } = await setup();
+    await editStatBlock({ ac: 18, size: 'tiny' }).expect(200);
+    const species = await catalogOption('species', 'Verdan', {
+      metadata: { sizeByLevel: [{ level: 1, size: 'small' }, { level: 5, size: 'medium' }] },
+    });
+    const grant = await catalogOption('feat', 'Training', { metadata: { armorFormulas: [PC_ARMOR_FORMULAS.monk] } });
+    const save = async (level: number, change: Partial<PcBuild>, size: string) => {
+      const { build, revisions } = await read();
+      const next = { ...wizard(build, level), ...change };
+      await saveBuild(gm.token, { expectedRevision: revisions.build, build: next }).expect(200);
+      expect((await read()).calculated).toMatchObject({ size, ac: { total: 18, manual: 18 } });
+      expect(await legacy()).toMatchObject({ ac: 18, size });
+    };
+    await save(4, { features: [feature('training', grant)] }, 'tiny');
+    await save(4, { species: { name: 'Verdan', catalogId: species, choices: [] } }, 'small');
+    // Only size is stale. The next inventory write must still repair the stat block.
+    const revision = (await read()).revisions.build;
+    await dnd5ePool.execute("UPDATE dnd5e.entities SET size = 'medium' WHERE id = ?", [id]);
+    await replaceInventory([{ name: 'Rope', quantity: 1 }]);
+    expect((await legacy()).size).toBe('small');
+    expect((await read()).revisions.build).toBe(revision);
+    await editStatBlock({ size: 'small' }).expect(200);
+    expect((await read()).build.sizeOverride).toBeUndefined();
+    await save(5, {}, 'medium');
+    await save(4, {}, 'small');
+    await editStatBlock({ size: 'large' }).expect(200);
+    expect((await read()).build.sizeOverride).toBe('large');
+    await save(5, {}, 'large');
+    await save(5, { sizeOverride: null }, 'medium');
+    await save(5, { sizeOverride: 'medium' }, 'medium');
+    await save(4, {}, 'medium');
+    await save(4, { sizeOverride: null }, 'small');
+    await save(5, {}, 'medium');
+    await save(4, { species: { name: 'Human' } }, 'medium');
   });
 });
 

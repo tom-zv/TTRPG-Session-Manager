@@ -91,12 +91,15 @@ function sizeByLevel(value: string): SizeByLevel | undefined {
   return sizes;
 }
 
+/** A response-local group for copies of a hidden grant. Never a catalog ID or a stored mark. */
+export const PC_VITAL_GROUP_MARK = "effect.vitalGroup=";
+
 export function pcVitalEffects(build: PcBuild, owners = pcEffectOwners(build)): PcVitalEffects {
   const effects: PcVitalEffects = {};
-  const creditedHp = new Set<number | PcOrigin>();
-  const creditedArmor = new Set<number | PcOrigin>();
+  const creditedHp = new Set<number | string | PcOrigin>();
+  const creditedArmor = new Set<number | string | PcOrigin>();
   for (const { origin, classId, classGranted } of owners) {
-    const identity = origin.catalogId ?? origin;
+    const identity = origin.catalogId ?? origin.applied?.find(mark => mark.startsWith(PC_VITAL_GROUP_MARK)) ?? origin;
     for (const mark of origin.applied ?? []) {
       if (mark.startsWith("effect.hp=")) {
         const bonus = hitPointBonus(mark.slice("effect.hp=".length));
