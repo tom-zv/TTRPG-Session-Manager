@@ -184,6 +184,21 @@ describe("PC option import planning", () => {
     expect(conflict.invalid).toContainEqual(expect.objectContaining({ label: "feat:rites|hb", message: expect.stringContaining("daily") }));
   });
 
+  test("unsupported spell payments stay manual without losing a supported sibling", () => {
+    const innate = { _: {
+      rest: { 1: ["shield"] }, resource: { 2: [{ choose: "level=2" }] }, ritual: ["identify"], daily: { 1: ["jump"] },
+    } };
+    const { rows, unsupported } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [{ name: "Rites", source: "HB", additionalSpells: [{ innate }] }] },
+    }, createSourceFilter({ only: ["HB"] }));
+    const { metadata, choices } = byName(rows, "Rites").content;
+    expect(metadata.spellSuggestions).toMatchObject([{ name: "jump", spellGrant: { daily: { uses: 1 } } }]);
+    expect(choices).toEqual([]);
+    for (const key of ["rest", "resource", "ritual"]) {
+      expect(unsupported).toContainEqual(expect.objectContaining({ label: "feat:rites|hb", message: expect.stringContaining(key) }));
+    }
+  });
+
   test("a class gate never becomes an immediate grant, and malformed daily data never grants a use", () => {
     const caster = { name: "Caller", source: "HB", additionalSpells: [{ innate: {
       3: { daily: { 1: ["shield"], 0: ["slow"], "101e": ["blur"], pb: ["jump"] } },

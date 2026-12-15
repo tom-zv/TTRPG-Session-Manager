@@ -25,6 +25,10 @@ export function* spellEntries(
     for (const [index, child] of value.entries()) yield* spellEntries(child, unsupported, `${path}-${index + 1}`, daily);
   } else if (isRecord(value)) {
     for (const [key, child] of Object.entries(value)) {
+      if (key === "rest" || key === "resource" || key === "ritual") {
+        unsupported(`Unsupported spell payment: ${key}.`);
+        continue;
+      }
       if (key !== "daily") {
         yield* spellEntries(child, unsupported, `${path}-${key}`, daily);
         continue;
