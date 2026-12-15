@@ -313,7 +313,9 @@ export function NoteView({
     const field = editorField();
     returnPassage.current = { path, passage: field ? textareaPassage(field) : null };
     updateEdit(current => current?.id === editId ? null : current);
-    if (bodyRef.current?.contains(document.activeElement) || commandsSlot?.contains(document.activeElement)) {
+    // Focus lost while a save ran (the disabled Save and view button drops it to BODY) comes back too.
+    const active = document.activeElement;
+    if (!active || active === document.body || bodyRef.current?.contains(active) || commandsSlot?.contains(active)) {
       titleRef.current?.focus();
     }
   };

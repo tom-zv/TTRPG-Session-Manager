@@ -29,6 +29,8 @@ function vault(content: string) {
     file: { path, content, hash: "hash-1" } as NoteDTO,
     saves: [] as Save[],
     refuse: undefined as undefined | (() => HttpResponse<never> | Response | Promise<Response>),
+    /** Holds each PUT until it settles, so a save stays in flight. */
+    hold: undefined as undefined | Promise<void>,
   };
   server.use(
     http.get("/api/notes/note", () => json(state.file)),
@@ -39,6 +41,7 @@ function vault(content: string) {
         ifMatch: request.headers.get("If-Match"),
         body,
       });
+      await state.hold;
       if (state.refuse) return state.refuse();
       state.file = { path, content: body, hash: `hash-${state.saves.length + 1}` };
       return json(state.file);
@@ -576,13 +579,13 @@ function fakeNoteLayout(place: Place = oneColumn) {
 }
 
 async function renderLongNote(props: { twoColumns?: boolean } = {}) {
-  vault(longNote);
+  const state = vault(longNote);
   const view = (visible: boolean) => (
     <NoteView path={path} notePaths={[path]} assetPaths={[]} isVisible={visible} onToggleColumns={() => undefined} {...props} />
   );
   const rendered = renderWithProviders(view(true), { route: "/notes", user: testUser() });
   await screen.findByRole("heading", { name: "Round two" });
-  return { setVisible: (visible: boolean) => rendered.rerender(view(visible)) };
+  return { vault: state, setVisible: (visible: boolean) => rendered.rerender(view(visible)) };
 }
 
 /** Presses Edit from the keyboard, which leaves the page's text selection alone. */
@@ -644,6 +647,52 @@ test("Closing the editor from a header command returns focus to the note heading
   await user.keyboard("{Enter}");
 
   expect(screen.getByRole("heading", { level: 2, name: "Session" })).toHaveFocus();
+});
+
+test.each(["pointer", "keyboard"] as const)("Save and view by %s returns focus to the note heading once the save has finished.", async method => {
+  const user = userEvent.setup();
+  fakeNoteLayout();
+  const { vault: state } = await renderLongNote();
+  const text = await editFromKeyboard(user);
+  await user.type(text, " more");
+  let release = () => undefined as void;
+  state.hold = new Promise<void>(resolve => { release = resolve; });
+
+  const saveAndView = screen.getByRole("button", { name: "Save and view" });
+  if (method === "pointer") await user.click(saveAndView);
+  else {
+    saveAndView.focus();
+    await user.keyboard("{Enter}");
+  }
+  // The button is disabled while the save runs. Browsers drop focus from a control that becomes disabled; jsdom does not.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save and view" })).toBeDisabled());
+  (document.activeElement as HTMLElement).blur();
+  expect(document.body).toHaveFocus();
+  release();
+
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
+  expect(screen.getByRole("heading", { level: 2, name: "Session" })).toHaveFocus();
+});
+
+test("Save and view leaves focus alone when the GM moved it elsewhere during the save.", async () => {
+  const user = userEvent.setup();
+  fakeNoteLayout();
+  const { vault: state } = await renderLongNote();
+  const text = await editFromKeyboard(user);
+  await user.type(text, " more");
+  let release = () => undefined as void;
+  state.hold = new Promise<void>(resolve => { release = resolve; });
+  const other = document.createElement("button");
+  document.body.append(other);
+
+  await user.click(screen.getByRole("button", { name: "Save and view" }));
+  (document.activeElement as HTMLElement).blur();
+  other.focus();
+  release();
+
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
+  expect(other).toHaveFocus();
+  other.remove();
 });
 
 test("Closing a restored missing note does not carry its editor passage onto the next note.", async () => {
