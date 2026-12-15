@@ -8,7 +8,7 @@ import {
   pcReconcileSpellGrants, pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcPriorRanks, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutFeature, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
-import { pcSpellMarks } from "./pcSpellGrants.js";
+import { pcExcessPreparations, pcSpellMarks } from "./pcSpellGrants.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
 import { calculatePcSheet, PC_LIMITS, pcEffectMark, pcGrantedEffects } from "./pcSheet.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "./playerCharacter.js";
@@ -1217,21 +1217,24 @@ function settle(draft: Draft): ChangePlan {
   const ids = <T extends { id: string }>(list: readonly T[]) => new Set(list.map(entry => entry.id));
   const spellsOf = (of: PcBuild) => of.spellSources.flatMap(source => source.spells);
   const [featureIds, poolIds, sourceIds, spellIds] = [ids(build.features), ids(build.pools), ids(build.spellSources), ids(spellsOf(build))];
+  // Play state is not this plan's to write: it names what the change leaves without meaning.
+  const sheetBefore = calculatePcSheet(input.entity, before, input.play);
+  const sheetAfter = calculatePcSheet({ ...input.entity, abilityScores: draft.scores }, build, input.play);
+  const [poolsBefore, poolsAfter] = [new Set(sheetBefore.pools.map(pool => pool.id)), new Set(sheetAfter.pools.map(pool => pool.id))];
+  const spellsBefore = ids(spellsOf(before));
+  // A class that loses levels gives back its newest preparations above the lowered limit (Q69); the save does the same.
+  const unprepared = pcExcessPreparations({ build: before, calculated: () => sheetBefore }, { build, calculated: sheetAfter },
+    input.play.preparedSpellIds.filter(id => spellIds.has(id)));
   const removes: PcChangeRemoval[] = [
     ...before.features.filter(entry => !featureIds.has(entry.id)).map(entry => ({ what: "feature" as const, id: entry.id, label: entry.name })),
     ...before.pools.filter(entry => !poolIds.has(entry.id)).map(entry => ({ what: "pool" as const, id: entry.id, label: entry.label })),
     ...before.spellSources.filter(entry => !sourceIds.has(entry.id)).map(entry => ({ what: "spellSource" as const, id: entry.id, label: entry.origin.name })),
     ...spellsOf(before).filter(entry => !spellIds.has(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: entry.name })),
+    ...spellsOf(build).filter(entry => unprepared.includes(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: `${entry.name} (no longer prepared)` })),
     ...draft.increases, ...movement.removes, ...draft.lastRemoves,
   ];
-
-  // Play state is not this plan's to write: it names what the change leaves without meaning.
-  const poolsOf = (of: PcBuild, scores: PcChangeEntity["abilityScores"]) =>
-    new Set(calculatePcSheet({ ...input.entity, abilityScores: scores }, of, input.play).pools.map(pool => pool.id));
-  const [poolsBefore, poolsAfter] = [poolsOf(before, input.entity.abilityScores), poolsOf(build, draft.scores)];
-  const spellsBefore = ids(spellsOf(before));
   const drops = {
-    preparedSpellIds: input.play.preparedSpellIds.filter((id: PcSpellId) => spellsBefore.has(id) && !spellIds.has(id)),
+    preparedSpellIds: input.play.preparedSpellIds.filter((id: PcSpellId) => (spellsBefore.has(id) && !spellIds.has(id)) || unprepared.includes(id)),
     spentPoolIds: (Object.keys(input.play.spent) as PcPoolId[]).filter(id => (input.play.spent[id] ?? 0) > 0 && poolsBefore.has(id) && !poolsAfter.has(id)),
   };
   const moved = moveOutsidePicks(build, moves);

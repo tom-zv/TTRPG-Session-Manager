@@ -563,3 +563,35 @@ describe("a held feature's spell packages are read by ID (12)", () => {
     expect(screen.queryAllByRole("group", { name: /list/ })).toEqual([]);
   });
 });
+
+describe("Cold Caster's \"a different cantrip\" package (Q72)", () => {
+  const pkg = (id: string) => ({ groupId: "spell-package", alternativeId: id });
+  const different: PcCatalogChoice = {
+    kind: "spell", key: "spells-2-known-_-1", label: "Choose spells", count: 1, filter: { levels: [0], classes: ["Wizard"] },
+    mode: "known", branch: pkg("spells-2"), spellGrant: { groupId: "spells-2" },
+  };
+  // The pinned FRHoF conversion: package 1 names Ray of Frost, package 2 asks for a Wizard cantrip.
+  const coldCaster: PcCatalogOptionDetail = {
+    ...catalogOption({ id: 7100, kind: "feat", name: "Cold Caster", source: "FRHoF", origin: "imported" }),
+    metadata: {
+      groups: [{ id: "spell-package", label: "Spell package", alternatives: [{ id: "spells-1", label: "Spell package 1" }, { id: "spells-2", label: "Spell package 2" }] }],
+      spellGroups: [{ id: "spells-1", label: "Spell package 1", branch: pkg("spells-1") }, { id: "spells-2", label: "Spell package 2", branch: pkg("spells-2") }],
+      spellSuggestions: [{ name: "ray of frost", source: "xphb", group: "Spell package 1", mode: "known", spellGrant: { groupId: "spells-1" } }],
+    },
+    choices: [different],
+  };
+  const spells = [spellSummary(501, "Ray of Frost", 0, ["Sorcerer", "Wizard"]), spellSummary(502, "Fire Bolt", 0, ["Sorcerer", "Wizard"]),
+    spellSummary(503, "Mage Hand", 0, ["Wizard"])];
+
+  test("the alternative leaves out Ray of Frost and offers the other Wizard cantrips", async () => {
+    renderChooser(different, { owner: coldCaster, catalog: { spells } });
+    expect(await screen.findByRole("checkbox", { name: "Fire Bolt" })).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Mage Hand" })).toBeVisible();
+    expect(screen.queryByRole("checkbox", { name: "Ray of Frost" })).not.toBeInTheDocument();
+  });
+
+  test("without the named sibling package the same choice offers Ray of Frost", async () => {
+    renderChooser(different, { owner: { ...coldCaster, metadata: { ...coldCaster.metadata, spellSuggestions: [] } }, catalog: { spells } });
+    expect(await screen.findByRole("checkbox", { name: "Ray of Frost" })).toBeVisible();
+  });
+});

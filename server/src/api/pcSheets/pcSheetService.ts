@@ -18,7 +18,7 @@ import {
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
-import { pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { updateCoreEntity } from "../compendium/entities/entityModel.js";
@@ -203,9 +203,16 @@ async function storeBuild(
   }
 
   const lockedPlay = locked.row.play ?? initialPcPlayState();
-  const play = reconcilePcPlayState(build, lockedPlay);
+  const reconciled = reconcilePcPlayState(build, lockedPlay);
   const carried = await attachItemRules(connection, locked.inventory.items, inventoryViewer(viewer));
-  const calculated = calculatePcSheet(entity, build, play, carried);
+  const settled = calculatePcSheet(entity, build, reconciled, carried);
+  // A class that lost levels gives back the newest preparations above its lowered limit (Q69), as the change plan showed.
+  const stored = locked.row.build;
+  const unprepared = stored ? pcExcessPreparations(
+    { build: stored, calculated: () => calculatePcSheet(currentDomain, stored, lockedPlay, carried) }, { build, calculated: settled }, reconciled.preparedSpellIds,
+  ) : [];
+  const play = unprepared.length ? { ...reconciled, preparedSpellIds: reconciled.preparedSpellIds.filter(id => !unprepared.includes(id)) } : reconciled;
+  const calculated = play === reconciled ? settled : calculatePcSheet(entity, build, play, carried);
   const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated) });
   const currentHp = patch.hp !== undefined ? clampPcCurrentHp(locked.currentHp, patch.hp) : locked.currentHp;
   const currentDb = dnd5eEntityToWriteDb({ ...currentDomain, ...acquireEntity(currentDomain) }) as Record<string, unknown>;

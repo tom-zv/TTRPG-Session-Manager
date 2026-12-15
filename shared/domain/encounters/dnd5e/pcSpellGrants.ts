@@ -1,7 +1,7 @@
 import type { PcCatalogBranch, PcCatalogSpellGrant, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type {
-  PcBuild, PcBuildPatch, PcClass, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellId,
+  PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import { classCasting } from "./pcClassRules.js";
 
@@ -63,4 +63,30 @@ export function pcWithSpellPool(build: PcBuild, pool: PcPoolDefinition): PcBuild
   const pools = build.pools.some(entry => entry.id === pool.id)
     ? build.pools.map(entry => entry.id === pool.id ? pool : entry) : [...build.pools, pool];
   return { ...build, pools };
+}
+
+type PcPreparationState = { build: PcBuild; calculated: Pick<PcCalculatedSheet, "spellPreparation" | "spells"> };
+
+/**
+ * The preparations a change takes back because it lowers a class's preparation limit (owner decision Q69): when a
+ * class has fewer levels than before and its own spell source's limit falls below the spells it counts as prepared,
+ * that source's newest preparations go until it meets the limit. Newest is latest in `prepared`, the stored order a
+ * preparation is appended in. The spells stay in the book. Another source, an always-prepared or other uncounted
+ * spell, a known caster's list and a limit that did not fall are never touched. `before` is read only when a class
+ * lost a level. Change plans and the final write use this; reads, refreshes and score edits alone do not.
+ */
+export function pcExcessPreparations(before: { build: PcBuild; calculated: () => Pick<PcCalculatedSheet, "spellPreparation"> },
+  after: PcPreparationState, prepared: readonly PcSpellId[]): PcSpellId[] {
+  const lowered = after.build.classes.filter(entry => entry.level < (before.build.classes.find(was => was.id === entry.id)?.level ?? 0));
+  if (lowered.length === 0) return [];
+  const limits = before.calculated().spellPreparation;
+  return after.calculated.spellPreparation.flatMap(({ sourceId, limit, count, known }) => {
+    const source = after.build.spellSources.find(entry => entry.id === sourceId);
+    const was = limits.find(entry => entry.sourceId === sourceId)?.limit;
+    if (!source || source.featureId !== undefined || !lowered.some(entry => entry.id === source.classId)
+      || known || limit === undefined || was === undefined || limit >= was || count <= limit) return [];
+    const counted = new Set(after.calculated.spells.filter(spell => spell.sourceId === sourceId && spell.level > 0
+      && spell.prepared && spell.availability === "preparable").map(spell => spell.id));
+    return prepared.filter(id => counted.has(id)).slice(limit - count);
+  });
 }
