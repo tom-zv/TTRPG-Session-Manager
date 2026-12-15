@@ -715,7 +715,7 @@ describe("settling the owed catalog HP bonus (catalog-vitals 04)", () => {
     source: { name: "Tough", catalogId: 41, applied: ["effect.hp=level:2"] },
   };
   const dwarf: PcBuild = {
-    ...initialPcBuild(entity), classes: [fighter], species: { name: "Dwarf", catalogId: 40, applied: ["effect.hp=level:1"] }, hpCredit: 3,
+    ...initialPcBuild(entity), classes: [fighter], species: { name: "Dwarf", catalogId: 40, choices: [], applied: ["effect.hp=level:1"] }, hpCredit: 3,
   };
   const settle = (sheet: PcSheet) => applyPcSheetCommand(sheet, { kind: "settleMaxHp", expected: { build: sheet.revisions.build, play: sheet.revisions.play } });
   const sheetOf = (input: Partial<PcSheetInput>) => projection(["settleMaxHp"], { entity: { ...entity, hp: 31 }, build: { ...dwarf, features: [tough] }, ...input });
