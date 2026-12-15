@@ -648,7 +648,7 @@ describe("a replaced pick and the selected armor formula (catalog-vitals 02-R2)"
   const stillBody = feat(403, "Still Body", { armorFormulas: [PC_ARMOR_FORMULAS.monk] });
   const klass: PcCatalogOptionDetail = {
     id: 400, kind: "class", name: "Boonguard", source: "XPHB", origin: "imported", sections: [{ text: "Boonguard rules." }], metadata: {}, references: [],
-    choices: [{ key: "boons", label: "Boons", kind: "feat", count: 1, values: [] }],
+    choices: [{ key: "boons", label: "Boons", kind: "feat", count: 1, filter: { families: [] } }],
   };
   const pick = (target: PcCatalogOptionDetail) => ({ key: `new-${target.id}`, label: target.name, catalogId: target.id });
   const held: PcBuild = {
