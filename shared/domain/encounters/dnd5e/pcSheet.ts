@@ -12,8 +12,11 @@ import {
   overruleItemArmorClass, pcWornArmor, projectItemEffects, suggestedAttacks,
 } from "./pcItemEffects.js";
 import { reconcilePcLevels } from "./pcLevels.js";
-import { pcEffectOwners, pcVitalEffects, type PcVitalEffects } from "./pcVitals.js";
-import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
+import {
+  pcArmorBonus, pcArmorFormulas, pcDerivedSize, pcEffectOwners, pcFallbackArmorClass, pcHitPointBonus, pcOwedHitPoints, pcVitalEffects,
+  type PcVitalEffects,
+} from "./pcVitals.js";
+import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 
 export const PC_SHEET_VERSION = 1;
 export const PC_LIMITS = {
@@ -232,7 +235,7 @@ function deriveAttacks(
 }
 
 type LegacyEntity = Pick<DnD5eEntityDetails, "skills" | "saves" | "passivePerception" | "abilityScores" | "ac">
-  & Partial<Pick<DnD5eEntityDetails, "speeds" | "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities">>;
+  & Partial<Pick<DnD5eEntityDetails, "size" | "speeds" | "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities">>;
 
 function splitLegacyTotals(legacy: Record<string, string> | undefined, keys: readonly string[]) {
   const standard: Record<string, string> = {};
@@ -263,6 +266,7 @@ export function calculatePcSheet(
   const oldSkills = splitLegacyTotals(entity.skills, Object.keys(PC_SKILL_ABILITIES));
   const oldSaves = splitLegacyTotals(entity.saves, ABILITY_KEYS);
   const effects = pcGrantedEffects(build);
+  const bonus = pcHitPointBonus(build, build.classes, effects);
   const jack = pcJackOfAllTrades(build, effects);
   const totalFor = (ability: PcAbility, old: string | undefined, bonuses: PcItemBonus[], input?: PcModifierInput, rank?: PcRank, granted?: number) =>
     calculatePcModifier(ability, scores[ability], proficiency,
@@ -286,13 +290,18 @@ export function calculatePcSheet(
       + (option.shieldBonus ?? 0) + (option.adjustment ?? 0),
   }));
   const selectedArmor = options.find(option => option.id === build.armor.selectedId);
+  const formulas = pcArmorFormulas(build, items, modifiers, effects, selectedArmor || build.armor.manual != null ? undefined : itemModifiers);
+  const selectedFormula = selectedArmor ? undefined : formulas.find(entry => entry.id === build.armor.selectedId);
+  const selectedId = selectedArmor?.id ?? selectedFormula?.id;
   // Without an explicit null, the stat block's AC is a manual one. It also holds the last written total,
   // so adding item effects to it would add them again on every save.
-  const manual = build.armor.manual ?? (selectedArmor || build.armor.manual === null ? undefined : entity.ac);
+  const manual = build.armor.manual ?? (selectedId || build.armor.manual === null ? undefined : entity.ac);
   if (manual !== undefined) overruleItemArmorClass(itemModifiers);
   const ownShield = selectedArmor?.shieldBonus ?? 0;
-  const armorClass = manual
-    ?? itemArmorClass(itemModifiers, items, { base: (selectedArmor?.total ?? unarmored) - ownShield, shield: ownShield }, modifiers.dex);
+  // An ineligible formula already reports the fallback, including the same item and catalog bonuses.
+  const armorClass = manual ?? selectedFormula?.total ?? (selectedArmor
+    ? itemArmorClass(itemModifiers, items, { base: selectedArmor.total - ownShield, shield: ownShield }, modifiers.dex)
+    : pcFallbackArmorClass(itemModifiers, items, modifiers.dex)) + pcArmorBonus(build, items, effects);
   const cantripMultiplier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
   const itemCasting = {
     attack: itemBonusTotal(itemBonuses(itemModifiers, "spellAttack")), dc: itemBonusTotal(itemBonuses(itemModifiers, "spellDc")),
@@ -323,7 +332,9 @@ export function calculatePcSheet(
     initiative: totalFor("dex", undefined, checkBonuses, build.initiative,
       effects.initiative.has("proficiency") ? "proficient" : jack === "skillsAndInitiative" ? "half" : "none",
       effects.initiative.has("plusFive") ? 5 : 0),
-    ac: { total: armorClass, unarmored, manual, options, selectedId: selectedArmor?.id },
+    hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
+    size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
+    ac: { total: armorClass, unarmored, manual, options, formulas, selectedId },
     attacks: deriveAttacks(build.attacks, modifiers, proficiency, spells, cantripMultiplier),
     suggestedAttacks: deriveAttacks(suggestedAttacks(items, itemModifiers, modifiers, build), modifiers, proficiency, spells, cantripMultiplier)
       .map(attack => ({ ...attack, rowId: attack.id.slice("item:".length) })),

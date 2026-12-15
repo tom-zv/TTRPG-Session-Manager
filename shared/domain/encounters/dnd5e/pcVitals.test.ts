@@ -91,11 +91,11 @@ describe("Armor alternatives and bonuses", () => {
     expect(validatePcBuild(build)).toEqual([]);
   });
 
-  test("a selected typed shield counts once and also excludes Monk", () => {
+  test("a typed option's shield stays with that option when previewing another base", () => {
     const id = "typed" as PcArmorId;
     const typed = { ...build, armor: { selectedId: id, options: [{ id, label: "Shield", base: 10, shieldBonus: 2 }] } };
-    expect(formulas(typed)[1].eligible).toBe(false);
-    expect(formulas(typed, shield)[0].total).toBe(17);
+    expect(formulas(typed)).toMatchObject([{ total: 15, eligible: true }, { total: 16, eligible: true }]);
+    expect(formulas(typed, shield)).toMatchObject([{ total: 17, eligible: true }, { total: 14, eligible: false }]);
   });
 
   test("subclass alternatives keep their individual shield rules even without a visible catalog link", () => {

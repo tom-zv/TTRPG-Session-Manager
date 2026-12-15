@@ -1,8 +1,8 @@
 import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcCalculatedArmorFormula, PcClass, PcClassId, PcInventoryRow, PcOrigin, PcSize,
+  PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcCalculatedArmorFormula, PcClass, PcClassId, PcInventoryRow, PcItemModifier, PcOrigin, PcSize,
 } from "shared/DTO/pcSheets/types.js";
-import { itemArmorClass, pcWornArmor, projectItemEffects } from "./pcItemEffects.js";
+import { itemArmorClass, overruleItemArmorClass, pcWornArmor, projectItemEffects } from "./pcItemEffects.js";
 import { PC_XP_THRESHOLDS } from "./pcLevels.js";
 import { PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 
@@ -123,10 +123,12 @@ export function pcVitalEffects(build: PcBuild, owners = pcEffectOwners(build)): 
   return effects;
 }
 
-export function pcHitPointBonus(build: PcBuild, classLevels: readonly Pick<PcClass, "id" | "level">[] = build.classes): number {
+export function pcHitPointBonus(
+  build: PcBuild, classLevels: readonly Pick<PcClass, "id" | "level">[] = build.classes, effects = pcVitalEffects(build),
+): number {
   const level = classLevels.reduce((total, entry) => total + entry.level, 0);
   let total = 0;
-  for (const bonus of pcVitalEffects(build).hp ?? []) {
+  for (const bonus of effects.hp ?? []) {
     const multiplier = bonus.by === "flat" ? 1 : bonus.by === "level" ? level
       : classLevels.find(entry => entry.id === bonus.classId)?.level ?? 0;
     total += bonus.amount * multiplier;
@@ -143,8 +145,8 @@ export function pcAdjustedMaximum(maximum: number, owed: number): number {
 }
 
 /** Undefined leaves the stat block alone, even if an earlier species had an override. */
-export function pcDerivedSize(build: PcBuild, level: number): PcSize | undefined {
-  const sizes = pcVitalEffects(build).size;
+export function pcDerivedSize(build: PcBuild, level: number, effects = pcVitalEffects(build)): PcSize | undefined {
+  const sizes = effects.size;
   if (!sizes) return undefined;
   const current = sizes.filter(entry => entry.level <= level).at(-1);
   return build.sizeOverride ?? current?.size;
@@ -160,30 +162,45 @@ export function pcArmorBonus(build: PcBuild, worn: readonly PcInventoryRow[], ef
   return total;
 }
 
+/** Worn armor supplies the base when available, even for a character with high Dexterity. */
+export function pcFallbackArmorClass(items: readonly PcItemModifier[], rows: readonly PcInventoryRow[], dexterity: number): number {
+  const armored = items.some(({ effect }) => effect.kind === "armorClass" && effect.mode === "base");
+  return itemArmorClass(items, rows, { base: armored ? -Infinity : 10 + dexterity, shield: 0 }, dexterity);
+}
+
 /** Preview each alternative independently. An unavailable formula shows the fallback total.
- * No preview changes the selected ID or the sheet's item breakdown.
+ * Only the active formula can mark items overruled on the sheet.
  */
 export function pcArmorFormulas(
   build: PcBuild, worn: readonly PcInventoryRow[], modifiers: Record<PcAbility, number>,
+  effects = pcVitalEffects(build), selectedItems?: readonly PcItemModifier[],
 ): PcCalculatedArmorFormula[] {
-  const effects = pcVitalEffects(build);
   const granted = effects.armor;
   if (!granted) return [];
   const { armor, shield } = pcWornArmor(worn);
-  const ownShield = build.armor.options.find(option => option.id === build.armor.selectedId)?.shieldBonus ?? 0;
   return granted.map(entry => {
     let reason: string | undefined;
     if (armor.size && entry.armor !== "any") {
       reason = entry.armor === "cannotWear" ? "Cannot wear armor." : "Armor is equipped.";
-    } else if (entry.shield === "forbidden" && (shield || ownShield > 0)) {
+    } else if (entry.shield === "forbidden" && shield) {
       reason = "A shield is equipped.";
     }
+    let items = entry.id === build.armor.selectedId && selectedItems ? selectedItems : projectItemEffects(worn).modifiers;
+    if (reason) {
+      const total = pcFallbackArmorClass(items, worn, modifiers.dex) + pcArmorBonus(build, worn, effects);
+      return { ...entry, total, eligible: false, reason };
+    }
     const bonus = entry.abilities.reduce((sum, ability) => sum + modifiers[ability], 0);
-    const base = reason ? 10 + modifiers.dex : entry.base + Math.min(bonus, entry.maximumAbilityBonus ?? Infinity);
+    const base = entry.base + Math.min(bonus, entry.maximumAbilityBonus ?? Infinity);
     // The original Tortle shell ignores body armor, including magic bonuses on that armor.
-    const rows = entry.armor === "any" ? worn.filter(row => !pcWornArmor([row]).armor.size) : worn;
-    const items = projectItemEffects(rows).modifiers;
-    const total = itemArmorClass(items, rows, { base, shield: ownShield }, modifiers.dex) + pcArmorBonus(build, rows, effects);
-    return { ...entry, total, eligible: !reason, ...(reason ? { reason } : {}) };
+    let rows = worn;
+    if (entry.armor === "any" && armor.size) {
+      const ignored = new Set(worn.filter(row => pcWornArmor([row]).armor.size).map(row => row.rowId));
+      overruleItemArmorClass(items.filter(item => ignored.has(item.rowId)));
+      items = items.filter(item => !ignored.has(item.rowId));
+      rows = worn.filter(row => !ignored.has(row.rowId));
+    }
+    const total = itemArmorClass(items, rows, { base, shield: 0 }, modifiers.dex) + pcArmorBonus(build, rows, effects);
+    return { ...entry, total, eligible: true };
   });
 }

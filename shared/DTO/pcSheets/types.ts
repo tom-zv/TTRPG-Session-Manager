@@ -533,11 +533,11 @@ export interface PcCalculatedSheet {
   customSaves: Record<string, string>;
   passivePerception: { total: number; derived: number; override?: number };
   initiative: PcCalculatedModifier;
-  hp?: { bonus: number; owed: number };
-  size?: DnD5eEntityDetails["size"];
+  hp: { bonus: number; owed: number };
+  size: DnD5eEntityDetails["size"];
   ac: {
     total: number; unarmored: number; manual?: number; selectedId?: PcArmorId; options: (PcArmorOption & { total: number })[];
-    formulas?: PcCalculatedArmorFormula[];
+    formulas: PcCalculatedArmorFormula[];
   };
   attacks: PcCalculatedAttack[];
   /** One per equipped weapon, with its bonuses, under the ID `item:<row>`. Not part of the build until the player adds it. */
