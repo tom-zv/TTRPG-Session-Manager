@@ -7,7 +7,7 @@ import type { PcCatalogResource, PcCatalogSpellcastingRules, PcPactSlots } from 
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import { isPlainObject } from "../settings.js";
 import { validateDnD5eEntityWrite } from "./entityValidation.js";
-import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
+import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 import { parsePcOriginRef } from "./pcAcquire.js";
 import { PC_HIT_DICE } from "./pcClassRules.js";
 import { expectedPcCommandDomains } from "./pcResources.js";
@@ -333,14 +333,25 @@ const acquire = list(object<PcAcquireRequest>({
   selections: optional(featureChoices), keys: acquireKeys,
 }), 100);
 
-/** Decode transport fields. Resolve scoped catalog references and validate the resulting build before saving. */
+const confirmedMaximum = object<NonNullable<PcBuildSave["confirmedMaximum"]>>({
+  maximum: integer(...PLAYER_CHARACTER_LIMITS.hp), credit: amount,
+});
+
+/**
+ * Decode transport fields. Resolve scoped catalog references and validate the resulting build before saving. A build's
+ * `hpCredit` decodes so an unchanged sheet round-trips, but the server never trusts it: only the locked stored credit counts.
+ */
 export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave> {
   const invalid = fields(value, "", {
     expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined, acquire: optional(acquire), unprepared: optional(list(featureId)),
+    confirmedMaximum: optional(confirmedMaximum),
   });
   if (invalid) return { ok: false, issues: [invalid] };
-  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared } = value as PcBuildSave;
-  const decoded: PcBuildSave = { expectedRevision, build: decodedBuild, ...(requests ? { acquire: requests } : {}), ...(unprepared ? { unprepared } : {}) };
+  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared, confirmedMaximum: confirmed } = value as PcBuildSave;
+  const decoded: PcBuildSave = {
+    expectedRevision, build: decodedBuild, ...(requests ? { acquire: requests } : {}), ...(unprepared ? { unprepared } : {}),
+    ...(confirmed ? { confirmedMaximum: { maximum: confirmed.maximum, credit: confirmed.credit } } : {}),
+  };
   if (entity === undefined) return { ok: true, value: decoded };
   const parsed = validateEntityPatch(entity);
   return parsed.ok ? { ok: true, value: { ...decoded, entity: parsed.value } } : parsed;
@@ -398,6 +409,7 @@ const commandFields = {
   endAttunement: { rowId, completedRest: confirmed },
   attune: { rowId, completedRest: confirmed, prerequisiteMet: optional(confirmed) },
   refreshOrigin: { originRef, keys: optional(acquireKeys) },
+  settleMaxHp: {},
 } satisfies Record<PcSheetCommandKind, Record<string, Check>>;
 
 /** Decode shape and bounds before checking capability, revisions and state-dependent constraints. */

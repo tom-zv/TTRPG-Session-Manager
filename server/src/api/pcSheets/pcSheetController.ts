@@ -17,10 +17,10 @@ function sheetRequest(req: Request) {
 }
 
 /**
- * Commands that write the stat block too: a refreshed origin is a build change, and an item's
- * effects start or stop with its attunement or its last charge.
+ * Commands that write the stat block too: a refreshed origin is a build change, an item's
+ * effects start or stop with its attunement or its last charge, and settling moves maximum HP.
  */
-const WRITES_STAT_BLOCK: ReadonlySet<string> = new Set(["refreshOrigin", "attune", "endAttunement", "consumeItem"]);
+const WRITES_STAT_BLOCK: ReadonlySet<string> = new Set(["refreshOrigin", "attune", "endAttunement", "consumeItem", "settleMaxHp"]);
 
 /** GET /entities/:id/pc-sheet?campaignId=: the scoped PcSheet. */
 async function getPcSheet(req: Request, res: Response, next: NextFunction) {

@@ -20,6 +20,7 @@ import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { pcAdjustedMaximum, pcHitPointBonus, pcOwedHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { updateCoreEntity } from "../compendium/entities/entityModel.js";
 import campaignModel from "src/api/campaigns/campaignModel.js";
@@ -164,7 +165,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
     await picks.refuse(resolver, state.build, save.acquire);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
-      save.unprepared);
+      { unprepared: save.unprepared, maximum: save.confirmedMaximum });
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;
@@ -198,24 +199,57 @@ function refuseUnavailableLevel(viewer: PcSheetViewer, locked: LockedSheet, requ
   throw new ValidationError("Invalid character build.", [{ path: "build.classes", message: "No level is available for this character yet." }]);
 }
 
+/** What a confirmed change showed: preparations it unprepares (19-R3), the resulting maximum HP and credit (catalog-vitals). */
+interface ConfirmedChange {
+  unprepared?: readonly PcSpellId[];
+  maximum?: PcBuildSave["confirmedMaximum"];
+}
+
+/** `build` with `credit` as its catalog HP credit; undefined leaves the field out. */
+function withHpCredit(build: PcBuild, credit: number | undefined): PcBuild {
+  const credited: PcBuild = { ...build, hpCredit: credit };
+  if (credit === undefined) delete credited.hpCredit;
+  return credited;
+}
+
+/**
+ * The catalog HP ledger (catalog-vitals design §3, D1–D3) over the final build. The request's `hpCredit` never counts: only
+ * the locked stored credit. Outside an encounter the owed bonus (bonus − stored credit) moves the maximum the save leaves
+ * (the request's typed maximum, else the stored one), clamped, and the credit becomes the bonus. While an encounter holds
+ * the vitals the stored maximum and credit stay, so the bonus stays owed until a later save or `settleMaxHp`.
+ */
+function settleHpCredit(locked: LockedSheet, build: PcBuild, patch: NonNullable<PcBuildSave["entity"]>) {
+  const stored = locked.row.build?.hpCredit;
+  const owed = locked.context.authority.kind === "persistent" ? pcOwedHitPoints(pcHitPointBonus(build), stored ?? 0) : 0;
+  if (owed === 0) return { build: withHpCredit(build, stored), patch };
+  const credit = (stored ?? 0) + owed;
+  return { build: withHpCredit(build, credit || undefined), patch: { ...patch, hp: pcAdjustedMaximum(patch.hp ?? locked.entity.hp, owed) } };
+}
+
 /**
  * Stores a resolved build and its stat-block patch under the locked revision plus one, or nothing when both are unchanged.
- * `confirmed`, the preparations a confirmed level change showed it would unprepare, must match the locked trim (19-R3).
+ * `confirmed.unprepared`, the preparations a confirmed level change showed it would unprepare, must match the locked trim
+ * (19-R3); `confirmed.maximum`, the maximum HP and credit it showed, must match the locked result of the HP ledger.
  */
 async function storeBuild(
-  connection: PoolConnection, entityId: number, viewer: PcSheetViewer, locked: LockedSheet, resolved: PcBuild, patch: NonNullable<PcBuildSave["entity"]>,
-  confirmed?: readonly PcSpellId[],
+  connection: PoolConnection, entityId: number, viewer: PcSheetViewer, locked: LockedSheet, resolved: PcBuild, requested: NonNullable<PcBuildSave["entity"]>,
+  confirmed: ConfirmedChange = {},
 ): Promise<{ sheet: PcSheet; changed: boolean }> {
   const currentDomain = dnd5eEntityDbToDomain(locked.entity);
-  const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
-  const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
   // A selected formula whose last owner the save dropped at any stage (a displaced pick, a refresh) goes with it, unless the
   // final build grants it again (catalog-vitals 02-R2).
   const settledArmor = pcWithoutLostArmorFormula(locked.row.build, resolved);
-  const build = normalizePcBuildOverrides(pcReconcileSpellGrants(locked.row.build, settledArmor), entity, locked.row.build);
+  const normalized = normalizePcBuildOverrides(pcReconcileSpellGrants(locked.row.build, settledArmor), { ...currentDomain, ...requested }, locked.row.build);
+  const { build, patch } = settleHpCredit(locked, normalized, requested);
   const issues = validatePcBuild(build);
   if (issues.length > 0) {
     throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));
+  }
+  const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
+  const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
+  // Another write since the preview (a template maximum, a level, a benefit) would store a maximum the player did not confirm.
+  if (confirmed.maximum && (confirmed.maximum.maximum !== entity.hp || confirmed.maximum.credit !== (build.hpCredit ?? 0))) {
+    throw await conflict(connection, locked, viewer, "stale", "The character has changed.", "build");
   }
 
   const lockedPlay = locked.row.play ?? initialPcPlayState();
@@ -228,7 +262,8 @@ async function storeBuild(
     { build: stored, calculated: () => calculatePcSheet(currentDomain, stored, lockedPlay, carried) }, { build, calculated: settled }, reconciled.preparedSpellIds,
   ) : [];
   // Another write since the preview (a preparation changed) would unprepare spells the player did not confirm.
-  if (confirmed && (confirmed.length !== unprepared.length || unprepared.some(id => !confirmed.includes(id)))) {
+  const shown = confirmed.unprepared;
+  if (shown && (shown.length !== unprepared.length || unprepared.some(id => !shown.includes(id)))) {
     throw await conflict(connection, locked, viewer, "stale", "The character has changed.", "play");
   }
   const play = unprepared.length ? { ...reconciled, preparedSpellIds: reconciled.preparedSpellIds.filter(id => !unprepared.includes(id)) } : reconciled;
@@ -409,12 +444,39 @@ async function refreshOrigin(
 }
 
 /**
+ * `settleMaxHp`: applies the catalog HP bonus a save left owed while bound (design §3, D3). A build write under a build
+ * save's locks: the shared planner checks authority, capability and both revisions; `storeBuild` applies the ledger to the
+ * locked stored build, advancing the build revision and, when the maximum moves, the play and carry revisions.
+ */
+async function settleMaxHp(
+  user: SheetUser, campaignId: number, entityId: number, command: Extract<PcSheetCommand, { kind: "settleMaxHp" }>,
+): Promise<PcSheet> {
+  const viewer = await viewerFor(user, campaignId);
+  const { sheet, changed } = await withTransaction(dnd5ePool, async connection => {
+    const locked = await lockSheet(connection, entityId, viewer, true);
+    const outcome = applyPcSheetCommand(projectPcSheet({
+      entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: locked.row.play, currentHp: locked.currentHp,
+      revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision }, context: locked.context,
+    }), command);
+    if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
+    if (!locked.row.build || outcome.change.build === undefined) {
+      const inventory = await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
+      return { sheet: await project(connection, viewer, locked.entity, locked.row, locked.currentHp, inventory, locked.context), changed: false };
+    }
+    return storeBuild(connection, entityId, viewer, locked, locked.row.build, {});
+  }, "READ COMMITTED");
+  if (changed) notifyPcSheetChanged(entityId);
+  return sheet;
+}
+
+/**
  * One validated command over the locked character, sheet and gear, using the shared planner with
  * trusted per-row item rules (whatever the viewer may see of a link). Gear is stored first, so a
  * rejection at any point leaves every row, counter and revision as it was.
  */
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {
   if (command.kind === "refreshOrigin") return refreshOrigin(user, campaignId, entityId, command);
+  if (command.kind === "settleMaxHp") return settleMaxHp(user, campaignId, entityId, command);
   const viewer = await viewerFor(user, campaignId);
   const { sheet, changed } = await withTransaction(dnd5ePool, async connection => {
     const locked = await lockSheet(connection, entityId, viewer, false);

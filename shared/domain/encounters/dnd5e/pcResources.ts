@@ -8,6 +8,7 @@ import { applyDamage } from "./entity.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
 import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire.js";
+import { pcAdjustedMaximum } from "./pcVitals.js";
 import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, pcPoolUsed, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 
 type Domain = keyof PcRevisions;
@@ -21,10 +22,12 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], endAttunement: ["inventory"],
   attune: ["build", "inventory"],
   refreshOrigin: ["build"],
+  settleMaxHp: ["build", "play"],
 };
 
+/** Refused while an encounter holds the character's vitals (D3: settling waits for the release). */
 export const PERSISTENT_VITALS_COMMANDS: ReadonlySet<PcSheetCommandKind> = new Set([
-  "setHp", "damage", "setTempHp", "setConditions", "setExhaustion", "rest",
+  "setHp", "damage", "setTempHp", "setConditions", "setExhaustion", "rest", "settleMaxHp",
 ]);
 
 export function expectedPcCommandDomains(kind: PcSheetCommandKind): ExpectedDomains {
@@ -51,6 +54,8 @@ interface PcCommandChange {
   build?: PcBuild;
   play?: PcPlayState;
   currentHp?: number;
+  /** A new maximum HP (settling the owed catalog bonus). The caller writes it to the stat block. */
+  maxHp?: number;
   items?: PcInventoryRow[];
 }
 
@@ -438,6 +443,20 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
   return "ok" in updated ? updated : { change: { items: updated } };
 }
 
+/**
+ * The owed catalog HP bonus (design §3): the maximum moves by it, clamped, and the credit becomes the bonus even where the
+ * clamp held the maximum. A higher maximum keeps current HP; a lower one lowers it to the maximum.
+ */
+function planSettleMaxHp(sheet: PcSheet): Plan {
+  const { bonus, owed } = sheet.calculated.hp;
+  if (owed === 0) return { change: {} };
+  const build: PcBuild = { ...sheet.build, hpCredit: bonus };
+  if (bonus === 0) delete build.hpCredit;
+  const maxHp = pcAdjustedMaximum(sheet.vitals.maxHp, owed);
+  if (maxHp === sheet.vitals.maxHp) return { change: { build } };
+  return { change: { build, maxHp, ...(sheet.vitals.currentHp > maxHp ? { currentHp: maxHp } : {}) } };
+}
+
 function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommandOptions): Plan {
   const play = sheet.play;
   switch (command.kind) {
@@ -496,6 +515,8 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "attune":
     case "endAttunement":
       return planGear(sheet, command, options);
+    case "settleMaxHp":
+      return planSettleMaxHp(sheet);
     case "refreshOrigin": {
       const { refresh } = options;
       const build = refresh && refreshPcOrigin(sheet.build, command.originRef, refresh.option, refresh.choices);
@@ -524,7 +545,7 @@ export function applyPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, opt
   const revisions = {
     ...sheet.revisions,
     build: sheet.revisions.build + Number(change.build !== undefined),
-    play: sheet.revisions.play + Number(change.play !== undefined || change.currentHp !== undefined),
+    play: sheet.revisions.play + Number(change.play !== undefined || change.currentHp !== undefined || change.maxHp !== undefined),
     inventory: sheet.revisions.inventory + Number(change.items !== undefined),
   };
   // A rest can also write the inventory.

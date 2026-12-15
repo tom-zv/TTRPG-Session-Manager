@@ -724,7 +724,10 @@ export interface PcAcquireRequest {
 
 export interface PcBuildSave {
   expectedRevision: number;
-  /** Maximum and credit the player saw when confirming a change. */
+  /**
+   * The resulting maximum HP and catalog HP credit the preview showed when confirming a change. When the save under lock
+   * would store others, it is refused as stale and nothing changes. Absent: the save is not checked.
+   */
   confirmedMaximum?: { maximum: number; credit: number };
   build: PcBuild;
   entity?: Partial<Pick<DnD5eEntityDetails,
@@ -760,6 +763,10 @@ export type PcCastingPayment =
   | { kind: "atWill" }
   | { kind: "ritual" };
 
+/**
+ * Applies the catalog HP bonus a build save left owed while the encounter held the character's vitals (`calculated.hp.owed`):
+ * the maximum moves by it (clamped) and the credit becomes the bonus. Nothing owed: no change. Refused while bound.
+ */
 export type PcSettleMaxHpCommand = PcExpected<"build" | "play"> & { kind: "settleMaxHp" };
 
 export type PcSheetCommand =
@@ -771,6 +778,7 @@ export type PcSheetCommand =
     | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment }
     | { kind: "rest"; rest: PcRest }
   ))
+  | PcSettleMaxHpCommand
   | (PcExpected<"play"> & (
     | { kind: "setTempHp"; hp: number }
     | { kind: "setConditions"; conditions: PcCondition[] }

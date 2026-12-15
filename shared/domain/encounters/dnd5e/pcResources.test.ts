@@ -706,3 +706,48 @@ test("Drow unlocks and per-spell uses debit independently while members of a dai
   sheet = commit(sheet, applyPcSheetCommand(sheet, { kind: "rest", rest: { kind: "long", completed: true }, expected: { build: 0, play: 3 } }));
   expect(balances()).toEqual([1, 1, 1, 1]);
 });
+
+describe("settling the owed catalog HP bonus (catalog-vitals 04)", () => {
+  // Fighter 3 Dwarf (level:1) with Tough (level:2): bonus 9. The stored maximum 31 already holds the Dwarf's 3.
+  const fighter: PcClass = { id: "f" as PcClass["id"], origin: { name: "Fighter" }, level: 3, hitDie: 10 };
+  const tough: PcFeature = {
+    id: "tough" as PcFeature["id"], name: "Tough", category: "feat", choices: [], paragraphs: [],
+    source: { name: "Tough", catalogId: 41, applied: ["effect.hp=level:2"] },
+  };
+  const dwarf: PcBuild = {
+    ...initialPcBuild(entity), classes: [fighter], species: { name: "Dwarf", catalogId: 40, applied: ["effect.hp=level:1"] }, hpCredit: 3,
+  };
+  const settle = (sheet: PcSheet) => applyPcSheetCommand(sheet, { kind: "settleMaxHp", expected: { build: sheet.revisions.build, play: sheet.revisions.play } });
+  const sheetOf = (input: Partial<PcSheetInput>) => projection(["settleMaxHp"], { entity: { ...entity, hp: 31 }, build: { ...dwarf, features: [tough] }, ...input });
+
+  test("H12: the owed +6 moves the maximum and the credit becomes the bonus; current HP stays; then nothing is owed", () => {
+    const sheet = sheetOf({ currentHp: 20 });
+    expect(sheet.calculated.hp).toEqual({ bonus: 9, owed: 6 });
+    const settled = settle(sheet);
+    expect(settled).toMatchObject({ ok: true, change: { maxHp: 37, build: { hpCredit: 9 } }, revisions: { build: 1, play: 1 } });
+    expect(settled.ok && settled.change.currentHp).toBeUndefined();
+    const after = sheetOf({ entity: { ...entity, hp: 37 }, build: { ...dwarf, features: [tough], hpCredit: 9 }, currentHp: 20 });
+    expect(settle(after)).toMatchObject({ ok: true, change: {}, revisions: { build: 0, play: 0 } });
+  });
+
+  test("a lower maximum lowers current HP to it; a clamp at 1 still moves the whole credit without a maximum change", () => {
+    const lowered = sheetOf({ entity: { ...entity, hp: 37 }, build: { ...dwarf, hpCredit: 9 }, currentHp: 35 });
+    expect(settle(lowered)).toMatchObject({ ok: true, change: { maxHp: 31, currentHp: 31, build: { hpCredit: 3 } } });
+    const floor = sheetOf({ entity: { ...entity, hp: 1 }, build: { ...initialPcBuild(entity), classes: [fighter], hpCredit: 6 } });
+    const clamped = settle(floor);
+    expect(clamped).toMatchObject({ ok: true, revisions: { build: 1, play: 0 } });
+    expect(clamped.ok && clamped.change).toEqual({ build: { ...floor.build, hpCredit: undefined } });
+    expect(clamped.ok && "hpCredit" in clamped.change.build!).toBe(false);
+  });
+
+  test("refused while an encounter holds the vitals and on a stale build or play revision", () => {
+    const live = sheetOf({ context: {
+      campaignId: 3, authority: { kind: "other-scope" }, capabilities: { editBuild: true, commands: ["settleMaxHp"], liveActions: false },
+    } });
+    expect(settle(live)).toMatchObject({ ok: false, issue: { kind: "conflict", reason: "liveAuthority" } });
+    const sheet = sheetOf({});
+    for (const expected of [{ build: 1, play: 0 }, { build: 0, play: 1 }]) {
+      expect(applyPcSheetCommand(sheet, { kind: "settleMaxHp", expected })).toMatchObject({ ok: false, issue: { reason: "stale" } });
+    }
+  });
+});

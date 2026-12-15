@@ -27,6 +27,22 @@ describe("PC sheet write decoding", () => {
     }
   });
 
+  test("a confirmed maximum and credit decode as sent; a malformed or extra field is refused", () => {
+    const confirmedMaximum = { maximum: 37, credit: 9 };
+    expect(validatePcBuildSave({ ...save, confirmedMaximum })).toEqual({ ok: true, value: { ...save, confirmedMaximum } });
+    expect(validatePcBuildSave({ ...save, confirmedMaximum: { maximum: 1, credit: 0 } })).toMatchObject({ ok: true });
+    for (const [path, value] of [
+      ["confirmedMaximum.maximum", { maximum: 0, credit: 0 }],
+      ["confirmedMaximum.maximum", { maximum: 10000, credit: 0 }],
+      ["confirmedMaximum.credit", { maximum: 37, credit: -1 }],
+      ["confirmedMaximum.credit", { maximum: 37 }],
+      ["confirmedMaximum.owed", { maximum: 37, credit: 9, owed: 6 }],
+      ["confirmedMaximum", 37],
+    ] as const) {
+      expect(validatePcBuildSave({ ...save, confirmedMaximum: value })).toMatchObject({ ok: false, issues: [{ path }] });
+    }
+  });
+
   test("invalid credits and sizes fail at transport and after resolution", () => {
     for (const change of [{ hpCredit: -1 }, { hpCredit: 1.5 }, { sizeOverride: "big" }]) {
       const invalid = { ...initialPcBuild(entity), ...change };
@@ -211,6 +227,7 @@ describe("PC sheet write decoding", () => {
     { kind: "setCharges", expected: { inventory: 5 }, rowId: "r-copy", current: 0 },
     { kind: "grantLevel", expected: { play: 2 }, level: 3 },
     { kind: "refreshOrigin", expected: { build: 2 }, originRef: "class:a:b", keys: ["12:feature:4"] },
+    { kind: "settleMaxHp", expected: { build: 2, play: 3 } },
   ])("accepts a complete $kind command with its revisions", body => {
     expect(validatePcSheetCommand(body)).toEqual({ ok: true, value: body });
   });
@@ -231,6 +248,9 @@ describe("PC sheet write decoding", () => {
     ["rowId", { kind: "setCharges", expected, rowId: 7, current: 0 }],
     ["originRef", { kind: "refreshOrigin", expected, originRef: "item:wizard" }],
     ["coin", { kind: "addCoin", expected, coin: "silver", amount: 1 }],
+    ["expected.play", { kind: "settleMaxHp", expected: { build: 0 } }],
+    ["expected.build", { kind: "settleMaxHp", expected: { play: 0 } }],
+    ["hp", { kind: "settleMaxHp", expected, hp: 37 }],
   ] as const)("reports malformed commands at %s", (path, body) => {
     expect(validatePcSheetCommand(body)).toMatchObject({ ok: false, issues: [{ path }] });
   });
