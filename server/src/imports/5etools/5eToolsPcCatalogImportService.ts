@@ -5,7 +5,7 @@ import { linkImportedSpellLists } from "src/api/compendium/spells/spellModel.js"
 import { isAtOrBelow, lockIncomingLinks } from "src/api/compendium/pcCatalog/pcCatalogModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import {
-  insertPcCatalogOption, lockStoredPcCatalogOption, pcCatalogParentId, resolvePcCatalogOfficial,
+  carryPcPrerequisiteRules, insertPcCatalogOption, lockStoredPcCatalogOption, pcCatalogParentId, resolvePcCatalogOfficial,
   updatePcCatalogOption, type PcCatalogOfficial, type PcCatalogStoredOption,
 } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import type { PcCatalogImportPlan, PcCatalogImportRow } from "src/imports/5etools/convert/pc-catalog-converter.js";
@@ -66,6 +66,31 @@ async function overwriteOption(connection: PoolConnection, { id, locally_edited 
   return true;
 }
 
+const withoutRules = ({ content: { prerequisiteRules: _rules, ...content }, ...option }: PcCatalogOfficial | PcCatalogStoredOption) =>
+  plain({ ...option, content });
+
+/**
+ * Whether the official version changed only in its server-only prerequisite rules, as on the first
+ * import after rules were added. The live option may hold repairs that did not mark it edited (a
+ * renamed spell suggestion), which a full overwrite would undo.
+ */
+const rulesOnlyChange = (prior: PcCatalogOfficial | null, official: PcCatalogOfficial) =>
+  prior !== null && isDeepStrictEqual(withoutRules(prior), withoutRules(official));
+
+/**
+ * Keeps the live option and gives it the official rules. When it differs from the official one, the
+ * rules move to the positions their guards' targets hold in its links, or it gets none when those
+ * do not match (carryPcPrerequisiteRules).
+ */
+async function attachPrerequisiteRules(connection: PoolConnection, id: number, official: PcCatalogOfficial): Promise<boolean> {
+  const stored = await lockStoredPcCatalogOption(connection, id);
+  const option = await resolvePcCatalogOfficial(connection, official, { lock: true });
+  const next = isDeepStrictEqual(withoutRules(stored), withoutRules(option)) ? option : carryPcPrerequisiteRules(option, stored);
+  if (isDeepStrictEqual(plain(stored), plain(next))) return false;
+  await updatePcCatalogOption(connection, id, next, { edited: false });
+  return true;
+}
+
 /**
  * Refreshes the option's official version. The live option follows it when it changed, except where
  * the GM edited or deleted the option (unless forced). Deletion, campaigns and visibility always stay.
@@ -90,7 +115,9 @@ async function writeRow({ key, upstream, ...row }: PcCatalogImportRow, { revisio
     } else {
       id = prior.id;
       if (kept ? force : !isDeepStrictEqual(prior.official, official)) {
-        changed = await overwriteOption(connection, prior, official);
+        changed = !kept && rulesOnlyChange(prior.official, official)
+          ? await attachPrerequisiteRules(connection, id, official)
+          : await overwriteOption(connection, prior, official);
       }
     }
     await updatePcCatalogImport(connection, id, official, upstream, revision, deleted);

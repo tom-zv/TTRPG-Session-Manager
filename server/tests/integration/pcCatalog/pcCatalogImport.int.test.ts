@@ -10,11 +10,13 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogPage } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeature } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { Spell, SpellInput } from "shared/domain/dnd5e/spell.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { initialPcBuild, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { corePool, dnd5ePool } from "../../../src/db.js";
 import { findAssignablePcOption, readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { import5eToolsPcCatalog } from "src/imports/5etools/5eToolsPcCatalogImportService.js";
+import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { buildPcCatalogImportPlan, type PcCatalogInputs } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import { createSourceFilter } from "src/imports/5etools/convert/source-filter.js";
 import { pcCatalogFixtures } from "../../fixtures/5eToolsPcCatalog.js";
@@ -312,8 +314,9 @@ test("a re-import that only adds a link to a missing option stores it", async ()
 }, 30_000);
 
 describe("prerequisite rules on re-import", () => {
-  const importRows = async () => {
+  const importRows = async (optionalFeatures: unknown[] = []) => {
     const { fighter, warlock, ...fixtures } = pcCatalogFixtures();
+    fixtures.optionalFeatures.optionalfeature.push(...optionalFeatures as typeof fixtures.optionalFeatures.optionalfeature);
     const plan = buildPcCatalogImportPlan({
       ...fixtures, classFiles: [{ file: "class/fighter.json", data: fighter }, { file: "class/warlock.json", data: warlock }],
     }, createSourceFilter({ only: ["XPHB"] }));
@@ -380,6 +383,60 @@ describe("prerequisite rules on re-import", () => {
     const settled = await rows();
     expect(await importRows()).toMatchObject({ inserted: 0, updated: 0, unchanged: prior.length - 2, skipped: 2 });
     expect(await rows()).toEqual(settled);
+  }, 30_000);
+  test("the first upsert with rules keeps a renamed spell suggestion and guards the rules by the live links", async () => {
+    // XPHB Ascendant Step as pinned: a Warlock 5 prerequisite and an at-will Levitate.
+    const step = {
+      name: "Ascendant Step", source: "XPHB", featureType: ["EI"],
+      prerequisite: [{ level: { level: 5, class: { name: "Warlock", source: "XPHB", visibleStats: true } } }],
+      additionalSpells: [{ innate: { _: ["levitate|xphb"] } }],
+      entries: ["You can cast {@spell Levitate|XPHB} on yourself without expending a spell slot."],
+    };
+    const key = "optionalFeature:ascendant step|xphb";
+    expect(await import5eToolsSpells([{
+      name: "Levitate", source: "XPHB", page: 291, level: 2, school: "T", time: [{ number: 1, unit: "action" }],
+      range: { type: "point", distance: { type: "feet", amount: 60 } }, components: { v: true, s: true },
+      duration: [{ type: "timed", duration: { type: "minute", amount: 10 }, concentration: true }], entries: ["Rise."],
+    }])).toMatchObject({ inserted: 1 });
+    await importRows([step]);
+    const { id } = await byKey(key);
+    const warlockPosition = (await links(id)).find(link => link.target_key === "class:warlock|xphb")!.position;
+    expect((await byKey(key)).rules).toEqual([{ requires: [warlockPosition], clauses: [expect.objectContaining({ kind: "level", minimum: 5 })] }]);
+    // As an import before rules left it.
+    await dnd5ePool.execute(`UPDATE dnd5e.pc_catalog_options
+      SET content = JSON_REMOVE(content, '$.prerequisiteRules'), official = JSON_REMOVE(official, '$.content.prerequisiteRules')
+      WHERE JSON_CONTAINS_PATH(content, 'one', '$.prerequisiteRules')`);
+
+    // The GM renames the spell, which repairs the suggestion without marking the option edited.
+    const http = createHttpAgent();
+    const { token } = await createGm();
+    const [[levitate]] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id FROM dnd5e.spells WHERE name = 'Levitate' AND source = 'XPHB'");
+    const { spell } = (await asToken(http.get(`/api/dnd5e/spells/${levitate.id}`), token).expect(200)).body as { spell: Spell };
+    // The GM form's snapshot of the spell.
+    const asInput = ({ id: _id, gm: _gm, origin: _origin, formerly: _formerly, derivedFromId: _derived, locallyEdited: _edited, ...rest }: Spell): SpellInput => rest;
+    expect((await asToken(http.put(`/api/dnd5e/spells/${spell.id}`), token).send({ ...asInput(spell), name: "Float" }).expect(200)).body)
+      .toMatchObject({ renamed: { options: 1 } });
+    const suggestions = async () => (await dnd5ePool.execute<RowDataPacket[]>(
+      "SELECT content->'$.metadata.spellSuggestions' AS suggestions FROM dnd5e.pc_catalog_options WHERE id = ?", [id]))[0][0].suggestions as unknown;
+    const renamed = await suggestions();
+    expect(renamed).toEqual([expect.objectContaining({ name: "Float", source: "XPHB" })]);
+    expect(await byKey(key)).toMatchObject({ locally_edited: 0, rules: null, official_rules: null });
+    const before = await byKey(key);
+
+    expect(await importRows([step])).toMatchObject({ failed: [] });
+    expect(await suggestions()).toEqual(renamed);
+    expect(await byKey(key)).toMatchObject({
+      locally_edited: 0, revision: before.revision + 1,
+      rules: [{ requires: [warlockPosition], clauses: [expect.objectContaining({ kind: "level", minimum: 5 })] }],
+    });
+    expect((await byKey(key)).official_rules).toEqual((await byKey(key)).rules);
+    expect((await links(id)).find(link => link.position === warlockPosition)).toMatchObject({ target_key: "class:warlock|xphb" });
+
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET updated_at = '2020-01-01 00:00:00'");
+    const settled = await rows();
+    expect(await importRows([step])).toMatchObject({ inserted: 0, updated: 0, failed: [] });
+    expect(await rows()).toEqual(settled);
+    expect(await suggestions()).toEqual(renamed);
   }, 30_000);
 });
 
