@@ -588,6 +588,31 @@ describe('training ownership on the server (02 fix round 1)', () => {
     expect((await read()).build.training.tools ?? []).toEqual([]);
   });
 
+  test('removing the sole Drum proficiency also releases tool Expertise from a separate feature', async () => {
+    const { save, read, create, detail, owner } = await setup();
+    const practice = await detail((await create({ kind: 'feat', name: 'Practice', description: 'Practice.',
+      metadata: { proficiencies: [fixed('tool', 'drum', 'Drum')] } })).id);
+    const expert = await detail((await create({ kind: 'feat', name: 'Expert', description: 'Expert.', choices: [
+      { key: 'expertise-1', label: 'Expertise', kind: 'expertise', count: 1, values: [typed('tool', 'drum', 'Drum')] },
+    ] })).id);
+    const first = await read();
+    await save({ expectedRevision: 0, build: first.build, acquire: [
+      { optionId: practice.id, keys: [`${practice.id}:feature:${practice.id}`, `${practice.id}:training:tool.drum`] },
+    ] }, owner.token).expect(200);
+    const one = await read();
+    await save({ expectedRevision: one.revisions.build, build: one.build, acquire: [
+      { optionId: expert.id, selections: [pick('expertise-1', { key: 'tool:drum', label: 'Drum' })],
+        keys: [`${expert.id}:feature:${expert.id}`, `${expert.id}:training:choice.expertise-1.tool:drum`] },
+    ] }, owner.token).expect(200);
+    const both = await read();
+    expect(both.build.toolExpertise).toEqual(['Drum']);
+    await save({ expectedRevision: both.revisions.build, build: withoutFeature(both.build, 'Practice') }, owner.token).expect(200);
+    const last = await read();
+    expect(last.build.features.map(feature => feature.source.catalogId)).toEqual([expert.id]);
+    expect(last.build.training.tools).toEqual([]);
+    expect(last.build.toolExpertise).toBeUndefined();
+  });
+
   test('02-R6: a tool Expertise answer the character cannot take is refused, whether the feature carries it or the request names only the Expertise line', async () => {
     const { save, read, stored, create, detail, owner } = await setup();
     const sneak = await detail((await create({ kind: 'feat', name: 'Sneak', description: 'Picks locks.', choices: [
@@ -3257,7 +3282,9 @@ describe('catalog spell grants', () => {
   });
 
   test('Undo of Wizard 2 keeps the first book and copied spell, and removes only the new level awards', async () => {
-    const { read, save, command, createSpell, create, detail, levelTo, onList } = await setup();
+    const { read, save, command, createSpell, create, detail, levelTo, onList, owner, gm } = await setup();
+    const put = (body: object) => save(body, owner.token);
+    await command({ kind: 'grantLevel', level: 2, expected: { play: 0 } }, gm.token).expect(200);
     const wizard = await detail((await create({ kind: 'class', name: 'Wizard', description: 'Book.', metadata: {
       spellcasting: { ability: 'int', progression: 'full', preparation: 'prepared', countByLevel: [4, 5], bookByLevel: [6, 2], allowLowerBookLevels: true },
     } })).id);
@@ -3272,25 +3299,32 @@ describe('catalog spell grants', () => {
     const request = levelTo(first, wizard, 1);
     const book = picks.slice(0, 6);
     const source = { id: 'book', classId: ID, origin: { name: 'Wizard', catalogId: wizard.id }, spells: book, ritualFromSpellbook: true };
-    const start = (spells: typeof picks) => save({ ...request, build: { ...request.build, spellSources: [{ ...source, spells }],
+    const start = (spells: typeof picks) => put({ ...request, build: { ...request.build, spellSources: [{ ...source, spells }],
       levels: [{ classId: ID, level: 1, spells: spells.map(row => row.spellId) }] } });
     await start(picks.slice(0, 7)).expect(400);
-    const one = (await start(book).expect(200)).body as PcSheet;
+    await start(book).expect(200);
+    const one = await read();
+    expect(one.build.spellSources[0].spells).toHaveLength(6);
+    expect(one.calculated.spellPreparation[0].limit).toBe(4);
+    expect(one.calculated.pools.find(pool => pool.id === 'slot:1')?.capacity).toBe(2);
     const prepare = async (sheet: PcSheet, id: string) => (await command({ kind: 'setPrepared', sourceId: 'book', spellId: id,
       prepared: true, expected: expected(sheet) }).expect(200)).body as PcSheet;
     let sheet = one;
     for (const spell of book.slice(0, 4)) sheet = await prepare(sheet, spell.id);
-    const copied = (await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build,
+    const copied = (await put({ expectedRevision: sheet.revisions.build, build: { ...sheet.build,
       spellSources: [{ ...sheet.build.spellSources[0], spells: [...sheet.build.spellSources[0].spells, picks[8]] }] } }).expect(200)).body as PcSheet;
     const two = levelTo(copied, wizard, 2);
     const extra = picks.slice(6, 8);
-    const saved = (await save({ ...two, build: { ...two.build, levels: [...copied.build.levels!, { level: 2, classId: ID, spells: extra.map(row => row.spellId) }],
-      spellSources: [{ ...copied.build.spellSources[0], spells: [...copied.build.spellSources[0].spells, ...extra] }] } }).expect(200)).body as PcSheet;
+    await put({ ...two, build: { ...two.build, levels: [...copied.build.levels!, { level: 2, classId: ID, spells: extra.map(row => row.spellId) }],
+      spellSources: [{ ...copied.build.spellSources[0], spells: [...copied.build.spellSources[0].spells, ...extra] }] } }).expect(200);
+    const saved = await read();
+    expect(saved.build.levels?.flatMap(level => level.spells)).toEqual(picks.slice(0, 8).map(spell => spell.spellId));
+    expect(saved.calculated.pools.find(pool => pool.id === 'slot:1')?.capacity).toBe(3);
     const ready = await prepare(saved, book[4].id);
     expect(ready.calculated.spellPreparation[0]).toMatchObject({ count: 5, limit: 5 });
     const undo = resolveChangePlan(ready, { kind: 'removeLevels', fromLevel: 2 }, new Map([[wizard.id, wizard]]));
     expect(undo.removes.filter(row => row.what === 'spell').map(row => row.id)).toEqual(extra.map(row => row.id));
-    await save({ expectedRevision: ready.revisions.build, build: undo.build }).expect(200);
+    await put({ expectedRevision: ready.revisions.build, build: undo.build }).expect(200);
     const lowered = await read();
     expect(lowered.build.spellSources).toEqual(copied.build.spellSources);
     expect(lowered.calculated.spellPreparation[0].limit).toBe(4);

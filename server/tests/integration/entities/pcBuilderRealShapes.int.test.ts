@@ -633,6 +633,30 @@ const shapeOf = (option: PcCatalogOptionDetail) => ({
 });
 
 describe('05-R4/R5/R6: Way of the Four Elements grants Elemental Attunement once; every free pick is the live ED family without it', () => {
+  test('an unforced update keeps a hidden class, the edited tradition and a homebrew discipline at their original IDs', async () => {
+    const world = await fourElementsWorld(undefined, false);
+    const { http, gm, campaign, player, byId, monk, tradition } = world;
+    const mist = await world.discipline('Mist Stance');
+    const path = `/api/dnd5e/pc-options/${tradition.id}`;
+    const original = (await byId(tradition.id, gm.token)).authoring!;
+    await asToken(http.put(path), gm.token).send({ ...original, sections: [{ text: 'Choose freely.' }] }).expect(200);
+    await world.hide(monk.id);
+    await world.importTradition(true, 'new-grant');
+
+    for (const id of [monk.id, tradition.id]) {
+      await asToken(http.get(`/api/dnd5e/pc-options/${id}?campaignId=${campaign.id}`), player.token).expect(404);
+    }
+    expect(await byId(monk.id, gm.token)).toMatchObject({ name: 'Monk', placement: { hidden: true } });
+    const edited = await byId(tradition.id, gm.token);
+    expect(edited).toMatchObject({ origin: 'edited', sections: [{ text: 'Choose freely.' }] });
+    expect(shapeOf(edited).grants).toEqual([]);
+    const official = await asToken(http.get(`${path}/official`), gm.token).expect(200);
+    expect(official.body.references).toContainEqual(expect.objectContaining({
+      relation: 'grant', optionId: world.idOf('optionalFeature', 'Elemental Attunement'), level: 3,
+    }));
+    expect(await byId(mist.id)).toMatchObject({ name: 'Mist Stance', origin: 'homebrew', families: ['ED'] });
+  });
+
   test('as imported: Attunement refused at 3 (with its grant), 6, 11 and 17; Fangs, Water Whip and Fist save at 3, 6 and 11; Undo to 3 and removal', async () => {
     const world = await fourElementsWorld();
     const { detail, save, refused, answer, disciplinesOf, tradition, atLevel } = world;
