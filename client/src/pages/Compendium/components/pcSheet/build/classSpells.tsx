@@ -66,10 +66,10 @@ export function classSpellAsk(entry: PcClass, before: PcBuild, modifiers: Record
   const held = classSpellSource(before, entry)?.spells ?? [];
   const cantrips = Math.max(0, (casting.cantripLimit ?? 0) - held.filter(spell => spell.level === 0).length);
   const limit = casting.maxSpellLevel >= 1 ? casting.preparedLimit(modifiers) ?? 0 : 0;
-  const preparedBook = held.filter(spell => spell.inSpellbook && spell.availability === "preparable" && spell.level <= casting.maxSpellLevel);
+  const preparable = held.filter(spell => spell.availability === "preparable" && spell.level <= casting.maxSpellLevel);
   const book = casting.book && {
-    prepare: Math.max(0, limit - preparedBook.filter(spell => prepared.includes(spell.id)).length),
-    available: preparedBook.flatMap(spell => spell.spellId === undefined || prepared.includes(spell.id) ? []
+    prepare: Math.max(0, limit - preparable.filter(spell => prepared.includes(spell.id)).length),
+    available: preparable.flatMap(spell => !spell.inSpellbook || spell.spellId === undefined || prepared.includes(spell.id) ? []
       : [{ key: spell.id, spellId: spell.spellId, label: spell.name }]),
     allowLowerLevels: casting.book.allowLowerLevels,
   };
@@ -95,7 +95,7 @@ export function classSpellsAnswer(ask: ClassSpellAsk, picks: ClassSpellPicks): {
   const chosen = classSpellAdditions(picks);
   const total = ask.cantrips + ask.spells + (ask.fixed ?? []).reduce((sum, row) => sum + row.count, 0);
   const prepared = picks.prepare ?? [];
-  const done = chosen.length === total && prepared.length === (ask.book?.prepare ?? 0);
+  const done = chosen.length === total && chosen.every(pick => pick.spell) && prepared.length === (ask.book?.prepare ?? 0);
   if (!chosen.length && !prepared.length) return { text: "Not chosen", done };
   const parts = [
     ...(total ? [`${chosen.map(pick => pick.label).join(", ") || "None"} · ${chosen.length} of ${total}`] : []),
@@ -115,12 +115,12 @@ export function withClassSpells(build: PcBuild, ask: ClassSpellAsk, picks: Class
   const entry = build.classes.find(candidate => candidate.id === ask.classId);
   if ((!chosen.length && !ask.book) || !entry) return build;
   const existing = classSpellSource(build, entry);
-  const book = ask.book || existing?.ritualFromSpellbook || existing?.spells.some(spell => spell.inSpellbook);
+  const book = !!ask.book || existing?.ritualFromSpellbook || existing?.spells.some(spell => spell.inSpellbook);
   const ritualBook = ask.book ? { ritualFromSpellbook: true } : {};
   const fixed = new Set(Object.values(picks.fixed ?? {}).flat());
   const spells = chosen.map((pick): PcSpell => {
     const { level, source, ritual } = pick.spell!;
-    const learned = level === 0 || ask.knows;
+    const learned = level === 0 || (ask.knows && !ask.book);
     return {
       id: newLocalId("spell") as PcSpellId, name: pick.label, source, spellId: pick.spellId, level,
       ...(ritual ? { ritual: true } : {}),
@@ -145,7 +145,7 @@ export function withClassSpells(build: PcBuild, ask: ClassSpellAsk, picks: Class
 
 /** The picks a class that prepares has to prepare after the save: its levelled spells. */
 export function spellsToPrepare(ask: ClassSpellAsk | undefined, picks: ClassSpellPicks): number[] {
-  if (!ask || ask.knows) return [];
+  if (!ask || (ask.knows && !ask.book)) return [];
   return (ask.book ? picks.prepare ?? [] : picks.spells).flatMap(pick => pick.spellId ?? []);
 }
 
@@ -216,7 +216,6 @@ export function unpreparedText(sheet: { build: PcBuild; play: PcSheet["play"] },
 export const ClassSpellsAskedContext = createContext<PcClassId | undefined>(undefined);
 
 const levelsUpTo = (max: number) => Array.from({ length: Math.max(0, max) }, (_, index) => index + 1);
-
 const spellLevels = (ask: ClassSpellAsk) => ask.book && !ask.book.allowLowerLevels ? [ask.maxLevel] : levelsUpTo(ask.maxLevel);
 
 /** Re-read even a previously resolved pick against the current visible list, including after a class change. */

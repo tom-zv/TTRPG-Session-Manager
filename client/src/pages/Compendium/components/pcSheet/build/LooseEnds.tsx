@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import { isTextSuggestion, type PcCatalogEquipmentSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import type { PcBuild, PcClassId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcCalculatedSheet, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
@@ -43,11 +43,13 @@ function countedName(name: string, quantity: number | undefined): string {
 }
 
 /** What the sheet's spell limits leave to pick: cantrips, and spells to prepare or learn. */
-function spellsToPick(build: PcBuild, asked: PcClassId | undefined, { spellPreparation, spells }: { spellPreparation: { sourceId: string; limit?: number; count: number; cantripLimit?: number; known?: true }[]; spells: { sourceId: string; level: number }[] }) {
+function spellsToPick(build: PcBuild, asked: PcClassId | undefined, { spellPreparation, spells }: PcCalculatedSheet) {
   let cantrips = 0;
   let prepared = 0;
   let known = 0;
+  const askedSources = new Set(build.spellSources.filter(source => asked !== undefined && source.classId === asked && !source.featureId).map(source => source.id));
   for (const entry of spellPreparation) {
+    if (askedSources.has(entry.sourceId)) continue;
     if (entry.cantripLimit !== undefined) {
       cantrips += Math.max(0, entry.cantripLimit - spells.filter(spell => spell.sourceId === entry.sourceId && spell.level === 0).length);
     }
@@ -156,11 +158,7 @@ export function LooseEnds({ gear: showGear = true, onOpenTab }: { gear?: boolean
   const starting = build.classes.find(entry => entry.id === (build.startingClassId ?? build.classes[0]?.id));
   const origins = [starting?.origin ?? taking, build.background].flatMap(origin => origin?.catalogId !== undefined ? [{ id: origin.catalogId, name: origin.name }] : []);
   const details = (catalog?.useDetails ?? noDetails)(origins.map(origin => origin.id));
-  const askedSources = new Set<string>(asked === undefined ? [] : build.spellSources.filter(source => source.classId === asked).map(source => source.id));
-  const spells = spellsToPick(build, asked, {
-    ...sheet.calculated,
-    spellPreparation: sheet.calculated.spellPreparation.filter(entry => !askedSources.has(entry.sourceId)),
-  });
+  const spells = spellsToPick(build, asked, sheet.calculated);
   const gear = !showGear || sheet.inventory.items.length > 0 ? [] : origins.flatMap(({ id, name }) => {
     const suggestions = details.options.get(id)?.metadata.equipmentSuggestions ?? [];
     return suggestions.length > 0 ? [{ name, lines: equipmentLines(suggestions) }] : [];
