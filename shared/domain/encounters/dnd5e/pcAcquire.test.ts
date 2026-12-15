@@ -2272,5 +2272,11 @@ describe("spell packages and their daily allowances", () => {
     const both = acquire(lineage, { ...build, features: [...build.features, second] }, { featureId: second.id, characterLevel: 5 }).build;
     expect(both.spellSources).toHaveLength(2);
     expect(both.pools).toHaveLength(12);
+    const refreshed = refreshPcOrigin(both, `feature:${second.id}`, { ...lineage, revision: 2,
+      metadata: { ...lineage.metadata, spellGroups: [{ id: "drow", label: "Drow Magic", ability: "wis" }] },
+    })!;
+    expect(refreshed.spellSources[0]).toEqual(source);
+    expect(refreshed.pools.filter(row => uses.includes(row.id))).toEqual(build.pools);
+    expect(refreshed.spellSources[1]).toMatchObject({ ability: "wis", origin: { catalogRevision: 2 } });
   });
 });

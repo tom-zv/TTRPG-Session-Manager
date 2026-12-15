@@ -677,7 +677,7 @@ test("Drow unlocks and per-spell uses debit independently while members of a dai
     },
     choices: [{ kind: "spell", key: "pick", label: "Pick", count: 1, mode: "innate", level: 3, filter: {}, spellGrant: grant }],
   };
-  const context = { build, entity, characterLevel: 6, selections: [{ key: "pick", selections: [{ key: "one", label: "Fog Cloud", spellId: 43 }] }] };
+  const context = { build: { ...build, classes: [{ ...wizard, level: 3 }, warlock] }, entity, characterLevel: 5, selections: [{ key: "pick", selections: [{ key: "one", label: "Fog Cloud", spellId: 43 }] }] };
   const { lines } = resolveAcquirePlan(drow, context);
   let id = 0;
   const applied = applyAcquireLines(drow, context, lines, {

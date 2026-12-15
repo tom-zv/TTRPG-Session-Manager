@@ -2629,6 +2629,9 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
 
   const obsolete = new Set<string>();
   const pools = build.pools.map(pool => {
+    // Refresh a spell allowance with its owning line below. Other copies of this option
+    // keep their own payment rules and revision until explicitly refreshed.
+    if (kind === "feature" && pool.id.startsWith(PC_SPELL_POOL)) return pool;
     if (pool.source.catalogId !== option.id || (single ? kind !== "pool" || pool.id !== id : !follows(pool.scaling?.classId))) return pool;
     const source = refreshedOrigin(option, pool.source);
     const resource = metadata.resources?.find(entry => entry.key === pool.resourceKey);
@@ -2640,6 +2643,7 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
   });
   const ability = metadata.spellcasting?.ability ?? abilityOf(metadata.spellcastingAbility);
   const spellSources = build.spellSources.map(source => {
+    if (kind === "feature" && source.featureId !== id) return source;
     if (source.origin.catalogId !== option.id || (single ? kind !== "spellSource" || source.id !== id : !follows(source.classId))) return source;
     return { ...source, origin: refreshedOrigin(option, source.origin), ...(ability && source.classId === undefined ? { ability } : {}) };
   });
