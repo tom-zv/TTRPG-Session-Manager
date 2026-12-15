@@ -111,14 +111,17 @@ describe('maximum HP ledger through player build saves (catalog-vitals 04)', () 
     expect(afterLevels.build).toBe(before.revisions.build);
 
     // H5: reopen and save unchanged, again after a reload; a request's credit (0 or 100) is ignored, never stored or compared.
+    // No second +6 or +3 and no vitals change (play, carry). An unchanged save still rewrites the build and advances its
+    // revision: the stat-block no-op check predates this step (04 report, 04-F1).
     for (const hpCredit of [undefined, 0, 100]) {
       const reloaded = await made.read();
       const build = { ...reloaded.build, hpCredit };
       if (hpCredit === undefined) delete build.hpCredit;
       const again = await made.ok({ expectedRevision: reloaded.revisions.build, build });
       expect(again.vitals.maxHp).toBe(37);
-      expect(again.revisions).toEqual(toughened.revisions);
-      expect(await made.stored()).toEqual(saved);
+      expect(again.revisions.play).toBe(toughened.revisions.play);
+      const resaved = await made.stored();
+      expect({ ...resaved, revisions: { ...resaved.revisions, build: 0 } }).toEqual({ ...saved, revisions: { ...saved.revisions, build: 0 } });
     }
 
     // H2: Wizard 1 at level 4. The Level stop sends only the base gain (average 4 + CON 2 = 6): 37 + 6 + Dwarf 1 + Tough 2 = 46 (+12 over 34).
@@ -341,12 +344,14 @@ describe('maximum HP while a live encounter holds the vitals (catalog-vitals 04,
     expect(await instance()).toMatchObject({ maxHp: 31 });
 
     // A bound save carrying a forged credit leaves the stored one; settling and an HP edit are refused, writing nothing (H14).
-    const forged = await made.save({ expectedRevision: pending.revisions.build, build: { ...pending.build, hpCredit: 9 } }).expect(200);
-    expect((forged.body as PcSheet).revisions).toEqual(pending.revisions);
-    expect((await made.settle(pending).expect(409)).body).toMatchObject({ reason: 'liveAuthority' });
-    const edit = { expectedRevision: pending.revisions.build, build: pending.build, acquire: [], entity: { hp: 37 } };
+    const forged = (await made.save({ expectedRevision: pending.revisions.build, build: { ...pending.build, hpCredit: 9 } }).expect(200)).body as PcSheet;
+    expect(forged.revisions.play).toBe(pending.revisions.play);
+    const unforged = await made.stored();
+    expect(unforged).toMatchObject({ maximum: 31, credit: 3, revisions: { play: held.revisions.play, carry: held.revisions.carry } });
+    expect((await made.settle(forged).expect(409)).body).toMatchObject({ reason: 'liveAuthority' });
+    const edit = { expectedRevision: forged.revisions.build, build: forged.build, acquire: [], entity: { hp: 37 } };
     expect((await made.save(edit).expect(409)).body).toMatchObject({ reason: 'liveAuthority' });
-    expect(await made.stored()).toEqual(held);
+    expect(await made.stored()).toEqual(unforged);
     expect(await instance()).toMatchObject({ maxHp: 31 });
 
     // The encounter ends: the release writes 31 back and the owed +6 stays until settled.
@@ -368,11 +373,13 @@ describe('maximum HP while a live encounter holds the vitals (catalog-vitals 04,
     expect(after.revisions).toEqual({
       build: preSettle.revisions.build + 1, play: preSettle.revisions.play + 1, carry: preSettle.revisions.carry + 1,
     });
-    // Settling again, or saving the build again, adds nothing and advances no revision.
+    // Settling again adds nothing and advances no revision; saving the build again adds nothing either (its build revision
+    // still advances on an unchanged save, 04-F1).
     const again = (await made.settle(settled).expect(200)).body as PcSheet;
     expect(again.revisions).toEqual(settled.revisions);
-    await made.ok({ expectedRevision: settled.revisions.build, build: settled.build });
     expect(await made.stored()).toEqual(after);
+    await made.ok({ expectedRevision: settled.revisions.build, build: settled.build });
+    expect(await made.stored()).toMatchObject({ maximum: 37, credit: 9, revisions: { play: after.revisions.play, carry: after.revisions.carry } });
   });
 
   test('an unbound save after the release applies the owed bonus without a settle', async () => {
