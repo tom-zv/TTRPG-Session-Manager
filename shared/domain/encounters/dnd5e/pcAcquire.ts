@@ -1127,11 +1127,25 @@ export const PC_SHARE_MARK = "share.";
 /** A fixed award, distinct from a picked feature (`from`) or an independently linked copy.
  * Only the local owner reference is recorded. A redacted source exposes neither the mark nor a catalog ID. */
 export const PC_AWARD_MARK = "award.";
+/**
+ * A package pick Another feat set aside, on the background: `aside.<choice key>=<catalog ID>` (17-R1–R3). Only the server
+ * writes it, from the owned copy the custom feat displaced, and only it restores that exact target to that slot when the
+ * same background gives Another feat up. A response leaves it out where the viewer cannot read the target.
+ */
+export const PC_ASIDE_MARK = "aside.";
+export const pcAsideMark = (key: string, id: number): string => `${PC_ASIDE_MARK}${key}=${id}`;
+/** An aside mark's choice key and target. */
+export function pcAsideOf(mark: string): { key: string; id: number } | undefined {
+  if (!mark.startsWith(PC_ASIDE_MARK)) return undefined;
+  const at = mark.lastIndexOf("=");
+  const id = Number(mark.slice(at + 1));
+  return at > PC_ASIDE_MARK.length && Number.isInteger(id) && id > 0 ? { key: mark.slice(PC_ASIDE_MARK.length, at), id } : undefined;
+}
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
   || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
-  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK);
+  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
 export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;

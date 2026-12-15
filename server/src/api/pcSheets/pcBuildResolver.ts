@@ -14,7 +14,7 @@ import {
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
-  pcObsoleteGrantMarks, pcOwningClassId, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
+  PC_ASIDE_MARK, pcAsideMark, pcAsideOf, pcObsoleteGrantMarks, pcOwningClassId, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
   isPcBranchChoice, pcChoiceBranch, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -245,6 +245,23 @@ function withOwnedScaling(pool: PcPoolDefinition, previous: PcPoolDefinition | u
 }
 
 /**
+ * `custom` with an `aside.` mark on its background for each package pick the stored build owned and Another feat, turned
+ * on by this save for the same background, displaced (17-R1–R3): the slot and the exact target, the only evidence a
+ * later reset restores from (`BuildResolver.restoredPackageFeat`). A copy the player edited stays theirs and is no pick.
+ */
+function withAsidePicks(stored: PcBuild | null, custom: { build: PcBuild; entity: PcAcquireEntity }): { build: PcBuild; entity: PcAcquireEntity } {
+  const background = custom.build.background;
+  if (background?.catalogId === undefined || stored?.background?.catalogId !== background.catalogId) return custom;
+  if (background.custom?.feat === undefined || stored.background.custom?.feat !== undefined) return custom;
+  const left = new Set(custom.build.features.map(feature => feature.id));
+  const marks = stored.features.flatMap(feature => feature.from?.ref === "background" && feature.source.catalogId !== undefined && !left.has(feature.id)
+    ? [pcAsideMark(feature.from.choice, feature.source.catalogId)] : []);
+  if (marks.length === 0) return custom;
+  const applied = [...new Set([...background.applied ?? [], ...marks])];
+  return { ...custom, build: { ...custom.build, background: { ...background, applied } } };
+}
+
+/**
  * Resolves new or changed catalog references in the requested campaign with player visibility
  * (also for GMs), saving the approved catalog text. An unchanged reference, choice or selection
  * keeps the snapshot stored with the character, so catalog edits and reimports never rewrite
@@ -444,15 +461,19 @@ export class BuildResolver {
     if (short) throw buildIssue(`build.background.custom.${short.part}`, short.message);
     // A skill or tool the build's other sources still give stays when a part goes (p4e-R3): they are read only then.
     const others = pcBackgroundCustomTakes(stored, state.build) ? await this.otherGrants(state.build) : NO_OTHER_GRANTS;
-    return this.restoredPackageFeat(stored, applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined, others));
+    const applied = applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined, others);
+    return this.restoredPackageFeat(stored, withAsidePicks(stored, applied));
   }
 
   /**
-   * The same background giving up its Another feat (switched off, or Reset to standard) takes its package's own feat
-   * back here, from its stored answers (13-F003): the client's restore line is built from the player's catalog, which
-   * leaves out a feat the campaign hides now. The feat is read as the campaign holds it, as its removal is (14b-R12). A
-   * restore line the save also sends finds it held, so one copy is kept. Nothing of the option reaches the viewer but
-   * the saved feature.
+   * The same background giving up its Another feat (switched off, or Reset to standard) takes back here exactly the
+   * package picks it set aside (13-F003, 17-R1–R3): each `aside.` mark the server wrote from the owned copy Another feat
+   * displaced names its slot and target. The client's restore line is built from the player's catalog, which leaves out a
+   * feat the campaign hides now, and it carries no explicit pick's answer. A pick is restored only while the package
+   * that slot belongs to is still selected, its stored answer (if any) still names the target and the catalog still offers
+   * that target there, read with every target as its removal is (14b-R12). A fixed grant, a retargeted slot or anything
+   * without a mark is left to the normal visible acquisition. A restore line the save also sends finds the copy held, so
+   * one is kept. The marks go once Another feat does. Nothing of the option reaches the viewer but the saved feature.
    */
   private async restoredPackageFeat(
     stored: PcBuild | null, state: { build: PcBuild; entity: PcAcquireEntity },
@@ -461,22 +482,45 @@ export class BuildResolver {
     const catalogId = background?.catalogId;
     if (catalogId === undefined || stored?.background?.catalogId !== catalogId) return state;
     if (stored.background.custom?.feat === undefined || background?.custom?.feat !== undefined) return state;
+    const aside = (background?.applied ?? []).flatMap(mark => pcAsideOf(mark) ?? []);
+    if (aside.length === 0) return state;
+    const applied = (background?.applied ?? []).filter(mark => !mark.startsWith(PC_ASIDE_MARK));
+    const kept: PcBuildOrigin = { ...background!, applied };
+    if (applied.length === 0) delete kept.applied;
+    const cleared = { ...state, build: { ...state.build, background: kept } };
     const held = await this.ownedDetail(catalogId);
-    if (!held) return state;
+    if (!held) return cleared;
     // A pick whose target the campaign hides now is still the package's: its choice is read with every target.
     const whole: PcCatalogOptionDetail = { ...held, choices: held.choices.map(choice => "options" in choice
       ? { ...choice, options: choice.options.map(({ hidden: _hidden, ...target }) => target) } as PcCatalogChoice : choice) };
-    const context = { build: state.build, entity: state.entity, characterLevel: Math.max(1, pcTotalLevel(state.build)) };
-    const feats = (option: PcCatalogOptionDetail) => resolveAcquirePlan(option, context).lines
-      .filter(line => line.apply?.kind === "feature" && line.apply.optionKind === "feat" && !line.alreadyPresent);
-    const lines = [...feats(held), ...feats(whole)].filter((line, at, all) => all.findIndex(other => other.key === line.key) === at);
+    const answers = kept.choices ?? [];
+    const selected = pcSelectedBranches(whole, [], answers);
+    const evidenced = new Map<string, PcCatalogChoice>();
+    for (const { key, id } of aside) {
+      const choice = whole.choices.find(entry => entry.key === key);
+      if (!choice?.branch || selected.get(choice.branch.groupId) !== choice.branch.alternativeId) continue;
+      // An explicit pick is still the stored answer of its slot; an automatic one (no answer) only a listed target.
+      const answer = answers.find(entry => entry.key === key);
+      if (answer ? !answer.selections.some(pick => pick.catalogId === id) : !("options" in choice)) continue;
+      if ("options" in choice ? !choice.options.some(target => target.id === id) : choice.kind !== "feat" && choice.kind !== "optionalFeature") continue;
+      evidenced.set(`${catalogId}:feature:choice.${key}.${id}`, choice);
+    }
+    if (evidenced.size === 0) return cleared;
+    // The stored answers replay an explicit pick; an automatic one is the slot's only target.
+    const context = { build: cleared.build, entity: cleared.entity, characterLevel: Math.max(1, pcTotalLevel(cleared.build)), selections: answers };
+    const lines = resolveAcquirePlan(whole, context).lines.filter(line => evidenced.has(line.key) && line.apply?.kind === "feature" && !line.alreadyPresent);
     const options = new Map<number, PcCatalogOptionDetail>();
-    for (const { apply } of lines) {
+    for (const { key, apply } of lines) {
       const detail = apply?.kind === "feature" ? await this.ownedDetail(apply.optionId) : null;
-      if (detail) options.set(detail.id, detail);
+      // A filtered slot still takes its target as the catalog stands, as a new pick of it would (`choice` above).
+      const choice = evidenced.get(key);
+      const fits = detail !== null && (!choice || "options" in choice || choice.kind !== "feat" && choice.kind !== "optionalFeature"
+        || (detail.kind === choice.kind && (choice.filter.families.length === 0 || (detail.families ?? []).some(family => choice.filter.families.includes(family)))
+          && (!choice.filter.sources?.length || choice.filter.sources.includes(detail.source))));
+      if (detail && fits) options.set(detail.id, detail);
     }
     const restored = lines.filter(({ apply }) => apply?.kind === "feature" && options.has(apply.optionId));
-    if (restored.length === 0) return state;
+    if (restored.length === 0) return cleared;
     return applyAcquireLines(whole, context, restored, {
       options, spells: new Map(), recordAwards: true, newId: prefix => `${prefix}-${randomUUID()}`, stored: this.stored,
     });
