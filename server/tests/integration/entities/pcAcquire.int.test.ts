@@ -4,7 +4,7 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
-import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
 import { dnd5ePool } from 'src/db.js';
@@ -3679,5 +3679,115 @@ describe('Undo\'s preparation trim (Q69 fix round 1)', () => {
     expect(unpreparedBy(fresh)).toEqual(['book-0']);
     await put(unchanged, fresh).expect(200);
     expect((await read()).play.preparedSpellIds).toEqual(['book-1', 'book-2', 'book-3', 'book-4']);
+  });
+});
+
+describe('a moved level\'s preparation trim (Q69 fix round 2)', () => {
+  const FT = 'fighter' as PcClassId;
+  const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
+
+  /**
+   * A formula Wizard 1 / Fighter 1 / Wizard 2 in character-level order (INT 16: 3 + 2 at Wizard 2), with book 0–4
+   * prepared in order. Fighter 2 gives Action Surge, and with `keen` a feature that raises INT by 2.
+   */
+  async function wizardFighterWizard(keen: boolean) {
+    const made = await setup();
+    const { read, save, command, createSpell, create, detail, onList, owner } = made;
+    const wizard = await detail((await create({ kind: 'class', name: 'Wizard', description: 'Book.', metadata: { spellcasting: {
+      ability: 'int', progression: 'full', preparation: 'prepared', countFormula: { ability: 'int', levelFactor: 1 }, bookByLevel: [6, 2], allowLowerBookLevels: true,
+    } } })).id);
+    const surge = await create({ kind: 'classFeature', name: 'Action Surge', description: 'Surge.', level: 2 });
+    const drill = await create({ kind: 'classFeature', name: 'Keen Drill', description: 'Study.', level: 2, metadata: { abilityIncreases: [{ ability: 'int', amount: 2 }] } });
+    const fighter = await detail((await create({ kind: 'class', name: 'Fighter', description: 'Fights.', references: [
+      { relation: 'progression', optionId: surge.id, level: 2 }, ...(keen ? [{ relation: 'progression' as const, optionId: drill.id, level: 2 }] : []),
+    ] })).id);
+    const book: { name: string; spellId: number; id: string; level: number; availability: string; inSpellbook: boolean }[] = [];
+    for (let index = 0; index < 6; index++) {
+      const name = `Book spell ${index}`;
+      const spellId = await createSpell(name);
+      await onList(spellId, wizard.id);
+      book.push({ name, spellId, id: `book-${index}`, level: 1, availability: 'preparable', inSpellbook: true });
+    }
+    const first = await read();
+    const entity = { ...first.entity, abilityScores: { ...first.entity.abilityScores, int: 16 } };
+    const build: PcBuild = { ...first.build, startingClassId: ID, classes: [
+      { id: ID, origin: { name: wizard.name, catalogId: wizard.id, choices: [] }, level: 2, hitDie: 6 },
+      { id: FT, origin: pcBuildOrigin(fighter), level: 1, hitDie: 10 },
+    ], levels: [{ level: 1, classId: ID, spells: book.map(row => row.spellId) }, { level: 2, classId: FT, spells: [] }, { level: 3, classId: ID, spells: [] }],
+    spellSources: [{ id: 'book', classId: ID, origin: { name: 'Wizard', catalogId: wizard.id }, spells: book, ritualFromSpellbook: true }] } as PcBuild;
+    const keys = resolveAcquirePlan(wizard, { build, entity, classId: ID, characterLevel: 3 }).lines
+      .filter(line => !line.alreadyPresent && !line.unticked).map(line => line.key);
+    await save({ expectedRevision: 0, build, entity: { abilityScores: entity.abilityScores }, acquire: [{ optionId: wizard.id, classId: ID, keys }] }).expect(200);
+    const prepare = async (sheet: PcSheet, id: string, prepared = true) => (await command({ kind: 'setPrepared', sourceId: 'book', spellId: id,
+      prepared, expected: expected(sheet) }).expect(200)).body as PcSheet;
+    let sheet = await read();
+    for (const spell of book.slice(0, 5)) sheet = await prepare(sheet, spell.id);
+    expect(sheet.calculated.spellPreparation[0]).toMatchObject({ sourceId: 'book', limit: 5, count: 5 });
+    const catalog = new Map([wizard, fighter, await detail(surge.id), await detail(drill.id)].map(option => [option.id, option]));
+    /**
+     * The client's Confirm for moving level 3 to the Fighter: the change plan, the requests its acquisition preview sends
+     * (Fighter 2's features, then Keen Drill's increase), and the trim worked out on the build and entity they leave.
+     */
+    const confirm = (from: PcSheet) => {
+      const plan = resolveChangePlan(from, { kind: 'class', level: 3, toClassId: FT }, catalog);
+      const features = [surge, ...(keen ? [drill] : [])];
+      const acquire: PcAcquireRequest[] = [{ optionId: fighter.id, classId: FT, keys: features.map(row => `${fighter.id}:feature:${row.id}`) }];
+      let int = plan.entity.abilityScores.int;
+      if (keen) {
+        const raise = resolveAcquirePlan(catalog.get(drill.id)!, { build: plan.build, entity: plan.entity, classId: FT, characterLevel: 3 }).lines
+          .filter(line => line.apply?.kind === 'abilityIncrease');
+        acquire.push({ optionId: drill.id, classId: FT, keys: raise.map(line => line.key) });
+        int += 2;
+      }
+      const settled = pcAcquiredTrim(from, plan, { build: plan.build, entity: { ...plan.entity, abilityScores: { ...plan.entity.abilityScores, int } } });
+      const body = (unprepared: string[]) => ({ expectedRevision: from.revisions.build, build: plan.build, entity: plan.entity, acquire, unprepared });
+      return { plan, settled, unprepared: pcPlanUnprepared(settled), body };
+    };
+    return { ...made, prepare, confirm, sheet, put: (body: object) => save(body, owner.token) };
+  }
+
+  test('19-R3: a preparation changed after the preview refuses the move with a 409, nothing changes, and a fresh confirmation saves', async () => {
+    const { read, prepare, confirm, sheet, put, stored } = await wizardFighterWizard(false);
+    const confirmed = confirm(sheet);
+    expect(confirmed.unprepared).toEqual(['book-4']);
+    expect(confirmed.settled.removes.filter(row => row.what === 'spell').map(row => row.label)).toEqual(['Book spell 4 (no longer prepared)']);
+    // Another controller unprepares and prepares Book spell 0 again before the save takes the lock: it is now the newest.
+    let moved = await prepare(sheet, 'book-0', false);
+    moved = await prepare(moved, 'book-0');
+    expect(moved.revisions.build).toBe(sheet.revisions.build);
+    const refused = (await put(confirmed.body(confirmed.unprepared)).expect(409)).body as PcSheetConflict;
+    expect(refused).toMatchObject({ reason: 'stale', domain: 'play' });
+    const unchanged = await read();
+    expect(unchanged.revisions).toEqual(moved.revisions);
+    expect(unchanged.play.preparedSpellIds).toEqual(['book-1', 'book-2', 'book-3', 'book-4', 'book-0']);
+    expect(unchanged.build.features).toEqual([]);
+    expect((await stored())?.build.classes.map(entry => [entry.id, entry.level])).toEqual([[ID, 2], [FT, 1]]);
+    // The client's fresh confirmation from the latest sheet names the new newest, and saves with the acquisition.
+    const fresh = confirm(unchanged);
+    expect(fresh.unprepared).toEqual(['book-0']);
+    await put(fresh.body(fresh.unprepared)).expect(200);
+    const saved = await read();
+    expect(saved.build.classes.map(entry => [entry.id, entry.level])).toEqual([[ID, 1], [FT, 2]]);
+    expect(saved.build.features.map(feature => feature.name)).toEqual(['Action Surge']);
+    expect(saved.play.preparedSpellIds).toEqual(['book-1', 'book-2', 'book-3', 'book-4']);
+    expect(saved.calculated.spellPreparation[0]).toMatchObject({ limit: 4, count: 4 });
+    expect(saved.build.spellSources[0].spells.map(spell => spell.id)).toEqual(sheet.build.spellSources[0].spells.map(spell => spell.id));
+  });
+
+  test('a move whose acquisition raises the limit saves on the first confirmation, unpreparing nothing', async () => {
+    const { read, confirm, sheet, put } = await wizardFighterWizard(true);
+    const confirmed = confirm(sheet);
+    // The plan alone (INT 16) would take Book spell 4; Keen Drill's INT 18 keeps all five at Wizard 1 (4 + 1).
+    expect(pcPlanUnprepared(confirmed.plan)).toEqual(['book-4']);
+    expect(confirmed.unprepared).toEqual([]);
+    expect(confirmed.settled.removes.filter(row => row.what === 'spell')).toEqual([]);
+    // The pre-acquisition list is what the server refuses: confirming it would loop on 409.
+    expect((await put(confirmed.body(pcPlanUnprepared(confirmed.plan))).expect(409)).body).toMatchObject({ reason: 'stale', domain: 'play' });
+    await put(confirmed.body(confirmed.unprepared)).expect(200);
+    const saved = await read();
+    expect(saved.entity.abilityScores.int).toBe(18);
+    expect(saved.build.features.map(feature => feature.name)).toEqual(['Action Surge', 'Keen Drill']);
+    expect(saved.play.preparedSpellIds).toEqual(sheet.play.preparedSpellIds);
+    expect(saved.calculated.spellPreparation[0]).toMatchObject({ limit: 5, count: 5 });
   });
 });
