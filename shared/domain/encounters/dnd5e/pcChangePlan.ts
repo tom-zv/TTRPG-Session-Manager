@@ -84,6 +84,37 @@ interface Draft {
   touched: Set<number>;
 }
 
+/** The preparations a plan takes back while their spells stay in its build: a lowered limit's newest excess (Q69). */
+export const pcPlanUnprepared = (plan: Pick<PcChangePlan, "build" | "drops">): string[] => plan.drops.preparedSpellIds
+  .filter(id => plan.build.spellSources.some(source => source.spells.some(spell => spell.id === id)));
+
+/**
+ * `plan` with its Q69 trim worked out again on the build and entity its save stores once the save's acquisitions are
+ * applied (19-R3): a moved level's new features can raise or lower a limit the plan alone cannot see. The Removes
+ * lines and the drops then name exactly the list the save confirms. With no acquisition, `acquired` is the plan's own
+ * build and entity, and the trim is the plan's.
+ */
+export function pcAcquiredTrim<P extends PcChangePlan>(input: ChangeInput, plan: P, acquired: { build: PcBuild; entity: PcAcquireEntity }): P {
+  const items = input.inventory?.items ?? [];
+  const spells = acquired.build.spellSources.flatMap(source => source.spells);
+  const kept = new Set(spells.map(spell => spell.id));
+  const after = calculatePcSheet({ ...input.entity, ...plan.entity, ...acquired.entity }, acquired.build, input.play, items);
+  const unprepared = pcExcessPreparations({ build: input.build, calculated: () => calculatePcSheet(input.entity, input.build, input.play, items) },
+    { build: acquired.build, calculated: after }, input.play.preparedSpellIds.filter(id => kept.has(id)));
+  const shown = new Set(pcPlanUnprepared(plan));
+  if (shown.size === unprepared.length && unprepared.every(id => shown.has(id))) return plan;
+  const trimRow = (row: PcChangeRemoval) => row.what === "spell" && row.id !== undefined && shown.has(row.id);
+  const rows = spells.filter(spell => unprepared.includes(spell.id))
+    .map(spell => ({ what: "spell" as const, id: spell.id, label: `${spell.name} (no longer prepared)` }));
+  // In the place the plan lists them: after the features, pools, sources and spells the change removes.
+  const first = plan.removes.findIndex(row => trimRow(row) || !["feature", "pool", "spellSource", "spell"].includes(row.what));
+  const at = first === -1 ? plan.removes.length : first;
+  const rest = plan.removes.filter(row => !trimRow(row));
+  const removes = [...rest.slice(0, at), ...rows, ...rest.slice(at)];
+  const preparedSpellIds = input.play.preparedSpellIds.filter(id => (plan.drops.preparedSpellIds.includes(id) && !shown.has(id)) || unprepared.includes(id));
+  return { ...plan, removes, drops: { ...plan.drops, preparedSpellIds } };
+}
+
 /**
  * What replacing or taking back one answer removes and keeps, with the build and entity fields after
  * the removal. Pure. `options` includes the held options, their references and the replacement
