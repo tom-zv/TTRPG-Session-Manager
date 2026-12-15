@@ -5,6 +5,7 @@ import type {
   PcAbility, PcBuild, PcBuildSave, PcCalculatedModifier, PcModifierInput, PcCustomNote, PcRank, PcSheet, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
 import { calculatePcSheet, PC_LIMITS, PC_SKILL_ABILITIES, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcDerivedSize, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -21,6 +22,7 @@ import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { BuildLayoutContext } from "../build/BuildShell.js";
 import { liveNotes, withNotes } from "../build/marks.js";
 import { sameJson } from "../features/buildChanges.js";
+import { ArmorFormulas } from "../play/ArmorFormulas.js";
 import styles from "./PcBuildEditor.module.css";
 
 type Training = keyof PcBuild["training"];
@@ -122,14 +124,14 @@ function parseNote(text: string): { name: string; conditionNote?: string } {
   return match ? { name: match[1], conditionNote: match[2] } : { name: text };
 }
 
-function readBasics({ entity, calculated }: PcSheet): Record<Basic, string> {
+function readBasics({ entity, calculated, build }: PcSheet): Record<Basic, string> {
   const speed = (mode: typeof SPEEDS[number]) => entity.speeds[mode] ? String(entity.speeds[mode]) : "";
   const damage = (entries: PcSheet["entity"]["resistances"]) =>
     (entries ?? []).map(entry => withNote(entry.damageType, entry.conditionNote)).join(", ");
   return {
     name: entity.name,
     imageUrl: entity.imageUrl ?? "",
-    size: entity.size,
+    size: pcVitalEffects(build).size ? build.sizeOverride ?? "" : entity.size,
     maxHp: String(entity.hp),
     armorClass: calculated.ac.manual === undefined ? "" : String(calculated.ac.manual),
     walk: speed("walk"), climb: speed("climb"), swim: speed("swim"), fly: speed("fly"), burrow: speed("burrow"),
@@ -149,7 +151,7 @@ function basicsPatch(base: PcSheet, basics: Record<Basic, string>): { entity: No
   const entity: NonNullable<PcBuildSave["entity"]> = {};
   if (changed("name")) entity.name = basics.name.trim();
   if (changed("imageUrl")) entity.imageUrl = basics.imageUrl.trim();
-  if (changed("size")) entity.size = basics.size as PcSheet["entity"]["size"];
+  if (changed("size") && !pcVitalEffects(base.build).size) entity.size = basics.size as PcSheet["entity"]["size"];
   if (changed("maxHp")) entity.hp = numeric(basics.maxHp);
   if (SPEEDS.some(changed)) {
     entity.speeds = { ...base.entity.speeds };
@@ -176,6 +178,7 @@ function basicsPatch(base: PcSheet, basics: Record<Basic, string>): { entity: No
 
 /** What Details edits. Species, background, lineage and ability scores are the Origin stop's. */
 type BuildFields = Pick<PcBuild, "advancement" | "progressionNotes" | "skills" | "saves"> & {
+  selectedId: PcBuild["armor"]["selectedId"];
   basics: Record<Basic, string>;
   training: Record<Training, string[]>;
 };
@@ -191,6 +194,7 @@ function readBuildFields(sheet: PcSheet): BuildFields {
     return input === undefined ? [] : [[key, input]];
   }));
   return {
+    selectedId: build.armor.selectedId,
     basics: readBasics(sheet),
     advancement: build.advancement,
     progressionNotes: build.progressionNotes,
@@ -213,6 +217,7 @@ function mergeConflict(base: BuildFields, local: BuildFields, latest: BuildField
   ) => Object.fromEntries(keys.map(key => [key, adopt(label(key), previous[key], edited[key], current[key])])) as T;
 
   const fields: BuildFields = {
+    selectedId: pick("selectedId", "Armor calculation"),
     basics: mergeEntries(BASIC_KEYS, key => BASICS[key], base.basics, local.basics, latest.basics),
     advancement: pick("advancement", "Advancement"),
     progressionNotes: pick("progressionNotes", "Progression notes"),
@@ -225,8 +230,13 @@ function mergeConflict(base: BuildFields, local: BuildFields, latest: BuildField
 
 /** The build as stored with Details' fields over it, so what Details does not edit is sent unchanged. */
 function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
-  const { basics, training, ...build } = fields;
+  const { basics, training, selectedId, ...build } = fields;
   const { entity, armor } = basicsPatch(base, basics);
+  if (selectedId !== base.build.armor.selectedId) {
+    armor.selectedId = selectedId;
+    armor.manual ??= null;
+  }
+  const sizeChanged = basics.size !== (base.build.sizeOverride ?? "") && pcVitalEffects(base.build).size;
   // A maximum typed here is a custom answer (design §5): a note on `hp` says so. Notes of levels
   // that no longer exist are dropped by this save.
   const typed: PcCustomNote[] = entity.hp === undefined ? [] : [{ decision: "hp", kind: "typedValue", label: `Maximum HP typed: ${entity.hp}` }];
@@ -236,6 +246,7 @@ function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
     build: withNotes({
       ...base.build,
       ...build,
+      ...(sizeChanged && { sizeOverride: PLAYER_CHARACTER_SIZES.find(size => size === basics.size) ?? null }),
       armor,
       training: Object.fromEntries((Object.keys(TRAINING) as Training[]).map(key =>
         [key, training[key].map(value => value.trim()).filter(Boolean)],
@@ -650,6 +661,8 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const previewEntity = base.entity;
   const previewBuild = change.build;
   const preview = calculatePcSheet(previewEntity, previewBuild, sheet.play, sheet.inventory.items);
+  const sizes = pcVitalEffects(previewBuild).size;
+  const derivedSize = pcDerivedSize({ ...previewBuild, sizeOverride: null }, preview.level);
   const activeSkillOverrides = SKILLS.filter(key => isManualModifier(fields.skills[key])).length;
   const activeSaveOverrides = ABILITY_KEYS.filter(key => isManualModifier(fields.saves[key])).length;
   // The sheet with no rank chosen and no typed Armor Class: each row's default rank, and the Armor
@@ -863,8 +876,8 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const rankErred = issues.some(({ path }) => /(^|\.)(skills|saves)\.[^.]+\.rank(\.|$)/.test(path));
   const manualErred = issues.some(({ path }) => /(^|\.)(skills|saves)(\.|$)/.test(path) && !/\.rank(\.|$)/.test(path));
   const marks: Record<DetailsSectionKey, boolean> = {
-    basics: basicsDiffer("name", "imageUrl", "size", "maxHp", "armorClass", ...SPEEDS) || differs("advancement", "progressionNotes")
-      || erred("name", "imageUrl", "size", "hp", "speeds", "armor", "advancement", "progressionNotes"),
+    basics: basicsDiffer("name", "imageUrl", "size", "maxHp", "armorClass", ...SPEEDS) || differs("advancement", "progressionNotes", "selectedId")
+      || erred("name", "imageUrl", "size", "sizeOverride", "hp", "speeds", "armor", "advancement", "progressionNotes"),
     senses: basicsDiffer("senses", ...DEFENSES, "conditionImmunities") || erred("senses", ...DEFENSES, "conditionImmunities"),
     proficiencies: differs("training") || partsDiffer("rank") || erred("training") || rankErred,
     overrides: partsDiffer("manual") || manualErred,
@@ -948,22 +961,30 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
             <div className={styles.form}>
               {basic("name", {}, true)}
               {basic("imageUrl", { placeholder: "https://…" }, true)}
-              <label className={styles.field} data-dirty={baseline.basics.size !== effectiveFields.basics.size || undefined}>
-                <span className={styles.fieldLabel}>{BASICS.size}</span>
+              <div className={styles.field} data-dirty={baseline.basics.size !== effectiveFields.basics.size || undefined}>
+                <label htmlFor={`${fieldsId}-size`} className={styles.fieldLabel}>{BASICS.size}</label>
                 <select
                   className={styles.control}
+                  id={`${fieldsId}-size`}
                   value={fields.basics.size}
                   onChange={event => edit({ basics: { ...fields.basics, size: event.target.value } })}
                 >
+                  {sizes && <option value="">{capitalize(derivedSize ?? base.entity.size)} {derivedSize ? "(derived)" : "(until level 1)"}</option>}
                   {PLAYER_CHARACTER_SIZES.map(size => <option key={size} value={size}>{capitalize(size)}</option>)}
                 </select>
-              </label>
+                {sizes && (fields.basics.size ? (
+                  <Button size="sm" variant="ghost" onClick={() => edit({ basics: { ...fields.basics, size: "" } })}>
+                    Use derived size
+                  </Button>
+                ) : derivedSize && <span className={styles.fieldNote}>Set by {previewBuild.species?.name ?? "species"} at level {preview.level}</span>)}
+              </div>
               {basic("maxHp", {
                 ...number, min: 1, disabled: isBound(context),
                 title: isBound(context) ? "Change maximum HP on the encounter board." : undefined,
               })}
               {armorClassField}
             </div>
+            <ArmorFormulas ac={preview.ac} disabled={!context.capabilities.editBuild} select={selectedId => edit({ selectedId })} />
             <fieldset className={styles.subgroup}>
               <legend className={styles.subheading}>Speeds in feet</legend>
               <div className={`${styles.form} ${styles.speeds}`}>

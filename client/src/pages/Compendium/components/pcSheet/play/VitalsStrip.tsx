@@ -1,5 +1,9 @@
 import { useId, useRef, useState } from "react";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { Button } from "src/components/Button/Button.js";
+import { pendingBenefits } from "../build/VitalsPreview.js";
+import { useBuildSave } from "../features/buildChanges.js";
+import { ArmorFormulas } from "./ArmorFormulas.js";
 import { canRun, isBound, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import type { PcQuickVitals } from "../PcSheetFrame.js";
@@ -16,6 +20,8 @@ const hpLabel = (current: number, max: number, temp: number) =>
 function acLabel(sheet: PcSheet): string {
   const { ac } = sheet.calculated;
   if (ac.manual !== undefined) return "Manual";
+  const selected = ac.formulas.find(entry => entry.id === ac.selectedId);
+  if (selected) return selected.eligible ? selected.label : "Fallback";
   return ac.options.find(option => option.id === ac.selectedId)?.label ?? "Unarmored";
 }
 
@@ -126,6 +132,7 @@ export function InspirationToggle({ short = false }: { short?: boolean }) {
 function ArmorClassBreakdown() {
   const { sheet } = usePcSheetAdapter();
   const { ac } = sheet.calculated;
+  const save = useBuildSave();
   const manual = ac.manual !== undefined;
   const itemArmor = sheet.calculated.itemModifiers.filter(modifier => modifier.effect.kind === "armorClass");
   return (
@@ -134,7 +141,15 @@ function ArmorClassBreakdown() {
         <strong>Armor Class {ac.total}</strong>
         <span className={styles.muted}>{manual ? "Set manually" : acLabel(sheet)}</span>
       </header>
-      {ac.options.length > 0 ? (
+      {ac.formulas.length > 0 ? (
+        <>
+          <ArmorFormulas ac={ac} disabled={save.command.locked || !sheet.context.capabilities.editBuild}
+            select={selectedId => void save.save(build => ({ ...build, armor: { ...build.armor, selectedId, manual: null } }),
+              { describe: next => `Armor Class ${next.calculated.ac.total}.` })} />
+          {save.localIssues.map(issue => <p key={issue.path} role="alert">{issue.message}</p>)}
+          <CommandNote command={save.command} />
+        </>
+      ) : ac.options.length > 0 ? (
         <ul className={styles.acOptions}>
           {ac.options.map(option => {
             const active = !manual && option.id === ac.selectedId;
@@ -207,6 +222,7 @@ function HpBar({ current, max, temp }: { current: number; max: number; temp: num
  */
 export function PlayVitals() {
   const { sheet, context } = usePcSheetAdapter();
+  const settle = useCommand();
   const [editingVitals, setEditingVitals] = useState(false);
   const hpRef = useRef<HTMLButtonElement>(null);
   const vitalsId = useId();
@@ -264,6 +280,18 @@ export function PlayVitals() {
         </dl>
         <InspirationToggle short />
       </div>
+      {calculated.hp.owed !== 0 && (
+        <div className={styles.pendingHp}>
+          <span>{pendingBenefits(sheet)} {bound && "Settle after the encounter."}</span>
+          <Button size="sm" variant="secondary" disabled={bound || settle.locked || !canRun(context, "settleMaxHp")}
+            onClick={() => void settle.submit({
+              kind: "settleMaxHp", expected: { build: sheet.revisions.build, play: sheet.revisions.play },
+            }, { describe: next => `Maximum HP ${next.entity.hp}.` })}>
+            Settle max HP
+          </Button>
+        </div>
+      )}
+      <CommandNote command={settle} />
     </section>
   );
 }

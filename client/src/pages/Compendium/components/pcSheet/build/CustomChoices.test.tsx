@@ -1,3 +1,4 @@
+import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -1371,4 +1372,32 @@ test("Derive cannot remove the typed note while an encounter controls HP", async
   expect(dialog.getByText(/after the encounter/)).toBeVisible();
   expect(dialog.getByRole("button", { name: "Confirm" })).toBeDisabled();
   expect(recorder.saves).toEqual([]);
+});
+
+test.each([true, false])("a shield blocks the checked Monk offer without changing the player's choice (accepted %s)", async accepted => {
+  const user = userEvent.setup();
+  const sheet = ready();
+  const { barbarian, monk } = PC_ARMOR_FORMULAS;
+  const option: PcCatalogOptionDetail = { ...runeguard, id: 798, name: "Monk", references: [],
+    metadata: { hitDie: { count: 1, faces: 8 }, armorFormulas: [monk] } };
+  const armored = reprojectSheet(sheet, {
+    entity: { ...sheet.entity, abilityScores: { ...sheet.entity.abilityScores, dex: 14, con: 16, wis: 18 } },
+    inventory: [{ rowId: "shield", name: "Shield", quantity: 1, equipped: true,
+      rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] } }],
+    build: { ...sheet.build, armor: { options: [], manual: null, selectedId: barbarian.id },
+      features: [...sheet.build.features, { id: "training" as PcFeatureId, name: "Training", category: "feat",
+        source: { name: "Training", applied: ["effect.armor=formula:barbarian"] }, choices: [], paragraphs: [] }] },
+  });
+  expect(armored.calculated.ac.total).toBe(17);
+  const { recorder } = renderBuild(armored, [...runeguardCatalog(), option]);
+  const stop = await openStop(user);
+  await user.click(stop.getByRole("button", { name: "Change class…" }));
+  await user.click(await stop.findByRole("option", { name: /^Monk\b/ }));
+  await user.click(await stop.findByRole("button", { name: "Select Monk" }));
+  expect(await stop.findByText(/Monk.*shield.*Fallback AC 14/)).toBeVisible();
+  const offer = stop.getByRole("checkbox", { name: "Use it" });
+  expect(offer).toBeChecked();
+  if (!accepted) await user.click(offer);
+  await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+  expect(recorder.saves[0].build.armor.selectedId).toBe(accepted ? monk.id : barbarian.id);
 });

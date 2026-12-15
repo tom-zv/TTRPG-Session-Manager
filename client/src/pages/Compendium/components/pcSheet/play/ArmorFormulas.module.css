@@ -1,0 +1,26 @@
+.choices {
+  display: grid;
+  min-width: 0;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.choices legend {
+  font-weight: var(--fw-medium);
+}
+
+.choices label {
+  display: flex;
+  gap: var(--spacing-sm);
+  align-items: center;
+  padding-block: var(--spacing-xs);
+}
+
+.choices p {
+  color: var(--text-secondary);
+  margin: 0;
+}

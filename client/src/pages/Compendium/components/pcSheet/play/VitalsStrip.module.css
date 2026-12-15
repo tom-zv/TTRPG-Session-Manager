@@ -431,3 +431,17 @@
     min-height: var(--control-h-lg);
   }
 }
+
+.pendingHp {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  align-items: center;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.pendingHp > span {
+  flex: 1 1 12rem;
+}
