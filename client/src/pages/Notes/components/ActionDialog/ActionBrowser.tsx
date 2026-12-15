@@ -137,7 +137,6 @@ export function ActionBrowser({
   const targetRow = (type: NoteEffectType, target: PickerTarget): PickerRow => {
     const id = rowIdOf(type, target);
     const duration = type === "sfx" ? formatDuration(target.duration) : undefined;
-    const duplicateId = target.duplicateInFolder ? ` · #${target.id}` : "";
     const folderPath = type === "sfx" && foldersLoaded ? target.folderPath : undefined;
     let secondary: ReactNode = target.detail;
     if (type === "sfx") {
@@ -147,7 +146,6 @@ export function ActionBrowser({
           {folderPath !== undefined && (
             <>{level.kind === "root" && " · "}{highlightMatch(folderPath || "Library root", query)}</>
           )}
-          {duplicateId}
         </>
       );
     } else if (level.kind === "root") {
@@ -160,6 +158,7 @@ export function ActionBrowser({
       choose: () => chooseTarget(type, target, id),
       content: (
         <PickerRowContent lead={rowIcon(type)} title={highlightMatch(target.name, query)} secondary={secondary}>
+          {target.duplicateInFolder && <span className={pickerStyles.rowMeta}>#{target.id}</span>}
           {duration && <span className={pickerStyles.rowMeta}>{duration}</span>}
           {isOccupied(type) && occupiedBadge}
           {enterHint}
@@ -320,7 +319,7 @@ export function ActionBrowser({
           } : undefined}
           renderSoundFolder={foldersLoaded && (sfxTree || rows.some(row => row.folderPath !== undefined))
             ? path => (
-              <div className={styles.soundFolder}>
+              <div className={styles.soundFolder} tabIndex={-1}>
                 {path !== undefined && (
                   <span role="status" aria-label="Sound folder">{path || "Library root"}</span>
                 )}
