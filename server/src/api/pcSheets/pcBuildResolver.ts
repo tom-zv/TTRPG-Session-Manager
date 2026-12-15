@@ -15,7 +15,7 @@ import {
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
   pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
-  isPcBranchChoice, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
+  isPcBranchChoice, pcChoiceBranch, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
@@ -652,6 +652,8 @@ export class BuildResolver {
         if (!hidden) judged.push(selection);
       }
       const definition = pcChoiceDefinition(detail, choice.key);
+      const branch = definition && pcChoiceBranch(detail, definition);
+      const inactive = branch && pcSelectedBranches(detail, stored).get(branch.groupId) !== branch.alternativeId;
       const fit = async (selections: PcFeatureChoiceSelection[]) => {
         try {
           await this.choice(definition!, { ...choice, selections }, undefined, choice.key, detail);
@@ -664,9 +666,10 @@ export class BuildResolver {
       // The picks that stay: all when the answer fits or cannot be judged, the fitting ones of a training answer, else none.
       const hidden = judged.length < choice.selections.length;
       let keep: PcFeatureChoiceSelection[] | undefined;
-      if (!definition) keep = hidden ? choice.selections : undefined;
+      if (inactive || (definition?.kind === "spell" && definition.mode === "expanded")) keep = undefined;
+      else if (!definition) keep = hidden ? choice.selections : undefined;
       else if ((judged.length === 0 && hidden) || await fit(judged)) keep = choice.selections;
-      else if (TRAINING_CHOICES.includes(definition.kind)) {
+      else if (TRAINING_CHOICES.includes(definition.kind) || definition.kind === "spell") {
         const kept: PcFeatureChoiceSelection[] = [];
         for (const selection of judged) if (await fit([...kept, selection])) kept.push(selection);
         if (kept.length > 0 || hidden) keep = choice.selections.filter(selection => !judged.includes(selection) || kept.includes(selection));
@@ -872,7 +875,8 @@ export class BuildResolver {
       // An answer belongs to the package its group selects, as merged with the stored answers: a pick of another is refused (14b).
       const selected = pcSelectedBranches(option, selections, stored);
       const stray = selections.findIndex(answer => {
-        const branch = option.choices.find(choice => choice.key === answer.key)?.branch;
+        const choice = option.choices.find(choice => choice.key === answer.key);
+        const branch = choice && pcChoiceBranch(option, choice);
         return branch !== undefined && selected.get(branch.groupId) !== branch.alternativeId;
       });
       if (stray >= 0) {
@@ -974,6 +978,15 @@ export class BuildResolver {
     }
 
     const added = lines.filter(line => confirmed.has(line.key) && !line.alreadyPresent);
+    if (added.some(line => line.kind === "spell" || line.kind === "spellSource")) {
+      const feature = build.features.find(candidate => `feature:${candidate.id}` === owner);
+      if (feature?.classId && classId && feature.classId !== classId) throw issue("classId", "Choose the feature's owning class.");
+      const caster = build.classes.find(candidate => candidate.id === (feature?.classId ?? classId));
+      if (CLASS_OPTION_KINDS.includes(option.kind) && option.parent && caster
+        && option.parent.id !== caster.origin.catalogId && option.parent.id !== caster.subclass?.catalogId) {
+        throw issue("classId", "This spell grant belongs to another class.");
+      }
+    }
     // Taking a package pick's target replaces the owner's other copies of that pick, by the accepted line and its
     // choice, whether or not the request repeats the answer (Q54).
     const accepted = isPcBuildOriginRef(owner) ? this.acceptedPicks(option, lines, added) : new Map<string, Set<number>>();
@@ -1069,7 +1082,7 @@ export class BuildResolver {
   ): void {
     for (const [c, answer] of answers.entries()) {
       const definition = option.choices.find(choice => choice.key === answer.key);
-      if (definition?.kind === "spell" && !definition.filter.known && definition.mode !== "expanded") {
+      if (definition?.kind === "spell" && !definition.filter.known) {
         const invalid = answer.selections.findIndex(pick => !taken.some(old => old.key === answer.key && old.selections.some(selected => selected.spellId === pick.spellId))
           && !lines.some(({ apply }) => apply?.kind === "spell" && apply.spell.choice === answer.key && apply.spell.spellId === pick.spellId));
         if (invalid >= 0) throw buildIssue(at(c, invalid), "This spell is not available for this package or level.");

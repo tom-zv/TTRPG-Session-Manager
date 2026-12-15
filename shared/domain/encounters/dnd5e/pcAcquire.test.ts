@@ -52,7 +52,7 @@ function acquire(detail: PcCatalogOptionDetail, build: PcBuild, context: Partial
   let next = 0;
   return applyAcquireLines(detail, { ...input, entity: input.entity ?? entity }, lines.filter(line => include(line.key)), {
     options: new Map([detail, runes, ward, strike].map(entry => [entry.id, entry])),
-    spells: new Map(lines.filter(line => line.kind === "spell").map(line => [line.key, { name: line.label, level: 1 }])),
+    spells: new Map(lines.filter(line => line.kind === "spell").map(line => [line.key, { name: line.label, level: 1, ...(line.apply?.kind === "spell" && line.apply.spell.spellId ? { spellId: line.apply.spell.spellId } : {}) }])),
     newId: prefix => `${prefix}-${build.features.length}-${next += 1}`,
   });
 }
@@ -2257,7 +2257,8 @@ describe("spell packages and their daily allowances", () => {
   test("an unlock, mode and owner scope one list, while each selected spell has its own allowance", () => {
     const early = acquire(lineage, withClass(), { selections }).build;
     expect(early.spellSources[0].spells.map(spell => spell.name)).not.toContain("Darkness");
-    const build = acquire(lineage, early, { characterLevel: 5 }).build;
+    const fifth = classOf({ level: 5 });
+    const build = acquire(lineage, { ...early, classes: [fifth], levels: classRecords(fifth) }).build;
     const [source] = build.spellSources;
     const pool = (name: string) => source.spells.find(spell => spell.name === name)!.freeUsePoolId;
     expect(source.ability).toBe("cha");

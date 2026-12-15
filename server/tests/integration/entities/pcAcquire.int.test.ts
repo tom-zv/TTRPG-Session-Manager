@@ -3162,4 +3162,74 @@ describe('catalog spell grants', () => {
     expect(lowered.build.spellSources[0].spells.map(spell => spell.id)).toEqual(['manual']);
     expect(lowered.play.spent[poolId]).toBeUndefined();
   });
+
+  test('a package switch replaces only the old branch and refuses a pick from the wrong one atomically', async () => {
+    const { read, save, createSpell, create, detail, owner } = await setup();
+    const spellId = await createSpell('Shield');
+    const alternatives = [{ id: 'cleric', label: 'Cleric' }, { id: 'wizard', label: 'Wizard' }];
+    const option = await detail((await create({ kind: 'feat', name: 'Initiate', description: 'Choose magic.', metadata: {
+      groups: [{ id: 'spell-package', label: 'List', alternatives }],
+      spellGroups: alternatives.map(({ id, label }) => ({ id, label, ability: id === 'cleric' ? 'wis' : 'int',
+        branch: { groupId: 'spell-package', alternativeId: id } })),
+    }, choices: alternatives.map(({ id }) => ({
+      kind: 'spell', key: id, label: 'Spell', count: 1, mode: 'innate', filter: { levels: [1] },
+      spellGrant: { groupId: id, withSlot: false, daily },
+    })) })).id);
+    const take = (sheet: PcSheet, branch: string, key = branch) => {
+      const selections = [{ key: 'branch.spell-package', selections: [{ key: branch, label: branch }] }, pick(key, spellId)];
+      const keys = resolveAcquirePlan(option, { build: sheet.build, characterLevel: 1, selections }).lines.filter(row => row.apply && !row.alreadyPresent).map(row => row.key);
+      return save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [{ optionId: option.id, keys, selections }] }, owner.token);
+    };
+    const first = await read();
+    await take(first, 'wizard', 'cleric').expect(400);
+    expect((await read()).revisions).toEqual(first.revisions);
+    const held = (await take(first, 'wizard').expect(200)).body as PcSheet;
+    expect(held.build.spellSources).toMatchObject([{ ability: 'int', spells: [{ spellId, withSlot: false }] }]);
+    const switched = (await take(held, 'cleric').expect(200)).body as PcSheet;
+    expect(switched.build.spellSources).toMatchObject([{ ability: 'wis', spells: [{ spellId, withSlot: false }] }]);
+    expect(switched.build.features[0].choices.map(row => row.key)).toEqual(['branch.spell-package', 'cleric']);
+    expect(switched.build.pools).toHaveLength(1);
+    expect(switched.build.pools[0].id).not.toBe(held.build.pools[0].id);
+  });
+
+  test('Undo of Wizard 2 keeps the first book and copied spell, and removes only the new level awards', async () => {
+    const { read, save, command, createSpell, create, detail, levelTo, onList } = await setup();
+    const wizard = await detail((await create({ kind: 'class', name: 'Wizard', description: 'Book.', metadata: {
+      spellcasting: { ability: 'int', progression: 'full', preparation: 'prepared', countByLevel: [4, 5], bookByLevel: [6, 2], allowLowerBookLevels: true },
+    } })).id);
+    const picks: { name: string; spellId: number; id: string; level: number; availability: string; inSpellbook: boolean }[] = [];
+    for (let index = 0; index < 9; index++) {
+      const name = `Book spell ${index}`;
+      const spellId = await createSpell(name);
+      await onList(spellId, wizard.id);
+      picks.push({ name, spellId, id: `book-${index}`, level: 1, availability: 'preparable', inSpellbook: true });
+    }
+    const first = await read();
+    const request = levelTo(first, wizard, 1);
+    const book = picks.slice(0, 6);
+    const source = { id: 'book', classId: ID, origin: { name: 'Wizard', catalogId: wizard.id }, spells: book, ritualFromSpellbook: true };
+    const start = (spells: typeof picks) => save({ ...request, build: { ...request.build, spellSources: [{ ...source, spells }],
+      levels: [{ classId: ID, level: 1, spells: spells.map(row => row.spellId) }] } });
+    await start(picks.slice(0, 7)).expect(400);
+    const one = (await start(book).expect(200)).body as PcSheet;
+    const prepare = async (sheet: PcSheet, id: string) => (await command({ kind: 'setPrepared', sourceId: 'book', spellId: id,
+      prepared: true, expected: expected(sheet) }).expect(200)).body as PcSheet;
+    let sheet = one;
+    for (const spell of book.slice(0, 4)) sheet = await prepare(sheet, spell.id);
+    const copied = (await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build,
+      spellSources: [{ ...sheet.build.spellSources[0], spells: [...sheet.build.spellSources[0].spells, picks[8]] }] } }).expect(200)).body as PcSheet;
+    const two = levelTo(copied, wizard, 2);
+    const extra = picks.slice(6, 8);
+    const saved = (await save({ ...two, build: { ...two.build, levels: [...copied.build.levels!, { level: 2, classId: ID, spells: extra.map(row => row.spellId) }],
+      spellSources: [{ ...copied.build.spellSources[0], spells: [...copied.build.spellSources[0].spells, ...extra] }] } }).expect(200)).body as PcSheet;
+    const ready = await prepare(saved, book[4].id);
+    expect(ready.calculated.spellPreparation[0]).toMatchObject({ count: 5, limit: 5 });
+    const undo = resolveChangePlan(ready, { kind: 'removeLevels', fromLevel: 2 }, new Map([[wizard.id, wizard]]));
+    expect(undo.removes.filter(row => row.what === 'spell').map(row => row.id)).toEqual(extra.map(row => row.id));
+    await save({ expectedRevision: ready.revisions.build, build: undo.build }).expect(200);
+    const lowered = await read();
+    expect(lowered.build.spellSources).toEqual(copied.build.spellSources);
+    expect(lowered.calculated.spellPreparation[0].limit).toBe(4);
+    await command({ kind: 'setPrepared', sourceId: 'book', spellId: book[5].id, prepared: true, expected: expected(lowered) }).expect(409);
+  });
 });

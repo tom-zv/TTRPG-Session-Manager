@@ -2107,3 +2107,13 @@ describe("initiative, Jack of All Trades and movement after a change (08)", () =
     expect(sheet(applyPlan(typed, manual)).speeds).toEqual({ walk: 30, fly: 20 });
   });
 });
+
+test("removing a subclass leaves an independently written copy of its spell on the same class source", () => {
+  const state = stoneboundTamsin();
+  const source = state.build.spellSources[0];
+  const manual = { ...source.spells[0], id: "independent-shield" as PcSpellId, note: "Copied independently" };
+  const withCopy = { ...state, build: { ...state.build, spellSources: [{ ...source, spells: [...source.spells, manual] }] } };
+  const result = plan(withCopy, { kind: "subclass", classId: RG });
+  expect(result.build.spellSources[0].spells).toEqual([manual]);
+  expect(result.removes.filter(row => row.what === "spell").map(row => row.id)).toEqual([source.spells[0].id]);
+});

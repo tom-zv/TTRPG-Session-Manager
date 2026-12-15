@@ -5,6 +5,7 @@ import type {
   PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
+import { applyAcquireLines, resolveAcquirePlan } from "./pcAcquire.js";
 import { applyPcSheetCommand, type PcCommandResult } from "./pcResources.js";
 import { initialPcBuild, initialPcPlayState, projectPcSheet, type PcSheetInput } from "./pcSheet.js";
 
@@ -660,4 +661,48 @@ describe("attunement under an accepted limit (15, policy 3)", () => {
     // A manual limit still wins.
     expect(applyPcSheetCommand(sheet({ ...adept, features: [], attunementLimit: 5 }, 4), attune, { itemRules }).ok).toBe(true);
   });
+});
+
+test("Drow unlocks and per-spell uses debit independently while members of a daily list share one use", () => {
+  const grant = { groupId: "drow", levelBasis: "characterLevel", daily: { uses: 1, per: "group", recovery: "long" }, withSlot: false } as const;
+  const drow: PcCatalogOptionDetail = {
+    id: 87, name: "Drow", kind: "lineage", source: "XPHB", revision: 1, origin: "homebrew", sections: [], references: [],
+    metadata: {
+      spellGroups: [{ id: "drow", label: "Drow Magic", ability: "cha" }],
+      spellSuggestions: [
+        { name: "Faerie Fire", source: "XPHB", mode: "innate", level: 3, spellGrant: grant },
+        { name: "Darkness", source: "XPHB", mode: "innate", level: 5, spellGrant: grant },
+        { name: "Shield", source: "XPHB", mode: "innate", level: 3, spellGrant: { ...grant, daily: { ...grant.daily, per: "spell" } } },
+      ],
+    },
+    choices: [{ kind: "spell", key: "pick", label: "Pick", count: 1, mode: "innate", level: 3, filter: {}, spellGrant: grant }],
+  };
+  const context = { build, entity, characterLevel: 6, selections: [{ key: "pick", selections: [{ key: "one", label: "Fog Cloud", spellId: 43 }] }] };
+  const { lines } = resolveAcquirePlan(drow, context);
+  let id = 0;
+  const applied = applyAcquireLines(drow, context, lines, {
+    options: new Map([[drow.id, drow]]), newId: prefix => `${prefix}-${++id}`,
+    spells: new Map(lines.map(line => [line.key, { name: line.label, level: line.label === "Darkness" ? 2 : 1, ...(line.label === "Fog Cloud" ? { spellId: 43 } : {}) }])),
+  });
+  let sheet = projection(["cast", "rest"], { build: applied.build });
+  const byName = (name: string) => sheet.calculated.spells.find(spell => spell.name === name)!;
+  const use = (name: string, payer = name) => {
+    const { id: spellId, sourceId } = byName(name);
+    return applyPcSheetCommand(sheet, { kind: "cast", sourceId, spellId, payment: { kind: "freeUse", poolId: byName(payer).freeUsePoolId! },
+      expected: { build: sheet.revisions.build, play: sheet.revisions.play } });
+  };
+  const balances = () => ["Faerie Fire", "Fog Cloud", "Darkness", "Shield"].map(name =>
+    sheet.calculated.pools.find(pool => pool.id === byName(name).freeUsePoolId)?.current);
+  expect(use("Shield", "Faerie Fire").ok).toBe(false);
+  expect(use("Faerie Fire", "Shield").ok).toBe(false);
+  sheet = commit(sheet, use("Faerie Fire"));
+  expect(balances()).toEqual([0, 0, 1, 1]);
+  expect(use("Fog Cloud").ok).toBe(false);
+  sheet = commit(sheet, use("Shield"));
+  expect(balances()).toEqual([0, 0, 1, 0]);
+  sheet = commit(sheet, use("Darkness"));
+  expect(balances()).toEqual([0, 0, 0, 0]);
+  expect(use("Darkness").ok).toBe(false);
+  sheet = commit(sheet, applyPcSheetCommand(sheet, { kind: "rest", rest: { kind: "long", completed: true }, expected: { build: 0, play: 3 } }));
+  expect(balances()).toEqual([1, 1, 1, 1]);
 });

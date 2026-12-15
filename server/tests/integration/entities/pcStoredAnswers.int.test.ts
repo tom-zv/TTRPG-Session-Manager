@@ -167,8 +167,10 @@ describe('answers stored on the origin they answer', () => {
     expect((await stored()).species?.choices?.[0].selections.map(selection => selection.spellId)).toEqual([mote, spark]);
 
     // Removed in the Spells tab: Ember Mote leaves its source; the answer keeps Frost Spark alone (the choice reads 1 of 2).
-    const spellSources = taken.build.spellSources.map(source => ({ ...source, spells: source.spells.filter(entry => entry.spellId !== mote) }));
+    const spellSources = taken.build.spellSources.map(source => ({ ...source, spells: source.spells.map(entry =>
+      entry.spellId === mote ? { ...entry, id: 'manual-mote' as typeof entry.id } : entry) }));
     await save({ expectedRevision: taken.revisions.build, build: { ...taken.build, spellSources } });
+    expect((await stored()).spellSources[0].spells[0]).toMatchObject({ id: 'manual-mote', spellId: mote });
     expect((await stored()).species?.choices).toEqual([{ key: 'cantrips', selections: [expect.objectContaining({ label: 'Frost Spark', spellId: spark })] }]);
   });
 

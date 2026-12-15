@@ -615,7 +615,7 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   return issues;
 }
 
-/** Retain spent counts, including removed IDs, so reintroducing a pool cannot refill it. */
+/** Retain spent counts for reusable IDs. A retired catalog spell allowance goes with its last grant. */
 export function reconcilePcPlayState(build: PcBuild, play: PcPlayState): PcPlayState {
   const validPrepared = new Set(build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);

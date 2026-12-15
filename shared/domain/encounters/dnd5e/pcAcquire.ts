@@ -138,22 +138,26 @@ export function pcWithoutLostPicks(previous: PcBuild, next: PcBuild): PcBuild {
     if (!from || (held.has(feature.id) && held.get(feature.id) === feature.source.catalogId) || !same(from.ref)) continue;
     drop(from.ref, (choice, selection) => choice === from.choice && selection.catalogId !== undefined && selection.catalogId === feature.source.catalogId);
   }
-  // A spell a class's, subclass's, species' or background's choice gave sits on its own source or, for a class, the class's.
-  const spellsOf = (build: PcBuild, ref: PcOriginRef, origin: PcOrigin) => {
-    const { kind, id } = parsePcOriginRef(ref);
-    const classId = kind === "class" || kind === "subclass" ? id : undefined;
-    return new Set(build.spellSources
-      .filter(source => source.featureId === undefined && (classId !== undefined ? source.classId === classId : source.origin.catalogId === origin.catalogId))
-      .flatMap(source => source.spells.flatMap(spell => spell.spellId !== undefined ? [spell.spellId] : [])));
-  };
-  for (const { ref, origin } of pcBuildOrigins(next)) {
-    if (!isPcBuildOriginRef(ref) || !origin.choices?.some(choice => choice.selections.some(selection => selection.spellId !== undefined)) || !same(ref)) continue;
-    const before = spellsOf(previous, ref, origin);
-    const now = spellsOf(next, ref, origin);
-    drop(ref, (_choice, { spellId }) => spellId !== undefined && before.has(spellId) && !now.has(spellId));
+  // Releasing one local copy reopens only the pick that created it. A manual copy of
+  // the same compendium spell on that very source cannot answer the choice.
+  const remaining = new Set(next.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
+  const old = new Map(previous.spellSources.flatMap(source => source.spells.map(spell => [spell.id, spell.spellId] as const)));
+  for (const { ref, origin } of pcTrainingOwners(previous)) {
+    if (!same(ref)) continue;
+    for (const mark of pcSpellMarks(origin)) {
+      if (!mark.choice || remaining.has(mark.id)) continue;
+      drop(ref, (choice, selection) => pcSpellKey(choice) === mark.choice && old.get(mark.id) === selection.spellId);
+    }
   }
   let build = next;
   for (const [ref, test] of lost) {
+    if (ref.startsWith("feature:")) {
+      build = { ...build, features: replaceWhere(build.features, feature => `feature:${feature.id}` === ref, feature => ({
+        ...feature, choices: feature.choices.map(choice => ({ ...choice, selections: choice.selections.filter(pick => !test(choice.key, pick)) }))
+          .filter((choice, index) => choice.selections.length || !feature.choices[index].selections.length),
+      })) };
+      continue;
+    }
     build = updateOwnerOrigin(build, ref, origin => origin.choices ? {
       ...origin, choices: origin.choices
         .map(choice => ({ ...choice, selections: choice.selections.filter(selection => !test(choice.key, selection)) }))
@@ -370,6 +374,11 @@ type SpellOffer = Pick<PcCatalogSuggestion, "spellGrant" | "mode" | "level">;
 const spellGroup = (option: PcCatalogOptionDetail, offer: SpellOffer) =>
   option.metadata.spellGroups?.find(group => group.id === offer.spellGrant?.groupId);
 
+/** A spell pick may inherit its branch without repeating it on the choice itself. */
+export function pcChoiceBranch(option: PcCatalogOptionDetail, choice: PcCatalogChoice) {
+  return choice.branch ?? (choice.kind === "spell" ? spellGroup(option, choice)?.branch : undefined);
+}
+
 function spellOffered(option: PcCatalogOptionDetail, offer: SpellOffer, selected: ReadonlyMap<string, string>, context: PcAcquireContext, limit: number) {
   const group = spellGroup(option, offer);
   if (offer.mode === "expanded" || (offer.spellGrant && (!group || !inSelected(selected)(group)))) return false;
@@ -406,6 +415,7 @@ export function pcFeatureChoiceAnswered(build: PcBuild, option: PcCatalogOptionD
     const texts = stored.selections.flatMap(pick => (pick.label || pick.key).split(/\r?\n/));
     return pcTypedAnswer(choice.training.kind, texts, choice.training.count).entries.length >= choice.training.count;
   }
+  if (choice.kind === "spell") return stored.selections.length >= choice.count;
   if (!isCastingAbilityChoice(choice)) return true;
   return !build.spellSources.some(source => ownSource(option, `feature:${feature.id}`)(source) && source.ability === undefined);
 }
@@ -777,7 +787,7 @@ const selectedBranches = (option: PcCatalogOptionDetail, context: PcAcquireConte
  * alternative, by key. A switch of package (`selections` answer a group anew) gives these up (14b, Q39).
  */
 export function pcDisplacedBranchKeys(option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>): Set<string> {
-  return new Set(option.choices.filter(choice => choice.branch !== undefined && !inSelected(selected)(choice)).map(choice => choice.key));
+  return new Set(option.choices.filter(choice => !inSelected(selected)({ branch: pcChoiceBranch(option, choice) })).map(choice => choice.key));
 }
 
 /**
@@ -1400,17 +1410,18 @@ export function pcTrainingOwners(build: PcBuild): PcTrainingOwner[] {
  * evidence in Change, on a direct save and on refresh. A hidden owner is settled on the locked build. */
 export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): PcBuild {
   const previous = before ? pcTrainingOwners(before) : [];
+  const owners = pcTrainingOwners(next);
   const removed = new Set(previous.flatMap(({ origin }) => pcSpellMarks(origin).map(mark => mark.id)));
   const spells = new Map(next.spellSources.flatMap(source => source.spells.map(spell => [spell.id, spell] as const)));
   const total = Math.max(1, next.classes.reduce((sum, entry) => sum + entry.level, 0));
   let build = next;
-  for (const { ref, origin, selections, classId } of pcTrainingOwners(next)) {
+  for (const { ref, origin, selections, classId } of owners) {
     const entry = next.classes.find(candidate => candidate.id === classId);
     const lost = new Set<string>();
     for (const grant of pcSpellMarks(origin)) {
       const spell = spells.get(grant.id);
       const record = grant.line === "fixed" || grant.line === "level";
-      const reached = grant.level <= (grant.classLevel ? entry?.level ?? 0 : total);
+      const reached = grant.line === "level" || grant.level <= (grant.classLevel ? entry?.level ?? 0 : total);
       const fits = spell && reached
         && (!record || next.levels?.some(row => row.classId === classId && row.spells.includes(spell.spellId!)))
         && (grant.line !== "fixed" || (entry && pcFixedSpell(entry, spell)))
@@ -1431,10 +1442,11 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
   }
   const spellSources = build.spellSources.flatMap(source => {
     const kept = source.spells.filter(spell => !removed.has(spell.id));
-    const detached = source.featureId && !build.features.some(feature => feature.id === source.featureId);
+    const detached = source.featureId && before?.features.some(feature => feature.id === source.featureId)
+      && !build.features.some(feature => feature.id === source.featureId);
     const lostOrigin = !source.classId && !source.featureId && source.origin.catalogId !== undefined
       && previous.some(owner => owner.origin.catalogId === source.origin.catalogId)
-      && !pcTrainingOwners(build).some(owner => owner.origin.catalogId === source.origin.catalogId);
+      && !owners.some(owner => owner.origin.catalogId === source.origin.catalogId);
     if (detached || lostOrigin) {
       if (!kept.length) return [];
       const manual = { ...source, spells: kept, origin: { name: source.origin.name } };
@@ -1451,7 +1463,8 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
     const spell = before?.spellSources.find(source => source.id === roll.sourceId)?.spells.find(entry => entry.id === roll.spellId);
     return { ...attack, roll: { kind: "manual" as const, text: spell?.name ?? attack.name } };
   });
-  return withoutPoolLinks({ ...build, attacks, spellSources, pools: build.pools.filter(pool => !gone.has(pool.id)) }, gone);
+  const kept = withoutPoolLinks({ ...build, attacks, spellSources, pools: build.pools.filter(pool => !gone.has(pool.id)) }, gone);
+  return before && removed.size ? pcWithoutLostPicks(before, kept) : kept;
 }
 
 // ─── Accepted defenses and senses ─────────────────────────────────────────────
@@ -2521,6 +2534,14 @@ export function applyAcquireLines(
     const offered = !held && lines.some(line => line.apply?.kind === "abilityIncrease" && line.apply.mark.startsWith("fixed."));
     if (changed && lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details, offered));
   }
+  if (owner && option.metadata.spellGroups?.length) {
+    const displaced = pcDisplacedBranchKeys(option, selectedBranches(option, context));
+    const keep = (answer: PcFeatureChoice) => !displaced.has(answer.key);
+    if (isPcBuildOriginRef(owner)) build = pcWithoutOriginAnswers(build, owner, displaced);
+    else build = { ...build, features: replaceWhere(build.features, feature => `feature:${feature.id}` === owner,
+      feature => ({ ...feature, choices: feature.choices.filter(keep) })) };
+    build = pcReconcileSpellGrants(context.build, build);
+  }
   return pcReconcileTraits(context.build, { build: linkCosts(context.build, withoutLostPoolLinks(context.build, build)), entity });
 }
 
@@ -2573,7 +2594,10 @@ export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCata
       if (!offer) return spell;
       const basis = offer.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
       retained.set(mark.mark, pcSpellMark(spell.id, mark.line, offer.level, basis, offer.choice, offer.branch));
-      const { freeUsePoolId: _pool, withSlot: _slot, ability: _ability, ...copy } = spell;
+      const copy = { ...spell };
+      delete copy.freeUsePoolId;
+      delete copy.withSlot;
+      delete copy.ability;
       const refreshed = grantedSpell(copy, offer, source, entry);
       const pool = pcSpellPool(ref, pcCatalogOrigin(option), refreshed, mark.line, offer);
       if (pool) {
