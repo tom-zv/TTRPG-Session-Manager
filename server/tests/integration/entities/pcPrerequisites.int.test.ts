@@ -10,6 +10,8 @@ import { pcTotalLevel } from 'shared/domain/encounters/dnd5e/pcLevels.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
+import { FreePickTracker } from 'src/api/pcSheets/pcBuildEligibility.js';
+import { BuildResolver } from 'src/api/pcSheets/pcBuildResolver.js';
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -305,6 +307,8 @@ describe('a free discipline repeated in its progression is refused (D5)', () => 
     await pc.refused(forged, refusedAt(1, 0));
     // An illegal final request after a valid earlier one in the same save.
     await pc.refused(at(sheet, 6, [answer(key(6), whip)], [{ optionId: tradition.id, classId: C, keys: [], selections: [answer(key(6), fangs)] }]), refusedAt(2, 0));
+    // Both colliding picks new: Water Whip replaces Fangs at 3 (legal), then Water Whip at 6 repeats it and is the one reported.
+    await pc.refused(at(sheet, 6, [answer(key(3), whip)], [{ optionId: tradition.id, classId: C, keys: [], selections: [answer(key(6), whip)] }]), refusedAt(2, 0));
     expect(await held()).toEqual([[key(3), [fangs.id]]]);
 
     // An eligible replacement saves, including Clench of the North Wind at its own award.
@@ -316,7 +320,7 @@ describe('a free discipline repeated in its progression is refused (D5)', () => 
   });
 
   test('a held repeat survives unrelated saves, refresh, its own replay and a hidden replay; Undo and a retake are judged afresh', async () => {
-    const { w, pc, fangs, clench, whip, at, held, sheet: three } = await monkWorld();
+    const { w, pc, tradition, fangs, clench, whip, at, held, sheet: three } = await monkWorld();
     let sheet = await pc.save(at(three, 6, [answer(key(6), clench)]));
     // Setup: an earlier version stored Fangs at 3 and at 6.
     const legacy = await pc.stored();
@@ -349,6 +353,18 @@ describe('a free discipline repeated in its progression is refused (D5)', () => 
     expect(await held()).toEqual([...repeat, [key(11), [whip.id]]]);
     await w.hide(fangs.id, false);
 
+    // A held repeat released or replaced in a save and taken again in that same save is new (04-R1).
+    sheet = await pc.read();
+    const withoutFangsAt3 = { ...sheet, build: { ...sheet.build,
+      features: sheet.build.features.filter(feature => !(feature.source.catalogId === fangs.id && feature.from?.choice === key(3))) } };
+    expect(withoutFangsAt3.build.features).toHaveLength(sheet.build.features.length - 1);
+    await pc.refused(at(withoutFangsAt3, 11, [answer(key(3), fangs)]), refusedAt(1, 0));
+    await pc.refused(at(sheet, 11, [], [
+      { optionId: tradition.id, classId: C, keys: [], selections: [answer(key(3), whip)] },
+      { optionId: tradition.id, classId: C, keys: [], selections: [answer(key(3), fangs)] },
+    ]), refusedAt(3, 0));
+    expect(await held()).toEqual([...repeat, [key(11), [whip.id]]]);
+
     // Undo to 5 releases the held repeat; taking it again at 6 is new and refused, an eligible pick saves.
     sheet = await pc.read();
     const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 6 }, w.options);
@@ -375,5 +391,26 @@ describe('a free discipline repeated in its progression is refused (D5)', () => 
     // The subclass already holds Fangs at 3: another owner's progression is independent.
     sheet = await pc.save(edited([...feat.choices, answer(key(4), whip)]));
     expect(sheet.build.features[index].choices.map(choice => choice.selections.map(pick => pick.catalogId))).toEqual([[fangs.id], [whip.id]]);
+  });
+
+  test('both sides of the check read one definition of the owner, even when the GM hides it during the write (04-R2)', async () => {
+    const { w, pc, tradition, fangs } = await monkWorld();
+    const stored = await pc.stored();
+    const subclass = stored.classes[0].subclass!;
+    const final: PcBuild = { ...stored, classes: [{ ...stored.classes[0], subclass: { ...subclass, choices: [...subclass.choices!, answer(key(6), fangs)] } as typeof subclass }] };
+    const connection = await dnd5ePool.getConnection();
+    try {
+      await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      await connection.beginTransaction();
+      // The write has resolved the subclass; the GM then hides it, committed before the check reads its definitions.
+      const resolver = new BuildResolver(connection, { isGm: false, userId: w.player.user.id, campaignId: w.campaign.id });
+      expect(await resolver.option(tradition.id)).not.toBeNull();
+      await w.hide(tradition.id);
+      await expect(new FreePickTracker(stored).refuse(resolver, final)).rejects.toMatchObject({
+        statusCode: 400, details: [{ path: 'build.classes.0.subclass.choices.1.selections.0.catalogId', message: UNAVAILABLE }] });
+    } finally {
+      await connection.rollback();
+      connection.release();
+    }
   });
 });
