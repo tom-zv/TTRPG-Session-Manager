@@ -1,3 +1,4 @@
+import { VitalsPreview } from "./VitalsPreview.js";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { PcChange, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type { PcClassId, PcOrigin } from "shared/DTO/pcSheets/types.js";
@@ -6,7 +7,7 @@ import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
-import { refusedLines } from "../features/acquireDraft.js";
+import { NO_ANSWERS, refusedLines } from "../features/acquireDraft.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import type { CommandState } from "../useCommand.js";
 import { BuildLayoutContext, useStopEffects, type ChangeHost, StopShell, type DecisionFocus, type StopDecision } from "./BuildShell.js";
@@ -63,7 +64,8 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
   const rowKey = undo ? "class" : target.kind;
   const [chosen, setChange] = useState<Exclude<PcChange, { kind: "removeLevels" }>>();
   const change = undo ? target : chosen;
-  const { plan, preview, loading, save, error, refresh } = useChangePlan(change);
+  const [answers, setAnswers] = useState(NO_ANSWERS);
+  const { plan, preview, vitals, loading, save, error, refresh } = useChangePlan(change, answers);
   const [refused, setRefused] = useState<{ id?: string; label: string; message: string }[]>([]);
   const title = useRef<HTMLHeadingElement>(null);
   const level = target.kind === "class" ? target.level : undo ? target.fromLevel : undefined;
@@ -134,8 +136,9 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
   const workspace = !change ? chooser : !ready ? <p role="status">Reading the Compendium…</p> : (
     <div className={styles.preview}>
       <h4 ref={title} tabIndex={-1}>Change preview</h4>
-      {undo ? <p>Undo {label} · {old?.name} · Max HP {sheet.entity.hp} → {plan.entity.hp}</p>
+      {undo ? <p>Undo {label} · {old?.name}</p>
         : <p>{old?.name} → {replacement?.name}</p>}
+      <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />
       <List title="Removes">
         {plan.removes.map((row, i) => <li key={i}>{row.label}</li>)}
       </List>
@@ -163,6 +166,7 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
       )}
       {!undo && <Button size="sm" variant="ghost" disabled={command.locked} onClick={() => {
         setChange(undefined);
+        setAnswers(NO_ANSWERS);
         setRefused([]);
         command.dismiss();
       }}>Choose a different {target.kind}</Button>}

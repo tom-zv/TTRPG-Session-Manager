@@ -3,10 +3,11 @@ import type { PcAcquireRequest, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId }
 import { applyPcBackgroundCustom, pcBuildOrigin, withoutPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
-import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { pcAdjustedMaximum, pcHitPointBonus } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { previewVitals, VitalsPreview } from "./VitalsPreview.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
+import { isBound, usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, type AcquireAnswers } from "../features/acquireDraft.js";
@@ -86,8 +87,8 @@ export function CustomChoicesList({ status, onShow, onReopen, blocked }: CustomC
  * A yes/no question of a mark's way back. Like ConfirmDialog, but its message sits in a `div` (it holds lists
  * and notes) and its controls are tall enough for a touch.
  */
-function MarkDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
-  title: string; message: ReactNode; confirmLabel: string; onConfirm: () => void; onCancel: () => void;
+function MarkDialog({ title, message, confirmLabel, onConfirm, onCancel, disabled }: {
+  title: string; message: ReactNode; disabled?: boolean; confirmLabel: string; onConfirm: () => void; onCancel: () => void;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   return (
@@ -95,7 +96,7 @@ function MarkDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
       <div className={styles.dialogBody}>{message}</div>
       <div className={styles.dialogActions}>
         <Button ref={cancelRef} onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" onClick={onConfirm}>{confirmLabel}</Button>
+        <Button variant="primary" disabled={disabled} onClick={onConfirm}>{confirmLabel}</Button>
       </div>
     </Dialog>
   );
@@ -135,12 +136,12 @@ function useMarkSave(onClose: () => void) {
   const adapter = usePcSheetAdapter();
   const command = useCommand();
   const [issues, setIssues] = useState<string[]>([]);
-  const save = async (change: PcBuildSave, through: PcSheetAdapter = adapter) => {
+  const save = async (change: PcBuildSave, through: PcSheetAdapter = adapter, confirm?: (change: PcBuildSave) => PcBuildSave) => {
     const decoded = validatePcBuildSave(change);
     const invalid = decoded.ok ? validatePcBuild(change.build).map(issue => issue.message) : decoded.issues.map(issue => issue.message);
     setIssues(invalid);
     if (invalid.length > 0 || !decoded.ok) return undefined;
-    const outcome = await command.submit(() => through.saveBuild(decoded.value), { describe: () => "Reset to standard." });
+    const outcome = await command.submit(() => through.saveBuild(confirm ? confirm(decoded.value) : decoded.value), { describe: () => "Reset to standard." });
     if (outcome?.kind === "ok") onClose();
     return outcome;
   };
@@ -150,19 +151,26 @@ function useMarkSave(onClose: () => void) {
 function DeriveHitPoints({ mark, total, onClose }: { mark: CustomMark; total: number; onClose: () => void }) {
   const { adapter, command, issues, save } = useMarkSave(onClose);
   const { sheet } = adapter;
-  const maximum = Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], total));
+  const bound = isBound(adapter.context);
+  const credit = pcHitPointBonus(sheet.build);
+  const maximum = pcAdjustedMaximum(total, credit);
   return (
     <MarkDialog
       title="Derive maximum hit points"
       message={(
         <div className={styles.dialogBody}>
-          <p>Maximum HP {sheet.entity.hp} → {maximum}, the sum of the hit points recorded for each level.</p>
+          {bound ? <p>The encounter controls hit points. Derive maximum HP after the encounter.</p>
+            : <p>Maximum HP {sheet.entity.hp} → {maximum} ({total} recorded{credit > 0 && ` + ${credit} from benefits`}).</p>}
           {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
           <CommandNote command={command} />
         </div>
       )}
       confirmLabel="Confirm"
-      onConfirm={() => void save({ expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision), entity: { hp: maximum } })}
+      disabled={bound || command.locked}
+      onConfirm={() => void save({
+        expectedRevision: sheet.revisions.build, build: withoutNote(sheet.build, mark.decision),
+        entity: { hp: maximum }, typedMaximum: true, confirmedMaximum: { maximum, credit },
+      })}
       onCancel={onClose}
     />
   );
@@ -314,6 +322,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
       : { ...(part === "species" && asksLineage ? withoutLineage(previous) : previous), [part]: picked };
   const items = picked ? changedAcquisitions(previous, next) : [];
   const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: { ...sheet.entity, abilityScores: scores }, previous }, items, answers);
+  const vitals = previewVitals(sheet, preview, answers);
   const refusal = usePickRefusal(preview);
   const title = `Link ${part === "subclass" ? "subclass" : part} to the Compendium`;
   if (!picked) {
@@ -336,6 +345,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
       <div className={styles.dialogBody}>
         <p>{picked.name} replaces the typed entry{part === "background" && sheet.build.background?.custom ? ", and the typed background's increases, feat and proficiencies go" : ""}. Lines named like something you already have start unticked.</p>
         {refusal.message && <p role="alert">{refusal.message}</p>}
+        {!preview.loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
         <AcquirePlanList preview={preview} answers={answers} onAnswers={setAnswers} refused={refused} disabled={command.locked} />
         {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map(text => <li key={text}>{text}</li>)}</ul>}
         <CommandNote command={command} />
@@ -348,7 +358,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
             onClick={() => void save({
               expectedRevision: sheet.revisions.build, build: next, ...(scoresMoved ? { entity: { abilityScores: scores } } : {}),
               ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
-            }).then(outcome => {
+            }, adapter, vitals.confirm).then(outcome => {
               if (outcome?.kind === "invalid") {
                 refusal.record(outcome.issues, preview.requests);
                 setRefused(refusedLines(preview, outcome.issues).lines);

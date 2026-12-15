@@ -1,11 +1,11 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolId, PcSkill, PcSpell,
+  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolId, PcSkill, PcSpell,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
   applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills, pcFeatureChoiceAnswered,
-  pcAbilityIssue, pcAcquireEntity, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, pcWithoutLostArmorFormula, resolveAcquirePlan,
+  pcAbilityIssue, pcAcquireEntity, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcOwningClassId, pcWithOptionMarks, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, pcWithoutLostArmorFormula, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
@@ -39,6 +39,8 @@ export type AcquireItem = {
 
 /** Everything the user decided in a preview. It survives a conflict: the preview is worked out again around it. */
 export type AcquireAnswers = {
+  /** Only a choice about a currently offered formula can affect this save. */
+  armor?: { offers: string; selected?: PcArmorId };
   /** Lines turned on or off, by `AcquireLineView.id`. */
   ticks: Record<string, boolean>;
   /** Answers by `AcquireNode.id`. */
@@ -134,11 +136,40 @@ function batches(lines: PcAcquireLine[]): PcAcquireLine[][] {
 
 const MAX_DEPTH = 6;
 
+/** A direct link gets its effects even when the option has no lines to request. Never refresh a held owner. */
+function previewLinks(build: PcBuild, stored: PcBuild, catalog: AcquireCatalog): PcBuild {
+  const fresh = (origin: PcOrigin, previous?: PcOrigin) =>
+    origin.catalogId !== undefined && origin.catalogId !== previous?.catalogId ? catalog.options.get(origin.catalogId) : undefined;
+  const marked = <T extends PcOrigin>(origin: T, previous?: PcOrigin) => {
+    const option = fresh(origin, previous);
+    return option ? pcWithOptionMarks(origin, option) : origin;
+  };
+  return {
+    ...build,
+    ...(build.species && { species: marked(build.species, stored.species) }),
+    ...(build.background && { background: marked(build.background, stored.background) }),
+    classes: build.classes.map(entry => {
+      const previous = stored.classes.find(row => row.id === entry.id);
+      return {
+        ...entry, origin: marked(entry.origin, previous?.origin),
+        ...(entry.subclass && { subclass: marked(entry.subclass, previous?.subclass) }),
+      };
+    }),
+    features: build.features.map(feature => {
+      const option = fresh(feature.source, stored.features.find(row => row.id === feature.id)?.source);
+      if (!option) return feature;
+      const classId = feature.classId ?? pcOwningClassId(option, build);
+      return { ...feature, source: pcWithOptionMarks(feature.source, option), ...(classId && { classId }) };
+    }),
+  };
+}
+
 /** `previous`: the build before the change. What a held option offered to it starts unticked. */
 export function previewAcquire(
-  base: { build: PcBuild; entity: DnD5eEntityDetails; previous?: PcBuild }, items: readonly AcquireItem[], answers: AcquireAnswers, catalog: AcquireCatalog,
+  base: { build: PcBuild; entity: DnD5eEntityDetails; previous?: PcBuild; stored?: PcBuild }, items: readonly AcquireItem[], answers: AcquireAnswers, catalog: AcquireCatalog,
 ): AcquirePreview {
-  let build = base.build;
+  const stored = base.stored ?? base.previous;
+  let build = stored ? previewLinks(base.build, stored, catalog) : base.build;
   let entity: PcAcquireEntity = base.entity;
   const characterLevel = characterLevelOf(build);
   const nodes: AcquireNode[] = [];
@@ -346,7 +377,7 @@ export function previewAcquire(
   };
   for (const item of items) visit(item, acquireItemId(item), 0);
   // As the save does: a selected formula whose last owner a displaced pick took goes, unless a new pick grants it (02-R2).
-  build = pcWithoutLostArmorFormula(base.previous ?? base.build, build);
+  build = pcWithoutLostArmorFormula(stored ?? base.build, build);
   return {
     nodes, requests, requestNodes, build, entity, needed: [...needed], loading, unavailable,
     invalid: nodes.some(node => Object.keys(node.errors).length > 0),

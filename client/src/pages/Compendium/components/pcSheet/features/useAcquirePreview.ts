@@ -5,7 +5,7 @@ import type { ChoiceDrafts } from "./choosers/draft.js";
 import type { PcCatalogAdapter, PcCatalogDetails } from "../catalogAdapter.js";
 import { previewAcquire, type AcquireAnswers, type AcquireItem, type AcquirePreview } from "./acquireDraft.js";
 
-export type AcquirePreviewBase = { build: PcBuild; entity: DnD5eEntityDetails; previous?: PcBuild };
+export type AcquirePreviewBase = { build: PcBuild; entity: DnD5eEntityDetails; previous?: PcBuild; stored?: PcBuild };
 
 /**
  * The acquire preview for `items`, reading the options it needs as it finds them: the requested ones

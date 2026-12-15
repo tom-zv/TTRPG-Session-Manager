@@ -1,3 +1,4 @@
+import { previewVitals, VitalsPreview } from "../build/VitalsPreview.js";
 import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote } from "shared/DTO/pcSheets/types.js";
@@ -293,11 +294,14 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const movedOn = total > state.startLevel;
   const newLevel = total + 1;
   const conText = `${conAfter >= 0 ? "+" : "−"} ${Math.abs(conAfter)} CON`;
-  const maximumChanges = !bound && newMaximum !== undefined && !keepMaximum && newMaximum !== sheet.entity.hp;
+  const vitals = previewVitals(sheet, preview, state.answers, newMaximum, typedTotal);
+  const { maximum } = vitals;
+  const maximumChanges = ready && !preview.loading && (newMaximum !== undefined || keepMaximum) && maximum !== sheet.entity.hp;
+  const sources = vitals.hpSources.length ? ` (${vitals.hpSources.join(", ")})` : "";
   useStopEffects([
     // No level number until the first class is confirmed (a new character has none yet).
     ...(firstLevel ? [] : [{ label: "Level", was: String(total), now: String(newLevel) }]),
-    maximumChanges ? { label: "Max HP", was: String(sheet.entity.hp), now: String(newMaximum) } : { label: "Max HP", now: String(sheet.entity.hp) },
+    maximumChanges ? { label: "Max HP", was: String(sheet.entity.hp), now: String(maximum) } : { label: "Max HP", now: String(sheet.entity.hp) },
   ]);
 
   const submit = async () => {
@@ -347,7 +351,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     setIssues([...problems, ...invalid]);
     setRefused({ lines: {}, other: [] });
     if (problems.length > 0 || invalid.length > 0 || !decoded.ok) return;
-    const outcome = await command.submit(() => adapter.saveBuild(decoded.value), {
+    const outcome = await command.submit(() => adapter.saveBuild(vitals.confirm(decoded.value)), {
       describe: after => `${sheet.entity.name} is now level ${pcTotalLevel(after.build)}.`,
     });
     if (outcome?.kind === "ok") {
@@ -717,9 +721,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
 
   let hpAnswer: ReactNode;
   if (bound) hpAnswer = "The encounter controls hit points";
-  else if (keepMaximum) hpAnswer = `Max HP stays ${sheet.entity.hp}`;
-  else if (newMaximum === undefined) hpAnswer = firstLevel ? "Choose a hit die first" : typedTotal ? "Enter the total" : "Enter the roll";
-  else hpAnswer = `${firstLevel ? "" : `+${newMaximum - sheet.entity.hp} · `}Max HP ${sheet.entity.hp} → ${newMaximum}`;
+  else if (keepMaximum && !maximumChanges) hpAnswer = `Max HP stays ${sheet.entity.hp}`;
+  else if (!keepMaximum && newMaximum === undefined) hpAnswer = firstLevel ? "Choose a hit die first" : typedTotal ? "Enter the total" : "Enter the roll";
+  else hpAnswer = `${!firstLevel && maximum > sheet.entity.hp ? `+${maximum - sheet.entity.hp} · ` : ""}Max HP ${sheet.entity.hp} → ${maximum}${sources}`;
   if (ready) decisions.push({
     key: "hp",
     label: "Hit points",
@@ -738,13 +742,13 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
           <label className={styles.choice}>
             <input type="radio" name={`${id}-hp`} checked={keepMaximum}
               onChange={() => set({ hitPoints: { method: "keep", value: "" } })} />
-            <span>Keep the current maximum ({sheet.entity.hp})</span>
+            <span>Keep the current maximum ({sheet.entity.hp}){vitals.owed !== 0 && " before benefits"}</span>
           </label>
         </div>
         <p className={styles.result} aria-live="polite">
-          {keepMaximum ? `Maximum HP stays ${sheet.entity.hp}.`
+          {keepMaximum ? maximumChanges ? `Maximum HP ${sheet.entity.hp} → ${maximum}${sources}.` : `Maximum HP stays ${sheet.entity.hp}.`
             : newMaximum === undefined ? "Choose a hit die first."
-              : `Maximum HP ${sheet.entity.hp} → ${newMaximum} (d${faces} maximum ${rolled} ${conText}).`}
+              : `Maximum HP ${sheet.entity.hp} → ${maximum} (d${faces} maximum ${rolled} ${conText}).`}
         </p>
       </>
     ) : (
@@ -797,10 +801,11 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
             </>
           )}
         </div>
+        {typedTotal && <p className={styles.muted}>Enter the whole maximum, including all benefits.</p>}
         <p className={styles.result} aria-live="polite">
           {gained === undefined ? (typedTotal ? "Maximum HP stays until the total is entered." : "Maximum HP stays until the roll is entered.")
-            : typedTotal ? `Maximum HP ${sheet.entity.hp} → ${newMaximum}, typed by hand.`
-            : `Maximum HP ${sheet.entity.hp} → ${newMaximum}`
+            : typedTotal ? `Maximum HP ${sheet.entity.hp} → ${maximum}, the whole maximum including benefits.`
+            : `Maximum HP ${sheet.entity.hp} → ${maximum}`
               + ` (${rolled} ${conText}`
               + `${conAfter !== conBefore ? `, ${conAfter > conBefore ? "+" : "−"}${Math.abs(conAfter - conBefore) * level} for earlier levels` : ""}).`}
         </p>
@@ -864,6 +869,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       onSubmit={() => void submit()}
       after={(
         <>
+          {ready && !preview.loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={state.answers} onAnswers={answers => set({ answers })} disabled={command.locked} showHp={false} />}
           {ready && preview.loading && <p className={styles.muted} role="status">Reading the Compendium…</p>}
           {ready && preview.unavailable.map(optionId => (
             <p key={optionId} className={styles.muted} role="status">

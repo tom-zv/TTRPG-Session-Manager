@@ -1,3 +1,4 @@
+import { previewVitals } from "./VitalsPreview.js";
 import { useMemo } from "react";
 import type { PcChange, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
 import type { PcBuildSave, PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -5,7 +6,7 @@ import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from "shared/doma
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
-import { changedAcquisitions, NO_ANSWERS, type AcquireItem } from "../features/acquireDraft.js";
+import { changedAcquisitions, NO_ANSWERS, type AcquireAnswers, type AcquireItem } from "../features/acquireDraft.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { heldItems } from "./buildStatus.js";
 
@@ -31,7 +32,7 @@ export function droppedNames(before: PcSheet, after: PcSheet, drops: PcChangePla
 }
 
 /** Keep only the intended replacement in state. A new sheet (including a 409) always gets a new plan and revision. */
-export function useChangePlan(change: PcChange | undefined) {
+export function useChangePlan(change: PcChange | undefined, answers: AcquireAnswers = NO_ANSWERS) {
   const { sheet, context } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const replacementId = change?.kind === "class" || change?.kind === "removeLevels" ? undefined : change?.to?.catalogId;
@@ -45,7 +46,7 @@ export function useChangePlan(change: PcChange | undefined) {
   const items = change && planned ? additions(sheet, planned, change) : [];
   const base = {
     build: planned?.build ?? sheet.build, entity: { ...sheet.entity, ...planned?.entity },
-    previous: change?.kind === "class" ? sheet.build : undefined,
+    stored: sheet.build, previous: change?.kind === "class" ? sheet.build : undefined,
   };
   const { preview, refresh } = useAcquirePreview(catalog, base, items, NO_ANSWERS, { takeIncreases: true });
   const loading = details.loading || preview.loading;
@@ -56,6 +57,7 @@ export function useChangePlan(change: PcChange | undefined) {
   const { build: acquiredBuild, entity: acquiredEntity } = preview;
   const plan = useMemo(() => planned && settled ? pcAcquiredTrim(sheet, planned, { build: acquiredBuild, entity: acquiredEntity }) : planned,
     [sheet, planned, settled, acquiredBuild, acquiredEntity]);
+  const vitals = previewVitals(sheet, preview, answers, plan?.entity.hp);
   const bound = isBound(context);
   const refusal = plan?.keeps.find(row => row.what === "level")?.label;
   const unavailable = preview.unavailable.length > 0 || preview.nodes.some(node => node.lines.some(view => view.unavailable));
@@ -73,8 +75,8 @@ export function useChangePlan(change: PcChange | undefined) {
       ...(preview.requests.length ? { acquire: preview.requests } : {}),
       ...(levels ? { unprepared: pcPlanUnprepared(plan) } : {}),
     });
-    if (decoded.ok) save = decoded.value;
+    if (decoded.ok) save = vitals.confirm(decoded.value);
     else error = decoded.issues.map(issue => issue.message).join(" ");
   }
-  return { plan, preview, loading, save, error, refresh };
+  return { plan, preview, vitals, loading, save, error, refresh };
 }

@@ -1,3 +1,4 @@
+import { previewVitals, VitalsPreview } from "./VitalsPreview.js";
 import { useContext, useEffect, useId, useMemo, useState } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureChoice, PcFeatureId, PcCustomNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -334,9 +335,10 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   // Common held by default is saved with the stop's answers; on its own it is nothing to confirm.
   const changed = Boolean(newBackground || newSpecies || newLineage) || (languagesChanged && state.languages !== undefined) || scoresTouched || requests.length > 0
     || customChanged || !sameJson(typedAnswers, withOutside) || notes.length > 0;
+  const vitals = previewVitals(sheet, preview, state.answers, hp);
   useStopEffects([
     ...(previous.classes.length > 0 ? [{ label: "Level", now: String(level) }] : []),
-    !bound && level > 0 && hp !== sheet.entity.hp ? { label: "Max HP", was: String(sheet.entity.hp), now: String(hp) } : { label: "Max HP", now: String(sheet.entity.hp) },
+    !loading && vitals.maximum !== sheet.entity.hp ? { label: "Max HP", was: String(sheet.entity.hp), now: String(vitals.maximum) } : { label: "Max HP", now: String(sheet.entity.hp) },
   ], !changing);
 
   // A switched-on part that is not complete is not saved: the foot says so before Confirm, and the note after it (R8).
@@ -366,7 +368,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     setIssues([...problems, ...invalid]);
     setRefused({ lines: {}, other: [] });
     if (problems.length > 0 || invalid.length > 0 || !decoded.ok) return;
-    const outcome = await command.submit(() => adapter.saveBuild(decoded.value), {
+    const outcome = await command.submit(() => adapter.saveBuild(vitals.confirm(decoded.value)), {
       describe: () => [`Origin confirmed for ${sheet.entity.name}.`, leftOut].filter(Boolean).join(" "),
     });
     if (outcome?.kind === "ok") {
@@ -723,7 +725,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
           <p className={styles.muted} aria-live="polite">
             {bound
               ? `The encounter controls hit points: maximum HP stays ${sheet.entity.hp}.`
-              : `Maximum HP ${sheet.entity.hp} → ${hp} (Constitution modifier ${conChange > 0 ? "+" : "−"}${Math.abs(conChange)} at ${level} ${level === 1 ? "level" : "levels"}).`}
+              : `Maximum HP ${sheet.entity.hp} → ${vitals.maximum} (Constitution modifier ${conChange > 0 ? "+" : "−"}${Math.abs(conChange)} at ${level} ${level === 1 ? "level" : "levels"}).`}
           </p>
         )}
       </>
@@ -751,6 +753,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
       ])}
       after={(
         <>
+          {changed && !loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={state.answers} onAnswers={answers => update({ answers })} disabled={command.locked} />}
           {refused.other.length > 0 && <ul className={styles.error} role="alert">{refused.other.map((text, index) => <li key={index}>{text}</li>)}</ul>}
           {Object.keys(refused.lines).length > 0 && (
             <div className={styles.error} role="alert">

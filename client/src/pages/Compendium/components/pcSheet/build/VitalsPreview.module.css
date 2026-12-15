@@ -1,0 +1,18 @@
+.effects {
+  display: grid;
+  gap: var(--spacing-xs);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}
+
+.effects p {
+  margin: 0;
+}
+
+.offer {
+  display: inline-flex;
+  min-height: var(--control-h-lg);
+  align-items: center;
+  gap: var(--spacing-sm);
+  cursor: pointer;
+}

@@ -1,0 +1,100 @@
+import type { PcBuild, PcBuildSave, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcAdjustedMaximum, pcArmorBonus, pcEffectOwners, pcHitPointBonus, pcOwedHitPoints, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { isBound } from "../adapter.js";
+import type { AcquireAnswers, AcquirePreview } from "../features/acquireDraft.js";
+import styles from "./VitalsPreview.module.css";
+
+const signed = (value: number) => value > 0 ? `+${value}` : String(value);
+
+/** Attribute the shared totals in owner order, including its grouping of repeated hidden grants. */
+function contributions(build: PcBuild, sheet: PcSheet) {
+  const owners = pcEffectOwners(build).filter(({ origin }) =>
+    origin.applied?.some(mark => mark.startsWith("effect.hp=") || mark.startsWith("effect.armorBonus=")));
+  const hp = new Map<string, number>();
+  const ac = new Map<string, number>();
+  let priorHp = 0;
+  let priorAc = 0;
+  owners.forEach(({ origin }, i) => {
+    const effects = pcVitalEffects(build, owners.slice(0, i + 1));
+    const bonus = pcHitPointBonus(build, build.classes, effects);
+    const armor = pcArmorBonus(build, sheet.inventory.items, effects);
+    hp.set(origin.name, (hp.get(origin.name) ?? 0) + bonus - priorHp);
+    ac.set(origin.name, (ac.get(origin.name) ?? 0) + armor - priorAc);
+    priorHp = bonus;
+    priorAc = armor;
+  });
+  return { hp, ac };
+}
+
+function changes(before: Map<string, number>, after: Map<string, number>) {
+  return [...new Set([...before.keys(), ...after.keys()])].flatMap(name => {
+    const delta = (after.get(name) ?? 0) - (before.get(name) ?? 0);
+    return delta ? [`${name} ${signed(delta)}`] : [];
+  });
+}
+
+export function previewMaximum(sheet: PcSheet, build: PcBuild, base = sheet.entity.hp, typed = false) {
+  const stored = sheet.build.hpCredit ?? 0;
+  const credit = pcHitPointBonus(build);
+  const owed = pcOwedHitPoints(credit, stored);
+  const confirmedMaximum = isBound(sheet.context) ? { maximum: sheet.entity.hp, credit: stored }
+    : { maximum: typed ? base : pcAdjustedMaximum(base, owed), credit };
+  return { owed, confirmedMaximum };
+}
+
+/** The selection belongs to this draft. Validate the raw build before attaching an ID granted by its acquire requests. */
+export function previewVitals(sheet: PcSheet, preview: AcquirePreview, answers: AcquireAnswers, base?: number, typed = false) {
+  const { build } = preview;
+  const { owed, confirmedMaximum } = previewMaximum(sheet, build, base, typed);
+  const { maximum } = confirmedMaximum;
+  const { ac, size } = calculatePcSheet({ ...sheet.entity, ...preview.entity }, build, sheet.play, sheet.inventory.items);
+  const before = contributions(sheet.build, sheet);
+  const after = contributions(build, sheet);
+  const hpSources = changes(before.hp, after.hp);
+  const acSources = changes(before.ac, after.ac);
+  const offers = ac.formulas.filter(entry => !sheet.calculated.ac.formulas.some(held => held.id === entry.id));
+  const key = offers.map(entry => entry.id).join();
+  const selected = answers.armor?.offers === key ? answers.armor.selected : offers.find(entry => entry.classGranted)?.id;
+  const chosen = ac.manual === undefined ? offers.find(entry => entry.id === selected) : undefined;
+  const confirm = (save: PcBuildSave): PcBuildSave => ({
+    ...save, confirmedMaximum,
+    ...(chosen && { build: { ...save.build, armor: { ...save.build.armor, selectedId: chosen.id } } }),
+  });
+  return { maximum, owed, confirm, hpSources, acSources, ac, size, species: build.species?.name, offers, key, chosen };
+}
+
+export function VitalsPreview({ sheet, vitals, answers, onAnswers, disabled, showHp = true }: {
+  sheet: PcSheet; vitals: ReturnType<typeof previewVitals>; answers: AcquireAnswers;
+  onAnswers: (next: AcquireAnswers) => void; disabled: boolean; showHp?: boolean;
+}) {
+  const { maximum, owed, hpSources, acSources, ac, size, offers, key, chosen } = vitals;
+  const old = sheet.calculated;
+  const sources = hpSources.length ? ` (${hpSources.join(", ")})` : "";
+  const hp = isBound(sheet.context)
+    ? owed ? `Max HP ${signed(owed)} pending after the encounter${sources}` : undefined
+    : showHp && (maximum !== sheet.entity.hp || owed || sources) ? `Max HP ${sheet.entity.hp} → ${maximum}${sources}` : undefined;
+  const total = chosen?.total ?? ac.total;
+  const changedAc = acSources.length > 0 || (!chosen && total !== old.ac.total);
+  const changedSize = size !== old.size;
+  if (!hp && !changedAc && !changedSize && !offers.length) return null;
+  return (
+    <div className={styles.effects}>
+      {hp && <p>{hp}</p>}
+      {changedSize && <p>Size {old.size} → {size} ({vitals.species ?? "species"})</p>}
+      {changedAc && <p>Armor Class {old.ac.total} → {total}{acSources.length > 0 && ` (${acSources.join(", ")})`}</p>}
+      {offers.map(entry => (
+        <div key={entry.id}>
+          <p>{entry.eligible ? `Armor Class ${entry.total} with ${entry.label} (now ${old.ac.total})` : `${entry.label}: ${entry.reason} Fallback AC ${entry.total}.`}</p>
+          {ac.manual === undefined ? (
+            <label className={styles.offer}>
+              <input type="checkbox" checked={chosen?.id === entry.id} disabled={disabled}
+                onChange={event => onAnswers({ ...answers, armor: { offers: key, selected: event.target.checked ? entry.id : undefined } })} />
+              Use it
+            </label>
+          ) : <p>Manual AC {ac.manual} takes precedence.</p>}
+        </div>
+      ))}
+    </div>
+  );
+}
