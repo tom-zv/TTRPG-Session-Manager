@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
@@ -2754,6 +2754,74 @@ describe('catalog counters and recovery', () => {
     const relinked = await link(changed, step);
     expect(relinked.build.features.at(-1)).toMatchObject(expected);
     expect(relinked.play.spent).toEqual({});
+  });
+
+  // 13-F001: Features → Add with the default "Its own class" names no class: the server records the one class holding the
+  // feature's parent, so its cost links the class pool, with or without an acquire request of its own.
+  describe('a cost-bearing feature added with its own class (13-F001)', () => {
+    const flurryOf = async (made: Awaited<ReturnType<typeof monkWithFocus>>, extra: object = {}) => made.create({
+      kind: 'classFeature', name: 'Flurry of Blows', description: 'Spend one Focus Point.', level: 2, parentId: made.monk.id,
+      metadata: { consumes: [{ resourceKey: 'focus', amount: 1 }], ...extra },
+    });
+    const added = (option: PcCatalogOptionDetail): PcFeature => ({ id: 'feature-flurry' as PcFeatureId, name: option.name, category: 'class',
+      source: { name: option.name, catalogId: option.id }, choices: [], paragraphs: [] });
+    /** The player's Add as the form sends it: the feature without a class, and its request when the plan has a line. */
+    const add = async (made: Awaited<ReturnType<typeof monkWithFocus>>, option: PcCatalogOptionDetail, before: PcSheet) => {
+      const feature = added(option);
+      const build = { ...before.build, features: [...before.build.features, feature] };
+      const keys = resolveAcquirePlan(option, { build, entity: before.entity, featureId: feature.id, characterLevel: 2 }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      const acquire = keys.length ? [{ optionId: option.id, featureId: feature.id, keys }] : undefined;
+      await made.save({ expectedRevision: before.revisions.build, build, ...acquire ? { acquire } : {} }, made.owner.token).expect(200);
+      return { sheet: await made.read(), keys };
+    };
+
+    test('sole Monk 2, no request (no plan line): Flurry of Blows records the Monk and links Focus Points after GET', async () => {
+      const made = await monkWithFocus();
+      const two = (await made.save(made.levelTo(made.sheet, made.monk, 2)).expect(200)).body as PcSheet;
+      const flurry = await made.detail((await flurryOf(made)).id, made.owner.token);
+      const { sheet, keys } = await add(made, flurry, two);
+      expect(keys).toEqual([]);
+      expect(sheet.build.features.find(feature => feature.id === 'feature-flurry')).toMatchObject({ classId: ID, poolIds: [made.focus] });
+      expect((await made.read(made.gm.token)).build.features.find(feature => feature.id === 'feature-flurry')).toMatchObject({ classId: ID, poolIds: [made.focus] });
+    });
+
+    test('sole Monk 2, with a request (a counter of its own): the acquisition records the Monk and links Focus Points', async () => {
+      const made = await monkWithFocus();
+      const two = (await made.save(made.levelTo(made.sheet, made.monk, 2)).expect(200)).body as PcSheet;
+      const flurry = await made.detail((await flurryOf(made, { resources: [{ key: 'flurries', label: 'Flurries', capacity: { kind: 'fixed', amount: 2 }, recovery: [{ on: 'long', kind: 'all' }] }] })).id, made.owner.token);
+      const { sheet, keys } = await add(made, flurry, two);
+      expect(keys).toHaveLength(1);
+      const feature = sheet.build.features.find(entry => entry.id === 'feature-flurry');
+      expect(feature?.classId).toBe(ID);
+      expect(feature?.poolIds).toContain(made.focus);
+    });
+
+    test('two classes holding the parent: the owner is ambiguous and the cost stays unlinked', async () => {
+      const made = await monkWithFocus();
+      const second = 'second' as PcClassId;
+      const [entry] = made.sheet.build.classes;
+      const build = { ...made.sheet.build, classes: [entry, { ...entry, id: second, level: 1 }],
+        levels: [...made.sheet.build.levels ?? [], { level: 2, classId: second, spells: [] }] };
+      const both = (await made.save({ expectedRevision: made.sheet.revisions.build, build }).expect(200)).body as PcSheet;
+      const flurry = await made.detail((await flurryOf(made)).id, made.owner.token);
+      const { sheet } = await add(made, flurry, both);
+      const feature = sheet.build.features.find(entry => entry.id === 'feature-flurry');
+      expect(feature?.classId).toBeUndefined();
+      expect(feature?.poolIds ?? []).toEqual([]);
+    });
+
+    test('an explicit unlink of the added Flurry survives level-up', async () => {
+      const made = await monkWithFocus();
+      const two = (await made.save(made.levelTo(made.sheet, made.monk, 2)).expect(200)).body as PcSheet;
+      const flurry = await made.detail((await flurryOf(made)).id, made.owner.token);
+      const { sheet } = await add(made, flurry, two);
+      const features = sheet.build.features.map(entry => entry.id === 'feature-flurry' ? { ...entry, poolIds: [] } : entry);
+      await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features } }, made.owner.token).expect(200);
+      const three = (await made.save(made.levelTo(await made.read(), made.monk, 3)).expect(200)).body as PcSheet;
+      expect(three.build.features.find(entry => entry.id === 'feature-flurry')).toMatchObject({ classId: ID, poolIds: [] });
+      expect((await made.read()).build.features.find(entry => entry.id === 'feature-flurry')?.poolIds).toEqual([]);
+    });
   });
 
   test('06-R2: untracking Focus survives level-up and refresh until the feature is reacquired', async () => {

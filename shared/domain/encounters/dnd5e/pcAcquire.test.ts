@@ -9,6 +9,7 @@ import {
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
   pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
   pcFeatureChoiceAnswered, pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks, pcWithShareMarks,
+  pcCatalogOrigin, pcOwningClassId, pcWithFeatureMarks,
 } from "./pcAcquire.js";
 import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, reconcilePcPlayState, validatePcBuild } from "./pcSheet.js";
@@ -2078,6 +2079,39 @@ describe("counters on the feature's own class", () => {
     expect(refreshPcOrigin(edited, ref, { ...consumer, metadata: {} })!.features[0].poolIds).toEqual([left.id]);
     const ambiguous = { ...waiting, pools: [...accepted.pools, { ...right, id: "duplicate" as PcManualPoolId }] };
     expect(refreshPcOrigin(ambiguous, ref, consumer)!.features[0].poolIds ?? []).toEqual([]);
+  });
+
+  test("13-F001: a held class feature added with its own class follows the sole class of its parent, so its cost links that pool; an ambiguous owner stays unlinked", () => {
+    const burst = option(855, "classFeature", "Rune Burst", { parent: runeguard, metadata: { consumes: [{ resourceKey: "runes", amount: 1 }] } });
+    const held = (build: PcBuild, patch: Partial<PcFeature> = {}): PcBuild => ({ ...build, features: [...build.features, {
+      id: "feature-burst" as PcFeatureId, name: burst.name, category: "class", source: pcWithFeatureMarks(pcCatalogOrigin(burst), burst), choices: [], paragraphs: [], ...patch,
+    }] });
+    const sole = acquire(runeguard, withClass(), { classId: ID }, key => key.includes(":pool:")).build;
+    expect(pcOwningClassId(burst, sole)).toBe(ID);
+    const linked = acquire(burst, held(sole), { featureId: "feature-burst" as PcFeatureId }).build;
+    expect(linked.features.at(-1)).toMatchObject({ classId: ID, poolIds: [sole.pools[0].id] });
+
+    const classes = [classOf(), classOf({ id: "second" as PcClassId })];
+    const two = acquire(runeguard, withClass(classes[0], { classes }), { classId: ID }, key => key.includes(":pool:")).build;
+    expect(pcOwningClassId(burst, two)).toBeUndefined();
+    const ambiguous = acquire(burst, held(two), { featureId: "feature-burst" as PcFeatureId }).build.features.at(-1);
+    expect(ambiguous?.classId).toBeUndefined();
+    expect(ambiguous?.poolIds ?? []).toEqual([]);
+    // Nothing to link: a feature without costs or counters is not given a class.
+    expect(pcOwningClassId({ ...burst, metadata: {} }, sole)).toBeUndefined();
+  });
+
+  test("13-F001: an explicit unlink of a feature added with its own class survives level-up, a refresh and a later acquisition", () => {
+    const burst = option(855, "classFeature", "Rune Burst", { parent: runeguard, metadata: { consumes: [{ resourceKey: "runes", amount: 1 }] } });
+    const first = acquire(runeguard, withClass(), { classId: ID }, key => key.includes(":pool:")).build;
+    const feature: PcFeature = { id: "feature-burst" as PcFeatureId, name: burst.name, category: "class", source: pcWithFeatureMarks(pcCatalogOrigin(burst), burst), choices: [], paragraphs: [] };
+    const linked = acquire(burst, { ...first, features: [feature] }, { featureId: feature.id }).build;
+    const untracked = detachRemovedClasses(linked, { ...linked, features: [{ ...linked.features[0], poolIds: [] }] }, entity);
+    expect(untracked.features[0].source.applied).toContain("unlinked.runes");
+    const levelled = refreshPcOrigin({ ...untracked, classes: [{ ...untracked.classes[0], level: 4 }] }, `class:${ID}`, runeguard)!;
+    expect(levelled.features[0].poolIds).toEqual([]);
+    expect(refreshPcOrigin(levelled, `feature:${feature.id}`, burst)!.features[0].poolIds).toEqual([]);
+    expect(acquire(burst, levelled, { featureId: feature.id }).build.features[0].poolIds).toEqual([]);
   });
 
   test("an explicit unlink survives the class pool leaving and returning, while a new consumer can use it", () => {

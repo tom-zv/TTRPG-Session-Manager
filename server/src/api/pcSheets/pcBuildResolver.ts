@@ -14,7 +14,7 @@ import {
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
-  pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
+  pcObsoleteGrantMarks, pcOwningClassId, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
   isPcBranchChoice, pcChoiceBranch, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -1444,7 +1444,14 @@ export class BuildResolver {
     }
     const features = [];
     for (const [index, feature] of build.features.entries()) {
-      features.push(await this.feature(feature, byId(stored?.features, feature.id), `build.features.${index}`, entity));
+      const previous = byId(stored?.features, feature.id);
+      const resolved = await this.feature(feature, previous, `build.features.${index}`, entity);
+      // A Compendium add with its own class (none named) and no acquire request of its own follows the one class holding its
+      // parent, as an acquisition records it, so its costs link that class's pools (13-F001).
+      const catalogId = resolved.source.catalogId;
+      const detail = resolved.classId === undefined && catalogId !== undefined && previous?.source.catalogId !== catalogId ? await this.option(catalogId) : null;
+      const classId = detail ? pcOwningClassId(detail, { ...build, classes }) : undefined;
+      features.push(classId ? { ...resolved, classId } : resolved);
     }
     const spellSources = [];
     for (const [index, source] of build.spellSources.entries()) {

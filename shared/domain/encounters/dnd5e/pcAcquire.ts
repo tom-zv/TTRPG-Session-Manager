@@ -354,6 +354,16 @@ function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId 
   return owners[0];
 }
 
+/**
+ * The class a class option with costs or counters follows when the player names none ("Its own class"): the one class that
+ * holds its parent, so its costs reach that class's pools (13-F001). An ambiguous owner, or an option with nothing to link,
+ * names none.
+ */
+export function pcOwningClassId(option: PcCatalogOptionDetail, build: PcBuild): PcClassId | undefined {
+  if (!option.metadata.consumes?.length && !option.metadata.resources?.length) return undefined;
+  return owningClass(option, { build })?.id;
+}
+
 /** A progression heading (e.g. Champion) passes its class on to the class features it grants in turn. */
 export function pcGrantClassId(owner: PcCatalogKind, target: PcCatalogKind, classId: PcClassId | undefined) {
   if (owner === "class" || owner === "subclass") return classId;
@@ -2340,6 +2350,11 @@ export function applyAcquireLines(
     build = { ...build, classes: replaceWhere(build.classes, entry => entry.id === classId, update) };
   };
   let owner = pcAcquireOwner(option, context);
+  // A held feature added with its own class records the class it follows, so its costs link that class's pools (13-F001).
+  const held = ownerFeature(build, owner);
+  if (held && held.classId === undefined && classId !== undefined && (option.metadata.consumes?.length || option.metadata.resources?.length)) {
+    build = { ...build, features: replaceWhere(build.features, feature => feature.id === held.id, feature => ({ ...feature, classId })) };
+  }
   const selections = context.selections ?? ownerFeature(build, owner)?.choices ?? [];
   const castingChoice = selectedCastingChoice(option, selectedBranches(option, context));
   const spellAnswers = [...selections, ...storedAnswers(option, context)];
