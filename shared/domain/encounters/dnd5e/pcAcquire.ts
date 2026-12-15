@@ -1829,12 +1829,23 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const heldCount = (id: number, planClass: PcClassId | undefined) => build.features.filter(feature => feature.source.catalogId === id
     && (planClass === undefined || feature.classId === undefined || feature.classId === planClass)).length;
   const seen = new Map<number, number>();
-  const addFeature = (target: { id: number; name: string; kind: PcCatalogKind }, level: number | undefined, detail?: string) => {
-    const nth = (seen.get(target.id) ?? 0) + 1;
-    seen.set(target.id, nth);
-    add("feature", detail ?? (nth > 1 ? `${target.id}.${nth}` : String(target.id)), target.name, {
+  const addFeature = (target: { id: number; name: string; kind: PcCatalogKind }, level: number | undefined, choice?: string) => {
+    // A pick is released by its owner and choice. Another answer's copy cannot satisfy it.
+    let detail: string;
+    let present: boolean;
+    if (choice !== undefined) {
+      detail = `choice.${choice}.${target.id}`;
+      present = build.features.some(feature => feature.source.catalogId === target.id
+        && feature.from?.choice === choice && feature.from.ref === owner);
+    } else {
+      const nth = (seen.get(target.id) ?? 0) + 1;
+      seen.set(target.id, nth);
+      detail = nth > 1 ? `${target.id}.${nth}` : String(target.id);
+      present = heldCount(target.id, pcGrantClassId(option.kind, target.kind, grantClass)) >= nth;
+    }
+    add("feature", detail, target.name, {
       apply: { kind: "feature", optionId: target.id, name: target.name, optionKind: target.kind, ...(level !== undefined ? { level } : {}) },
-      present: heldCount(target.id, pcGrantClassId(option.kind, target.kind, grantClass)) >= nth, level,
+      present, level,
     });
   };
   if (!isPcOriginKind(option.kind)) {
@@ -2190,7 +2201,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         if (!held && isPcOriginKind(option.kind)) picks.forEach(pick => {
           if (pick.catalogId === undefined) return;
           const target = "options" in choice ? choice.options.find(offer => offer.id === pick.catalogId) : undefined;
-          addFeature({ id: pick.catalogId, name: pick.label, kind: target?.kind ?? (choice.kind === "feat" ? "feat" : "optionalFeature") }, choice.level, at(pick.catalogId));
+          addFeature({ id: pick.catalogId, name: pick.label, kind: target?.kind ?? (choice.kind === "feat" ? "feat" : "optionalFeature") }, choice.level, choice.key);
         });
     }
     const count = choice.kind === "weightedAbility" ? 1 : choice.count;
@@ -2201,7 +2212,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   if (!held && isPcOriginKind(option.kind)) {
     for (const choice of option.choices) {
       if (!autoPicked(choice) || !inSelected(selected)(choice) || !reached(choice.level) || (custom && pcReplacedByCustom(choice, custom))) continue;
-      for (const target of visibleTargets(choice)) addFeature(target, choice.level, `choice.${choice.key}.${target.id}`);
+      for (const target of visibleTargets(choice)) addFeature(target, choice.level, choice.key);
     }
   }
 

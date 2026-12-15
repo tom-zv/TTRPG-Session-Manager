@@ -1305,6 +1305,19 @@ describe("an optional-feature progression is the one answer (05)", () => {
     expect(featureNames(asChampion.build)).toEqual(["Improved Critical"]);
   });
 
+  test("Undo 7 releases only the later copy of a maneuver also chosen at 3, even when hidden", () => {
+    const start = atLevel(battleMaster(), 7);
+    const later = { key: "optionalfeatureProgression-1-7", selections: [ambush, trip].map(pick) };
+    const seven = acquire(master, start, { classId, selections: [later] }, catalog);
+    const copies = (build: PcBuild) => build.features.filter(entry => entry.source.catalogId === ambush.id);
+    expect(copies(seven.build).map(entry => entry.from?.choice)).toEqual([threePicks[0].key, later.key]);
+    const undo = plan(seven, { kind: "removeLevels", fromLevel: 7 }, catalog);
+    expect(copies(undo.build)).toEqual(copies(start.build));
+    const hidden = { ...undo.build, features: seven.build.features };
+    const settled = pcWithoutLostAwards(seven.build, hidden, new Set(copies(seven.build).map(entry => entry.id)), catalog);
+    expect(copies(settled)).toEqual(copies(start.build));
+  });
+
   test("a feat sharing the family is a separate decision: Martial Adept still asks its two while Battle Master is complete", () => {
     const adept = option(772, "feat", "Martial Adept", { choices: [{ kind: "optionalFeature", key: "optionalfeatureProgression-1-*", label: "Maneuvers", count: 2, filter: { families: ["MV:B"] } }] });
     const state = battleMaster();
