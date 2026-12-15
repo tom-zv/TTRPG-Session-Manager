@@ -1172,6 +1172,7 @@ describe('a reset restores the package\'s feat the campaign hides (13-F003)', ()
     const response = await world.put({ expectedRevision: sheet.revisions.build,
       build: { ...sheet.build, background, features: sheet.build.features.filter(feature => feature.id !== 'feature-other') } });
     await checkRestored(world, response);
+    expect((await world.read()).build.background?.custom).toBeUndefined();
   });
 
   test('the visible control: Reset to standard with the client\'s restore line saves exactly one Alert', async () => {
