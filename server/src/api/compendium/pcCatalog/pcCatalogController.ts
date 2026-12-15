@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import { validatePcEligibility } from "shared/DTO/pcCatalog/eligibility.js";
 import { PC_CATALOG_KINDS, PC_CATALOG_ORIGINS } from "shared/DTO/pcCatalog/types.js";
 import {
   PC_CATALOG_LIMITS, validatePcCatalogCampaigns, validatePcCatalogCreate, validatePcCatalogDuplicate, validatePcCatalogOption,
@@ -8,6 +9,7 @@ import type { WriteValidation } from "shared/domain/writeValidation.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import pcCatalogService from "./pcCatalogService.js";
+import * as pcEligibilityService from "./pcEligibilityService.js";
 import type { PcCatalogListQuery } from "./types.js";
 
 const limits = PC_CATALOG_LIMITS;
@@ -96,6 +98,14 @@ async function resolveOptions(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
+async function eligibleOptions(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { campaignId } = await viewer(req);
+    if (campaignId === null) throw new ValidationError("campaignId is required.");
+    res.json(await pcEligibilityService.eligibleOptions({ campaignId, ...checked(validatePcEligibility(req.body)) }));
+  } catch (error) { next(error); }
+}
+
 async function createOption(req: Request, res: Response, next: NextFunction) {
   try {
     const scope = await viewer(req);
@@ -160,5 +170,5 @@ async function setCampaigns(req: Request, res: Response, next: NextFunction) {
 }
 
 export default {
-  listOptions, resolveOptions, getOption, getUsage, createOption, replaceOption, getOfficial, resetOption, duplicateOption, deleteOption, setVisibility, getCampaigns, setCampaigns,
+  listOptions, resolveOptions, eligibleOptions, getOption, getUsage, createOption, replaceOption, getOfficial, resetOption, duplicateOption, deleteOption, setVisibility, getCampaigns, setCampaigns,
 };

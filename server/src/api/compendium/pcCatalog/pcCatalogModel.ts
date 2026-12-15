@@ -1,18 +1,49 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { PcCatalogOptionIdentity, PcCatalogPage } from "shared/DTO/pcCatalog/types.js";
 import type { RecordUsage } from "shared/domain/dnd5e/references.js";
-import { dnd5ePool } from "src/db.js";
+import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import {
   insertPcCatalogCampaigns, pcCatalogOptionVisibility, pcCatalogOriginSql, pcCatalogPlacementSql, projectPcCatalogIdentity,
   projectPcCatalogPlacement, type PcCatalogOfficial, type PcCatalogVisibility,
 } from "./pcCatalogOptionModel.js";
 import { readRecordUsage } from "src/api/compendium/references/recordUsage.js";
 import { readNamedRecord, type RecordName } from "src/api/compendium/references/renameReferences.js";
-import type { PcCatalogIncomingLink, PcCatalogListQuery, PcCatalogListRow, PcCatalogTargetRow, PcCatalogWriteRow } from "./types.js";
+import type {
+  PcCatalogIncomingLink, PcCatalogListQuery, PcCatalogListRow, PcCatalogTargetRow, PcCatalogWriteRow,
+  PcEligibilityLinkRow, PcEligibilityRow,
+} from "./types.js";
 
-function listConditions(query: PcCatalogListQuery) {
+function visibleOptions(scope: PcCatalogVisibility) {
+  const visibility = pcCatalogOptionVisibility("o", scope);
+  return {
+    sql: `WITH visible_options AS (
+        SELECT o.id, o.kind, o.name, o.source, o.edition, o.level, o.families, o.search_text, o.content,
+          ${pcCatalogOriginSql("o")} AS origin
+        FROM dnd5e.pc_catalog_options o WHERE ${visibility.sql}
+      )`,
+    params: visibility.params,
+  };
+}
+
+const visibleParent = `(SELECT JSON_OBJECT('id', p.id, 'kind', p.kind, 'name', p.name, 'source', p.source,
+              'origin', p.origin, 'edition', p.edition, 'level', p.level, 'families', p.families)
+       FROM dnd5e.pc_catalog_relations r
+       JOIN visible_options p ON p.id = r.target_id AND p.kind = r.target_kind
+       WHERE r.option_id = o.id AND r.relation = 'parent'
+       ORDER BY r.position LIMIT 1)`;
+
+const visiblePositions = `(SELECT JSON_ARRAYAGG(r.position)
+  FROM dnd5e.pc_catalog_relations r
+  JOIN visible_options target ON target.id = r.target_id AND target.kind = r.target_kind
+  WHERE r.option_id = o.id)`;
+
+function listConditions(query: PcCatalogListQuery, preview?: { ids?: number[] }) {
   const conditions: string[] = [];
   const params: Array<string | number> = [];
+  if (preview?.ids) {
+    conditions.push(`o.id IN (${preview.ids.map(() => "?").join(", ")})`);
+    params.push(...preview.ids);
+  }
   for (const field of ["kind", "source", "edition", "level", "origin"] as const) {
     const value = query[field];
     if (value === undefined) continue;
@@ -39,6 +70,15 @@ function listConditions(query: PcCatalogListQuery) {
     // resolved target is visible, matching the detail projection. LOCATE treats % and _ literally.
     // Keep the r.option_id = o.id correlation below: MySQL 8.0 does not count JSON_TABLE's outer
     // reference as a dependency, so without it the section table is built once for all rows.
+    // Preview also treats a pending or missing position as opaque.
+    const guards = preview
+      ? `JSON_CONTAINS(COALESCE(${visiblePositions}, JSON_ARRAY()), section.guards)`
+      : `NOT EXISTS (
+            SELECT 1 FROM dnd5e.pc_catalog_relations r
+            LEFT JOIN visible_options target ON target.id = r.target_id AND target.kind = r.target_kind
+            WHERE r.option_id = o.id AND r.target_id IS NOT NULL AND target.id IS NULL
+              AND JSON_CONTAINS(section.guards, CAST(r.position AS JSON))
+          )`;
     const needle = "CONVERT(? USING utf8mb4) COLLATE utf8mb4_0900_ai_ci";
     conditions.push(`(
       LOCATE(${needle}, o.name) > 0 OR LOCATE(${needle}, o.search_text) > 0 OR EXISTS (
@@ -52,12 +92,7 @@ function listConditions(query: PcCatalogListQuery) {
         ) AS section
         WHERE section.guards IS NOT NULL
           AND LOCATE(${needle}, CONCAT_WS(' ', section.title, section.rules_text)) > 0
-          AND NOT EXISTS (
-            SELECT 1 FROM dnd5e.pc_catalog_relations r
-            LEFT JOIN visible_options target ON target.id = r.target_id AND target.kind = r.target_kind
-            WHERE r.option_id = o.id AND r.target_id IS NOT NULL AND target.id IS NULL
-              AND JSON_CONTAINS(section.guards, CAST(r.position AS JSON))
-          )
+          AND ${guards}
       )
     )`);
     params.push(query.q, query.q, query.q);
@@ -66,26 +101,17 @@ function listConditions(query: PcCatalogListQuery) {
 }
 
 export async function listOptions(scope: PcCatalogVisibility, query: PcCatalogListQuery): Promise<PcCatalogPage> {
-  const visibility = pcCatalogOptionVisibility("o", scope);
+  const visibility = visibleOptions(scope);
   const filters = listConditions(query);
   const { limit, offset } = query;
   // A single statement gives the page, total and parent summaries one read view, including empty pages.
   const [rows] = await dnd5ePool.query<PcCatalogListRow[]>(
-    `WITH visible_options AS (
-        SELECT o.id, o.kind, o.name, o.source, o.edition, o.level, o.families, o.search_text, o.content,
-          ${pcCatalogOriginSql("o")} AS origin
-        FROM dnd5e.pc_catalog_options o WHERE ${visibility.sql}
-      ),
+    `${visibility.sql},
       matches AS (SELECT o.id, o.name FROM visible_options o ${filters.sql}),
       page_rows AS (SELECT id FROM matches ORDER BY name, id LIMIT ? OFFSET ?)
     SELECT totals.total, o.id, o.kind, o.name, o.source, ${pcCatalogOriginSql("o")} AS origin,
       o.edition, o.level, o.families, ${pcCatalogPlacementSql("o")},
-      (SELECT JSON_OBJECT('id', p.id, 'kind', p.kind, 'name', p.name, 'source', p.source,
-              'origin', p.origin, 'edition', p.edition, 'level', p.level, 'families', p.families)
-       FROM dnd5e.pc_catalog_relations r
-       JOIN visible_options p ON p.id = r.target_id AND p.kind = r.target_kind
-       WHERE r.option_id = o.id AND r.relation = 'parent'
-       ORDER BY r.position LIMIT 1) AS parent
+      ${visibleParent} AS parent
     FROM (SELECT COUNT(*) AS total FROM matches) totals
     LEFT JOIN page_rows page ON TRUE
     LEFT JOIN dnd5e.pc_catalog_options o ON o.id = page.id
@@ -100,6 +126,47 @@ export async function listOptions(scope: PcCatalogVisibility, query: PcCatalogLi
     }]),
     total: rows[0].total, limit, offset,
   };
+}
+
+/** Use the caller's snapshot or write transaction. Even GM assignments use player scope. */
+export async function readEligibilityLinks(executor: SqlExecutor, campaignId: number, ids: readonly number[]) {
+  const found = new Map<number, PcEligibilityLinkRow>();
+  if (!ids.length) return found;
+  const visibility = pcCatalogOptionVisibility("o", { campaignId });
+  const [rows] = await executor.execute<PcEligibilityLinkRow[]>(
+    `SELECT o.id, o.kind, o.import_key, o.official->>'$.name' AS official_name, o.content->'$.choices' AS choices,
+       (SELECT r.target_id FROM dnd5e.pc_catalog_relations r
+        WHERE r.option_id = o.id AND r.relation = 'parent' AND r.target_kind = 'class'
+        ORDER BY r.position LIMIT 1) AS parent_id
+     FROM dnd5e.pc_catalog_options o
+     WHERE o.id IN (${ids.map(() => "?").join(", ")}) AND ${visibility.sql}`,
+    [...ids, ...visibility.params],
+  );
+  for (const row of rows) found.set(row.id, row);
+  return found;
+}
+
+/** Internal batches are independent of the requested result page. */
+export async function* eligibilityCandidates(
+  connection: PoolConnection, campaignId: number, query: PcCatalogListQuery, ids?: number[],
+) {
+  if (ids?.length === 0) return;
+  const visibility = visibleOptions({ campaignId });
+  const filters = listConditions(query, { ids });
+  const order = ids ? `FIELD(o.id, ${ids.map(() => "?").join(", ")})` : "o.name, o.id";
+  const batch = 100;
+  for (let start = 0; ; start += batch) {
+    const [rows] = await connection.query<PcEligibilityRow[]>(
+      `${visibility.sql}
+       SELECT o.id, o.kind, o.name, o.source, o.origin, o.edition, o.level, o.families,
+         ${visibleParent} AS parent, o.content->'$.prerequisiteRules' AS rules,
+         ${visiblePositions} AS positions
+       FROM visible_options o ${filters.sql} ORDER BY ${order} LIMIT ? OFFSET ?`,
+      [...visibility.params, ...filters.params, ...ids ?? [], batch, start],
+    );
+    yield* rows;
+    if (rows.length < batch) return;
+  }
 }
 
 export async function lockActiveCampaign(connection: PoolConnection, id: number): Promise<boolean> {

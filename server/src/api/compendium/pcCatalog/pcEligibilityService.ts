@@ -1,0 +1,152 @@
+import type { PcEligibilityClass, PcEligibilityPage, PcEligibilityPick, PcEligibilityRequest } from "shared/DTO/pcCatalog/eligibility.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
+import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
+import { isPcOriginKind, parsePcOriginRef, pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import {
+  decodePcPrerequisites, evaluatePcPrerequisites, pcPrerequisiteContext, repeatsPcFreePick,
+  type PcFreePick, type PcPrerequisiteClass,
+} from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
+import { NotFoundError } from "src/api/HttpErrors.js";
+import { dnd5ePool, withReadSnapshot, type SqlExecutor } from "src/db.js";
+import { eligibilityCandidates, readEligibilityLinks } from "./pcCatalogModel.js";
+import { findAssignablePcOption, projectPcCatalogIdentity } from "./pcCatalogOptionModel.js";
+import type { PcEligibilityLinkRow } from "./types.js";
+
+const unavailable = () => new NotFoundError("PC option not found");
+
+/**
+ * On save supply the locked executor, surviving answers (including earlier accepted picks)
+ * and a candidate from the server-resolved definition. Never use the preview request on save.
+ * Only free optional-feature answers can repeat across progression slots.
+ */
+export async function pcFreePickCheck(executor: SqlExecutor, campaignId: number, accepted: readonly PcEligibilityPick[]) {
+  const owners = await readEligibilityLinks(executor, campaignId, [...new Set(accepted.map(pick => pick.optionId))]);
+  const picks: PcFreePick[] = [];
+  for (const { owner, optionId, key, targetId } of accepted) {
+    const choice = owners.get(optionId)?.choices.find(entry => entry.key === key);
+    if (choice?.kind === "optionalFeature") picks.push({ owner, choice, targetId });
+  }
+  return (candidate: PcFreePick) => repeatsPcFreePick(candidate, picks);
+}
+
+// Import keys keep the original class name, subclass short name and printing across GM edits.
+// Only the two separators escaped by the converter need decoding.
+function identity(row: PcEligibilityLinkRow | undefined, kind: "class" | "subclass") {
+  if (row?.kind !== kind || !row.import_key?.startsWith(`${kind}:`)) return null;
+  const parts = row.import_key.slice(kind.length + 1).split("|")
+    .map(value => value.replaceAll("%7C", "|").replaceAll("%25", "%"));
+  if (parts.length !== (kind === "class" ? 2 : 4) || parts.some(value => !value)) return null;
+  const source = parts[parts.length - 1];
+  return kind === "class" ? { name: parts[0], source }
+    : { name: row.official_name || parts[0], shortName: parts[0], source };
+}
+
+async function linkedClasses(executor: SqlExecutor, { campaignId, classes }: PcEligibilityRequest): Promise<PcPrerequisiteClass[]> {
+  const ids = classes.flatMap(entry => [entry.catalogId, entry.subclassId]).filter(id => id != null);
+  const links = await readEligibilityLinks(executor, campaignId, [...new Set(ids)]);
+  return classes.map(({ id, level, catalogId, subclassId }) => {
+    const parent = catalogId && links.get(catalogId);
+    const child = subclassId && links.get(subclassId);
+    return {
+      id, level, identity: identity(parent || undefined, "class"),
+      subclass: subclassId === undefined ? undefined
+        : child && parent && child.parent_id === parent.id ? identity(child, "subclass") : null,
+    };
+  });
+}
+
+function fits(choice: PcCatalogChoice, row: PcCatalogOptionIdentity) {
+  if ("options" in choice) return choice.options.some(option => option.id === row.id);
+  if (choice.kind !== "feat" && choice.kind !== "optionalFeature") return false;
+  const { families, sources } = choice.filter;
+  return row.kind === choice.kind && (!families.length || row.families?.some(family => families.includes(family)))
+    && (!sources?.length || sources.includes(row.source));
+}
+
+function classOwner(classes: PcEligibilityClass[], owner: string) {
+  const { kind, id } = parsePcOriginRef(owner);
+  const entry = classes.find(entry => entry.id === id);
+  const optionId = kind === "class" ? entry?.catalogId : kind === "subclass" ? entry?.subclassId : undefined;
+  if (!entry || !optionId) throw unavailable();
+  return { classId: entry.id, optionId, kind };
+}
+
+async function resolveChoice(executor: SqlExecutor, { campaignId, classes, choice }: PcEligibilityRequest) {
+  if (!choice) return;
+  const { owner, optionId, key, from } = choice;
+  const option = await findAssignablePcOption({ campaignId, optionId }, executor);
+  const definition = option?.choices.find(entry => entry.key === key);
+  if (!option || !definition || !("options" in definition || definition.kind === "feat" || definition.kind === "optionalFeature")
+    || parsePcOriginRef(owner).kind !== (isPcOriginKind(option.kind) ? option.kind : "feature")) throw unavailable();
+
+  const grants = pcProgressionGrantIds(option, definition);
+  const bound = { owner, definition, grants };
+  if (option.kind === "class" || option.kind === "subclass") {
+    const link = classOwner(classes, owner);
+    if (link.optionId !== optionId || from) throw unavailable();
+    return { ...bound, award: definition.level ? { classId: link.classId, level: definition.level } : undefined };
+  }
+  if (from) {
+    const link = classOwner(classes, from.owner);
+    const parent = await findAssignablePcOption({ campaignId, optionId: link.optionId }, executor);
+    if (!parent || parent.kind !== link.kind) throw unavailable();
+    const level = nestedLevel(parent, option, from.key);
+    return { ...bound, award: level ? { classId: link.classId, level } : undefined };
+  }
+  return { ...bound, award: undefined };
+}
+
+function nestedLevel(parent: PcCatalogOptionDetail, option: PcCatalogOptionDetail, key?: string) {
+  if (key) {
+    const choice = parent.choices.find(entry => entry.key === key);
+    if (!choice || !fits(choice, option)) throw unavailable();
+    return choice.level;
+  }
+  const grant = parent.references.find(ref => ref.option.id === option.id
+    && (ref.relation === "progression" || ref.relation === "feature" || ref.relation === "grant"));
+  if (!grant) throw unavailable();
+  return grant.level;
+}
+
+export async function eligibleOptions(request: PcEligibilityRequest): Promise<PcEligibilityPage> {
+  return withReadSnapshot(dnd5ePool, async connection => {
+    const { campaignId, levels, picks = [], families, sources, excludeIds, includeUnmet,
+      limit = PC_CATALOG_LIMITS.defaultPageSize, offset = 0 } = request;
+    const bound = await resolveChoice(connection, request);
+    const classes = await linkedClasses(connection, request);
+    const context = pcPrerequisiteContext(classes, levels, bound?.award);
+    if (!context) throw unavailable();
+    const repeats = await pcFreePickCheck(connection, campaignId, picks);
+    const exclude = new Set(excludeIds);
+    let ids = request.ids;
+    const definition = bound?.definition;
+    if (definition && "options" in definition) {
+      const selected = ids && new Set(ids);
+      ids = definition.options.map(option => option.id).filter(id => !selected || selected.has(id));
+    }
+    const query = { ...request, limit, offset };
+    if (definition?.kind === "feat" || definition?.kind === "optionalFeature") query.kind ??= definition.kind;
+
+    const page: PcEligibilityPage = { rows: [], total: 0, limit, offset, unmetIds: [], unmetHidden: false };
+    for await (const row of eligibilityCandidates(connection, campaignId, query, ids)) {
+      const summary = projectPcCatalogIdentity(row);
+      if (exclude.has(row.id) || bound?.grants.has(row.id)
+        || (families?.length && !summary.families?.some(family => families.includes(family)))
+        || (sources?.length && !sources.includes(row.source))
+        || (bound && (!fits(bound.definition, summary)
+          || repeats({ owner: bound.owner, choice: bound.definition, targetId: row.id })))) continue;
+
+      const rules = decodePcPrerequisites(row.rules, new Set(row.positions));
+      const unmet = evaluatePcPrerequisites(rules, context) === "unmet";
+      if (unmet && !includeUnmet) {
+        page.unmetHidden = true;
+        continue;
+      }
+      page.total++;
+      if (page.total <= offset || page.rows.length >= limit) continue;
+      page.rows.push({ ...summary, parent: row.parent ? projectPcCatalogIdentity(row.parent) : undefined });
+      if (unmet) page.unmetIds.push(row.id);
+    }
+    return page;
+  });
+}
