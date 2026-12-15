@@ -690,6 +690,138 @@ describe("a subclass's alternative spell packages (p4d-R1)", () => {
   });
 });
 
+// ─── 12: a subclass's spell packages are chosen and kept by ID ──────────────────────────────────────────
+
+describe("spell packages are chosen and kept by ID (12)", () => {
+  const PICKY = 206;
+  const grant = (groupId: string) => ({ groupId, levelBasis: "classLevel" as const });
+  const pkg = (id: string) => ({ groupId: "spell-package", alternativeId: id });
+  const suggest = (id: string, label: string, name: string, level: number) => ({ name, source: "PHB", group: label, level, mode: "prepared" as const, spellGrant: grant(id) });
+  const pick = (id: string, levels: number[], classes = ["Wizard"]): PcCatalogChoice => ({
+    kind: "spell", key: `${id}-known-3`, label: "Choose spells", count: 1, filter: { levels, classes }, level: 3, mode: "known", branch: pkg(id), spellGrant: grant(id),
+  });
+  /** Two packages as the importer writes them: ids by position or name, labels as the supplied name or "Spell package N". */
+  const picky = (ids: [string, string], labels: [string, string], choices: PcCatalogChoice[]): PcCatalogOptionDetail => ({
+    ...stonebound, id: PICKY, name: "Pickyborn", references: [],
+    metadata: {
+      groups: [{ id: "spell-package", label: "Spell package", alternatives: [{ id: ids[0], label: labels[0] }, { id: ids[1], label: labels[1] }] }],
+      spellGroups: [{ id: ids[0], label: labels[0], branch: pkg(ids[0]) }, { id: ids[1], label: labels[1], branch: pkg(ids[1]) }],
+      spellSuggestions: [suggest(ids[0], labels[0], "Shield", 3), suggest(ids[1], labels[1], "Fog Cloud", 3), suggest(ids[1], labels[1], "Misty Step", 5)],
+    },
+    choices,
+  });
+  const UNNAMED: [string, string] = ["spells-1", "spells-2"];
+  const UNNAMED_LABELS: [string, string] = ["Spell package 1", "Spell package 2"];
+  const setup = (option: PcCatalogOptionDetail, sheet = withGrantedLevel(packaged(), 5)) => {
+    const options = [runeguardD10, runeSight, runeWard, runicSurge, option];
+    return { options, ...renderTrack(sheet, createFakeCatalog({ options }).adapter, options) };
+  };
+  async function takePickyborn(user: User, stop: ReturnType<typeof within>) {
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose Runeguard subclass" }));
+    await user.click(await picker.findByRole("option", { name: /^Pickyborn\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Pickyborn" }));
+  }
+  /** Opens the package row and presses the nth chip. */
+  async function takePackage(user: User, stop: ReturnType<typeof within>, at: number) {
+    await user.click(await stop.findByRole("button", { name: "Spell package" }));
+    await user.click(within(stop.getByRole("region", { name: "Spell package" })).getAllByRole("button", { name: /^Spell package \d$|^Wild$/ })[at]);
+  }
+  const branchAnswer = (save: PcBuildSave | undefined) => save?.acquire?.flatMap(request => request.selections ?? []).find(answer => answer.key === "branch.spell-package");
+  const answerKeys = (save: PcBuildSave | undefined) => save?.acquire?.flatMap(request => request.selections ?? []).map(answer => answer.key) ?? [];
+  const spellLines = (save: PcBuildSave | undefined) => sentKeys(save).filter(key => key.includes(":spell:"));
+
+  test("the second of two unnamed packages is saved by its ID, advances on its own spells, and reopens answered after a reload", async () => {
+    const user = userEvent.setup();
+    const first = setup(picky(UNNAMED, UNNAMED_LABELS, [pick("spells-1", [1]), pick("spells-2", [2])]));
+    const stop = await openOn(user, /^Level 4/, "Level 4");
+    await takePickyborn(user, stop);
+    await takePackage(user, stop, 1);
+    // Its own list is asked, and the other package's is not.
+    expect(stop.getByRole("button", { name: /Level 2 spell/ })).toBeVisible();
+    expect(stop.queryByRole("button", { name: /Level 1 spell/ })).toBeNull();
+    await user.click(stop.getByRole("button", { name: /Level 2 spell/ }));
+    await user.click(within(stop.getByRole("region", { name: /Level 2 spell/ })).getByRole("checkbox", { name: "Misty Step" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(first.recorder.saves).toHaveLength(1));
+    const [save] = first.recorder.saves;
+    expect(branchAnswer(save)?.selections[0].key).toBe("spells-2");
+    expect(answerKeys(save)).toEqual(["branch.spell-package", "spells-2-known-3"]);
+    // Only the second package's level 3 spell comes with it: its level 5 spell waits for level 5, the first package's never.
+    expect(spellLines(save)).toHaveLength(2);
+    const stored = first.stored.sheet!;
+    first.unmount();
+
+    const again = renderTrack(withGrantedLevel(stored, 5), createFakeCatalog({ options: first.options }).adapter, first.options);
+    await openBuild(user);
+    // Answered once: the held choice does not come back as an open decision on any level.
+    expect(track().getByRole("button", { name: /^Level 4/ })).not.toHaveAccessibleDescription(/open/);
+    const done = await openOn(user, /^Level 3/, /Level 3/);
+    expect(done.getByRole("button", { name: "Spell package" })).toHaveAccessibleDescription(/^Done Spell package 2/);
+    expect(done.queryByRole("button", { name: /Level 1 spell/ })).toBeNull();
+    const five = await openOn(user, /^Level 5/, "Level 5");
+    await user.click(await five.findByText(/^What this level adds/));
+    expect(within(five.getByText(/^What this level adds/).closest("details")!).getByText("Misty Step")).toBeVisible();
+    await user.click(five.getByRole("button", { name: "Confirm Level 5" }));
+    await waitFor(() => expect(again.recorder.saves).toHaveLength(1));
+    expect(spellLines(again.recorder.saves[0])).toHaveLength(1);
+    expect(branchAnswer(again.recorder.saves[0])).toBeUndefined();
+    expect(JSON.stringify(again.recorder.saves[0].build.classes[0].subclass?.choices)).not.toContain("spells-1");
+  });
+
+  test("switching package before saving sends the new package alone: the first one's pick is not carried over", async () => {
+    const user = userEvent.setup();
+    const { recorder } = setup(picky(UNNAMED, UNNAMED_LABELS, [pick("spells-1", [1]), pick("spells-2", [2])]));
+    const stop = await openOn(user, /^Level 4/, "Level 4");
+    await takePickyborn(user, stop);
+    await takePackage(user, stop, 1);
+    await user.click(await stop.findByRole("button", { name: /Level 2 spell/ }));
+    await user.click(within(stop.getByRole("region", { name: /Level 2 spell/ })).getByRole("checkbox", { name: "Misty Step" }));
+    await takePackage(user, stop, 0);
+    await user.click(await stop.findByRole("button", { name: /Level 1 spell/ }));
+    await user.click(within(stop.getByRole("region", { name: /Level 1 spell/ })).getByRole("checkbox", { name: "Magic Missile" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(branchAnswer(recorder.saves[0])?.selections[0].key).toBe("spells-1");
+    expect(answerKeys(recorder.saves[0])).toEqual(["branch.spell-package", "spells-1-known-3"]);
+    expect(JSON.stringify(recorder.saves[0].acquire)).not.toContain("105");
+    expect(sentKeys(recorder.saves[0]).some(key => key.includes("choice.spells-2"))).toBe(false);
+  });
+
+  test("two packages with the same name are told apart by ID: the second one is the one sent", async () => {
+    const user = userEvent.setup();
+    const { recorder } = setup(picky(["spells-named-wild", "spells-2"], ["Wild", "Wild"], []));
+    const stop = await openOn(user, /^Level 4/, "Level 4");
+    await takePickyborn(user, stop);
+    await takePackage(user, stop, 1);
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(branchAnswer(recorder.saves[0])?.selections[0].key).toBe("spells-2");
+    expect(spellLines(recorder.saves[0])).toHaveLength(1);
+  });
+
+  test("an unavailable list says so, stays open and does not block the rest of the stop; a manual answer is asked only in its own package", async () => {
+    const user = userEvent.setup();
+    const manual: PcCatalogChoice = { kind: "manual", key: "spells-2-known-3", label: "Choose spells", text: "Use the spell selection rules in this option.", level: 3, branch: pkg("spells-2") };
+    const { recorder } = setup(picky(UNNAMED, UNNAMED_LABELS, [pick("spells-1", [1], ["Nobody"]), manual]));
+    const stop = await openOn(user, /^Level 4/, "Level 4");
+    await takePickyborn(user, stop);
+    await takePackage(user, stop, 0);
+    await user.click(await stop.findByRole("button", { name: /Level 1 spell/ }));
+    expect(within(stop.getByRole("region", { name: /Level 1 spell/ })).getByText("No spells match.")).toBeVisible();
+    expect(stop.getByRole("button", { name: /Level 1 spell/ })).toHaveAccessibleDescription(/To choose/);
+    expect(stop.queryByRole("button", { name: "Choose spells" })).toBeNull();
+    await takePackage(user, stop, 1);
+    expect(stop.getByRole("button", { name: "Choose spells" })).toHaveAccessibleDescription(/To choose/);
+    expect(stop.queryByRole("button", { name: /Level 1 spell/ })).toBeNull();
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(answerKeys(recorder.saves[0])).toEqual(["branch.spell-package"]);
+    // The unanswered manual choice is still open afterwards, on the level that brings it.
+    await waitFor(() => expect(track().getByRole("button", { name: /^Level 3/ })).toHaveAccessibleDescription(/1 open/));
+  });
+});
+
 // ─── D17: Origin's own rows are counted with its plan's lines ────────────────────
 
 describe("Origin counts every unfinished row once, on the track, in its foot and on the chip (D17, P5-U12)", () => {
