@@ -9,7 +9,7 @@ import { nerisVoss, reprojectSheet } from "../../components/pcSheet/testSupport/
 import { SPELL_KEYS } from "./keys.js";
 import { PC_CATALOG_KEYS, PC_SHEET_KEYS } from "./pcSheetKeys.js";
 import {
-  useCreatePcCatalogOption, useDeletePcCatalogOption, usePcCatalogDetail, usePcCatalogList, usePcCatalogUsage, useSetPcCatalogVisibility,
+  useCreatePcCatalogOption, useDeletePcCatalogOption, usePcCatalogDetail, usePcCatalogEligibility, usePcCatalogList, usePcCatalogUsage, useSetPcCatalogVisibility,
 } from "./usePcCatalog.js";
 import { useSpellIndex } from "./useSpellQueries.js";
 import { usePcSheet } from "./usePcSheet.js";
@@ -243,4 +243,44 @@ describe("PC catalog scoped data", () => {
     expect(queryClient.getQueryData(SPELL_KEYS.index({ userId: 1, isGm: true, campaignId: null }))).toEqual(result.current.sheet.data);
     expect(requests).toBe(1);
   });
+});
+
+test("a late eligibility page cannot replace a new draft, and a denied campaign can retry", async () => {
+  let release = () => {};
+  const delay = new Promise<void>(resolve => { release = resolve; });
+  let started = false;
+  let denied = true;
+  server.use(http.post("/api/dnd5e/pc-options/eligible", async ({ request }) => {
+    const campaign = new URL(request.url).searchParams.get("campaignId");
+    const body = await request.json() as { offset: number; classes: { level: number }[] };
+    if (body.offset) {
+      started = true;
+      await delay;
+    }
+    if (campaign === "2" && denied) return apiError(404, "Campaign not found");
+    return json({ rows: [], total: body.classes[0].level, offset: body.offset, limit: 100, unmetIds: [], unmetHidden: false });
+  }));
+  const id = nerisVoss.build.classes[0].id;
+  let level = 2;
+  let offset = 100;
+  let campaignId = 1;
+  const { result, rerender, queryClient } = renderHookWithProviders(() =>
+    usePcCatalogEligibility({ ...player, campaignId }, { classes: [{ id, level }], offset, limit: 100 }));
+  try {
+    await waitFor(() => expect(started).toBe(true));
+    level = 5;
+    offset = 0;
+    rerender();
+    await waitFor(() => expect(result.current.data?.total).toBe(5));
+  } finally {
+    release();
+  }
+  campaignId = 2;
+  rerender();
+  await waitFor(() => expect(result.current.isError).toBe(true));
+  expect(result.current.data).toBeUndefined();
+  denied = false;
+  await act(async () => { await result.current.refetch(); });
+  expect(result.current.data?.total).toBe(5);
+  expect(queryClient.getQueryData(PC_CATALOG_KEYS.eligible(player, { classes: [{ id, level }], offset, limit: 100 }))).toMatchObject({ total: 5 });
 });

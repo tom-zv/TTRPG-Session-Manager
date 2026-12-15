@@ -1,3 +1,4 @@
+import type { PcEligibilityRequest, PcEligibilityPage } from "shared/DTO/pcCatalog/eligibility.js";
 import { createContext, useContext } from "react";
 import type {
   PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionInput,
@@ -111,6 +112,8 @@ export type PcCatalogAdapter = {
   /** GM: may create, copy, edit and hide/show catalog options. Players: false. */
   canAuthor: boolean;
   /** One page of visible options. `offset`/`limit` follow step 04 (1–100, default 25). */
+  /** Assignment reads require a campaign. Hosts with only a library can omit this hook. */
+  useEligible?: (request: Omit<PcEligibilityRequest, "campaignId">, options?: { enabled?: boolean }) => PcCatalogLoad<PcEligibilityPage>;
   useSearch: (query: Omit<PcCatalogQuery, "campaignId">, options?: { enabled?: boolean }) => PcCatalogLoad<PcCatalogPage>;
   /** One option's detail, as the viewer reads it (a GM's names hidden targets); `null` reads nothing. */
   useDetail: (id: number | null) => PcCatalogLoad<PcCatalogOptionDetail>;

@@ -1,12 +1,13 @@
 import { useMemo, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PcCatalogWriteResult } from "shared/DTO/pcCatalog/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { PcCatalogApi, PcCatalogDependantsError, PcCatalogHttpError } from "../../../api/pcCatalogApi.js";
+import { PC_CATALOG_KEYS } from "../../../api/query/pcSheetKeys.js";
 import { OFFICIAL_KEYS, SPELL_KEYS } from "../../../api/query/keys.js";
 import { PcSheetApi } from "../../../api/pcSheetApi.js";
 import {
-  useCreatePcCatalogOption, useDeletePcCatalogOption, useDuplicatePcCatalogOption, usePcCatalogDetail, usePcCatalogDetails, usePcCatalogList, usePcCatalogUsage,
+  useCreatePcCatalogOption, useDeletePcCatalogOption, useDuplicatePcCatalogOption, usePcCatalogDetail, usePcCatalogDetails, usePcCatalogEligibility, usePcCatalogList, usePcCatalogUsage,
   useResetPcCatalogOption, useSetPcCatalogCampaigns, useSetPcCatalogVisibility, useUpdatePcCatalogOption,
 } from "../../../api/query/usePcCatalog.js";
 import { DependantsError } from "../../provenance/DeleteRecordDialog.js";
@@ -35,18 +36,29 @@ function catalogLoad<T>(query: {
 const useSearch: PcCatalogAdapter["useSearch"] = (query, options) =>
   catalogLoad(usePcCatalogList(useItemViewer(), query, options?.enabled));
 
+const useEligible: NonNullable<PcCatalogAdapter["useEligible"]> = (request, options) => {
+  const query = usePcCatalogEligibility(useItemViewer(), request, options?.enabled);
+  // A cached success can now be hidden or refused. Wait for the fresh assignment read.
+  return catalogLoad({ ...query, isLoading: query.isFetching, data: query.isFetching || query.isError ? undefined : query.data });
+};
+
 const useDetail: PcCatalogAdapter["useDetail"] = id => catalogLoad(usePcCatalogDetail(useItemViewer(), id));
 
 function useDetails(ids: readonly number[]): PcCatalogDetails {
   const unique = [...new Set(ids)].sort((a, b) => a - b);
-  const results = usePcCatalogDetails(useItemViewer(), unique);
+  const viewer = useItemViewer();
+  const client = useQueryClient();
+  const results = usePcCatalogDetails(viewer, unique);
   const signature = results.map((result, index) => `${unique[index]}:${result.dataUpdatedAt}:${result.errorUpdatedAt}:${result.isFetching}`).join();
   // One object per change in what was read, so callers can memoize on it.
   const last = useRef<{ signature: string; details: PcCatalogDetails }>(null);
   if (last.current?.signature !== signature) {
     last.current = {
       signature,
-      details: catalogDetailsFrom(unique, results, () => results.forEach(result => { void result.refetch(); })),
+      details: catalogDetailsFrom(unique, results, () => {
+        results.forEach(result => { void result.refetch(); });
+        if (viewer) void client.invalidateQueries({ queryKey: PC_CATALOG_KEYS.eligibility(viewer) });
+      }),
     };
   }
   return last.current.details;
@@ -138,7 +150,7 @@ export function useCompendiumPcCatalog(scope: ItemMutationScope): PcCatalogAdapt
   return useMemo(() => ({
     campaignId: scope.viewer.campaignId,
     canAuthor: scope.viewer.isGm,
-    useSearch, useDetail, useDetails, useSpellSearch, useSpellDetail, useToolItems,
+    useSearch, useEligible, useDetail, useDetails, useSpellSearch, useSpellDetail, useToolItems,
     create: input => catalogWrite(scope, () => create({ scope, input })),
     update: (id, input) => catalogWrite(scope, () => update({ scope, id, input })),
     setVisibility: (id, hidden) => catalogWrite(scope, () => setVisibility({ scope, id, input: { hidden } })),

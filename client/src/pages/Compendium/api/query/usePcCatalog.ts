@@ -1,3 +1,4 @@
+import type { PcEligibilityRequest } from "shared/DTO/pcCatalog/eligibility.js";
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
   PcCatalogCreateInput, PcCatalogDuplicateInput, PcCatalogOptionInput, PcCatalogQuery, PcCatalogVisibilityInput,
@@ -21,6 +22,22 @@ export function usePcCatalogList(viewer: ItemViewer | null, filters: CatalogFilt
     }, signal),
     enabled: readable(viewer) && enabled,
     staleTime: Infinity,
+  });
+}
+
+/** Draft facts change without a catalog write. Recheck even a cached draft when its picker opens. */
+export function usePcCatalogEligibility(viewer: ItemViewer | null, request: Omit<PcEligibilityRequest, "campaignId">, enabled = true) {
+  const campaignId = viewer?.campaignId;
+  return useQuery({
+    queryKey: viewer && campaignId != null ? PC_CATALOG_KEYS.eligible(viewer, request) : PC_CATALOG_KEYS.none(),
+    queryFn: ({ signal }) => {
+      if (campaignId == null) throw new Error("Choose a campaign to check options.");
+      return PcCatalogApi.eligible({ ...request, campaignId }, signal);
+    },
+    enabled: enabled && campaignId != null,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
   });
 }
 
