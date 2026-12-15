@@ -4,6 +4,7 @@ import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { pcHitPointBonus, pcOwedHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -268,14 +269,17 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // A first level sets the maximum: the class maximum (the Hit Die's faces), or the stored one kept.
   const keepMaximum = firstLevel && state.hitPoints.method === "keep";
   // "Type a total" (design §5): the maximum as a number, stored with a `typedValue` note on `hp`. The record
-  // keeps the gain that total implies, so the level has hit points and Derive can sum the records later.
+  // keeps the gain that total implies, so the level has hit points and Derive can sum the records later. The total
+  // holds the catalog HP bonus still owed after this level (catalog-vitals D1), which the server books inside it, so the
+  // record's gain leaves it out and an Undo takes it back with its owners.
   const typedTotal = !firstLevel && state.hitPoints.method === "total";
+  const owedHp = typedTotal ? pcOwedHitPoints(pcHitPointBonus(preview.build), sheet.build.hpCredit) : 0;
   const totalValue = Number(state.hitPoints.value);
   const validTotal = typedTotal && state.hitPoints.value.trim() !== "" && Number.isInteger(totalValue)
     && totalValue >= PLAYER_CHARACTER_LIMITS.hp[0] && totalValue <= PLAYER_CHARACTER_LIMITS.hp[1];
   const hpMethod: NonNullable<PcLevelRecord["hp"]>["method"] | undefined = typedTotal ? "manual" : firstLevel ? (keepMaximum ? undefined : "max")
     : state.hitPoints.method === "max" || state.hitPoints.method === "keep" || state.hitPoints.method === "total" ? undefined : state.hitPoints.method;
-  const rolled = typedTotal ? (validTotal ? Math.max(1, totalValue - sheet.entity.hp - conAfter - (conAfter - conBefore) * level) : undefined)
+  const rolled = typedTotal ? (validTotal ? Math.max(1, totalValue - sheet.entity.hp - owedHp - conAfter - (conAfter - conBefore) * level) : undefined)
     : hpMethod === "max" ? faces
       : hpMethod === "average" ? (faces ? average(faces) : undefined) : Number(state.hitPoints.value);
   const validRoll = typedTotal ? validTotal
@@ -335,7 +339,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       expectedRevision: sheet.revisions.build,
       // The class spells go into the class's source in this save; a class acquired here finds that source.
       build: spellAsk ? withClassSpells(levelled, spellAsk, spellsTaken) : levelled,
-      ...(!bound && newMaximum !== undefined ? { entity: { hp: newMaximum } } : {}),
+      ...(!bound && newMaximum !== undefined ? { entity: { hp: newMaximum }, ...(typedTotal ? { typedMaximum: true as const } : {}) } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
     const decoded = validatePcBuildSave(change);

@@ -242,6 +242,8 @@ function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
       )) as PcBuild["training"],
     }, notes),
     ...(Object.keys(entity).length > 0 ? { entity } : {}),
+    // The typed number is the whole maximum: the server books any owed catalog bonus inside it (catalog-vitals D1).
+    ...(entity.hp !== undefined ? { typedMaximum: true as const } : {}),
   };
 }
 

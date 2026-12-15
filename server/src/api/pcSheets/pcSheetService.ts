@@ -165,7 +165,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
     await picks.refuse(resolver, state.build, save.acquire);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
-      { unprepared: save.unprepared, maximum: save.confirmedMaximum });
+      { unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum });
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;
@@ -199,10 +199,14 @@ function refuseUnavailableLevel(viewer: PcSheetViewer, locked: LockedSheet, requ
   throw new ValidationError("Invalid character build.", [{ path: "build.classes", message: "No level is available for this character yet." }]);
 }
 
-/** What a confirmed change showed: preparations it unprepares (19-R3), the resulting maximum HP and credit (catalog-vitals). */
+/**
+ * What a confirmed change showed: preparations it unprepares (19-R3), the resulting maximum HP and credit, and whether its
+ * maximum is a typed whole total (catalog-vitals).
+ */
 interface ConfirmedChange {
   unprepared?: readonly PcSpellId[];
   maximum?: PcBuildSave["confirmedMaximum"];
+  typedMaximum?: boolean;
 }
 
 /** `build` with `credit` as its catalog HP credit; undefined leaves the field out. */
@@ -214,16 +218,32 @@ function withHpCredit(build: PcBuild, credit: number | undefined): PcBuild {
 
 /**
  * The catalog HP ledger (catalog-vitals design §3, D1–D3) over the final build. The request's `hpCredit` never counts: only
- * the locked stored credit. Outside an encounter the owed bonus (bonus − stored credit) moves the maximum the save leaves
- * (the request's typed maximum, else the stored one), clamped, and the credit becomes the bonus. While an encounter holds
- * the vitals the stored maximum and credit stay, so the bonus stays owed until a later save or `settleMaxHp`.
+ * the locked stored credit. Outside an encounter the owed bonus (bonus − stored credit) is booked once: a typed whole total
+ * (`typed`, D1) already holds it, so the maximum stays as typed; otherwise it moves the maximum the save leaves (the
+ * request's base, else the stored one), clamped. Either way the credit becomes the bonus. While an encounter holds the vitals
+ * the stored maximum and credit stay, so the bonus stays owed until a later save or `settleMaxHp`. `raised` is how far the
+ * bonus itself raised the maximum, for D2's full stays full.
  */
-function settleHpCredit(locked: LockedSheet, build: PcBuild, patch: NonNullable<PcBuildSave["entity"]>) {
+function settleHpCredit(locked: LockedSheet, build: PcBuild, patch: NonNullable<PcBuildSave["entity"]>, typed: boolean) {
   const stored = locked.row.build?.hpCredit;
   const owed = locked.context.authority.kind === "persistent" ? pcOwedHitPoints(pcHitPointBonus(build), stored ?? 0) : 0;
-  if (owed === 0) return { build: withHpCredit(build, stored), patch };
-  const credit = (stored ?? 0) + owed;
-  return { build: withHpCredit(build, credit || undefined), patch: { ...patch, hp: pcAdjustedMaximum(patch.hp ?? locked.entity.hp, owed) } };
+  if (owed === 0) return { build: withHpCredit(build, stored), patch, raised: false };
+  const credited = withHpCredit(build, (stored ?? 0) + owed || undefined);
+  if (typed && patch.hp !== undefined) return { build: credited, patch, raised: false };
+  const base = patch.hp ?? locked.entity.hp;
+  const hp = pcAdjustedMaximum(base, owed);
+  return { build: credited, patch: { ...patch, hp }, raised: hp > base };
+}
+
+/**
+ * Stored current HP after a build save (D2): lowered to a lower maximum, never raised by a typed or base change (null stays
+ * full). A stored number that was full before the catalog bonus raised the maximum stays full (as null does).
+ */
+function savedCurrentHp(locked: LockedSheet, requested: NonNullable<PcBuildSave["entity"]>, maximum: number | undefined, raised: boolean) {
+  if (maximum === undefined) return locked.currentHp;
+  const base = requested.hp ?? locked.entity.hp;
+  const before = requested.hp !== undefined ? clampPcCurrentHp(locked.currentHp, requested.hp) : locked.currentHp;
+  return raised && before === base ? maximum : clampPcCurrentHp(before, maximum);
 }
 
 /**
@@ -240,7 +260,7 @@ async function storeBuild(
   // final build grants it again (catalog-vitals 02-R2).
   const settledArmor = pcWithoutLostArmorFormula(locked.row.build, resolved);
   const normalized = normalizePcBuildOverrides(pcReconcileSpellGrants(locked.row.build, settledArmor), { ...currentDomain, ...requested }, locked.row.build);
-  const { build, patch } = settleHpCredit(locked, normalized, requested);
+  const { build, patch, raised } = settleHpCredit(locked, normalized, requested, confirmed.typedMaximum === true);
   const issues = validatePcBuild(build);
   if (issues.length > 0) {
     throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));
@@ -269,9 +289,10 @@ async function storeBuild(
   const play = unprepared.length ? { ...reconciled, preparedSpellIds: reconciled.preparedSpellIds.filter(id => !unprepared.includes(id)) } : reconciled;
   const calculated = play === reconciled ? settled : calculatePcSheet(entity, build, play, carried);
   const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated) });
-  const currentHp = patch.hp !== undefined ? clampPcCurrentHp(locked.currentHp, patch.hp) : locked.currentHp;
+  const currentHp = savedCurrentHp(locked, requested, patch.hp, raised);
   const currentDb = dnd5eEntityToWriteDb({ ...currentDomain, ...acquireEntity(currentDomain) }) as Record<string, unknown>;
-  const entityUnchanged = Object.entries(data).every(([key, value]) => isDeepStrictEqual(value, currentDb[key]));
+  // Both writers skip an undefined field (a name the save left out), so it changes nothing; any defined one counts.
+  const entityUnchanged = Object.entries(data).every(([key, value]) => value === undefined || isDeepStrictEqual(value, currentDb[key]));
   if (
     locked.row.build !== null
     && entityUnchanged

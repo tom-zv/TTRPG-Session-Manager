@@ -344,13 +344,18 @@ const confirmedMaximum = object<NonNullable<PcBuildSave["confirmedMaximum"]>>({
 export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave> {
   const invalid = fields(value, "", {
     expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined, acquire: optional(acquire), unprepared: optional(list(featureId)),
-    confirmedMaximum: optional(confirmedMaximum),
+    confirmedMaximum: optional(confirmedMaximum), typedMaximum: optional(confirmed),
   });
   if (invalid) return { ok: false, issues: [invalid] };
-  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared, confirmedMaximum: confirmed } = value as PcBuildSave;
+  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared, confirmedMaximum: confirmedHp, typedMaximum } = value as PcBuildSave;
+  // A typed total is a statement about the maximum sent with it, never inferred from a note.
+  if (typedMaximum && (!isPlainObject(entity) || entity.hp === undefined)) {
+    return { ok: false, issues: [issue("typedMaximum", "A typed maximum needs entity.hp.")] };
+  }
   const decoded: PcBuildSave = {
     expectedRevision, build: decodedBuild, ...(requests ? { acquire: requests } : {}), ...(unprepared ? { unprepared } : {}),
-    ...(confirmed ? { confirmedMaximum: { maximum: confirmed.maximum, credit: confirmed.credit } } : {}),
+    ...(confirmedHp ? { confirmedMaximum: { maximum: confirmedHp.maximum, credit: confirmedHp.credit } } : {}),
+    ...(typedMaximum ? { typedMaximum } : {}),
   };
   if (entity === undefined) return { ok: true, value: decoded };
   const parsed = validateEntityPatch(entity);

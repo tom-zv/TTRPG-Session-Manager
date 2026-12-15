@@ -729,6 +729,12 @@ export interface PcBuildSave {
    * would store others, it is refused as stale and nothing changes. Absent: the save is not checked.
    */
   confirmedMaximum?: { maximum: number; credit: number };
+  /**
+   * `entity.hp` is the whole maximum the player typed (Details, the Level stop's "Type a total"): it is stored as sent and
+   * the catalog HP bonus still owed counts as inside it, so nothing is added. Absent, `entity.hp` is a base (a level's
+   * gain, an Undo) and the server adds the owed bonus. Only with `entity.hp`.
+   */
+  typedMaximum?: true;
   build: PcBuild;
   entity?: Partial<Pick<DnD5eEntityDetails,
     "name" | "imageUrl" | "abilityScores" | "hp" | "ac" | "speeds" | "size" | "alignment" | "passivePerception"

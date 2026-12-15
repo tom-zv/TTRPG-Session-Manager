@@ -445,7 +445,7 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
 
 /**
  * The owed catalog HP bonus (design §3): the maximum moves by it, clamped, and the credit becomes the bonus even where the
- * clamp held the maximum. A higher maximum keeps current HP; a lower one lowers it to the maximum.
+ * clamp held the maximum. A higher maximum keeps current HP, but full stays full (D2); a lower one lowers it to the maximum.
  */
 function planSettleMaxHp(sheet: PcSheet): Plan {
   const { bonus, owed } = sheet.calculated.hp;
@@ -454,7 +454,9 @@ function planSettleMaxHp(sheet: PcSheet): Plan {
   if (bonus === 0) delete build.hpCredit;
   const maxHp = pcAdjustedMaximum(sheet.vitals.maxHp, owed);
   if (maxHp === sheet.vitals.maxHp) return { change: { build } };
-  return { change: { build, maxHp, ...(sheet.vitals.currentHp > maxHp ? { currentHp: maxHp } : {}) } };
+  const { currentHp } = sheet.vitals;
+  const full = currentHp === sheet.vitals.maxHp && maxHp > currentHp;
+  return { change: { build, maxHp, ...(full || currentHp > maxHp ? { currentHp: maxHp } : {}) } };
 }
 
 function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommandOptions): Plan {

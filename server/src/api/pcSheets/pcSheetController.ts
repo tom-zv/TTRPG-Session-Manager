@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import { parseId } from "src/api/requestParams.js";
+import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { validatePcBuildSave, validatePcPartyLevelGrant, validatePcSheetCommand } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import { parseEntityId } from "../requestParams.js";
@@ -17,10 +18,17 @@ function sheetRequest(req: Request) {
 }
 
 /**
- * Commands that write the stat block too: a refreshed origin is a build change, an item's
- * effects start or stop with its attunement or its last charge, and settling moves maximum HP.
+ * Commands that write the stat block too: a refreshed origin is a build change, and an item's
+ * effects start or stop with its attunement or its last charge.
  */
-const WRITES_STAT_BLOCK: ReadonlySet<string> = new Set(["refreshOrigin", "attune", "endAttunement", "consumeItem", "settleMaxHp"]);
+const WRITES_STAT_BLOCK: ReadonlySet<string> = new Set(["refreshOrigin", "attune", "endAttunement", "consumeItem"]);
+
+/**
+ * Settling writes the stat block only when it moves maximum HP, which is exactly when it advances the play revision past
+ * the one it was checked against: a settle with nothing owed (or only the credit moving under the clamp) notifies no one.
+ */
+const settledMaximum = (command: PcSheetCommand, sheet: PcSheet) =>
+  command.kind === "settleMaxHp" && sheet.revisions.play !== command.expected.play;
 
 /** GET /entities/:id/pc-sheet?campaignId=: the scoped PcSheet. */
 async function getPcSheet(req: Request, res: Response, next: NextFunction) {
@@ -53,7 +61,7 @@ async function runPcSheetCommand(req: Request, res: Response, next: NextFunction
     const command = validatePcSheetCommand(req.body);
     if (!command.ok) throw new ValidationError("Invalid command.", command.issues);
     const sheet = await pcSheetService.runPcSheetCommand(user, campaignId, entityId, command.value);
-    if (WRITES_STAT_BLOCK.has(command.value.kind)) notifyEntityTemplateUpdated(entityId);
+    if (WRITES_STAT_BLOCK.has(command.value.kind) || settledMaximum(command.value, sheet)) notifyEntityTemplateUpdated(entityId);
     res.status(200).json(sheet);
   } catch (error) {
     next(error);
