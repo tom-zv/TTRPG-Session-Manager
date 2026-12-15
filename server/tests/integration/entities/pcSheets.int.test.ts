@@ -689,11 +689,14 @@ describe('acquired catalog and spell links follow the viewer\'s campaign scope',
     expect(gmView.build.features[0].source.catalogId).toBeUndefined();
     expect(gmView.build.background?.catalogId).toBeUndefined();
 
-    // Saving either redacted view back keeps every stored link and snapshot.
-    await saveBuild(owner.token, { expectedRevision: 1, build: player.build }).expect(200);
+    // Saving either redacted view back keeps every stored link and snapshot; as nothing changes, no revision advances
+    // (catalog-vitals 04-F1).
+    const playerSaved = (await saveBuild(owner.token, { expectedRevision: 1, build: player.build }).expect(200)).body as PcSheet;
     expect(await storedBuild(id)).toEqual(full);
-    await saveBuild(gm.token, { expectedRevision: 2, build: gmView.build }).expect(200);
+    expect(playerSaved.revisions.build).toBe(1);
+    await saveBuild(gm.token, { expectedRevision: playerSaved.revisions.build, build: gmView.build }).expect(200);
     expect(await storedBuild(id)).toEqual(full);
+    expect((await read(gm.token)).revisions.build).toBe(1);
   });
 
   test('only the unchanged redacted selection keeps its stored link; a changed one without a link is refused and nothing is written', async () => {
@@ -966,8 +969,10 @@ describe('catalog choices are typed and validated on the server', () => {
       [acolyte]);
     const kept = (await saveBuild(owner.token, { expectedRevision: 1, build: saved.build }).expect(200)).body as PcSheet;
     expect(kept.build.features[0].choices).toEqual([answer]);
-    await save({ distribution: [2, 1], selections: [pick('cha', 2), pick('int', 1)] }, 2).expect(400);
-    const rechosen = (await save({ distribution: [1, 1, 1], selections: [pick('int', 1), pick('wis', 1), pick('cha', 1)] }, 2).expect(200)).body as PcSheet;
+    // The unchanged save writes nothing (catalog-vitals 04-F1).
+    expect(kept.revisions.build).toBe(1);
+    await save({ distribution: [2, 1], selections: [pick('cha', 2), pick('int', 1)] }, kept.revisions.build).expect(400);
+    const rechosen = (await save({ distribution: [1, 1, 1], selections: [pick('int', 1), pick('wis', 1), pick('cha', 1)] }, kept.revisions.build).expect(200)).body as PcSheet;
     expect(rechosen.build.features[0].choices[0].selections.map(selection => selection.weight)).toEqual([1, 1, 1]);
   });
 });
@@ -1162,7 +1167,10 @@ describe("a background's custom parts (O5, O6, O7)", () => {
     expect(refreshed.entity.abilityScores).toEqual(saved.entity.abilityScores);
     expect(refreshed.calculated.skills.stealth.rank).toBe('proficient');
     // An unrelated save after the update counts nothing again.
-    const after = (await saveBuild(owner.token, { expectedRevision: 2, build: { ...refreshed.build, story: { notes: 'Bells.' } } }).expect(200)).body as PcSheet;
+    // The refresh changed nothing stored, so it wrote nothing (catalog-vitals 04-F1).
+    expect(refreshed.revisions.build).toBe(1);
+    const after = (await saveBuild(owner.token, { expectedRevision: refreshed.revisions.build, build: { ...refreshed.build, story: { notes: 'Bells.' } } }).expect(200)).body as PcSheet;
+    expect(after.revisions.build).toBe(2);
     expect(after.entity.abilityScores).toEqual(saved.entity.abilityScores);
     expect(after.build.background?.custom).toEqual(anyAbility);
   });

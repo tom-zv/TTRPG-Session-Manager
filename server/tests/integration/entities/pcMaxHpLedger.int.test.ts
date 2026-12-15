@@ -6,6 +6,7 @@ import type { PcCatalogCreateInput, PcCatalogOptionDetail } from 'shared/DTO/pcC
 import type {
   PcAcquireRequest, PcBuild, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcSheet, PcSheetConflict,
 } from 'shared/DTO/pcSheets/types.js';
+import { EncounterSocketEvents } from 'shared/sockets/encounters/socketEvents.js';
 import type { SocketAck } from 'shared/sockets/types.js';
 import { pcBuildOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
@@ -15,7 +16,7 @@ import { dnd5ePool } from 'src/db.js';
 import { addEntity, encounterRequest } from '../../fixtures/encounters.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
-import { emitWithAck, startSocketServer } from '../../support/socket.js';
+import { emitWithAck, startSocketServer, waitForEvent } from '../../support/socket.js';
 
 // Catalog-vitals step 04: the maximum HP ledger through real player saves (expectations H1–H14). Literal numbers come
 // from expectations.md, never from output. S-Dwarf: Fighter 3, CON 14 (+2), records 10 / 6 / 6, maximum 28 without benefits.
@@ -111,18 +112,20 @@ describe('maximum HP ledger through player build saves (catalog-vitals 04)', () 
     expect(afterLevels.build).toBe(before.revisions.build);
 
     // H5: reopen and save unchanged, again after a reload; a request's credit (0 or 100) is ignored, never stored or compared.
-    // No second +6 or +3 and no vitals change (play, carry). An unchanged save still rewrites the build and advances its
-    // revision: the stat-block no-op check predates this step (04 report, 04-F1).
+    // No second +6 or +3 and nothing written: every revision stays (04-F1), so a second tab is not made stale.
     for (const hpCredit of [undefined, 0, 100]) {
       const reloaded = await made.read();
       const build = { ...reloaded.build, hpCredit };
       if (hpCredit === undefined) delete build.hpCredit;
       const again = await made.ok({ expectedRevision: reloaded.revisions.build, build });
       expect(again.vitals.maxHp).toBe(37);
-      expect(again.revisions.play).toBe(toughened.revisions.play);
-      const resaved = await made.stored();
-      expect({ ...resaved, revisions: { ...resaved.revisions, build: 0 } }).toEqual({ ...saved, revisions: { ...saved.revisions, build: 0 } });
+      expect(again.revisions).toEqual(toughened.revisions);
+      expect(await made.stored()).toEqual(saved);
     }
+    // Refreshing the unchanged species from the Compendium writes nothing either.
+    const refreshed = (await made.command({ kind: 'refreshOrigin', originRef: 'species', expected: { build: toughened.revisions.build } }).expect(200)).body as PcSheet;
+    expect(refreshed.revisions).toEqual(toughened.revisions);
+    expect(await made.stored()).toEqual(saved);
 
     // H2: Wizard 1 at level 4. The Level stop sends only the base gain (average 4 + CON 2 = 6): 37 + 6 + Dwarf 1 + Tough 2 = 46 (+12 over 34).
     const four = await made.read();
@@ -160,7 +163,7 @@ describe('maximum HP ledger through player build saves (catalog-vitals 04)', () 
   test('H6: a typed 35 is the whole maximum; Tough makes it 41 and removing Tough returns 35', async () => {
     const made = await setup();
     const { tough, species } = await sDwarf(made);
-    const typed = await made.ok({ expectedRevision: species.revisions.build, build: species.build, entity: { hp: 35 } });
+    const typed = await made.ok({ expectedRevision: species.revisions.build, build: species.build, entity: { hp: 35 }, typedMaximum: true });
     expect(await made.stored()).toMatchObject({ maximum: 35, credit: 3 });
     const toughened = await made.ok({ expectedRevision: typed.revisions.build, build: typed.build, acquire: [made.take(tough, typed)] });
     expect(toughened.vitals.maxHp).toBe(41);
@@ -293,6 +296,59 @@ describe('maximum HP ledger through player build saves (catalog-vitals 04)', () 
     expect((await made.ok({ ...removal, confirmedMaximum: { maximum: 34, credit: 3 } })).vitals.maxHp).toBe(34);
   });
 
+  test('D1: a typed level total holds the owed benefits once, its record leaves them out, and Undo returns 37', async () => {
+    const made = await setup();
+    const { tough, species } = await sDwarf(made);
+    const toughened = await made.ok({ expectedRevision: species.revisions.build, build: species.build, acquire: [made.take(tough, species)] });
+    // H2 with "Type a total" 46: Dwarf 1 + Tough 2 are owed at level 4 and booked inside it; the record keeps the base
+    // gain 46 − 37 − 3 = 6 (a die of 4 at CON +2), as the Level stop sends it.
+    const body = {
+      expectedRevision: toughened.revisions.build, entity: { hp: 46 }, typedMaximum: true as const, build: {
+        ...toughened.build, classes: [...toughened.build.classes, { id: WIZARD, origin: { name: 'Wizard' }, level: 1, hitDie: 6 }],
+        levels: [...toughened.build.levels ?? [], { ...record(4, WIZARD, 4), hp: { method: 'manual' as const, value: 4 } }],
+      },
+    };
+    // The preview's 46 / 12 is what the save stores, so the confirmation holds.
+    const leveled = await made.ok({ ...body, confirmedMaximum: { maximum: 46, credit: 12 } });
+    expect(leveled.vitals.maxHp).toBe(46);
+    const stored = await made.stored();
+    expect(stored).toMatchObject({ maximum: 46, credit: 12 });
+    // Saving it again adds nothing and writes nothing.
+    const again = await made.ok({ expectedRevision: leveled.revisions.build, build: leveled.build });
+    expect(again.revisions).toEqual(leveled.revisions);
+    expect(await made.stored()).toEqual(stored);
+
+    const undo = resolveChangePlan(leveled, { kind: 'removeLevels', fromLevel: 4 }, new Map());
+    const undone = await made.ok({ expectedRevision: leveled.revisions.build, build: undo.build, entity: undo.entity });
+    expect(undone.vitals.maxHp).toBe(37);
+    expect(await made.stored()).toMatchObject({ maximum: 37, credit: 9 });
+  });
+
+  test('D2: a numeric full current HP from a long rest stays full when a benefit raises the maximum; a wounded one stays', async () => {
+    const made = await setup();
+    const { tough, species } = await sDwarf(made);
+    await made.command({ kind: 'setHp', hp: 20, expected: { build: species.revisions.build, play: species.revisions.play } }).expect(200);
+    const wounded = await made.read();
+    await made.command({ kind: 'rest', rest: { kind: 'long', completed: true }, expected: { build: wounded.revisions.build, play: wounded.revisions.play } }).expect(200);
+    expect(await made.stored()).toMatchObject({ maximum: 31, currentHp: 31 });
+    const rested = await made.read();
+    const toughened = await made.ok({ expectedRevision: rested.revisions.build, build: rested.build, acquire: [made.take(tough, rested)] });
+    expect([toughened.vitals.maxHp, toughened.vitals.currentHp]).toEqual([37, 37]);
+    expect(await made.stored()).toMatchObject({ maximum: 37, credit: 9, currentHp: 37 });
+    // A typed maximum stays manual: current HP is kept, not raised.
+    const typed = await made.ok({ expectedRevision: toughened.revisions.build, build: toughened.build, entity: { hp: 40 }, typedMaximum: true });
+    expect([typed.vitals.maxHp, typed.vitals.currentHp]).toEqual([40, 37]);
+  });
+
+  test('a typed maximum needs entity.hp', async () => {
+    const made = await setup();
+    const { species } = await sDwarf(made);
+    const before = await made.stored();
+    expect((await made.save({ expectedRevision: species.revisions.build, build: species.build, typedMaximum: true }).expect(400)).body)
+      .toMatchObject({ details: [{ path: 'typedMaximum' }] });
+    expect(await made.stored()).toEqual(before);
+  });
+
   test('an interrupted save after the stat-block write leaves maximum, credit, revisions and build as they were', async () => {
     const made = await setup();
     const { tough, species } = await sDwarf(made);
@@ -312,6 +368,26 @@ describe('maximum HP ledger through player build saves (catalog-vitals 04)', () 
     expect(await made.stored()).toMatchObject({ maximum: 37, credit: 9 });
   });
 });
+
+/** H12's start: S-Dwarf at 31 takes Tough while a live encounter holds the vitals, then the encounter ends: 31 with 6 owed. */
+async function boundTough(made: Made) {
+  const { tough } = await sDwarf(made);
+  const sockets = await startSocketServer();
+  const encounterId = await encounterService.insertEncounter('dnd5e', {
+    system_id: await encounterService.getSystemId('dnd5e'), campaign_id: made.campaign.id, name: 'Ford', gm_notes: [],
+  }, made.gm.user);
+  const socket = await sockets.connect('/encounter', made.gm.token);
+  expect(await emitWithAck(socket, 'encounter:join', { encounterId })).toMatchObject({ success: true });
+  const apply = async (...events: DnD5eEncounterEvent[]) =>
+    expect(await emitWithAck(socket, 'encounter:request', encounterRequest(events, { encounterId })) as SocketAck).toEqual({ success: true });
+  await apply(addEntity(made.id), start);
+  const bound = await made.read();
+  await made.ok({ expectedRevision: bound.revisions.build, build: bound.build, acquire: [made.take(tough, bound)] });
+  await apply(end);
+  const released = await made.read();
+  expect(released.calculated.hp).toEqual({ bonus: 9, owed: 6 });
+  return { tough, released };
+}
 
 describe('maximum HP while a live encounter holds the vitals (catalog-vitals 04, H12, H14)', () => {
   test('a bound save stores the build only; HP edits are refused; after release one settle gives 37 and a second changes nothing', async () => {
@@ -365,7 +441,12 @@ describe('maximum HP while a live encounter holds the vitals (catalog-vitals 04,
     await made.command({ kind: 'settleMaxHp', expected: { build: released.revisions.build - 1, play: released.revisions.play } }).expect(409);
     expect(await made.stored()).toEqual(preSettle);
 
+    // The board that still lists the character hears of the new maximum once; a settle that changes nothing is silent.
+    const notices: unknown[] = [];
+    socket.on(EncounterSocketEvents.TEMPLATE_UPDATED, (payload: unknown) => notices.push(payload));
+    const notice = waitForEvent(socket, EncounterSocketEvents.TEMPLATE_UPDATED);
     const settled = (await made.settle(released).expect(200)).body as PcSheet;
+    expect(await notice).toEqual([{ templateId: made.id }]);
     expect(settled.vitals.maxHp).toBe(37);
     expect(settled.calculated.hp).toEqual({ bonus: 9, owed: 0 });
     const after = await made.stored();
@@ -373,13 +454,53 @@ describe('maximum HP while a live encounter holds the vitals (catalog-vitals 04,
     expect(after.revisions).toEqual({
       build: preSettle.revisions.build + 1, play: preSettle.revisions.play + 1, carry: preSettle.revisions.carry + 1,
     });
-    // Settling again adds nothing and advances no revision; saving the build again adds nothing either (its build revision
-    // still advances on an unchanged save, 04-F1).
+    // Settling again adds nothing, advances no revision and notifies no one; saving the build again writes nothing either.
     const again = (await made.settle(settled).expect(200)).body as PcSheet;
     expect(again.revisions).toEqual(settled.revisions);
     expect(await made.stored()).toEqual(after);
-    await made.ok({ expectedRevision: settled.revisions.build, build: settled.build });
-    expect(await made.stored()).toMatchObject({ maximum: 37, credit: 9, revisions: { play: after.revisions.play, carry: after.revisions.carry } });
+    await new Promise(resolve => setTimeout(resolve, 250));
+    expect(notices).toHaveLength(1);
+    const resaved = await made.ok({ expectedRevision: settled.revisions.build, build: settled.build });
+    expect(resaved.revisions).toEqual(settled.revisions);
+    expect(await made.stored()).toEqual(after);
+  });
+
+  test('D1: after the release, a maximum typed in Details with 6 owed is the whole 35, and the 6 is booked inside it', async () => {
+    const made = await setup();
+    const { tough, released } = await boundTough(made);
+    // The Details save confirms what it shows: 35 and the credit of every benefit.
+    const typed = await made.ok({
+      expectedRevision: released.revisions.build, build: released.build, entity: { hp: 35 }, typedMaximum: true, confirmedMaximum: { maximum: 35, credit: 9 },
+    });
+    expect(typed.vitals.maxHp).toBe(35);
+    expect(typed.calculated.hp).toEqual({ bonus: 9, owed: 0 });
+    const stored = await made.stored();
+    expect(stored).toMatchObject({ maximum: 35, credit: 9 });
+    expect((await made.settle(typed).expect(200)).body).toMatchObject({ revisions: typed.revisions });
+    const again = await made.ok({ expectedRevision: typed.revisions.build, build: typed.build });
+    expect(again.revisions).toEqual(typed.revisions);
+    expect(await made.stored()).toEqual(stored);
+    // Removing Tough then takes its 6 from the typed number.
+    const removed = await made.ok({ expectedRevision: again.revisions.build, build: made.withoutFeature(again, tough) });
+    expect(removed.vitals.maxHp).toBe(29);
+  });
+
+  test('D2: healed to a numeric full after the release, settling keeps the character full; a wounded one keeps current HP', async () => {
+    const made = await setup();
+    const { released } = await boundTough(made);
+    await made.command({ kind: 'setHp', hp: 20, expected: { build: released.revisions.build, play: released.revisions.play } }).expect(200);
+    const wounded = await made.read();
+    await made.command({ kind: 'rest', rest: { kind: 'long', completed: true }, expected: { build: wounded.revisions.build, play: wounded.revisions.play } }).expect(200);
+    expect(await made.stored()).toMatchObject({ maximum: 31, currentHp: 31 });
+    const settled = (await made.settle(await made.read()).expect(200)).body as PcSheet;
+    expect([settled.vitals.maxHp, settled.vitals.currentHp]).toEqual([37, 37]);
+    expect(await made.stored()).toMatchObject({ maximum: 37, credit: 9, currentHp: 37 });
+
+    const other = await setup();
+    const { released: hurt } = await boundTough(other);
+    await other.command({ kind: 'setHp', hp: 20, expected: { build: hurt.revisions.build, play: hurt.revisions.play } }).expect(200);
+    const settledHurt = (await other.settle(await other.read()).expect(200)).body as PcSheet;
+    expect([settledHurt.vitals.maxHp, settledHurt.vitals.currentHp]).toEqual([37, 20]);
   });
 
   test('an unbound save after the release applies the owed bonus without a settle', async () => {

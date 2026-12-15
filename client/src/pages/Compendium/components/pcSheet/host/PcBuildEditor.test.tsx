@@ -740,6 +740,8 @@ test("Basics and defenses save as stat-block fields, and only the edited ones ar
   expect(saves[0].build.armor).toEqual({ ...nerisVoss.build.armor, manual: 17 });
   // A maximum typed in Details is an custom answer: a note on `hp` says so (design §5).
   expect(saves[0].build.customNotes).toEqual([{ decision: "hp", kind: "typedValue", label: "Maximum HP typed: 46" }]);
+  // The typed number is the whole maximum, said explicitly rather than read from the note (catalog-vitals D1).
+  expect(saves[0].typedMaximum).toBe(true);
 });
 
 test("clearing the Armor Class override sends a cleared override, so the sheet uses its calculated Armor Class again", async () => {

@@ -557,7 +557,8 @@ describe('training ownership on the server (02 fix round 1)', () => {
     // The client drops the mark: the server keeps it, as it is the server's record.
     const resent = (await save({ expectedRevision: linked.revisions.build, build: { ...linked.build, species: { ...linked.build.species!, applied: [] } } }, owner.token).expect(200)).body as PcSheet;
     expect((await stored())?.build.species?.applied).toEqual(['prior.skill:perception']);
-    expect(resent.revisions.build).toBeGreaterThan(linked.revisions.build);
+    // Kept as stored, the resend changes nothing, so it writes nothing (catalog-vitals 04-F1).
+    expect(resent.revisions.build).toBe(linked.revisions.build);
 
     const reloaded = await read();
     const removal = resolveChangePlan(reloaded, { kind: 'species' }, new Map([[astral.id, astral]]));

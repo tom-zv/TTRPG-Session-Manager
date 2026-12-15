@@ -43,6 +43,14 @@ describe("PC sheet write decoding", () => {
     }
   });
 
+  test("a typed maximum is an explicit flag that needs entity.hp; anything but true is refused", () => {
+    expect(validatePcBuildSave({ ...save, entity: { hp: 35 }, typedMaximum: true })).toEqual({ ok: true, value: { ...save, entity: { hp: 35 }, typedMaximum: true } });
+    expect(validatePcBuildSave({ ...save, entity: { hp: 35 } })).toEqual({ ok: true, value: { ...save, entity: { hp: 35 } } });
+    for (const body of [{ ...save, typedMaximum: true }, { ...save, entity: { name: "Lin" }, typedMaximum: true }, { ...save, entity: { hp: 35 }, typedMaximum: false }]) {
+      expect(validatePcBuildSave(body)).toMatchObject({ ok: false, issues: [{ path: "typedMaximum" }] });
+    }
+  });
+
   test("invalid credits and sizes fail at transport and after resolution", () => {
     for (const change of [{ hpCredit: -1 }, { hpCredit: 1.5 }, { sizeOverride: "big" }]) {
       const invalid = { ...initialPcBuild(entity), ...change };

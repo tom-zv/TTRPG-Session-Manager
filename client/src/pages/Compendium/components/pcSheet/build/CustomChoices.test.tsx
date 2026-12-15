@@ -147,6 +147,8 @@ describe("a rule set aside at a stop", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].entity).toEqual({ hp: 40 });
+    // The total is the whole maximum, said explicitly (catalog-vitals D1).
+    expect(recorder.saves[0].typedMaximum).toBe(true);
     expect(recorder.saves[0].build.customNotes).toEqual([{ decision: "hp", kind: "typedValue", label: expect.stringContaining("40") }]);
     // The new record has hit points of its own, so every level has one and the sum can be derived.
     expect(recorder.saves[0].build.levels?.at(-1)?.hp?.method).toBe("manual");
@@ -157,6 +159,37 @@ describe("a rule set aside at a stop", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(2));
     expect(recorder.saves[1].build.customNotes).toBeUndefined();
     expect(recorder.saves[1].entity?.hp).toEqual(expect.any(Number));
+  });
+
+  test("a typed total holds the owed catalog HP bonus, so the level's record leaves it out (catalog-vitals D1)", async () => {
+    const recorded = async (sheet: PcSheet) => {
+      const user = userEvent.setup();
+      const { recorder, unmount } = renderBuild(sheet);
+      const stop = await openStop(user);
+      await user.click(stop.getByRole("button", { name: "Hit points" }));
+      await user.click(stop.getByRole("radio", { name: "Type a total" }));
+      await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), "40");
+      await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      unmount();
+      return recorder.saves[0];
+    };
+    const sheet = ready();
+    const levels = [1, 2, 3].map(level => ({ level, classId: RUNE_IDS.classId, hp: { method: "average" as const, value: 6 }, spells: [] }));
+    const plain = await recorded(reprojectSheet(sheet, { build: { ...sheet.build, levels } }));
+    // A species worth +1 per level, its 3 already inside the maximum, and a Tough worth +2 per level never credited: at
+    // level 4 the bonus is 4 + 8 = 12 and 12 − 3 = 9 is owed, which the typed 40 holds.
+    const tough: PcFeature = {
+      id: "feature-tough" as PcFeatureId, name: "Tough", category: "feat", choices: [], paragraphs: [],
+      source: { name: "Tough", applied: ["effect.hp=level:2"] },
+    };
+    const marked = await recorded(reprojectSheet(sheet, { build: {
+      ...sheet.build, levels, hpCredit: 3, species: { name: "Dwarf", choices: [], applied: ["effect.hp=level:1"] },
+      features: [...sheet.build.features, tough],
+    } }));
+    expect(marked.entity).toEqual(plain.entity);
+    expect(marked.typedMaximum).toBe(true);
+    expect(marked.build.levels?.at(-1)?.hp).toEqual({ method: "manual", value: plain.build.levels!.at(-1)!.hp!.value - 9 });
   });
 
   test("a way back's dialog opens without console errors, and closing it returns focus to the mark's row, or the heading when it is gone", async () => {

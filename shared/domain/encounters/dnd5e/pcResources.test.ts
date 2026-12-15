@@ -730,6 +730,11 @@ describe("settling the owed catalog HP bonus (catalog-vitals 04)", () => {
     expect(settle(after)).toMatchObject({ ok: true, change: {}, revisions: { build: 0, play: 0 } });
   });
 
+  test("D2: a full character stays full when the maximum rises", () => {
+    expect(settle(sheetOf({ currentHp: 31 }))).toMatchObject({ ok: true, change: { maxHp: 37, currentHp: 37 } });
+    expect(settle(sheetOf({ currentHp: null }))).toMatchObject({ ok: true, change: { maxHp: 37, currentHp: 37 } });
+  });
+
   test("a lower maximum lowers current HP to it; a clamp at 1 still moves the whole credit without a maximum change", () => {
     const lowered = sheetOf({ entity: { ...entity, hp: 37 }, build: { ...dwarf, hpCredit: 9 }, currentHp: 35 });
     expect(settle(lowered)).toMatchObject({ ok: true, change: { maxHp: 31, currentHp: 31, build: { hpCredit: 3 } } });
