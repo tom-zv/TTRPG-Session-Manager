@@ -6,7 +6,7 @@ import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalo
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { usePcSheetAdapter } from "../adapter.js";
-import { PcCatalogAdapterContext, usePcCatalogAdapter } from "../catalogAdapter.js";
+import { PcCatalogAdapterContext, usePcCatalogAdapter, type PcCatalogAdapter, eligibilityDraft } from "../catalogAdapter.js";
 import { changedAcquisitions, NO_ANSWERS, previewAcquire, type AcquireAnswers } from "../features/acquireDraft.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { RUNE_IDS, runeguardCatalog } from "../testSupport/acquireFixtures.js";
@@ -262,4 +262,38 @@ describe("a defense choice's row reads its picks and stays open until the count 
     expect(rowWith("fire")).toMatchObject({ state: "open", answer: "Fire · 1 of 2" });
     expect(rowWith("fire", "acid")).toMatchObject({ state: "done", answer: "Fire, Acid · 2 of 2" });
   });
+});
+
+test("a later discipline receives the earlier pending answer and the pending level without HP or spell data", () => {
+  const classId = RUNE_IDS.classId;
+  const key = (level: number) => `optionalfeatureProgression-1-${level}`;
+  const option: PcCatalogOptionDetail = {
+    id: 420, kind: "subclass", name: "Four Elements", source: "PHB", origin: "imported", metadata: {}, sections: [], references: [],
+    choices: [3, 6].map(level => ({ kind: "optionalFeature", label: "Disciplines", level, count: 1, key: key(level), filter: { families: ["ED"] } })),
+  };
+  const build: PcBuild = {
+    ...after, classes: [{ ...after.classes[0], level: 6, subclass: { name: option.name, catalogId: option.id, choices: [] } }],
+    levels: [1, 2, 3, 4, 5].map(level => ({ level, classId, spells: [7], hp: { method: "average", value: 5 } })),
+  };
+  const answers = { ticks: {}, choices: { [`420@${classId}`]: { [key(3)]: {
+    dirty: true, picks: [{ key: "new-444", label: "Fangs", catalogId: 444 }],
+  } } } };
+  const preview = previewAcquire({ build, entity: emptyCaster.entity }, [{ optionId: 420, classId }], answers,
+    { options: new Map([[420, option]]), failed: new Set([444]) });
+  const decisions = choiceDecisions({ preview, answers, onAnswers: () => {} });
+  const { adapter } = createFakeCatalog();
+  const useEligible: NonNullable<PcCatalogAdapter["useEligible"]> = (request, settings) => {
+    if (settings?.enabled === false) return { data: undefined, status: "loading", retry: () => {} };
+    const owner = { owner: `subclass:${classId}`, optionId: 420 };
+    expect(request.choice).toEqual({ ...owner, key: key(6) });
+    expect(request.classes).toEqual([{ id: classId, catalogId: RUNE_IDS.runeguard, subclassId: 420, level: 6 }]);
+    expect(request.levels).toEqual([1, 2, 3, 4, 5, 6].map(level => ({ level, classId })));
+    expect(request.picks).toContainEqual({ ...owner, key: key(3), targetId: 444 });
+    return { status: "ready", retry: () => {}, data: { rows: [], total: 0, offset: 0, limit: 100, unmetIds: [], unmetHidden: false } };
+  };
+  renderSheet(<PcCatalogAdapterContext.Provider value={{ ...adapter, useEligible }}>
+    {decisions.find(row => row.key.endsWith(key(6)))?.workspace}
+  </PcCatalogAdapterContext.Provider>, { sheet: emptyCaster });
+  expect(screen.getByText("No options match.")).toBeVisible();
+  expect(eligibilityDraft({ ...build, levels: undefined })).not.toHaveProperty("levels");
 });
