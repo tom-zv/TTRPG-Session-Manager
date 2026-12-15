@@ -2,16 +2,24 @@
    come from there as --kind-color. */
 
 /* ===== Browser rows and scope ===== */
-/* Reserve one line across mixed results so pointer movement doesn't shift the list. */
+/* Reserve one line across mixed results and grow for longer paths. */
 .soundFolder {
   flex: none;
   min-height: 1lh;
   padding: var(--spacing-xs) var(--spacing-md);
   box-sizing: content-box;
-  overflow-x: auto;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: var(--fs-sm);
   color: var(--text-secondary);
+}
+
+/* Ellipsize from the start while the inner bdi preserves path order. */
+.soundPath {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
 }
 
 .scopeChip {

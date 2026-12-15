@@ -141,12 +141,14 @@ export function ActionBrowser({
     let secondary: ReactNode = target.detail;
     if (type === "sfx") {
       secondary = (
-        <>
-          {level.kind === "root" && effectNames.sfx}
-          {folderPath !== undefined && (
-            <>{level.kind === "root" && " · "}{highlightMatch(folderPath || "Library root", query)}</>
-          )}
-        </>
+        <span className={styles.soundPath} dir="rtl">
+          <bdi dir="ltr">
+            {level.kind === "root" && effectNames.sfx}
+            {folderPath !== undefined && (
+              <>{level.kind === "root" && " · "}{highlightMatch(folderPath || "Library root", query)}</>
+            )}
+          </bdi>
+        </span>
       );
     } else if (level.kind === "root") {
       secondary = `${effectNames[type]}${target.detail ? ` · ${target.detail}` : ""}`;
@@ -325,7 +327,6 @@ export function ActionBrowser({
                 className={showSoundFolder ? styles.soundFolder : "visually-hidden"}
                 role="status"
                 aria-label="Sound folder"
-                tabIndex={-1}
                 onMouseDown={event => event.preventDefault()}
               >
                 {path !== undefined && (path || "Library root")}
