@@ -31,6 +31,12 @@ beforeEach(() => {
       json([
         { id: 1, name: "Doors", type: "sfx", parentId: null },
         { id: 2, name: "Wooden", type: "sfx", parentId: 1 },
+        ...["East", "West"].flatMap((branch, index) =>
+          [branch, "Town", "House", "Doors"].map((name, depth) => {
+            const id = 10 + index * 4 + depth;
+            return { id, name, type: "sfx", parentId: depth ? id - 1 : null };
+          }),
+        ),
         { id: 3, name: "Metal", type: "sfx", parentId: 1 },
       ]),
     ),
@@ -38,6 +44,10 @@ beforeEach(() => {
       json([
         { id: 41, name: "Door Creak", audioType: "sfx", folderId: 2, duration: 4 },
         { id: 42, name: "Door Creak", audioType: "sfx", folderId: 3, duration: 65 },
+        { id: 44, name: "Door Creak", audioType: "sfx", folderId: 13 },
+        { id: 45, name: "Door Creak", audioType: "sfx", folderId: 17 },
+        { id: 46, name: "Bell", audioType: "sfx", folderId: 0 },
+        { id: 47, name: "Bell", audioType: "sfx", folderId: 0 },
         { id: 43, name: "Door Slam", audioType: "sfx", folderId: 2 },
       ]),
     ),
@@ -68,6 +78,7 @@ test("A sound can be found by browsing the compact folder tree with keyboard or 
   await user.keyboard("{Enter}");
 
   const doors = await treeitem("Doors");
+  expect(trail()).toHaveTextContent("Doors");
   expect(doors).toHaveAttribute("aria-expanded", "false");
   expect(doors).toHaveAttribute("aria-level", "1");
 
@@ -104,6 +115,40 @@ test("A sound can be found by browsing the compact folder tree with keyboard or 
   expect(onSave).toHaveBeenCalledWith({ label: "Door Creak", effects: [{ type: "sfx", id: 41 }] });
 });
 
+const trail = () => screen.getByRole("status", { name: "Sound folder" });
+
+test.each(["all actions", "Sound effect"])("Deep Door Creak matches in %s show their branch and save the highlighted ID.", async scope => {
+  const user = userEvent.setup();
+  const onSave = renderDialog();
+  await waitFor(() => expect(search()).toHaveFocus());
+  if (scope === "Sound effect") await user.click(await option(scope));
+  await user.keyboard("Door Creak");
+  const east = await option(/Door Creak.*East \/ Town \/ House \/ Doors/);
+  const west = await option(/Door Creak.*West \/ Town \/ House \/ Doors/);
+  await user.hover(east);
+  expect(trail()).toHaveTextContent("East / Town / House / Doors");
+  await user.keyboard("{ArrowDown}");
+  expect(west).toHaveAttribute("aria-selected", "true");
+  expect(trail()).toHaveTextContent("West / Town / House / Doors");
+  await user.keyboard("{Enter}{Enter}");
+  expect(onSave).toHaveBeenCalledWith({ label: "Door Creak", effects: [{ type: "sfx", id: 45 }] });
+});
+
+test("Root matches keep duplicate IDs and the trail clears on other actions or no matches.", async () => {
+  const user = userEvent.setup();
+  renderDialog();
+  await user.type(search(), "bell");
+  expect(await option(/Bell.*#46/)).toBeVisible();
+  expect(await option(/Bell.*#47/)).toBeVisible();
+  expect(trail()).toHaveTextContent("Library root");
+  await user.keyboard("s");
+  expect(screen.queryByRole("status", { name: "Sound folder" })).toBeNull();
+  await user.clear(search());
+  await user.keyboard("door");
+  await user.hover(await option(/Door Sequence/));
+  expect(screen.queryByRole("status", { name: "Sound folder" })).toBeNull();
+});
+
 test("Searching inside Sound effects switches to flat path-labelled matches and clearing restores the tree state.", async () => {
   const user = userEvent.setup();
   renderDialog();
@@ -127,6 +172,7 @@ test("Searching inside Sound effects switches to flat path-labelled matches and 
   expect(await treeitem("Doors")).toHaveAttribute("aria-expanded", "true");
   expect(await treeitem("Wooden")).toHaveAttribute("aria-expanded", "true");
   expect(await treeitem("Door Slam")).toHaveAttribute("aria-selected", "true");
+  expect(trail()).toHaveTextContent("Doors / Wooden");
 });
 
 test("Cross-type search ranks prefix matches first, removing a scope chip widens the query, and Back restores prior scope state.", async () => {
@@ -325,9 +371,11 @@ test("Reopening a saved sound expands its ancestor folders even when files resol
   await user.click(await screen.findByRole("button", { name: /Edit effect 1.*Door Creak/i }));
   expect(await treeitem("Door Creak 0:04")).toBeVisible();
 
+  expect(screen.queryByRole("status", { name: "Sound folder" })).toBeNull();
   releaseFolders();
   expect(await treeitem("Doors")).toHaveAttribute("aria-expanded", "true");
   expect(await treeitem("Wooden")).toHaveAttribute("aria-expanded", "true");
+  expect(trail()).toHaveTextContent("Doors / Wooden");
   expect(await treeitem("Door Creak 0:04")).toHaveAttribute("aria-level", "3");
   expect(await treeitem("Door Creak 0:04")).toHaveAttribute("aria-selected", "true");
 });

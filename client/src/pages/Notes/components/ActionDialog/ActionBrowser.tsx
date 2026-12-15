@@ -15,7 +15,6 @@ import {
   fileRowId,
   formatDuration,
   rankTargets,
-  truncatePathKeepNearest,
   type PickerTarget,
 } from "src/components/Picker/soundTree.js";
 import pickerStyles from "src/components/Picker/Picker.module.css";
@@ -139,19 +138,24 @@ export function ActionBrowser({
     const id = rowIdOf(type, target);
     const duration = type === "sfx" ? formatDuration(target.duration) : undefined;
     const duplicateId = target.duplicateInFolder ? ` · #${target.id}` : "";
+    const folderPath = type === "sfx" && foldersLoaded ? target.folderPath : undefined;
     let secondary: ReactNode = target.detail;
-    if (level.kind === "root") {
-      if (type === "sfx") {
-        const path = truncatePathKeepNearest(target.folderPath ?? "");
-        secondary = <>{effectNames.sfx}{path && <> · {highlightMatch(path, query)}</>}{duplicateId}</>;
-      } else {
-        secondary = `${effectNames[type]}${target.detail ? ` · ${target.detail}` : ""}`;
-      }
-    } else if (type === "sfx") {
-      secondary = <>{highlightMatch(truncatePathKeepNearest(target.folderPath || "Library root"), query)}{duplicateId}</>;
+    if (type === "sfx") {
+      secondary = (
+        <>
+          {level.kind === "root" && effectNames.sfx}
+          {folderPath !== undefined && (
+            <>{level.kind === "root" && " · "}{highlightMatch(folderPath || "Library root", query)}</>
+          )}
+          {duplicateId}
+        </>
+      );
+    } else if (level.kind === "root") {
+      secondary = `${effectNames[type]}${target.detail ? ` · ${target.detail}` : ""}`;
     }
     return {
       id,
+      folderPath,
       name: target.name,
       choose: () => chooseTarget(type, target, id),
       content: (
@@ -314,6 +318,15 @@ export function ActionBrowser({
             onExpandedIdsChange: setExpandedIds,
             onChoose: target => chooseTarget("sfx", target, fileRowId(target)),
           } : undefined}
+          renderSoundFolder={foldersLoaded && (sfxTree || rows.some(row => row.folderPath !== undefined))
+            ? path => (
+              <div className={styles.soundFolder}>
+                {path !== undefined && (
+                  <span role="status" aria-label="Sound folder">{path || "Library root"}</span>
+                )}
+              </div>
+            )
+            : undefined}
           fieldStart={scopedType && (
             <span {...kindProps(scopedType, styles.scopeChip)}>
               {kindIcon(scopedType)}

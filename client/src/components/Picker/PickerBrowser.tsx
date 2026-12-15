@@ -48,6 +48,8 @@ export interface PickerRow {
   name: string;
   /** Overrides the accessible name computed from the content. */
   label?: string;
+  /** Sound search results use the same folder context as the tree. */
+  folderPath?: string;
   dividerAfter?: boolean;
   content: ReactNode;
   choose: () => void;
@@ -87,6 +89,8 @@ interface PickerBrowserProps<T extends PickerTarget> {
   /** The highlighted row does not exist, and Enter must not pick another one for it. */
   noDefaultActive?: boolean;
   tree?: PickerTree<T>;
+  /** Opt in to following the pointer and showing the highlighted sound's folder outside the scroll area. */
+  renderSoundFolder?: (path: string | undefined) => ReactNode;
   /** Before the text in the search field, such as a scope chip. */
   fieldStart?: ReactNode;
   fieldEnd?: ReactNode;
@@ -115,7 +119,7 @@ export const enterHint = (
  */
 export function PickerBrowser<T extends PickerTarget = PickerTarget>({
   inputRef, label, placeholder, view, onViewChange, rows, listLabel, fallbackRow, noDefaultActive = false, tree,
-  fieldStart, fieldEnd, scopeLabel, notices = [], emptyText, hints, footerAction, onBack, onShiftEnter,
+  renderSoundFolder, fieldStart, fieldEnd, scopeLabel, notices = [], emptyText, hints, footerAction, onBack, onShiftEnter,
 }: PickerBrowserProps<T>) {
   const { query, active, limit } = view;
   const [scrollTop, setScrollTop] = useState(0);
@@ -184,7 +188,13 @@ export function PickerBrowser<T extends PickerTarget = PickerTarget>({
   }
 
   const activeRow = shownTree ? treeRows[activeTreeIndex] : visibleRows[activeListIndex];
+  const folderPath = activeRow && "kind" in activeRow
+    ? activeRow.kind === "folder" ? activeRow.fullPath : activeRow.target.folderPath
+    : activeRow?.folderPath;
   const activeId = activeRow?.id;
+  const followPointer = (id: string) => renderSoundFolder && id !== activeId
+    ? () => onViewChange({ active: id })
+    : undefined;
   const activeDomId = activeId ? `${listId}-${activeId}` : undefined;
 
   const setFolderExpanded = (folderId: number, expanded: boolean) => {
@@ -338,6 +348,7 @@ export function PickerBrowser<T extends PickerTarget = PickerTarget>({
         style={style}
         className={styles.treeRow}
         onMouseDown={event => event.preventDefault()}
+        onMouseMove={followPointer(row.id)}
         onClick={() => activateTreeRow(row)}
       >
         {row.visualDepth > 0 && (
@@ -450,6 +461,7 @@ export function PickerBrowser<T extends PickerTarget = PickerTarget>({
                   aria-label={row.label}
                   className={row.id === "more" ? styles.showMoreRow : styles.row}
                   onMouseDown={event => event.preventDefault()}
+                  onMouseMove={followPointer(row.id)}
                   onClick={row.choose}
                 >
                   {row.content}
@@ -462,6 +474,7 @@ export function PickerBrowser<T extends PickerTarget = PickerTarget>({
         {notices.map(notice => <p role="status" className={styles.notice} key={notice}>{notice}</p>)}
         {isEmpty && notices.length === 0 && <p className={styles.emptyState} role="status">{emptyText}</p>}
       </div>
+      {renderSoundFolder?.(folderPath)}
       <PickerFooter hints={hints}>{footerAction}</PickerFooter>
       <p className="visually-hidden" role="status">{statusText}</p>
     </>
