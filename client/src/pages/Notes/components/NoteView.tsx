@@ -309,11 +309,16 @@ export function NoteView({
     focusEditorFor.current = { id: started.id, passage };
     updateEdit(started);
   };
+  // The pane's visibility as of the latest render; a save that finishes late reads it, not the render it started in.
+  const paneInUse = useRef(false);
+  paneInUse.current = isActive && isActivePane;
   const closeEditor = () => {
     const field = editorField();
     returnPassage.current = { path, passage: field ? textareaPassage(field) : null };
     updateEdit(current => current?.id === editId ? null : current);
-    // Focus lost while a save ran (the disabled Save and view button drops it to BODY) comes back too.
+    // Focus lost while a save ran (the disabled Save and view button drops it to BODY) comes back too,
+    // unless the GM has since moved to another pane or tab: focusing here would make this pane active again.
+    if (!paneInUse.current) return;
     const active = document.activeElement;
     if (!active || active === document.body || bodyRef.current?.contains(active) || commandsSlot?.contains(active)) {
       titleRef.current?.focus();

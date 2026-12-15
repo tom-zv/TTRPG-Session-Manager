@@ -580,12 +580,16 @@ function fakeNoteLayout(place: Place = oneColumn) {
 
 async function renderLongNote(props: { twoColumns?: boolean } = {}) {
   const state = vault(longNote);
-  const view = (visible: boolean) => (
-    <NoteView path={path} notePaths={[path]} assetPaths={[]} isVisible={visible} onToggleColumns={() => undefined} {...props} />
+  const view = (visible: boolean, activePane = true) => (
+    <NoteView path={path} notePaths={[path]} assetPaths={[]} isVisible={visible} isActivePane={activePane} onToggleColumns={() => undefined} {...props} />
   );
   const rendered = renderWithProviders(view(true), { route: "/notes", user: testUser() });
   await screen.findByRole("heading", { name: "Round two" });
-  return { vault: state, setVisible: (visible: boolean) => rendered.rerender(view(visible)) };
+  return {
+    vault: state,
+    setVisible: (visible: boolean) => rendered.rerender(view(visible)),
+    setActivePane: (active: boolean) => rendered.rerender(view(true, active)),
+  };
 }
 
 /** Presses Edit from the keyboard, which leaves the page's text selection alone. */
@@ -693,6 +697,27 @@ test("Save and view leaves focus alone when the GM moved it elsewhere during the
   await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
   expect(other).toHaveFocus();
   other.remove();
+});
+
+test("Save and view does not focus the heading when another pane became active during the save.", async () => {
+  const user = userEvent.setup();
+  fakeNoteLayout();
+  const { vault: state, setActivePane } = await renderLongNote();
+  const text = await editFromKeyboard(user);
+  await user.type(text, " more");
+  let release = () => undefined as void;
+  state.hold = new Promise<void>(resolve => { release = resolve; });
+
+  await user.click(screen.getByRole("button", { name: "Save and view" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save and view" })).toBeDisabled());
+  (document.activeElement as HTMLElement).blur();
+  // The GM pressed a non-focusable part of the other pane: focus stays on the body, this pane is visible but inactive.
+  setActivePane(false);
+  release();
+
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull());
+  expect(screen.getByRole("heading", { level: 2, name: "Session" })).not.toHaveFocus();
+  expect(document.body).toHaveFocus();
 });
 
 test("Closing a restored missing note does not carry its editor passage onto the next note.", async () => {
