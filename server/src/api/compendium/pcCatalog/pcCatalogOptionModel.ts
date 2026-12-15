@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { PcPrerequisiteBranch } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import type {
@@ -220,6 +222,38 @@ export function pcCatalogAuthoring({ content, links, ...option }: PcCatalogStore
     references: links.flatMap<PcCatalogReferenceInput>(({ relation, target, level, grantsSubclass }) =>
       relation !== "parent" && target.id !== null ? [{ relation, optionId: target.id, level, grantsSubclass: grantsSubclass || undefined }] : []),
   };
+}
+
+/**
+ * `next` with the server-only prerequisite rules `stored` holds, when an edit leaves them true: the
+ * same kind and the same prerequisite text guarded by the same targets. Their guards move to the
+ * positions those targets hold in `next`. Any other change drops the rules, so the option's
+ * prerequisites are left to its text until an import or a reset restores them.
+ */
+export function carryPcPrerequisiteRules(stored: PcCatalogStoredOption, next: PcCatalogStoredOption): PcCatalogStoredOption {
+  const { prerequisiteRules, ...content } = next.content;
+  const without = prerequisiteRules === undefined ? next : { ...next, content };
+  const rules = stored.content.prerequisiteRules;
+  if (!rules || stored.kind !== next.kind) return without;
+  const targetOf = ({ target }: PcCatalogStoredLink) => target.id !== null ? `id:${target.id}` : target.key !== null ? `key:${target.key}` : undefined;
+  const guarded = ({ content: { prerequisites = [] }, links }: PcCatalogStoredOption) => prerequisites.map(({ title, text, requires = [] }) => ({
+    title: title ?? null, text,
+    guards: [...new Set(requires.flatMap(position => links[position] ? targetOf(links[position]) ?? [] : []))].sort(),
+  }));
+  if (!isDeepStrictEqual(guarded(stored), guarded(next))) return without;
+  const positions = new Map<string, number>();
+  next.links.forEach((link, position) => {
+    const target = targetOf(link);
+    if (target !== undefined && !positions.has(target)) positions.set(target, position);
+  });
+  const moved: PcPrerequisiteBranch[] = [];
+  for (const rule of rules) {
+    const requires = rule.requires.map(position => stored.links[position] && positions.get(targetOf(stored.links[position]) ?? ""));
+    // A guard that no longer names a target cannot be kept, and dropping it would reveal the branch.
+    if (requires.some(position => position === undefined)) return without;
+    moved.push({ ...rule, requires: requires as number[] });
+  }
+  return { ...next, content: { ...content, prerequisiteRules: moved } };
 }
 
 /** The current stored option for a write. The caller holds the option row's lock. */

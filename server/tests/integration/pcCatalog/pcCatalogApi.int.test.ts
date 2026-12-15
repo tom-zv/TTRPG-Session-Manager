@@ -469,6 +469,67 @@ describe("PC option lifecycle", () => {
     expect((await reset(gm, fighter).expect(200)).body).toMatchObject({ origin: "imported", metadata });
   });
 
+  test("prerequisite rules stay server-side and follow the prerequisites through edits, reset and duplicate", async () => {
+    const api = await imported();
+    const { gm, member, home, idOf, detail, list, replace, official, reset, duplicate } = api;
+    const blast = idOf("optionalFeature", "Agonizing Blast");
+    const alert = idOf("feat", "Alert");
+    const stored = async (id: number) => (await dnd5ePool.execute<RowDataPacket[]>(
+      "SELECT content, revision, locally_edited FROM dnd5e.pc_catalog_options WHERE id = ?", [id]))[0][0];
+    const guardOf = async (id: number, key: string) => (await links(id)).find(link => link.target_key === key)!.position as number;
+    // Clauses in upstream field order.
+    const rule = (guard: number) => [{ requires: [guard], clauses: [
+      { kind: "guidance", field: "spell", value: [{ choose: "level=0|class=Warlock", entry: "a Warlock Cantrip That Deals Damage" }] },
+      { kind: "level", minimum: 2, class: { name: "Warlock", source: "XPHB" } },
+    ] }];
+    const importedRules = rule(await guardOf(blast, "class:warlock|xphb"));
+    expect((await stored(blast)).content.prerequisiteRules).toEqual(importedRules);
+    expect((await stored(alert)).content.prerequisiteRules).toEqual([]);
+
+    // Never in a player or GM payload.
+    const before = await detail(gm, blast);
+    const payloads = [
+      before, await detail(member, blast, home.id), (await official(gm, blast).expect(200)).body,
+      await list(gm, { limit: 100 }), await list(member, { campaignId: home.id, limit: 100 }),
+    ];
+    for (const payload of payloads) expect(JSON.stringify(payload)).not.toContain("prerequisiteRules");
+
+    // An unchanged save writes nothing.
+    await replace(gm, blast, before.authoring!).expect(200);
+    expect(await stored(blast)).toMatchObject({ revision: before.revision, locally_edited: 0, content: expect.objectContaining({ prerequisiteRules: importedRules }) });
+
+    // An unrelated edit keeps the rules, their guard moved to where its target now sits.
+    const authoring = before.authoring!;
+    const moved = { ...authoring, name: "Agonizing Strike", sections: [{ text: "House rule." }],
+      references: [{ relation: "mention", optionId: alert }, ...authoring.references] };
+    await replace(gm, blast, moved).expect(200);
+    const shifted = await guardOf(blast, "class:warlock|xphb");
+    expect(shifted).not.toBe(importedRules[0].requires[0]);
+    expect(await stored(blast)).toMatchObject({ locally_edited: 1, content: expect.objectContaining({ prerequisiteRules: rule(shifted) }) });
+
+    // Changed prerequisite text, a dropped guard or a new kind invalidate them.
+    const prerequisites = authoring.prerequisites!;
+    const altered = [
+      { ...moved, prerequisites: [{ ...prerequisites[0], text: "Warlock level 3+" }] },
+      { ...moved, prerequisites: [{ ...prerequisites[0], requiresOptionIds: undefined }] },
+      { ...moved, kind: "feat", families: undefined },
+    ];
+    for (const input of altered) {
+      await reset(gm, blast).expect(200);
+      expect((await stored(blast)).content.prerequisiteRules).toEqual(importedRules);
+      await replace(gm, blast, input).expect(200);
+      expect((await stored(blast)).content).not.toHaveProperty("prerequisiteRules");
+    }
+
+    // Reset restores the official rules; a duplicate copies them with the links they point at.
+    await reset(gm, blast).expect(200);
+    expect((await stored(blast)).content.prerequisiteRules).toEqual(importedRules);
+    const copy = (await duplicate(gm, blast).expect(201)).body as PcCatalogOptionDetail;
+    expect((await stored(copy.id)).content.prerequisiteRules).toEqual(importedRules);
+    expect((await links(copy.id))[importedRules[0].requires[0]]).toMatchObject({ target_key: "class:warlock|xphb" });
+    expect(JSON.stringify(copy)).not.toContain("prerequisiteRules");
+  });
+
   test("two catalog upserts keep an edited package and its homebrew copy, including guarded and pending offers", async () => {
     const rules = {
       spellcasting: { progression: "full", preparation: "prepared", bookByLevel: [6, 2], countByLevel: [4, 5] },
