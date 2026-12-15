@@ -1,6 +1,7 @@
 import type { CoreEncounter } from "../../domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../domain/encounters/dnd5e/entity.js";
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
+import type { PLAYER_CHARACTER_SIZES } from "../../domain/encounters/dnd5e/playerCharacter.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost } from "../../domain/dnd5e/item.js";
 import type {
   PcCatalogBranch, PcCatalogDefense, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable,
@@ -22,6 +23,7 @@ export type PcEncounterId = CoreEncounter["id"];
 export type PcEncounterInstanceId = DnD5eEntityState["instanceId"];
 
 export type PcAbility = keyof DnD5eEntityDetails["abilityScores"];
+export type PcSize = typeof PLAYER_CHARACTER_SIZES[number];
 export type PcSkill =
   | "acrobatics" | "animal handling" | "arcana" | "athletics" | "deception" | "history"
   | "insight" | "intimidation" | "investigation" | "medicine" | "nature" | "perception"
@@ -276,6 +278,24 @@ export interface PcSpell extends SpellEntry {
   };
 }
 
+/** A catalog alternative. Its owner keeps only the formula ID in an effect mark. */
+export interface PcArmorFormula {
+  id: PcArmorId;
+  label: string;
+  base: number;
+  abilities: PcAbility[];
+  maximumAbilityBonus?: number;
+  armor: "none" | "cannotWear" | "any";
+  shield: "allowed" | "forbidden";
+}
+
+export interface PcCalculatedArmorFormula extends PcArmorFormula {
+  classGranted: boolean;
+  total: number;
+  eligible: boolean;
+  reason?: string;
+}
+
 export interface PcArmorOption {
   id: PcArmorId;
   label: string;
@@ -419,6 +439,10 @@ export interface PcBuild {
   /** The player's own values. Accepted owners' `effect.initiative` marks add their rank or bonus beside them (08). */
   initiative?: PcModifierInput;
   passivePerceptionOverride?: number | null;
+  /** Server-owned amount of the granted HP bonus already included in the maximum. Defaults to zero. */
+  hpCredit?: number;
+  /** Applies only while the species grants a size progression. Null resumes that progression. */
+  sizeOverride?: PcSize | null;
   /**
    * A missing `manual` without a selected option reads the stat block's AC as a manual one. null
    * opts into deriving: from the selected option or unarmored, plus equipped items.
@@ -509,7 +533,12 @@ export interface PcCalculatedSheet {
   customSaves: Record<string, string>;
   passivePerception: { total: number; derived: number; override?: number };
   initiative: PcCalculatedModifier;
-  ac: { total: number; unarmored: number; manual?: number; selectedId?: PcArmorId; options: (PcArmorOption & { total: number })[] };
+  hp?: { bonus: number; owed: number };
+  size?: DnD5eEntityDetails["size"];
+  ac: {
+    total: number; unarmored: number; manual?: number; selectedId?: PcArmorId; options: (PcArmorOption & { total: number })[];
+    formulas?: PcCalculatedArmorFormula[];
+  };
   attacks: PcCalculatedAttack[];
   /** One per equipped weapon, with its bonuses, under the ID `item:<row>`. Not part of the build until the player adds it. */
   suggestedAttacks: (PcCalculatedAttack & { rowId: PcInventoryRowId })[];
@@ -695,6 +724,8 @@ export interface PcAcquireRequest {
 
 export interface PcBuildSave {
   expectedRevision: number;
+  /** Maximum and credit the player saw when confirming a change. */
+  confirmedMaximum?: { maximum: number; credit: number };
   build: PcBuild;
   entity?: Partial<Pick<DnD5eEntityDetails,
     "name" | "imageUrl" | "abilityScores" | "hp" | "ac" | "speeds" | "size" | "alignment" | "passivePerception"
@@ -728,6 +759,8 @@ export type PcCastingPayment =
   | { kind: "freeUse"; poolId: PcPoolId }
   | { kind: "atWill" }
   | { kind: "ritual" };
+
+export type PcSettleMaxHpCommand = PcExpected<"build" | "play"> & { kind: "settleMaxHp" };
 
 export type PcSheetCommand =
   | (PcExpected<"build" | "play"> & (

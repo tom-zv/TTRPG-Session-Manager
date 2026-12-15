@@ -1,4 +1,5 @@
-import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { pcArmorFormula } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { checkPcCatalogResource, checkPcSpellcasting } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -129,6 +130,13 @@ const metadata = object<PcCatalogMetadata>({
   replacesParentGrants: optional(list(ruleId, 1)),
   subclassEntryLevel: optional(level),
   sizes: optional(list(label)),
+  sizeByLevel: optional(byLevel(object({ level, size: oneOf(...PLAYER_CHARACTER_SIZES) }))),
+  hitPointBonus: optional(object({ by: oneOf("level", "class", "flat"), amount: count })),
+  armorFormulas: optional(list(object({
+    id: ruleId, label, base: integer(0, PC_LIMITS.combatBonus), abilities: list(ability, 0, 2),
+    maximumAbilityBonus: optional(integer(0, PC_LIMITS.combatBonus)),
+    armor: oneOf("none", "cannotWear", "any"), shield: oneOf("allowed", "forbidden"),
+  }), 1)),
   speeds: optional(object({ walk: optional(distance), climb: optional(distance), swim: optional(distance),
     fly: optional(distance), burrow: optional(distance) })),
   senses: optional(object({ darkvision: optional(distance), blindsight: optional(distance),
@@ -364,6 +372,20 @@ function checkSpells(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
 }
 
 function checkRules({ kind, metadata = {}, choices = [] }: PcCatalogOptionInput): WriteIssue | undefined {
+  const sizes = metadata.sizeByLevel;
+  if (sizes && (kind !== "species" || sizes[0].level !== 1 || sizes.some((entry, i) => i > 0 && entry.level <= sizes[i - 1].level))) {
+    return issue("metadata.sizeByLevel", "Give a species sizes in increasing level order starting at level 1.");
+  }
+  if (!unique(metadata.armorFormulas?.map(entry => entry.id) ?? [])) {
+    return issue("metadata.armorFormulas", "Give each armor formula once.");
+  }
+  for (const [index, entry] of (metadata.armorFormulas ?? []).entries()) {
+    const known = pcArmorFormula(entry.id);
+    if (!known || entry.label !== known.label || entry.base !== known.base || entry.abilities.join() !== known.abilities.join()
+      || entry.maximumAbilityBonus !== known.maximumAbilityBonus || entry.armor !== known.armor || entry.shield !== known.shield) {
+      return issue(`metadata.armorFormulas.${index}`, "Use the definition of a known armor formula.");
+    }
+  }
   const modes = metadata.walkingSpeeds?.map(entry => entry.mode) ?? [];
   if (!unique(modes) || modes.some(mode => metadata.speeds?.[mode] !== undefined)) {
     return issue("metadata.walkingSpeeds", "Give a speed one fixed or walking-relative value.");

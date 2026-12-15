@@ -1,4 +1,4 @@
-import type { PcAbility, PcRecoveryRule } from "../pcSheets/types.js";
+import type { PcAbility, PcArmorFormula, PcRecoveryRule, PcSize } from "../pcSheets/types.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns, CompendiumGmState, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 
@@ -277,6 +277,9 @@ export interface PcCatalogMetadata {
   replacesParentGrants?: string[];
   subclassEntryLevel?: number;
   sizes?: string[];
+  sizeByLevel?: { level: number; size: PcSize }[];
+  hitPointBonus?: { by: "level" | "class" | "flat"; amount: number };
+  armorFormulas?: PcArmorFormula[];
   speeds?: Record<string, number>;
   senses?: Record<string, number>;
   defenses?: Array<{ category: PcCatalogDefense; value: string; grantId?: string; branch?: PcCatalogBranch; conditionNote?: string }>;

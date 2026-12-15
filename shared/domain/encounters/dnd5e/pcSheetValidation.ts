@@ -7,7 +7,7 @@ import type { PcCatalogResource, PcCatalogSpellcastingRules, PcPactSlots } from 
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import { isPlainObject } from "../settings.js";
 import { validateDnD5eEntityWrite } from "./entityValidation.js";
-import { ABILITY_KEYS } from "./playerCharacter.js";
+import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 import { parsePcOriginRef } from "./pcAcquire.js";
 import { PC_HIT_DICE } from "./pcClassRules.js";
 import { expectedPcCommandDomains } from "./pcResources.js";
@@ -257,6 +257,7 @@ const build = object<PcBuild>({
   jackOfAllTrades: optional(flag), proficiencyOverride: optional(integer(0, PC_LIMITS.proficiency)),
   initiative: optional(modifier),
   passivePerceptionOverride: optional(derivedOr(combatTotal)),
+  hpCredit: optional(amount), sizeOverride: optional(derivedOr(choices(...PLAYER_CHARACTER_SIZES))),
   armor: object({
     options: list(object({
       id, label, base: combatTotal, ability: optional(ability), maximumAbilityBonus: optional(combatBonus),

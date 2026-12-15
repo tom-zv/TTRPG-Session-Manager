@@ -12,7 +12,7 @@ import {
   overruleItemArmorClass, pcWornArmor, projectItemEffects, suggestedAttacks,
 } from "./pcItemEffects.js";
 import { reconcilePcLevels } from "./pcLevels.js";
-import { ABILITY_KEYS } from "./playerCharacter.js";
+import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 
 export const PC_SHEET_VERSION = 1;
 export const PC_LIMITS = {
@@ -553,6 +553,8 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   if (build.customNotes && new Set(build.customNotes.map(note => note.decision)).size !== build.customNotes.length) {
     issue("customNotes", "Each decision has at most one note.");
   }
+  if (build.hpCredit !== undefined && !isPcInteger(build.hpCredit)) issue("hpCredit", "Invalid maximum HP credit.");
+  if (build.sizeOverride != null && !PLAYER_CHARACTER_SIZES.includes(build.sizeOverride)) issue("sizeOverride", "Invalid size.");
   if (build.attunementLimit !== undefined && !isPcInteger(build.attunementLimit, 0, PC_LIMITS.combatBonus)) issue("attunementLimit", "Invalid attunement limit.");
   if (build.proficiencyOverride !== undefined && !isPcInteger(build.proficiencyOverride, 0, PC_LIMITS.proficiency)) {
     issue("proficiencyOverride", "Invalid proficiency bonus.");

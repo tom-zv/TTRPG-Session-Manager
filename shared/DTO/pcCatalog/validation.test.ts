@@ -8,6 +8,29 @@ const spellcasting = { ability: "wis", progression: "half", preparation: "prepar
 const option = (metadata: object) => ({ kind: "class", name: "Runeguard", description: "A rune-marked warrior.", metadata });
 
 describe("PC catalog class rules", () => {
+  test("an accepted formula ID always resolves to the same armor and shield rules as the option", () => {
+    const monk = {
+      id: "formula:monk", label: "Unarmored Defense (Monk)", base: 10, abilities: ["dex", "wis"], armor: "none", shield: "forbidden",
+    };
+    const body = option({ armorFormulas: [monk], hitPointBonus: { by: "class", amount: 1 } });
+    expect(validatePcCatalogOption(body)).toEqual({ ok: true, value: body });
+    for (const change of [{ id: "unknown" }, { shield: "allowed" }, { abilities: ["dex", "con"] }, { base: 12 }]) {
+      expect(validatePcCatalogOption(option({ armorFormulas: [{ ...monk, ...change }] }))).toMatchObject({ ok: false });
+    }
+    expect(validatePcCatalogOption(option({ armorFormulas: [monk, monk] }))).toMatchObject({ ok: false });
+    expect(validatePcCatalogOption(option({ hitPointBonus: { by: "level", amount: -1 } }))).toMatchObject({ ok: false });
+  });
+
+  test("species size changes start at level one and have unambiguous thresholds", () => {
+    const small = { size: "small", level: 1 }, medium = { size: "medium", level: 5 };
+    const species = (sizeByLevel: object[]) => ({ ...option({ sizeByLevel }), kind: "species" });
+    const body = species([small, medium]);
+    expect(validatePcCatalogOption(body)).toEqual({ ok: true, value: body });
+    for (const entries of [[medium], [small, medium, medium], [small, { ...medium, size: "big" }]]) {
+      expect(validatePcCatalogOption(species(entries))).toMatchObject({ ok: false });
+    }
+  });
+
   test("accepts an authored class with spellcasting, resources and any Hit Die", () => {
     const body = option({ hitDie: { count: 1, faces: 4 }, primaryAbilities: ["str"], spellcasting, resources: [resource] });
     expect(validatePcCatalogOption(body)).toEqual({ ok: true, value: body });

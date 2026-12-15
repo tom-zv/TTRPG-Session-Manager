@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
+import type { PcBuild } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { initialPcBuild, PC_LIMITS } from "./pcSheet.js";
+import { initialPcBuild, PC_LIMITS, projectPcSheet, validatePcBuild } from "./pcSheet.js";
 import { validatePcBuildSave, validatePcSheetCommand } from "./pcSheetValidation.js";
 
 const entity: DnD5eEntityDetails = {
@@ -14,6 +15,27 @@ const save = { expectedRevision: 0, build };
 const expected = { build: 0, play: 0, inventory: 0 };
 
 describe("PC sheet write decoding", () => {
+  test("an unchanged projected build keeps the credited HP and a manual size, including a cleared correction", () => {
+    for (const sizeOverride of ["large", null] as const) {
+      const sheet = projectPcSheet({
+        entity, build: { ...initialPcBuild(entity), hpCredit: 9, sizeOverride },
+        context: { campaignId: 3, authority: { kind: "persistent" }, capabilities: { editBuild: true, commands: [], liveActions: false } },
+      });
+      const body = { expectedRevision: sheet.revisions.build, build: sheet.build };
+      expect(validatePcBuildSave(body)).toMatchObject({ ok: true, value: { build: { hpCredit: 9, sizeOverride } } });
+      expect(validatePcBuild(sheet.build)).toEqual([]);
+    }
+  });
+
+  test("invalid credits and sizes fail at transport and after resolution", () => {
+    for (const change of [{ hpCredit: -1 }, { hpCredit: 1.5 }, { sizeOverride: "big" }]) {
+      const invalid = { ...initialPcBuild(entity), ...change };
+      const field = Object.keys(change)[0];
+      expect(validatePcBuildSave({ ...save, build: invalid })).toMatchObject({ ok: false, issues: [{ path: `build.${field}` }] });
+      expect(validatePcBuild(invalid as PcBuild)).toMatchObject([{ field }]);
+    }
+  });
+
   test("class and subclass snapshots keep bounded book additions and distinct fixed awards", () => {
     const sixth = { level: 11, spellLevel: 6, count: 1 };
     const body = (rules: object) => ({
