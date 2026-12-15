@@ -12,6 +12,7 @@ import { createSourceFilter, type SourceFilter } from 'src/imports/5etools/conve
 import { pcBuilderRealInputs } from '../../fixtures/5eToolsPcBuilder.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
+import { finalScores, heldIncreases } from '../../../../client/src/pages/Compendium/components/pcSheet/build/scores.js';
 
 // Step 10-r7: a class's, subclass's, species' or background's answers are stored on it by the build save, with the choice
 // key each answers; a feature acquired for a choice names it; a level record names its spells. On the real XPHB Elf.
@@ -315,6 +316,7 @@ const inputs14b = () => ({
     feat14b('Mighty Boon', 'HB', { ability: [{ str: 2 }] }),
   ] },
   backgrounds: { background: [
+    { name: 'Sage', source: 'XPHB', edition: 'one', ability: [[2, 1], [1, 1, 1]].map(weights => ({ choose: { weighted: { from: ['con', 'int', 'wis'], weights } } })) },
     { name: 'Haunted One', source: 'RHW', edition: 'one', feats: [{ 'survivor|rhw': true }, { anyFromCategory: { category: ['DG'] } }],
       skillProficiencies: [{ arcana: true, survival: true }] },
     { name: 'Rewarded', source: 'BMT', feats: [{ 'lucky|phb': true }, { 'magic initiate|phb': true }, { 'skilled|phb': true }],
@@ -397,7 +399,8 @@ async function packages(filter: SourceFilter) {
   /** Hides or shows one option by ID, when two share a name (PHB and XPHB Lucky). */
   const setHidden = (optionId: number, hidden: boolean) => asToken(http.put(`${options}/${optionId}/visibility`), gm.token).send({ hidden }).expect(200);
   const gmRead = async () => (await asToken(http.get(url()), gm.token).expect(200)).body as PcSheet;
-  return { read, put, save, request, pick, linked, detail, detailOf, takeBackground, hide, show, create, replace, command, idOf, setHidden, gmRead };
+  const gmEntity = async () => (await asToken(http.get(`/api/dnd5e/entities/${id}`), gm.token).expect(200)).body.entity as DnD5eEntityDetails;
+  return { read, put, save, request, pick, linked, detail, detailOf, takeBackground, hide, show, create, replace, command, idOf, setHidden, gmRead, gmEntity };
 }
 const XPHB_DEFAULT = () => createSourceFilter({});
 const EVERY_SOURCE = () => createSourceFilter({ exclude: [], includeReprinted: true });
@@ -407,6 +410,47 @@ const ok = (response: { status: number; body: unknown }) => {
   return response.body as PcSheet;
 };
 const feats = (sheet: PcSheet) => sheet.build.features.filter(feature => feature.category === 'feat').map(feature => [feature.name, feature.from]);
+
+test.each(['before', 'after'])('Sage increases confirmed %s the array survive reload and a new array until the background goes', async order => {
+  const { read, save, takeBackground, detail, gmEntity } = await packages(XPHB_DEFAULT());
+  const sage = await detail('background', 'Sage');
+  const options = new Map([[sage.id, sage]]);
+  const first = await read();
+  const classId = 'class-1' as PcBuild['classes'][number]['id'];
+  const started = await save({
+    expectedRevision: first.revisions.build,
+    build: { ...first.build, startingClassId: classId, classes: [{ id: classId, origin: { name: 'Monk' }, level: 1, hitDie: 8 }],
+      levels: [{ level: 1, classId, hp: { method: 'max', value: 8 }, spells: [] }] },
+    entity: { abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } },
+  });
+  ok(await takeBackground(sage, [], started));
+  const answer = async () => ok(await takeBackground(sage, [{
+    key: 'ability-1', distribution: [2, 1], selections: [{ key: 'int', label: 'Intelligence', weight: 2 }, { key: 'con', label: 'Constitution', weight: 1 }],
+  }]));
+  const array = { str: 8, dex: 14, con: 13, int: 15, wis: 12, cha: 10 };
+  const place = async (base: typeof array) => {
+    const { build, revisions } = await read();
+    await save({ expectedRevision: revisions.build, build: { ...build, originScores: { method: 'array', base } },
+      entity: { abilityScores: finalScores(base, heldIncreases(build, options).increases) } });
+  };
+  if (order === 'before') await answer();
+  await place(array);
+  if (order === 'after') await answer();
+  const check = async (base: typeof array, totals: typeof array) => {
+    const sheet = await read();
+    expect(sheet.build.originScores?.base).toEqual(base);
+    expect(sheet.entity.abilityScores).toEqual(totals);
+    expect((await gmEntity()).abilityScores).toEqual(totals);
+    return sheet;
+  };
+  await check(array, { ...array, int: 17, con: 14 });
+  const changed = { ...array, int: 13, con: 15 };
+  await place(changed);
+  const saved = await check(changed, { ...changed, int: 15, con: 16 });
+  const removal = resolveChangePlan(saved, { kind: 'background' }, options);
+  await save({ expectedRevision: saved.revisions.build, build: removal.build, entity: removal.entity });
+  expect((await check(changed, changed)).build.background).toBeUndefined();
+});
 
 describe('exclusive background packages (14b)', () => {
   test('Rewarded on the XPHB default import offers no feat and grants none; a forged package is refused and writes nothing', async () => {

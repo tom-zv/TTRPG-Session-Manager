@@ -1043,8 +1043,8 @@ function choiceMark(mark: string): { key: string; ability: PcAbility } | undefin
 }
 
 /**
- * The increases behind an origin’s marks, as its option’s plan names them now. A weighted split
- * is subtracted only when one weighting fits.
+ * The increases behind an origin’s marks, as its option’s plan names them now. Use a saved split
+ * even before base scores are set. Without an answer, infer it only when one weighting fits.
  */
 function namedIncreases(draft: Draft, origin: PcOrigin, option: PcCatalogOptionDetail, context: PcAcquireContext, weighted: boolean): Map<string, Increase> {
   const marks = origin.applied ?? [];
@@ -1053,6 +1053,11 @@ function namedIncreases(draft: Draft, origin: PcOrigin, option: PcCatalogOptionD
     selections = [];
     for (const choice of option.choices) {
       if (choice.kind !== "ability" && choice.kind !== "weightedAbility") continue;
+      const saved = choice.kind === "weightedAbility" && origin.choices?.find(answer => answer.key === choice.key);
+      if (saved) {
+        selections.push(saved);
+        continue;
+      }
       const abilities = marks.flatMap(mark => {
         const parsed = choiceMark(mark);
         return parsed?.key === choice.key ? [parsed.ability] : [];

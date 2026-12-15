@@ -613,7 +613,15 @@ describe("replacing a background or species", () => {
     expect(result.build).not.toHaveProperty("background");
   });
 
-  test("without base scores a +2/+1 split cannot be told apart, so it is kept rather than guessed", () => {
+  test("a background replaced before setting base scores releases the saved split and its feat once", () => {
+    const quarry = quarryTamsin(false);
+    quarry.build.background = { ...quarry.build.background!, choices: picks };
+    const result = plan(quarry, { kind: "background", to: pcCatalogOrigin(scribe) }, catalog);
+    expect(result.entity.abilityScores).toEqual(BASE);
+    expect(labels(result.removes, "abilityIncrease")).toEqual(["Quarry Hand: STR +2", "Quarry Hand: CON +1", "Tough Hide: CON +1"]);
+  });
+
+  test("without base scores or a saved answer a +2/+1 split is kept rather than guessed", () => {
     const quarry = quarryTamsin(false);
     const result = plan(quarry, { kind: "background", to: pcCatalogOrigin(scribe) }, catalog);
     expect(result.entity.abilityScores).toEqual({ ...BASE, str: 17, con: 14 });
