@@ -7,12 +7,12 @@ import {
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
-import { usePcCatalogAdapter, type PcCatalogDetails, type PcToolItem } from "../catalogAdapter.js";
+import { eligibilityDraft, usePcCatalogAdapter, type PcCatalogDetails, type PcToolItem } from "../catalogAdapter.js";
 import { NO_ANSWERS } from "../features/acquireDraft.js";
 import { AbilityChooser } from "../features/choosers/AbilityChooser.js";
 import { ChipChooser, skillAbility, type Chip } from "../features/choosers/ChipChooser.js";
 import type { ChoiceDraft, Pick } from "../features/choosers/draft.js";
-import { OptionChooser } from "../features/choosers/OptionChooser.js";
+import { OptionChooser, PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import type { FamilyChoice } from "../features/choosers/fits.js";
 import { useAcquirePreview, type AcquirePreviewBase } from "../features/useAcquirePreview.js";
 import type { StopDecision } from "./BuildShell.js";
@@ -390,7 +390,7 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
  * ones): another source gave them, or the player did in Details. A custom part does not offer them, so the
  * part never claims one and taking it away later never takes another source's (p4e-R3).
  */
-export function heldBesides(build: PcBuild, option: PcCatalogOptionDetail | undefined): { skills: PcSkill[]; tools: string[] } {
+export function heldBesides(build: PcBuild, option: PcCatalogOptionDetail | undefined): { skills: PcSkill[]; tools: string[]; build: PcBuild } {
   const custom = build.background?.custom;
   const ownSkills = new Set<string>(custom?.skills ?? []);
   const ownTools = [...custom?.tools ?? []];
@@ -405,6 +405,7 @@ export function heldBesides(build: PcBuild, option: PcCatalogOptionDetail | unde
     else if (choice.kind === "proficiency" && isPcToolChoice(choice)) ownTools.push(...choice.values.map(value => value.label));
   }
   return {
+    build,
     skills: SKILLS.filter(skill => ["proficient", "expertise"].includes(build.skills[skill]?.rank ?? "") && !ownSkills.has(skill)),
     tools: build.training.tools.filter(tool => !ownTools.some(own => same(own, tool))),
   };
@@ -424,7 +425,7 @@ type CustomRowsOptions = {
   /** The Compendium's tool items (`useToolItems`), offered beside them. */
   toolItems?: readonly PcToolItem[];
   /** The skills and tools held besides the background's own (`heldBesides`): not offered. */
-  held?: { skills: readonly PcSkill[]; tools: readonly string[] };
+  held?: { skills: readonly PcSkill[]; tools: readonly string[]; build?: PcBuild };
   /** The id a newly chosen feat is held under. */
   newFeatId: () => PcFeatureId;
   disabled?: boolean;
@@ -468,10 +469,11 @@ export function customDecisions({ draft, onChange, option, scores, typed, loaded
     });
   }
   if (typed || draft.feat !== undefined) {
+    const eligibility = held.build && eligibilityDraft(held.build);
     const picks: Pick[] = draft.feat ? [{ key: `new-${draft.feat.optionId}`, label: draft.feat.feature.name, catalogId: draft.feat.optionId }] : [];
     rows.push({
-      key: "custom:feat", label: "Feat", note: note("feat"), answer: draft.feat?.feature.name ?? "Not chosen", state: stateOf("custom:feat"),
-      workspace: <OptionChooser definition={ANY_FEAT} picks={picks} firstGroup="O" disabled={disabled} onChange={next => {
+      key: "custom:feat", label: "Feat", note: note("feat"), answer: draft.feat ? <>{draft.feat.feature.name}{eligibility && <PendingOptionTag eligibility={eligibility} picks={picks} />}</> : "Not chosen", state: stateOf("custom:feat"),
+      workspace: <OptionChooser definition={ANY_FEAT} eligibility={eligibility} picks={picks} firstGroup="O" disabled={disabled} onChange={next => {
         const pick = next.at(-1);
         if (!pick?.catalogId) {
           onChange({ ...draft, feat: typed ? undefined : null });

@@ -1,3 +1,4 @@
+import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FiPlus } from "react-icons/fi";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
@@ -25,7 +26,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
 import { ChangePreview, type ChangeTarget } from "./ChangePreview.js";
-import { choiceDecisions, describeAnswer, heldByBuild } from "./choiceDecisions.js";
+import { choiceEligibility, choiceDecisions, describeAnswer, heldByBuild } from "./choiceDecisions.js";
 import { isExtraFeature, withStandardAnswers } from "./marks.js";
 import { StopSummary, summaryGroups } from "./StopSummary.js";
 import {
@@ -282,7 +283,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     // A "Spell package" is a choice among the packages; the spells of the one picked come with it (p4d-R1).
     const spellPackage = node && choice ? packageDecision({ node, choice, answers, onAnswers: setAnswers, build: preview.build, disabled: command.locked }) : undefined;
     let answered = false;
-    let answer: string | undefined;
+    let answer: StopDecision["answer"];
     let typed: string | undefined;
     let workspace: ReactNode;
     if (!node) {
@@ -331,11 +332,13 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       // The chooser alone: the row names the choice and says what is picked.
       const draft = node.drafts[choice.key];
       // A choice reopened half answered (F2-R1), or left so here, stays open until all its picks are made.
+      const eligibility = choiceEligibility(preview.build, node, choice);
       const described = describeAnswer(choice, draft);
       // A substitute kept after its trigger went stays open for review, unchanged (09-R3).
       const reviewing = node.review.includes(choice.key);
       answered = described.done && !node.errors[choice.key] && !reviewing;
       answer = reviewing ? `${described.text} · Needs review: the training this replaces is no longer held` : described.text;
+      if (eligibility && draft?.picks.length) answer = <>{answer}<PendingOptionTag eligibility={eligibility} picks={draft.picks} /></>;
       typed = choice.kind === "manual" ? undefined : typedFor(decision.item, choice.key);
       if (answered && typed) retyped.push({ item: decision.item, key: choice.key });
       const has = heldByBuild(preview.build, draft?.picks ?? []);
@@ -350,6 +353,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           heldSpells={has.spells}
           // The build and the saved picks, so a value the character cannot take now is not offered (09-R6).
           build={preview.build}
+          eligibility={eligibility}
           saved={savedPicks(decision.item, choice.key)}
           disabled={command.locked || reviewing}
           owner={node.option}

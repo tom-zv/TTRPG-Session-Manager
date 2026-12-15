@@ -1,5 +1,8 @@
+import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
+import { pcAcquireOwner, PC_AWARD_MARK } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { eligibilityDraft } from "../catalogAdapter.js";
+import type { PcAbility, PcBuild, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcTypedAnswer, pcTypedLines, pcTypedMessage } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import type { AcquireAnswers, AcquireNode, AcquirePreview } from "../features/acquireDraft.js";
 import type { ChoiceDraft, Pick } from "../features/choosers/draft.js";
@@ -149,6 +152,27 @@ export function describeAnswer(choice: PcCatalogChoice, draft: ChoiceDraft | und
   };
 }
 
+/** Resolve the same local copy as previewAcquire, including a nested feature's actual award. */
+export function choiceEligibility(build: PcBuild, node: AcquireNode, choice: PcCatalogChoice) {
+  if (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog") return;
+  const [root, localId, featureId] = node.id.split(">")[0].split("@");
+  const classId = build.classes.find(entry => entry.id === localId)?.id;
+  const feature = !node.depth ? build.features.find(entry => entry.id === (featureId ?? localId)) : undefined;
+  const owner = pcAcquireOwner(node.option, { build, classId, featureId: feature?.id });
+  if (!owner) return eligibilityDraft(build);
+  const held = build.features.find(entry => owner === `feature:${entry.id}`);
+  const parent = classId && build.classes.find(entry => entry.id === classId);
+  const fixed = held?.source.applied?.find(mark => mark.startsWith(PC_AWARD_MARK))?.slice(PC_AWARD_MARK.length);
+  // Fresh fixed grants have no stored mark yet. Only a direct child of this class node is anchored.
+  const grant = node.depth === 1 && parent
+    ? parent.origin.catalogId === Number(root) ? `class:${classId}` : parent.subclass?.catalogId === Number(root) ? `subclass:${classId}` : undefined
+    : undefined;
+  const ref = held?.from?.ref ?? fixed ?? grant;
+  const from = ref?.startsWith("class:") || ref?.startsWith("subclass:")
+    ? { owner: ref as PcOriginRef, ...(held?.from ? { key: held.from.choice } : {}) } : undefined;
+  return eligibilityDraft(build, { owner, optionId: node.option.id, key: choice.key, ...(from ? { from } : {}) });
+}
+
 /**
  * One decision per choice of an acquire preview, so a choice is drawn once: the row says what was
  * chosen, and its panel holds that choice's chooser and nothing else. What the stop adds as a whole
@@ -158,6 +182,7 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
   const rows = preview.nodes.flatMap(node => {
     const draw = (choices: PcCatalogChoice[], earlier: boolean) => choices.filter(choice => keep(choice, node, earlier)).map((choice): StopDecision => {
       const draft = node.drafts[choice.key];
+      const eligibility = choiceEligibility(preview.build, node, choice);
       const answer = describeAnswer(choice, draft);
       // A pick that cannot be taken as it stands (an Expertise skill whose proficiency is unticked) keeps the row open:
       // the pick stays, so ticking the proficiency again restores it (P5-U2).
@@ -171,7 +196,8 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
         label,
         ...(label === choice.label ? { note: node.option.name } : {}),
         answer: error && answer.text !== "Not chosen" ? `${answer.text} · Check this choice`
-          : review ? `${answer.text} · Needs review: the training this replaces is no longer held` : answer.text,
+          : review ? `${answer.text} · Needs review: the training this replaces is no longer held`
+          : eligibility && draft?.picks.length ? <>{answer.text}<PendingOptionTag eligibility={eligibility} picks={draft.picks} /></> : answer.text,
         state: answer.done && !error && !review ? "done" : "open",
         workspace: (
           <ChoiceChooser
@@ -184,6 +210,7 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             heldSpells={[...heldSpells ?? [], ...has.spells]}
             held={has.held}
             build={preview.build}
+            eligibility={eligibility}
             // The kept pick waits for its trigger (policy 1): no replacement while it is gone.
             disabled={disabled || node.review.includes(choice.key)}
             owner={node.option}

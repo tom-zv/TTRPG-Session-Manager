@@ -7,6 +7,7 @@ import { RichText } from "../../../RichText/RichText.js";
 import { AbilityChooser } from "./AbilityChooser.js";
 import { ChipChooser, skillAbility, type Chip } from "./ChipChooser.js";
 import { proficiencyKindOf, valueLabel } from "./valueLabels.js";
+import { eligibilityDraft, type PcEligibilityDraft } from "../../catalogAdapter.js";
 import { OptionChooser } from "./OptionChooser.js";
 import { SpellChooser } from "./SpellChooser.js";
 import { spellFitsFilter } from "./fits.js";
@@ -38,6 +39,7 @@ export type ChoiceChooserProps = {
    * "Already proficient" and cannot be pressed when the build holds it, so no pick is refused on save.
    */
   build?: PcBuild;
+  eligibility?: PcEligibilityDraft;
   /** The picks this choice already has saved: the build holding them is this answer, so they stay pickable after being cleared. */
   saved?: readonly Pick[];
   disabled?: boolean;
@@ -74,7 +76,7 @@ function holdsExpertise(build: PcBuild | undefined, value: PcCatalogValue, kind:
  * option list, or a text box for what the import cannot express. It presents only; the save's
  * validators and the server decide what is accepted.
  */
-export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, saved, disabled, owner }: ChoiceChooserProps) {
+export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, eligibility, saved, disabled, owner }: ChoiceChooserProps) {
   const textId = useId();
   const setPicks = (picks: Pick[]) => onChange({ ...draft, picks, dirty: true });
   let body;
@@ -110,6 +112,10 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     case "lineage":
     case "variant":
     case "catalog": {
+      if (definition.kind === "catalog" && (eligibility || build)) {
+        body = <OptionChooser definition={definition} eligibility={eligibility ?? (build && eligibilityDraft(build))} picks={draft.picks} onChange={setPicks} disabled={disabled} />;
+        break;
+      }
       // A target players cannot see is not offered (the save would refuse it), but a pick already held stays.
       const offered = definition.options.filter(option => !option.hidden);
       const options = linkedOptions(offered.map(option => ({ key: `new-${option.id}`, label: option.name, catalogId: option.id })), draft.picks);
@@ -118,7 +124,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     }
     case "feat":
     case "optionalFeature":
-      body = <OptionChooser definition={definition} picks={draft.picks} onChange={setPicks} disabled={disabled} exclude={owner && pcProgressionGrantIds(owner, definition)} />;
+      body = <OptionChooser definition={definition} eligibility={eligibility ?? (build && eligibilityDraft(build))} picks={draft.picks} onChange={setPicks} disabled={disabled} exclude={owner && pcProgressionGrantIds(owner, definition)} />;
       break;
     case "spell": {
       const named = owner?.metadata && owner.choices ? pcSiblingNamedSpells({ metadata: owner.metadata, choices: owner.choices }, definition) : new Set<string>();

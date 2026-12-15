@@ -1,3 +1,5 @@
+import type { PcBuild, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import type { PcEligibilityRequest, PcEligibilityPage } from "shared/DTO/pcCatalog/eligibility.js";
 import { createContext, useContext } from "react";
 import type {
@@ -144,4 +146,29 @@ export const PcCatalogAdapterContext = createContext<PcCatalogAdapter | null>(nu
 /** The host's catalog adapter, or null where the host offers no lookup. */
 export function usePcCatalogAdapter(): PcCatalogAdapter | null {
   return useContext(PcCatalogAdapterContext);
+}
+
+export type PcEligibilityDraft = Pick<PcEligibilityRequest, "classes" | "levels" | "picks" | "choice">;
+
+/** The preview has already applied releases and same-save answers. Never send the rest of the sheet. */
+export function eligibilityDraft(build: PcBuild, choice?: PcEligibilityRequest["choice"]): PcEligibilityDraft {
+  const classes = build.classes.map(({ id, level, origin, subclass }) => ({
+    id, level, ...(origin.catalogId === undefined ? {} : { catalogId: origin.catalogId }),
+    ...(subclass ? { subclassId: subclass.catalogId ?? null } : {}),
+  }));
+  const levels = build.levels?.map(({ level, classId }) => ({ level, classId }));
+  // LevelUpBody advances the class before it records the new level on Confirm.
+  const total = classes.reduce((sum, entry) => sum + entry.level, 0);
+  if (levels && levels.length + 1 === total) {
+    const pending = classes.find(entry => levels.filter(record => record.classId === entry.id).length < entry.level);
+    if (pending) levels.push({ level: total, classId: pending.id });
+  }
+  const features = new Map<PcOriginRef, PcBuild["features"][number]>(build.features.map(feature => [`feature:${feature.id}`, feature]));
+  const picks = pcBuildOrigins(build).flatMap(({ ref: owner, origin }) => {
+    const optionId = origin.catalogId;
+    if (optionId === undefined) return [];
+    return (features.get(owner)?.choices ?? origin.choices ?? []).flatMap(({ key, selections }) =>
+      selections.flatMap(({ catalogId }) => catalogId === undefined ? [] : [{ owner, optionId, key, targetId: catalogId }]));
+  });
+  return { classes, ...(levels ? { levels } : {}), picks, ...(choice ? { choice } : {}) };
 }
