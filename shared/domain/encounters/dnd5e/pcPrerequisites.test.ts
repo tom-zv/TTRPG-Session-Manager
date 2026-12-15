@@ -61,6 +61,13 @@ test("an earlier award uses its actual prefix, never a claimed class level or th
   expect(decide(current(), four)).toBe("unmet");
 });
 
+test("without history a Warlock 4 award cannot prove how many of the three Fighter levels came first", () => {
+  const context = pcPrerequisiteContext([linked(5), linked(3, "Fighter")], undefined, { classId: warlock, level: 4 })!;
+  const needsFighter = (minimum: number) => [{ requires: [], clauses: [{ kind: "level", minimum, class: { name: "Fighter" } }] }];
+  expect(decide(context, needsFighter(3))).toBe("unknown");
+  expect(decide(context, needsFighter(4))).toBe("unmet");
+});
+
 test("a failed minimum dominates guidance within a branch, while a passing alternative wins", () => {
   const blade = { requires: [], clauses: [...cloak[0].clauses, { kind: "guidance", field: "pact", value: "Blade" }] };
   const eight = { requires: [], clauses: [{ kind: "level", minimum: 8 }] };
