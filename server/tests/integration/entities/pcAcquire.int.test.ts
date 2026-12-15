@@ -3346,7 +3346,7 @@ describe('spell packages saved as the client sends them (12 fix round 1)', () =>
   test('a held pick replaced and a package switched after the save replace the copy and its payment together, beside an independent copy', async () => {
     const { add, edit, read, command, shield, missile, bless } = await packaged();
     const first = await read();
-    const independent = { id: 'manual-source', origin: { name: 'Manual' }, spells: [{ id: 'manual-copy', name: 'Shield', spellId: shield.spellId, level: 1, availability: 'preparable' as const }] };
+    const independent = { id: 'manual-source', origin: { name: 'Manual' }, spells: [{ id: 'manual-copy', name: 'Shield', spellId: shield.spellId, level: 1, availability: 'preparable' }] } as unknown as PcBuild['spellSources'][number];
     const base = (await add({ ...first, build: { ...first.build, spellSources: [independent] } }, [branch('wizard'), pick('wizard-pick', shield)]).expect(200)).body as PcSheet;
     const feat = base.build.spellSources.find(source => source.featureId === FEAT)!;
     const oldPool = feat.spells[0].freeUsePoolId!;
