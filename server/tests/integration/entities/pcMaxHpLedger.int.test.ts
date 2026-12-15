@@ -340,6 +340,42 @@ describe('maximum HP ledger through player build saves (catalog-vitals 04)', () 
     expect([typed.vitals.maxHp, typed.vitals.currentHp]).toEqual([40, 37]);
   });
 
+  test('D2 (04-R2): a numeric full 37/37 levelled to a base of 43 with 3 owed is 46/46, never clamped to the base first', async () => {
+    const made = await setup();
+    const { tough, species } = await sDwarf(made);
+    const toughened = await made.ok({ expectedRevision: species.revisions.build, build: species.build, acquire: [made.take(tough, species)] });
+    await made.command({ kind: 'setHp', hp: 20, expected: { build: toughened.revisions.build, play: toughened.revisions.play } }).expect(200);
+    const wounded = await made.read();
+    await made.command({ kind: 'rest', rest: { kind: 'long', completed: true }, expected: { build: wounded.revisions.build, play: wounded.revisions.play } }).expect(200);
+    const full = await made.read();
+    const before = await made.stored();
+    expect(before).toMatchObject({ maximum: 37, credit: 9, currentHp: 37 });
+    // The Level stop sends the base 37 + 6 = 43; Dwarf 1 + Tough 2 are owed at level 4, so the final maximum is 46.
+    const leveled = await made.ok({ expectedRevision: full.revisions.build, entity: { hp: 43 }, build: {
+      ...full.build, classes: [...full.build.classes, { id: WIZARD, origin: { name: 'Wizard' }, level: 1, hitDie: 6 }],
+      levels: [...full.build.levels ?? [], record(4, WIZARD, 4)],
+    } });
+    expect([leveled.vitals.maxHp, leveled.vitals.currentHp]).toEqual([46, 46]);
+    const after = await made.stored();
+    expect(after).toMatchObject({ maximum: 46, credit: 12, currentHp: 46 });
+    expect(after.revisions).toEqual({ build: before.revisions.build + 1, play: before.revisions.play + 1, carry: before.revisions.carry + 1 });
+  });
+
+  test('D2 (04-R2): a wounded 28/31 saved with a base of 25 and Tough owing 6 stays 28/31; play and carry stay', async () => {
+    const made = await setup();
+    const { tough, species } = await sDwarf(made);
+    await made.command({ kind: 'setHp', hp: 28, expected: { build: species.revisions.build, play: species.revisions.play } }).expect(200);
+    const wounded = await made.read();
+    const before = await made.stored();
+    expect(before).toMatchObject({ maximum: 31, credit: 3, currentHp: 28 });
+    // The base 25 is never a saved maximum: current HP is judged against 28/31 and the final 31 only.
+    const saved = await made.ok({ expectedRevision: wounded.revisions.build, entity: { hp: 25 }, build: wounded.build, acquire: [made.take(tough, wounded)] });
+    expect([saved.vitals.maxHp, saved.vitals.currentHp]).toEqual([31, 28]);
+    const after = await made.stored();
+    expect(after).toMatchObject({ maximum: 31, credit: 9, currentHp: 28 });
+    expect(after.revisions).toEqual({ build: before.revisions.build + 1, play: before.revisions.play, carry: before.revisions.carry });
+  });
+
   test('a typed maximum needs entity.hp', async () => {
     const made = await setup();
     const { species } = await sDwarf(made);

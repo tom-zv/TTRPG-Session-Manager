@@ -236,14 +236,14 @@ function settleHpCredit(locked: LockedSheet, build: PcBuild, patch: NonNullable<
 }
 
 /**
- * Stored current HP after a build save (D2): lowered to a lower maximum, never raised by a typed or base change (null stays
- * full). A stored number that was full before the catalog bonus raised the maximum stays full (as null does).
+ * Stored current HP after a build save (D2), judged against the locked current and maximum only: lowered to a lower final
+ * maximum, never raised by a typed or base change (null stays full). A stored number that was full before a catalog bonus
+ * raised the final maximum stays full (as null does). A base the save passes through is never a maximum, so it never clamps.
  */
-function savedCurrentHp(locked: LockedSheet, requested: NonNullable<PcBuildSave["entity"]>, maximum: number | undefined, raised: boolean) {
+function savedCurrentHp(locked: LockedSheet, maximum: number | undefined, raised: boolean) {
   if (maximum === undefined) return locked.currentHp;
-  const base = requested.hp ?? locked.entity.hp;
-  const before = requested.hp !== undefined ? clampPcCurrentHp(locked.currentHp, requested.hp) : locked.currentHp;
-  return raised && before === base ? maximum : clampPcCurrentHp(before, maximum);
+  if (raised && maximum > locked.entity.hp && locked.currentHp === locked.entity.hp) return maximum;
+  return clampPcCurrentHp(locked.currentHp, maximum);
 }
 
 /**
@@ -289,7 +289,7 @@ async function storeBuild(
   const play = unprepared.length ? { ...reconciled, preparedSpellIds: reconciled.preparedSpellIds.filter(id => !unprepared.includes(id)) } : reconciled;
   const calculated = play === reconciled ? settled : calculatePcSheet(entity, build, play, carried);
   const data = dnd5eEntityToWriteDb({ ...patch, ...pcStatBlockFields(build, calculated) });
-  const currentHp = savedCurrentHp(locked, requested, patch.hp, raised);
+  const currentHp = savedCurrentHp(locked, patch.hp, raised);
   const currentDb = dnd5eEntityToWriteDb({ ...currentDomain, ...acquireEntity(currentDomain) }) as Record<string, unknown>;
   // Both writers skip an undefined field (a name the save left out), so it changes nothing; any defined one counts.
   const entityUnchanged = Object.entries(data).every(([key, value]) => value === undefined || isDeepStrictEqual(value, currentDb[key]));
