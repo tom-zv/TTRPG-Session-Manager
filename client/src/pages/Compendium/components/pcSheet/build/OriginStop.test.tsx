@@ -132,9 +132,10 @@ describe("Confirm Origin is one build save", () => {
 
   test("background with +2/+1, species with its size, and the standard array: origin scores, the scores before the increases, and the ticked lines' keys", async () => {
     const user = userEvent.setup();
-    const { stop, recorder } = renderOrigin();
+    const hardy = { ...gnomeling, id: 985, name: "Hardy", metadata: { ...gnomeling.metadata, hitPointBonus: { by: "level" as const, amount: 1 } } };
+    const { stop, recorder } = renderOrigin({}, undefined, [hardy]);
     await chooseAcolyte(user, stop);
-    await choose(user, stop, "Species", "Gnomeling");
+    await choose(user, stop, "Species", "Hardy");
     await user.click(decision(stop, "Species").getByRole("radio", { name: "Small" }));
     await placeArray(user, stop, ARRAY);
 
@@ -144,12 +145,14 @@ describe("Confirm Origin is one build save", () => {
     expect(within(scores.getByRole("group", { name: "Wisdom" })).getByLabelText("Wisdom final 13")).toBeVisible();
     // Constitution 13 → 14 raises its modifier: three levels gain a hit point each.
     expect(scores.getByText(/Maximum HP 7 → 10/)).toBeVisible();
+    expect(stop.getByText("Max HP 7 → 13 (Hardy +3)")).toBeVisible();
 
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const [save] = recorder.saves;
     expect(save.build.background).toMatchObject({ name: "Acolyte", catalogId: CATALOG_IDS.acolyte });
-    expect(save.build.species).toMatchObject({ name: "Gnomeling", catalogId: GNOMELING });
+    expect(save.build.species).toMatchObject({ name: "Hardy", catalogId: hardy.id });
+    expect(save.confirmedMaximum).toEqual({ maximum: 13, credit: 3 });
     expect(save.build.originScores).toEqual({ method: "array", base: ARRAY_BASE });
     // The server applies the ticked increases on top, so the totals become 17 Intelligence and 13 Wisdom.
     expect(save.entity).toEqual({ abilityScores: ARRAY_BASE, size: "small", hp: 10 });
@@ -158,7 +161,7 @@ describe("Confirm Origin is one build save", () => {
       `${CATALOG_IDS.acolyte}:abilityIncrease:choice.abilities.int`,
       `${CATALOG_IDS.acolyte}:abilityIncrease:choice.abilities.wis`,
     ]));
-    expect(save.acquire?.some(request => request.optionId === GNOMELING)).toBe(true);
+    expect(save.acquire?.some(request => request.optionId === hardy.id)).toBe(true);
     // The stop starts over from the saved build: background and species are answered, with no Change.
     await waitFor(() => expect(row(stop, "Background").queryByRole("button", { name: ROW_ACTIONS })).not.toBeInTheDocument());
     expect(row(stop, "Background").getByText("Acolyte")).toBeVisible();

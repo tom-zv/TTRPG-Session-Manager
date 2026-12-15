@@ -27,6 +27,12 @@ function contributions(build: PcBuild, sheet: PcSheet) {
   return { hp, ac };
 }
 
+/** Credit is one total. It cannot tell us which benefits have already been applied. */
+export function pendingBenefits(sheet: PcSheet) {
+  const held = changes(new Map(), contributions(sheet.build, sheet).hp);
+  return `Current benefits: ${held.join(", ") || "none"}. Already included: ${sheet.build.hpCredit ?? 0}. Pending: ${signed(sheet.calculated.hp.owed)} HP.`;
+}
+
 function changes(before: Map<string, number>, after: Map<string, number>) {
   return [...new Set([...before.keys(), ...after.keys()])].flatMap(name => {
     const delta = (after.get(name) ?? 0) - (before.get(name) ?? 0);
@@ -83,9 +89,11 @@ export function VitalsPreview({ sheet, vitals, answers, onAnswers, disabled, sho
   const total = chosen?.total ?? ac.total;
   const changedAc = acSources.length > 0 || (!chosen && total !== old.ac.total);
   const changedSize = size !== old.size;
-  if (!hp && !changedAc && !changedSize && !offers.length) return null;
+  const pending = sheet.calculated.hp.owed !== 0;
+  if (!pending && !hp && !changedAc && !changedSize && !offers.length) return null;
   return (
     <div className={styles.effects}>
+      {pending && <p>{pendingBenefits(sheet)}</p>}
       {hp && <p>{hp}</p>}
       {changedSize && <p>Size {old.size} → {size} ({vitals.species ?? "species"})</p>}
       {changedAc && (ac.manual === undefined

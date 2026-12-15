@@ -727,7 +727,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
           <p className={styles.muted} aria-live="polite">
             {bound
               ? `The encounter controls hit points: maximum HP stays ${sheet.entity.hp}.`
-              : `Maximum HP ${sheet.entity.hp} → ${vitals.maximum} (Constitution modifier ${conChange > 0 ? "+" : "−"}${Math.abs(conChange)} at ${level} ${level === 1 ? "level" : "levels"}).`}
+              : `Maximum HP ${sheet.entity.hp} → ${hp} (Constitution modifier ${conChange > 0 ? "+" : "−"}${Math.abs(conChange)} at ${level} ${level === 1 ? "level" : "levels"}).`}
           </p>
         )}
       </>

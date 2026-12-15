@@ -1320,10 +1320,11 @@ test.each([3, 9])("Derive restores 28 recorded plus all 9 benefits with %i credi
   expect(recorder.saves[0].build.customNotes).toBeUndefined();
 });
 
-test.each([false, true])("a d6 level at CON +2 confirms 37 → 46 with a base gain of 6 (typed %s)", async typed => {
+test.each([[false, 9], [true, 9], [false, 3]] as const)("a d6 level at CON +2 includes prior pending HP once (typed %s, credited %i)", async (typed, credit) => {
   const user = userEvent.setup();
   const wizard: PcCatalogOptionDetail = { ...runeguard, id: 797, name: "Wizard", metadata: { hitDie: { count: 1, faces: 6 } }, references: [] };
-  const { recorder } = renderBuild(dwarf(9, 37), [...runeguardCatalog(), wizard]);
+  const start = 28 + credit;
+  const { recorder } = renderBuild(dwarf(credit, start), [...runeguardCatalog(), wizard]);
   const stop = await openStop(user);
   await user.click(stop.getByRole("button", { name: "Change class…" }));
   await user.click(await stop.findByRole("option", { name: /^Wizard\b/ }));
@@ -1333,10 +1334,11 @@ test.each([false, true])("a d6 level at CON +2 confirms 37 → 46 with a base ga
     await user.click(stop.getByRole("radio", { name: "Type a total" }));
     await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), "46");
   }
-  expect(stop.getByText(/Max HP 37 → 46 .*Dwarf \+1, Tough \+2/)).toBeVisible();
+  expect(stop.getByText(`Max HP ${start} → 46 (Dwarf +1, Tough +2)`, { exact: false })).toBeVisible();
+  expect(stop.queryAllByText(/Dwarf \+3, Tough \+6.*included: 3.*Pending: \+6/)).toHaveLength(credit === 3 ? 1 : 0);
   await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
   const save = recorder.saves[0];
-  expect(save).toMatchObject({ entity: { hp: typed ? 46 : 43 }, confirmedMaximum: { maximum: 46, credit: 12 } });
+  expect(save).toMatchObject({ entity: { hp: typed ? 46 : start + 6 }, confirmedMaximum: { maximum: 46, credit: 12 } });
   expect(save.typedMaximum).toBe(typed ? true : undefined);
   expect(save.build.levels?.at(-1)?.hp?.value).toBe(4);
 });
