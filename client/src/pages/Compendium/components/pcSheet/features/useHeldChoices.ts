@@ -118,9 +118,29 @@ export function useHeldChoices(feature: PcFeature, option: PcCatalogOptionDetail
       const kept = option ? withoutLeftBehind(option, result.choices) : result.choices;
       // The answers travel in the saved feature; a request is sent only for what the change grants (a note or a bare answer is none).
       const requests = preview.requests.filter(request => request.featureId === feature.id && request.keys.length > 0);
+      // A changed ability award is confirmed whole: the server releases the old award before it judges the new one, so a point
+      // that stays on the same ability (+2 DEX to +1 DEX and +1 CON) is sent again (12-R7).
+      const award = option ? awardKeys(feature, option, kept) : [];
+      if (option && award.length > 0) {
+        const at = requests.findIndex(request => request.optionId === option.id && request.featureId === feature.id);
+        if (at >= 0) requests[at] = { ...requests[at]!, keys: [...new Set([...requests[at]!.keys, ...award])] };
+        else requests.push({ optionId: option.id, featureId: feature.id, ...(feature.classId ? { classId: feature.classId } : {}), selections: kept.filter(answer => pcAbilityAward(option, answer.key)), keys: award });
+      }
       return { choices: kept, requests, errors: { ...node?.errors, ...result.errors } };
     },
   };
+}
+
+/** Every key of each changed ability award, a linked save included, as `trainingAcquire` confirms them. */
+function awardKeys(feature: PcFeature, option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[]): string[] {
+  return answers.flatMap(answer => {
+    const award = pcAbilityAward(option, answer.key);
+    if (!award || JSON.stringify(answer) === JSON.stringify(feature.choices.find(choice => choice.key === answer.key))) return [];
+    return answer.selections.flatMap(({ key }) => [
+      `${option.id}:abilityIncrease:choice.${answer.key}.${key}`,
+      ...(award.kind === "ability" && award.linkedSave ? [`${option.id}:save:choice.${answer.key}.${key}`] : []),
+    ]);
+  });
 }
 
 /** The answers of an alternative the answers do not select are dropped: only the active package's full answer is kept. */

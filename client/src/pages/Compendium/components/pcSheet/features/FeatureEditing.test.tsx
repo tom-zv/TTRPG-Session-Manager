@@ -517,3 +517,51 @@ describe("a held feat with alternative spell packages (12-R4, R5)", () => {
     expect(sentKeys({ acquire }).filter(key => key.includes(":spell:"))).toHaveLength(1);
   });
 });
+
+describe("a held ability award changed to overlap its old distribution (12-R7)", () => {
+  const values = ["str", "dex", "con"].map(value => ({ value, label: value.toUpperCase() }));
+  const boost: PcCatalogOptionDetail = {
+    id: 1900, kind: "feat", name: "Keen Body", source: "XPHB", origin: "imported", sections: [{ text: "Grow." }], references: [], metadata: {},
+    choices: [{ kind: "weightedAbility", key: "boost", label: "Increase", distributions: [[2], [1, 1]], values, ceiling: 20 }],
+  };
+  const FEAT = "feature-keen" as PcFeatureId;
+  const saved = (keys: string[]): PcFeatureChoice => ({ key: "boost", selections: keys.map(key => ({ key, label: key.toUpperCase() })) });
+  const sheet = (): PcSheet => reprojectSheet(nerisVoss, { build: {
+    ...nerisVoss.build,
+    features: [...nerisVoss.build.features, { id: FEAT, name: "Keen Body", source: { name: "Keen Body", book: "XPHB", catalogId: boost.id, applied: ["choice.boost.dex"] }, category: "feat", choices: [saved(["dex"])], paragraphs: [] }],
+  } });
+  const tile = (scope: ReturnType<typeof within>, name: string) => scope.getByRole("button", { name: new RegExp(`^${name}`) });
+
+  async function change(user: ReturnType<typeof userEvent.setup>, scope: ReturnType<typeof within>, save: string) {
+    await user.click(await scope.findByRole("button", { name: "+1 / +1" }));
+    await user.click(tile(scope, "DEX"));
+    await user.click(tile(scope, "CON"));
+    await user.click(scope.getByRole("button", { name: save }));
+  }
+  const expectWhole = (acquire: readonly { keys: readonly string[] }[] | undefined) => {
+    expect(acquire?.flatMap(request => request.keys).sort()).toEqual(["1900:abilityIncrease:choice.boost.con", "1900:abilityIncrease:choice.boost.dex"]);
+  };
+
+  test("Edit choices confirms every key of the new award, the point that stays included", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options: [boost] });
+    const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={FEAT} /></PcCatalogAdapterContext.Provider>, { sheet: sheet() });
+    await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    await change(user, within(await screen.findByRole("form", { name: "Edit choices for Keen Body" })), "Save choices");
+    await waitFor(() => expect(recorder.saves.length).toBe(1));
+    expectWhole(recorder.saves[0].acquire);
+    expect(recorder.saves[0].build.features.find(entry => entry.id === FEAT)!.choices[0].selections.map(pick => pick.key)).toEqual(["dex", "con"]);
+  });
+
+  test("Edit feature sends the same whole award", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options: [boost] });
+    const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={FEAT} /></PcCatalogAdapterContext.Provider>, { sheet: sheet() });
+    await user.click(await screen.findByRole("button", { name: "Edit feature" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Edit choices" }));
+    await change(user, dialog, "Save changes");
+    await waitFor(() => expect(recorder.saves.length).toBe(1));
+    expectWhole(recorder.saves[0].acquire);
+  });
+});
