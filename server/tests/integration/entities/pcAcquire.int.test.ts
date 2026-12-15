@@ -2225,8 +2225,10 @@ describe('keyed feature benefits (15)', () => {
     expect(ranks(sheet, 'wis', 'cha')).toEqual(['proficient', 'proficient']);
     expect(sheet.build.features[0].source).toEqual({ name: 'Steady', book: 'homebrew' });
     const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 15 }, new Map([[rogue.id, rogue], [mind.id, mind]]));
-    expect(undo.pending.map(row => row.label).sort()).toEqual(['CHA saving throws', 'WIS saving throws']);
-    expect([...undo.keeps, ...undo.removes].filter(row => row.what === 'training')).toEqual([]);
+    // Slippery Mind is a linked class feature that goes, so the unrelated hidden Steady is also Checked on save (08-R8, accepted
+    // as conservative): the redaction cannot tell it from a nested award. The locked save keeps it below.
+    expect(undo.pending.map(row => row.label).sort()).toEqual(['CHA saving throws', 'Steady', 'WIS saving throws']);
+    expect([...undo.keeps, ...undo.removes].filter(row => row.what === 'training' || row.label === 'Steady')).toEqual([]);
     await save({ expectedRevision: sheet.revisions.build, build: undo.build, entity: undo.entity }, owner.token).expect(200);
     const after = await read();
     expect(after.build.classes[0].level).toBe(14);
