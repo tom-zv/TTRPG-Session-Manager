@@ -203,7 +203,7 @@ export async function syncPcBuildWithTemplateWrite(
     if (data.skills !== undefined) adoptLegacyTotals(edited.skills, data.skills, before.skills, calculated.skills, SKILLS);
     if (data.saves !== undefined) adoptLegacyTotals<PcAbility>(edited.saves, data.saves, before.saves, calculated.saves, ABILITY_KEYS);
     if (data.ac !== undefined && data.ac !== before.ac && data.ac !== calculated.ac.total) edited.armor = { ...edited.armor, manual: data.ac };
-    if (data.size !== undefined && data.size !== before.size && pcVitalEffects(edited).size) {
+    if (data.size !== undefined && data.size !== before.size && data.size !== calculated.size && pcVitalEffects(edited).size) {
       const size = PLAYER_CHARACTER_SIZES.find(candidate => candidate === data.size);
       if (!size) throw new ValidationError("Invalid entity data.", [{ path: "size", message: "Invalid character size." }]);
       edited.sizeOverride = size;

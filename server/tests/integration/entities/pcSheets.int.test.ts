@@ -271,6 +271,7 @@ describe('catalog vitals in the sheet and stat block', () => {
     await replaceInventory([{ name: 'Rope', quantity: 1 }]);
     expect((await legacy()).size).toBe('small');
     expect((await read()).revisions.build).toBe(revision);
+    await dnd5ePool.execute("UPDATE dnd5e.entities SET size = 'medium' WHERE id = ?", [id]);
     await editStatBlock({ size: 'small' }).expect(200);
     expect((await read()).build.sizeOverride).toBeUndefined();
     await save(5, {}, 'medium');
