@@ -6,7 +6,7 @@ import { emptyCaster } from "../testSupport/fixtures.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
 import { pcWithReleasedLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { openDecisions } from "../build/buildStatus.js";
-import { keepRules, lostRules, previewAcquire, withTypedAnswers, type AcquireAnswers } from "./acquireDraft.js";
+import { acquireItemId, keepRules, lostRules, previewAcquire, withTypedAnswers, type AcquireAnswers } from "./acquireDraft.js";
 
 const SKILLS = ["arcana", "history", "insight", "stealth"].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
 const skillExpert: PcCatalogOptionDetail = {
@@ -537,5 +537,52 @@ describe("Jack of All Trades from the class name (08-R6)", () => {
     expect(lostRules(emptyCaster.entity, bard({}, [jack]), bard({}))).toEqual([]);
     expect(lostRules(emptyCaster.entity, bard(undefined, [], { jackOfAllTrades: true }), bard({}, [], { jackOfAllTrades: true }))).toEqual([]);
     expect(keepRules(bard({}), [{ label: "Jack of All Trades" }]).jackOfAllTrades).toBe(true);
+  });
+});
+
+describe("a feat's spell packages are one question answered by ID (12)", () => {
+  const pkg = (id: string) => ({ groupId: "spell-package", alternativeId: id });
+  const pick = (id: string, levels: number[]): PcCatalogChoice => ({
+    kind: "spell", key: `${id}-known-1`, label: "Choose spells", count: 1, filter: { levels, classes: ["Wizard"] }, mode: "known", branch: pkg(id), spellGrant: { groupId: id },
+  });
+  const studied: PcCatalogOptionDetail = {
+    id: 1800, kind: "feat", name: "Studied", source: "XPHB", origin: "imported", sections: [{ text: "Two traditions." }], references: [],
+    metadata: {
+      groups: [{ id: "spell-package", label: "Spell package", alternatives: [{ id: "spells-1", label: "Spell package 1" }, { id: "spells-2", label: "Spell package 2" }] }],
+      spellGroups: [{ id: "spells-1", label: "Spell package 1", branch: pkg("spells-1") }, { id: "spells-2", label: "Spell package 2", branch: pkg("spells-2") }],
+    },
+    choices: [pick("spells-1", [1]), pick("spells-2", [2])],
+  };
+  const catalog = { options: new Map([[studied.id, studied]]), failed: new Set<number>() };
+  const featureId = "feat-1" as PcFeatureId;
+  const held = (choices: PcFeatureChoice[]): PcBuild => ({
+    ...emptyCaster.build, features: [{ id: featureId, name: "Studied", source: { name: "Studied", catalogId: studied.id }, category: "feat", paragraphs: [], choices }],
+  });
+  const answer = (id: string): PcFeatureChoice => ({ key: "branch.spell-package", selections: [{ key: id, label: "Spell package 2" }] });
+  const spell = (id: string, spellId: number): PcFeatureChoice => ({ key: `${id}-known-1`, selections: [{ key: `new-spell-${spellId}`, label: "Held", spellId }] });
+  const open = (build: PcBuild) => openDecisions(build, emptyCaster.entity, catalog).decisions.flatMap(decision => "choice" in decision && decision.choice ? [decision.choice.key] : []);
+
+  test("an unanswered question is the only open decision; a selected package opens its own pick alone, and a finished one nothing", () => {
+    expect(open(held([]))).toEqual(["branch.spell-package"]);
+    expect(open(held([answer("spells-2")]))).toEqual(["spells-2-known-1"]);
+    expect(open(held([answer("spells-2"), spell("spells-2", 105)]))).toEqual([]);
+  });
+
+  test("an answer of the package left behind is not an open decision of the one selected, and is not asked again", () => {
+    expect(open(held([answer("spells-1"), spell("spells-2", 105)]))).toEqual(["spells-1-known-1"]);
+  });
+
+  test("a draft kept for the other package is not sent: only the selected package's pick goes with the answer", () => {
+    const drafts = {
+      "branch.spell-package": { picks: [{ key: "spells-2", label: "Spell package 2" }], dirty: true },
+      "spells-1-known-1": { picks: [{ key: "new-spell-103", label: "Magic Missile", spellId: 103 }], dirty: true },
+      "spells-2-known-1": { picks: [{ key: "new-spell-105", label: "Misty Step", spellId: 105 }], dirty: true },
+    };
+    const item = { optionId: studied.id, featureId };
+    const planned = previewAcquire({ build: held([]), entity: emptyCaster.entity }, [item], { ticks: {}, choices: { [acquireItemId(item)]: drafts } }, catalog);
+    const [node] = planned.nodes;
+    expect(node.choices.map(choice => choice.key)).toEqual(["branch.spell-package", "spells-2-known-1"]);
+    const sent = planned.requests.flatMap(request => request.selections ?? []).map(entry => entry.key);
+    expect(sent).not.toContain("spells-1-known-1");
   });
 });
