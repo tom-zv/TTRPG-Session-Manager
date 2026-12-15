@@ -8,6 +8,7 @@ import {
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
+import type { PcPrerequisiteBranch } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import { PC_COIN_VALUES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
@@ -54,6 +55,7 @@ type PcCatalogStoredChoice =
 export interface PcCatalogContent {
   sections: PcCatalogStoredSection[];
   prerequisites?: PcCatalogStoredSection[];
+  prerequisiteRules?: PcPrerequisiteBranch[];
   metadata: PcCatalogMetadata;
   choices: PcCatalogStoredChoice[];
 }
