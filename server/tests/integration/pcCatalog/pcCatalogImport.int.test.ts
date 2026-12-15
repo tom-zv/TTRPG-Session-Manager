@@ -438,6 +438,40 @@ describe("prerequisite rules on re-import", () => {
     expect(await rows()).toEqual(settled);
     expect(await suggestions()).toEqual(renamed);
   }, 30_000);
+  test("the first upsert with rules gives a pick whose guard target was pending before this run the rules at its live link", async () => {
+    const step = {
+      name: "Ascendant Step", source: "XPHB", featureType: ["EI"],
+      prerequisite: [{ level: { level: 5, class: { name: "Warlock", source: "XPHB", visibleStats: true } } }],
+      entries: ["You can rise into the air."],
+    };
+    const key = "optionalFeature:ascendant step|xphb";
+    await importRows([step]);
+    const { id } = await byKey(key);
+    const warlock = (await links(id)).find(link => link.target_key === "class:warlock|xphb")!;
+    expect(warlock.target_id).toEqual(expect.any(Number));
+    // As a partial import before rules left it: Warlock failed, so the link waits on its key. This
+    // run writes Warlock before the optional features and resolves the link only at its end.
+    await dnd5ePool.execute(`UPDATE dnd5e.pc_catalog_options
+      SET content = JSON_REMOVE(content, '$.prerequisiteRules'), official = JSON_REMOVE(official, '$.content.prerequisiteRules')
+      WHERE JSON_CONTAINS_PATH(content, 'one', '$.prerequisiteRules')`);
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_relations SET target_id = NULL WHERE option_id = ? AND position = ?", [id, warlock.position]);
+    const before = await byKey(key);
+    expect(before).toMatchObject({ locally_edited: 0, rules: null, official_rules: null });
+
+    expect(await importRows([step])).toMatchObject({ failed: [] });
+    const after = await byKey(key);
+    expect(after.rules).toEqual([{ requires: [warlock.position], clauses: [expect.objectContaining({ kind: "level", minimum: 5 })] }]);
+    expect(after.official_rules).toEqual(after.rules);
+    expect(after).toMatchObject({ locally_edited: 0, revision: before.revision + 1 });
+    expect((await links(id)).find(link => link.position === warlock.position)).toEqual(warlock);
+
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET updated_at = '2020-01-01 00:00:00'");
+    const settled = await rows();
+    const settledLinks = await links(id);
+    expect(await importRows([step])).toMatchObject({ inserted: 0, updated: 0, failed: [] });
+    expect(await rows()).toEqual(settled);
+    expect(await links(id)).toEqual(settledLinks);
+  }, 30_000);
 });
 
 describe("PC option assignment lookup", () => {

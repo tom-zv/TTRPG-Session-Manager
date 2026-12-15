@@ -5,7 +5,7 @@ import { linkImportedSpellLists } from "src/api/compendium/spells/spellModel.js"
 import { isAtOrBelow, lockIncomingLinks } from "src/api/compendium/pcCatalog/pcCatalogModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import {
-  carryPcPrerequisiteRules, insertPcCatalogOption, lockStoredPcCatalogOption, pcCatalogParentId, resolvePcCatalogOfficial,
+  carryPcPrerequisiteRules, insertPcCatalogOption, isPendingLink, lockStoredPcCatalogOption, pcCatalogParentId, resolvePcCatalogOfficial,
   updatePcCatalogOption, type PcCatalogOfficial, type PcCatalogStoredOption,
 } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import type { PcCatalogImportPlan, PcCatalogImportRow } from "src/imports/5etools/convert/pc-catalog-converter.js";
@@ -78,14 +78,38 @@ const rulesOnlyChange = (prior: PcCatalogOfficial | null, official: PcCatalogOff
   prior !== null && isDeepStrictEqual(withoutRules(prior), withoutRules(official));
 
 /**
+ * The live option with each pending link resolved to the row the official version resolves its key
+ * and kind to, as linkPendingPcCatalogRelations would after the import. A target written earlier in
+ * this run is then the same target on both sides. A key with no single row of that kind stays pending.
+ */
+function resolvePendingLinks(stored: PcCatalogStoredOption, option: PcCatalogStoredOption): PcCatalogStoredOption {
+  const ids = new Map<string, Set<number>>();
+  for (const { target } of option.links) {
+    if (target.id === null || target.key === null) continue;
+    const ref = `${target.kind}:${target.key}`;
+    ids.set(ref, (ids.get(ref) ?? new Set()).add(target.id));
+  }
+  return {
+    ...stored,
+    links: stored.links.map(link => {
+      if (!isPendingLink(link)) return link;
+      const found = ids.get(`${link.target.kind}:${link.target.key}`);
+      return found?.size === 1 ? { ...link, target: { ...link.target, id: [...found][0] } } : link;
+    }),
+  };
+}
+
+/**
  * Keeps the live option and gives it the official rules. When it differs from the official one, the
  * rules move to the positions their guards' targets hold in its links, or it gets none when those
- * do not match (carryPcPrerequisiteRules).
+ * do not match (carryPcPrerequisiteRules). Its pending links count as the targets the official
+ * version resolves them to, so a target imported since does not withhold the rules.
  */
 async function attachPrerequisiteRules(connection: PoolConnection, id: number, official: PcCatalogOfficial): Promise<boolean> {
   const stored = await lockStoredPcCatalogOption(connection, id);
   const option = await resolvePcCatalogOfficial(connection, official, { lock: true });
-  const next = isDeepStrictEqual(withoutRules(stored), withoutRules(option)) ? option : carryPcPrerequisiteRules(option, stored);
+  const live = resolvePendingLinks(stored, option);
+  const next = isDeepStrictEqual(withoutRules(live), withoutRules(option)) ? option : carryPcPrerequisiteRules(option, live);
   if (isDeepStrictEqual(plain(stored), plain(next))) return false;
   await updatePcCatalogOption(connection, id, next, { edited: false });
   return true;
