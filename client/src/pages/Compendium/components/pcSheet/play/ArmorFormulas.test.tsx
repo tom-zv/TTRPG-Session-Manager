@@ -5,9 +5,9 @@ import type { PcFeatureId, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcBuildEditor, useDetailsDraft } from "../host/PcBuildEditor.js";
-import { runeguardTamsin } from "../testSupport/acquireFixtures.js";
+import { RUNE_IDS, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { boundNeris, persistentContext, reprojectSheet } from "../testSupport/fixtures.js";
-import { renderSheet } from "../testSupport/renderSheet.js";
+import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { PlayVitals } from "./VitalsStrip.js";
 
 beforeEach(() => {
@@ -82,7 +82,7 @@ test("Details stores a size override independently of manual AC and restores bot
     },
   });
   const { recorder } = renderSheet(<Basics />, { sheet });
-  expect(screen.getByText("Set by Verdan at level 3")).toBeVisible();
+  expect(screen.getByText("Set by Verdan at level 1")).toBeVisible();
   await user.selectOptions(screen.getByLabelText("Size"), "large");
   await user.click(screen.getByRole("radio", { name: /Monk/ }));
   await user.type(screen.getByLabelText("Armor Class"), "18");
@@ -95,4 +95,55 @@ test("Details stores a size override independently of manual AC and restores bot
   expect(screen.getByPlaceholderText("From armor (16)")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(recorder.saves[1].build).toMatchObject({ sizeOverride: null, armor: { selectedId: "formula:monk", manual: null } });
+});
+
+test("a stale settle keeps the conflict in the maximum HP row after another view settles", async () => {
+  const user = userEvent.setup();
+  const sheet = reprojectSheet(runeguardTamsin, {
+    context: persistentContext({ commands: ["settleMaxHp"] }),
+    build: { ...build, hpCredit: 0, species: { name: "Dwarf", applied: ["effect.hp=level:1"] } },
+  });
+  const settled = reprojectSheet(sheet, { entity: { ...entity, hp: entity.hp + 3 }, build: { ...sheet.build, hpCredit: 3 } });
+  renderSheet(<PlayVitals />, { sheet, run: () => ({ kind: "conflict", sheet: settled, reason: "The character has changed." }) });
+  await user.click(screen.getByRole("button", { name: "Settle max HP" }));
+  expect(screen.queryByRole("button", { name: "Settle max HP" })).toBeNull();
+  const row = screen.getByRole("group", { name: "Maximum HP" });
+  const dismiss = screen.getByRole("button", { name: "Dismiss" });
+  expect(row).toContainElement(dismiss);
+  await user.click(dismiss);
+  expect(row).not.toBeInTheDocument();
+});
+
+test("Details names the level when Verdan became Medium even after further levels", () => {
+  const sheet = reprojectSheet(runeguardTamsin, {
+    build: {
+      ...build, classes: build.classes.map(entry => ({ ...entry, level: 7 })),
+      levels: Array.from({ length: 7 }, (_, i) => ({ level: i + 1, classId: RUNE_IDS.classId, spells: [], hp: { method: "average", value: 7 } })),
+      species: { name: "Verdan", applied: ["effect.size=small@1,medium@5"] },
+    },
+  });
+  renderSheet(<Basics />, { sheet });
+  expect(screen.getByText("Set by Verdan at level 5")).toBeVisible();
+});
+
+test("Details drops a removed formula on conflict without selecting another or losing other edits", async () => {
+  const user = userEvent.setup();
+  const sheet = reprojectSheet(runeguardTamsin, {
+    build: {
+      ...build, armor: { options: [], manual: null },
+      species: { name: "Training", applied: ["effect.armor=formula:monk", "effect.armor=formula:barbarian"] },
+    },
+  });
+  const newer = reprojectSheet(sheet, {
+    build: { ...sheet.build, species: { name: "Replacement", applied: ["effect.armor=formula:barbarian"] } },
+    revisions: { ...sheet.revisions, build: sheet.revisions.build + 1 },
+  });
+  const { recorder } = renderSheet(<Basics />, { sheet, saveBuild: change => saveLocally(newer, change) });
+  await user.click(screen.getByRole("radio", { name: /Monk/ }));
+  await user.selectOptions(screen.getByLabelText("Size"), "large");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(screen.getByRole("radio", { name: "Equipment or unarmored" })).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(recorder.saves[1]?.entity?.size).toBe("large");
+  expect(recorder.saves[1].build.armor.selectedId).toBeUndefined();
 });

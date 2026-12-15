@@ -5,7 +5,7 @@ import type {
   PcAbility, PcBuild, PcBuildSave, PcCalculatedModifier, PcModifierInput, PcCustomNote, PcRank, PcSheet, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
 import { calculatePcSheet, PC_LIMITS, PC_SKILL_ABILITIES, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { pcDerivedSize, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -204,7 +204,10 @@ function readBuildFields(sheet: PcSheet): BuildFields {
   };
 }
 
-function mergeConflict(base: BuildFields, local: BuildFields, latest: BuildFields) {
+function mergeConflict(base: BuildFields, local: BuildFields, sheet: PcSheet) {
+  const latest = readBuildFields(sheet);
+  const { options, formulas } = sheet.calculated.ac;
+  const lostSelection = local.selectedId !== undefined && ![...options, ...formulas].some(entry => entry.id === local.selectedId);
   const overlap: string[] = [];
   const adopt = <T,>(label: string, previous: T, edited: T, current: T): T => {
     if (sameJson(previous, edited)) return current;
@@ -217,7 +220,7 @@ function mergeConflict(base: BuildFields, local: BuildFields, latest: BuildField
   ) => Object.fromEntries(keys.map(key => [key, adopt(label(key), previous[key], edited[key], current[key])])) as T;
 
   const fields: BuildFields = {
-    selectedId: pick("selectedId", "Armor calculation"),
+    selectedId: lostSelection ? latest.selectedId : pick("selectedId", "Armor calculation"),
     basics: mergeEntries(BASIC_KEYS, key => BASICS[key], base.basics, local.basics, latest.basics),
     advancement: pick("advancement", "Advancement"),
     progressionNotes: pick("progressionNotes", "Progression notes"),
@@ -662,7 +665,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const previewBuild = change.build;
   const preview = calculatePcSheet(previewEntity, previewBuild, sheet.play, sheet.inventory.items);
   const sizes = pcVitalEffects(previewBuild).size;
-  const derivedSize = pcDerivedSize({ ...previewBuild, sizeOverride: null }, preview.level);
+  const sizeRule = sizes?.filter(entry => entry.level <= preview.level).at(-1);
   const activeSkillOverrides = SKILLS.filter(key => isManualModifier(fields.skills[key])).length;
   const activeSaveOverrides = ABILITY_KEYS.filter(key => isManualModifier(fields.saves[key])).length;
   // The sheet with no rank chosen and no typed Armor Class: each row's default rank, and the Armor
@@ -698,7 +701,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
           break;
         case "conflict": {
           const current = outcome.sheet;
-          const merged = mergeConflict(baseline, effectiveFields, readBuildFields(current));
+          const merged = mergeConflict(baseline, effectiveFields, current);
           setDraft({ base: current, fields: merged.fields });
           setPendingTraining(EMPTY_PENDING_TRAINING);
           setOverlap(merged.overlap);
@@ -969,14 +972,14 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
                   value={fields.basics.size}
                   onChange={event => edit({ basics: { ...fields.basics, size: event.target.value } })}
                 >
-                  {sizes && <option value="">{capitalize(derivedSize ?? base.entity.size)} {derivedSize ? "(derived)" : "(until level 1)"}</option>}
+                  {sizes && <option value="">{capitalize(sizeRule?.size ?? base.entity.size)} {sizeRule ? "(derived)" : "(until level 1)"}</option>}
                   {PLAYER_CHARACTER_SIZES.map(size => <option key={size} value={size}>{capitalize(size)}</option>)}
                 </select>
                 {sizes && (fields.basics.size ? (
                   <Button size="sm" variant="ghost" onClick={() => edit({ basics: { ...fields.basics, size: "" } })}>
                     Use derived size
                   </Button>
-                ) : derivedSize && <span className={styles.fieldNote}>Set by {previewBuild.species?.name ?? "species"} at level {preview.level}</span>)}
+                ) : sizeRule && <span className={styles.fieldNote}>Set by {previewBuild.species?.name ?? "species"} at level {sizeRule.level}</span>)}
               </div>
               {basic("maxHp", {
                 ...number, min: 1, disabled: isBound(context),

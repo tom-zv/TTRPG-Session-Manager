@@ -280,18 +280,22 @@ export function PlayVitals() {
         </dl>
         <InspirationToggle short />
       </div>
-      {calculated.hp.owed !== 0 && (
-        <div className={styles.pendingHp}>
-          <span>{pendingBenefits(sheet)} {bound && "Settle after the encounter."}</span>
-          <Button size="sm" variant="secondary" disabled={bound || settle.locked || !canRun(context, "settleMaxHp")}
-            onClick={() => void settle.submit({
-              kind: "settleMaxHp", expected: { build: sheet.revisions.build, play: sheet.revisions.play },
-            }, { describe: next => `Maximum HP ${next.entity.hp}.` })}>
-            Settle max HP
-          </Button>
+      {(calculated.hp.owed !== 0 || settle.note) && (
+        <div className={styles.pendingHp} role="group" aria-label="Maximum HP">
+          {calculated.hp.owed !== 0 && (
+            <>
+              <span>{pendingBenefits(sheet)} {bound && "Settle after the encounter."}</span>
+              <Button size="sm" variant="secondary" disabled={bound || settle.locked || !canRun(context, "settleMaxHp")}
+                onClick={() => void settle.submit({
+                  kind: "settleMaxHp", expected: { build: sheet.revisions.build, play: sheet.revisions.play },
+                }, { describe: next => `Maximum HP ${next.entity.hp}.` })}>
+                Settle max HP
+              </Button>
+            </>
+          )}
+          <CommandNote command={settle} />
         </div>
       )}
-      <CommandNote command={settle} />
     </section>
   );
 }
