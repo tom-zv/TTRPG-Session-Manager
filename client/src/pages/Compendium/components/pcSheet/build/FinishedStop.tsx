@@ -2,7 +2,7 @@ import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FiPlus } from "react-icons/fi";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, pcBuildOrigin, pcWithoutLostPicks, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -18,7 +18,7 @@ import { RemoveConfirm } from "../features/FeatureEditing.js";
 import { FeaturePreview } from "../play/FeaturePreview.js";
 import { SheetPreview } from "../play/SheetPreview.js";
 import { AddMenu } from "../features/AddMenu.js";
-import { addFeature, catalogOrigin, catalogParagraphs, sameJson } from "../features/buildChanges.js";
+import { addFeature, catalogOrigin, catalogParagraphs, removeFeature, sameJson } from "../features/buildChanges.js";
 import { driftedOrigins } from "../features/CatalogDriftNotice.js";
 import type { ChoiceDraft } from "../features/ChoiceFields.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
@@ -183,13 +183,42 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       return chosen ? { ...candidate, subclass: chosen.subclass } : candidate;
     }) }
     : previous;
-  const next = asiFeatures.reduce((build, { feature }) => addFeature(build, feature), sized);
   // The held options with something open here, read against the build as it is: what they gave earlier
   // stays unticked, so the save carries only what is answered here. A subclass chosen here is new.
+  const answeredHere = status.answered.filter(answer => answer.stop === key);
+  const editable = answeredHere.flatMap(answer => {
+    const { optionId, choice } = answer;
+    if (!entry || !optionId || !choice || (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog")) return [];
+    const item = { optionId, classId: entry.id };
+    const stored = originOf(previous, item)?.choices?.find(row => row.key === choice.key);
+    return stored ? [{ ...answer, kind: "answered" as const, item, choice, stored }] : [];
+  });
+  // Do not acquire a displaced feature again through its own unfinished decisions.
+  const displaced = new Set(editable.flatMap(({ item, choice }) => {
+    const draft = answers.choices[acquireItemId(item)]?.[choice.key];
+    if (!draft?.dirty) return [];
+    const owner = item.optionId === entry?.origin.catalogId ? `class:${item.classId}` : `subclass:${item.classId}`;
+    return previous.features.filter(feature => feature.from?.ref === owner && feature.from.choice === choice.key
+      && feature.source.catalogId !== undefined && !feature.sourceParagraphs
+      && !draft.picks.some(pick => pick.catalogId === feature.source.catalogId)).map(feature => feature.id);
+  }));
+  // A progression without packages uses the ordinary feature removal path. Release only
+  // copies linked to this precise award, preserving manual text and other awards.
+  const released = displaced.size ? pcWithoutLostPicks(previous, [...displaced].reduce(removeFeature, sized)) : sized;
+  const next = asiFeatures.reduce((build, { feature }) => addFeature(build, feature), released);
+  const active = decisions.filter(decision => !(decision.kind === "line" || decision.kind === "manual")
+    || !decision.item.featureId || !displaced.has(decision.item.featureId));
   const items = useMemo(() => {
-    const held = decisions.flatMap(decision => decision.kind === "line" || decision.kind === "manual" ? [decision.item] : []);
-    return [...new Map(held.map(item => [acquireItemId(item), item])).values()];
-  }, [decisions]);
+    const held = active.flatMap(decision => decision.kind === "line" || decision.kind === "manual" ? [decision.item] : []);
+    const byId = new Map(held.map(item => [acquireItemId(item), item]));
+    // Seed the same chooser with the saved links. Only a dirty replacement enters acquire.
+    for (const { item, stored } of editable) {
+      const id = acquireItemId(item);
+      const current = byId.get(id) ?? item;
+      byId.set(id, { ...current, partial: { ...byId.get(id)?.partial, [stored.key]: stored.selections } });
+    }
+    return [...byId.values()];
+  }, [active, editable]);
   const featItems = asiFeatures.flatMap(({ feature }) => feature.source.catalogId === undefined ? [] : [{ optionId: feature.source.catalogId, featureId: feature.id }]);
   const allItems: AcquireItem[] = [...items, ...changedAcquisitions(previous, sized), ...featItems];
   // A feat or subclass taken here gives its fixed ability increase by default, as at the Level stop (p4d-R1).
@@ -210,7 +239,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   // A choice answered here that the character had typed an answer to before it became a list (R1): the typed mark goes in the same save.
   const retyped: { item: AcquireItem; key: string }[] = [];
   // Read after the rows are built: answering a reopened decision is a change too.
-  const changed = () => preview.requests.length > 0 || chosenSubclasses.length > 0 || hpAnswered || answeredReopened.size > 0
+  const changed = () => displaced.size > 0 || preview.requests.length > 0 || chosenSubclasses.length > 0 || hpAnswered || answeredReopened.size > 0
     || !sameJson(withTypedAnswers(next, preview), next);
   const reset = () => {
     onSettled?.();
@@ -276,7 +305,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   };
 
   /** A row for one open decision of a held option: its chooser, or the line to add. */
-  const openRow = (decision: Extract<OpenDecision, { kind: "line" | "manual" }>): StopDecision => {
+  const openRow = (decision: Extract<OpenDecision, { kind: "line" | "manual" }> | typeof editable[number]): StopDecision => {
     const node = nodeOf(decision.item);
     const choice = decision.choice && node && [...node.choices, ...node.earlierChoices].find(entry => entry.key === decision.choice?.key);
     const view = decision.kind === "line" ? node?.lines.find(line => line.line.key === decision.line.key) : undefined;
@@ -528,16 +557,20 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       ),
     });
   }
-  for (const decision of decisions) {
+  for (const decision of active) {
     if (decision.kind !== "line" && decision.kind !== "manual") continue;
     rows.push(openRow(decision));
     const feat = asiFeatures.find(taken => taken.decision.key === decision.key)?.feature;
     rows.push(...choiceRowsOf(feat?.source.catalogId === undefined ? undefined : { optionId: feat.source.catalogId, featureId: feat.id }));
   }
   // What the class and subclass choices here were answered with, as the build holds it (N10): done rows, and in the summary.
-  const answeredHere = status.answered.filter(answer => answer.stop === key);
   const answerOf = (answer: AnsweredChoice) => answer.values.join(", ") || "Answered";
   for (const answer of answeredHere) {
+    const edit = editable.find(row => row.key === answer.key);
+    if (edit) {
+      rows.push(openRow(edit));
+      continue;
+    }
     rows.push({
       key: answer.key, label: answer.label, note: answer.source, state: "done", answer: answerOf(answer),
       workspace: <p className={styles.muted}>{`${answer.label}: ${answerOf(answer)}, chosen with ${answer.source}.`}</p>,
