@@ -7,7 +7,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
+import { buildSpellLookup, resolveSpell, spellKey } from "shared/domain/dnd5e/spell.js";
 import {
   PC_AWARD_MARK, PC_CLAIM_MARK, PC_REPLACED_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
   pcAcquireOwner, pcBackgroundCustomTakes, pcClaimedTraining, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
@@ -19,7 +19,7 @@ import {
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { PC_SPELL_POOL, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { PC_SPELL_POOL, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import {
   pcHoldsTraining, pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory,
@@ -895,6 +895,23 @@ export class BuildResolver {
     return ref => resolveSpell(lookup, { name: ref.name, source: ref.source })?.id;
   }
 
+  private async grantSpell(option: PcCatalogOptionDetail, spell: PcGrantSpell): Promise<SpellWithTags | null> {
+    if (spell.spellId !== undefined) return this.spell(spell.spellId);
+    const ref = { name: spell.name.trim(), source: spell.source };
+    const find = await this.findSpells([ref]);
+    const exact = find(ref);
+    // The index includes hidden and out-of-campaign spells. A match must pass its own visibility check.
+    if (exact !== undefined) return this.spell(exact);
+    if (option.origin !== "imported" || spell.choice !== undefined || ref.source?.trim().toLowerCase() !== "phb") return null;
+
+    const id = find({ name: ref.name, source: "XPHB" });
+    if (id === undefined) return null;
+    const found = await this.spell(id);
+    const key = spellKey(ref.name, "XPHB");
+    // Both the unique import identity and the live name must match, excluding aliases, renames and homebrew.
+    return found && found.spell.import_key === key && spellKey(found.spell.name, found.spell.source) === key ? found : null;
+  }
+
   /**
    * Links new sheet spells to the compendium spell they name, so they follow a rename. A held spell
    * keeps its link. A new link must name a spell this viewer can read.
@@ -1092,8 +1109,7 @@ export class BuildResolver {
       if (apply?.kind === "feature") options.set(apply.optionId, await this.require(apply.optionId, path ? `${path}.${at}` : at));
       if (apply?.kind === "spell") {
         const { spell } = apply;
-        const id = spell.spellId ?? (await this.findSpells([spell]))(spell);
-        const found = id === undefined ? null : await this.spell(id);
+        const found = await this.grantSpell(option, spell);
         const choice = option.choices.find(choice => choice.key === spell.choice);
         if (!found || (choice?.kind === "spell" && (!spellFits(choice.filter, found) || pcSiblingNamedSpells(option, choice).has(found.spell.name.toLowerCase())))) {
           throw issue(at, "The spell is not available.");
