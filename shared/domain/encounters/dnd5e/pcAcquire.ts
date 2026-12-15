@@ -1448,7 +1448,9 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
       && previous.some(owner => owner.origin.catalogId === source.origin.catalogId)
       && !owners.some(owner => owner.origin.catalogId === source.origin.catalogId);
     if (detached || lostOrigin) {
-      if (!kept.length) return [];
+      // A feature-bound list belongs to the feature. On a marked list the unmarked copies
+      // are independent additions and survive as a detached source.
+      if (!kept.length || (detached && !pcSpellMarks(before?.features.find(feature => feature.id === source.featureId)?.source).length)) return [];
       const manual = { ...source, spells: kept, origin: { name: source.origin.name } };
       delete manual.featureId;
       return [manual];
@@ -1757,7 +1759,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const reached = (level: number | undefined) => level === undefined || level <= limit;
   const owner = pcAcquireOwner(option, context);
   const held = ownerFeature(build, owner);
-  const selections = context.selections ?? held?.choices ?? storedAnswers(option, context);
+  const selections = context.selections ?? held?.choices ?? [];
   const spellAnswers = [...selections, ...storedAnswers(option, context)];
   const lines = new Map<string, PcAcquireLine>();
   const add = (kind: PcAcquireLine["kind"], detail: string, label: string, line: {
@@ -1948,8 +1950,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     const ability = group && groupAbility(option, spellAnswers, group);
     const line = pcSpellKey(`${option.id}:spell:${detail}`);
     const present = marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
-      || (!offer.spellGrant && !spell.choice && sources.some(source => source.spells.some(known =>
-        same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))));
+      || (!offer.spellGrant && sources.some(source => source.spells.some(known =>
+        spell.spellId !== undefined && known.spellId !== undefined ? known.spellId === spell.spellId
+          : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))));
     add("spell", detail, spell.name, {
       apply: { kind: "spell", spell: {
         ...spell, ...(offer.level ? { level: offer.level } : {}), ...(offer.spellGrant ? { spellGrant: offer.spellGrant } : {}),

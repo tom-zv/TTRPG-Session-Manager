@@ -222,7 +222,7 @@ describe('answers stored on the origin they answer', () => {
 // one of them each time. Every key a stored origin can hold, through each place that copies one.
 describe('every key of a stored origin, through each place that copies one', () => {
   test('a save back, a refresh, a player\'s read (visible and hidden) and the change plan keep what each should', async () => {
-    const { read, save, stored, detail, command, elf, highElf, elfTaken, hide, player } = await setup();
+    const { gm, read, save, stored, detail, command, elf, highElf, elfTaken, hide, player } = await setup();
     const entertainer = await detail('background', 'Entertainer');
     const bard = await detail('class', 'Bard');
     const taken = await elfTaken();
@@ -235,8 +235,17 @@ describe('every key of a stored origin, through each place that copies one', () 
     const background = await save({ expectedRevision: taken.revisions.build, build: withBackground,
       acquire: [{ optionId: entertainer.id, selections: [increase], keys: backgroundKeys }] });
     const classId = 'class-1' as PcBuild['classes'][number]['id'];
+    const http = createHttpAgent();
+    const spellId = ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
+      name: 'Bard Light', source: 'homebrew', level: 0, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
+      range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+      description: 'Make a light.', classes: ['Bard'], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
+    }).expect(201)).body as { spell: { id: number } }).spell.id;
+    await asToken(http.put(`/api/dnd5e/spells/${spellId}/lists`), gm.token).send({ optionIds: [bard.id] }).expect(200);
     const withClass: PcBuild = { ...background.build, startingClassId: classId, classes: [{ id: classId, origin: pcBuildOrigin(bard), level: 2, hitDie: 8 }],
-      levels: [{ level: 1, classId, hp: { method: 'max', value: 8 }, spells: [1] }, { level: 2, classId, hp: { method: 'average', value: 5 }, spells: [] }] };
+      spellSources: [...background.build.spellSources, { id: 'bard-source' as PcBuild['spellSources'][number]['id'], classId, origin: { name: bard.name, catalogId: bard.id },
+        spells: [{ id: 'bard-light' as PcBuild['spellSources'][number]['spells'][number]['id'], name: 'Bard Light', level: 0, spellId, availability: 'learned' }] }],
+      levels: [{ level: 1, classId, hp: { method: 'max', value: 8 }, spells: [spellId] }, { level: 2, classId, hp: { method: 'average', value: 5 }, spells: [] }] };
     const bardSkills: PcFeatureChoice = { key: 'starting-skill-1', selections: [{ key: 'deception', label: 'Deception' }, { key: 'history', label: 'History' }, { key: 'stealth', label: 'Stealth' }] };
     const classKeys = resolveAcquirePlan(bard, { build: withClass, entity: background.entity, classId, characterLevel: 2, selections: [bardSkills] })
       .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
@@ -250,7 +259,7 @@ describe('every key of a stored origin, through each place that copies one', () 
     expect(Object.fromEntries(Object.entries(before).map(([ref, origin]) => [ref, keysOf(origin)]))).toEqual({
       species: ['applied', 'book', 'catalogId', 'catalogRevision', 'choices', 'name', 'page'],
       background: ['applied', 'book', 'catalogId', 'catalogRevision', 'choices', 'custom', 'name', 'page'],
-      [`class:${classId}`]: ['book', 'catalogId', 'catalogRevision', 'choices', 'name', 'page'],
+      [`class:${classId}`]: ['applied', 'book', 'catalogId', 'catalogRevision', 'choices', 'name', 'page'],
     });
     expect(before.species.applied).toEqual(['speed.walk.30', 'trait.{"kind":"sense","sense":"darkvision","distance":60}']);
     expect(before.background.choices).toEqual([increase]);
@@ -276,7 +285,7 @@ describe('every key of a stored origin, through each place that copies one', () 
     expect(species.classes[0].origin).toEqual(before[`class:${classId}`]);
     const lowered = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 2 }, options).build;
     expect(lowered.classes[0].origin).toMatchObject({ choices: [{ ...bardSkills, category: 'skill' }], catalogRevision: before[`class:${classId}`].catalogRevision });
-    expect(lowered.levels).toEqual([{ level: 1, classId, hp: { method: 'max', value: 8 }, spells: [1] }]);
+    expect(lowered.levels).toEqual([{ level: 1, classId, hp: { method: 'max', value: 8 }, spells: [spellId] }]);
 
     // A player's read: a visible origin whole; a hidden one loses its link and what the server keeps for the link, its
     // answers keep their text with their links stripped, and a background's custom parts stay.
