@@ -22,10 +22,11 @@ function additions(sheet: PcSheet, plan: PcChangePlan, change: PcChange): Acquir
 const unpreparedIds = (plan: PcChangePlan) => plan.drops.preparedSpellIds
   .filter(id => plan.build.spellSources.some(source => source.spells.some(spell => spell.id === id)));
 
-/** Report the old names, after checking which ids really are no longer prepared in the saved sheet (gone, or kept unprepared). */
+/** Report the old names, after checking which ids really are gone from the saved sheet or kept there unprepared (Q69). */
 export function droppedNames(before: PcSheet, after: PcSheet, drops: PcChangePlan["drops"]) {
+  const kept = (id: string) => after.build.spellSources.some(source => source.spells.some(entry => entry.id === id));
   const spells = before.build.spellSources.flatMap(source => source.spells)
-    .filter(spell => drops.preparedSpellIds.includes(spell.id) && !after.play.preparedSpellIds.includes(spell.id));
+    .filter(spell => drops.preparedSpellIds.includes(spell.id) && (!kept(spell.id) || !after.play.preparedSpellIds.includes(spell.id)));
   const pools = before.calculated.pools.filter(pool => drops.spentPoolIds.includes(pool.id) && !after.calculated.pools.some(entry => entry.id === pool.id));
   return [
     spells.length ? `No longer prepared: ${spells.map(spell => spell.name).join(", ")}.` : "",

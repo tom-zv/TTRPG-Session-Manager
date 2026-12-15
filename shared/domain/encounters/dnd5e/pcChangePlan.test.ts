@@ -2227,8 +2227,7 @@ describe("Q69: Undo that lowers a class's preparation limit", () => {
       { ...state.play, preparedSpellIds: state.play.preparedSpellIds.filter(id => !result.drops.preparedSpellIds.includes(id)) }, [headband]);
     expect(saved.spellPreparation.find(row => row.sourceId === "book")).toMatchObject({ limit: 5, count: 5 });
     // The same plan without the carried items counts INT 16 and would name two.
-    const { inventory: _, ...bare } = state;
-    expect(plan(bare, { kind: "removeLevels", fromLevel: 2 }, catalog2014).drops.preparedSpellIds).toEqual([book(5), book(6)]);
+    expect(plan({ ...state, inventory: undefined }, { kind: "removeLevels", fromLevel: 2 }, catalog2014).drops.preparedSpellIds).toEqual([book(5), book(6)]);
   });
 
   describe("19-R2: another class's lost level lowers the Wizard's limit through its ability increase", () => {
