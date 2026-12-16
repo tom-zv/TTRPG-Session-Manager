@@ -10,7 +10,7 @@ import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e
 import { buildSpellLookup, resolveSpell, spellKey } from "shared/domain/dnd5e/spell.js";
 import {
   PC_AWARD_MARK, PC_CLAIM_MARK, PC_REPLACED_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
-  pcAcquireOwner, pcBackgroundCustomTakes, pcClaimedTraining, pcClassSpellSources, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
+  pcAcquireOwner, pcBackgroundCustomTakes, pcCastingListIds, pcClaimedTraining, pcClassSpellSources, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcSiblingNamedSpells, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
@@ -52,6 +52,8 @@ function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"]
   if (filter.classes?.length && !filter.classes.some(name => tagged("class").has(lower(name)))) return false;
   if (filter.sources?.length && !filter.sources.some(source => lower(source) === lower(spell.source))) return false;
   if (filter.damageTypes?.length && !filter.damageTypes.some(type => tagged("damage").has(lower(type)))) return false;
+  if (filter.ritual && !spell.ritual) return false;
+  if (filter.names?.length && !filter.names.some(name => lower(name) === lower(spell.name))) return false;
   return true;
 }
 
@@ -573,12 +575,26 @@ export class BuildResolver {
   }
 
   /**
+   * The filter parts read from the character rather than the spell: `known` takes a spell the build holds on any
+   * source, `ownList` one on the casting list of one of its classes.
+   */
+  private async fitsCharacter(
+    filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"], found: SpellWithTags, build: PcBuild,
+  ): Promise<boolean> {
+    if (filter.known && !build.spellSources.some(source => source.spells.some(spell => spell.spellId === found.spell.id))) return false;
+    if (!filter.ownList) return true;
+    const lists = await fetchListOptionIds(this.connection, { isGm: false, campaignId: this.viewer.campaignId }, { spellId: found.spell.id });
+    return pcCastingListIds(build).some(id => lists.includes(id));
+  }
+
+  /**
    * One new or changed answer against the option's current choice definition. `owner`: the option the choice is
-   * on, whose outright grants its progression picks cannot take again (`pcProgressionGrantIds`).
+   * on, whose outright grants its progression picks cannot take again (`pcProgressionGrantIds`). `build`: the character
+   * a new pick is judged against (`fitsCharacter`). A refresh gives none, so a saved pick is not judged on it again.
    */
   private async choice(
     definition: PcCatalogChoice, choice: PcFeatureChoice, stored: PcFeatureChoice | undefined, at: string, owner: PcCatalogOptionDetail,
-    entry?: PcClass,
+    entry?: PcClass, build?: PcBuild,
   ): Promise<PcFeatureChoice> {
     const issue = (path: string, message: string) => buildIssue(`${at}.${path}`, message);
     // A selection the character already holds keeps its acquired snapshot.
@@ -639,7 +655,9 @@ export class BuildResolver {
           }
           const found = selection.spellId === undefined || selection.catalogId !== undefined || selection.weight !== undefined ? null
             : await fetchSpellById(this.connection, selection.spellId, { isGm: false, campaignId: this.viewer.campaignId });
-          if (!found || !spellFits(definition.filter, found)) throw issue(`selections.${s}.spellId`, "The spell is not available.");
+          if (!found || !spellFits(definition.filter, found) || (build && !await this.fitsCharacter(definition.filter, found, build))) {
+            throw issue(`selections.${s}.spellId`, "The spell is not available.");
+          }
           if (isPcBookChoice(definition)) {
             const list = entry?.origin.catalogId;
             if (!entry || !list || entry.subclass?.catalogId !== owner.id || owner.parent?.id !== list
@@ -692,7 +710,7 @@ export class BuildResolver {
   }
 
   private async choices(
-    detail: PcCatalogOptionDetail, choices: PcFeatureChoice[], stored: PcFeatureChoice[], path: string, entry?: PcClass,
+    detail: PcCatalogOptionDetail, choices: PcFeatureChoice[], stored: PcFeatureChoice[], path: string, build: PcBuild, entry?: PcClass,
   ): Promise<PcFeatureChoice[]> {
     const resolved: PcFeatureChoice[] = [];
     for (const [index, choice] of choices.entries()) {
@@ -708,21 +726,25 @@ export class BuildResolver {
       if (!definition) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
       const keys = choice.selections.map(selection => selection.key);
       if (new Set(keys).size !== keys.length) throw buildIssue(`${at}.selections`, "A selection is repeated.");
-      resolved.push(await this.choice(definition, choice, previous, at, detail, entry));
+      resolved.push(await this.choice(definition, choice, previous, at, detail, entry, build));
     }
     return resolved;
   }
 
   /** A feature with the choice it was acquired for, which is server-owned: the stored one, never the request's. */
-  async feature(feature: PcFeature, previous: PcFeature | undefined, path: string, entity?: PcAcquireEntity): Promise<PcFeature> {
-    const resolved = await this.featureLinks(feature, previous, path, entity);
+  async feature(
+    feature: PcFeature, previous: PcFeature | undefined, path: string, build: PcBuild, entity?: PcAcquireEntity,
+  ): Promise<PcFeature> {
+    const resolved = await this.featureLinks(feature, previous, path, build, entity);
     const next = { ...resolved };
     delete next.from;
     // The pick it was acquired for stays only while it links the same option: one relinked is no longer that pick (14b-R8).
     return previous?.from && resolved.source.catalogId === previous.source.catalogId ? { ...next, from: previous.from } : next;
   }
 
-  private async featureLinks(feature: PcFeature, previous: PcFeature | undefined, path: string, entity?: PcAcquireEntity): Promise<PcFeature> {
+  private async featureLinks(
+    feature: PcFeature, previous: PcFeature | undefined, path: string, build: PcBuild, entity?: PcAcquireEntity,
+  ): Promise<PcFeature> {
     const source = this.restore(feature.source, previous?.source);
     const choices = this.restoreChoices(feature.choices, previous?.choices);
     const catalogId = source.catalogId;
@@ -738,7 +760,7 @@ export class BuildResolver {
     }
     // A new reference, or new choices on an existing one, needs the option to be assignable now.
     const detail = await this.require(catalogId, `${path}.source.catalogId`);
-    const resolved = await this.choices(detail, choices, sameSource ? previous.choices : [], `${path}.choices`);
+    const resolved = await this.choices(detail, choices, sameSource ? previous.choices : [], `${path}.choices`, build);
     return sameSource
       ? { ...withFeatureText(feature, previous), source: previous.source, choices: resolved }
       : {
@@ -1016,7 +1038,7 @@ export class BuildResolver {
       const feature = build.features.find(candidate => `feature:${candidate.id}` === owner);
       const stored = feature?.choices ?? (isPcBuildOriginRef(owner) ? pcOriginAt(build, owner)?.choices : undefined) ?? [];
       // A stored pick sent back in the redacted form this viewer reads keeps its stored link.
-      selections = await this.choices(option, this.restoreChoices(request.selections, stored), stored, path ? `${path}.selections` : "selections", entry);
+      selections = await this.choices(option, this.restoreChoices(request.selections, stored), stored, path ? `${path}.selections` : "selections", build, entry);
       // An answer belongs to the package its group selects, as merged with the stored answers: a pick of another is refused (14b).
       const selected = pcSelectedBranches(option, selections, stored);
       const stray = selections.findIndex(answer => {
@@ -1154,7 +1176,8 @@ export class BuildResolver {
         const { spell } = apply;
         const found = await this.grantSpell(option, spell);
         const choice = option.choices.find(choice => choice.key === spell.choice);
-        if (!found || (choice?.kind === "spell" && (!spellFits(choice.filter, found) || pcSiblingNamedSpells(option, choice).has(found.spell.name.toLowerCase())))) {
+        if (!found || (choice?.kind === "spell" && (!spellFits(choice.filter, found) || !await this.fitsCharacter(choice.filter, found, context.build)
+          || pcSiblingNamedSpells(option, choice).has(found.spell.name.toLowerCase())))) {
           throw issue(at, "The spell is not available.");
         }
         spells.set(key, acquiredSpell(found));
@@ -1609,7 +1632,8 @@ export class BuildResolver {
     const features = [];
     for (const [index, feature] of build.features.entries()) {
       const previous = byId(stored?.features, feature.id);
-      const resolved = await this.feature(feature, previous, `build.features.${index}`, entity);
+      // The character the picks are judged against holds the classes as resolved, with the server's rules.
+      const resolved = await this.feature(feature, previous, `build.features.${index}`, { ...build, classes }, entity);
       // A Compendium add with its own class (none named) and no acquire request of its own follows the one class holding its
       // parent, as an acquisition records it, so its costs link that class's pools (13-F001).
       const catalogId = resolved.source.catalogId;

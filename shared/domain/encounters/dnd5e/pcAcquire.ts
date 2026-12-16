@@ -6,7 +6,7 @@ import type {
   PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcPoolId, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcFixedSpell, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
+import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcFixedSpell, pcSlotRank, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { pcVitalEffects } from "./pcVitals.js";
@@ -521,6 +521,17 @@ function spellLine(key: string, { spellGrant, branch }: PcGrantSpell) {
   return spellGrant ? pcSpellKey(key, spellGrant.groupId, branch?.groupId, branch?.alternativeId) : pcSpellKey(key);
 }
 
+/** The lists the character's classes cast from, as a Level stop picks them (`classSpellAsk`): what `ownList` reads. */
+export function pcCastingListIds({ classes }: Pick<PcBuild, "classes">): number[] {
+  return classes.flatMap(({ rules, origin, subclass }) => {
+    const { spellcasting, subclassSpellcasting } = rules ?? {};
+    if (!spellcasting && !subclassSpellcasting) return [];
+    const own = spellcasting !== undefined && spellcasting.progression !== "none";
+    const id = own || !subclassSpellcasting ? origin.catalogId : subclass?.catalogId;
+    return id === undefined ? [] : [id];
+  });
+}
+
 /** A spell pick may inherit its branch without repeating it on the choice itself. */
 export function pcChoiceBranch(option: PcCatalogOptionDetail, choice: PcCatalogChoice) {
   return choice.branch ?? (choice.kind === "spell" ? spellGroup(option, choice)?.branch : undefined);
@@ -531,7 +542,7 @@ function spellOffered(option: PcCatalogOptionDetail, offer: SpellOffer, selected
   if (offer.mode === "expanded" || (offer.spellGrant && (!group || !inSelected(selected)(group)))) return false;
   const basis = offer.spellGrant?.levelBasis;
   const level = basis === "classLevel" ? context.classLevel ?? owningClass(option, context)?.level ?? 0
-    : basis === "characterLevel" ? context.characterLevel : limit;
+    : basis === "characterLevel" ? context.characterLevel : basis === "slotLevel" ? pcSlotRank(context.build.classes) : limit;
   return offer.level === undefined || offer.level <= level;
 }
 
@@ -1612,7 +1623,8 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
     for (const grant of pcSpellMarks(origin)) {
       const spell = spells.get(grant.id);
       const record = grant.line === "fixed" || grant.line === "level";
-      const reached = grant.line === "level" || grant.level <= (grant.classLevel ? entry?.level ?? 0 : total);
+      const reached = grant.line === "level"
+        || grant.level <= (grant.slotLevel ? pcSlotRank(next.classes) : grant.classLevel ? entry?.level ?? 0 : total);
       const fits = spell && reached
         && (grant.line !== "book" || !before?.classes.some(old => old.id === classId && old.origin.catalogId !== entry?.origin.catalogId
           && pcSpellMarks(old.subclass).some(mark => mark.id === grant.id)))
@@ -2180,7 +2192,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       || (!offer.spellGrant && sources.some(source => source.spells.some(known =>
         spell.spellId !== undefined && known.spellId !== undefined ? known.spellId === spell.spellId
           : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))));
-    add("spell", detail, spell.name, { apply: { kind: "spell", spell: grant }, unticked, level: offer.level, present });
+    // A line's level places it on a Level stop: a slot grant's is a spell rank, so its line carries none.
+    const at = offer.spellGrant?.levelBasis === "slotLevel" ? undefined : offer.level;
+    add("spell", detail, spell.name, { apply: { kind: "spell", spell: grant }, unticked, level: at, present });
   };
   const packages = option.choices.some(choice => choice.key === "spell-package");
   for (const { suggestion, detail } of suggestions) {

@@ -3,7 +3,7 @@ import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type {
   PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellId, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
-import { classCasting } from "./pcClassRules.js";
+import { classCasting, spellcastingSlots } from "./pcClassRules.js";
 
 export type PcGrantSpell = Extract<PcBuildPatch, { kind: "spell" }>["spell"];
 type Grant = Pick<PcCatalogSuggestion, "spellGrant" | "level" | "mode">;
@@ -16,6 +16,15 @@ export const isPcBookChoice = (choice: PcCatalogChoice | undefined): choice is P
 export function pcBookRankFits(entry: PcClass, choice: PcBookChoice, rank: number): boolean {
   const casting = classCasting({ ...entry, level: choice.level });
   return entry.level >= choice.level && !!casting.book && rank >= 1 && rank <= casting.maxSpellLevel;
+}
+
+/** The highest spell rank the character's shared or pact slots include: what a `slotLevel` grant waits for. */
+export function pcSlotRank(classes: readonly PcClass[]): number {
+  const shared = spellcastingSlots(classes).slots.reduce((rank, count, index) => count > 0 ? index + 1 : rank, 0);
+  return classes.reduce((rank, entry) => {
+    const { pact } = classCasting(entry);
+    return pact && pact.slots > 0 ? Math.max(rank, pact.slotLevel) : rank;
+  }, shared);
 }
 
 // Keep even a 128-character owner ID and arbitrary group/choice labels within local ID and mark limits.
@@ -38,7 +47,7 @@ export function pcSpellMark(
   choice?: string, branch?: PcCatalogBranch,
 ): string {
   const prefix = line === "fixed" || line === "level" ? CLASS_MARK : PC_SPELL_MARK;
-  return prefix + [line, basis === "classLevel" ? "c" : "p", level, choice ? pcSpellKey(choice) : "",
+  return prefix + [line, basis === "classLevel" ? "c" : basis === "slotLevel" ? "s" : "p", level, choice ? pcSpellKey(choice) : "",
     branch ? pcSpellKey("branch." + branch.groupId, branch.alternativeId) : "", id].join(".");
 }
 
@@ -47,7 +56,7 @@ export function pcSpellMarks(origin: PcOrigin | undefined) {
     const prefix = mark.startsWith(CLASS_MARK) ? CLASS_MARK : PC_SPELL_MARK;
     if (!mark.startsWith(prefix)) return [];
     const [line, basis, gate, choice, branch, ...parts] = mark.slice(prefix.length).split(".");
-    return [{ mark, line, classLevel: basis === "c", level: Number(gate), choice, branch, id: parts.join(".") as PcSpellId }];
+    return [{ mark, line, classLevel: basis === "c", slotLevel: basis === "s", level: Number(gate), choice, branch, id: parts.join(".") as PcSpellId }];
   });
 }
 
