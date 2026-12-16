@@ -1690,7 +1690,18 @@ export class BuildResolver {
     }
     const spellSources = [];
     for (const [index, source] of build.spellSources.entries()) {
-      spellSources.push({ ...source, origin: await this.origin(source.origin, byId(stored?.spellSources, source.id)?.origin, `build.spellSources.${index}.origin`) });
+      const previous = byId(stored?.spellSources, source.id);
+      // A player detaching a hidden list cannot identify every granted row. Replay the
+      // original link until locked reconciliation removes those rows and detaches the rest.
+      if (previous?.featureId && !byId(features, previous.featureId)
+        && source.featureId === undefined && source.classId === undefined && source.origin.catalogId === undefined) {
+        const owner = byId(stored?.features, previous.featureId);
+        if (owner?.source.catalogId !== undefined && !this.scope.options.has(owner.source.catalogId) && pcSpellMarks(owner.source).length) {
+          spellSources.push({ ...source, featureId: previous.featureId, origin: previous.origin });
+          continue;
+        }
+      }
+      spellSources.push({ ...source, origin: await this.origin(source.origin, previous?.origin, `build.spellSources.${index}.origin`) });
     }
     const pools = [];
     for (const [index, pool] of build.pools.entries()) {

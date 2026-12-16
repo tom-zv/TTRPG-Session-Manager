@@ -2,10 +2,10 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
-import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogSuggestion, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
+import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetConflict, PcSpell } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
-import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan, withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
 import { pcSpellMarks } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
 import { PC_ARMOR_FORMULAS, pcHitPointBonus } from 'shared/domain/encounters/dnd5e/pcVitals.js';
@@ -5057,17 +5057,23 @@ describe('catalog spell filters and slot-level grants', () => {
     expect((await made.stored())?.build).toEqual(before.build);
   };
 
-  test('Dragonmark keeps its checked cast and private links across a hidden spell, hidden owner and player resave', async () => {
-    const { read, save, create, detail, spell, hide, http, gm, campaign, owner, command, stored } = await scene();
+  async function dragonmark({ create, detail, spell }: Awaited<ReturnType<typeof scene>>, spellSuggestions?: PcCatalogSuggestion[]) {
     const shield = await spell({ name: 'Shield', classes: ['Sorcerer'] });
     const key = 'spells-1-prepared-_-rest-1-1';
     const terms = { kind: 'limited', capacity: { kind: 'fixed', uses: 1 }, recovery: 'short', per: 'spell' } as const;
     const mark = await detail((await create({
       kind: 'feat', name: 'Aberrant Dragonmark', description: 'Aberrant Magic.',
-      metadata: { spellGroups: [{ id: 'spells-1', label: 'Magic', ability: 'con' }] },
+      metadata: { spellGroups: [{ id: 'spells-1', label: 'Magic', ability: 'con' }], spellSuggestions },
       choices: [{ kind: 'spell', key, label: 'Choose spells', mode: 'prepared', count: 1, filter: { levels: [1], classes: ['Sorcerer'] },
         spellGrant: { groupId: 'spells-1', withSlot: true, terms } }],
     })).id);
+    return { shield, key, terms, mark };
+  }
+
+  test('Dragonmark keeps its checked cast and private links across a hidden spell, hidden owner and player resave', async () => {
+    const made = await scene();
+    const { read, save, spell, hide, http, gm, campaign, owner, command, stored } = made;
+    const { shield, key, terms, mark } = await dragonmark(made);
     const first = await read();
     const request = take(first, mark, [answer(key, shield)]);
     const pending = take(first, mark, [answer(key, await spell({ name: 'Wrong class' }))]);
@@ -5115,6 +5121,48 @@ describe('catalog spell filters and slot-level grants', () => {
     await hide(mark.id, false);
     await save(retry, owner.token).expect(400);
     expect((await read()).revisions).toEqual(removed.revisions);
+  });
+
+  test('removing a hidden Dragonmark saves only the manual copy from a mixed list and retires the spent use', async () => {
+    const made = await scene();
+    const { read, save, spell, hide, owner, command, stored } = made;
+    await spell({ name: 'Light', level: 0 });
+    const { shield, key, mark } = await dragonmark(made, [
+      { name: 'Light', source: 'IRONVALE', mode: 'known', spellGrant: { groupId: 'spells-1' } },
+    ]);
+    const granted = (await save(take(await read(), mark, [answer(key, shield)]), owner.token).expect(200)).body as PcSheet;
+    const [source] = granted.build.spellSources;
+    const row = source.spells.find(spell => spell.spellId === shield)!;
+    const poolId = row.freeUsePoolId!;
+    const manual: PcSpell = { id: 'mine' as PcSpell['id'], name: 'Shield', level: 1, availability: 'preparable', note: 'My copy', dcOverride: 15 };
+    source.spells.push(manual);
+    const added = (await save({ expectedRevision: granted.revisions.build, build: granted.build }, owner.token).expect(200)).body as PcSheet;
+    await command({ kind: 'cast', spellId: row.id, sourceId: source.id, payment: { kind: 'freeUse', poolId },
+      expected: { build: added.revisions.build, play: added.revisions.play } }).expect(200);
+    await hide(mark.id);
+    const hidden = await read();
+    expect(hidden.play.spent[poolId]).toBe(1);
+    expect(hidden.build.features[0].source.catalogId).toBeUndefined();
+    expect(pcSpellMarks(hidden.build.features[0].source)).toEqual([]);
+    expect(hidden.build.spellSources[0].origin.catalogId).toBeUndefined();
+    expect(hidden.build.spellSources[0].spells.map(spell => spell.name).sort()).toEqual(['Light', 'Shield', 'Shield']);
+    const build = withoutFeature(hidden.build, hidden.build.features[0].id);
+    const forged = structuredClone(build);
+    forged.spellSources[0].spells.find(spell => spell.id === manual.id)!.binding = { kind: 'chain' };
+    await save({ expectedRevision: hidden.revisions.build, build: forged }, owner.token).expect(400);
+    expect((await read()).revisions).toEqual(hidden.revisions);
+    const removed = (await save({ expectedRevision: hidden.revisions.build, build }, owner.token).expect(200)).body as PcSheet;
+    for (const sheet of [removed, await read()]) {
+      expect(sheet.build.features).toEqual([]);
+      expect(sheet.build.spellSources).toMatchObject([{ id: source.id, spells: [manual] }]);
+      expect(sheet.build.spellSources[0].featureId).toBeUndefined();
+      expect(sheet.build.spellSources[0].origin).toEqual({ name: mark.name });
+      expect(sheet.calculated.spells[0].rights).toBeUndefined();
+      expect(sheet.build.pools).toEqual([]);
+      expect(sheet.play.spent[poolId]).toBeUndefined();
+    }
+    expect((await stored())?.build.spellSources).toEqual(removed.build.spellSources);
+    expect(removed.build.spellSources[0].spells).toEqual([manual]);
   });
 
   test('Abjuration Adept: a rank 2 grant arrives with rank 2 slots, leaves with Undo through a refresh, and is offered once again', async () => {

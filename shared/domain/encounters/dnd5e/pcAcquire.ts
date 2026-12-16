@@ -1623,6 +1623,10 @@ export function pcTrainingOwners(build: PcBuild): PcTrainingOwner[] {
   ];
 }
 
+// A redacted feature has no package marks. Its protected rows still identify grants to
+// remove locally. Only the locked build can distinguish other grants from manual additions.
+const protectedSpell = (spell: PcSpell) => spell.binding !== undefined || spell.freeUsePoolId?.startsWith(PC_SPELL_POOL);
+
 /** Remove only the local copies the lost owner, gate or answer actually awarded. Use the same
  * evidence in Change, on a direct save and on refresh. A hidden owner is settled on the locked build. */
 export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): PcBuild {
@@ -1666,16 +1670,19 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
     });
   }
   const spellSources = build.spellSources.flatMap(source => {
+    const detached = source.featureId && !build.features.some(feature => feature.id === source.featureId)
+      ? before?.features.find(feature => feature.id === source.featureId) : undefined;
+    if (detached && !pcSpellMarks(detached.source).length) {
+      const granted = source.spells.filter(protectedSpell);
+      if (!granted.length) return []; // Legacy lists belong to the feature as a whole.
+      for (const spell of granted) removed.add(spell.id);
+    }
     const kept = source.spells.filter(spell => !removed.has(spell.id));
-    const detached = source.featureId && before?.features.some(feature => feature.id === source.featureId)
-      && !build.features.some(feature => feature.id === source.featureId);
     const lostOrigin = !source.classId && !source.featureId && source.origin.catalogId !== undefined
       && previous.some(owner => owner.origin.catalogId === source.origin.catalogId)
       && !owners.some(owner => owner.origin.catalogId === source.origin.catalogId);
     if (detached || lostOrigin) {
-      // A feature-bound list belongs to the feature. On a marked list the unmarked copies
-      // are independent additions and survive as a detached source.
-      if (!kept.length || (detached && !pcSpellMarks(before?.features.find(feature => feature.id === source.featureId)?.source).length)) return [];
+      if (!kept.length) return [];
       const manual = { ...source, spells: kept, origin: { name: source.origin.name } };
       delete manual.featureId;
       return [manual];
@@ -3106,9 +3113,10 @@ export function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
   const feature = build.features.find(entry => entry.id === id);
   if (!feature) return build;
   const features = build.features.filter(entry => entry.id !== id);
-  // Let reconciliation detach manual additions on a marked list instead of deleting the whole list.
+  // Only legacy lists go wholesale. Reconciliation removes individual grants on the others.
   const marked = pcSpellMarks(feature.source).length > 0;
-  const gone = new Set(build.spellSources.filter(source => !marked && source.featureId === id).map(source => source.id));
+  const gone = new Set(build.spellSources.filter(source => !marked && source.featureId === id && !source.spells.some(protectedSpell))
+    .map(source => source.id));
   const spellSources = build.spellSources.filter(source => !gone.has(source.id));
   const attacks = build.attacks
     .filter(attack => attack.roll.kind !== "spell" || !gone.has(attack.roll.sourceId))

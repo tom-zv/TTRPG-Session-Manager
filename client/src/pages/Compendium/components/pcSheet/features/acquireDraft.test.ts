@@ -881,7 +881,7 @@ describe("previewing paid spell awards", () => {
   const group = { id: "spells-1", label: "Spell package 1" };
   const grant = { groupId: group.id, withSlot: true };
 
-  test("Dragonmark sends the chosen line and previews one short-rest allowance that leaves with the feat", () => {
+  function dragonmark() {
     const key = "spells-1-prepared-_-rest-1-1";
     const terms = { kind: "limited", capacity: { kind: "fixed", uses: 1 }, recovery: "short", per: "spell" } as const;
     const option: PcCatalogOptionDetail = {
@@ -889,12 +889,42 @@ describe("previewing paid spell awards", () => {
       choices: [{ kind: "spell", key, label: "Choose spells", count: 1, filter: { levels: [1], classes: ["Sorcerer"] }, mode: "prepared", spellGrant: { ...grant, terms } }],
     };
     const result = preview(option, key, { key: "new-spell-103", label: "Shield", spellId: 103 });
+    return { option, key, terms, result };
+  }
+
+  test("Dragonmark sends the chosen line and previews one short-rest allowance that leaves with the feat", () => {
+    const { option, key, terms, result } = dragonmark();
     expect(result.requests[0].keys).toContain(`${option.id}:spell:choice.${key}.103`);
     const { spells, pools } = reprojectSheet(emptyCaster, { build: result.build }).calculated;
     const [pool] = result.build.pools;
     expect(spells).toMatchObject([{ spellId: 103, prepared: true, ability: "con", binding: { ...terms, poolId: pool.id }, rights: { withSlot: true, poolId: pool.id } }]);
     expect(pools.find(row => row.id === pool.id)).toMatchObject({ current: 1, recovery: [{ on: "short" }, { on: "long" }] });
     expect(removeFeature(result.build, featureId)).toMatchObject({ spellSources: [], pools: [] });
+  });
+
+  test("removing a hidden Dragonmark keeps a manual Shield on its list and retires only the granted copy", () => {
+    const { option, result: { build } } = dragonmark();
+    const [source] = build.spellSources;
+    const manual: PcSpell = { id: "mine" as PcSpellId, name: "Shield", level: 1, availability: "preparable", note: "My copy" };
+    source.spells.push(manual);
+    const visible = removeFeature(build, featureId);
+    build.features[0].source = { name: option.name };
+    source.origin = { name: option.name };
+    build.pools[0].source = { name: option.name };
+    const hidden = removeFeature(build, featureId);
+    expect(hidden.spellSources).toEqual(visible.spellSources);
+    expect(hidden.spellSources[0].spells).toEqual([manual]);
+    expect(hidden.spellSources[0].featureId).toBeUndefined();
+    expect(hidden.pools).toEqual([]);
+  });
+
+  test("removing a legacy feature without spell grants still removes its entire list", () => {
+    const { result: { build } } = dragonmark();
+    build.features[0].source = { name: "Legacy" };
+    build.spellSources[0].origin = { name: "Legacy" };
+    build.spellSources[0].spells = [{ id: "legacy-spell" as PcSpellId, name: "Shield", level: 1, availability: "learned" }];
+    build.pools = [];
+    expect(removeFeature(build, featureId).spellSources).toEqual([]);
   });
 
   test("Forest Gnome uses the selected ability for casting and proficiency for its allowance", () => {
