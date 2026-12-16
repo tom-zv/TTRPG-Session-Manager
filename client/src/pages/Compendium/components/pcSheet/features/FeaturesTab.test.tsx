@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
-import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { detachRemovedClasses, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import type { PcBuildChange } from "../adapter.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { arcaneStudies, CATALOG_IDS, catalogOption, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
@@ -1179,4 +1180,96 @@ describe("Current feature dice", () => {
       expect(screen.getByRole("button", { name: "Spend one Superiority Dice use" })).toBeVisible();
     },
   );
+});
+
+// catalog-resource-costs 04 (design §§3–4): held maneuvers are real features that borrow Combat Superiority's pool by its ID.
+describe("Held maneuvers paying Superiority Dice", () => {
+  const fighter = "fighter" as PcClassId;
+  const dice = "pool-dice" as PcManualPoolId;
+  const own = "pool-own" as PcManualPoolId;
+  const provider: PcFeature = {
+    id: "combat" as PcFeatureId, name: "Combat Superiority", category: "subclass", classId: fighter, level: 3, poolIds: [dice],
+    source: { name: "Combat Superiority", catalogId: 4001 }, paragraphs: ["You learn maneuvers."], choices: [],
+  };
+  const maneuver = (id: string, name: string, catalogId: number): PcFeature => ({
+    id: id as PcFeatureId, name, category: "class", classId: fighter, level: 3, poolIds: [dice], choices: [], paragraphs: [`${name} rules.`],
+    source: { name, catalogId, applied: ["consumes.superiority-dice"] },
+  });
+  const ambush = maneuver("ambush", "Ambush", 4002);
+  const trip = maneuver("trip", "Trip Attack", 4003);
+  // 03-R1: a feat that kept a one-die cost from an earlier draft has no class owner, so the server never links it.
+  const lucky: PcFeature = { id: "lucky" as PcFeatureId, name: "Lucky Step", category: "feat", level: 3, choices: [], paragraphs: ["Step."], source: { name: "Lucky Step", catalogId: 4004 } };
+  const breath: PcFeature = { id: "breath" as PcFeatureId, name: "Second Breath", category: "other", poolIds: [own], choices: [], paragraphs: ["Breathe."], source: { name: "Custom" } };
+  const pools: PcPoolDefinition[] = [
+    { id: dice, label: "Superiority Dice", resourceKey: "superiority-dice", capacity: 0, source: provider.source,
+      scaling: { kind: "fixed", amount: 4, classId: fighter }, recovery: [{ on: "short", kind: "all" }] },
+    { id: own, label: "Second Breath", capacity: 1, source: { name: "Custom" }, recovery: [{ on: "short", kind: "all" }] },
+  ];
+  const brakka = { ...reprojectSheet(emptyCaster, { build: {
+    ...emptyCaster.build, startingClassId: fighter, features: [provider, ambush, trip, lucky, breath], pools,
+    classes: [{ id: fighter, origin: { name: "Fighter", catalogId: 4000, choices: [] }, level: 3, hitDie: 10 }],
+    levels: Array.from({ length: 3 }, (_, index) => ({ level: index + 1, classId: fighter, spells: [] })),
+  } }), featureCatalog: { 4002: { kind: "optionalFeature", family: "maneuver", origin: "imported" }, 4003: { kind: "optionalFeature", family: "maneuver", origin: "imported" } } } as PcSheet;
+  const counts = () => within(acquiredList()).getAllByLabelText(/^Superiority Dice: \d of 4 uses$/).map(node => node.getAttribute("aria-label"));
+
+  test("one press on a held maneuver spends one die by the shared pool's ID, and every holder reads the new count", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderFeatures({}, brakka);
+    expect(rowNames(featureGroup("Combat maneuvers"))).toEqual(["Ambush", "Trip Attack"]);
+    expect(counts()).toEqual(Array(3).fill("Superiority Dice: 4 of 4 uses"));
+    await openFullFeature(user, "Ambush");
+    await user.click(screen.getByRole("button", { name: "Spend one Superiority Dice use" }));
+    expect(recorder.runs).toEqual([{ kind: "spendPool", poolId: dice, amount: 1, expected: { build: brakka.revisions.build, play: brakka.revisions.play } }]);
+    expect(await screen.findByRole("status", { name: "Superiority Dice remaining" })).toHaveTextContent("3 / 4");
+    await user.click(screen.getByRole("button", { name: /^Back/ }));
+    expect(counts()).toEqual(Array(3).fill("Superiority Dice: 3 of 4 uses"));
+    expect(within(acquiredList()).getByLabelText("Second Breath: 1 of 1 uses")).toBeVisible();
+  });
+
+  test("a feat holding a cost without a class owner shows no dice and no spend control", async () => {
+    const user = userEvent.setup();
+    renderFeatures({}, brakka);
+    const row = within(acquiredList()).getByRole("button", { name: "Lucky Step" }).closest("li")!;
+    expect(within(row).queryByLabelText(/Superiority Dice/)).toBeNull();
+    await openFullFeature(user, "Lucky Step");
+    expect(screen.queryByRole("button", { name: /^Spend one/ })).toBeNull();
+  });
+
+  test("Stop tracking on Ambush in Edit feature sends only its unlink: the pool, Trip Attack, the provider and the own counter stay", async () => {
+    const user = userEvent.setup();
+    const spent = reprojectSheet(brakka, { play: { ...brakka.play, spent: { [dice]: 1, [own]: 1 } } });
+    const { recorder } = renderFeatures({ focus: { featureId: ambush.id } }, { ...spent, featureCatalog: brakka.featureCatalog });
+    await user.click(screen.getByRole("button", { name: "Edit feature" }));
+    const uses = screen.getByRole("group", { name: "Superiority Dice uses" });
+    expect(uses).toHaveTextContent("shared with Combat Superiority, Trip Attack");
+    await user.click(within(uses).getByRole("checkbox", { name: "Track uses" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(recorder.saves).toHaveLength(1);
+    const { build } = recorder.saves[0];
+    expect(build.pools).toEqual(spent.build.pools);
+    expect(build.features).toEqual(spent.build.features.map(feature => feature.id === ambush.id ? { ...feature, poolIds: [] } : feature));
+    expect(recorder.runs).toEqual([]);
+  });
+
+  test("Stop tracking on Combat Superiority sends the pool for its borrowers; after the server retires it no maneuver shows dice", async () => {
+    const user = userEvent.setup();
+    // The server's reconcile of the save (pcSheetService runs the same shared step), so the reader shows the authoritative reply.
+    const saveBuild = (change: PcBuildChange, current: PcSheet) =>
+      saveLocally(current, { ...change, build: detachRemovedClasses(current.build, change.build, current.entity) });
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog().adapter}><FeaturesTab layout="wide" focus={{ featureId: provider.id }} /></PcCatalogAdapterContext.Provider>,
+      { sheet: brakka, saveBuild },
+    );
+    await user.click(screen.getByRole("button", { name: "Edit feature" }));
+    await user.click(within(screen.getByRole("group", { name: "Superiority Dice uses" })).getByRole("checkbox", { name: "Track uses" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const [sent] = recorder.saves;
+    expect(sent.build.features.find(feature => feature.id === provider.id)?.poolIds).toEqual([]);
+    expect(sent.build.pools).toEqual(brakka.build.pools);
+    await user.click(await screen.findByRole("button", { name: /^Back/ }));
+    expect(within(acquiredList()).queryAllByLabelText(/^Superiority Dice/)).toEqual([]);
+    expect(within(acquiredList()).getByLabelText("Second Breath: 1 of 1 uses")).toBeVisible();
+  });
+
+  test.todo("04-G1: Configure uses on Combat Superiority says the dice stay with Ambush and Trip Attack if it stops tracking them, but the server retires the pool and their links");
 });

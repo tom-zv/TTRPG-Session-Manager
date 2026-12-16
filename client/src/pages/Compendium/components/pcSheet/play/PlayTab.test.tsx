@@ -3,10 +3,10 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcCommandOutcome } from "../adapter.js";
-import { NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
+import { emptyCaster, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { applyLocally, deferred, renderSheet } from "../testSupport/renderSheet.js";
 import { http } from "msw";
-import type { PcAttackId } from "shared/DTO/pcSheets/types.js";
+import type { PcAttackId, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -749,4 +749,84 @@ test("pressing Damage without an amount moves to the amount and sends nothing", 
   await user.click(screen.getByRole("button", { name: "Damage" }));
   expect(screen.getByLabelText("Amount")).toHaveFocus();
   expect(recorder.runs).toEqual([]);
+});
+
+// catalog-resource-costs 04 (design §4.1, §4.5): Ambush, a held maneuver the player timed as a reaction, pays one die from
+// Combat Superiority's pool by its ID. One counter per pool, and a refused press is never sent again.
+describe("A maneuver paying Superiority Dice", () => {
+  const fighter = "fighter" as PcClassId;
+  const dice = "pool-dice" as PcManualPoolId;
+  const own = "pool-own" as PcManualPoolId;
+  const provider: PcFeature = {
+    id: "combat" as PcFeatureId, name: "Combat Superiority", category: "subclass", classId: fighter, level: 3, poolIds: [dice],
+    source: { name: "Combat Superiority", catalogId: 4001 }, paragraphs: ["You learn maneuvers."], choices: [],
+  };
+  const maneuver = (id: string, name: string, patch: Partial<PcFeature> = {}): PcFeature => ({
+    id: id as PcFeatureId, name, category: "class", classId: fighter, level: 3, poolIds: [dice], choices: [], paragraphs: [`${name} rules.`],
+    source: { name, catalogId: id === "ambush" ? 4002 : 4003, applied: ["consumes.superiority-dice"] }, ...patch,
+  });
+  const ambush = maneuver("ambush", "Ambush", { timing: "reaction" });
+  const breath: PcFeature = { id: "breath" as PcFeatureId, name: "Second Breath", category: "other", poolIds: [own], choices: [], paragraphs: ["Breathe."], source: { name: "Custom" } };
+  const brakka = reprojectSheet(emptyCaster, { build: {
+    ...emptyCaster.build, startingClassId: fighter, features: [provider, ambush, maneuver("trip", "Trip Attack"), breath],
+    classes: [{ id: fighter, origin: { name: "Fighter", catalogId: 4000, choices: [] }, level: 3, hitDie: 10 }],
+    levels: Array.from({ length: 3 }, (_, index) => ({ level: index + 1, classId: fighter, spells: [] })),
+    pools: [
+      { id: dice, label: "Superiority Dice", resourceKey: "superiority-dice", capacity: 0, source: provider.source,
+        scaling: { kind: "fixed", amount: 4, classId: fighter }, recovery: [{ on: "short", kind: "all" }] },
+      { id: own, label: "Second Breath", capacity: 1, source: { name: "Custom" }, recovery: [{ on: "short", kind: "all" }] },
+    ],
+  } });
+  const actions = () => within(region("Actions"));
+  const limited = () => within(region("Limited uses"));
+  const ambushRow = () => within(actions().getByRole("button", { name: "Ambush" }).closest("li") as HTMLElement);
+  const expected = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: sheet.revisions.play });
+
+  test("one pip press on Ambush is one spend of the pool's ID; Limited uses counts the pool only once Ambush is hidden", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: brakka });
+    expect(limited().queryByText("Superiority Dice")).not.toBeInTheDocument();
+    expect(limited().getByText("Second Breath")).toBeInTheDocument();
+    await user.click(ambushRow().getByRole("button", { name: "Spend one Superiority Dice use (pip 1)" }));
+    expect(recorder.runs).toEqual([{ kind: "spendPool", poolId: dice, amount: 1, expected: expected(brakka) }]);
+    await waitFor(() => expect(ambushRow().getByRole("status", { name: "Superiority Dice remaining" })).toHaveTextContent("3 / 4"));
+
+    // The preview's counter reads the same pool.
+    await user.click(ambushRow().getByRole("button", { name: "Ambush" }));
+    expect(within(screen.getByRole("dialog", { name: "Ambush" })).getByRole("status", { name: "Superiority Dice remaining" })).toHaveTextContent("3 / 4");
+    await user.keyboard("{Escape}");
+
+    // Hidden from Actions, Ambush gives its counter back to Limited uses, at the same count.
+    await user.click(screen.getByRole("button", { name: "Choose actions for Play" }));
+    const chooser = within(screen.getByRole("dialog", { name: "Choose actions for Play" }));
+    await user.click(chooser.getByRole("checkbox", { name: /Ambush/ }));
+    await user.click(chooser.getByRole("button", { name: /^(Save|Done|Apply)/ }));
+    await waitFor(() => expect(limited().getByRole("status", { name: "Superiority Dice remaining" })).toHaveTextContent("3 / 4"));
+    expect(recorder.runs).toHaveLength(1);
+  });
+
+  test("a press refused because Ambush was unlinked elsewhere is not sent again, and at zero no spend is offered", async () => {
+    const user = userEvent.setup();
+    const empty = reprojectSheet(brakka, { play: { ...brakka.play, spent: { [dice]: 3 } } });
+    const unlinked = reprojectSheet(empty, {
+      build: { ...empty.build, features: empty.build.features.map(feature => feature.id === ambush.id ? { ...feature, poolIds: [] } : feature) },
+      revisions: { ...empty.revisions, build: empty.revisions.build + 1 },
+    });
+    const view = renderSheet(<PlayTab layout="wide" />, {
+      sheet: empty, run: () => ({ kind: "conflict", sheet: unlinked, reason: "The character has changed." }),
+    });
+    const { recorder } = view;
+    await user.click(ambushRow().getByRole("button", { name: "Spend one Superiority Dice use (pip 1)" }));
+    expect(recorder.runs).toEqual([{ kind: "spendPool", poolId: dice, amount: 1, expected: expected(empty) }]);
+    // The reply's sheet replaces the prediction: Ambush no longer pays, the pool is counted in Limited uses at one, nothing was resent.
+    await waitFor(() => expect(limited().getByRole("status", { name: "Superiority Dice remaining" })).toHaveTextContent("1 / 4"));
+    expect(ambushRow().queryByRole("group", { name: "Superiority Dice" })).not.toBeInTheDocument();
+    expect(recorder.runs).toHaveLength(1);
+    view.unmount();
+
+    renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(brakka, { play: { ...brakka.play, spent: { [dice]: 4 } } }) });
+    expect(ambushRow().getByRole("status", { name: "Superiority Dice remaining" })).toHaveTextContent("0 / 4");
+    expect(ambushRow().queryByRole("button", { name: /^Spend one Superiority Dice use/ })).not.toBeInTheDocument();
+    expect(ambushRow().getAllByRole("button", { name: /^Restore one Superiority Dice use/ })).toHaveLength(4);
+  });
 });
