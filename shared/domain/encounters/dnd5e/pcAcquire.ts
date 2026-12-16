@@ -6,7 +6,7 @@ import type {
   PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcPoolId, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { PC_SPELL_MARK, PC_SPELL_POOL, pcFixedSpell, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
+import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookRankFits, pcFixedSpell, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { pcVitalEffects } from "./pcVitals.js";
@@ -568,7 +568,7 @@ const ownSource = (option: PcCatalogOptionDetail, owner: PcOriginRef | undefined
  * The spell sources that hold a class's own spells. Without a linked one, that is the source made
  * before class links existed or left by a removed class, which is linked once the plan is applied.
  */
-function classSources(build: PcBuild, entry: PcClass): PcSpellSource[] {
+export function pcClassSpellSources(build: PcBuild, entry: PcClass): PcSpellSource[] {
   const linked = build.spellSources.filter(source => source.classId === entry.id && !source.featureId);
   if (linked.length > 0) return linked;
   const unlinked = build.spellSources.find(({ classId, featureId, origin }) => classId === undefined && featureId === undefined
@@ -1495,6 +1495,8 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
       const record = grant.line === "fixed" || grant.line === "level";
       const reached = grant.line === "level" || grant.level <= (grant.classLevel ? entry?.level ?? 0 : total);
       const fits = spell && reached
+        && (grant.line !== "book" || !before?.classes.some(old => old.id === classId && old.origin.catalogId !== entry?.origin.catalogId
+          && pcSpellMarks(old.subclass).some(mark => mark.id === grant.id)))
         && (!record || next.levels?.some(row => row.classId === classId && row.spells.includes(spell.spellId!)))
         && (grant.line !== "fixed" || (entry && pcFixedSpell(entry, spell)))
         && (!grant.branch || selections.some(answer => pcSpellKey(answer.key, answer.selections[0]?.key) === grant.branch))
@@ -2014,7 +2016,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   }
 
   const withClass = castsWithClass(option, entry);
-  const sources = withClass ? classSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
+  const sources = withClass ? pcClassSpellSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
   // Number repeated grants within a package before filtering by level, so reaching a
   // second copy cannot change the identity of one already held.
   const repeats = new Map<string, Set<string>>();
@@ -2053,7 +2055,11 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       ...(group?.branch ? { branch: group.branch } : {}), ...(ability ? { ability } : {}),
     };
     const line = spellLine(`${option.id}:spell:${detail}`, grant);
-    const present = marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
+    const book = isPcBookChoice(option.choices.find(choice => choice.key === spell.choice));
+    const present = book
+      ? marks.some(mark => mark.line === "book" && mark.choice === pcSpellKey(spell.choice)
+        && sources.some(source => source.spells.some(entry => entry.id === mark.id && entry.spellId === spell.spellId)))
+      : marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
       || (!offer.spellGrant && sources.some(source => source.spells.some(known =>
         spell.spellId !== undefined && known.spellId !== undefined ? known.spellId === spell.spellId
           : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))));
@@ -2446,7 +2452,7 @@ export function applyAcquireLines(
   const ensureSource = (): PcSpellSourceId => {
     const entry = classEntry();
     const withClass = castsWithClass(option, entry);
-    const [existing] = withClass ? classSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
+    const [existing] = withClass ? pcClassSpellSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
     if (existing) {
       if (withClass && existing.classId === undefined) {
         build = { ...build, spellSources: replaceWhere(build.spellSources, source => source === existing, source => ({ ...source, classId })) };
@@ -2458,7 +2464,8 @@ export function applyAcquireLines(
     const featureId = withClass ? undefined : ownerFeature(build, owner)?.id;
     // A class feature's spells go to the class's source, which is named after the class. The class's marks and answers
     // stay on the class alone: a copy here would be read past the class's redaction (10cut-A2).
-    const origin = withClass && !isPcOriginKind(option.kind) ? { ...entry.origin, applied: undefined, choices: undefined } : pcCatalogOrigin(option);
+    const origin = withClass && (!isPcOriginKind(option.kind) || option.choices.some(isPcBookChoice))
+      ? { ...entry.origin, applied: undefined, choices: undefined } : pcCatalogOrigin(option);
     build = { ...build, spellSources: [...build.spellSources, {
       id, origin, ...(withClass ? { classId } : {}), ...(featureId ? { featureId } : {}), ...(ability ? { ability } : {}), spells: [],
     }] };
@@ -2578,8 +2585,10 @@ export function applyAcquireLines(
         const source = build.spellSources.find(entry => entry.id === sourceId);
         const entry = classEntry();
         if (!owner || !source) break;
-        const line = spellLine(key, apply.spell);
-        const added = grantedSpell({ ...spell, id: data.newId("spell") as PcSpellId }, apply.spell, source, entry);
+        const book = isPcBookChoice(option.choices.find(choice => choice.key === apply.spell.choice));
+        const line = book ? "book" : spellLine(key, apply.spell);
+        const copy = { ...spell, id: data.newId("spell") as PcSpellId };
+        const added: PcSpell = book ? { ...copy, availability: "preparable", inSpellbook: true } : grantedSpell(copy, apply.spell, source, entry);
         const pool = pcSpellPool(owner, pcCatalogOrigin(option), added, line, apply.spell);
         if (pool) {
           build = pcWithSpellPool(build, pool);
@@ -2588,7 +2597,9 @@ export function applyAcquireLines(
         const basis = apply.spell.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
         const mark = pcSpellMark(added.id, line, apply.spell.level, basis, apply.spell.choice, apply.spell.branch);
         build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...origin.applied ?? [], mark] }));
-        build = { ...build, spellSources: replaceWhere(build.spellSources, entry => entry.id === sourceId, entry => ({ ...entry, spells: [...entry.spells, added] })) };
+        build = { ...build, spellSources: replaceWhere(build.spellSources, entry => entry.id === sourceId, entry => ({
+          ...entry, ...(book ? { ritualFromSpellbook: true } : {}), spells: [...entry.spells, added],
+        })) };
         break;
       }
       case "pool": {
@@ -2713,6 +2724,13 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
     const spells = source.spells.map(spell => {
       const mark = marks.find(candidate => candidate.id === spell.id);
       if (!mark || mark.line === "level" || mark.line === "fixed") return spell;
+      if (mark.line === "book") {
+        const choice = option.choices.find(candidate => pcSpellKey(candidate.key) === mark.choice);
+        if (entry && isPcBookChoice(choice) && pcBookRankFits(entry, choice, spell.level)) {
+          retained.set(mark.mark, pcSpellMark(spell.id, "book", choice.level, "classLevel", choice.key));
+        }
+        return spell;
+      }
       const offer = offers.get(mark.line);
       if (!offer) return spell;
       const basis = offer.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");

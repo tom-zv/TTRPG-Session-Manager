@@ -1,4 +1,4 @@
-import type { PcCatalogBranch, PcCatalogSpellGrant, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogBranch, PcCatalogChoice, PcCatalogSpellGrant, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type {
   PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellId,
@@ -7,6 +7,16 @@ import { classCasting } from "./pcClassRules.js";
 
 export type PcGrantSpell = Extract<PcBuildPatch, { kind: "spell" }>["spell"];
 type Grant = Pick<PcCatalogSuggestion, "spellGrant" | "level" | "mode">;
+
+export type PcBookChoice = Extract<PcCatalogChoice, { kind: "spell" }> & { destination: "book"; level: number };
+export const isPcBookChoice = (choice: PcCatalogChoice | undefined): choice is PcBookChoice =>
+  choice?.kind === "spell" && choice.destination === "book" && choice.level !== undefined;
+
+/** A late answer uses the class's own slots at the award, even on a multiclass character. */
+export function pcBookRankFits(entry: PcClass, choice: PcBookChoice, rank: number): boolean {
+  const casting = classCasting({ ...entry, level: choice.level });
+  return entry.level >= choice.level && !!casting.book && rank >= 1 && rank <= casting.maxSpellLevel;
+}
 
 // Keep even a 128-character owner ID and arbitrary group/choice labels within local ID and mark limits.
 export function pcSpellKey(...parts: unknown[]): string {

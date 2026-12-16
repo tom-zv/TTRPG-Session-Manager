@@ -10,7 +10,7 @@ import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e
 import { buildSpellLookup, resolveSpell, spellKey } from "shared/domain/dnd5e/spell.js";
 import {
   PC_AWARD_MARK, PC_CLAIM_MARK, PC_REPLACED_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
-  pcAcquireOwner, pcBackgroundCustomTakes, pcClaimedTraining, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
+  pcAcquireOwner, pcBackgroundCustomTakes, pcClaimedTraining, pcClassSpellSources, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
   pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcSiblingNamedSpells, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
   pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
   pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
@@ -19,7 +19,7 @@ import {
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { PC_SPELL_POOL, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { PC_SPELL_POOL, isPcBookChoice, pcBookRankFits, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryAnswer, isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds, pcWithMasteryMarks } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import {
@@ -48,6 +48,7 @@ function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"]
   const tagged = (type: string) => new Set(found.tags.filter(tag => tag.tag_type === type).map(tag => lower(tag.tag)));
   const { spell } = found;
   if (filter.levels?.length && !filter.levels.includes(spell.level)) return false;
+  if (filter.schools?.length && !filter.schools.some(school => school === spell.school)) return false;
   if (filter.classes?.length && !filter.classes.some(name => tagged("class").has(lower(name)))) return false;
   if (filter.sources?.length && !filter.sources.some(source => lower(source) === lower(spell.source))) return false;
   if (filter.damageTypes?.length && !filter.damageTypes.some(type => tagged("damage").has(lower(type)))) return false;
@@ -544,12 +545,41 @@ export class BuildResolver {
     return pcOtherGrants(build, new Map(read.flatMap(([id, option]) => option ? [[id, option] as const] : [])));
   }
 
+  /** The ordinary draft already carries its level picks on the class source. Only a replay
+   * of this award's own local copy may name a spell already there. */
+  private checkBookPicks(
+    option: PcCatalogOptionDetail, entry: PcClass, build: PcBuild, answers: PcFeatureChoice[], added: PcAcquireLine[], path: string,
+  ) {
+    const sources = pcClassSpellSources(build, entry);
+    const [source] = sources;
+    const held = this.stored && pcClassSpellSources(this.stored, entry)[0];
+    const marks = pcSpellMarks(entry.subclass);
+    const taken = new Set([...held?.spells ?? [], ...source?.spells ?? []].map(spell => spell.spellId));
+    for (const [index, answer] of answers.entries()) {
+      if (!isPcBookChoice(pcChoiceDefinition(option, answer.key))) continue;
+      for (const [at, pick] of answer.selections.entries()) {
+        const field = `${path}.selections.${index}.selections.${at}.spellId`;
+        if (marks.some(mark => mark.line === "book" && mark.choice === pcSpellKey(answer.key)
+          && source?.spells.some(spell => spell.id === mark.id && spell.spellId === pick.spellId))) continue;
+        if (sources.length > 1 || (held && source?.id !== held.id) || (source && source.origin.catalogId !== entry.origin.catalogId)) {
+          throw buildIssue(field, "Choose spells on the class's own source.");
+        }
+        if (taken.has(pick.spellId)) throw buildIssue(field, "This spell is already in the book. Choose another.");
+        if (!added.some(({ apply }) => apply?.kind === "spell" && apply.spell.choice === answer.key && apply.spell.spellId === pick.spellId)) {
+          throw buildIssue(field, "Confirm the spellbook addition with its answer.");
+        }
+        taken.add(pick.spellId);
+      }
+    }
+  }
+
   /**
    * One new or changed answer against the option's current choice definition. `owner`: the option the choice is
    * on, whose outright grants its progression picks cannot take again (`pcProgressionGrantIds`).
    */
   private async choice(
     definition: PcCatalogChoice, choice: PcFeatureChoice, stored: PcFeatureChoice | undefined, at: string, owner: PcCatalogOptionDetail,
+    entry?: PcClass,
   ): Promise<PcFeatureChoice> {
     const issue = (path: string, message: string) => buildIssue(`${at}.${path}`, message);
     // A selection the character already holds keeps its acquired snapshot.
@@ -611,6 +641,14 @@ export class BuildResolver {
           const found = selection.spellId === undefined || selection.catalogId !== undefined || selection.weight !== undefined ? null
             : await fetchSpellById(this.connection, selection.spellId, { isGm: false, campaignId: this.viewer.campaignId });
           if (!found || !spellFits(definition.filter, found)) throw issue(`selections.${s}.spellId`, "The spell is not available.");
+          if (isPcBookChoice(definition)) {
+            const list = entry?.origin.catalogId;
+            if (!entry || !list || entry.subclass?.catalogId !== owner.id || owner.parent?.id !== list
+              || !pcBookRankFits(entry, definition, found.spell.level)
+              || !(await fetchListOptionIds(this.connection, { isGm: false, campaignId: this.viewer.campaignId }, { spellId: found.spell.id })).includes(list)) {
+              throw issue(`selections.${s}.spellId`, "The spell is not available for this class award.");
+            }
+          }
           if (pcSiblingNamedSpells(owner, definition).has(found.spell.name.toLowerCase())) {
             throw issue(`selections.${s}.spellId`, `${owner.name} grants ${found.spell.name} in its other package: choose a different spell.`);
           }
@@ -655,7 +693,7 @@ export class BuildResolver {
   }
 
   private async choices(
-    detail: PcCatalogOptionDetail, choices: PcFeatureChoice[], stored: PcFeatureChoice[], path: string,
+    detail: PcCatalogOptionDetail, choices: PcFeatureChoice[], stored: PcFeatureChoice[], path: string, entry?: PcClass,
   ): Promise<PcFeatureChoice[]> {
     const resolved: PcFeatureChoice[] = [];
     for (const [index, choice] of choices.entries()) {
@@ -671,7 +709,7 @@ export class BuildResolver {
       if (!definition) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
       const keys = choice.selections.map(selection => selection.key);
       if (new Set(keys).size !== keys.length) throw buildIssue(`${at}.selections`, "A selection is repeated.");
-      resolved.push(await this.choice(definition, choice, previous, at, detail));
+      resolved.push(await this.choice(definition, choice, previous, at, detail, entry));
     }
     return resolved;
   }
@@ -721,7 +759,7 @@ export class BuildResolver {
    * the moment cannot be judged, so it stays. `dropped`: each answer's picks that went.
    */
   async fitChoices(
-    detail: PcCatalogOptionDetail, stored: PcFeatureChoice[],
+    detail: PcCatalogOptionDetail, stored: PcFeatureChoice[], entry?: PcClass,
   ): Promise<{ choices: PcFeatureChoice[]; issues: PcFieldIssue[]; dropped: PcFeatureChoice[] }> {
     const choices: PcFeatureChoice[] = [];
     const issues: PcFieldIssue[] = [];
@@ -749,7 +787,7 @@ export class BuildResolver {
       const inactive = branch && pcSelectedBranches(detail, stored).get(branch.groupId) !== branch.alternativeId;
       const fit = async (selections: PcFeatureChoiceSelection[]) => {
         try {
-          await this.choice(definition!, { ...choice, selections }, undefined, choice.key, detail);
+          await this.choice(definition!, { ...choice, selections }, undefined, choice.key, detail, entry);
           return true;
         } catch (error) {
           if (!(error instanceof ValidationError)) throw error;
@@ -979,7 +1017,7 @@ export class BuildResolver {
       const feature = build.features.find(candidate => `feature:${candidate.id}` === owner);
       const stored = feature?.choices ?? (isPcBuildOriginRef(owner) ? pcOriginAt(build, owner)?.choices : undefined) ?? [];
       // A stored pick sent back in the redacted form this viewer reads keeps its stored link.
-      selections = await this.choices(option, this.restoreChoices(request.selections, stored), stored, path ? `${path}.selections` : "selections");
+      selections = await this.choices(option, this.restoreChoices(request.selections, stored), stored, path ? `${path}.selections` : "selections", entry);
       // An answer belongs to the package its group selects, as merged with the stored answers: a pick of another is refused (14b).
       const selected = pcSelectedBranches(option, selections, stored);
       const stray = selections.findIndex(answer => {
@@ -1086,6 +1124,10 @@ export class BuildResolver {
     }
 
     const added = lines.filter(line => confirmed.has(line.key) && !line.alreadyPresent);
+    if (entry && selections && option.choices.some(isPcBookChoice)) {
+      if (featureId) throw issue("featureId", "Choose the subclass on its class.");
+      this.checkBookPicks(option, entry, build, selections, added, path);
+    }
     if (added.some(line => line.kind === "spell" || line.kind === "spellSource")) {
       const feature = build.features.find(candidate => `feature:${candidate.id}` === owner);
       if (feature?.classId && classId && feature.classId !== classId) throw issue("classId", "Choose the feature's owning class.");

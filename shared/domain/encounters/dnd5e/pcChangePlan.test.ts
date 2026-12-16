@@ -15,7 +15,7 @@ import {
 } from "./pcChangePlan.js";
 import { pcTotalLevel } from "./pcLevels.js";
 import { pcTrainingKey } from "./pcTraining.js";
-import { pcExcessPreparations } from "./pcSpellGrants.js";
+import { pcExcessPreparations, pcSpellMark } from "./pcSpellGrants.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects } from "./pcVitals.js";
 import { pcFeatureDice } from "./pcFeatureDice.js";
@@ -94,6 +94,30 @@ function stoneboundTamsin(): State {
   const build = { ...withClass.build, classes: withClass.build.classes.map(entry => ({ ...entry, subclass: pcBuildOrigin(stonebound) })) };
   return acquire(stonebound, { ...withClass, build }, { classId: RG });
 }
+
+test("Undo uses accepted school award levels even after the catalog question changes, leaving the earlier and copied spells prepared", () => {
+  const spell = (name: string, spellId: number) => ({
+    id: name as PcSpellId, name, spellId, level: 1, availability: "preparable" as const, inSpellbook: true,
+  });
+  const early = spell("First", 17);
+  const late = spell("Second", 18);
+  const copy = spell("Copy", 18);
+  const answers = [early, late].map((row, index) => ({
+    key: `savant-${3 + index * 2}`, selections: [{ key: "pick-1", label: row.name, spellId: row.spellId }],
+  }));
+  const subclass = { ...pcBuildOrigin(stonebound), choices: answers, applied: [
+    pcSpellMark(early.id, "book", 3, "classLevel", answers[0].key), pcSpellMark(late.id, "book", 5, "classLevel", answers[1].key),
+  ] };
+  const build = withClasses([{ id: RG, origin: pcBuildOrigin(runeguard), subclass, level: 5, hitDie: 8 }], {
+    spellSources: [{ id: "book" as PcSpellSourceId, classId: RG, origin: pcCatalogOrigin(runeguard), spells: [early, late, copy] }],
+  });
+  const play = { ...initialPcPlayState(), preparedSpellIds: [early.id, late.id, copy.id] };
+  const undo = resolveChangePlan({ build, entity: ENTITY, play }, { kind: "removeLevels", fromLevel: 5 }, CATALOG);
+  expect(undo.build.classes[0].subclass?.choices).toEqual([answers[0]]);
+  expect(undo.build.spellSources[0].spells).toEqual([early, copy]);
+  expect(undo.drops.preparedSpellIds).toEqual([late.id]);
+  expect(undo.removes.filter(row => row.what === "spell")).toMatchObject([{ id: late.id }]);
+});
 
 // ─── Reading results ──────────────────────────────────────────────────────────
 

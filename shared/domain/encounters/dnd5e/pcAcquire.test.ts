@@ -2439,6 +2439,34 @@ describe("initiative, Jack of All Trades and movement go with their accepted own
   });
 });
 
+describe("school spells belong to the class book", () => {
+  const mage = option(710, "class", "Mage", { metadata: { spellcasting: {
+    progression: "full", preparation: "prepared", ability: "int", bookByLevel: [6, 2, 2], countByLevel: [4, 5, 6],
+  } } });
+  const evoker = option(711, "subclass", "Evoker", { parent: mage, choices: [{
+    kind: "spell", destination: "book", key: "savant-3", label: "Evocation Savant", level: 3, count: 2,
+    filter: { levels: [1, 2], classes: ["Wizard"], schools: ["evocation"] },
+  }] });
+  const selections = [{ key: "savant-3", selections: [{ key: "pick-1", spellId: 12, label: "Thunderwave" }] }];
+  const context = { classId: ID, selections };
+  const entry = classOf({ origin: pcBuildOrigin(mage), subclass: { ...pcBuildOrigin(evoker), choices: selections }, rules: mage.metadata });
+
+  test("the first award can start a copied class's book and replay or refresh without learning or preparing the spell", () => {
+    const taken = acquire(evoker, withClass(entry), context).build;
+    expect(taken.spellSources).toMatchObject([{ classId: ID, origin: { catalogId: mage.id }, ritualFromSpellbook: true,
+      spells: [{ name: "Thunderwave", spellId: 12, availability: "preparable", inSpellbook: true }] }]);
+    expect(taken.spellSources[0].featureId).toBeUndefined();
+    expect(taken.spellSources[0].origin.choices).toBeUndefined();
+    expect(calculatePcSheet(entity, taken, initialPcPlayState()).spells).toMatchObject([{ prepared: false, canPrepare: true }]);
+    expect(fresh(evoker, taken, context)).toMatchObject([{ label: "Evocation Savant", level: 3, unticked: "choice" }]);
+    expect(acquire(evoker, taken, context).build.spellSources).toEqual(taken.spellSources);
+    expect(refreshPcOrigin(taken, `subclass:${ID}`, evoker)?.spellSources).toEqual(taken.spellSources);
+    const withdrawn = refreshPcOrigin(taken, `subclass:${ID}`, { ...evoker, choices: [] });
+    expect(withdrawn?.spellSources[0].spells).toEqual([]);
+    expect(withdrawn?.classes[0].subclass?.choices).toEqual([]);
+  });
+});
+
 describe("spell packages and their daily allowances", () => {
   const daily = { uses: 1, per: "group", recovery: "long" } as const;
   const spellGrant = { groupId: "drow", levelBasis: "characterLevel", daily, withSlot: false } as const;

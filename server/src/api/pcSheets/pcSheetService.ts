@@ -417,7 +417,8 @@ async function refreshOrigin(
     const stored = feature?.choices ?? (isPcBuildOriginRef(command.originRef) ? held?.choices : undefined);
     const judged = stored?.map(choice => ({ ...choice, selections: choice.selections.filter(selection => !now.some(pick => pick.selection === selection)) }))
       .filter((choice, index) => choice.selections.length > 0 || stored[index].selections.length === 0);
-    const fitted = option && judged ? await resolver.fitChoices(option, judged) : undefined;
+    const entry = kind === "subclass" ? build?.classes.find(candidate => candidate.id === id) : undefined;
+    const fitted = option && judged ? await resolver.fitChoices(option, judged, entry) : undefined;
     const dropped = fitted?.dropped ?? [];
     const outcome = applyPcSheetCommand(projectPcSheet({
       entity, build, play: locked.row.play, currentHp: locked.currentHp,
