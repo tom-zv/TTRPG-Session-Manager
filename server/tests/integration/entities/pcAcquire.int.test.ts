@@ -4216,13 +4216,16 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
     const made = await setup();
     const plan = buildPcCatalogImportPlan({
       classFiles: [{ file: 'class/class-fighter.json', data: {
-        class: [{ name: 'Fighter', source: 'XPHB', edition: 'one', hd: { number: 1, faces: 10 }, classFeatures: [
-          'Action Surge|Fighter|XPHB|2', { classFeature: 'Fighter Subclass|Fighter|XPHB|3', gainSubclassFeature: true },
-          'Indomitable|Fighter|XPHB|9', 'Indomitable|Fighter|XPHB|13', 'Action Surge|Fighter|XPHB|17', 'Indomitable|Fighter|XPHB|17',
-        ] }],
+        class: [{ name: 'Fighter', source: 'XPHB', edition: 'one', hd: { number: 1, faces: 10 },
+          classTableGroups: [{ colLabels: ['Second Wind'], rows: Array.from({ length: 20 }, (_, i) => [i < 3 ? 2 : i < 9 ? 3 : 4]) }],
+          classFeatures: [
+            'Second Wind|Fighter|XPHB|1', 'Action Surge|Fighter|XPHB|2', { classFeature: 'Fighter Subclass|Fighter|XPHB|3', gainSubclassFeature: true },
+            'Indomitable|Fighter|XPHB|9', 'Indomitable|Fighter|XPHB|13', 'Action Surge|Fighter|XPHB|17', 'Indomitable|Fighter|XPHB|17',
+          ] }],
         subclass: [{ name: 'Battle Master', shortName: 'Battle Master', source: 'XPHB', className: 'Fighter', classSource: 'XPHB', edition: 'one',
           subclassFeatures: ['Battle Master|Fighter|XPHB|Battle Master|XPHB|3'] }],
         classFeature: [
+          fighterFeature('Second Wind', 1),
           ...[2, 17].map(level => fighterFeature('Action Surge', level)), ...[9, 13, 17].map(level => fighterFeature('Indomitable', level)),
           { ...fighterFeature('Fighter Subclass', 3), entries: ['Choose a subclass.'] },
         ],
@@ -4272,14 +4275,15 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
   });
   const expected = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: sheet.revisions.play });
 
-  test.each(['xphb', 'wow'] as const)('Brakka (XPHB) and Garona (WoW copy) at 13: one entry per base feature, the three pools, rests, and an unchanged save keeps marks and spends (%s)', async copy => {
+  test.each(['xphb', 'wow'] as const)('Brakka (XPHB) and Garona (WoW copy) at 13: one entry per base feature, the four pools, rests, and an unchanged save keeps marks and spends (%s)', async copy => {
     const made = await catalog();
     const { sheet, children: [, superiority] } = await fighterAt(made, copy, 13);
     const names = sheet.build.features.map(feature => feature.name);
     expect(names.filter(name => name === 'Action Surge')).toHaveLength(1);
     expect(names.filter(name => name === 'Indomitable')).toHaveLength(1);
     expect(counts(sheet)).toEqual([
-      ['action-surge', 'Action Surge', 1, 1], ['indomitable', 'Indomitable', 2, 2], ['superiority-dice', 'Superiority Dice', 5, 5],
+      ['action-surge', 'Action Surge', 1, 1], ['indomitable', 'Indomitable', 2, 2],
+      ['second-wind', 'Second Wind', 4, 4], ['superiority-dice', 'Superiority Dice', 5, 5],
     ]);
     for (const pool of sheet.build.pools) {
       expect(sheet.build.features.filter(feature => feature.poolIds?.includes(pool.id)).map(feature => feature.name)).toEqual([pool.label === 'Superiority Dice' ? 'Combat Superiority' : pool.label]);
@@ -4298,10 +4302,10 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
     expect(withManeuver.build.features.at(-1)?.source.applied ?? []).toEqual([]);
 
     for (const pool of withManeuver.build.pools) {
-      await made.command({ kind: 'spendPool', expected: expected(await made.read()), poolId: pool.id, amount: 1 }).expect(200);
+      await made.command({ kind: 'spendPool', expected: expected(await made.read()), poolId: pool.id, amount: pool.resourceKey === 'second-wind' ? 4 : 1 }).expect(200);
     }
     const spent = await made.read();
-    expect(counts(spent).map(row => row[3])).toEqual([0, 1, 4]);
+    expect(counts(spent).map(row => row[3])).toEqual([0, 1, 0, 4]);
     // An unchanged save, and one that drops or forges the dice mark, keep the stored marks and the spends.
     const forged = spent.build.features.map(feature => feature.id === dice.id
       ? { ...feature, source: { ...feature.source, applied: ['effect.dice=20d20'] } } : feature);
@@ -4314,9 +4318,9 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
     }
     await made.command({ kind: 'rest', expected: expected(await made.read()), rest: { kind: 'short', completed: true } }).expect(200);
     const short = await made.read();
-    expect(counts(short).map(row => row[3])).toEqual([1, 1, 5]);
+    expect(counts(short).map(row => row[3])).toEqual([1, 1, 1, 5]);
     await made.command({ kind: 'rest', expected: expected(short), rest: { kind: 'long', completed: true } }).expect(200);
-    expect(counts(await made.read()).map(row => row[3])).toEqual([1, 2, 5]);
+    expect(counts(await made.read()).map(row => row[3])).toEqual([1, 2, 4, 5]);
   });
 
   // 04-R1: Features → Add with the default "Its own class" sends the feature without a class, as the form does. The server
