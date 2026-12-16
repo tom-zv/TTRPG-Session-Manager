@@ -4246,7 +4246,7 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
       feats: { feat: [] }, backgrounds: { background: [] }, races: { race: [] },
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
     expect(plan.invalid).toEqual([]);
-    expect(plan.unsupported).toEqual([{ label: 'optionalFeature:trip attack|xphb', message: 'Unresolved resource "Superiority Die" stays manual.' }]);
+    expect(plan.unsupported).toEqual([]);
     expect((await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
     const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, import_key FROM pc_catalog_options');
     const byKey = (key: string) => made.detail(rows.find(row => row.import_key === key)!.id as number);
@@ -4291,15 +4291,16 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
     const dice = sheet.build.features.find(feature => feature.source.catalogId === superiority.id)!;
     expect(pcFeatureDice(dice, sheet.build.classes)).toEqual({ count: 5, faces: 10 });
 
-    // A maneuver added beside the pool stays unlinked (D6).
+    // The server records the imported cost even before sibling pools are linked.
     const trip = await made.byKey('optionalFeature:trip attack|xphb');
+    expect(trip.metadata.consumes).toEqual([{ resourceKey: 'superiority-dice', amount: 1 }]);
     const maneuver: PcFeature = { id: 'feature-trip' as PcFeatureId, name: trip.name, category: 'class', classId: ID, choices: [], paragraphs: [],
       source: { name: trip.name, catalogId: trip.id } };
     await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: [...sheet.build.features, maneuver] } }, made.owner.token).expect(200);
     const withManeuver = await made.read();
     expect(withManeuver.build.features.at(-1)).toMatchObject({ id: maneuver.id, source: { catalogId: trip.id } });
     expect(withManeuver.build.features.at(-1)?.poolIds ?? []).toEqual([]);
-    expect(withManeuver.build.features.at(-1)?.source.applied ?? []).toEqual([]);
+    expect(withManeuver.build.features.at(-1)?.source.applied).toEqual(['consumes.superiority-dice']);
 
     for (const pool of withManeuver.build.pools) {
       await made.command({ kind: 'spendPool', expected: expected(await made.read()), poolId: pool.id, amount: pool.resourceKey === 'second-wind' ? 4 : 1 }).expect(200);
