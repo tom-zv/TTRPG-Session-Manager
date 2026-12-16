@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -331,7 +331,9 @@ describe("a typed training answer on both editing routes", () => {
       const { recorder, unmount } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}>
         <AcquireOptionForm detail={kit} onDone={() => {}} onCancel={() => {}} />
       </PcCatalogAdapterContext.Provider>, { sheet: sheetWith([], []) });
-      await type(user, within(await screen.findByRole("form", { name: "Add Field Kit" })), pair.join("\n"));
+      const form = within(await screen.findByRole("form", { name: "Add Field Kit" }));
+      // Exercise key generation without scheduling hundreds of keystrokes for the long prefixes.
+      fireEvent.change(await form.findByRole("textbox", { name: "Name two tools." }), { target: { value: pair.join("\n") } });
       await user.click(screen.getByRole("button", { name: "Add to character" }));
       await waitFor(() => expect(recorder.saves).toHaveLength(1));
       const save = recorder.saves[0];
