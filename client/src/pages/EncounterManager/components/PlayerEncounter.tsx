@@ -40,7 +40,7 @@ const CampaignBoard: React.FC<{ campaign: CampaignDTO; pastEncounterId: number |
   if (!active && statsOpen) setStatsOpen(false);
 
   return (
-    <>
+    <div className={styles.campaignBoard}>
       <PastFightsMenu campaign={campaign} viewingId={pastEncounterId} onOpenStats={() => setStatsOpen(true)} />
       {pastEncounterId === null
         ? <CurrentBoard campaign={campaign} />
@@ -50,7 +50,7 @@ const CampaignBoard: React.FC<{ campaign: CampaignDTO; pastEncounterId: number |
           <CampaignStatsView campaignId={campaign.id} isGm={false} />
         </Dialog>
       )}
-    </>
+    </div>
   );
 };
 
@@ -161,7 +161,7 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
     <nav className={styles.pastFights} aria-label={`${campaign.name} encounters`}>
       {viewingId !== null && (
         <Link to={encounterPaths.campaign(campaign.id)} className={styles.backLink}>
-          ← Current encounter
+          ← Current<span className={styles.longLabel}> encounter</span>
         </Link>
       )}
       <button type="button" className={`btn btn-secondary btn-sm ${styles.toggle}`} onClick={onOpenStats}>

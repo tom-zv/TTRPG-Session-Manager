@@ -14,13 +14,28 @@ import layoutStyles from "../../shared/EncounterLayout.module.css";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
 import { DnD5eEntityCard } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { Group, Panel, Separator } from "react-resizable-panels";
+import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
+import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EntityPicker } from "../Shared/EntityPicker/EntityPicker.js";
 import { QuickSheetPanel } from "./QuickSheet/QuickSheetPanel.js";
-import { useLiveEncounterController, type LiveEncounterProps } from "./useLiveEncounterController.js";
+import { useLiveEncounterController, type LiveEncounterController, type LiveEncounterProps } from "./useLiveEncounterController.js";
 
 export const LiveEncounter: React.FC<LiveEncounterProps> = (props) => {
   const controller = useLiveEncounterController(props);
+  if (controller.isPlayerBoard && typeof window.matchMedia === "function") {
+    return <PlayerBoard controller={controller} />;
+  }
+  return <DesktopEncounter controller={controller} />;
+};
+
+function PlayerBoard({ controller }: { controller: LiveEncounterController }) {
+  return usePlayerLayoutMode() === "mobile"
+    ? <MobilePlayerEncounterView controller={controller} />
+    : <DesktopEncounter controller={controller} />;
+}
+
+const DesktopEncounter = ({ controller }: { controller: LiveEncounterController }) => {
   const {
     system, campaignId, encounterId, isGm, onExit, currentUser,
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,

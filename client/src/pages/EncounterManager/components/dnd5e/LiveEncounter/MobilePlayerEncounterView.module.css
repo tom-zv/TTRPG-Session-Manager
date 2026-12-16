@@ -1,0 +1,157 @@
+.workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.strip,
+.navigation,
+.toolbar,
+.summary {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  background: var(--bg-secondary);
+}
+
+.strip {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-raised);
+  justify-content: space-between;
+  border-block: 1px solid var(--border-color);
+}
+
+.strip > div {
+  min-width: 0;
+}
+
+.identity {
+  flex: 1 0 45%;
+  max-width: 100%;
+}
+
+.identity h1,
+.badge strong {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+}
+
+.badge {
+  display: grid;
+  gap: 2px;
+  margin-top: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.badge strong {
+  color: var(--accent-text);
+}
+
+.summary {
+  flex-wrap: wrap;
+}
+
+.board,
+.sheet {
+  flex: 1;
+  min-height: 0;
+}
+
+.rows {
+  height: 100%;
+}
+
+/* Give the initiative tab and pin their own gutters instead of covering row controls. */
+.rows > div > div {
+  padding: var(--spacing-sm) 1.75rem var(--spacing-md) 3rem;
+}
+
+.rows [data-entity-instance-id],
+.rows section {
+  max-width: none;
+}
+
+.rows [data-entity-instance-id] {
+  --initiative-tab-overhang: calc(-1 * var(--initiative-tab-width));
+  padding-right: 1.9rem;
+}
+
+.rows [data-entity-instance-id] > div:has(input[aria-label="HP amount"]) {
+  flex-wrap: wrap;
+}
+
+/* The shared Dialog owns the backdrop, Escape, focus trap and return to the row. */
+.drawer:global(.dialog-container) {
+  align-self: flex-end;
+  width: min(100%, 40rem);
+  max-height: 80dvh;
+  padding-bottom: env(safe-area-inset-bottom);
+  overflow-wrap: anywhere;
+}
+
+.sheet {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg-secondary);
+}
+
+.toolbar {
+  justify-content: flex-end;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.toolbar select {
+  flex: 1;
+  min-width: 0;
+}
+
+.toolbar a {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-h);
+  font-size: var(--fs-sm);
+  color: var(--accent-text);
+}
+
+.navigation {
+  border-top: 1px solid var(--border-color);
+}
+
+.navigation button {
+  flex: 1;
+  min-height: var(--control-h-lg);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-weight: var(--fw-semibold);
+}
+
+.navigation button:hover {
+  background: var(--bg-hover);
+}
+
+.navigation button[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--selected-bg);
+  border-color: var(--selected-border);
+}
+
+@media (pointer: coarse) {
+  .toolbar :is(select, a),
+  .strip button {
+    min-height: var(--control-h-lg);
+  }
+}

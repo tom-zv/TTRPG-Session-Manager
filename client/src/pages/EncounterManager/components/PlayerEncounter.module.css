@@ -58,3 +58,49 @@
 .list a[aria-current="page"] {
   font-weight: 600;
 }
+
+.campaignBoard {
+  display: contents;
+}
+
+@media (max-width: 820px) {
+  .campaignBoard {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .pastFights {
+    flex: none;
+    gap: var(--spacing-xs);
+    padding: var(--spacing-xs) var(--spacing-sm);
+  }
+
+  .toggle,
+  .backLink {
+    display: inline-flex;
+    align-items: center;
+    padding-inline: var(--spacing-sm);
+    font-size: var(--fs-sm);
+  }
+
+  .longLabel {
+    display: none;
+  }
+
+  .list {
+    max-width: calc(100% - 2rem);
+    max-height: min(20rem, 60dvh);
+    overflow-wrap: anywhere;
+  }
+
+  @media (pointer: coarse) {
+    .toggle,
+    .backLink,
+    .list a {
+      display: flex;
+      align-items: center;
+      min-height: var(--control-h-lg);
+    }
+  }
+}
