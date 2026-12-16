@@ -1726,7 +1726,7 @@ describe('weapon mastery answers (catalog-effects-gaps 06)', () => {
   });
 
   test('06-R2: two new picks of one kind in one save are refused whatever the request order: Barbarian before Fighter, and a feat before a class', async () => {
-    const { fighter, barbarian, fieldMaster, start, classAnswer, refused, featTaken } = await masterySetup();
+    const { stored, fighter, barbarian, fieldMaster, start, classAnswer, refused, featTaken } = await masterySetup();
     const sheet = await start([[FIGHTER, fighter, 3], [BARBARIAN, barbarian, 1]]);
     await refused({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [
       classAnswer(barbarian, BARBARIAN, [pick('weapon-mastery-1', 'Greataxe', 'Longsword')]),
@@ -1736,6 +1736,7 @@ describe('weapon mastery answers (catalog-effects-gaps 06)', () => {
       featTaken(fieldMaster, [pick('mastery-1', 'Longsword')]),
       classAnswer(fighter, FIGHTER, [pick('weapon-mastery-1', 'Javelin', 'Longsword', 'Greatsword')]),
     ] }, 'acquire.1.selections.0.selections.1.key', "The character already has this weapon's mastery: choose another.");
+    expect((await stored())!.build.classes.map(entry => entry.origin.choices)).toEqual([[], []]);
   });
 
   test('06-R3: lowering Fighter 4 to 3 and sending its level 4 Longbow back in the same save is refused; the plain Undo saves', async () => {
@@ -1750,13 +1751,14 @@ describe('weapon mastery answers (catalog-effects-gaps 06)', () => {
   });
 
   test('06-R4: a Barbarian award posted as a new feature at Fighter 3 / Barbarian 1 is refused at its build path', async () => {
-    const { read, fighter, barbarian, start, refused } = await masterySetup();
+    const { read, stored, fighter, barbarian, start, refused } = await masterySetup();
     await start([[FIGHTER, fighter, 3], [BARBARIAN, barbarian, 1]]);
     const sheet = await read();
     const posed = { id: 'feature-posed', name: 'Barbarian', category: 'feat', source: { name: 'Barbarian', catalogId: barbarian.id }, choices: [pick('weapon-mastery-4', 'Battleaxe')], paragraphs: [] };
     const features = [...sheet.build.features, posed];
     await refused({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features } },
       `build.features.${features.length - 1}.choices.0.selections.0.key`, "This award is not this owner's to give.");
+    expect((await stored())!.build.features.map(feature => feature.id)).not.toContain('feature-posed');
   });
 
   test('06-R5: a hidden Fighter 4 Undone to 3 by its player loses Longbow and its mark and keeps its level 1 picks; an unrelated redacted save keeps all', async () => {
