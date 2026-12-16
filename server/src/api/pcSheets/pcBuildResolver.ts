@@ -150,6 +150,7 @@ function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
   const spellSources = build.spellSources.map((source, index) => {
     const path = `build.spellSources.${index}`;
     const spells = source.spells.map((spell, at) => {
+      if (spell.binding) throw buildIssue(`${path}.spells.${at}.binding`, "Casting terms can only be assigned by a spell grant.");
       const previous = granted.get(spell.id);
       if (!previous) {
         if (spell.freeUsePoolId?.startsWith(PC_SPELL_POOL)) throw buildIssue(`${path}.spells.${at}.freeUsePoolId`, "This use belongs to another spell.");

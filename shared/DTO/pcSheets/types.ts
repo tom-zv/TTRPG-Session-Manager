@@ -4,7 +4,7 @@ import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventor
 import type { PLAYER_CHARACTER_SIZES } from "../../domain/encounters/dnd5e/playerCharacter.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost } from "../../domain/dnd5e/item.js";
 import type {
-  PcCatalogBranch, PcCatalogDefense, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable,
+  PcCatalogBranch, PcCatalogDefense, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable, PcSpellTerms,
 } from "../pcCatalog/types.js";
 
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
@@ -254,7 +254,14 @@ export interface PcSpellSource {
   spells: PcSpell[];
 }
 
+/** The owning origin's spell mark identifies the grant, branch, level gate and local row. */
+export type PcSpellBinding =
+  | (Extract<PcSpellTerms, { kind: "resource" }> & { classId: PcClassId })
+  | (Extract<PcSpellTerms, { kind: "limited" }> & { poolId: PcPoolId; withSlot: boolean })
+  | Extract<PcSpellTerms, { kind: "ritual" | "chain" }>;
+
 export interface PcSpell extends SpellEntry {
+  binding?: PcSpellBinding;
   id: PcSpellId;
   level: number;
   availability: "learned" | "preparable" | "alwaysPrepared";
@@ -513,6 +520,8 @@ export interface PcPoolView {
 }
 
 export interface PcSpellView extends PcSpell {
+  /** Closed set for a bound spell. Missing pool means the corresponding debit is unavailable. */
+  rights?: { withSlot: boolean; ritual: boolean; atWill: boolean; poolId?: PcPoolId };
   sourceId: PcSpellSourceId;
   eligible: boolean;
   /** Ready to cast, including a known caster's known spells. */
@@ -770,6 +779,7 @@ type PcExpected<K extends keyof PcRevisions> = { expected: Pick<PcRevisions, K> 
 export type PcCastingPayment =
   | { kind: "slot"; poolId: PcPoolId }
   | { kind: "freeUse"; poolId: PcPoolId }
+  | { kind: "resource"; poolId: PcPoolId }
   | { kind: "atWill" }
   | { kind: "ritual" };
 

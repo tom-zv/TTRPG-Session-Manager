@@ -165,6 +165,8 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
     case "ritual":
       return spell.ritual && (spell.prepared || (spell.inSpellbook && source.ritualFromSpellbook))
         ? { change: {}, cast } : conflict("eligibility", "This source cannot cast the spell as a ritual.", "build");
+    case "resource":
+      return conflict("eligibility", "Resource casting is unavailable.", "build");
     case "freeUse":
       if (spell.freeUsePoolId !== payment.poolId) return conflict("eligibility", "The pool does not pay for this spell.", "build");
       break;
