@@ -64,13 +64,17 @@ async function setup() {
   const onList = (id: number, ...optionIds: number[]) => asToken(http.put(`${spells}/${id}/lists`), gm.token).send({ optionIds }).expect(200);
   const hide = (id: number, kind: 'spell' | 'option', hidden = true) =>
     asToken(http.put(`${kind === 'spell' ? spells : options}/${id}/visibility`), gm.token).send(kind === 'spell' ? { hidden, scope: 'library' } : { hidden }).expect(200);
+  const moveAway = async (id: number, kind: 'spell' | 'option') => {
+    const other = await createCampaign(gm.user);
+    await asToken(http.put(`${kind === 'spell' ? spells : options}/${id}/campaigns${scope}`), gm.token).send({ campaignIds: [other.id] }).expect(200);
+  };
   const query = (filter: object) => asToken(http.get(spells + scope), player.token).query(filter);
   const list = async (entry: PcClass, build: PcBuild, extra: object = {}) => {
     const [listOptionId] = pcCastingListIds({ classes: [entry] });
     const response = await query({ listOptionId, listOwners: JSON.stringify(pcSpellListOwners(build, entry)), ...extra }).expect(200);
     return (response.body as { spells: Spell[] }).spells.map(row => row.id);
   };
-  return { player, read, save, refuse, refresh, option, caster, detail, spell, onList, hide, query, list };
+  return { player, read, save, refuse, refresh, option, caster, detail, spell, onList, hide, moveAway, query, list };
 }
 
 function take(option: PcCatalogOptionDetail, build: PcBuild, classId?: PcClassId, selections?: PcFeatureChoice[]): PcAcquireRequest {
@@ -113,7 +117,7 @@ function pick(request: PcBuildSave, spellId: number, rank = 1, at = request.buil
 }
 
 test('the player list unions live class memberships and selected packages, respecting campaign visibility and ordinary filters', async () => {
-  const { caster, option, query, list, read, spell, onList, hide } = await setup();
+  const { caster, option, query, list, read, save, refuse, spell, onList, hide, moveAway } = await setup();
   const wizard = await caster('Wizard');
   const cleric = await caster('Cleric');
   const domain = await option({ kind: 'subclass', parentId: cleric.id, name: 'Light', description: 'Domain.' });
@@ -129,7 +133,8 @@ test('the player list unions live class memberships and selected packages, respe
   await onList(gmAdded, wizard.id);
   await onList(await spell('Too High', 2), wizard.id);
   await onList(await spell('Domain Only'), domain.id);
-  const { build } = level(await read(), cleric, 1, domain);
+  const request = level(await read(), cleric, 1, domain);
+  const { build } = request;
   const entry = { ...build.classes[0], rules: { spellcasting: casting } };
   build.background = pcBuildOrigin(mark);
   expect(await list(entry, build)).toEqual([plain]);
@@ -151,6 +156,21 @@ test('the player list unions live class memberships and selected packages, respe
     await query({ listOptionId: cleric.id, listOwners: bad }).expect(400);
   }
   await query({ listOwners: '[]' }).expect(400);
+  // Submitted origin choices alone cannot grant a package. Only the acquisition's resolved answer counts.
+  const withChoice = (key: string) => pick({ ...request, acquire: [...request.acquire!, take(mark, build, undefined, [
+    { key: 'branch.school', selections: [{ key, label: key }] },
+  ])] }, gmAdded, 0);
+  await refuse(withChoice('moon'));
+  const saved = await save(withChoice('sun'));
+  expect(saved.build.spellSources[0].spells).toMatchObject([{ spellId: gmAdded, availability: 'learned' }]);
+  await moveAway(wizard.id, 'option');
+  expect(await list(entry, build)).toEqual([plain]);
+  choose('moon');
+  await moveAway(moon, 'spell');
+  expect(await list(entry, build)).toEqual([plain]);
+  await spell('Another Moon', 1, 'MOON');
+  await moveAway(mark.id, 'option');
+  expect(await list(entry, build)).toEqual([plain]);
 });
 
 test('Lorehold uses the exact printing first, and only absent PHB names can use an official XPHB spell', async () => {
