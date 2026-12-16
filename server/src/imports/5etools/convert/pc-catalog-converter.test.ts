@@ -1599,8 +1599,9 @@ describe("training values by destination (02)", () => {
     expect(weapons("Rogue").find(entry => entry.label === "Whip")).toEqual({ kind: "weapon", value: "whip", label: "Whip", source: "XPHB" });
     for (const name of ["Monk", "Rogue"]) {
       expect(byName(rows, name, "class").content.choices.filter(entry => entry.kind === "manual")).toEqual([]);
-      // This Monk has no class table, so its missing Unarmored Movement table is reported apart (08).
-      expect(unsupported.filter(issue => issue.label === byName(rows, name, "class").key && !issue.message.startsWith("Unarmored Movement"))).toEqual([]);
+      // This Monk has no class table, so its missing movement and Focus columns are reported separately.
+      expect(unsupported.filter(issue => issue.label === byName(rows, name, "class").key &&
+        !/^(Unarmored Movement|Missing or changed focus-points)/.test(issue.message))).toEqual([]);
     }
   });
 
@@ -2577,11 +2578,98 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
     expect(original.unsupported.filter(issue => /differs on/.test(issue.message))).toEqual([]);
   });
 
-  test("no maneuver links the Superiority Dice pool (D6): each keeps its unresolved cost warning", () => {
+  test("maneuvers across sources spend one die and only Combat Superiority owns the pool", () => {
     const { rows, unsupported } = planOf();
+    expect(rows.filter(r => r.content.metadata.resources?.some(pool => pool.key === "superiority-dice")).map(r => r.key)).toEqual([CS]);
     for (const key of ["optionalFeature:trip attack|xphb", "optionalFeature:mortal strike|wow"]) {
-      expect(row(rows, key).content.metadata.consumes).toBeUndefined();
-      expect(unsupported.filter(issue => issue.label === key)).toEqual([{ label: key, message: 'Unresolved resource "Superiority Die" stays manual.' }]);
+      expect(row(rows, key).content.metadata.consumes).toEqual([{ resourceKey: "superiority-dice", amount: 1 }]);
+      expect(unsupported.filter(issue => issue.label === key)).toEqual([]);
+    }
+  });
+
+  test("a matching class column cannot rescue an unreviewed maneuver shape", () => {
+    const option = (name: string, cost: object, featureType = ["MV:B"]) => ({
+      name, source: "HB", featureType, consumes: { name: "Superiority Die", ...cost },
+    });
+    const { rows, unsupported } = buildPcCatalogImportPlan({
+      ...inputs(), classFiles: [{ file: "class/home.json", data: { class: [{ name: "Home", source: "HB",
+        classTableGroups: [{ colLabels: ["Superiority Dice", "Rages"], rows: [[2, 3]] }] }] } }],
+      optionalFeatures: { optionalfeature: [
+        option("Custom", { amount: 1 }), option("Ambush", {}, ["Other"]), option("Mixed", {}, ["MV:B", "Other"]),
+        option("Range", { amountMin: 1 }), option("Double", { amount: 2 }), option("Text", { amount: "1" }),
+        option("Other cost", { name: "Rage" }), option("Composite", { extra: "Rage" }), option("Plural", { name: "Superiority Dice" }),
+      ] },
+    }, createSourceFilter({ only: ["HB"] }));
+    expect(byName(rows, "Custom").content.metadata.consumes).toEqual([{ resourceKey: "superiority-dice", amount: 1 }]);
+    for (const name of ["Ambush", "Mixed", "Range", "Double", "Text", "Other cost", "Composite", "Plural"]) {
+      const candidate = byName(rows, name);
+      expect(candidate.content.metadata.consumes).toBeUndefined();
+      expect(unsupported).toContainEqual({ label: candidate.key, message: expect.stringMatching(/stays manual/) });
+    }
+  });
+
+  test("variable prices stay manual even when the older class columns resolve", () => {
+    const owner = (name: string, label: string) => ({ name, source: "PHB", classTableGroups: [{ colLabels: [label], rows: [[2]] }] });
+    const monk = (name: string, subclassShortName: string, level: number, amount: number, source = "XGE") => ({
+      name, subclassShortName, level, source, subclassSource: source, className: "Monk", classSource: "PHB", consumes: { name: "Ki", amount },
+    });
+    const { rows, unsupported } = buildPcCatalogImportPlan({ ...inputs(), classFiles: [{ file: "class/variable.json", data: {
+      class: [owner("Monk", "Ki Points"), owner("Sorcerer", "Sorcery Points")],
+      subclassFeature: [
+        monk("Touch of the Long Death", "Long Death", 17, 1, "SCAG"), monk("Sharpen the Blade", "Kensei", 11, 3),
+        monk("Searing Arc Strike", "Sun Soul", 6, 2), monk("Mastery of Death", "Long Death", 11, 1, "SCAG"),
+        { name: "Bastion of Law", subclassShortName: "Clockwork Soul", level: 6, source: "TCE", subclassSource: "TCE",
+          className: "Sorcerer", classSource: "PHB", consumes: { name: "Sorcery Point" } },
+      ],
+    } }] }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    for (const name of ["Touch of the Long Death", "Sharpen the Blade", "Searing Arc Strike", "Bastion of Law"]) {
+      const candidate = byName(rows, name);
+      expect(candidate.content.metadata.consumes).toBeUndefined();
+      expect(unsupported).toContainEqual({ label: candidate.key, message: expect.stringMatching(/^Variable/) });
+    }
+    expect(byName(rows, "Mastery of Death").content.metadata.consumes).toEqual([{ resourceKey: "ki-points", amount: 1 }]);
+  });
+
+  const psiPlan = (fighter: "present" | "missing" | "changed") => {
+    const warrior = { className: "Fighter", subclassShortName: "Psi Warrior" };
+    const rogue = { className: "Rogue", subclassShortName: "Soulknife" };
+    const provider = (owner: typeof warrior) => ({
+      ...owner, name: "Psionic Power", level: 3, entries: [{
+        type: "table", caption: owner.subclassShortName + " Energy Dice", colLabels: [owner.className + " Level", "Die Size", "Number"],
+        rows: [["3", "{@dice D6}", "4"], ["5", "{@dice D8}", "6"], ["9", "{@dice D8}", "8"],
+          ["11", "{@dice D10}", owner === warrior && fighter === "changed" ? "9" : "8"], ["13", "{@dice D10}", "10"], ["17", "{@dice D12}", "12"]],
+      }],
+    });
+    const power = (owner: typeof warrior, name: string, level: number) => ({ ...owner, name, level, consumes: { name: "Psionic Energy Die" } });
+    return buildPcCatalogImportPlan({ ...inputs(), optionalFeatures: { optionalfeature: [] }, classFiles: [{ file: "class/psi.json", data: {
+      subclassFeature: [
+        power(warrior, "Protective Field", 3), power(warrior, "Psionic Strike", 3), power(rogue, "Psychic Teleportation", 9),
+        power(rogue, "Protective Field", 3), power(warrior, "Guarded Mind", 10),
+        { ...power(warrior, "Psionic Strike", 3), source: "HB" }, { ...provider(warrior), source: "HB" },
+        ...(fighter === "missing" ? [] : [provider(warrior)]), provider(rogue),
+      ].map(feature => ({ source: "XPHB", classSource: "XPHB", subclassSource: "XPHB", ...feature })),
+    } }] }, createSourceFilter({ exclude: [], includeReprinted: true }));
+  };
+
+  test("only the three reviewed powers follow their own XPHB Psionic Power table", () => {
+    const fighter = "subclassFeature:psionic power|fighter|xphb|psi warrior|xphb|3|xphb";
+    const rogue = "subclassFeature:psionic power|rogue|xphb|soulknife|xphb|3|xphb";
+    for (const state of ["present", "missing", "changed"] as const) {
+      const { rows, unsupported } = psiPlan(state);
+      const owners = rows.filter(r => r.content.metadata.resources?.some(pool => pool.key === "psionic-energy-dice"));
+      expect(owners.map(r => r.key).sort()).toEqual(state === "present" ? [fighter, rogue] : [rogue]);
+      for (const owner of owners) {
+        expect(owner.content.metadata.resources).toEqual([{
+          key: "psionic-energy-dice", label: "Psionic Energy Dice",
+          capacity: { kind: "table", by: "classLevel", table: [0, 0, 4, 4, 6, 6, 6, 6, 8, 8, 8, 8, 10, 10, 10, 10, 12, 12, 12, 12] },
+          recovery: [{ on: "short", kind: "fixed", amount: 1 }, { on: "long", kind: "all" }],
+        }]);
+      }
+      const paid = ["subclassFeature:psychic teleportation|rogue|xphb|soulknife|xphb|9|xphb"];
+      if (state === "present") paid.push(fighter.replace("psionic power", "protective field"), fighter.replace("psionic power", "psionic strike"));
+      expect(rows.filter(r => r.content.metadata.consumes).map(r => r.key).sort()).toEqual(paid.sort());
+      for (const key of paid) expect(row(rows, key).content.metadata.consumes).toEqual([{ resourceKey: "psionic-energy-dice", amount: 1 }]);
+      expect(unsupported.filter(issue => issue.message.includes('Unresolved resource "Psionic Energy Die"'))).toHaveLength(6 - paid.length);
     }
   });
 });
@@ -3143,5 +3231,72 @@ describe("weapon mastery and school book awards through the converter (catalog-e
     const second = buildPcCatalogImportPlan(source, ALL);
     expect(second).toEqual(first);
     expect(source).toEqual(before);
+  });
+});
+
+describe("printed class counter recovery", () => {
+  const long = { on: "long", kind: "all" };
+  const one = { on: "short", kind: "fixed", amount: 1 };
+  const all = { on: "short", kind: "all" };
+  const empty = { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 20 };
+  const points = Array.from({ length: 20 }, (_, i) => i ? i + 1 : 0);
+  const cases = [
+    ["Barbarian", "XPHB", ["Shaman"], "Rages", [2,2,3,3,3,4,4,4,4,4,4,5,5,5,5,5,6,6,6,6], [["Rage", 1]], [one, long]],
+    ["Cleric", "XPHB", ["Priest"], "Channel Divinity", [0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3,3,4,4,4], [["Channel Divinity", 2]], [one, long]],
+    ["Paladin", "XPHB", ["Paladin", "Death Knight"], "Channel Divinity", [0,0,2,2,2,2,2,2,2,2,3,3,3,3,3,3,3,3,3,3], [["Channel Divinity", 3]], [one, long]],
+    ["Fighter", "XPHB", ["Warrior"], "Second Wind", [2,2,2,3,3,3,3,3,3,4,4,4,4,4,4,4,4,4,4,4], [["Second Wind", 1]], [one, long]],
+    ["Druid", "XPHB", ["Druid"], "Wild Shape", [0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3,4,4,4,4],
+      [["Wild Shape", 2], ["Archdruid", 20]], [one, long, empty]],
+    ["Monk", "XPHB", ["Monk"], "Focus Points", points, [["Monk's Focus", 2], ["Perfect Focus", 15]],
+      [all, long, { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }]],
+    ["Monk", "PHB", [], "Ki Points", points, [["Ki", 2], ["Perfect Self", 20]], [all, long, { ...empty, amount: 4 }]],
+    ["Sorcerer", "PHB", [], "Sorcery Points", points, [["Font of Magic", 2], ["Sorcerous Restoration", 20]],
+      [{ ...one, amount: 4, fromLevel: 20 }, long]],
+    ["Sorcerer", "XPHB", ["Evoker"], "Sorcery Points", points, [["Font of Magic", 2], ["Sorcerous Restoration", 5]], [long]],
+  ] as const;
+
+  const convert = ([name, source, copies, label, counts, features]: typeof cases[number], patch = {}) => {
+    const owner = {
+      name, source, hd: { number: 1, faces: 8 }, ...(source === "XPHB" ? { edition: "one" } : {}),
+      classTableGroups: [{ colLabels: [label, "Other Uses"], rows: counts.map(count => [count, 1]) }],
+      classFeatures: features.map(([feature, level]) => `${feature}|${name}|${source === "PHB" ? "" : source}|${level}`),
+    };
+    return buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/classes.json", data: {
+        class: [owner, ...copies.map(copy => ({ name: copy, source: "WoW", _copy: { name, source }, ...patch })),
+          { name: "Other", source: "HB", _copy: { name, source } }],
+        classFeature: features.map(([feature, level]) => ({
+          name: feature, level, className: name, classSource: source, source, entries: ["Rules."],
+        })),
+      } }],
+      races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+  };
+
+  for (const row of cases) {
+    const [name, source, copies, label, , , recovery] = row;
+    test(`${name} ${source} and its reviewed copies recover ${label} independently of other columns`, () => {
+      const plan = convert(row);
+      expect(plan.invalid).toEqual([]);
+      expect(plan.unsupported.filter(entry => entry.message.includes("long-rest recovery"))).toEqual([]);
+      for (const key of [`class:${name}|${source}`, ...copies.map(copy => `class:${copy}|WoW`), "class:Other|HB"]) {
+        const resources = plan.rows.find(entry => entry.key === key.toLowerCase())?.content.metadata.resources;
+        expect(resources).toMatchObject([{ label, recovery: key === "class:Other|HB" ? [long] : recovery }, { recovery: [long] }]);
+      }
+    });
+  }
+
+  test("a copy that loses its upgrade or changes or drops its column keeps the default and a diagnostic", () => {
+    for (const patch of [
+      { classFeatures: ["Monk's Focus|Monk|XPHB|2"] },
+      { classTableGroups: [{ colLabels: ["Focus Points"], rows: points.map(n => [n + 1]) }] },
+      { classTableGroups: [] },
+    ]) {
+      const plan = convert(cases[5], patch);
+      expect(plan.unsupported).toContainEqual({ label: "class:monk|wow", message: expect.stringMatching(/focus-points.*long-rest recovery/) });
+      const monk = plan.rows.find(entry => entry.key === "class:monk|wow");
+      expect(monk).toBeDefined();
+      for (const pool of monk?.content.metadata.resources ?? []) expect(pool.recovery).toEqual([long]);
+    }
   });
 });

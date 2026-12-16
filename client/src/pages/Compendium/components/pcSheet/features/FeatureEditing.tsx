@@ -135,7 +135,7 @@ function PoolForm({ feature, pool, onClose }: { feature: PcFeature; pool: PcPool
   const [draft, setDraft] = useState<ResourceDraft>(() => draftFromConfig(opening));
   const [error, setError] = useState<string>();
   const sharedWith = pool ? poolSharers(sheet.build, pool.id, feature.id) : [];
-  const detailedRecovery = pool && (pool.recovery.length > 1 || pool.recovery.some(rule => rule.kind === "fixed" || rule.kind === "choice"));
+  const detailedRecovery = pool && (pool.recovery.length > 1 || pool.recovery.some(rule => "amount" in rule || rule.fromLevel !== undefined));
   return (
     <form
       noValidate

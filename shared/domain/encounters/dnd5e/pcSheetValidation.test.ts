@@ -15,6 +15,22 @@ const save = { expectedRevision: 0, build };
 const expected = { build: 0, play: 0, inventory: 0 };
 
 describe("PC sheet write decoding", () => {
+  test("recovery is level-gated and only combat-start fixed rules accept an empty-pool requirement", () => {
+    const decode = (recovery: unknown[]) => validatePcBuildSave({ ...save, build: { ...build, pools: [
+      { id: "focus", label: "Focus", capacity: 15, source: { name: "Monk" }, recovery },
+    ] } });
+    const fixed = { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 20 };
+    const floor = { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 };
+    expect(decode([fixed, floor, { on: "long", kind: "all" }, { on: "dawn", kind: "manual", fromLevel: 1 },
+      { on: "short", kind: "choice", amount: 1, fromLevel: 2, condition: "Meditate" }])).toMatchObject({ ok: true });
+    for (const rule of [
+      { ...fixed, fromLevel: 21 }, { ...floor, fromLevel: 0 }, { ...fixed, fromLevel: 1.5 },
+      { ...floor, amount: 0 }, { ...fixed, amount: PC_LIMITS.amount + 1 }, { ...floor, whenEmpty: true },
+      { ...fixed, condition: "Confirm" }, { ...fixed, whenEmpty: false }, { ...fixed, on: "short" },
+      { ...floor, on: "long" }, { ...floor, kind: "choice" }, { on: "initiative", kind: "all" },
+    ]) expect(decode([rule])).toMatchObject({ ok: false });
+  });
+
   test("an unchanged projected build keeps the credited HP and a manual size, including a cleared correction", () => {
     for (const sizeOverride of ["large", null] as const) {
       const sheet = projectPcSheet({

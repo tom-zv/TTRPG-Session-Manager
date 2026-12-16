@@ -94,7 +94,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
         executor.transaction = transaction;
         const campaign = await lockCampaignAndCurrentEncounter(transaction, this.campaignId);
         executor.preparePcAuthority = (ids, mayStart) =>
-            PcEncounterAuthority.open(transaction, this.state.id, campaign, this.state, ids, mayStart);
+            PcEncounterAuthority.open(transaction, this.campaignId, campaign, this.state, ids, mayStart);
     }
 
     protected override async persistCurrentEncounterChange(

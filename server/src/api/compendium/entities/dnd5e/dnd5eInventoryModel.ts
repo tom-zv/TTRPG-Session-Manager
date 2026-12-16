@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
-import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
+import { type SqlExecutor, dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { ItemCategory, ItemDamage, ItemEffect, ItemRarity } from "shared/domain/dnd5e/item.js";
 import {
@@ -114,7 +114,7 @@ function readInventoryColumn(entityId: number, revision: number, value: unknown)
 // The linked catalog rows, keyed by ID, as `campaignId` sees them (null: the library defaults).
 // `lock` share-locks the items and their families for a write.
 async function fetchCatalogLinks(
-  db: PoolConnection,
+  db: SqlExecutor,
   ids: number[],
   lock: boolean,
   campaignId: number | null
@@ -297,14 +297,14 @@ const withRules = (items: DnD5eIdentifiedInventoryItem[], links: Map<number, Cat
 
 /** The stored rows with their `rules`, for calculating the sheet on the server. Not a viewer's projection: links stay. */
 export async function attachItemRules(
-  connection: PoolConnection, items: DnD5eIdentifiedInventoryItem[], viewer: InventoryViewer,
+  connection: SqlExecutor, items: DnD5eIdentifiedInventoryItem[], viewer: InventoryViewer,
 ): Promise<DnD5eIdentifiedInventoryEntry[]> {
   return withRules(items, await fetchCatalogLinks(connection, linkedIds(items), false, campaignOf(viewer)));
 }
 
 /** A character's carried rows with their `rules`, for a template write that holds the entity row. */
 export async function readRowsWithRules(
-  connection: PoolConnection, entityId: number, viewer: InventoryViewer,
+  connection: SqlExecutor, entityId: number, viewer: InventoryViewer,
 ): Promise<DnD5eIdentifiedInventoryEntry[]> {
   const [rows] = await connection.execute<RowDataPacket[]>(
     "SELECT inventory, COALESCE(inventory_revision, 0) AS revision FROM dnd5e.entities WHERE id = ?", [entityId]

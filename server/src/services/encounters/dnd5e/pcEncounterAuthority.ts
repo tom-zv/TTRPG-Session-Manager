@@ -1,14 +1,16 @@
 import { ConflictError } from "src/api/HttpErrors.js";
 import type { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
+import { readRowsWithRules } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import {
   lockCoreEntity, lockPcSheetRow, lockTemplateRole, lockTemplateVitals, readBoundCharacterIds, readLiveBoardCandidates, samePcJson, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
-import type { PcCondition, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
+import type { PcCondition, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -96,6 +98,8 @@ interface LockedPc {
   carriedHpChanged: boolean;
   maxHpChanged: boolean;
   playChanged: boolean;
+  scores: DnD5eEntityDetails["abilityScores"];
+  items?: PcInventoryRow[];
 }
 
 /** For template deletion and removal from a campaign. The caller has locked the core entity. */
@@ -113,7 +117,7 @@ async function lockCharacters(db: SqlExecutor, ids: Iterable<number>): Promise<M
     const row = await lockPcSheetRow(db, entityId);
     pcs.set(entityId, {
       entityId, original: row, row: { ...row }, live: await readLivePc(db, entityId, row),
-      maxHp: Number(template.hp), currentHp: template.current_hp,
+      maxHp: Number(template.hp), currentHp: template.current_hp, scores: template.ability_scores,
       carriedHpChanged: false, maxHpChanged: false, playChanged: false,
     });
   }
@@ -174,9 +178,10 @@ export class PcEncounterAuthority {
   ) {}
 
   static async open(
-    db: SqlExecutor, boardId: number, campaign: Awaited<ReturnType<typeof lockCampaignAndCurrentEncounter>>,
+    db: SqlExecutor, campaignId: number, campaign: Awaited<ReturnType<typeof lockCampaignAndCurrentEncounter>>,
     previous: DnD5eEncounterState, additions: Iterable<number>, mayStart: boolean,
   ) {
+    const boardId = previous.id;
     const replaced = mayStart && campaign.selected !== null && campaign.selected !== boardId
       ? await getSnapshot(campaign.selected, db) : null;
     const ids = [...previous.entityStates, ...(replaced?.entityStates ?? [])].map(entity => entity.templateId);
@@ -189,6 +194,11 @@ export class PcEncounterAuthority {
     // Materialize the same legacy pair a consistent sheet read already projects. The old
     // persisted snapshot, rather than this request's draft, established that pair.
     for (const pc of pcs.values()) {
+      // Only ability-based formulas need the campaign-visible equipment modifiers.
+      if (mayStart && pc.row.build?.pools.some(pool => pool.scaling?.kind === "formula" && pool.scaling.ability &&
+          pool.recovery.some(rule => rule.on === "initiative"))) {
+        pc.items = await readRowsWithRules(db, pc.entityId, { isGm: true, campaignId });
+      }
       if (pc.row.binding && !pc.live) setBinding(pc, null);
       if (!pc.row.binding && pc.live?.snapshot.id === boardId) {
         setBinding(pc, { encounterId: boardId, instanceId: pc.live.instance.instanceId });
@@ -252,6 +262,13 @@ export class PcEncounterAuthority {
       return [{ type: "markSecondaryPc", values: { templateId: pc.entityId } }];
     }
     setBinding(pc, { encounterId: state.id, instanceId: instance.instanceId });
+    if (!added && pc.row.build && pc.row.play) {
+      const play = recoverPcInitiative(pc.row.build, pc.row.play, pc.scores, pc.items);
+      if (play !== pc.row.play) {
+        pc.row.play = play;
+        pc.playChanged = true;
+      }
+    }
     return [this.seed(pc, instance, added || instance.pcCarryRevision !== pc.row.carryRevision)];
   }
 
@@ -285,7 +302,7 @@ export class PcEncounterAuthority {
         templateIds.push(entityId);
       }
       if (pc.maxHpChanged) await storePcBuildRevision(db, entityId, row.buildRevision);
-      if (row.carryRevision !== original.carryRevision) {
+      if (pc.playChanged || row.carryRevision !== original.carryRevision) {
         await storePcPlay(db, entityId, pc.playChanged ? row.play : null, { play: row.playRevision, carry: row.carryRevision });
       }
       if (bindingChanged) {

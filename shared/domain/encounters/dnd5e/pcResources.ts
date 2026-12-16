@@ -1,7 +1,7 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcBuild, PcCastingPayment, PcCoin, PcCommandIssue, PcConflictReason, PcFeatureChoice, PcInventoryRow, PcInventoryRowId,
-  PcItemCopyState, PcItemRules, PcPlayState, PcPoolId, PcPoolView, PcRest, PcRestKind,
+  PcItemCopyState, PcItemRules, PcPlayState, PcPoolId, PcPoolView, PcRecoveryRule, PcRest, PcRestKind,
   PcRevisions, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import { applyDamage } from "./entity.js";
@@ -250,6 +250,10 @@ function rechargeItems(
   return changed ? recharged : undefined;
 }
 
+export function pcRestRecovery(pool: PcPoolView, kind: PcRestKind) {
+  return pool.recovery.filter((rule): rule is Extract<PcRecoveryRule, { on: PcRestKind }> => rule.on === kind);
+}
+
 function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan {
   const benefits = restBenefits(rest);
   if (!benefits) return { change: {}, rest: { completed: null, healed: 0, expires: [] } };
@@ -284,7 +288,7 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   }
   const dawn = benefits.kind === "long" && benefits.dawn === true;
   for (const pool of pools) {
-    const rules = pool.recovery.filter(rule => rule.on === benefits.kind);
+    const rules = pcRestRecovery(pool, benefits.kind);
     const choice = choices.get(pool.id);
     const count = pcPoolUsed(spent, pool);
     const full = rules.some(rule => rule.kind === "all");

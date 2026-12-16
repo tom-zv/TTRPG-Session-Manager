@@ -114,6 +114,34 @@ describe("PC sheet commands", () => {
       .toMatchObject({ ok: false, issue: { reason: "eligibility" } });
   });
 
+  test("a rest uses the owning class level for automatic, chosen and dawn recovery and never grants combat benefits", () => {
+    const atLevel = (level: number) => projection(["rest"], {
+      play: { ...initialPcPlayState(), spent: { [ward]: 4, [focus]: 3 } },
+      build: { ...build, classes: [{ ...wizard, level }, warlock], pools: [
+        { ...build.pools[0], scaling: { kind: "fixed", amount: 4, classId: wizard.id }, recovery: [
+          { on: "short", kind: "fixed", amount: 1, fromLevel: 5 }, { on: "long", kind: "all", fromLevel: 5 },
+          { on: "initiative", kind: "floor", amount: 4 },
+        ] },
+        { ...build.pools[1], scaling: { kind: "fixed", amount: 3, classId: wizard.id }, recovery: [
+          { on: "short", kind: "choice", amount: 2, fromLevel: 5 }, { on: "dawn", kind: "manual", fromLevel: 5 },
+        ] },
+      ] },
+    });
+    const rest = (sheet: PcSheet, kind: "short" | "long", choose = false) => applyPcSheetCommand(sheet, {
+      kind: "rest", expected: { build: 0, play: 0 },
+      rest: kind === "long" ? { kind, completed: true, dawn: true } :
+        { kind, completed: true, recoveries: choose ? [{ poolId: focus, amount: 1 }] : [] },
+    });
+    const before = atLevel(4);
+    const after = atLevel(5);
+    expect(rest(before, "short", true)).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    for (const kind of ["short", "long"] as const) {
+      expect(commit(before, rest(before, kind)).play.spent).toEqual(before.play.spent);
+    }
+    expect(commit(after, rest(after, "short", true)).play.spent).toEqual({ [ward]: 3, [focus]: 2 });
+    expect(commit(after, rest(after, "long")).play.spent).toEqual({});
+  });
+
   test("short rest spends mixed Hit Dice, applies recovery choices and consumes Arcane Recovery once", () => {
     const sheet = projection(["rest"], { currentHp: 6, play: {
       ...initialPcPlayState(), spent: { [ward]: 3, [focus]: 2, "slot:2": 1, [`pact:${warlock.id}`]: 2 },
@@ -813,5 +841,50 @@ describe("Fighter pools on rests (catalog-effects-gaps 04)", () => {
     const spent = spendAll(sheet, [4, 1]);
     expect(current(spent)).toEqual([0, 0]);
     expect(current(rest(spent, "long"))).toEqual([4, 1]);
+  });
+});
+
+// catalog-resource-costs 04 (design §4.1, §4.5): a maneuver's press is `spendPool` on the shared Superiority Dice pool's ID,
+// planned from the stored spends and revisions alone.
+describe("spending a shared one-die pool", () => {
+  const fighter: PcClass = { id: "f" as PcClass["id"], origin: { name: "Fighter", catalogId: 40, choices: [] }, level: 3, hitDie: 10 };
+  const dice = "dice" as PcManualPoolId;
+  const linked = (id: string, name: string, patch: Partial<PcFeature> = {}): PcFeature => ({
+    id: id as PcFeature["id"], name, category: "class", classId: fighter.id, poolIds: [dice], choices: [], paragraphs: [],
+    source: { name, catalogId: id === "combat" ? 41 : 42, applied: ["consumes.superiority-dice"] }, ...patch,
+  });
+  const maneuvers = projection(["spendPool", "restorePool", "rest"], { build: {
+    ...build, classes: [fighter], spellSources: [],
+    features: [linked("combat", "Combat Superiority", { source: { name: "Combat Superiority", catalogId: 41 } }), linked("ambush", "Ambush"), linked("trip", "Trip Attack")],
+    pools: [{ id: dice, label: "Superiority Dice", resourceKey: "superiority-dice", capacity: 0, source: { name: "Combat Superiority", catalogId: 41 },
+      scaling: { kind: "fixed", amount: 4, classId: fighter.id }, recovery: [{ on: "short", kind: "all" }] }],
+  } });
+  const spend = (sheet: PcSheet, expected = sheet.revisions): PcSheetCommand =>
+    ({ kind: "spendPool", poolId: dice, amount: 1, expected: { build: expected.build, play: expected.play } });
+  const left = (sheet: PcSheet) => sheet.calculated.pools.find(pool => pool.id === dice)?.current;
+
+  test("each press spends one die once; a replay, a press from before a build change and a press at zero change nothing", () => {
+    const once = commit(maneuvers, applyPcSheetCommand(maneuvers, spend(maneuvers)));
+    expect(once.play.spent).toEqual({ [dice]: 1 });
+    expect(once.revisions).toEqual({ ...maneuvers.revisions, play: maneuvers.revisions.play + 1 });
+    expect(left(once)).toBe(3);
+    // The same request again carries the old play revision.
+    expect(applyPcSheetCommand(once, spend(maneuvers))).toMatchObject({ ok: false, issue: { reason: "stale" } });
+    // Stop tracking on Ambush advanced the build: a press prepared before it is stale, even with the current play revision.
+    const unlinked = projectPcSheet({ entity, build: once.build, play: once.play, context: once.context, revisions: { ...once.revisions, build: once.revisions.build + 1 } });
+    expect(applyPcSheetCommand(unlinked, spend(once))).toMatchObject({ ok: false, issue: { reason: "stale" } });
+
+    let sheet = unlinked;
+    for (let press = 0; press < 3; press += 1) sheet = commit(sheet, applyPcSheetCommand(sheet, spend(sheet)));
+    expect(left(sheet)).toBe(0);
+    expect(applyPcSheetCommand(sheet, spend(sheet))).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    // A copied balance cannot refill the pool: the planner counts from the stored spends.
+    const copied = { ...sheet, calculated: { ...sheet.calculated, pools: maneuvers.calculated.pools } };
+    expect(applyPcSheetCommand(copied, spend(sheet))).toMatchObject({ ok: false, issue: { reason: "resource" } });
+
+    const restored = commit(sheet, applyPcSheetCommand(sheet, { kind: "restorePool", poolId: dice, amount: 1, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }));
+    expect(left(restored)).toBe(1);
+    const rested = commit(restored, applyPcSheetCommand(restored, { kind: "rest", expected: { build: restored.revisions.build, play: restored.revisions.play }, rest: { kind: "short", completed: true } }));
+    expect(left(rested)).toBe(4);
   });
 });

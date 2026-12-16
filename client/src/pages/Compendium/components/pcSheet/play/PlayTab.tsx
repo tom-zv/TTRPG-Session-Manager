@@ -36,14 +36,19 @@ export type PlayTabProps = {
   onDisclosuresChange?: (next: PlayDisclosures) => void;
 };
 
-const RECOVERY_LABELS: Record<PcRecoveryRule["on"], string> = { short: "short rest", long: "long rest", dawn: "dawn", manual: "manual" };
+const RECOVERY_LABELS = { short: "short rest", long: "long rest", dawn: "dawn", manual: "manual" };
 
 export function recoveryLabel(rules: PcRecoveryRule[]): string {
   if (rules.length === 0) return "No recovery";
   const parts = rules.map(rule => {
-    if (rule.kind === "all") return `All on ${RECOVERY_LABELS[rule.on]}`;
-    if (rule.kind === "manual") return rule.description ?? `Recovers at ${RECOVERY_LABELS[rule.on]}`;
-    return `${rule.kind === "choice" ? "Up to " : ""}${rule.amount} on ${RECOVERY_LABELS[rule.on]}${rule.condition ? ` (${rule.condition})` : ""}`;
+    const level = rule.fromLevel ? ` from class level ${rule.fromLevel}` : "";
+    if (rule.on === "initiative") {
+      if (rule.kind === "floor") return `Refill to ${rule.amount} at combat start${level}`;
+      return `Regain ${rule.amount} at combat start${rule.whenEmpty ? " if empty" : ""}${level}`;
+    }
+    if (rule.kind === "all") return `All on ${RECOVERY_LABELS[rule.on]}${level}`;
+    if (rule.kind === "manual") return (rule.description ?? `Recovers at ${RECOVERY_LABELS[rule.on]}`) + level;
+    return `${rule.kind === "choice" ? "Up to " : ""}${rule.amount} on ${RECOVERY_LABELS[rule.on]}${rule.condition ? ` (${rule.condition})` : ""}${level}`;
   });
   return parts.join(" · ");
 }

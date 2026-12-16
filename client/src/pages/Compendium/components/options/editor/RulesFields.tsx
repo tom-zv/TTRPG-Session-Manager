@@ -4,12 +4,12 @@ import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { sourceOptions } from "../../../api/query/libraryVocabulary.js";
 import { AddToList } from "../../sheetEditor/AddToList.js";
-import { LiveInput, LiveSelect, LiveSpecField, LiveTokenList, RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
+import { LiveInput, LiveSelect, LiveSpecField, LiveTokenList, LiveToggle, RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import { SpellSearch } from "../../sheetEditor/SpellSearch.js";
 import type { OptionDraft, OptionModes } from "./model/optionDraft.js";
 import {
   ABILITY_INCREASES, addRow, distanceField, HIT_DIE_COUNT, numberField, PROFICIENCY_KINDS, proficiencyTokens, removeRow, ruleFields, SENSES,
-  sizeTokens, SPEEDS, SUBCLASS_ENTRY_LEVEL, suggestionLens, textField, withField, type ProficiencyList, type RuleField,
+  sizeTokens, SPEEDS, SUPERIORITY_DICE, SUBCLASS_ENTRY_LEVEL, suggestionLens, textField, withField, type ProficiencyList, type RuleField,
 } from "./model/optionFields.js";
 import { AbilityToggles, Group, Line } from "./EditorParts.js";
 import { useOptionEdit } from "./OptionEditContext.js";
@@ -25,8 +25,9 @@ export function RulesFields() {
   const has = (...fields: RuleField[]) => fields.some(field => shown.includes(field));
   return (
     <>
-      {has("hitDie", "primaryAbilities", "savingThrows", "subclassEntryLevel", "abilityIncreases", "sizes", "speeds", "senses") && (
+      {has("consumes", "hitDie", "primaryAbilities", "savingThrows", "subclassEntryLevel", "abilityIncreases", "sizes", "speeds", "senses") && (
         <Group legend="Rules">
+          {has("consumes") && <ManeuverCost />}
           {has("hitDie") && <HitDie />}
           {has("primaryAbilities") && <AbilityList field="primaryAbilities" label="Primary abilities" noun="primary ability" />}
           {has("savingThrows") && <AbilityList field="savingThrows" label="Saving throws" noun="saving throw" />}
@@ -46,6 +47,22 @@ export function RulesFields() {
       {has("featureDice") && <FeatureDiceFields />}
       {has("resources") && <ResourceFields />}
     </>
+  );
+}
+
+function ManeuverCost() {
+  const { draft: { consumes = [] }, commit } = useOptionEdit();
+  const single = consumes.length === 1 && consumes[0].resourceKey === SUPERIORITY_DICE && consumes[0].amount === 1;
+  const label = "Costs one Superiority Die";
+  return (
+    <Line label="Cost">
+      {consumes.length > 0 && !single ? (
+        <><button type="button" disabled>{label}</button> Already costs {consumes.map(cost => `${cost.amount} ${cost.resourceKey}`).join(", ")}.</>
+      ) : (
+        <LiveToggle id="consumes" label={label} text={label} pressed={single}
+          onToggle={on => commit({ consumes: on ? [{ resourceKey: SUPERIORITY_DICE, amount: 1 }] : undefined })} />
+      )}
+    </Line>
   );
 }
 

@@ -352,10 +352,14 @@ export interface PcStory {
 export type PcItemPoolId = `item:${PcInventoryRowId}:${string}`;
 export type PcPoolId = PcManualPoolId | PcItemPoolId | `hd:${PcClassId}` | `slot:${number}` | `pact:${PcClassId}` | `arcane-recovery:${PcClassId}`;
 export type PcRestKind = "short" | "long";
-export type PcRecoveryRule =
+/** A level gate reads the pool's owning class. Without that link a gated rule is inactive. */
+export type PcRecoveryRule = { fromLevel?: number } & (
   | { on: PcRestKind; kind: "all" }
   | { on: PcRestKind; kind: "fixed" | "choice"; amount: number; condition?: string }
-  | { on: "dawn" | "manual"; kind: "manual"; description?: string };
+  | { on: "initiative"; kind: "fixed"; amount: number; whenEmpty?: true }
+  | { on: "initiative"; kind: "floor"; amount: number }
+  | { on: "dawn" | "manual"; kind: "manual"; description?: string }
+);
 
 export interface PcPoolDefinition {
   id: PcManualPoolId;

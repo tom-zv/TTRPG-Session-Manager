@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { RowDataPacket } from "mysql2";
 import type { Socket } from "socket.io-client";
-import type { PcClassId, PcCondition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcCondition, PcManualPoolId, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -153,6 +153,81 @@ test("legacy authority reads and recovers the earliest current running copy and 
   expect(await emitWithAck(other.socket, "encounter:join", { encounterId: other.id })).toMatchObject({ success: true });
   await other.apply(hp(1), end);
   expect((await f.read()).vitals.currentHp).toBe(10);
+});
+
+async function monkAtTwoFocus() {
+  const f = await fixture();
+  const initial = await f.read();
+  const monk = "monk" as PcClassId;
+  const focus = "focus" as PcManualPoolId;
+  const uses = "uses" as PcManualPoolId;
+  const source = { name: "Monk" };
+  await asToken(f.http.put(f.path(f.home.id, "/build")), f.gm.token).send({ expectedRevision: 0, build: {
+    ...initial.build, startingClassId: monk,
+    levels: Array.from({ length: 15 }, (_, i) => ({ level: i + 1, classId: monk, spells: [] })),
+    classes: [{ id: monk, origin: source, level: 15, hitDie: 8 }],
+    pools: [
+      { id: focus, label: "Focus", source, capacity: 0, scaling: { kind: "formula", by: "classLevel", factor: 1, classId: monk },
+        recovery: [{ on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }] },
+      { id: uses, label: "Uses", source, capacity: 0, scaling: { kind: "formula", by: "characterLevel", factor: 0, ability: "int" },
+        recovery: [{ on: "initiative", kind: "fixed", amount: 1 }] },
+    ],
+  } }).expect(200);
+  const spend = async (poolId: PcManualPoolId, amount: number) =>
+    f.command({ kind: "spendPool", poolId, amount, expected: (await f.read()).revisions }).expect(200);
+  await spend(focus, 13);
+  await spend(uses, 3);
+  const board = await f.board("Crossing");
+  await board.apply(addEntity(f.entityId));
+  return { ...f, board, spend, focus };
+}
+
+test("GM start persists recovery once without changing carry, including after a reset but never on a running add", async () => {
+  const f = await monkAtTwoFocus();
+  const { board } = f;
+  const before = await f.persistent();
+  expect(before.play?.spent).toEqual({ focus: 13, uses: 3 });
+  const request = board.request([start]);
+  const changes: PcSheetChange[] = [];
+  const restore = setPcSheetListeners({ changed: change => changes.push(change) });
+  try {
+    expect(await board.send(request)).toEqual({ success: true });
+    expect(await board.send(request)).toEqual({ success: true });
+    expect(changes).toEqual([{ entityId: f.entityId, reason: "sheet" }]);
+  } finally {
+    restore();
+  }
+  const active = await f.read();
+  expect(active.calculated.pools.find(pool => pool.id === f.focus)?.current).toBe(4);
+  expect(active.vitals.currentHp).toBe(20);
+  expect(await f.persistent()).toMatchObject({
+    binding: { encounterId: board.id, instanceId: 0 }, playRevision: before.playRevision + 1,
+    carryRevision: before.carryRevision, play: { spent: { focus: 11, uses: 2 } },
+  });
+  await f.spend(f.focus, 3);
+  await board.apply(removeEntity(0), addEntity(f.entityId));
+  expect((await f.read()).play.spent).toEqual({ focus: 14, uses: 2 });
+  await board.apply(reset);
+  expect((await f.read()).play.spent).toEqual({ focus: 14, uses: 2 });
+  await board.apply(start);
+  expect((await f.read()).play.spent).toEqual({ focus: 11, uses: 1 });
+});
+
+test("a failed binding rolls back recovered uses and a retry claims the original balance", async () => {
+  const f = await monkAtTwoFocus();
+  const before = await f.persistent();
+  const request = f.board.request([start]);
+  await dnd5ePool.query(`CREATE TRIGGER fail_pc_start BEFORE UPDATE ON dnd5e.pc_sheets FOR EACH ROW
+    BEGIN IF NEW.bound_encounter_id IS NOT NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Test binding failure'; END IF; END`);
+  try {
+    expect(await f.board.send(request)).toEqual({ success: false, error: "Test binding failure" });
+  } finally {
+    await dnd5ePool.query("DROP TRIGGER IF EXISTS dnd5e.fail_pc_start");
+  }
+  expect(await f.persistent()).toEqual(before);
+  expect((await f.board.stored()).phase).toBe("setup");
+  expect(await f.board.send(request)).toEqual({ success: true });
+  expect((await f.read()).play.spent).toEqual({ focus: 11, uses: 2 });
 });
 
 test("an encounter binding refuses undo even if that level had no recorded HP gain", async () => {

@@ -1,5 +1,6 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { SqlExecutor } from "src/db.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { PcBuild, PcItemRules, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import { itemRecharge, OPTIONAL_ITEM_ATTUNEMENT } from "shared/domain/dnd5e/item.js";
@@ -272,12 +273,17 @@ export async function lockCoreEntity(db: SqlExecutor, entityId: number): Promise
   return rows.length > 0;
 }
 
-/** The template's role and hit points under FOR UPDATE, or undefined when there is no row. */
-export async function lockTemplateVitals(
-  db: SqlExecutor, entityId: number,
-): Promise<{ role: string; hp: number; current_hp: number | null } | undefined> {
+interface TemplateVitals {
+  role: string;
+  hp: number;
+  current_hp: number | null;
+  ability_scores: DnD5eEntityDetails["abilityScores"];
+}
+
+/** Lock the template, including the scores for ability-based counter capacities. */
+export async function lockTemplateVitals(db: SqlExecutor, entityId: number): Promise<TemplateVitals | undefined> {
   const [templates] = await db.execute<RowDataPacket[]>(
-    "SELECT role, hp, current_hp FROM dnd5e.entities WHERE id = ? FOR UPDATE", [entityId],
+    "SELECT role, hp, current_hp, ability_scores FROM dnd5e.entities WHERE id = ? FOR UPDATE", [entityId],
   );
-  return templates[0] as { role: string; hp: number; current_hp: number | null } | undefined;
+  return templates[0] as TemplateVitals | undefined;
 }
