@@ -159,3 +159,42 @@
   color: var(--text-secondary);
   font-size: var(--fs-sm);
 }
+
+/* A phone: a bar for the characters, and the sheet or the create form filling the rest of the page. */
+.mobile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  height: 100%;
+  min-height: 0;
+}
+
+.mobileBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.mobileSwitcher {
+  flex: 1;
+  min-width: 0;
+}
+
+.mobileNew {
+  display: flex;
+  margin-left: auto;
+}
+
+.mobileScreen {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+@media (pointer: coarse) {
+  .mobileSwitcher,
+  .mobileNew > button {
+    min-height: var(--control-h-lg);
+  }
+}

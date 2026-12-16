@@ -21,6 +21,12 @@ import { CustomChoicesList } from "./CustomChoicesList.js";
 import { OriginStop } from "./OriginStop.js";
 import { BuildStatusReader, type SheetBuildStatus } from "./BuildStatusScope.js";
 
+/**
+ * What holds a sheet that covers the page under it: a dialog, or a phone's full-screen sheet. There
+ * Build takes focus and Escape, and gives focus back when it closes.
+ */
+export const SHEET_SCREEN_SELECTOR = '[role="dialog"], [data-sheet-screen]';
+
 type BuildViewProps = {
   onClose: () => void;
   /** The host's leave guard: answered by Details, or declined while a stop's save is in flight. */
@@ -188,19 +194,26 @@ function BuildViewBody({ status, onClose, leaveGuard, onGuardedChange, onRetryCh
 
   useEffect(() => {
     const back = backRef.current;
-    const dialog = back?.closest<HTMLElement>('[role="dialog"]');
-    if (!dialog || !back) return;
+    const screen = back?.closest<HTMLElement>(SHEET_SCREEN_SELECTOR);
+    if (!screen || !back) return;
     back.focus();
-    // Listen within the sheet. Escape in a portal still belongs to the nested dialog.
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
-      if (!(event.target instanceof Element) || event.target.closest('[role="dialog"]') !== dialog) return;
+    // Listen within the sheet. Escape in a portal still belongs to the nested dialog. A dialog takes
+    // back focus that a closed chooser dropped; a full-screen sheet has nothing to, so there an
+    // Escape from the page body is the sheet's too while no dialog is open.
+    const dialog = screen.matches('[role="dialog"]');
+    const listener: Document | HTMLElement = dialog ? screen : document;
+    const escape = (event: Event) => {
+      if (!(event instanceof KeyboardEvent) || event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      if (!(event.target instanceof Element)) return;
+      const inSheet = event.target.closest(SHEET_SCREEN_SELECTOR) === screen;
+      const dropped = !dialog && event.target === document.body && !document.querySelector('[role="dialog"]');
+      if (!inSheet && !dropped) return;
       event.preventDefault();
       event.stopPropagation();
       back.click();
     };
-    dialog.addEventListener("keydown", escape);
-    return () => dialog.removeEventListener("keydown", escape);
+    listener.addEventListener("keydown", escape);
+    return () => listener.removeEventListener("keydown", escape);
   }, []);
 
   const canGrant = hasClass && nextLevel === undefined && canRun(context, "grantLevel") && status.total < PC_LIMITS.level;

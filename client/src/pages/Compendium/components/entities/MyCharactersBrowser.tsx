@@ -5,6 +5,7 @@ import { MdEdit } from "react-icons/md";
 import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, type PlayerCharacterInput } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
+import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { calcMod, formatSignedNumber } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
 import {
   useCreateMyCharacter,
@@ -19,6 +20,7 @@ import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { leaveThrough } from "../../hooks/useCompendiumUrl.js";
 import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
+import type { SelectVia } from "../browser/BrowserList.js";
 import { EntityList } from "./EntityList.js";
 import { ActionMenu } from "../ActionMenu/ActionMenu.js";
 import { openOnClassPicker } from "../pcSheet/build/LevelStop.js";
@@ -47,6 +49,9 @@ type MyCharactersBrowserProps = {
  * name-only form that creates it, an on-ramp to Build, which opens on Origin. After that the player adds features, spells
  * and gear in place on the sheet and changes everything else in Build.
  *
+ * On a phone (`usePlayerLayoutMode`) there is no column and no dialog: the sheet, or the create form,
+ * fills the page under a bar that switches characters and starts a new one.
+ *
  * Lists, sheets and inventories come only from the My Characters reads for this campaign; a direct
  * link to anything else, including their character in another campaign's party, shows the
  * unavailable state. A character hidden from public browsing stays here.
@@ -61,11 +66,19 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const { data: characters, isLoading, error } = useMyCharacterSummaries(userId, campaignId, { enabled: hasBeenActive });
   const create = useCreateMyCharacter(userId, campaignId);
   const [creatingAnother, setCreatingAnother] = useState(false);
+  const mobile = usePlayerLayoutMode() === "mobile";
+  // On a phone the create form covers the sheet, so a link or Back to a character has to close it.
+  const [seenSelectedId, setSeenSelectedId] = useState(selectedId);
+  if (selectedId !== seenSelectedId) {
+    setSeenSelectedId(selectedId);
+    if (mobile && selectedId !== null) setCreatingAnother(false);
+  }
   const [buildId, setBuildId] = useState<number>();
   const buildOpen = buildId !== undefined && selectedId === buildId;
   const details = useDetailsDraft(buildOpen ? `${viewer.userId}:${campaignId}:${selectedId}` : undefined);
   const mayLeaveBuild = leaveThrough(sheetNavigation.leaveGuard);
-  const detailState = useBrowserDetail({ selectedId, keepOpen: buildOpen });
+  // The pane beside the column, on desktop only: its narrow dialog starts below the mobile width.
+  const detailState = useBrowserDetail();
 
   // Assignments, the party and inventories change on the GM's side: each time the player comes back to
   // Entities, refresh the list and the open sheet, and reset their inventories. Inventory rows show
@@ -98,8 +111,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const main = sorted[0] ?? null;
   const creating = creatingAnother || (characters !== undefined && sorted.length === 0);
 
-  // Show the main character when nothing is selected. Marked as chosen in the list, so on narrow
-  // screens it does not open the sheet dialog by itself.
+  // Show the main character when nothing is selected.
   const { onRowSelected } = detailState;
   useEffect(() => {
     if (!isActive || selectedId !== null || creating || main === null) return;
@@ -128,10 +140,32 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
     });
   };
 
+  const selectCharacter = (id: number, via: SelectVia) => {
+    const select = () => {
+      if (id !== selectedId) setBuildId(undefined);
+      onSelect(id);
+      detailState.onRowSelected(id, via);
+    };
+    if (id === selectedId) select();
+    else mayLeaveBuild(select);
+  };
+
   if (isLoading || !hasBeenActive) return <p className={browserStyles.status}>Loading your characters…</p>;
   if (error) return <p className={`${browserStyles.status} ${browserStyles.statusError}`} role="alert">{error.message}</p>;
 
-  const column = creating ? (
+  const eligibleSelected = selectedId !== null && sorted.some(character => character.templateId === selectedId);
+  const newCharacterButton = (
+    <Button variant="ghost" size="sm" icon={<FiPlus aria-hidden="true" />} onClick={() => startCreating(true)}>
+      New character
+    </Button>
+  );
+  const notYours = selectedId !== null && !eligibleSelected && main !== null && (
+    <div className={styles.notYours}>
+      <p className={browserStyles.status}>This character is not one of yours in this campaign.</p>
+      <Button onClick={() => choose(main.templateId)}>Show {main.name}</Button>
+    </div>
+  );
+  const createForm = (
     <PlayerCharacterForm
       key="new"
       focusName={creatingAnother}
@@ -146,7 +180,51 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
       onSubmit={submitNew}
       onCancel={sorted.length === 0 ? undefined : () => startCreating(false)}
     />
-  ) : (
+  );
+
+  const sheetDetail = (flush: boolean) => (
+    <DetailsDraftContext value={details}>
+      <MyCharacterDetail
+        scope={scope} campaignId={campaignId} selectedId={selectedId} isActive={isActive}
+        eligible={eligibleSelected}
+        sheetNavigation={sheetNavigation} onBuildOpen={() => setBuildId(selectedId ?? undefined)}
+        onBuildClose={buildOpen ? () => setBuildId(undefined) : undefined}
+        flush={flush}
+      />
+    </DetailsDraftContext>
+  );
+
+  if (mobile) {
+    return (
+      <div className={styles.mobile}>
+        {!creating && (
+          <div className={styles.mobileBar}>
+            {sorted.length > 1 && (
+              <select
+                className={`${browserStyles.select} ${styles.mobileSwitcher}`}
+                aria-label="Character"
+                value={eligibleSelected ? selectedId : ""}
+                onChange={event => selectCharacter(Number(event.target.value), "keyboard")}
+              >
+                {!eligibleSelected && <option value="" disabled>Choose a character</option>}
+                {sorted.map(character => <option key={character.templateId} value={character.templateId}>{character.name}</option>)}
+              </select>
+            )}
+            <span className={styles.mobileNew}>{newCharacterButton}</span>
+          </div>
+        )}
+        {/* The sheet's screen: Build takes focus and Escape within it, as within a dialog. */}
+        <div key={creating ? "new" : selectedId} className={styles.mobileScreen} data-sheet-screen="">
+          {creating ? <>
+            {selectedId !== null && !eligibleSelected && <PcSheetUnavailable />}
+            {createForm}
+          </> : notYours || sheetDetail(false)}
+        </div>
+      </div>
+    );
+  }
+
+  const column = creating ? createForm : (
     <>
       {sorted.length > 1 && (
         <div className={styles.switcher}>
@@ -154,83 +232,39 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
             entities={sorted}
             label="My characters"
             selectedId={selectedId}
-            onSelect={(id, via) => {
-              const choose = () => {
-                if (id !== selectedId) setBuildId(undefined);
-                onSelect(id);
-                detailState.onRowSelected(id, via);
-              };
-              if (id === selectedId) choose();
-              else mayLeaveBuild(choose);
-            }}
+            onSelect={selectCharacter}
             onActivate={detailState.open}
           />
         </div>
       )}
-      {selectedId !== null && !sorted.some(character => character.templateId === selectedId) && main !== null ? (
-        <div className={styles.notYours}>
-          <p className={browserStyles.status}>This character is not one of yours in this campaign.</p>
-          <Button onClick={() => choose(main.templateId)}>Show {main.name}</Button>
-        </div>
-      ) : selectedId !== null && (
+      {notYours || (selectedId !== null && (
         <CharacterCard
           viewer={viewer}
           id={selectedId}
           isActive={isActive}
           editing={buildOpen}
           onEdit={() => setBuildId(selectedId)}
-          onOpenSheet={detailState.isNarrow ? detailState.open : undefined}
         />
-      )}
-      <div className={styles.newCharacter}>
-        <Button variant="ghost" size="sm" icon={<FiPlus aria-hidden="true" />} onClick={() => startCreating(true)}>
-          New character
-        </Button>
-      </div>
+      ))}
+      <div className={styles.newCharacter}>{newCharacterButton}</div>
     </>
   );
-
-  const eligibleSelected = selectedId !== null && sorted.some(character => character.templateId === selectedId);
-  // The sheet and its Build view both fill the reader edge to edge; each draws its own padding.
-  const flushDetail = eligibleSelected;
-  const flushSheet = flushDetail && !detailState.isNarrow;
-
-  let detail: React.ReactNode;
-  if (creating && selectedId === null) {
-    detail = (
-      <EmptyState compact title="Your character sheet appears here">
-        Name your character to create it, then build it here, starting at Origin.
-      </EmptyState>
-    );
-  } else {
-    detail = <MyCharacterDetail
-      scope={scope} campaignId={campaignId} selectedId={selectedId} isActive={isActive}
-      eligible={eligibleSelected}
-      sheetNavigation={sheetNavigation} onBuildOpen={() => setBuildId(selectedId ?? undefined)}
-      onBuildClose={buildOpen ? () => setBuildId(undefined) : undefined}
-      flush={flushSheet}
-    />;
-  }
 
   const selectedName = sorted.find(character => character.templateId === selectedId)?.name;
   return (
     <BrowserLayout
-      detailState={{
-        ...detailState,
-        // Closing leaves the build editor (after its guard).
-        close: () => mayLeaveBuild(() => {
-          setBuildId(undefined);
-          detailState.close();
-        }),
-      }}
+      detailState={detailState}
       list={<div className={styles.column}>{column}</div>}
-      detail={<DetailsDraftContext value={details}>{detail}</DetailsDraftContext>}
+      // The sheet and its Build view both fill the reader edge to edge; each draws its own padding.
+      detail={creating && selectedId === null ? (
+        <EmptyState compact title="Your character sheet appears here">
+          Name your character to create it, then build it here, starting at Origin.
+        </EmptyState>
+      ) : sheetDetail(eligibleSelected)}
       detailLabel="Character details"
       dialogTitle={selectedName ?? "Character"}
-      // A direct link to a character not in the list still opens, to show that it is unavailable.
-      // Only while shown: following an inventory link to an item must not leave this dialog over Items.
       hasSelection={isActive && selectedId !== null}
-      flushDetail={flushDetail}
+      flushDetail={eligibleSelected}
     />
   );
 };
@@ -242,8 +276,7 @@ const CharacterCard: React.FC<CharacterProps & {
   /** Its sheet is open for editing in the reader. */
   editing: boolean;
   onEdit: () => void;
-  onOpenSheet?: () => void;
-}> = ({ viewer, id, isActive, editing, onEdit, onOpenSheet }) => {
+}> = ({ viewer, id, isActive, editing, onEdit }) => {
   const { data: character, isLoading } = useMyCharacter(viewer.userId, viewer.campaignId ?? 0, id);
   const { data: sheet } = usePcSheet(viewer, id, { enabled: isActive });
   if (isLoading) return <p className={browserStyles.status}>Loading the character…</p>;
@@ -280,10 +313,9 @@ const CharacterCard: React.FC<CharacterProps & {
         ))}
       </dl>
       {editing ? (
-        <p className={styles.editingNote}>Editing the sheet{onOpenSheet ? "" : " beside this column"}. Save or cancel there.</p>
+        <p className={styles.editingNote}>Editing the sheet beside this column. Save or cancel there.</p>
       ) : (
         <div className={styles.cardActions}>
-          {onOpenSheet && <Button onClick={onOpenSheet}>View sheet</Button>}
           <Button variant="primary" onClick={onEdit}>Edit sheet</Button>
         </div>
       )}

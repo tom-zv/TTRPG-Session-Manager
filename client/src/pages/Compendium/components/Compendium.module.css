@@ -70,6 +70,20 @@
   }
 }
 
+/* A player's own sheet at a mobile width the panels still split at: the column takes the page. */
+.compendium[data-mobile-sheet] {
+  padding: 0.75rem 1rem;
+}
+
+.compendium[data-mobile-sheet] .finder {
+  padding: 0;
+}
+
+.compendium[data-mobile-sheet] .resizeHandle,
+.compendium[data-mobile-sheet] :global(#compendium-reader) {
+  display: none;
+}
+
 /* The section tabs, and for a GM the Library button beside them. */
 .modeRow {
   display: flex;

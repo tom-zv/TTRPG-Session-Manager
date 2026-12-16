@@ -24,7 +24,7 @@ import { SpellsTab } from "../spells/SpellsTab.js";
 import { usePcSheetLayout } from "../usePcSheetLayout.js";
 import { BuildStatusScope } from "../build/BuildStatusScope.js";
 import { BuildChip } from "../build/BuildChip.js";
-import { BuildView } from "../build/BuildView.js";
+import { BuildView, SHEET_SCREEN_SELECTOR } from "../build/BuildView.js";
 import { useCompendiumPcCatalog } from "./compendiumBindings.js";
 import styles from "./PcSheetHost.module.css";
 
@@ -123,7 +123,7 @@ export function PcSheetHost(props: PcSheetHostProps) {
   const building = Boolean(onBuildClose);
   const wasBuilding = useRef(building);
   useLayoutEffect(() => {
-    if (wasBuilding.current && !building && outer.current?.closest('[role="dialog"]')) {
+    if (wasBuilding.current && !building && outer.current?.closest(SHEET_SCREEN_SELECTOR)) {
       const trigger = opener.current === "chip" ? chip.current : opener.current === "setup" ? setup.current : null;
       (trigger ?? outer.current?.querySelector<HTMLButtonElement>('header button[aria-haspopup="menu"]'))?.focus();
       opener.current = "menu";

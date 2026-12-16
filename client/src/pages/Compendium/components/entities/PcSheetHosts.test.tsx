@@ -56,6 +56,9 @@ const renderCompendium = (route: string, isGm: boolean) => renderWithProviders(<
 
 const sheet = (name = nerisVoss.entity.name) => screen.findByRole("article", { name: `${name} character sheet` });
 
+/** A player's full-screen sheet on a phone. */
+const mobileScreen = () => document.querySelector<HTMLElement>("[data-sheet-screen]");
+
 beforeEach(() => {
   installLayoutApis();
   installMatchMedia(1280, { pointer: "coarse" });
@@ -245,7 +248,8 @@ test.each(["Back", "Escape"])("the narrow sheet returns focus to its chip on %s,
   serveCharacters(() => withGrantedLevel(nerisVoss, 7));
   server.use(http.get("/api/dnd5e/pc-options", () => json({ rows: [], total: 0, offset: 0, limit: 25 })));
   renderCompendium(`${url}&view=mine`, false);
-  const reader = within(await screen.findByRole("dialog", { name: nerisVoss.entity.name }));
+  await sheet();
+  const reader = within(mobileScreen()!);
   const chip = { name: /^Level up/ };
   await user.click(await reader.findByRole("button", chip));
   const back = await reader.findByRole("button", { name: "Back to sheet" });
@@ -258,7 +262,7 @@ test.each(["Back", "Escape"])("the narrow sheet returns focus to its chip on %s,
   if (exit === "Back") await user.click(back);
   else await user.keyboard("{Escape}");
   expect(await reader.findByRole("button", chip)).toHaveFocus();
-  expect(screen.getByRole("dialog", { name: nerisVoss.entity.name })).toBeVisible();
+  expect(screen.getByRole("article", { name: `${nerisVoss.entity.name} character sheet` })).toBeVisible();
 });
 
 test("A-1: finishing a rest inside the narrow reader sends the rest command and keeps the reader open", async () => {
@@ -275,8 +279,8 @@ test("A-1: finishing a rest inside the narrow reader sends the rest command and 
   );
 
   renderCompendium(`${url}&view=mine`, false);
-  const reader = within(await screen.findByRole("dialog", { name: nerisVoss.entity.name }));
-  await user.click(await reader.findByRole("button", { name: "Short rest" }));
+  await sheet();
+  await user.click(within(mobileScreen()!).getByRole("button", { name: "Short rest" }));
 
   const restDialog = within(await screen.findByRole("dialog", { name: "Short rest" }));
   await user.click(restDialog.getByRole("button", { name: "Finish short rest" }));
@@ -285,7 +289,7 @@ test("A-1: finishing a rest inside the narrow reader sends the rest command and 
     expect.objectContaining({ kind: "rest", rest: expect.objectContaining({ kind: "short" }) }),
   ]));
   expect(screen.queryByRole("dialog", { name: "Short rest" })).not.toBeInTheDocument();
-  expect(screen.getByRole("dialog", { name: nerisVoss.entity.name })).toBeInTheDocument();
+  expect(screen.getByRole("article", { name: `${nerisVoss.entity.name} character sheet` })).toBeInTheDocument();
 });
 
 describe("leaving a build editor with unsaved changes", () => {
@@ -467,13 +471,14 @@ describe("leaving a build editor with unsaved changes", () => {
     renderCompendium(isGm ? url : `${url}&view=mine`, isGm);
     await sheet();
     await openBuild(user);
-    act(() => setViewportWidth(800));
-    const dialog = await screen.findByRole("dialog", { name: nerisVoss.entity.name });
-    const box = await within(dialog).findByRole("textbox", { name: "Progression notes" });
+    // The GM's reader turns into a dialog at 800; a player's sheet fills the page from 820.
+    act(() => setViewportWidth(isGm ? 800 : 820));
+    const narrow = isGm ? await screen.findByRole("dialog", { name: nerisVoss.entity.name }) : mobileScreen()!;
+    const box = await within(narrow).findByRole("textbox", { name: "Progression notes" });
     expect(box).toHaveValue("Training soon.");
     await user.type(box, " More.");
-    act(() => setViewportWidth(801));
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    act(() => setViewportWidth(isGm ? 801 : 821));
+    await waitFor(() => expect(narrow).not.toBeInTheDocument());
     expect(await screen.findByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon. More.");
     expect(saves).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -711,5 +716,145 @@ describe("leaving a build editor with unsaved changes", () => {
 
     await act(async () => saved.resolve());
     expect(await screen.findByText("Build saved.")).toBeVisible();
+  });
+});
+
+describe("a player's sheet on a phone", () => {
+  const bramId = newPc.entity.templateId;
+  const mine = `${url}&view=mine`;
+  const switcher = () => screen.getByRole("combobox", { name: "Character" });
+  const section = (name: string) => within(screen.getByRole("tablist", { name: "Compendium sections" })).getByRole("tab", { name });
+
+  beforeEach(() => installMatchMedia(390, { pointer: "coarse" }));
+
+  test.each([390, 820])("fills the page at %i with no dialog, column or card, and switches characters", async width => {
+    installMatchMedia(width, { pointer: "coarse" });
+    const user = userEvent.setup();
+    serveCharacters();
+    renderCompendium(mine, false);
+    expect(mobileScreen()).toBeNull();
+    expect(await sheet()).toBeVisible();
+    expect(mobileScreen()).toContainElement(screen.getByRole("article", { name: /character sheet/ }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("listbox", { name: "My characters" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit sheet" })).not.toBeInTheDocument();
+
+    await user.selectOptions(switcher(), "Old Bram");
+    expect(await sheet("Old Bram")).toBeVisible();
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${bramId}&view=mine`));
+    await go(mine);
+    expect(await sheet()).toBeVisible();
+    expect(switcher()).toHaveValue(String(pcId));
+  });
+
+  test.each([
+    [820, "mine", false, true],
+    [821, "mine", false, false],
+    [820, "browse", false, false],
+    [820, "mine", true, false],
+  ])("at %i the outer panels give the page to the sheet only for a player's My characters (view %s, GM %s)", async (width, view, isGm, filled) => {
+    installMatchMedia(width);
+    serveCharacters();
+    renderCompendium(`${url}&view=${view}`, isGm);
+    expect(await screen.findByRole("article", { name: new RegExp(nerisVoss.entity.name) })).toBeVisible();
+    const page = screen.getByRole("heading", { name: "Compendium" }).closest("[data-group]")!.parentElement!;
+    expect(page.hasAttribute("data-mobile-sheet")).toBe(filled);
+    // The reader stays mounted for the other sections; the stylesheet hides it.
+    expect(screen.getByRole("separator")).toBeInTheDocument();
+  });
+
+  test("another section keeps its own layout, and coming back shows the sheet on the same tab", async () => {
+    installMatchMedia(810);
+    const user = userEvent.setup();
+    serveCharacters();
+    renderCompendium(`${mine}&tab=spells`, false);
+    await sheet();
+    const page = screen.getByRole("heading", { name: "Compendium" }).closest("[data-group]")!.parentElement!;
+    await user.click(section("Items"));
+    expect(page).not.toHaveAttribute("data-mobile-sheet");
+    expect(screen.queryByRole("article", { name: /character sheet/ })).not.toBeInTheDocument();
+    await user.click(section("Entities"));
+    expect(page).toHaveAttribute("data-mobile-sheet");
+    expect(within(await sheet()).getByRole("tab", { name: "Spells" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("a dirty build asks before the switcher or New character leaves it", async () => {
+    const user = userEvent.setup();
+    serveCharacters();
+    renderCompendium(mine, false);
+    await sheet();
+    await user.click(screen.getByRole("button", { name: "Actions for Neris Voss" }));
+    await user.click(screen.getByRole("menuitem", { name: "Build" }));
+    expect(await screen.findByRole("button", { name: "Back to sheet" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Basics" }));
+    await user.type(await screen.findByRole("textbox", { name: "Progression notes" }), "Training soon.");
+    const answer = async (name: string) => user.click(
+      within(await screen.findByRole("group", { name: "Discard unsaved build changes?" })).getByRole("button", { name }),
+    );
+
+    await user.selectOptions(switcher(), "Old Bram");
+    await answer("Keep editing");
+    expect(switcher()).toHaveValue(String(pcId));
+    expect(screen.getByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+
+    await user.click(screen.getByRole("button", { name: "New character" }));
+    await answer("Keep editing");
+    expect(screen.queryByRole("form", { name: "New character" })).not.toBeInTheDocument();
+
+    await user.selectOptions(switcher(), "Old Bram");
+    await answer("Discard changes");
+    expect(await sheet("Old Bram")).toBeVisible();
+    expect(screen.queryByRole("form", { name: "Build" })).not.toBeInTheDocument();
+  });
+
+  test("New character takes the page; Cancel or a link returns to a sheet", async () => {
+    const user = userEvent.setup();
+    serveCharacters();
+    renderCompendium(mine, false);
+    await sheet();
+    await user.click(screen.getByRole("button", { name: "New character" }));
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
+    expect(screen.queryByRole("article", { name: /character sheet/ })).not.toBeInTheDocument();
+    await user.click(within(screen.getByRole("form", { name: "New character" })).getByRole("button", { name: "Cancel" }));
+    expect(await sheet()).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "New character" }));
+    await go(`/compendium?entity=${bramId}&view=mine`);
+    expect(await sheet("Old Bram")).toBeVisible();
+    expect(screen.queryByRole("form", { name: "New character" })).not.toBeInTheDocument();
+  });
+
+  test("a first character is created from the full page and opens in Build", async () => {
+    const user = userEvent.setup();
+    const created = { ...newPc.entity, gm: { hidden: false, libraryHidden: false } };
+    let summaries: (typeof created)[] = [];
+    serveCharacters();
+    server.use(
+      http.get("/api/dnd5e/entities/mine", () => json({ entities: summaries })),
+      http.post("/api/dnd5e/entities/mine", () => {
+        summaries = [created];
+        return json({ entity: newPc.entity }, 201);
+      }),
+      http.get("/api/dnd5e/pc-options", () => json({ rows: [], total: 0, offset: 0, limit: 25 })),
+    );
+    renderCompendium("/compendium?section=entities", false);
+    const form = within(await screen.findByRole("form", { name: "Create your character" }));
+    await user.type(form.getByRole("textbox", { name: "Name" }), "Old Bram");
+    await user.click(form.getByRole("button", { name: "Create character" }));
+    expect(await screen.findByRole("button", { name: "Back to sheet" })).toHaveFocus();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(await sheet("Old Bram")).toBeVisible();
+  });
+
+  test("a link to a character that is not theirs offers the way back", async () => {
+    const user = userEvent.setup();
+    const reads = serveCharacters();
+    renderCompendium(`/compendium?entity=${npc.templateId}&view=mine`, false);
+    expect(await screen.findByText("This character is not one of yours in this campaign.")).toBeVisible();
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
+    expect(reads).not.toContain(npc.templateId);
+    await user.click(screen.getByRole("button", { name: "Show Neris Voss" }));
+    expect(await sheet()).toBeVisible();
   });
 });
