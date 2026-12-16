@@ -1391,7 +1391,7 @@ describe('spell payments through the locked sheet', () => {
   const balance = (sheet: PcSheet, id: string) => sheet.calculated.pools.find(pool => pool.id === id)?.current;
 
   async function acquireSubclass(
-    name: string, metadata: PcCatalogMetadata, subclassName: string, level: number,
+    name: 'Monk' | 'Sorcerer' | 'Barbarian', metadata: PcCatalogMetadata, subclassName: string, level: number,
     spells: { name: string; rank: number; ritual?: boolean }[], terms: PcSpellTerms,
   ) {
     const world = await setup();
@@ -1410,16 +1410,17 @@ describe('spell payments through the locked sheet', () => {
     }
     const parent = await create({ kind: 'class', name, description: name, metadata });
     const subclass = await create({ kind: 'subclass', name: subclassName, parentId: parent.id, description: subclassName, metadata: {
-      spellGroups: [{ id: 'magic', label: 'Magic', ability: 'wis' }],
+      spellGroups: [{ id: 'magic', label: 'Magic', ability: metadata.spellcasting?.ability ?? 'wis' }],
       spellSuggestions: spells.map(spell => ({
         name: spell.name, source: 'homebrew', level, mode: 'innate',
         spellGrant: { groupId: 'magic', levelBasis: 'classLevel', withSlot: false, terms },
       })),
     } });
     const start = await read();
+    const hitDie = { Monk: 8, Sorcerer: 6, Barbarian: 12 } as const;
     const build: PcBuild = {
       ...start.build, startingClassId: classId,
-      classes: [{ id: classId, origin: pcBuildOrigin(parent), subclass: pcBuildOrigin(subclass), level, hitDie: 8 }],
+      classes: [{ id: classId, origin: pcBuildOrigin(parent), subclass: pcBuildOrigin(subclass), level, hitDie: hitDie[name] }],
       levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId, spells: [] })),
     };
     const acquire = [parent, subclass].map(option => ({
@@ -1427,8 +1428,11 @@ describe('spell payments through the locked sheet', () => {
       keys: resolveAcquirePlan(option, { build, entity: start.entity, classId, characterLevel: level }).lines
         .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
     }));
-    await saveBuild(gm.token, { build, expectedRevision: start.revisions.build, acquire }).expect(200);
+    const granted = (await saveBuild(gm.token, { build, expectedRevision: start.revisions.build, acquire }).expect(200)).body as PcSheet;
     const sheet = await read();
+    expect(sheet.revisions).toEqual(granted.revisions);
+    expect(sheet.build).toEqual(granted.build);
+    expect(sheet.play).toEqual(granted.play);
     expect(expected(sheet)).toEqual({ build: 1, play: 0 });
     expect(sheet.play.spent).toEqual({});
     expect(sheet.play.preparedSpellIds).toEqual([]);
@@ -1503,6 +1507,7 @@ describe('spell payments through the locked sheet', () => {
 
     const again = await leaveOne(rested);
     const mixed = await race(again, { ...cast, expected: expected(again) }, { ...spend, expected: expected(again) });
+    expect(expected(mixed)).toEqual({ build: 2, play: 5 });
     expect(mixed.play.spent).toEqual({ [pool.id]: 3 });
     expect(balance(mixed, pool.id)).toBe(0);
   });
@@ -1524,7 +1529,11 @@ describe('spell payments through the locked sheet', () => {
       }] },
     }).expect(200));
     const prepared = await persisted(await send({ kind: 'setPrepared', ...manual, prepared: true, expected: expected(both) }).expect(200));
+    expect(expected(prepared)).toEqual({ build: 2, play: 1 });
     expect(prepared.play.preparedSpellIds).toEqual(['copy']);
+    expect(prepared.play.spent).toEqual({});
+    expect(balance(prepared, points.id)).toBe(6);
+    expect(balance(prepared, 'slot:3')).toBe(3);
     const payment = { kind: 'resource', poolId: points.id };
     const cast = { kind: 'cast', sourceId: beast.sourceId, spellId: beast.id, payment, expected: expected(prepared) };
     await command(other.token, cast).expect(404);
@@ -1550,6 +1559,7 @@ describe('spell payments through the locked sheet', () => {
     expect(upcast.play.preparedSpellIds).toEqual(['copy']);
 
     const short = await persisted(await send({ kind: 'spendPool', poolId: points.id, amount: 1, expected: expected(upcast) }).expect(200));
+    expect(expected(short)).toEqual({ build: 2, play: 4 });
     expect(balance(short, points.id)).toBe(2);
     await refused({ ...cast, expected: expected(short) }, short, 'resource');
     const build = structuredClone(short.build);
