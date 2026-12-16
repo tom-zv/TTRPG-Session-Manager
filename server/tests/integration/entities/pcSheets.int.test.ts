@@ -5,7 +5,7 @@ import type { DnD5eIdentifiedInventory } from 'shared/domain/encounters/dnd5e/in
 import type { Item, ItemInput } from 'shared/domain/dnd5e/item.js';
 import type { Spell, SpellCreateRequest } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import type { PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureId, PcPoolDefinition, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import campaignService from 'src/api/campaigns/campaignService.js';
 import { setPcAuthorityReader } from 'src/api/pcSheets/pcSheetAccess.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
@@ -1219,3 +1219,165 @@ function spellInput(name: string, level: number, classes: string[]) {
     description: `${name} rules.`, classes, damageTypes: [], saves: [], conditions: [], aliases: [],
   };
 }
+
+// catalog-resource-costs 04 (design §§3–4): a confirmed maneuver spends one die from its class's pool by the pool's ID. The
+// GM's Runeguard (two Tactic Dice keyed `superiority-dice`) owns the pool; Shifting Step and Rally Step borrow it.
+describe('spending a feature cost from its class pool (catalog-resource-costs 04)', () => {
+  const COST = { consumes: [{ resourceKey: 'superiority-dice', amount: 1 }] };
+  const TACTIC = { key: 'superiority-dice', label: 'Tactic Dice', capacity: { kind: 'fixed', amount: 2 }, recovery: [{ on: 'long', kind: 'all' }] };
+  const OWN = 'pool-own' as PcPoolDefinition['id'];
+
+  /** A Runeguard 1 holding two maneuvers, a feat that keeps a one-die cost without a class, and a counter of the player's own. */
+  async function runeguard(provider: 'class' | 'feature' = 'class') {
+    const world = await setup();
+    const { owner, gm, read, saveBuild } = world;
+    const classId = await catalogOption('class', 'Runeguard', { metadata: provider === 'class' ? { resources: [TACTIC] } : {} });
+    const drills = provider === 'feature' ? await catalogOption('classFeature', 'Combat Drills', { metadata: { resources: [TACTIC] } }) : undefined;
+    const [step, rally] = await Promise.all(['Shifting Step', 'Rally Step'].map(name => catalogOption('optionalFeature', name, { metadata: COST })));
+    const feat = await catalogOption('feat', 'Lucky Step', { metadata: COST });
+    const detail = async (optionId: number) =>
+      (await asToken(world.http.get(`/api/dnd5e/pc-options/${optionId}?campaignId=${world.campaign.id}`), gm.token).expect(200)).body as PcCatalogOptionDetail;
+    const request = async (optionId: number, sheet: PcSheet, at: PcBuild): Promise<PcAcquireRequest> => ({
+      optionId, classId: WIZARD, classLevel: 1,
+      keys: resolveAcquirePlan(await detail(optionId), { build: at, entity: sheet.entity, classId: WIZARD, characterLevel: 1 })
+        .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
+    });
+    const start = await read();
+    const build: PcBuild = { ...wizard(start.build, 1), classes: [{ id: WIZARD, origin: { name: 'Runeguard', catalogId: classId, choices: [] }, level: 1, hitDie: 10 }] };
+    const acquire = [await request(classId, start, build), ...drills ? [await request(drills, start, build)] : []];
+    const withClass = (await saveBuild(gm.token, { expectedRevision: start.revisions.build, build, acquire }).expect(200)).body as PcSheet;
+    const maneuver = (id: string, name: string, catalogId: number, patch: Partial<PcFeature> = {}): PcFeature => ({
+      id: id as PcFeatureId, name, category: 'class', classId: WIZARD, choices: [], paragraphs: [`${name} rules.`], source: { name, catalogId }, ...patch,
+    });
+    const features = [
+      ...withClass.build.features,
+      maneuver('feature-step', 'Shifting Step', step), maneuver('feature-rally', 'Rally Step', rally),
+      { ...maneuver('feature-lucky', 'Lucky Step', feat), category: 'feat' as const, classId: undefined },
+      { ...maneuver('feature-own', 'Second Breath', 0), source: { name: 'Custom' }, poolIds: [OWN] },
+    ];
+    const pools: PcPoolDefinition[] = [...withClass.build.pools, { id: OWN, label: 'Second Breath', capacity: 1, source: { name: 'Custom' }, recovery: [{ on: 'short', kind: 'all' }] }];
+    await saveBuild(owner.token, { expectedRevision: withClass.revisions.build, build: { ...withClass.build, features, pools } }).expect(200);
+    const sheet = await read();
+    const dice = sheet.build.pools.find(pool => pool.resourceKey === 'superiority-dice')!;
+    const byId = (read: PcSheet, id: string) => read.build.features.find(entry => entry.id === id);
+    const left = (read: PcSheet, id: string = dice.id) => read.calculated.pools.find(pool => pool.id === id)?.current;
+    const spend = (read: PcSheet, poolId: string = dice.id, token = owner.token) =>
+      world.command(token, { kind: 'spendPool', poolId, amount: 1, expected: { build: read.revisions.build, play: read.revisions.play } });
+    return { ...world, sheet, dice, byId, left, spend, ids: { classId, drills, step, rally, feat } };
+  }
+
+  test('both maneuvers show the one class pool; the feat without a class owner links nothing, even when the player sends the pool', async () => {
+    const { owner, read, saveBuild, sheet, dice, byId, left, spend } = await runeguard();
+    expect(sheet.build.pools.filter(pool => pool.resourceKey === 'superiority-dice')).toEqual([expect.objectContaining({ label: 'Tactic Dice', scaling: expect.objectContaining({ classId: WIZARD }) })]);
+    expect(left(sheet)).toBe(2);
+    for (const id of ['feature-step', 'feature-rally']) {
+      expect(byId(sheet, id)).toMatchObject({ poolIds: [dice.id], source: { applied: ['consumes.superiority-dice'] } });
+    }
+    // 03-R1: a feat keeping a one-die cost has no class instance, so it gains no link and no spend control.
+    expect(byId(sheet, 'feature-lucky')?.poolIds ?? []).toEqual([]);
+    const claimed = sheet.build.features.map(feature => feature.id === 'feature-lucky' ? { ...feature, poolIds: [dice.id] } : feature);
+    await saveBuild(owner.token, { expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: claimed } }).expect(200);
+    const after = await read();
+    expect(byId(after, 'feature-lucky')?.poolIds ?? []).toEqual([]);
+    expect(byId(after, 'feature-step')?.poolIds).toEqual([dice.id]);
+
+    // One press through either maneuver is one die from the shared pool, read back by every holder.
+    await spend(after).expect(200);
+    const spent = await read();
+    expect(left(spent)).toBe(1);
+    expect(spent.play.spent).toEqual({ [dice.id]: 1 });
+  });
+
+  test('two identical spends of the last die: one wins, the other conflicts, and an extra press is refused; a long rest restores both', async () => {
+    const { read, sheet, dice, left, spend, command, owner } = await runeguard();
+    await spend(sheet).expect(200);
+    const last = await read();
+    const race = await Promise.all([spend(last), spend(last)]);
+    expect(race.map(response => response.status).sort()).toEqual([200, 409]);
+    const empty = await read();
+    expect(left(empty)).toBe(0);
+    expect(empty.play.spent).toEqual({ [dice.id]: 2 });
+    expect(empty.revisions.play).toBe(last.revisions.play + 1);
+    // A fresh request at zero is refused for the resource, not the revision, and writes nothing.
+    const refused = (await spend(empty).expect(409)).body as PcSheetConflict;
+    expect(refused.reason).toBe('resource');
+    expect(await read()).toEqual(empty);
+    await command(owner.token, { kind: 'rest', rest: { kind: 'long', completed: true }, expected: { build: empty.revisions.build, play: empty.revisions.play } }).expect(200);
+    expect(left(await read())).toBe(2);
+  });
+
+  test('a spend replayed after Stop tracking or a play change is stale and changes nothing; a fresh press spends one', async () => {
+    const { owner, read, saveBuild, command, sheet, dice, byId, left, spend } = await runeguard();
+    await command(owner.token, { kind: 'spendPool', poolId: 'pool-own', amount: 1, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200);
+    const opened = await read();
+    // Stop tracking on the borrower Shifting Step: the class keeps its pool, Rally Step keeps the link, the own counter its spend.
+    const untrack = opened.build.features.map(feature => feature.id === 'feature-step' ? { ...feature, poolIds: [] } : feature);
+    await saveBuild(owner.token, { expectedRevision: opened.revisions.build, build: { ...opened.build, features: untrack } }).expect(200);
+    const unlinked = await read();
+    expect(byId(unlinked, 'feature-step')).toMatchObject({ poolIds: [], source: { applied: ['consumes.superiority-dice', 'unlinked.superiority-dice'] } });
+    expect(byId(unlinked, 'feature-rally')?.poolIds).toEqual([dice.id]);
+    expect(unlinked.build.pools.map(pool => pool.id)).toEqual(opened.build.pools.map(pool => pool.id));
+    expect(unlinked.play.spent).toEqual({ [OWN]: 1 });
+
+    // The press made before the unlink carries the old build revision: refused, every revision and count unchanged.
+    expect(((await spend(opened).expect(409)).body as PcSheetConflict).reason).not.toBe('resource');
+    expect(await read()).toEqual(unlinked);
+    // A play change in between makes the same request stale again.
+    await command(owner.token, { kind: 'setInspiration', inspired: true, expected: { play: unlinked.revisions.play } }).expect(200);
+    const inspired = await read();
+    await spend(unlinked).expect(409);
+    expect(await read()).toEqual(inspired);
+    // A new press with fresh revisions is a new spend.
+    await spend(inspired).expect(200);
+    expect(left(await read())).toBe(1);
+    // Reload and an unchanged save keep the unlink, the spend and the player's own counter.
+    const again = await read();
+    await saveBuild(owner.token, { expectedRevision: again.revisions.build, build: again.build }).expect(200);
+    const saved = await read();
+    expect(saved.build.features).toEqual(again.build.features);
+    expect(saved.play.spent).toEqual({ [OWN]: 1, [dice.id]: 1 });
+  });
+
+  test('another player, another campaign, an unknown pool and a hidden pick change nothing and disclose nothing', async () => {
+    const { other, owner, gm, elsewhere, campaign, read, sheet, dice, left, spend, command, ids } = await runeguard();
+    const body = { kind: 'spendPool', poolId: dice.id, amount: 1, expected: { build: sheet.revisions.build, play: sheet.revisions.play } };
+    await command(other.token, body).expect(404);
+    await command(owner.token, body, elsewhere.id).expect(404);
+    expect(((await spend(sheet, 'pool-missing').expect(409)).body as PcSheetConflict).reason).toBe('resource');
+    await command(owner.token, { ...body, amount: 0 }).expect(400);
+    expect(await read()).toEqual(sheet);
+    // Hiding Shifting Step from the campaign: the player's read keeps the link without the hidden catalog ID; a spend still pays one die.
+    await listOption(ids.step, campaign.id, true);
+    const hidden = await read();
+    expect(JSON.stringify(hidden.build.features.find(feature => feature.id === 'feature-step'))).not.toContain(`"catalogId":${ids.step}`);
+    await spend(hidden).expect(200);
+    expect(left(await read(gm.token))).toBe(1);
+  });
+
+  test('Stop tracking on the providing feature gives up its grant: borrowers lose the automatic link and the own counter stays', async () => {
+    const { owner, read, saveBuild, sheet, dice, byId, left, spend, ids } = await runeguard('feature');
+    const provider = sheet.build.features.find(feature => feature.source.catalogId === ids.drills)!;
+    expect(provider.poolIds).toEqual([dice.id]);
+    expect(dice.source.catalogId).toBe(ids.drills);
+    expect(byId(sheet, 'feature-step')?.poolIds).toEqual([dice.id]);
+    await spend(sheet).expect(200);
+    const spent = await read();
+
+    // A borrower first: Shifting Step unlinks, the provider and Rally Step keep the pool and its spend.
+    const borrower = spent.build.features.map(feature => feature.id === 'feature-step' ? { ...feature, poolIds: [] } : feature);
+    await saveBuild(owner.token, { expectedRevision: spent.revisions.build, build: { ...spent.build, features: borrower } }).expect(200);
+    const afterBorrower = await read();
+    expect(byId(afterBorrower, provider.id)?.poolIds).toEqual([dice.id]);
+    expect(byId(afterBorrower, 'feature-rally')?.poolIds).toEqual([dice.id]);
+    expect(left(afterBorrower)).toBe(1);
+
+    // Then the provider, as Configure uses sends it (the pool definition kept because others share it): the grant is retired.
+    const owned = afterBorrower.build.features.map(feature => feature.id === provider.id ? { ...feature, poolIds: [] } : feature);
+    await saveBuild(owner.token, { expectedRevision: afterBorrower.revisions.build, build: { ...afterBorrower.build, features: owned } }).expect(200);
+    const afterOwner = await read();
+    expect(afterOwner.build.pools.map(pool => pool.id)).toEqual([OWN]);
+    expect(afterOwner.build.features.flatMap(feature => feature.poolIds ?? [])).toEqual([OWN]);
+    expect(byId(afterOwner, 'feature-step')?.source.applied).toEqual(['consumes.superiority-dice', 'unlinked.superiority-dice']);
+    expect(left(afterOwner, OWN)).toBe(1);
+  });
+});
