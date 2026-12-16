@@ -3119,6 +3119,10 @@ describe("shared dice owned by a granting feature (catalog-resource-costs 02)", 
     const saved = detachRemovedClasses(linked, { ...linked, features: linked.features.filter(feature => feature.id !== provider.id) }, entity);
     expect(saved.pools).toEqual([]);
     expect(saved.features.map(feature => feature.poolIds ?? [])).toEqual([[], []]);
+    // One save removing the provider with its borrowers, the pool kept or omitted, leaves no pool and no link.
+    const consumers = new Set(["Combat Superiority", "Ambush", "Trip Attack"]);
+    const bare = linked.features.filter(feature => !consumers.has(feature.name));
+    for (const pools of [linked.pools, []]) expect(detachRemovedClasses(linked, { ...linked, features: bare, pools }, entity).pools).toEqual([]);
     // Removing the last borrower keeps the provider's pool; a save omitting it restores it while the provider holds.
     const lastBorrower = detachRemovedClasses(linked, { ...withoutFeature(linked, named(linked, "Ambush")[0].id), pools: [] }, entity);
     expect(lastBorrower.pools).toEqual([pool]);
