@@ -41,7 +41,7 @@ const KIND_RULES: Record<PcCatalogKind, readonly RuleField[]> = {
 const holdsValue = (value: unknown): boolean =>
   value !== undefined && (typeof value !== "object" || value === null || Object.keys(value).length > 0);
 
-/** The kind's own rules, plus any other rule the option already holds, so nothing is saved unseen. */
+/** Include stored rules outside their usual kinds, except the feature-only cost shortcut. */
 export const ruleFields = (draft: OptionDraft): RuleField[] => RULE_FIELDS.filter(field =>
   KIND_RULES[draft.kind].includes(field) || (field !== "consumes" && holdsValue(draft[field])) || (field === "spellcasting" && draft.spellcastingAbility !== undefined));
 

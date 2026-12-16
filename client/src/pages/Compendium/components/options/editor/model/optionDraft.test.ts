@@ -109,6 +109,15 @@ describe("option draft", () => {
 });
 
 describe("option rules by kind", () => {
+  test("classes and features can provide dice, only features can opt into the cost", () => {
+    for (const kind of ["class", "subclass", "optionalFeature", "classFeature", "subclassFeature"] as const) {
+      const shown = ruleFields(blankOptionDraft(kind));
+      expect(shown).toContain("resources");
+      expect(shown.includes("consumes")).toBe(kind.endsWith("Feature"));
+    }
+    expect(ruleFields({ ...blankOptionDraft("feat"), consumes: [{ resourceKey: "ki", amount: 1 }] })).not.toContain("consumes");
+  });
+
   test("a feat has no hit die, and a class has no size, unless the option already holds one", () => {
     expect(ruleFields(blankOptionDraft("feat"))).not.toContain("hitDie");
     expect(ruleFields(blankOptionDraft("class"))).toContain("hitDie");

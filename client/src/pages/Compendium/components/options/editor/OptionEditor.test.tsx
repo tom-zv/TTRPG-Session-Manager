@@ -74,6 +74,72 @@ const retype = async (user: UserEvent, control: HTMLElement, text: string) => {
 const url = () => screen.getByRole("status", { name: "URL" }).textContent;
 
 describe("Option editor", () => {
+  const cost = { resourceKey: "superiority-dice", amount: 1 };
+  const maneuver = (consumes: typeof cost[]): PcCatalogOptionAuthoring => ({
+    kind: "optionalFeature", name: "Ambush", source: "XPHB", sections: [{ text: "Roll a die." }],
+    choices: [], references: [], metadata: { consumes },
+  });
+  const shortcut = () => screen.getByRole("button", { name: "Costs one Superiority Die" });
+
+  test("a new maneuver saves the imported one-die cost", async () => {
+    const { user, catalog } = await open("/compendium?option=new");
+    await user.selectOptions(group("Identity").getByRole("combobox", { name: "Kind" }), "optionalFeature");
+    await user.type(field("Name"), "Feint");
+    await user.type(field("Section 1 text"), "Roll a die.");
+    await user.click(shortcut());
+    await save(user);
+    expect(catalog.calls.creates[0]?.metadata).toEqual({ consumes: [cost] });
+  });
+
+  test("renaming an imported maneuver keeps its one-die cost until explicitly removed", async () => {
+    const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, maneuver([cost]));
+    expect(shortcut()).toHaveAttribute("aria-pressed", "true");
+    await user.click(shortcut());
+    expect(shortcut()).toHaveAttribute("aria-pressed", "false");
+    await user.click(shortcut());
+    await retype(user, field("Name"), "Feint");
+    await save(user);
+    expect(catalog.calls.updates[0]?.input.metadata).toEqual({ consumes: [cost] });
+  });
+
+  test("removing the one-die cost leaves a differently keyed pool with the same label alone", async () => {
+    const authoring = maneuver([cost]);
+    const resources = [{ key: "legacy", label: "Superiority Dice", capacity: { kind: "fixed" as const, amount: 2 }, recovery: [] }];
+    const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, {
+      ...authoring, metadata: { ...authoring.metadata, resources },
+    });
+    await user.click(shortcut());
+    await save(user);
+    expect(catalog.calls.updates[0]?.input.metadata).toStrictEqual({ resources });
+  });
+
+  test.each([
+    [{ resourceKey: "focus", amount: 1 }], [{ ...cost, amount: 2 }], [cost, { resourceKey: "focus", amount: 1 }],
+  ])("an existing incompatible cost cannot be overwritten (%#)", async (...consumes) => {
+    const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, maneuver(consumes));
+    expect(shortcut()).toBeDisabled();
+    await retype(user, field("Name"), "Feint");
+    await save(user);
+    expect(catalog.calls.updates[0]?.input.metadata).toEqual({ consumes });
+  });
+
+  test("renaming the preset retains its key and refuses a second copy", async () => {
+    const { user, catalog } = await open("/compendium?option=new");
+    await user.type(field("Name"), "Tactics");
+    await user.type(field("Section 1 text"), "Gain dice.");
+    await user.selectOptions(pick("Resource preset"), "Superiority Dice");
+    await retype(user, field("Resource name"), "Tactic dice");
+    await user.selectOptions(pick("Resource preset"), "Superiority Dice");
+    expect(screen.getByText("This option already has a Superiority Dice resource.")).toBeInTheDocument();
+    await user.type(field("Add a resource"), "Superiority Dice{Enter}");
+    expect(screen.getByText("This option already has a Superiority Dice resource.")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await save(user);
+    expect(catalog.calls.creates[0]?.metadata?.resources).toEqual([
+      expect.objectContaining({ key: "superiority-dice", label: "Tactic dice" }),
+    ]);
+  });
+
   test("the Source field lists every registered source when it gets focus, also while it holds text", async () => {
     const source = (code: string, name: string) => ({ code, name, kind: code === "homebrew" ? "homebrew" : "official", edition: null, createdAt: "2026-01-01T00:00:00Z" });
     server.use(http.get("/api/dnd5e/sources", () => json({ sources: [source("homebrew", "homebrew"), source("XPHB", "Player's Handbook (2024)")] })));
