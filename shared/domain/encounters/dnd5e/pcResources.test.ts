@@ -828,11 +828,13 @@ describe("casting a granted spell", () => {
       expect(cast(sheet, { kind: "ritual" })).toMatchObject(unchanged);
       expect(cast(sheet, { kind: "atWill" })).toMatchObject(key === "chain" ? unchanged : { ok: false });
       expect(cast(sheet, { kind: "slot", poolId: "slot:2" }).ok).toBe(false);
-      if (key === "wild") {
-        sheet.build.spellSources[0].spells[0].level = 0;
-        expect(cast(sheet, { kind: "atWill" }).ok).toBe(false);
-      }
     }
+  });
+
+  test("a ritual-only binding closes the ordinary cantrip fallback", () => {
+    const sheet = pcCastingFixture("wild");
+    sheet.build.spellSources[0].spells[0].level = 0;
+    expect(cast(sheet, { kind: "atWill" }).ok).toBe(false);
   });
 
   test("Forest Gnome uses grow at five and shrink again independently of the slot and ritual alternatives", () => {
