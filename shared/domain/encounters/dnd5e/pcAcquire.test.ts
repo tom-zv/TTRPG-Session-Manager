@@ -1,7 +1,7 @@
 import { classRecords } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogReference, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOriginRef, PcManualPoolId, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOriginRef, PcManualPoolId, PcPoolDefinition, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import {
   applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcSiblingNamedSpells, pcWithOriginAnswers, refreshPcOrigin,
@@ -3168,5 +3168,142 @@ describe("shared dice owned by a granting feature (catalog-resource-costs 02)", 
     const pool = poolOf(stored, FIGHTER);
     expect(named(refreshPcOrigin(stored, "feature:feature-old" as PcOriginRef, ambush)!, "Ambush")[0]).toMatchObject({ poolIds: [pool.id], source: { applied: ["consumes.superiority-dice"] } });
     expect(named(detachRemovedClasses(stored, stored, entity), "Ambush")[0]).toMatchObject({ poolIds: [pool.id], source: { applied: ["consumes.superiority-dice"] } });
+  });
+
+  // Fix round 1 (02-R1–R5): ownership needs positive evidence, the exact granted ID and the two reviewed keys only.
+  const psiBuild = () => take(psiPower, builds(fighterOf(FIGHTER, psiWarrior), classOf({ id: ROGUE, level: 3, origin: { name: "Rogue", catalogId: 895, choices: [] },
+    subclass: { name: soulknife.name, catalogId: soulknife.id, choices: [] } })), { classId: FIGHTER });
+
+  test("02-R1: Psionic Energy Dice link only a bound consumer to its subclass's held Psionic Power, never a substitute provider", () => {
+    const base = builds(fighterOf(FIGHTER, psiWarrior));
+    // An unrelated optional feature granting the key on the Psi Warrior Fighter, before Psionic Power: Field stays manual.
+    const unrelated = option(884, "optionalFeature", "Psychic Well", { metadata: { resources: [dice("psionic-energy-dice", "Psychic Well")] } });
+    const substitute = take(unrelated, base, { classId: FIGHTER });
+    expect(poolOf(substitute, FIGHTER, "psionic-energy-dice")).toBeDefined();
+    const fieldOnSubstitute = take(field, substitute, { classId: FIGHTER });
+    expect(named(fieldOnSubstitute, "Protective Field")[0].poolIds ?? []).toEqual([]);
+    // Refresh of the consumer reads the same evidence.
+    const refreshed = refreshPcOrigin(fieldOnSubstitute, `feature:${named(fieldOnSubstitute, "Protective Field")[0].id}`, field)!;
+    expect(named(refreshed, "Protective Field")[0].poolIds ?? []).toEqual([]);
+    // A class or subclass pool of the key is no Psionic Power either.
+    for (const owner of [{ name: "Fighter", catalogId: 870 }, { name: psiWarrior.name, catalogId: psiWarrior.id }]) {
+      const pooled: PcBuild = { ...base, pools: [{ id: "psi-own" as PcManualPoolId, label: "Psionic Energy Dice", capacity: 0,
+        scaling: { kind: "table", by: "classLevel", table: [0, 0, 4], classId: FIGHTER }, source: owner, resourceKey: "psionic-energy-dice", recovery: [] }] };
+      expect(named(take(field, pooled, { classId: FIGHTER }), "Protective Field")[0].poolIds ?? []).toEqual([]);
+    }
+    // An unparented consumer of the key (no subclass mark) never links, even beside the real Psionic Power.
+    const real = take(psiPower, substitute, { classId: FIGHTER });
+    const psi = real.pools.find(pool => pool.source.catalogId === psiPower.id)!;
+    const loose = option(885, "optionalFeature", "Mind Spark", { metadata: cost("psionic-energy-dice") });
+    expect(named(take(loose, real, { classId: FIGHTER }), "Mind Spark")[0].poolIds ?? []).toEqual([]);
+    // Allowed: the bound consumer beside the bound Psionic Power links exactly that pool, never the substitute's.
+    expect(named(take(field, real, { classId: FIGHTER }), "Protective Field")[0].poolIds).toEqual([psi.id]);
+    // A Psionic Power whose subclass mark was stripped (a redacted preview) provides nothing: the preview fails closed.
+    const redacted: PcBuild = { ...real, features: real.features.map(feature => feature.source.catalogId === psiPower.id
+      ? { ...feature, source: { ...feature.source, applied: [] } } : feature) };
+    expect(named(take(field, redacted, { classId: FIGHTER }), "Protective Field")[0].poolIds ?? []).toEqual([]);
+  });
+
+  test("02-R2: only the feature granted this exact pool owns it; an ungranted copy neither keeps nor restores it, a genuine overlap does", () => {
+    const linked = pickManeuvers(take(superiority, builds(fighterOf(FIGHTER)), { classId: FIGHTER }), FIGHTER, ambush);
+    const pool = poolOf(linked, FIGHTER);
+    // A second copy of Combat Superiority on the same Fighter, added directly (no grant): it holds no pool.
+    const direct: PcFeature = { id: "feature-copy" as PcFeatureId, name: "Combat Superiority", category: "class", classId: FIGHTER,
+      source: pcWithFeatureMarks(pcCatalogOrigin(superiority), superiority), choices: [], paragraphs: [] };
+    const doubled = detachRemovedClasses(linked, { ...linked, features: [...linked.features, direct] }, entity);
+    const [original, copy] = named(doubled, "Combat Superiority");
+    expect(doubled.pools).toEqual([pool]);
+    expect(copy.poolIds ?? []).toEqual([]);
+    expect(named(doubled, "Ambush")[0].poolIds).toEqual([pool.id]);
+    // The original removed, the pool still sent for Ambush (Build keeps a used pool) or omitted: retired with Ambush's link.
+    for (const pools of [doubled.pools, []]) {
+      const saved = detachRemovedClasses(doubled, { ...doubled, pools, features: doubled.features.filter(feature => feature.id !== original.id) }, entity);
+      expect(saved.pools).toEqual([]);
+      expect(named(saved, "Ambush")[0].poolIds ?? []).toEqual([]);
+    }
+    expect(withoutFeature(doubled, original.id).pools).toEqual([]);
+    // A save that claims the ID for the copy is not a grant: the claim goes, and the pool retires with the original.
+    const claimed = detachRemovedClasses(doubled, { ...doubled, features: doubled.features.filter(feature => feature.id !== original.id)
+      .map(feature => feature.id === copy.id ? { ...feature, poolIds: [pool.id] } : feature) }, entity);
+    expect(claimed.pools).toEqual([]);
+    expect(named(claimed, "Combat Superiority")[0].poolIds ?? []).toEqual([]);
+    // A genuine overlapping owner the locked build records (both copies hold the granted ID) keeps the pool and the link.
+    const overlap: PcBuild = { ...doubled, features: doubled.features.map(feature => feature.id === copy.id ? { ...feature, poolIds: [pool.id] } : feature) };
+    const survived = detachRemovedClasses(overlap, { ...overlap, features: overlap.features.filter(feature => feature.id !== original.id) }, entity);
+    expect(survived.pools).toEqual([pool]);
+    expect(named(survived, "Ambush")[0].poolIds).toEqual([pool.id]);
+    expect(withoutFeature(overlap, original.id).pools).toEqual([pool]);
+  });
+
+  test("02-R3: another key keeps class ownership; a sibling feature's counter neither steals nor drops a class link", () => {
+    const classPool: PcPoolDefinition = { id: "runes-class" as PcManualPoolId, label: "Rune Charges", capacity: 0,
+      scaling: { kind: "formula", by: "classLevel", factor: 2, classId: ID }, source: pcCatalogOrigin(runeguard), resourceKey: "runes", recovery: [] };
+    const burst = option(1001, "classFeature", "Rune Burst", { level: 1, metadata: cost("runes") });
+    const well = option(1002, "optionalFeature", "Rune Well", { metadata: { resources: [{ key: "runes", label: "Rune Well",
+      capacity: { kind: "table", by: "classLevel", table: [2, 2, 2] }, recovery: [{ on: "long", kind: "all" }] }] } });
+    const linked = take(burst, withClass(classOf(), { pools: [classPool] }), { classId: ID });
+    expect(named(linked, "Rune Burst")[0].poolIds).toEqual([classPool.id]);
+    const sibling = take(well, linked, { classId: ID });
+    expect(sibling.pools).toHaveLength(2);
+    expect(named(sibling, "Rune Burst")[0].poolIds).toEqual([classPool.id]);
+    // Without the class pool the sibling's counter is no class resource: Rune Burst stays manual.
+    const alone = take(burst, take(well, withClass(classOf()), { classId: ID }), { classId: ID });
+    expect(named(alone, "Rune Burst")[0].poolIds ?? []).toEqual([]);
+    // Removing the sibling keeps the class pool and its link.
+    const gone = withoutFeature(sibling, named(sibling, "Rune Well")[0].id);
+    expect(gone.pools).toEqual([classPool]);
+    expect(named(detachRemovedClasses(sibling, gone, entity), "Rune Burst")[0].poolIds).toEqual([classPool.id]);
+  });
+
+  test("02-R4: a detached copy on Fighter A keeps its ID, links and spend; Fighter B gets its own grant once", () => {
+    let build = pickManeuvers(take(superiority, builds(fighterOf(FIGHTER), fighterOf(SECOND)), { classId: FIGHTER }), FIGHTER, ambush);
+    const pool = poolOf(build, FIGHTER);
+    // Configure uses made A's dice manual: the server keeps the key and drops the scaling.
+    const manual: PcPoolDefinition = { ...pool, capacity: 4 };
+    delete manual.scaling;
+    build = detachRemovedClasses(build, { ...build, pools: [manual] }, entity);
+    expect(named(build, "Ambush")[0].poolIds).toEqual([pool.id]);
+    const plan = resolveAcquirePlan(superiority, { build, entity, characterLevel: 6, classId: SECOND });
+    expect(plan.lines.find(line => line.kind === "pool")?.alreadyPresent).toBeFalsy();
+    build = take(superiority, build, { classId: SECOND });
+    const second = poolOf(build, SECOND);
+    expect(build.pools).toEqual([manual, second]);
+    build = pickManeuvers(build, SECOND, trip);
+    expect(named(build, "Trip Attack")[0].poolIds).toEqual([second.id]);
+    expect(named(build, "Ambush")[0].poolIds).toEqual([pool.id]);
+    // Replay of B's own grant adds nothing, scaled or detached; A's replay keeps its detached copy too.
+    expect(take(superiority, build, { classId: SECOND }).pools).toEqual(build.pools);
+    const bManual: PcPoolDefinition = { ...second, capacity: 4 };
+    delete bManual.scaling;
+    const bothManual = { ...build, pools: [manual, bManual] };
+    expect(take(superiority, bothManual, { classId: SECOND }).pools).toEqual(bothManual.pools);
+    expect(take(superiority, bothManual, { classId: FIGHTER }).pools).toEqual(bothManual.pools);
+  });
+
+  test("02-R5: a save never adds a shared-dice link itself; an unlink, a player's own counter and other keys behave as before", () => {
+    let build = take(knifePower, psiBuild(), { classId: ROGUE });
+    build = take(field, build, { classId: FIGHTER });
+    const [psi, knife] = [poolOf(build, FIGHTER, "psionic-energy-dice"), poolOf(build, ROGUE, "psionic-energy-dice")];
+    const fieldId = named(build, "Protective Field")[0].id;
+    expect(named(build, "Protective Field")[0].poolIds).toEqual([psi.id]);
+    const own: PcPoolDefinition = { id: "own" as PcManualPoolId, label: "Own", capacity: 2, source: { name: "Own" }, recovery: [] };
+    const rune: PcPoolDefinition = { id: "rune-pool" as PcManualPoolId, label: "Runes", capacity: 0, scaling: { kind: "table", by: "classLevel", table: [1, 1, 1], classId: ROGUE },
+      source: { name: "Rogue", catalogId: 895 }, resourceKey: "runes", recovery: [] };
+    const sent = (base: PcBuild, poolIds: string[]): PcBuild => ({ ...base, pools: [...base.pools, own, rune],
+      features: base.features.map(feature => feature.id === fieldId ? { ...feature, poolIds: poolIds as PcManualPoolId[] } : feature) });
+    // The Rogue's dice added to Field's links go; its own new counter and a link to another key stay.
+    const forged = detachRemovedClasses(build, sent(build, [psi.id, knife.id, own.id, rune.id]), entity);
+    expect(named(forged, "Protective Field")[0].poolIds).toEqual([psi.id, own.id, rune.id]);
+    // After Stop tracking, sending the link back is refused the same way; the unlink stays.
+    const untracked = detachRemovedClasses(build, sent(build, []), entity);
+    expect(named(untracked, "Protective Field")[0].source.applied).toContain("unlinked.psionic-energy-dice");
+    const relinked = detachRemovedClasses(untracked, sent(untracked, [psi.id, knife.id]), entity);
+    expect(named(relinked, "Protective Field")[0].poolIds).toEqual([]);
+    // A brand-new feature sent with the dice starts with only what the reconcile links.
+    const added = detachRemovedClasses(build, { ...build, features: [...build.features, { ...named(build, "Protective Field")[0], id: "feature-new" as PcFeatureId,
+      poolIds: [knife.id] }] }, entity);
+    expect(added.features.find(feature => feature.id === "feature-new")!.poolIds).toEqual([psi.id]);
+    // An unchanged save keeps the held link.
+    expect(detachRemovedClasses(build, build, entity)).toEqual(build);
   });
 });

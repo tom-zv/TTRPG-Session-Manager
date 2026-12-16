@@ -8,7 +8,7 @@ import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/in
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
-import { pcAsideOf, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcAsideOf, pcBuildOrigins, pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
@@ -52,6 +52,7 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
     ...pcBuildOrigins(build).flatMap(({ origin }) => origin.catalogId ?? []),
     ...selections.flatMap(selection => selection.catalogId ?? []),
     ...(build.background?.applied ?? []).flatMap(mark => pcAsideOf(mark)?.id ?? []),
+    ...build.features.flatMap(feature => (feature.source.applied ?? []).flatMap(mark => pcSubclassMarkOf(mark) ?? [])),
   ])];
   const spellIds = [...new Set(selections.flatMap(selection => selection.spellId ?? []))];
   if (optionIds.length > 0) {
@@ -94,6 +95,23 @@ function hiddenOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
 /** An origin as the viewer may read it: a hidden link goes. */
 function redactOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
   return origin.catalogId === undefined || scope.options.has(origin.catalogId) ? origin : hiddenOrigin(origin, scope);
+}
+
+/**
+ * A feature's origin as the viewer may read it: also without the subclass mark of a subclass out of scope (02-R6), such as the
+ * hidden former parent of a reparented option. Saved back unchanged, the stored source is kept (`BuildResolver.featureLinks`),
+ * and a preview without the mark leaves that subclass's dice unlinked.
+ */
+function redactFeatureOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
+  const shown = redactOrigin(origin, scope);
+  const applied = shown.applied?.filter(mark => {
+    const subclass = pcSubclassMarkOf(mark);
+    return subclass === undefined || scope.options.has(subclass);
+  });
+  if (!applied || applied.length === shown.applied?.length) return shown;
+  const next: PcOrigin = { ...shown, applied };
+  if (applied.length === 0) delete next.applied;
+  return next;
 }
 
 /**
@@ -168,7 +186,7 @@ function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
     ...(build.species ? { species: redactBuildOrigin(build.species, scope) } : {}),
     ...(build.background ? { background: redactBuildOrigin(build.background, scope) } : {}),
     features: build.features.map(feature => ({
-      ...feature, source: redactOrigin(feature.source, scope),
+      ...feature, source: redactFeatureOrigin(feature.source, scope),
       choices: feature.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) })),
     })),
     spellSources: build.spellSources.map(source => ({

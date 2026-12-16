@@ -235,33 +235,54 @@ export function pcWithFeatureMarks(origin: PcOrigin, detail: PcCatalogOptionDeta
   return { ...source, applied };
 }
 
-/** The subclass a feature's option belongs to, when it pays or provides its subclass's dice. */
-function boundSubclass(feature: PcFeature): number | undefined {
-  const mark = feature.source.applied?.find(entry => entry.startsWith(PC_SUBCLASS_MARK));
-  const id = mark === undefined ? NaN : Number(mark.slice(PC_SUBCLASS_MARK.length));
+/** The subclass catalog ID a `subclass.<catalogId>` mark names. */
+export function pcSubclassMarkOf(mark: string): number | undefined {
+  if (!mark.startsWith(PC_SUBCLASS_MARK)) return undefined;
+  const id = Number(mark.slice(PC_SUBCLASS_MARK.length));
   return Number.isInteger(id) && id > 0 ? id : undefined;
 }
 
-/** A feature bound to a subclass is held on a class of that subclass. Its subclass's dice only. */
+/** The subclass a feature's option belongs to, when it pays or provides its subclass's dice. */
+function boundSubclass(feature: PcFeature): number | undefined {
+  for (const mark of feature.source.applied ?? []) {
+    const id = pcSubclassMarkOf(mark);
+    if (id !== undefined) return id;
+  }
+  return undefined;
+}
+
+/**
+ * A subclass's dice (D2) need positive evidence (02-R1): the feature carries the server's mark of its subclass, and the class
+ * holds exactly that subclass. A feature without the mark (no subclass parent, or a redacted preview) never pays or provides them.
+ */
 const fitsSubclass = (feature: PcFeature, entry: PcClass, key: string | undefined) => {
-  const bound = key !== undefined && SUBCLASS_DICE.has(key) ? boundSubclass(feature) : undefined;
-  return bound === undefined || entry.subclass?.catalogId === bound;
+  if (key === undefined || !SUBCLASS_DICE.has(key)) return true;
+  const bound = boundSubclass(feature);
+  return bound !== undefined && entry.subclass?.catalogId === bound;
 };
 
-/**
- * The held features on this class instance that grant a catalog pool of their own option (Combat Superiority's
- * Superiority Dice). A borrower never counts: its option is not the pool's.
- */
-const poolProviders = (build: PcBuild, entry: PcClass, pool: PcPoolDefinition, except?: PcFeatureId) =>
-  build.features.filter(feature => feature.id !== except && feature.classId === entry.id && feature.source.catalogId !== undefined
-    && feature.source.catalogId === pool.source.catalogId && fitsSubclass(feature, entry, pool.resourceKey));
+/** A keyed catalog pool of the reviewed shared dice that still scales: a detached (manual) copy is the player's own. */
+const isSharedDicePool = (pool: PcPoolDefinition) =>
+  pool.scaling !== undefined && pool.source.catalogId !== undefined && pool.resourceKey !== undefined && SHARED_DICE.has(pool.resourceKey);
 
 /**
- * Whether a keyed catalog pool belongs to this class instance: its class, its subclass, or a still-held feature on it
- * whose option grants the pool. A manual (detached) pool or one whose granting feature went never does.
+ * The held features on this class instance that were granted this exact pool (Combat Superiority's Superiority Dice): of the
+ * pool's option, holding its ID from the accepted grant (02-R2). A borrower never counts: its option is not the pool's. A copy
+ * of the option the grant skipped (already present) holds no ID and owns nothing. Only the reviewed shared dice (02-R3).
+ */
+const poolProviders = (build: PcBuild, entry: PcClass, pool: PcPoolDefinition, except?: PcFeatureId) =>
+  pool.resourceKey === undefined || !SHARED_DICE.has(pool.resourceKey) ? [] : build.features.filter(feature => feature.id !== except
+    && feature.classId === entry.id && feature.source.catalogId !== undefined && feature.source.catalogId === pool.source.catalogId
+    && feature.poolIds?.includes(pool.id) && fitsSubclass(feature, entry, pool.resourceKey));
+
+/**
+ * Whether a keyed catalog pool belongs to this class instance: its class or its subclass, or, for the reviewed shared dice, a
+ * still-held feature on it that was granted the pool. A subclass's dice only come from such a feature (02-R1). A manual
+ * (detached) pool or one whose granting feature went never does.
  */
 function ownedByClass(build: PcBuild, entry: PcClass, pool: PcPoolDefinition, except?: PcFeatureId): boolean {
   if (pool.source.catalogId === undefined || pool.scaling?.classId !== entry.id) return false;
+  if (pool.resourceKey !== undefined && SUBCLASS_DICE.has(pool.resourceKey)) return poolProviders(build, entry, pool, except).length > 0;
   if (pool.source.catalogId === entry.origin.catalogId || pool.source.catalogId === entry.subclass?.catalogId) return true;
   return poolProviders(build, entry, pool, except).length > 0;
 }
@@ -321,6 +342,26 @@ function linkCosts(previous: PcBuild | null, build: PcBuild): PcBuild {
     };
   });
   return { ...build, features };
+}
+
+/**
+ * A save never links a feature to the reviewed shared dice itself (02-R5): a link to such a pool the feature did not hold in
+ * `previous` goes, and the reconcile (`linkCosts`) adds only the eligible ones, honoring an explicit unlink. A feature's own
+ * counter, a detached copy and other keys stay as sent.
+ */
+function withoutSubmittedSharedLinks(previous: PcBuild, next: PcBuild): PcBuild {
+  const shared = new Set<string>(next.pools.filter(isSharedDicePool).map(pool => pool.id));
+  if (!shared.size) return next;
+  const held = new Map(previous.features.map(feature => [feature.id, feature.poolIds ?? []]));
+  let changed = false;
+  const features = next.features.map(feature => {
+    const before = held.get(feature.id) ?? [];
+    const poolIds = feature.poolIds?.filter(id => !shared.has(id) || before.includes(id));
+    if (poolIds?.length === feature.poolIds?.length) return feature;
+    changed = true;
+    return { ...feature, poolIds };
+  });
+  return changed ? { ...next, features } : next;
 }
 
 /** `next` without the pools its removed providers granted (`retiredProviderPools`) and every link to them. */
@@ -2336,7 +2377,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       if (level !== undefined && capacity.table[Math.min(Math.max(level, 1), capacity.table.length) - 1] === 0) continue;
     }
     const manual = pcManualClassPool(build, option, resource);
-    const present = build.pools.some(pool => pool !== manual && isPoolOf(pool, option, resource, entry?.id));
+    const present = build.pools.some(pool => pool !== manual && isPoolOf(pool, option, resource, entry?.id) && !detachedElsewhere(build, pool, entry?.id));
     if (byClass && !entry) add("pool", resource.key, resource.label, { present, unticked: "class" });
     // Restoring scaling is an explicit choice. A later level must not restore it by default.
     else add("pool", resource.key, resource.label, { present, apply: { kind: "pool", resource }, unticked: manual ? "choice" : undefined });
@@ -2455,6 +2496,14 @@ export function pcManualClassPool(build: PcBuild, option: PcCatalogOptionDetail,
   return build.pools.find(pool => !pool.scaling && pool.source.catalogId === option.id && pool.resourceKey === resource.key)
     ?? build.pools.find(pool => !pool.scaling && pool.resourceKey === undefined && same(pool.label, resource.label));
 }
+
+/**
+ * A detached copy of a feature's shared dice another class instance's feature keeps (02-R4): it stays that class's, with its ID,
+ * links and spend, and this class gets its own grant. A copy this class's feature holds still counts, so a replay adds none.
+ */
+const detachedElsewhere = (build: PcBuild, pool: PcPoolDefinition, classId: PcClassId | undefined) =>
+  classId !== undefined && pool.scaling === undefined && pool.resourceKey !== undefined && SHARED_DICE.has(pool.resourceKey)
+  && !build.features.some(feature => feature.classId === classId && feature.source.catalogId === pool.source.catalogId && feature.poolIds?.includes(pool.id));
 
 /** The pool tracking this resource, also one the player made manual. */
 function isPoolOf(pool: PcPoolDefinition, option: PcCatalogOptionDetail, resource: PcCatalogResource, classId: PcClassId | undefined): boolean {
@@ -2944,7 +2993,7 @@ export function pcWithoutLostArmorFormula(previous: PcBuild | null, next: PcBuil
 export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, entity: DnD5eEntityDetails): PcBuild {
   // Settle direct Compendium links after restoring omitted counters, even on saves without acquire requests.
   // A provider the save removed takes its pool and every link to it, also a borrower's (catalog-resource-costs §3).
-  next = previous ? withoutRetiredPools(previous, keepConsumedPools(previous, next)) : next;
+  next = previous ? withoutRetiredPools(previous, keepConsumedPools(previous, withoutSubmittedSharedLinks(previous, next))) : next;
   next = pcWithoutLostArmorFormula(previous, linkCosts(previous, next));
   if (!previous) return next;
   const current = new Map(next.classes.map(entry => [entry.id, entry]));
