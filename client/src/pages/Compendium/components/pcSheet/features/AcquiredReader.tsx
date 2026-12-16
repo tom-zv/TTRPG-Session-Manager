@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import type { PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
+import { pcDiceLabel, pcFeatureDice } from "shared/domain/encounters/dnd5e/pcFeatureDice.js";
 import { FiArrowLeft, FiCheck, FiChevronDown, FiChevronRight, FiEye, FiMove, FiSearch, FiSliders } from "react-icons/fi";
 import { jsonDragType } from "src/utils/dragPayload.js";
 import { useDragSource } from "src/hooks/useDragSource.js";
@@ -73,6 +74,12 @@ function LegacyRules({ feature }: { feature: PcFeature }) {
   return feature.paragraphs.map((text, index) => <RichText key={index} text={text} {...links} />);
 }
 
+function FeatureDice({ feature }: { feature: PcFeature }) {
+  const { sheet } = usePcSheetAdapter();
+  const dice = pcFeatureDice(feature, sheet.build.classes);
+  return dice && <strong>{pcDiceLabel(dice)}</strong>;
+}
+
 function FullFeature({ feature, headingRef, onRemoved, onOpenParent }: {
   feature: PcFeature; headingRef: RefObject<HTMLHeadingElement | null>; onRemoved: () => void; onOpenParent?: () => void;
 }) {
@@ -86,6 +93,7 @@ function FullFeature({ feature, headingRef, onRemoved, onOpenParent }: {
           {edit && <div className={styles.detailActions}>{edit}</div>}
         </div>
         <div className={styles.detailMeta}>
+          <FeatureDice feature={feature} />
           <span className={styles.muted}>{featureSourceLine(feature)}</span>
           {source && <span className={styles.provenance}>{source}</span>}
           {feature.sourceParagraphs && <span className={styles.provenance}>Text customized for this character</span>}
@@ -104,7 +112,10 @@ function FeaturePeek({ feature, onOpen }: { feature: PcFeature; onOpen: () => vo
     <div className={`${styles.detail} ${styles.featurePeek}`}>
       <header className={styles.detailHeader}>
         <h3 className={styles.detailName}>{feature.name}</h3>
-        <span className={styles.muted}>{featureSourceLine(feature)}</span>
+        <div className={styles.detailMeta}>
+          <FeatureDice feature={feature} />
+          <span className={styles.muted}>{featureSourceLine(feature)}</span>
+        </div>
       </header>
       {isLegacy(feature)
         ? <LegacyRules feature={feature} />
@@ -162,6 +173,7 @@ function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
   });
   const level = view === "source" && entry.timelineLevel !== undefined ? `Level ${entry.timelineLevel}` : undefined;
   const metadata = [featureSourceName(feature), level].filter(Boolean).join(" · ");
+  const dice = pcFeatureDice(feature, sheet.build.classes);
   const pools = sheet.calculated.pools.filter(pool => feature.poolIds?.includes(pool.id));
   const placement = organization?.placement;
   const placementLabel = `Placement for ${feature.name}`;
@@ -185,8 +197,9 @@ function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
               onClick={event => organization.onPlacement(event.currentTarget)}>Placement</Button>
           </div>
         )}
-        {pools.length > 0 && (
+        {(dice || pools.length > 0) && (
           <div className={styles.rowUses}>
+            {dice && <span>{pcDiceLabel(dice)}</span>}
             {pools.map(pool => <span key={pool.id} aria-label={`${pool.label}: ${pool.current} of ${pool.capacity} uses`}>{pool.current}/{pool.capacity}</span>)}
           </div>
         )}
@@ -236,7 +249,12 @@ export function AcquiredReader({ layout, focusFeatureId, onSelect, toolbarAction
   const owners = sheet.build.classes.flatMap(row => [row.origin.catalogId, row.subclass?.catalogId].filter(id => id !== undefined));
   const details = (catalog?.useDetails ?? (() => undefined))(owners);
   const sourceEntries = featureEntries(sheet, details?.options);
+  // A projected maneuver inherits its parent's dice for grouping, but doesn't spend the catalog pool.
+  const superiority = new Set<PcPoolId>(sheet.build.pools.filter(pool => pool.resourceKey === "superiority-dice").map(pool => pool.id));
   const entries = sourceEntries.map(entry => {
+    if (entry.parentId && entry.feature.poolIds?.length && superiority.size) {
+      entry = { ...entry, feature: { ...entry.feature, poolIds: entry.feature.poolIds.filter(id => !superiority.has(id)) } };
+    }
     const placement = readerPlacement(sheet.build, entry.feature);
     return placement ? { ...entry, reference: placement.hidden ?? entry.reference, timelineLevel: placement.level ?? entry.timelineLevel } : entry;
   });

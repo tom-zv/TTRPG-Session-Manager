@@ -184,9 +184,9 @@ export function previewAcquire(
   let loading = false;
   let ids = 0;
 
-  const capacityText = (line: PcAcquireLine, classId: PcClassId | undefined): string | undefined => {
+  const capacityText = (line: PcAcquireLine, option: PcCatalogOptionDetail, classId: PcClassId | undefined): string | undefined => {
     if (line.apply?.kind !== "pool") return undefined;
-    const scaling = scalingFor(line.apply.resource, classId);
+    const scaling = scalingFor(line.apply.resource, classId ?? pcOwningClassId(option, build));
     const { proficiency, abilities } = calculatePcSheet({ ...base.entity, ...entity }, build, initialPcPlayState());
     const modifiers = Object.fromEntries(Object.entries(abilities).map(([key, value]) => [key, value.modifier])) as Parameters<typeof poolCapacity>[1]["modifiers"];
     const capacity = poolCapacity({ capacity: 0, scaling }, { classes: build.classes, characterLevel, proficiency, modifiers });
@@ -282,7 +282,7 @@ export function previewAcquire(
         : line.unticked === "abilityIncrease" && !picked ? "Tick it if your scores do not include it yet."
           : line.unticked === "choice" ? "Depends on a choice."
             : typedTwin(build, line);
-      const detail = capacityText(line, classId)
+      const detail = capacityText(line, option, (featureId ? feature?.classId : undefined) ?? classId)
         ?? (line.apply.kind === "classRules" ? castingText(line.apply.spellcasting)
           : line.apply.kind === "feature" && line.apply.level !== undefined ? `Level ${line.apply.level}` : undefined);
       return { ...view, state: "add", earlier, reason, detail, ticked: answers.ticks[view.id] ?? reason === undefined };

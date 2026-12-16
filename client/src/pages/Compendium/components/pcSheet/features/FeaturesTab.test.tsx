@@ -4,13 +4,14 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { arcaneStudies, CATALOG_IDS, catalogOption, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
 import {
-  CATALOG_FEATURE_IDS, catalogNeris, heldPicksNeris, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet,
+  CATALOG_FEATURE_IDS, catalogNeris, emptyCaster, heldPicksNeris, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet,
 } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
@@ -1101,4 +1102,81 @@ describe("Adding a feat with alternative spell packages (12-R1)", () => {
     expect(added.choices[0].selections[0].key).toBe("spells-2");
     expect(JSON.stringify(acquire)).not.toContain("spells-1-known-1");
   });
+});
+
+describe("Current feature dice", () => {
+  const rogue = "rogue" as PcClassId;
+  const fighter = "fighter" as PcClassId;
+  const sneak: PcFeature = {
+    id: "sneak" as PcFeatureId, name: "Sneak Attack", category: "class", level: 1, classId: rogue, choices: [],
+    source: { name: "Sneak Attack", book: "XPHB", applied: ["effect.dice=1d6,1d6,2d6,2d6,3d6,3d6,4d6"] },
+    paragraphs: ["Once per turn, deal extra damage.", "You must have advantage."],
+  };
+  const nyx = (level: number, features = [sneak]) => reprojectSheet(emptyCaster, { build: {
+    ...emptyCaster.build, startingClassId: rogue, features,
+    classes: [{ id: rogue, origin: { name: "Rogue" }, hitDie: 8, level }, { id: fighter, origin: { name: "Fighter" }, hitDie: 10, level: 1 }],
+    levels: Array.from({ length: level + 1 }, (_, index) => ({ level: index + 1, classId: index < level ? rogue : fighter, spells: [] })),
+  } });
+
+  test("Nyx's redacted Rogue 6 feature keeps its rules and reads 3d6 even with a Fighter level", async () => {
+    const user = userEvent.setup();
+    renderFeatures({}, nyx(6));
+    expect(within(acquiredList()).getByText("3d6")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: sneak.name }));
+    const peek = within(screen.getByRole("dialog", { name: sneak.name }));
+    expect(peek.getByText("3d6")).toBeVisible();
+    await user.click(peek.getByRole("button", { name: "Open full feature" }));
+    const article = screen.getByRole("article", { name: sneak.name });
+    expect(within(article).getByText("3d6")).toBeVisible();
+    expect(article).toHaveTextContent("Catalog entry hidden");
+    for (const paragraph of sneak.paragraphs) expect(article).toHaveTextContent(paragraph);
+  });
+
+  test("Undo from Rogue 5 to 4 returns Sneak Attack to 2d6", () => {
+    const five = nyx(5);
+    const before = renderFeatures({}, five);
+    expect(within(acquiredList()).getByText("3d6")).toBeVisible();
+    before.unmount();
+    const undo = resolveChangePlan(five, { kind: "removeLevels", fromLevel: 5 }, new Map());
+    renderFeatures({}, reprojectSheet(five, { build: undo.build }));
+    expect(within(acquiredList()).getByText("2d6")).toBeVisible();
+  });
+
+  test("each copy reads only its own class and valid mark", () => {
+    const copy = (id: string, patch: Partial<PcFeature>): PcFeature => ({ ...sneak, id: id as PcFeatureId, ...patch });
+    renderFeatures({}, nyx(4, [
+      sneak, copy("second", { classId: fighter }), copy("unlinked", { classId: undefined }),
+      copy("typed", { source: { name: sneak.name } }), copy("stale", { source: { name: sneak.name, applied: ["effect.dice=9d99"] } }),
+      copy("homebrew", { name: "Radiance", source: { name: "Radiance", catalogId: 4900, applied: ["effect.dice=1d8,2d8"] } }),
+    ]));
+    expect(within(acquiredList()).getAllByText(/^\d+d\d+$/).map(node => node.textContent).sort()).toEqual(["1d6", "2d6", "2d8"]);
+  });
+
+  test.each([["Brakka", "Fighter", "Trip Attack"], ["Garona", "Warrior", "Mortal Strike"]])(
+    "%s at level 13 has one Superiority Dice counter and no spend control on the maneuver", async (_, name, maneuver) => {
+      const user = userEvent.setup();
+      const pool = "superiority" as PcManualPoolId;
+      const feature: PcFeature = {
+        id: "combat" as PcFeatureId, name: "Combat Superiority", category: "subclass", classId: fighter, level: 3, poolIds: [pool],
+        source: { name: "Combat Superiority", catalogId: 4001, applied: ["effect.dice=4d8,4d8,4d8,4d8,4d8,4d8,5d8,5d8,5d8,5d10"] },
+        paragraphs: ["You learn maneuvers."], choices: [{ key: "maneuvers", selections: [{ key: "pick", label: maneuver, catalogId: 4002 }] }],
+      };
+      const sheet = reprojectSheet(emptyCaster, { build: {
+        ...emptyCaster.build, startingClassId: fighter, features: [feature],
+        classes: [{ id: fighter, origin: { name }, level: 13, hitDie: 10 }],
+        levels: Array.from({ length: 13 }, (_, index) => ({ level: index + 1, classId: fighter, spells: [] })),
+        pools: [{ id: pool, label: "Superiority Dice", resourceKey: "superiority-dice", capacity: 5,
+          source: feature.source, recovery: [{ on: "short", kind: "all" }] }],
+      } });
+      renderFeatures({}, { ...sheet, featureCatalog: { 4002: { kind: "optionalFeature", family: "maneuver", origin: "imported" } } });
+      expect(rowNames(featureGroup("Combat maneuvers"))).toEqual([maneuver]);
+      expect(within(acquiredList()).getByText("5d10")).toBeVisible();
+      expect(within(acquiredList()).getByLabelText("Superiority Dice: 5 of 5 uses")).toBeVisible();
+      await openFullFeature(user, maneuver);
+      expect(screen.queryByRole("button", { name: /Spend one/ })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Open source feature" }));
+      expect(screen.getByText("5d10")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Spend one Superiority Dice use" })).toBeVisible();
+    },
+  );
 });

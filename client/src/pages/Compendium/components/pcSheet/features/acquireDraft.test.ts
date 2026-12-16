@@ -4,7 +4,7 @@ import type { PcBuild, PcClass, PcClassId, PcFeatureChoice, PcFeatureId, PcSpell
 import { pcAttunementLimit } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcFeatureDice, pcFeatureDiceMark } from "shared/domain/encounters/dnd5e/pcFeatureDice.js";
 import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
-import { emptyCaster } from "../testSupport/fixtures.js";
+import { emptyCaster, reprojectSheet } from "../testSupport/fixtures.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
 import { pcWithReleasedLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { openDecisions } from "../build/buildStatus.js";
@@ -775,4 +775,35 @@ describe("a feature with dice added with its own class follows the sole class of
     expect(explicit.added.classId).toBe(OTHER);
     expect(explicit.dice).toEqual({ count: 1, faces: 6 });
   });
+});
+
+test.each([
+  { level: 5, explicit: false, uses: 1 },
+  { level: 17, explicit: true, uses: 2 },
+])("Action Surge previews the applied pool at Fighter $level (explicit link: $explicit)", ({ level, explicit, uses }) => {
+  const fighter = "fighter" as PcClassId;
+  const featureId = "surge" as PcFeatureId;
+  const option: PcCatalogOptionDetail = {
+    id: 1971, kind: "classFeature", name: "Action Surge", source: "XPHB", origin: "imported", level: 2,
+    parent: { id: 1970, kind: "class", name: "Fighter", source: "XPHB", origin: "imported" },
+    sections: [], choices: [], references: [], metadata: { resources: [{
+      key: "action-surge", label: "Action Surge", recovery: [{ on: "short", kind: "all" }, { on: "long", kind: "all" }],
+      capacity: { kind: "table", by: "classLevel", table: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2] },
+    }] },
+  };
+  const stored: PcBuild = {
+    ...emptyCaster.build, startingClassId: fighter,
+    classes: [{ id: fighter, origin: explicit ? { name: "Fighter" } : { name: "Fighter", catalogId: 1970, choices: [] }, level, hitDie: 10 }],
+    levels: Array.from({ length: level }, (_, index) => ({ level: index + 1, classId: fighter, spells: [] })),
+  };
+  const link = explicit ? { classId: fighter } : {};
+  const feature = { id: featureId, name: option.name, category: "class" as const, level: 2, ...link,
+    source: { name: option.name, catalogId: option.id }, choices: [], paragraphs: [] };
+  const result = previewAcquire({ stored, build: { ...stored, features: [feature] }, entity: emptyCaster.entity },
+    [{ optionId: option.id, featureId, answered: true, ...link }], { ticks: {}, choices: {} },
+    { options: new Map([[option.id, option]]), failed: new Set() });
+  const pool = reprojectSheet(emptyCaster, { build: result.build }).calculated.pools.find(entry => entry.label === option.name);
+  expect(pool?.capacity).toBe(uses);
+  expect(result.nodes[0].lines.find(view => view.line.apply?.kind === "pool")?.detail)
+    .toBe(`${uses} ${uses === 1 ? "use" : "uses"} · Fighter level table`);
 });
