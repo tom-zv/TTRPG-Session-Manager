@@ -9,6 +9,7 @@ import {
   type SpellCampaignsResult, type SpellInput, type SpellOrigin, type SpellWriteResult,
 } from "shared/domain/dnd5e/spell.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_LINEAGE_DEPTH } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import type { PcSpellListOwner, PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import {
   spellDbToDomain,
@@ -26,9 +27,10 @@ function readSpellId(req: Request): number {
 
 function isListOwner(value: unknown): value is PcSpellListOwner {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const { kind, optionId, classLevel, branches } = value as Record<string, unknown>;
+  const { kind, optionId, classLevel, branches, speciesId } = value as Record<string, unknown>;
   const ruleId = (id: unknown) => typeof id === "string" && id.length <= PC_LIMITS.localId && !!id.trim();
-  return (kind === "class" || kind === "subclass" || kind === "background" || kind === "feat")
+  return (kind === "class" || kind === "subclass" || kind === "background" || kind === "feat"
+    || (kind === "lineage" && isCompendiumId(speciesId)))
     && isCompendiumId(optionId) && typeof classLevel === "number" && Number.isInteger(classLevel) && classLevel >= 1 && classLevel <= PC_LIMITS.level
     && (branches === undefined || (Array.isArray(branches) && branches.length <= PC_LIMITS.entries
       && branches.every((branch: unknown) => !!branch && typeof branch === "object"
@@ -56,6 +58,8 @@ function readListQuery({ origin, source, listOptionId, listOwners }: Request["qu
     let owners: unknown;
     try { owners = JSON.parse(listOwners); } catch { throw invalid(); }
     if (!Array.isArray(owners) || owners.length > PC_LIMITS.entries || !owners.every(isListOwner)) throw invalid();
+    const chain = owners.filter(owner => owner.kind === "lineage");
+    if (chain.length > PC_LINEAGE_DEPTH || chain.some(owner => owner.speciesId !== chain[0].speciesId)) throw invalid();
     query.listOwners = owners;
   }
   return query;

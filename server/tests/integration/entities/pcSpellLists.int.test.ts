@@ -13,6 +13,7 @@ import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
+import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
@@ -52,6 +53,8 @@ async function setup() {
   const detail = async (id: number) => (await asToken(http.get(`${options}/${id}${scope}`), gm.token).expect(200)).body as PcCatalogOptionDetail;
   const option = async (input: PcCatalogCreateInput) => detail(((await asToken(http.post(options), gm.token)
     .send({ placement: 'global', ...input }).expect(201)).body as PcCatalogOptionDetail).id);
+  const replaceChoices = (owner: PcCatalogOptionDetail, choices: PcCatalogCreateInput['choices']) =>
+    asToken(http.put(`${options}/${owner.id}`), gm.token).send({ ...owner.authoring, choices }).expect(200);
   const caster = (name: string, metadata: PcCatalogMetadata = {}) => option({
     name, kind: 'class', description: 'Caster.', metadata: { spellcasting: casting, ...metadata },
   });
@@ -74,7 +77,7 @@ async function setup() {
     const response = await query({ listOptionId, listOwners: JSON.stringify(pcSpellListOwners(build, entry)), ...extra }).expect(200);
     return (response.body as { spells: Spell[] }).spells.map(row => row.id);
   };
-  return { player, read, save, refuse, refresh, option, caster, detail, spell, onList, hide, moveAway, query, list };
+  return { player, read, save, refuse, refresh, option, replaceChoices, caster, detail, spell, onList, hide, moveAway, query, list };
 }
 
 function take(option: PcCatalogOptionDetail, build: PcBuild, classId?: PcClassId, selections?: PcFeatureChoice[]): PcAcquireRequest {
@@ -374,4 +377,114 @@ test('Divine Soul widens only its parent class and never contributes its whole s
   await refuse(pick(next, cure));
   const saved = await save(pick(next, sleep));
   expect(saved.build.spellSources[0].spells.map(row => row.spellId)).toEqual([bless, sleep]);
+});
+
+async function wardingFixture() {
+  const api = await setup();
+  const plan = buildPcCatalogImportPlan({
+    classFiles: [], backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    races: {
+      race: [{ name: 'Dwarf', source: 'PHB', entries: ['Dwarf.'] }, { name: 'Elf', source: 'PHB', entries: ['Elf.'] }],
+      subrace: [
+        { name: 'Hill', source: 'PHB', raceName: 'Dwarf', raceSource: 'PHB', entries: ['Hill.'] },
+        { name: 'Mark of Warding', source: 'ERLW', raceName: 'Dwarf', raceSource: 'PHB', entries: ['Warding.'],
+          additionalSpells: [{ ability: 'int', known: { 1: ['alarm', 'mage armor'] }, expanded: { s1: ['alarm', 'armor of agathys'], s2: ['knock'] } }] },
+      ],
+    },
+  }, createSourceFilter({ exclude: [], includeReprinted: true }));
+  expect(plan.invalid).toEqual([]);
+  expect((await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
+  const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, name FROM pc_catalog_options');
+  const byName = (name: string) => api.detail(rows.find(row => row.name === name)!.id as number);
+  const dwarf = await byName('Dwarf');
+  const warding = await byName('Mark of Warding');
+  const hill = await byName('Hill');
+  const elf = await byName('Elf');
+  const alarm = await api.spell('Alarm', 1, 'PHB');
+  const mageArmor = await api.spell('Mage Armor', 1, 'PHB');
+  const armor = await api.spell('Armor of Agathys', 1, 'PHB');
+  const knock = await api.spell('Knock', 2, 'PHB');
+  const cleric = await api.caster('Cleric');
+  const answer = (lineage: PcCatalogOptionDetail) => [{
+    key: 'lineage', selections: [{ key: `new-${lineage.id}`, label: lineage.name, catalogId: lineage.id }],
+  }];
+  const initial = await api.read();
+  const build = { ...initial.build, species: pcBuildOrigin(dwarf) };
+  const marked = await api.save({ expectedRevision: initial.revisions.build, build,
+    acquire: [take(dwarf, build, undefined, answer(warding)), take(warding, build)] }, api.player.token);
+  return { ...api, marked, cleric, dwarf, elf, warding, hill, answer, alarm, mageArmor, armor, knock };
+}
+
+test('Warding offers ordinary class picks alongside its known grants and keeps held copies after replacement', async () => {
+  const { marked, cleric, dwarf, hill, answer, alarm, mageArmor, armor, knock, read, list, save, refuse, refresh, caster } = await wardingFixture();
+  expect(marked.build.spellSources.flatMap(source => source.spells.map(row => row.spellId))).toEqual([alarm, mageArmor]);
+  const first = level(marked, cleric, 1);
+  const entry = { ...first.build.classes[0], rules: { spellcasting: casting } };
+  // The index returns all ranks. The Level chooser and save enforce the class's rank.
+  expect(await list(entry, marked.build)).toEqual([alarm, armor, knock]);
+  await refuse(pick(first, knock, 2));
+  await refuse(pick(first, mageArmor));
+  const held = await save(pick(first, armor));
+  const source = held.build.spellSources.find(row => row.classId === entry.id)!;
+  expect(source.spells).toMatchObject([{ spellId: armor, availability: 'preparable' }]);
+  expect(pcSpellMarks(held.build.classes[0].origin).map(mark => mark.id)).toEqual([source.spells[0].id]);
+  const wizard = await caster('Wizard');
+  const both = await save(pick(level(held, wizard, 1), armor));
+  expect(await list(both.build.classes[1], both.build)).toEqual([alarm, armor, knock]);
+  const next = level(both, cleric, 3);
+  next.acquire!.push(take(dwarf, next.build, undefined, answer(hill)));
+  await refuse(pick(next, knock, 2));
+  const replaced = await save(next);
+  expect(replaced.build.species?.choices?.[0].selections[0].catalogId).toBe(hill.id);
+  expect(await list(replaced.build.classes[0], replaced.build)).toEqual([]);
+  await refresh(replaced.build.classes[0], replaced);
+  const reloaded = await read();
+  expect(reloaded.build.spellSources.filter(row => row.classId).map(row => row.spells.map(spell => spell.spellId))).toEqual([[armor], [armor]]);
+  expect(pcSpellMarks(reloaded.build.classes[0].origin).map(mark => mark.id)).toEqual([source.spells[0].id]);
+});
+
+test('a hidden, unrelated, stale or mismatched lineage cannot qualify new picks or change a refused save', async () => {
+  const { marked, cleric, dwarf, elf, warding, hill, answer, armor, knock, list, save, refuse, hide, query, replaceChoices, option } = await wardingFixture();
+  const initial = await save(level(marked, cleric, 1));
+  expect(initial.build.spellSources.find(row => row.classId)?.spells).toEqual([]);
+  const second = level(initial, cleric, 2);
+  const entry = second.build.classes[0];
+  await query({ listOptionId: cleric.id, listOwners: JSON.stringify([{ kind: 'lineage', optionId: warding.id, classLevel: 1 }]) }).expect(400);
+  for (const id of [warding.id, dwarf.id]) {
+    await hide(id, 'option');
+    expect(await list(entry, second.build)).toEqual([]);
+    await refuse(pick(second, armor));
+    await hide(id, 'option', false);
+  }
+  const { build } = second;
+  const offersMark = [{ kind: 'lineage' as const, key: 'lineage', label: 'Lineage', count: 1, optionIds: [warding.id] }];
+  // A visible choice cannot make the Dwarf's Mark belong to an Elf.
+  await replaceChoices(elf, offersMark);
+  const unrelated = build.features.map(feature => ({ ...feature, from: undefined }));
+  for (const preview of [
+    { ...build, species: pcBuildOrigin(elf) },
+    { ...build, species: { ...pcBuildOrigin(dwarf), choices: answer(hill) } },
+    { ...build, species: pcBuildOrigin(dwarf), features: unrelated, lineage: 'Mark of Warding' },
+    { ...build, species: undefined, features: [] },
+  ]) expect(await list(entry, preview)).toEqual([]);
+  await refuse(pick({ ...second, build: { ...build, species: undefined, features: unrelated, lineage: 'Mark of Warding' } }, armor));
+  const cleared = { ...build, features: [], spellSources: build.spellSources.filter(source => source.classId) };
+  for (const acquire of [undefined, second.acquire]) await refuse(pick({ ...second, build: cleared, acquire }, armor));
+  await refuse(pick({ ...second, build: { ...build, species: pcBuildOrigin(elf) } }, armor));
+  // The link on the child is not sufficient after the species stops offering it.
+  await replaceChoices(dwarf, []);
+  expect(await list(entry, build)).toEqual([]);
+  await refuse(pick({ ...second, acquire: undefined }, armor));
+  await replaceChoices(dwarf, offersMark);
+  const accepted = await save(pick({ ...second, acquire: undefined }, armor));
+  expect(accepted.build.spellSources.find(row => row.classId === entry.id)?.spells).toMatchObject([{ spellId: armor }]);
+  const feat = await option({ kind: 'feat', name: 'Mark of Warding', source: 'EFA', description: 'Magic.',
+    metadata: { spellGroups: [group], spellSuggestions: [{ name: 'Knock', source: 'PHB', mode: 'expanded', spellGrant: { groupId: group.id } }] } });
+  const third = level(accepted, cleric, 3);
+  third.build.features = [];
+  third.build.spellSources = third.build.spellSources.filter(source => source.classId);
+  await refuse(pick(third, knock, 2));
+  third.acquire!.push(take(feat, third.build));
+  const independent = await save(pick(third, knock, 2));
+  expect(await list(independent.build.classes[0], independent.build)).toEqual([knock]);
 });

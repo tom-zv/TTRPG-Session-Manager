@@ -7,7 +7,8 @@ import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryServ
 import { SOURCE_CODE_LIMIT, validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type { PcCatalogSpellList, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
-import type { PcSpellListOwner, PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
+import { PC_LIST_LINEAGE_CHOICE, type PcSpellListOwner, type PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
+import { pcOffersLineage } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import {
   SPELL_LIMITS, buildSpellLookup, resolveSpell, spellKey, type SpellCampaignsInput, type SpellDuplicateInput, type SpellInput, type SpellLists,
   type SpellUsage, type SpellUsageScope, type SpellVisibilityInput,
@@ -16,6 +17,7 @@ import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { notifyRenameRepair, planSpellRename, prepareSpellRename, retryRename, StaleRename } from "src/api/compendium/references/renameReferences.js";
 import { spellInputToDb } from "./spellTransformer.js";
 import { checkCampaigns } from "../compendiumScope.js";
+import { readPcCatalogOption } from "../pcCatalog/pcCatalogOptionModel.js";
 import {
   changeSpellLists,
   fetchAllSpells,
@@ -36,6 +38,7 @@ import {
   setSpellHidden,
   softDeleteSpell,
   updateSpell as updateSpellRow,
+  type ExpansionOption,
   type SpellWithTags,
   type SpellSummaryWithTags,
 } from "./spellModel.js";
@@ -45,6 +48,25 @@ import type { SpellLockDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types
 // never existed.
 const notFound = () => new NotFoundError("Spell not found");
 const noOfficial = () => new HttpError(409, "This spell has no official version.");
+
+/** Converted variants keep the species parent even when a nested choice offers the lineage. */
+async function visibleLineages(
+  connection: PoolConnection, viewer: SpellViewer, owners: PcSpellListOwner[], options: ReadonlyMap<number, ExpansionOption>,
+): Promise<number[]> {
+  const ids: number[] = [];
+  for (const owner of owners) {
+    if (owner.kind !== "lineage") continue;
+    const { optionId, speciesId } = owner;
+    const option = options.get(optionId);
+    if (option?.kind !== "lineage" || option.parentId !== speciesId) break;
+    const parent = await readPcCatalogOption({
+      optionId: ids.at(-1) ?? speciesId, campaignId: viewer.campaignId, includeHidden: viewer.isGm,
+    }, connection);
+    if (parent?.kind !== (ids.length ? "lineage" : "species") || !pcOffersLineage(parent, optionId, PC_LIST_LINEAGE_CHOICE)) break;
+    ids.push(optionId);
+  }
+  return ids;
+}
 
 /** The picker supplies candidate owners. A Level save derives them independently from the reconciled sheet. */
 export async function expandedSpellIds(
@@ -56,11 +78,13 @@ export async function expandedSpellIds(
   if (base?.kind !== "class" && base?.kind !== "subclass") return [];
   const classId = base.kind === "class" ? base.id : base.parentId;
   if (base.kind === "subclass" && classId && !owners.some(owner => owner.kind === "class" && owner.optionId === classId)) return [];
+  const lineages = await visibleLineages(connection, viewer, owners, options);
   const lists: PcCatalogSpellList[] = [];
   const named: { ref: PcCatalogSuggestion; imported: boolean }[] = [];
   for (const { optionId, kind, classLevel, branches } of owners) {
     const option = options.get(optionId);
     if (!option || option.kind !== kind) continue;
+    if (kind === "lineage" && !lineages.includes(optionId)) continue;
     if (kind === "class" && optionId !== classId) continue;
     if (kind === "subclass" && (base.kind === "subclass" ? optionId !== base.id : option.parentId !== classId)) continue;
     const { spellGroups, spellLists, spellSuggestions } = option.metadata;

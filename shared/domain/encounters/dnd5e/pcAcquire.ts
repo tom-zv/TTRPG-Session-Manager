@@ -1100,6 +1100,8 @@ export function pcSpeciesLineageIds(species: PcCatalogOptionDetail, build: PcBui
   return choice ? pcSelectedLineages(build, species.id, choice.key, selections).map(row => row.id) : [];
 }
 
+export const PC_LINEAGE_DEPTH = 4;
+
 /** The linked feature carries the selected package. An explicit answer supersedes an older feature. */
 export function pcSelectedLineages(
   build: Pick<PcBuild, "species" | "features">, speciesId: number, key: string, selections?: readonly PcFeatureChoice[],
@@ -1112,13 +1114,18 @@ export function pcSelectedLineages(
   if (direct === undefined) return [];
   let feature = origin ? picked("species", direct) : undefined;
   const chain = [{ id: direct, feature }];
-  while (feature && chain.length < 4) {
+  while (feature && chain.length < PC_LINEAGE_DEPTH) {
     const nested = answer(feature.choices);
     if (nested === undefined || chain.some(row => row.id === nested)) break;
     feature = picked(`feature:${feature.id}`, nested);
     chain.push({ id: nested, feature });
   }
   return chain;
+}
+
+export function pcOffersLineage(parent: PcCatalogOptionDetail, id: number, key?: string): boolean {
+  return parent.choices.some(choice => choice.kind === "lineage" && (key === undefined || choice.key === key)
+    && choice.options.some(target => target.id === id));
 }
 
 /**
@@ -1134,8 +1141,7 @@ export function pcLineageChain(
   for (const id of ids) {
     const detail = options?.get(id);
     if (detail?.kind !== "lineage") return { details: [], known: false };
-    const offered = parent.choices.some(choice => choice.kind === "lineage" && choice.options.some(target => target.id === id));
-    if (!offered) break;
+    if (!pcOffersLineage(parent, id)) break;
     details.push(detail);
     parent = detail;
   }

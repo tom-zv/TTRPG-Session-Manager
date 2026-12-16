@@ -414,7 +414,7 @@ export async function replaceSpellCampaigns(
 
 // ─── Spell lists ──────────────────────────────────────────────────────────────
 
-type ExpansionOption = Pick<PcCatalogOptionDetail, "id" | "kind" | "origin" | "metadata"> & { parentId: number | null };
+export type ExpansionOption = Pick<PcCatalogOptionDetail, "id" | "kind" | "origin" | "metadata"> & { parentId: number | null };
 
 /** Read just the rules of the visible owners and casting list, in the caller's transaction. */
 export async function fetchExpansionOptions(db: Queryable, viewer: SpellViewer, ids: number[]): Promise<ExpansionOption[]> {

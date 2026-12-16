@@ -5,6 +5,8 @@ import { PC_BRANCH_CHOICE, isPcBranchChoice, pcCastingListIds, pcSelectedLineage
 
 type OwnerLink = { kind: "class" | "subclass" | "background" | "feat" } | { kind: "lineage"; speciesId: number };
 
+export const PC_LIST_LINEAGE_CHOICE = "lineage";
+
 export type PcSpellListOwner = OwnerLink & {
   optionId: number;
   classLevel: number;
@@ -38,7 +40,7 @@ export function pcSpellListOwners(build: Pick<PcBuild, "background" | "features"
   const speciesId = build.species?.catalogId;
   if (speciesId !== undefined) {
     // Imported species use this choice key. The server checks the corresponding visible catalog links.
-    for (const { id, feature } of pcSelectedLineages(build, speciesId, "lineage")) {
+    for (const { id, feature } of pcSelectedLineages(build, speciesId, PC_LIST_LINEAGE_CHOICE)) {
       add({ kind: "lineage", speciesId }, { catalogId: id }, feature?.choices);
     }
   }
