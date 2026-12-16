@@ -1211,6 +1211,68 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "count": 1,
     "faces": 8
    },
+   "spellLists": [
+    {
+     "level": 10,
+     "levels": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "classes": [
+      "Cleric",
+      "Druid",
+      "Wizard"
+     ],
+     "groupId": "spells-1"
+    },
+    {
+     "levels": [
+      6
+     ],
+     "classes": [
+      "Cleric",
+      "Druid",
+      "Wizard"
+     ],
+     "groupId": "spells-1"
+    },
+    {
+     "levels": [
+      7
+     ],
+     "classes": [
+      "Cleric",
+      "Druid",
+      "Wizard"
+     ],
+     "groupId": "spells-1"
+    },
+    {
+     "levels": [
+      8
+     ],
+     "classes": [
+      "Cleric",
+      "Druid",
+      "Wizard"
+     ],
+     "groupId": "spells-1"
+    },
+    {
+     "levels": [
+      9
+     ],
+     "classes": [
+      "Cleric",
+      "Druid",
+      "Wizard"
+     ],
+     "groupId": "spells-1"
+    }
+   ],
    "spellGroups": [
     {
      "id": "spells-1",
