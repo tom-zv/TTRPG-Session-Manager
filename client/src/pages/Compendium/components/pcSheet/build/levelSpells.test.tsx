@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeatureChoice, PcLevelRecord, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { createFakeCatalog, spellSummary } from "../testSupport/catalogFixtures.js";
@@ -204,6 +205,43 @@ describe("a Diviner's Savant picks (09)", () => {
     }]);
     // Free picks are no ordinary picks of a level.
     expect(save.build.levels?.flatMap(record => record.spells)).toEqual([]);
+  });
+
+  test("a partial award reopens as one row with its held pick, is finished with the whole answer, and a refusal keeps the draft for a retry", async () => {
+    const user = userEvent.setup();
+    const stored = { key: "a", label: "Comprehend Languages", spellId: 901 };
+    const sheet = jonas(3, [{ key: "savant-3", selections: [stored] }]);
+    // As the server stores a held pick: its book row, marked on the subclass as this award's.
+    const partial = reprojectSheet(sheet, { build: { ...sheet.build,
+      classes: sheet.build.classes.map(entry => ({ ...entry, subclass: { ...entry.subclass!, applied: [pcSpellMark(held(901).id, "book", 3, "classLevel", "savant-3")] } })),
+      spellSources: sheet.build.spellSources.map(source => ({ ...source, spells: [...source.spells, held(901)] })) } });
+    let refuse = true;
+    const { recorder } = renderJonas(partial, { saveBuild: (change, current) => refuse
+      ? { kind: "invalid", issues: [{ path: "acquire.0.selections.0.selections.1.spellId", message: "The spell is not available for this class award." }] }
+      : { kind: "ok", sheet: reprojectSheet(current, { build: change.build }) } });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const nav = within(await screen.findByRole("navigation", { name: "Build track" }));
+    expect(nav.getByRole("button", { name: "Level 3" })).toHaveAccessibleDescription(/1 open/);
+    const stop = within(await finishedLevel(user, 3));
+    const savantRow = stop.getByRole("button", { name: /Divination Savant/ });
+    expect(savantRow).toHaveAccessibleDescription(/Comprehend Languages · 1 of 2/);
+    await user.click(savantRow);
+    const panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    // The held pick is this award's own: listed and pressed though the book holds it.
+    expect(await panel.findByRole("checkbox", { name: "Comprehend Languages" })).toBeChecked();
+    await user.click(panel.getByRole("checkbox", { name: "Detect Thoughts" }));
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const request = recorder.saves[0].acquire?.find(entry => entry.optionId === diviner.id);
+    // The whole answer goes, the held pick as stored; only the new pick has a line to confirm.
+    expect(request?.selections).toEqual([{ key: "savant-3", selections: [stored, expect.objectContaining({ spellId: 902 })] }]);
+    expect(request?.keys).toEqual([`${diviner.id}:spell:choice.savant-3.902`]);
+    expect(await stop.findByText("Diviner: The spell is not available for this class award.")).toBeVisible();
+    expect(stop.getByRole("button", { name: /Divination Savant/ })).toHaveAccessibleDescription(/Comprehend Languages, Detect Thoughts/);
+    refuse = false;
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(recorder.saves[1].acquire).toEqual(recorder.saves[0].acquire);
   });
 
   test("the Mage's Evoker reads the Mage's list, capped at the rank a Wizard 3 casts", async () => {
