@@ -3345,3 +3345,61 @@ describe("shared dice owned by a granting feature (catalog-resource-costs 02)", 
     expect(detachRemovedClasses(build, build, entity)).toEqual(build);
   });
 });
+
+describe("slot-level grants", () => {
+  const casting = (progression: "full" | "half" | "pact") => ({ spellcasting: { ability: "int" as const, progression, preparation: "prepared" as const, countByLevel: [2, 3, 4, 5, 6, 7] } });
+  const gift = option(720, "feat", "Abjuration Adept", {
+    metadata: {
+      spellGroups: [{ id: "abj", label: "Abjuration", ability: "int" }],
+      spellSuggestions: [1, 2].map(rank => ({
+        name: rank === 1 ? "Shield" : "Lesser Restoration", source: "XPHB", mode: "prepared" as const, level: rank,
+        spellGrant: { groupId: "abj", levelBasis: "slotLevel" as const },
+      })),
+    },
+  });
+  const caster = (progression: "full" | "half" | "pact", level: number, patch: Partial<PcClass> = {}) =>
+    classOf({ level, rules: casting(progression), ...patch });
+  const feature: PcFeature = { id: "gift" as PcFeatureId, name: gift.name, category: "feat", choices: [], paragraphs: [], source: { name: gift.name, catalogId: gift.id } };
+  const held = (...classes: PcClass[]) => withClass(classes[0], { classes, features: [feature] });
+  const offered = (build: PcBuild) => resolveAcquirePlan(gift, {
+    build, entity, characterLevel: build.classes.reduce((sum, entry) => sum + entry.level, 0), featureId: feature.id,
+  }).lines.filter(line => line.kind === "spell" && !line.alreadyPresent).map(line => line.label);
+  const names = (build: PcBuild) => build.spellSources.flatMap(source => source.spells.map(spell => spell.name));
+  const take = (build: PcBuild) => acquire(gift, build, { featureId: feature.id }).build;
+  const other = caster("half", 1, { id: "second" as PcClassId, origin: { name: "Warden", catalogId: 99, choices: [] } });
+
+  test.each([
+    ["a full caster below the rank", [caster("full", 2)], ["Shield"]],
+    ["a full caster at the rank", [caster("full", 3)], ["Shield", "Lesser Restoration"]],
+    ["a half caster below the rank", [caster("half", 4)], ["Shield"]],
+    ["a half caster at the rank", [caster("half", 5)], ["Shield", "Lesser Restoration"]],
+    ["pact slots below the rank", [caster("pact", 2)], ["Shield"]],
+    ["pact slots at the rank", [caster("pact", 3)], ["Shield", "Lesser Restoration"]],
+    ["shared multiclass slots that reach the rank no single class does", [caster("full", 2), { ...other, level: 2 }], ["Shield", "Lesser Restoration"]],
+    ["no slots at all", [classOf({ level: 5 })], []],
+  ])("%s", (_, classes, expected) => expect(offered(held(...classes))).toEqual(expected));
+
+  test.each(["full", "half", "pact"] as const)("lowering a %s caster below the rank removes only that copy, and regaining it offers it once", progression => {
+    const [below, at] = progression === "half" ? [4, 5] : [2, 3];
+    const independent: PcSpellSource = { id: "own" as PcSpellSourceId, origin: { name: "Typed" }, spells: [
+      { id: "typed" as PcSpellId, name: "Lesser Restoration", level: 2, availability: "learned" },
+    ] };
+    const reached = take({ ...held(caster(progression, at)), spellSources: [independent] });
+    const lowered = pcReconcileSpellGrants(reached, { ...reached, classes: [caster(progression, below)], levels: classRecords(caster(progression, below)) });
+    expect(names(lowered).sort()).toEqual(["Lesser Restoration", "Shield"]);
+    expect(lowered.spellSources.find(source => source.id === "own")).toEqual(independent);
+    const refreshed = refreshPcOrigin(lowered, "feature:gift", gift)!;
+    expect(refreshed.spellSources).toEqual(lowered.spellSources);
+    expect(offered(refreshed)).toEqual([]);
+    const regained = { ...refreshed, classes: [caster(progression, at)], levels: classRecords(caster(progression, at)) };
+    expect(offered(regained)).toEqual(["Lesser Restoration"]);
+    const again = take(regained);
+    expect(names(again).sort()).toEqual(["Lesser Restoration", "Lesser Restoration", "Shield"]);
+    expect(offered(again)).toEqual([]);
+  });
+
+  test("a slot grant's line carries no level, since its rank is not a character level", () => {
+    const { lines } = resolveAcquirePlan(gift, { build: held(caster("full", 3)), entity, characterLevel: 3, featureId: feature.id });
+    expect(lines.filter(line => line.kind === "spell").map(line => line.level)).toEqual([undefined, undefined]);
+  });
+});

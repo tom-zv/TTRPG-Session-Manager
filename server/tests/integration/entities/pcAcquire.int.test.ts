@@ -4881,3 +4881,184 @@ describe('shared dice ownership evidence through the real save (catalog-resource
     expect(byOption(sheet, burst)[0].poolIds).toEqual([classPool.id]);
   });
 });
+
+describe('catalog spell filters and slot-level grants', () => {
+  type Spell5e = Pick<SpellCreateRequest, 'name'> & Partial<SpellCreateRequest>;
+  type Made = Awaited<ReturnType<typeof setup>>;
+
+  async function scene() {
+    const made = await setup();
+    const spell = async (input: Spell5e) => ((await asToken(made.http.post('/api/dnd5e/spells'), made.gm.token).send({
+      source: 'IRONVALE', level: 1, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
+      range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, duration: 'Instantaneous', description: 'Rules.',
+      classes: ['Wizard'], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false }, ...input,
+    } satisfies SpellCreateRequest).expect(201)).body as { spell: Spell }).spell.id;
+    // A full caster: rank 2 slots at level 3.
+    const option = await made.detail((await made.create({
+      kind: 'class', name: 'Abjurer', description: 'Casts.', metadata: { ...classRules, spellcasting: { ...classRules.spellcasting, progression: 'full' } },
+    })).id);
+    const level = async (to: number) => (await made.save(made.levelTo(await made.read(), option, to)).expect(200)).body as PcSheet;
+    return { ...made, spell, option, level };
+  }
+  const answer = (key: string, ...spellIds: number[]) =>
+    ({ key, selections: spellIds.map(spellId => ({ key: `new-spell-${spellId}`, label: 'Picked', spellId })) });
+  /** The save a client sends for a feat or invocation: every ticked line its preview shows. */
+  const take = (sheet: PcSheet, detail: PcCatalogOptionDetail, selections?: PcFeatureChoice[]) => {
+    const characterLevel = Math.max(1, sheet.build.classes.reduce((sum, entry) => sum + entry.level, 0));
+    const featureId = sheet.build.features.find(feature => feature.source.catalogId === detail.id)?.id;
+    const keys = resolveAcquirePlan(detail, { build: sheet.build, entity: sheet.entity, characterLevel, featureId, selections }).lines
+      .filter(line => !line.alreadyPresent && !line.unticked).map(line => line.key);
+    return { expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [{ optionId: detail.id, featureId, selections, keys }] };
+  };
+  const spellIds = (sheet: PcSheet) => sheet.build.spellSources.flatMap(source => source.spells.map(spell => spell.spellId)).sort();
+  const refused = async (made: Made, body: object) => {
+    const before = await made.read();
+    await made.save(body).expect(400);
+    expect((await made.read()).revisions).toEqual(before.revisions);
+    expect((await made.stored())?.build).toEqual(before.build);
+  };
+
+  test('Abjuration Adept: a rank 2 grant arrives with rank 2 slots, leaves with Undo through a refresh, and is offered once again', async () => {
+    const made = await scene();
+    const { spell, option, level, create, detail, save, read, command } = made;
+    const shield = await spell({ name: 'Shield', school: 'abjuration' });
+    const restoration = await spell({ name: 'Lesser Restoration', school: 'abjuration', level: 2 });
+    const adept = await detail((await create({
+      kind: 'feat', name: 'Abjuration Adept', description: 'Wards.',
+      metadata: {
+        spellGroups: [{ id: 'abj', label: 'Abjuration', ability: 'int' }],
+        spellSuggestions: [['Shield', 1], ['Lesser Restoration', 2]].map(([name, rank]) => ({
+          name: name as string, source: 'IRONVALE', mode: 'prepared' as const, level: rank as number,
+          spellGrant: { groupId: 'abj', levelBasis: 'slotLevel' as const },
+        })),
+      },
+    })).id);
+    await level(1);
+    await save(take(await read(), adept)).expect(200);
+    expect(spellIds(await read())).toEqual([shield]);
+    // An independent copy on the character's own list.
+    const typed = await read();
+    await save({ expectedRevision: typed.revisions.build, build: { ...typed.build, spellSources: [...typed.build.spellSources, {
+      id: 'own', origin: { name: 'Typed' }, spells: [{ id: 'typed', name: 'Lesser Restoration', level: 2, availability: 'learned', spellId: restoration }],
+    }] } }).expect(200);
+    await level(2);
+    await level(3);
+    await save(take(await read(), adept)).expect(200);
+    const three = await read();
+    expect(spellIds(three)).toEqual([shield, restoration, restoration].sort());
+
+    const undo = resolveChangePlan(three, { kind: 'removeLevels', fromLevel: 3 }, new Map([[option.id, option], [adept.id, adept]]));
+    await save({ expectedRevision: three.revisions.build, build: undo.build, entity: undo.entity }).expect(200);
+    const two = await read();
+    expect(spellIds(two)).toEqual([shield, restoration].sort());
+    expect(two.build.spellSources.find(source => source.id === 'own')?.spells).toHaveLength(1);
+    await command({ kind: 'refreshOrigin', originRef: `feature:${two.build.features[0].id}`, expected: { build: two.revisions.build } }).expect(200);
+    expect(spellIds(await read())).toEqual(spellIds(two));
+
+    await level(3);
+    await save(take(await read(), adept)).expect(200);
+    const again = await read();
+    expect(spellIds(again)).toEqual(spellIds(three));
+    await save(take(again, adept)).expect(200);
+    expect(spellIds(await read())).toEqual(spellIds(three));
+  });
+
+  test('Fey-Touched: Misty Step and one Divination or Enchantment spell from one prompt; another school is refused', async () => {
+    const made = await scene();
+    const { spell, level, create, detail, save, read } = made;
+    const step = await spell({ name: 'Misty Step', school: 'conjuration', level: 2 });
+    const sense = await spell({ name: 'Detect Magic', school: 'divination' });
+    const bolt = await spell({ name: 'Magic Missile' });
+    const fey = await detail((await create({
+      kind: 'feat', name: 'Fey-Touched', description: 'Fey.',
+      metadata: {
+        spellGroups: [{ id: 'fey', label: 'Fey Magic', ability: 'int' }],
+        spellSuggestions: [{ name: 'Misty Step', source: 'IRONVALE', mode: 'prepared', spellGrant: { groupId: 'fey' } }],
+      },
+      choices: [{ kind: 'spell', key: 'school', label: 'Choose spells', count: 1, mode: 'prepared', spellGrant: { groupId: 'fey' },
+        filter: { levels: [1], schools: ['divination', 'enchantment'] } }],
+    })).id);
+    expect(fey.choices).toHaveLength(1);
+    await level(1);
+    await refused(made, take(await read(), fey, [answer('school', bolt)]));
+    await save(take(await read(), fey, [answer('school', sense)])).expect(200);
+    expect(spellIds(await read())).toEqual([step, sense].sort());
+  });
+
+  test('Ritual Caster: two ritual picks, one more at level 5; a spell that is no ritual is refused', async () => {
+    const made = await scene();
+    const { spell, level, create, detail, save, read } = made;
+    const [alarm, sense, find] = [await spell({ name: 'Alarm', ritual: true }), await spell({ name: 'Detect Magic', ritual: true }), await spell({ name: 'Find Familiar', ritual: true })];
+    const bolt = await spell({ name: 'Magic Missile' });
+    const rituals = (key: string, count: number, at?: number) => ({
+      kind: 'spell' as const, key, label: 'Choose spells', count, level: at, mode: 'prepared' as const, filter: { levels: [1], ritual: true as const },
+    });
+    const caster = await detail((await create({
+      kind: 'feat', name: 'Ritual Caster', description: 'Rituals.', choices: [rituals('first', 2), rituals('fifth', 1, 5)],
+    })).id);
+    await level(4);
+    await refused(made, take(await read(), caster, [answer('first', alarm, bolt)]));
+    await save(take(await read(), caster, [answer('first', alarm, sense)])).expect(200);
+    await refused(made, take(await read(), caster, [answer('fifth', find)]));
+    await level(5);
+    const five = await read();
+    await refused(made, take(five, caster, [...five.build.features[0].choices, answer('fifth', bolt)]));
+    await save(take(five, caster, [...five.build.features[0].choices, answer('fifth', find)])).expect(200);
+    expect(spellIds(await read())).toEqual([alarm, sense, find].sort());
+  });
+
+  test('a named choice and an own-list choice refuse a spell outside them', async () => {
+    const made = await scene();
+    const { spell, level, option, create, detail, save, read, onList } = made;
+    const [fog, jump, ward] = [await spell({ name: 'Fog Cloud' }), await spell({ name: 'Jump' }), await spell({ name: 'Ward' })];
+    await onList(ward, option.id);
+    const feat = await detail((await create({
+      kind: 'feat', name: 'Initiate', description: 'Initiate.', choices: [
+        { kind: 'spell', key: 'named', label: 'Named', count: 1, filter: { names: ['fog cloud'] } },
+        { kind: 'spell', key: 'own', label: 'Own list', count: 1, filter: { ownList: true } },
+      ],
+    })).id);
+    await level(1);
+    await refused(made, take(await read(), feat, [answer('named', jump)]));
+    await refused(made, take(await read(), feat, [answer('own', jump)]));
+    await save(take(await read(), feat, [answer('named', fog), answer('own', ward)])).expect(200);
+    expect(spellIds(await read())).toEqual([fog, ward].sort());
+  });
+
+  test.each([
+    ['Eldritch Spear', 'a range of 10+ feet'],
+    ['Repelling Blast', 'an attack roll'],
+  ])('%s takes only a known damaging Warlock cantrip and gives no second copy', async (name, condition) => {
+    const made = await scene();
+    const { spell, level, create, detail, save, read } = made;
+    const cantrip = (input: Spell5e) => spell({ level: 0, classes: ['Warlock'], damageTypes: ['force'], ...input });
+    const blast = await cantrip({ name: 'Eldritch Blast' });
+    const unheld = await cantrip({ name: 'Chill Touch' });
+    const harmless = await cantrip({ name: 'Mage Hand', damageTypes: [] });
+    const foreign = await cantrip({ name: 'Fire Bolt', classes: ['Wizard'] });
+    const label = `Choose a known damaging Warlock cantrip with ${condition}`;
+    const invocation = await detail((await create({
+      kind: 'optionalFeature', name, description: 'An invocation.', families: ['EI'],
+      choices: [{ kind: 'spell', key: 'cantrip', label, count: 1, filter: { levels: [0], classes: ['Warlock'], damageTypes: ['force'], known: true } }],
+    })).id);
+    expect(invocation.choices[0].label).toBe(label);
+    await level(2);
+    const bare = await read();
+    await save({ expectedRevision: bare.revisions.build, build: { ...bare.build, spellSources: [{
+      id: 'own', origin: { name: 'Typed' }, spells: [blast, harmless, foreign].map(spellId => (
+        { id: `copy-${spellId}`, name: 'Cantrip', level: 0, availability: 'learned', spellId })),
+    }] } }).expect(200);
+    for (const wrong of [unheld, harmless, foreign]) await refused(made, take(await read(), invocation, [answer('cantrip', wrong)]));
+    await save(take(await read(), invocation, [answer('cantrip', blast)])).expect(200);
+    const held = await read();
+    expect(held.build.features[0].choices).toMatchObject([{ key: 'cantrip', selections: [{ spellId: blast }] }]);
+    expect(spellIds(held)).toEqual([blast, harmless, foreign].sort());
+
+    // Changing the saved target on the sheet is judged the same way, and the saved one is kept as it is.
+    const retarget = (spellId: number) => ({ expectedRevision: held.revisions.build, build: { ...held.build,
+      features: held.build.features.map(feature => ({ ...feature, choices: [answer('cantrip', spellId)] })) } });
+    await refused(made, retarget(unheld));
+    await save({ expectedRevision: held.revisions.build, build: held.build }).expect(200);
+    expect((await read()).build.features[0].choices).toEqual(held.build.features[0].choices);
+  });
+});
