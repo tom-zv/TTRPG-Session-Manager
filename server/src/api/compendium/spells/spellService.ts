@@ -49,7 +49,7 @@ import type { SpellLockDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types
 const notFound = () => new NotFoundError("Spell not found");
 const noOfficial = () => new HttpError(409, "This spell has no official version.");
 
-/** Converted variants keep the species parent even when a nested choice offers the lineage. */
+/** Each lineage must link back to the visible species or lineage offering it. */
 async function visibleLineages(
   connection: PoolConnection, viewer: SpellViewer, owners: PcSpellListOwner[], options: ReadonlyMap<number, ExpansionOption>,
 ): Promise<number[]> {
@@ -57,10 +57,11 @@ async function visibleLineages(
   for (const owner of owners) {
     if (owner.kind !== "lineage") continue;
     const { optionId, speciesId } = owner;
+    const parentId = ids.at(-1) ?? speciesId;
     const option = options.get(optionId);
-    if (option?.kind !== "lineage" || option.parentId !== speciesId) break;
+    if (option?.kind !== "lineage" || option.parentId !== parentId) break;
     const parent = await readPcCatalogOption({
-      optionId: ids.at(-1) ?? speciesId, campaignId: viewer.campaignId, includeHidden: viewer.isGm,
+      optionId: parentId, campaignId: viewer.campaignId, includeHidden: viewer.isGm,
     }, connection);
     if (parent?.kind !== (ids.length ? "lineage" : "species") || !pcOffersLineage(parent, optionId, PC_LIST_LINEAGE_CHOICE)) break;
     ids.push(optionId);

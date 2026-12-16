@@ -379,23 +379,32 @@ test('Divine Soul widens only its parent class and never contributes its whole s
   expect(saved.build.spellSources[0].spells.map(row => row.spellId)).toEqual([bless, sleep]);
 });
 
-async function wardingFixture() {
+async function lineageFixture(races: unknown) {
   const api = await setup();
   const plan = buildPcCatalogImportPlan({
     classFiles: [], backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
-    races: {
-      race: [{ name: 'Dwarf', source: 'PHB', entries: ['Dwarf.'] }, { name: 'Elf', source: 'PHB', entries: ['Elf.'] }],
-      subrace: [
-        { name: 'Hill', source: 'PHB', raceName: 'Dwarf', raceSource: 'PHB', entries: ['Hill.'] },
-        { name: 'Mark of Warding', source: 'ERLW', raceName: 'Dwarf', raceSource: 'PHB', entries: ['Warding.'],
-          additionalSpells: [{ ability: 'int', known: { 1: ['alarm', 'mage armor'] }, expanded: { s1: ['alarm', 'armor of agathys'], s2: ['knock'] } }] },
-      ],
-    },
+    races,
   }, createSourceFilter({ exclude: [], includeReprinted: true }));
   expect(plan.invalid).toEqual([]);
   expect((await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
   const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, name FROM pc_catalog_options');
   const byName = (name: string) => api.detail(rows.find(row => row.name === name)!.id as number);
+  const answer = (lineage: PcCatalogOptionDetail) => [{
+    key: 'lineage', selections: [{ key: `new-${lineage.id}`, label: lineage.name, catalogId: lineage.id }],
+  }];
+  return { ...api, byName, answer };
+}
+
+async function wardingFixture() {
+  const api = await lineageFixture({
+    race: [{ name: 'Dwarf', source: 'PHB', entries: ['Dwarf.'] }, { name: 'Elf', source: 'PHB', entries: ['Elf.'] }],
+    subrace: [
+      { name: 'Hill', source: 'PHB', raceName: 'Dwarf', raceSource: 'PHB', entries: ['Hill.'] },
+      { name: 'Mark of Warding', source: 'ERLW', raceName: 'Dwarf', raceSource: 'PHB', entries: ['Warding.'],
+        additionalSpells: [{ ability: 'int', known: { 1: ['alarm', 'mage armor'] }, expanded: { s1: ['alarm', 'armor of agathys'], s2: ['knock'] } }] },
+    ],
+  });
+  const { byName, answer } = api;
   const dwarf = await byName('Dwarf');
   const warding = await byName('Mark of Warding');
   const hill = await byName('Hill');
@@ -405,14 +414,11 @@ async function wardingFixture() {
   const armor = await api.spell('Armor of Agathys', 1, 'PHB');
   const knock = await api.spell('Knock', 2, 'PHB');
   const cleric = await api.caster('Cleric');
-  const answer = (lineage: PcCatalogOptionDetail) => [{
-    key: 'lineage', selections: [{ key: `new-${lineage.id}`, label: lineage.name, catalogId: lineage.id }],
-  }];
   const initial = await api.read();
   const build = { ...initial.build, species: pcBuildOrigin(dwarf) };
   const marked = await api.save({ expectedRevision: initial.revisions.build, build,
     acquire: [take(dwarf, build, undefined, answer(warding)), take(warding, build)] }, api.player.token);
-  return { ...api, marked, cleric, dwarf, elf, warding, hill, answer, alarm, mageArmor, armor, knock };
+  return { ...api, marked, cleric, dwarf, elf, warding, hill, alarm, mageArmor, armor, knock };
 }
 
 test('Warding offers ordinary class picks alongside its known grants and keeps held copies after replacement', async () => {
@@ -487,4 +493,41 @@ test('a hidden, unrelated, stale or mismatched lineage cannot qualify new picks 
   third.acquire!.push(take(feat, third.build));
   const independent = await save(pick(third, knock, 2));
   expect(await list(independent.build.classes[0], independent.build)).toEqual([knock]);
+});
+
+test.each([
+  { choice: 'Draconblood (Black)', eligible: true },
+  { choice: 'Ravenite', eligible: false },
+])('a nested $choice pick requires Draconblood as its immediate parent in the list and on save', async ({ choice, eligible }) => {
+  // Real subrace version shape with a synthetic list addition on each candidate.
+  const additionalSpells = [{ expanded: { s1: ['shield'] } }];
+  const { byName, answer, replaceChoices, detail, read, save, refuse, player, caster, spell, list } = await lineageFixture({
+    race: [{ name: 'Dragonborn', source: 'PHB', entries: ['Dragonborn.'] }],
+    subrace: [
+      { name: 'Draconblood', source: 'EGW', raceName: 'Dragonborn', raceSource: 'PHB', entries: ['Draconblood.'],
+        _versions: [{ name: 'Draconblood (Black)', source: 'EGW', additionalSpells }] },
+      { name: 'Ravenite', source: 'EGW', raceName: 'Dragonborn', raceSource: 'PHB', entries: ['Ravenite.'], additionalSpells },
+    ],
+  });
+  const species = await byName('Dragonborn');
+  let parent = await byName('Draconblood');
+  const child = await byName(choice);
+  if (!eligible) {
+    // Offering a sibling as a variant leaves its own parent link pointing at the root species.
+    await replaceChoices(parent, [{ kind: 'lineage', key: 'lineage', label: 'Variant', count: 1, optionIds: [child.id] }]);
+    parent = await detail(parent.id);
+  }
+  const shield = await spell('Shield', 1, 'PHB');
+  const initial = await read();
+  const build = { ...initial.build, species: pcBuildOrigin(species) };
+  const nested = await save({ expectedRevision: initial.revisions.build, build, acquire: [
+    take(species, build, undefined, answer(parent)), take(parent, build, undefined, answer(child)), take(child, build),
+  ] }, player.token);
+  const first = level(nested, await caster('Cleric'), 1);
+  const entry = { ...first.build.classes[0], rules: { spellcasting: casting } };
+  expect(await list(entry, nested.build)).toEqual(eligible ? [shield] : []);
+  if (!eligible) return refuse(pick(first, shield));
+  const saved = await save(pick(first, shield));
+  const source = saved.build.spellSources.find(row => row.classId === entry.id);
+  expect(source?.spells).toMatchObject([{ spellId: shield, availability: 'preparable' }]);
 });
