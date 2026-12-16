@@ -600,7 +600,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
             <span className={styles.muted}>Offers the subclass decision before {chosen.origin.name} reaches it.</span>
           </div>
         )}
-        {!firstLevel && catalog && picker !== "class" && (
+        {/* Replaced only by the chooser drawn in place: behind the modal it stays, to take focus back. */}
+        {!firstLevel && catalog && !(inPlace && picker === "class") && (
           <div className={styles.multiclass}>
             <Button size="sm" variant="ghost" onClick={() => openPicker("class")}>
               {state.newClass ? "Choose a different class…" : "Take this level in another class…"}

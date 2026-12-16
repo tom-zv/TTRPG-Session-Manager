@@ -17,7 +17,7 @@ import { MY_CHARACTER_KEYS } from "../../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../../api/query/inventoryKeys.js";
 import type { ItemMutationScope } from "../../api/query/itemCache.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
-import { leaveThrough } from "../../hooks/useCompendiumUrl.js";
+import { leaveThrough, useFollowedEntityLink } from "../../hooks/useCompendiumUrl.js";
 import { useMountedViewerScope } from "../../hooks/useMountedViewerScope.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import type { SelectVia } from "../browser/BrowserList.js";
@@ -67,10 +67,14 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const create = useCreateMyCharacter(userId, campaignId);
   const [creatingAnother, setCreatingAnother] = useState(false);
   const mobile = usePlayerLayoutMode() === "mobile";
-  // On a phone the create form covers the sheet, so a link or Back to a character has to close it.
-  const [seenSelectedId, setSeenSelectedId] = useState(selectedId);
-  if (selectedId !== seenSelectedId) {
-    setSeenSelectedId(selectedId);
+  // The create form moves between the column and the full page at the mobile width; the name stays.
+  const [newName, setNewName] = useState(DEFAULT_PLAYER_CHARACTER.name);
+  // On a phone the create form covers the sheet, so a link or Back to a character has to close it,
+  // also a link to the one already selected.
+  const link = useFollowedEntityLink(isActive);
+  const [seen, setSeen] = useState({ selectedId, link });
+  if (seen.selectedId !== selectedId || seen.link !== link) {
+    setSeen({ selectedId, link });
     if (mobile && selectedId !== null) setCreatingAnother(false);
   }
   const [buildId, setBuildId] = useState<number>();
@@ -126,6 +130,7 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const startCreating = (value: boolean) => mayLeaveBuild(() => {
     setBuildId(undefined);
     create.reset();
+    setNewName(DEFAULT_PLAYER_CHARACTER.name);
     setCreatingAnother(value);
   });
   const submitNew = (input: PlayerCharacterInput) => {
@@ -169,7 +174,8 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
     <PlayerCharacterForm
       key="new"
       focusName={creatingAnother}
-      defaults={DEFAULT_PLAYER_CHARACTER}
+      defaults={{ ...DEFAULT_PLAYER_CHARACTER, name: newName }}
+      onNameChange={setNewName}
       title={sorted.length === 0 ? "Create your character" : "New character"}
       intro={sorted.length === 0
         ? "You don't have a character in this campaign yet. Give it a name; Build opens right after, on Origin, to choose a background, species, class and scores."

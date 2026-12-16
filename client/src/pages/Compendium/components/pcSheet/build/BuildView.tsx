@@ -197,23 +197,16 @@ function BuildViewBody({ status, onClose, leaveGuard, onGuardedChange, onRetryCh
     const screen = back?.closest<HTMLElement>(SHEET_SCREEN_SELECTOR);
     if (!screen || !back) return;
     back.focus();
-    // Listen within the sheet. Escape in a portal still belongs to the nested dialog. A dialog takes
-    // back focus that a closed chooser dropped; a full-screen sheet has nothing to, so there an
-    // Escape from the page body is the sheet's too while no dialog is open.
-    const dialog = screen.matches('[role="dialog"]');
-    const listener: Document | HTMLElement = dialog ? screen : document;
-    const escape = (event: Event) => {
-      if (!(event instanceof KeyboardEvent) || event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
-      if (!(event.target instanceof Element)) return;
-      const inSheet = event.target.closest(SHEET_SCREEN_SELECTOR) === screen;
-      const dropped = !dialog && event.target === document.body && !document.querySelector('[role="dialog"]');
-      if (!inSheet && !dropped) return;
+    // Listen within the sheet. Escape in a portal still belongs to the nested dialog.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      if (!(event.target instanceof Element) || event.target.closest(SHEET_SCREEN_SELECTOR) !== screen) return;
       event.preventDefault();
       event.stopPropagation();
       back.click();
     };
-    listener.addEventListener("keydown", escape);
-    return () => listener.removeEventListener("keydown", escape);
+    screen.addEventListener("keydown", escape);
+    return () => screen.removeEventListener("keydown", escape);
   }, []);
 
   const canGrant = hasClass && nextLevel === undefined && canRun(context, "grantLevel") && status.total < PC_LIMITS.level;

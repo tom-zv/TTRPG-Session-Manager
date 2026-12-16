@@ -79,9 +79,15 @@
   padding: 0;
 }
 
+/* The panel library sets `display` and the flex sizes inline on each panel's outer element, which
+   carries its id, so these need !important. */
+.compendium[data-mobile-sheet] :global(#compendium-finder) {
+  flex: 1 1 0% !important;
+}
+
 .compendium[data-mobile-sheet] .resizeHandle,
 .compendium[data-mobile-sheet] :global(#compendium-reader) {
-  display: none;
+  display: none !important;
 }
 
 /* The section tabs, and for a GM the Library button beside them. */

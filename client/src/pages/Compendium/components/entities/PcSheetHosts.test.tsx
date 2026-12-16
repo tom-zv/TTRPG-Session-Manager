@@ -258,6 +258,8 @@ test.each(["Back", "Escape"])("the narrow sheet returns focus to its chip on %s,
   expect(await screen.findByRole("dialog", { name: "Take this level in another class" })).toBeVisible();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog", { name: "Take this level in another class" })).toBeNull();
+  // The dialog hands focus back a tick after it closes.
+  await waitFor(() => expect(reader.getByRole("button", { name: "Take this level in another class…" })).toHaveFocus());
   expect(back).toBeVisible();
   if (exit === "Back") await user.click(back);
   else await user.keyboard("{Escape}");
@@ -759,8 +761,14 @@ describe("a player's sheet on a phone", () => {
     expect(await screen.findByRole("article", { name: new RegExp(nerisVoss.entity.name) })).toBeVisible();
     const page = screen.getByRole("heading", { name: "Compendium" }).closest("[data-group]")!.parentElement!;
     expect(page.hasAttribute("data-mobile-sheet")).toBe(filled);
-    // The reader stays mounted for the other sections; the stylesheet hides it.
+    // The reader stays mounted for the other sections; the stylesheet hides it, by the ids the
+    // library puts on the elements it styles inline.
     expect(screen.getByRole("separator")).toBeInTheDocument();
+    for (const id of ["compendium-finder", "compendium-reader"]) {
+      const panel = document.getElementById(id)!;
+      expect(panel.parentElement).toHaveAttribute("data-group");
+      expect(panel.style.display).toBe("flex");
+    }
   });
 
   test("another section keeps its own layout, and coming back shows the sheet on the same tab", async () => {
@@ -822,6 +830,59 @@ describe("a player's sheet on a phone", () => {
     await go(`/compendium?entity=${bramId}&view=mine`);
     expect(await sheet("Old Bram")).toBeVisible();
     expect(screen.queryByRole("form", { name: "New character" })).not.toBeInTheDocument();
+  });
+
+  test("a link to the character already selected closes the form, on the page or on coming back to it", async () => {
+    const user = userEvent.setup();
+    serveCharacters();
+    renderCompendium(mine, false);
+    await user.click(within(await sheet()).getByRole("tab", { name: "Spells" }));
+    const form = () => screen.queryByRole("form", { name: "New character" });
+    const link = `${url}&tab=play&view=mine`;
+    for (const away of [null, "/encounter-manager"]) {
+      await user.click(screen.getByRole("button", { name: "New character" }));
+      if (away) await go(away);
+      await go(link);
+      expect(form()).not.toBeInTheDocument();
+      expect(within(await sheet()).getByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true");
+    }
+  });
+
+  test("another section or page keeps the form and the typed name", async () => {
+    const user = userEvent.setup();
+    serveCharacters();
+    renderCompendium(mine, false);
+    await sheet();
+    await user.click(screen.getByRole("button", { name: "New character" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "Wren");
+    await user.click(section("Items"));
+    await user.click(section("Entities"));
+    await go("/notes");
+    await go("/compendium");
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Wren");
+  });
+
+  test.each([[820, 821], [821, 820]])("the typed name survives resizing from %i to %i and back", async (from, to) => {
+    installMatchMedia(from, { pointer: "coarse" });
+    const user = userEvent.setup();
+    serveCharacters();
+    renderCompendium(mine, false);
+    await sheet();
+    await user.click(screen.getByRole("button", { name: "New character" }));
+    const name = () => screen.getByRole("textbox", { name: "Name" });
+    // Not typed: jsdom has no geometry, so beside the split panels a click lands on the separator.
+    const enter = (value: string) => void fireEvent.change(name(), { target: { value } });
+    enter("Wren");
+    act(() => setViewportWidth(to));
+    expect(name()).toHaveValue("Wren");
+    enter("Wrena");
+    expect(name()).toHaveValue("Wrena");
+    act(() => setViewportWidth(from));
+    expect(name()).toHaveValue("Wrena");
+
+    await user.click(within(screen.getByRole("form", { name: "New character" })).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "New character" }));
+    expect(name()).toHaveValue("");
   });
 
   test("a first character is created from the full page and opens in Build", async () => {
