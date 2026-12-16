@@ -829,4 +829,29 @@ describe("A maneuver paying Superiority Dice", () => {
     expect(ambushRow().queryByRole("button", { name: /^Spend one Superiority Dice use/ })).not.toBeInTheDocument();
     expect(ambushRow().getAllByRole("button", { name: /^Restore one Superiority Dice use/ })).toHaveLength(4);
   });
+
+  // 04-R1: a second press queued behind one that a build change refuses is not moved to the changed sheet, where the
+  // surviving provider would still pay it. It is refused like the first, and nothing more is sent.
+  test.each([
+    { where: "the Actions pip", spend: () => ambushRow().getByRole("button", { name: "Spend one Superiority Dice use (pip 1)" }) },
+    { where: "the preview", spend: () => within(screen.getByRole("dialog", { name: "Ambush" })).getByRole("button", { name: "Spend one Superiority Dice use" }), preview: true },
+  ])("a press queued on $where behind one refused by an unlink elsewhere is not sent against the changed build", async ({ spend, preview }) => {
+    const user = userEvent.setup();
+    const unlinked = reprojectSheet(brakka, {
+      build: { ...brakka.build, features: brakka.build.features.map(feature => feature.id === ambush.id ? { ...feature, poolIds: [] } : feature) },
+      revisions: { ...brakka.revisions, build: brakka.revisions.build + 1 },
+    });
+    const first = deferred<PcCommandOutcome>();
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, {
+      sheet: brakka, run: (command, current) => (recorder.runs.length === 1 ? first.promise : applyLocally(current, command)),
+    });
+    if (preview) await user.click(ambushRow().getByRole("button", { name: "Ambush" }));
+    await user.click(spend());
+    await user.click(spend());
+    expect(recorder.runs).toEqual([{ kind: "spendPool", poolId: dice, amount: 1, expected: expected(brakka) }]);
+    await act(async () => first.resolve({ kind: "conflict", sheet: unlinked, reason: "The character has changed." }));
+    if (preview) await user.keyboard("{Escape}");
+    await waitFor(() => expect(limited().getByRole("status", { name: "Superiority Dice remaining" })).toHaveTextContent("4 / 4"));
+    expect(recorder.runs).toHaveLength(1);
+  });
 });

@@ -1349,8 +1349,10 @@ describe('spending a feature cost from its class pool (catalog-resource-costs 04
     // Hiding Shifting Step from the campaign: the player's read keeps the link without the hidden catalog ID; a spend still pays one die.
     await listOption(ids.step, campaign.id, true);
     const hidden = await read();
-    expect(JSON.stringify(hidden.build.features.find(feature => feature.id === 'feature-step'))).not.toContain(`"catalogId":${ids.step}`);
-    await spend(hidden).expect(200);
+    const hiddenStep = hidden.build.features.find(feature => feature.id === 'feature-step')!;
+    expect(JSON.stringify(hiddenStep)).not.toContain(`"catalogId":${ids.step}`);
+    expect(hiddenStep.poolIds).toEqual([dice.id]);
+    await spend(hidden, hiddenStep.poolIds![0]).expect(200);
     expect(left(await read(gm.token))).toBe(1);
   });
 

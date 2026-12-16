@@ -7,14 +7,14 @@ import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcPool
 import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { detachRemovedClasses, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
-import type { PcBuildChange } from "../adapter.js";
+import type { PcBuildChange, PcCommandOutcome } from "../adapter.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { arcaneStudies, CATALOG_IDS, catalogOption, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
 import {
   CATALOG_FEATURE_IDS, catalogNeris, emptyCaster, heldPicksNeris, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet,
 } from "../testSupport/fixtures.js";
-import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
+import { applyLocally, deferred, renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { addFeature } from "./buildChanges.js";
 import { FeaturesTab, type FeaturesTabProps } from "./FeaturesTab.js";
@@ -1198,7 +1198,7 @@ describe("Held maneuvers paying Superiority Dice", () => {
   const ambush = maneuver("ambush", "Ambush", 4002);
   const trip = maneuver("trip", "Trip Attack", 4003);
   // 03-R1: a feat that kept a one-die cost from an earlier draft has no class owner, so the server never links it.
-  const lucky: PcFeature = { id: "lucky" as PcFeatureId, name: "Lucky Step", category: "feat", level: 3, choices: [], paragraphs: ["Step."], source: { name: "Lucky Step", catalogId: 4004 } };
+  const lucky: PcFeature = { id: "lucky" as PcFeatureId, name: "Lucky Step", category: "feat", level: 3, choices: [], paragraphs: ["Step."], source: { name: "Lucky Step", catalogId: 4004, applied: ["consumes.superiority-dice"] } };
   const breath: PcFeature = { id: "breath" as PcFeatureId, name: "Second Breath", category: "other", poolIds: [own], choices: [], paragraphs: ["Breathe."], source: { name: "Custom" } };
   const pools: PcPoolDefinition[] = [
     { id: dice, label: "Superiority Dice", resourceKey: "superiority-dice", capacity: 0, source: provider.source,
@@ -1224,6 +1224,30 @@ describe("Held maneuvers paying Superiority Dice", () => {
     await user.click(screen.getByRole("button", { name: /^Back/ }));
     expect(counts()).toEqual(Array(3).fill("Superiority Dice: 3 of 4 uses"));
     expect(within(acquiredList()).getByLabelText("Second Breath: 1 of 1 uses")).toBeVisible();
+  });
+
+  // 04-R1: a press queued behind one refused by an unlink elsewhere is not moved to the changed build, where Combat
+  // Superiority would still pay it.
+  test("a second Spend queued on Ambush behind one refused by an unlink elsewhere is not sent against the changed build", async () => {
+    const user = userEvent.setup();
+    const unlinked = reprojectSheet(brakka, {
+      build: { ...brakka.build, features: brakka.build.features.map(feature => feature.id === ambush.id ? { ...feature, poolIds: [] } : feature) },
+      revisions: { ...brakka.revisions, build: brakka.revisions.build + 1 },
+    });
+    const first = deferred<PcCommandOutcome>();
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog().adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>,
+      { sheet: brakka, run: (command, current) => (recorder.runs.length === 1 ? first.promise : applyLocally(current, command)) },
+    );
+    await openFullFeature(user, "Ambush");
+    const spend = screen.getByRole("button", { name: "Spend one Superiority Dice use" });
+    await user.click(spend);
+    await user.click(spend);
+    expect(recorder.runs).toHaveLength(1);
+    await act(async () => first.resolve({ kind: "conflict", sheet: { ...unlinked, featureCatalog: brakka.featureCatalog }, reason: "The character has changed." }));
+    await user.click(await screen.findByRole("button", { name: /^Back/ }));
+    await waitFor(() => expect(counts()).toEqual(Array(2).fill("Superiority Dice: 4 of 4 uses")));
+    expect(recorder.runs).toHaveLength(1);
   });
 
   test("a feat holding a cost without a class owner shows no dice and no spend control", async () => {

@@ -182,6 +182,10 @@ export function conflictMessage(reason: string, current?: string, code?: PcConfl
 
 type Request = PcSheetCommand | (() => Promise<PcCommandOutcome>);
 
+/** The build revision a queued pool press was made against, when it is one (spend or restore one use). */
+const pressedBuild = (request: Request) =>
+  typeof request !== "function" && (request.kind === "spendPool" || request.kind === "restorePool") ? request.expected.build : undefined;
+
 export type CommandState = {
   /** One of this control's commands is waiting for an answer. */
   pending: boolean;
@@ -254,6 +258,7 @@ export function useCommand(run?: (command: PcSheetCommand) => Promise<PcCommandO
       if (prediction) gate.settle(prediction, landed);
       busy.current = false;
     };
+    let stale: PcCommandOutcome | undefined;
     if (turn.ready) {
       await turn.ready;
       const { latest, sheet } = adapterRef.current;
@@ -265,11 +270,17 @@ export function useCommand(run?: (command: PcSheetCommand) => Promise<PcCommandO
         track(-1);
         return undefined;
       }
+      // A queued pool press is not moved to a changed build: the control it came from may no longer
+      // pay from that pool (another client unlinked the feature), so it is refused like a stale send.
+      const pressed = pressedBuild(request);
+      if (pressed !== undefined && pressedBuild(rebuilt) !== pressed) {
+        stale = { kind: "conflict", sheet: latest?.() ?? sheet, reason: "The character has changed.", code: "stale" };
+      }
       request = rebuilt;
     }
     let outcome: PcCommandOutcome;
     try {
-      outcome = typeof request === "function" ? await request() : await send(request);
+      outcome = stale ?? (typeof request === "function" ? await request() : await send(request));
     } catch (error) {
       outcome = { kind: "failed", message: error instanceof Error ? error.message : "The request failed.", retryable: true };
     }
