@@ -1540,11 +1540,11 @@ describe('weapon mastery answers (catalog-effects-gaps 06)', () => {
     const classAnswer = (option: PcCatalogOptionDetail, classId: PcClassId, selections: PcFeatureChoice[]): PcAcquireRequest =>
       ({ optionId: option.id, classId, selections, keys: [] });
     /** A save that must be refused at `path`, writing nothing: the stored build and its revision stay. */
-    const refused = async (body: object, path: string, message?: string) => {
+    const refused = async (body: object, path: string, message: unknown = expect.any(String)) => {
       const before = await stored();
       const response = await put(body);
       expect(response.status).toBe(400);
-      expect(response.body.details).toEqual([{ path, message: message ?? expect.any(String) }]);
+      expect(response.body.details).toEqual([{ path, message }]);
       expect(await stored()).toEqual(before);
     };
     return { read, put, stored, create, fighter, barbarian, paladin, weaponMaster, fieldMaster, catalog, start, classAnswer, refused };
