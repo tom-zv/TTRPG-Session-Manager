@@ -19,7 +19,7 @@ type Parse = FieldParse<OptionDraft, OptionModes>;
 
 const RULE_FIELDS = [
   "hitDie", "primaryAbilities", "savingThrows", "subclassEntryLevel", "startingProficiencies", "multiclassProficiencies", "proficiencies",
-  "abilityIncreases", "sizes", "speeds", "senses", "equipmentSuggestions", "spellcasting", "spellSuggestions", "resources",
+  "abilityIncreases", "sizes", "speeds", "senses", "equipmentSuggestions", "spellcasting", "spellSuggestions", "resources", "featureDice",
 ] as const;
 export type RuleField = typeof RULE_FIELDS[number];
 
@@ -27,8 +27,8 @@ const FEATURE_RULES: readonly RuleField[] = ["proficiencies", "abilityIncreases"
 const KIND_RULES: Record<PcCatalogKind, readonly RuleField[]> = {
   class: ["hitDie", "primaryAbilities", "savingThrows", "subclassEntryLevel", "startingProficiencies", "multiclassProficiencies", "equipmentSuggestions", "spellcasting", "resources"],
   subclass: ["proficiencies", "spellcasting", "spellSuggestions", "resources"],
-  classFeature: FEATURE_RULES,
-  subclassFeature: FEATURE_RULES,
+  classFeature: [...FEATURE_RULES, "featureDice"],
+  subclassFeature: [...FEATURE_RULES, "featureDice"],
   optionalFeature: FEATURE_RULES,
   feat: [...FEATURE_RULES, "spellcasting"],
   species: [...FEATURE_RULES, "sizes", "spellcasting"],

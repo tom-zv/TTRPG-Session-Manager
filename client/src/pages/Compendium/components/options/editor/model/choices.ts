@@ -53,6 +53,7 @@ export const NEW_CHOICES: ReadonlyArray<{ value: string; label: string; start: (
   { value: "tool", label: "Tools", start: () => ({ kind: "proficiency", label: "Tools", count: 1, values: [] }) },
   { value: "language", label: "Languages", start: () => ({ kind: "proficiency", label: "Languages", count: 1, values: [] }) },
   { value: "weapon", label: "Weapons", start: () => ({ kind: "proficiency", label: "Weapons", count: 1, values: [] }) },
+  { value: "mastery", label: "Weapon mastery", start: () => ({ kind: "proficiency", mastery: true, label: "Weapon mastery", count: 1, values: [] }) },
   { value: "armor", label: "Armor", start: () => ({ kind: "proficiency", label: "Armor", count: 1, values: [] }) },
   { value: "ability", label: "Ability increase", start: () => ({ kind: "ability", label: "Ability increase", count: 1, amount: 1, values: abilities() }) },
   { value: "weightedAbility", label: "Ability scores, split (+2/+1 or +1/+1/+1)", start: () => ({ kind: "weightedAbility", label: "Ability scores", values: abilities(), distributions: [[2, 1], [1, 1, 1]] }) },

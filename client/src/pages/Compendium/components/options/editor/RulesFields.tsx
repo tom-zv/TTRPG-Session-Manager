@@ -13,6 +13,7 @@ import {
 } from "./model/optionFields.js";
 import { AbilityToggles, Group, Line } from "./EditorParts.js";
 import { useOptionEdit } from "./OptionEditContext.js";
+import { FeatureDiceFields } from "./FeatureDiceFields.js";
 import { ResourceFields } from "./ResourceFields.js";
 import { SpellcastingFields } from "./SpellcastingFields.js";
 import styles from "./OptionEditor.module.css";
@@ -42,6 +43,7 @@ export function RulesFields() {
       {has("equipmentSuggestions") && <Suggestions list="equipmentSuggestions" legend="Suggested equipment" noun="Equipment" />}
       {has("spellcasting") && <SpellcastingFields />}
       {has("spellSuggestions") && <Suggestions list="spellSuggestions" legend="Spells it gives" noun="Spell" />}
+      {has("featureDice") && <FeatureDiceFields />}
       {has("resources") && <ResourceFields />}
     </>
   );

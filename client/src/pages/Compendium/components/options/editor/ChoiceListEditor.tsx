@@ -1,5 +1,6 @@
 import { PC_CATALOG_KINDS, type PcCatalogChoiceInput, type PcCatalogSpellFilter, type PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
+import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { sourceOptions, termOptions } from "../../../api/query/libraryVocabulary.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../../pcSheet/catalogAdapter.js";
 import { PARENT_KINDS } from "../../pcSheet/features/OptionAuthoringForm.js";
@@ -64,7 +65,7 @@ function ProficiencyValues({ choice }: { choice: FiniteChoice }) {
       return stored ? lens.set({ ...stored, values }, draft, edit.modes) : {};
     },
     format: value => value.label,
-    parse: label => ({ value: label.toLowerCase(), label }),
+    parse: label => ({ value: choice.mastery ? `weapon:${pcTrainingKey(label)}` : label.toLowerCase(), label }),
   });
   const missing = choice.kind === "skill" || choice.kind === "expertise" ? allSkills().filter(skill => !choice.values.some(({ value }) => value === skill.value)) : [];
   return (
@@ -82,6 +83,7 @@ function FiniteFields({ choice }: { choice: FiniteChoice }) {
   const edit = useOptionEdit();
   const lens = lensOf<FiniteChoice>(choice.key);
   const id = idOf(choice);
+  if (choice.mastery) return <ProficiencyValues choice={choice} />;
   return (
     <>
       {choice.kind === "ability" ? <AbilityValues choice={choice} /> : <ProficiencyValues choice={choice} />}
@@ -151,9 +153,13 @@ function SpellFields({ choice, catalog }: { choice: SpellChoice; catalog: PcCata
   const { filter, label } = choice;
   const id = `${idOf(choice)}.filter`;
   const levels = filter.levels ?? [];
-  const matches = catalog.useSpellSearch({ q: "", levels: filter.levels, classes: filter.classes, sources: filter.sources, damageTypes: filter.damageTypes, limit: 6 });
+  // The adapter searches the visible index but has no school filter. Limit only after matching schools.
+  const { schools } = filter;
+  const matches = catalog.useSpellSearch({
+    q: "", levels: filter.levels, classes: filter.classes, sources: filter.sources, damageTypes: filter.damageTypes, limit: schools?.length ? Infinity : 6,
+  });
   const change = (next: PcCatalogSpellFilter) => edit.commit(lens.set(next, edit.draft, edit.modes));
-  const found = matches.data ?? [];
+  const found = schools?.length ? matches.data?.filter(spell => schools.some(school => school === spell.school)) ?? [] : matches.data ?? [];
   return (
     <>
       <Line label="Spell levels">
@@ -231,7 +237,8 @@ export function ChoiceListEditor() {
   const edit = useOptionEdit();
   const { storedChoices } = useOptionLinks();
   const catalog = usePcCatalogAdapter();
-  const { choices } = edit.draft;
+  const { choices, kind } = edit.draft;
+  const options = kind === "class" || kind === "subclass" || kind === "feat" ? NEW_CHOICES : NEW_CHOICES.filter(entry => entry.value !== "mastery");
   return (
     <Group legend="Choices">
       {choices.map(choice => {
@@ -242,7 +249,7 @@ export function ChoiceListEditor() {
             <div className={styles.entryHead}>
               <span>
                 <strong><LiveSpecField spec={textField(lens, "label", { id: `${id}.label`, label: "Choice name" }, { required: true })} alsoTargets={[id]} /></strong>{" "}
-                <span className={styles.hint}>{CHOICE_KIND_LABELS[choice.kind]}</span>
+                <span className={styles.hint}>{choice.kind === "proficiency" && choice.mastery ? "Weapon mastery" : CHOICE_KIND_LABELS[choice.kind]}</span>
               </span>
               <RemoveLiveEntry label={`Remove choice ${choice.label}`} focusId="choices" onRemove={() => {
                 const remaining = choices.filter(entry => entry.key !== choice.key);
@@ -257,7 +264,7 @@ export function ChoiceListEditor() {
           </div>
         );
       })}
-      <LiveSelect id="choices" label="Add a choice" value="" prompt="+ Add a choice" options={NEW_CHOICES} onChange={value => {
+      <LiveSelect id="choices" label="Add a choice" value="" prompt="+ Add a choice" options={options} onChange={value => {
         const added = newChoice(value, choices);
         const problem = added && edit.commit({ choices: [...choices, added] });
         if (added && !problem) edit.requestLiveFocus(`choices[${added.key}].label`);
