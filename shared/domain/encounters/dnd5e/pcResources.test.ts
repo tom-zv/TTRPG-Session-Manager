@@ -756,3 +756,62 @@ describe("settling the owed catalog HP bonus (catalog-vitals 04)", () => {
     }
   });
 });
+
+// catalog-effects-gaps 04 (D3, expectations Brakka, Garona and Ember): the three Fighter pools a Fighter 13 acquires with its
+// features, spent and recovered by rests; the Monk control keeps its own counters. Option IDs stand for the imported rows.
+describe("Fighter pools on rests (catalog-effects-gaps 04)", () => {
+  const shortOrLong = [{ on: "short", kind: "all" }, { on: "long", kind: "all" }] as const;
+  const counter = (id: number, kind: PcCatalogOptionDetail["kind"], name: string, level: number, key: string, table: number[], short: boolean): PcCatalogOptionDetail => ({
+    id, kind, name, source: "XPHB", origin: "official", revision: 1, level, sections: [{ text: `${name}.` }], choices: [], references: [],
+    metadata: { resources: [{ key, label: key === "superiority-dice" ? "Superiority Dice" : name, capacity: { kind: "table", by: "classLevel", table },
+      recovery: short ? [...shortOrLong] : [{ on: "long", kind: "all" }] }] },
+  });
+  const surge = counter(901, "classFeature", "Action Surge", 2, "action-surge", [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2], true);
+  const indomitable = counter(902, "classFeature", "Indomitable", 9, "indomitable", [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3], false);
+  const superiority = counter(903, "subclassFeature", "Combat Superiority", 3, "superiority-dice", [0, 0, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6], true);
+  const focus = counter(904, "class", "Monk", 1, "focus-points", [0, 2, 3, 4], false);
+  const metabolism: PcCatalogOptionDetail = { ...counter(905, "classFeature", "Uncanny Metabolism", 2, "uncanny-metabolism", [], false),
+    metadata: { resources: [{ key: "uncanny-metabolism", label: "Uncanny Metabolism", capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }] }] } };
+
+  function take(name: string, level: number, options: PcCatalogOptionDetail[]): PcSheet {
+    const entry: PcClass = { id: "c" as PcClass["id"], origin: { name, catalogId: 900, choices: [] }, level, hitDie: 10 };
+    let taken: PcBuild = { ...build, classes: [entry], pools: [], spellSources: [], features: [] };
+    let id = 0;
+    for (const detail of options) {
+      const context = { build: taken, entity, characterLevel: level, classId: entry.id };
+      const { lines } = resolveAcquirePlan(detail, context);
+      taken = applyAcquireLines(detail, context, lines, { options: new Map([[detail.id, detail]]), spells: new Map(), newId: prefix => `${prefix}-${++id}` }).build;
+    }
+    return projection(["rest", "spendPool"], { build: taken });
+  }
+  const pools = (sheet: PcSheet) => sheet.build.pools.map(pool => sheet.calculated.pools.find(entry => entry.id === pool.id)!);
+  const current = (sheet: PcSheet) => pools(sheet).map(pool => pool.current);
+  const spendAll = (sheet: PcSheet, amounts: number[]) => pools(sheet).reduce((next, pool, index) => commit(next, applyPcSheetCommand(next, {
+    kind: "spendPool", poolId: pool.id, amount: amounts[index], expected: { build: next.revisions.build, play: next.revisions.play },
+  })), sheet);
+  const rest = (sheet: PcSheet, kind: "short" | "long") =>
+    commit(sheet, applyPcSheetCommand(sheet, { kind: "rest", rest: { kind, completed: true }, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }));
+
+  test.each(["Fighter", "Warrior"])("a %s 13 Battle Master has one Action Surge use, two Indomitable uses and five Superiority Dice; rests restore 1, 1, 5 then 1, 2, 5", name => {
+    const sheet = take(name, 13, [surge, indomitable, superiority]);
+    expect(pools(sheet).map(pool => [pool.label, pool.capacity])).toEqual([["Action Surge", 1], ["Indomitable", 2], ["Superiority Dice", 5]]);
+    expect(sheet.build.features.map(feature => [feature.name, feature.poolIds])).toEqual(sheet.build.pools.map((pool, index) => [[surge, indomitable, superiority][index].name, [pool.id]]));
+    const spent = spendAll(sheet, [1, 1, 1]);
+    expect(current(spent)).toEqual([0, 1, 4]);
+    const short = rest(spent, "short");
+    expect(current(short)).toEqual([1, 1, 5]);
+    expect(current(rest(short, "long"))).toEqual([1, 2, 5]);
+    expect(pools(take(name, 17, [surge, indomitable, superiority])).map(pool => pool.capacity)).toEqual([2, 3, 6]);
+  });
+
+  // The importer recovers a class-table column on a long rest only (rules.md "Not imported"), so Focus has no short-rest
+  // recovery here: the control checks what this step must leave alone, not that pre-existing gap.
+  test("Ember, a Monk 4 control: Focus and Uncanny Metabolism only, both back on a long rest, and no Fighter pool", () => {
+    const sheet = take("Monk", 4, [focus, metabolism]);
+    expect(pools(sheet).map(pool => [pool.label, pool.capacity])).toEqual([["Monk", 4], ["Uncanny Metabolism", 1]]);
+    expect(sheet.build.pools.some(pool => ["action-surge", "indomitable", "superiority-dice"].includes(pool.resourceKey ?? ""))).toBe(false);
+    const spent = spendAll(sheet, [4, 1]);
+    expect(current(spent)).toEqual([0, 0]);
+    expect(current(rest(spent, "long"))).toEqual([4, 1]);
+  });
+});

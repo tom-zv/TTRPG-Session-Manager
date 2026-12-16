@@ -17,6 +17,7 @@ import { pcTotalLevel } from "./pcLevels.js";
 import { pcExcessPreparations } from "./pcSpellGrants.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects } from "./pcVitals.js";
+import { pcFeatureDice } from "./pcFeatureDice.js";
 
 // ─── Catalog ──────────────────────────────────────────────────────────────────
 
@@ -2040,6 +2041,88 @@ describe("keyed feature benefits leave with their owner (15)", () => {
     const known = clear({ ...fixed, build: { ...fixed.build, saves: { wis: { rank: "expertise" } } } });
     expect(labels(known.keeps)).toContain("WIS saving throws");
     expect(labels(known.pending)).toEqual(["Steady"]);
+  });
+});
+
+// catalog-effects-gaps 04 (expectations Brakka, Nyx): the Fighter's base features are granted once and their pools scale with
+// the class level, so Undo changes capacities and removes a pool only below its first level; feature dice follow Undo too.
+describe("Undo with the Fighter pools and feature dice (catalog-effects-gaps 04)", () => {
+  const FIGHTER = "fighter" as PcClassId;
+  const ROGUE = "rogue" as PcClassId;
+  const table = (key: string, label: string, entries: number[], short: boolean) => ({ resources: [{ key, label, capacity: { kind: "table" as const, by: "classLevel" as const, table: entries },
+    recovery: short ? [{ on: "short" as const, kind: "all" as const }, { on: "long" as const, kind: "all" as const }] : [{ on: "long" as const, kind: "all" as const }] }] });
+  const surge = option(941, "classFeature", "Action Surge", { level: 2, metadata: table("action-surge", "Action Surge", [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2], true) });
+  const indomitable = option(942, "classFeature", "Indomitable", { level: 9, metadata: table("indomitable", "Indomitable", [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3], false) });
+  const superiority = option(943, "subclassFeature", "Combat Superiority", { level: 3, metadata: {
+    ...table("superiority-dice", "Superiority Dice", [0, 0, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6], true),
+    featureDice: Array.from({ length: 18 }, (_, i) => ({ count: i >= 14 ? 6 : i >= 6 ? 5 : 4, faces: (i >= 17 ? 12 : i >= 9 ? 10 : 8) as 8 | 10 | 12 })),
+  } });
+  const heading = option(944, "subclassFeature", "Battle Master", { level: 3, references: [{ relation: "feature", option: identity(superiority) }] });
+  const fighter = option(945, "class", "Fighter", { metadata: { subclassEntryLevel: 3 }, references: [gains(2, surge), gains(9, indomitable)] });
+  const master = option(946, "subclass", "Battle Master", { parent: identity(fighter), references: [gains(3, heading)] });
+  const sneak = option(947, "classFeature", "Sneak Attack", { level: 1, metadata: {
+    featureDice: Array.from({ length: 20 }, (_, i) => ({ count: Math.ceil((i + 1) / 2), faces: 6 as const })),
+  } });
+  const rogue = option(948, "class", "Rogue", { references: [gains(1, sneak)] });
+  const catalog = new Map([surge, indomitable, superiority, heading, fighter, master, sneak, rogue].map(row => [row.id, row]));
+  const featureOf = (state: State, name: string) => state.build.features.find(row => row.name === name)!;
+  const child = (state: State, detail: PcCatalogOptionDetail, classId: PcClassId) =>
+    acquire(detail, state, { classId, featureId: featureOf(state, detail.name).id }, catalog);
+
+  /** Brakka, Fighter 13 of the Battle Master, every pool confirmed and one use of each spent. */
+  function brakka(): State {
+    const start: State = { build: withClasses([{ id: FIGHTER, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(master), level: 13, hitDie: 10 }]), entity: ENTITY, play: initialPcPlayState() };
+    let state = acquire(master, acquire(fighter, start, { classId: FIGHTER }, catalog), { classId: FIGHTER }, catalog);
+    state = acquire(heading, state, { classId: FIGHTER, featureId: featureOf(state, "Battle Master").id }, catalog);
+    for (const detail of [surge, indomitable, superiority]) state = child(state, detail, FIGHTER);
+    state.play.spent = Object.fromEntries(state.build.pools.map(pool => [pool.id, 1]));
+    return state;
+  }
+  const capacities = (state: State) => calculatePcSheet(state.entity, state.build, state.play).pools
+    .filter(pool => pool.kind === "manual").map(pool => [pool.label, pool.capacity]);
+
+  test("Brakka holds one entry per base feature; Undo 13 lowers Indomitable only, Undo 9 takes its pool and use, Undo 3 the dice", () => {
+    const state = brakka();
+    expect(featureNames(state.build)).toEqual(["Action Surge", "Indomitable", "Battle Master", "Combat Superiority"]);
+    expect(capacities(state)).toEqual([["Action Surge", 1], ["Indomitable", 2], ["Superiority Dice", 5]]);
+    const dice = (next: State) => pcFeatureDice(featureOf(next, "Combat Superiority"), next.build.classes);
+    expect(dice(state)).toEqual({ count: 5, faces: 10 });
+
+    const twelve = plan(state, { kind: "removeLevels", fromLevel: 13 }, catalog);
+    expect([...labels(twelve.removes, "feature"), ...labels(twelve.removes, "pool")]).toEqual([]);
+    expect(twelve.drops.spentPoolIds).toEqual([]);
+    const after12 = applyPlan(state, twelve);
+    expect(capacities(after12)).toEqual([["Action Surge", 1], ["Indomitable", 1], ["Superiority Dice", 5]]);
+    expect(dice(after12)).toEqual({ count: 5, faces: 10 });
+
+    const eight = plan(state, { kind: "removeLevels", fromLevel: 9 }, catalog);
+    const indomitablePool = state.build.pools.find(pool => pool.resourceKey === "indomitable")!;
+    expect(labels(eight.removes, "feature")).toEqual(["Indomitable"]);
+    expect(labels(eight.removes, "pool")).toEqual(["Indomitable"]);
+    expect(eight.drops.spentPoolIds).toEqual([indomitablePool.id]);
+    const after8 = applyPlan(state, eight);
+    expect(capacities(after8)).toEqual([["Action Surge", 1], ["Superiority Dice", 5]]);
+    expect(dice(after8)).toEqual({ count: 5, faces: 8 });
+
+    const two = plan(state, { kind: "removeLevels", fromLevel: 3 }, catalog);
+    expect(featureNames(two.build)).toEqual(["Action Surge"]);
+    expect(two.build.pools.map(pool => pool.resourceKey)).toEqual(["action-surge"]);
+  });
+
+  test("Nyx: Undo Rogue 5 to 4 reads 2d6 again; Undo a Fighter level above Rogue 6 keeps 3d6", () => {
+    const start: State = { build: withClasses([{ id: ROGUE, origin: pcBuildOrigin(rogue), level: 5, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
+    const state = acquire(rogue, start, { classId: ROGUE }, catalog);
+    const read = (next: State) => pcFeatureDice(featureOf(next, "Sneak Attack"), next.build.classes);
+    expect(featureOf(state, "Sneak Attack").classId).toBe(ROGUE);
+    expect(read(state)).toEqual({ count: 3, faces: 6 });
+    expect(read(applyPlan(state, plan(state, { kind: "removeLevels", fromLevel: 5 }, catalog)))).toEqual({ count: 2, faces: 6 });
+
+    const classes = [{ id: ROGUE, origin: pcBuildOrigin(rogue), level: 6, hitDie: 8 as const }, { id: FIGHTER, origin: { name: "Fighter" }, level: 1, hitDie: 10 as const }];
+    const multi = acquire(rogue, { ...start, build: withClasses(classes) }, { classId: ROGUE }, catalog);
+    expect(read(multi)).toEqual({ count: 3, faces: 6 });
+    const undone = applyPlan(multi, plan(multi, { kind: "removeLevels", fromLevel: 7 }, catalog));
+    expect(undone.build.classes.map(entry => entry.level)).toEqual([6]);
+    expect(read(undone)).toEqual({ count: 3, faces: 6 });
   });
 });
 

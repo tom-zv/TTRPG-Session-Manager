@@ -15,6 +15,7 @@ import { pcSaveOf, pcTypedFallback } from "./pcTraining.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, reconcilePcPlayState, validatePcBuild } from "./pcSheet.js";
 import { pcWithoutReleasedTraining } from "./pcChangePlan.js";
 import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects } from "./pcVitals.js";
+import { pcFeatureDice, pcFeatureDiceMark, pcFeatureDiceTable } from "./pcFeatureDice.js";
 
 const entity: DnD5eEntityDetails = {
   templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
@@ -2215,6 +2216,101 @@ describe("counters on the feature's own class", () => {
     const after = refreshPcOrigin({ ...before, classes: [{ ...wizard, level: 14 }, artificer] }, `feature:${before.features[0].id}`, portent)!;
     expect(totals(after, 18)).toEqual([[dice.id, 3, 2], [stature.id, 4, 4]]);
     expect(fresh(portent, after, { featureId: before.features[0].id })).toEqual([]);
+  });
+});
+
+// catalog-effects-gaps 04 (design §4): a linked feature's dice by class level are a server-owned mark that comes and goes
+// with the option's `featureDice`, read only with the class the feature follows and from the level it is held.
+describe("feature dice and the Fighter pools (catalog-effects-gaps 04)", () => {
+  const die = (count: number, faces: 6 | 8 | 10 | 12) => ({ count, faces });
+  // The reviewed Combat Superiority row: filler at 1–2, then four d8, five at 7, d10 at 10, six at 15, d12 at 18.
+  const superiorityDice = Array.from({ length: 18 }, (_, index) => {
+    const level = index + 1;
+    return die(level >= 15 ? 6 : level >= 7 ? 5 : 4, level >= 18 ? 12 : level >= 10 ? 10 : 8);
+  });
+  const superiority = option(861, "subclassFeature", "Combat Superiority", { level: 3, metadata: {
+    resources: [{ key: "superiority-dice", label: "Superiority Dice", capacity: { kind: "table", by: "classLevel", table: [0, 0, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6] },
+      recovery: [{ on: "short", kind: "all" }, { on: "long", kind: "all" }] }],
+    featureDice: superiorityDice,
+  } });
+  const sneakDice = Array.from({ length: 20 }, (_, index) => die(Math.ceil((index + 1) / 2), 6));
+  const sneak = option(862, "classFeature", "Sneak Attack", { level: 1, metadata: { featureDice: sneakDice } });
+  const FIGHTER = "fighter" as PcClassId;
+  const ROGUE = "rogue" as PcClassId;
+  const fighter = (level: number) => classOf({ id: FIGHTER, level, origin: { name: "Fighter", catalogId: 860, choices: [] } });
+  const rogue = (level: number) => classOf({ id: ROGUE, level, origin: { name: "Rogue", catalogId: 863, choices: [] } });
+  const held = (detail: PcCatalogOptionDetail, patch: Partial<PcFeature> = {}): PcFeature => ({
+    id: `feature-${detail.id}` as PcFeatureId, name: detail.name, category: "class", level: detail.level, classId: ROGUE,
+    source: pcWithFeatureMarks(pcCatalogOrigin(detail), detail), choices: [], paragraphs: [], ...patch,
+  });
+
+  test("Brakka's Combat Superiority brings one Superiority Dice pool on its class and its dice mark: four d8 at 3, five d10 at 13, six d12 at 18", () => {
+    const build = withClass(fighter(3));
+    const { build: taken } = acquire(superiority, build, { classId: FIGHTER });
+    expect(taken.pools).toEqual([expect.objectContaining({
+      label: "Superiority Dice", resourceKey: "superiority-dice", source: expect.objectContaining({ catalogId: superiority.id }),
+      scaling: expect.objectContaining({ classId: FIGHTER }), recovery: [{ on: "short", kind: "all" }, { on: "long", kind: "all" }],
+    })]);
+    const [feature] = taken.features;
+    expect(feature).toMatchObject({ classId: FIGHTER, poolIds: [taken.pools[0].id] });
+    expect(feature.source.applied).toEqual([pcFeatureDiceMark(superiorityDice)]);
+    const at = (level: number) => pcFeatureDice(feature, [fighter(level)]);
+    expect([3, 7, 10, 15, 13, 17, 18, 20].map(at)).toEqual([die(4, 8), die(5, 8), die(5, 10), die(6, 10), die(5, 10), die(6, 10), die(6, 12), die(6, 12)]);
+    const capacity = (level: number) => calculatePcSheet(entity, { ...taken, classes: [fighter(level)] }, initialPcPlayState())
+      .pools.find(pool => pool.id === taken.pools[0].id)?.capacity;
+    expect([3, 7, 13, 15, 18].map(capacity)).toEqual([4, 5, 5, 6, 6]);
+  });
+
+  test("Nyx's Sneak Attack follows the Rogue's level only, from the level it is held, and nothing reads without a link or a sound mark", () => {
+    const feature = held(sneak);
+    const read = (...classes: PcClass[]) => pcFeatureDice(feature, classes);
+    expect([1, 4, 5, 6, 7].map(level => read(rogue(level)))).toEqual([die(1, 6), die(2, 6), die(3, 6), die(3, 6), die(4, 6)]);
+    // Rogue 6 / Fighter 1 still reads Rogue 6, and Undo to Rogue 4 reads 2d6 again.
+    expect(read(rogue(6), fighter(1))).toEqual(die(3, 6));
+    expect(read(rogue(4), fighter(1))).toEqual(die(2, 6));
+    // No class link, a link to a class the build lacks, a feature not yet reached, or a typed namesake read nothing.
+    expect(pcFeatureDice({ ...feature, classId: undefined }, [rogue(6)])).toBeUndefined();
+    expect(read(fighter(6))).toBeUndefined();
+    expect(pcFeatureDice({ ...feature, level: 3 }, [rogue(2)])).toBeUndefined();
+    expect(pcFeatureDice({ ...feature, source: { name: "Sneak Attack" } }, [rogue(6)])).toBeUndefined();
+    // A forged, malformed or doubled mark reads as none.
+    for (const applied of [["effect.dice=1d7"], ["effect.dice=0d6"], ["effect.dice=21d6"], ["effect.dice="], ["effect.dice=1d6,x"],
+      [`effect.dice=${Array(21).fill("1d6").join(",")}`], [pcFeatureDiceMark(sneakDice), pcFeatureDiceMark([die(9, 6)])]]) {
+      expect(pcFeatureDiceTable({ applied })).toBeUndefined();
+      expect(pcFeatureDice({ ...feature, source: { ...feature.source, applied } }, [rogue(6)])).toBeUndefined();
+    }
+  });
+
+  test("a hand-made table of 1d6 from 1 and 2d6 from 5 reads 1d6 at Paladin 4 and keeps its last entry above its length", () => {
+    const homebrew = option(864, "classFeature", "Radiant Burst", { metadata: { featureDice: [die(1, 6), die(1, 6), die(1, 6), die(1, 6), die(2, 6)] } });
+    const feature = held(homebrew, { classId: ID, level: undefined });
+    expect([1, 4, 5, 9, 20].map(level => pcFeatureDice(feature, [classOf({ level })]))).toEqual([die(1, 6), die(1, 6), die(2, 6), die(2, 6), die(2, 6)]);
+  });
+
+  test("refresh replaces or drops the mark and keeps the other marks; an option without dice leaves none; class loss reads nothing", () => {
+    const base = withClass(rogue(5));
+    const feature = { ...held(sneak), source: { ...held(sneak).source, applied: [...held(sneak).source.applied!, "unlinked.focus"] } };
+    const build = { ...base, features: [feature] };
+    const ref = `feature:${feature.id}` as const;
+    const changed = refreshPcOrigin(build, ref, { ...sneak, revision: 2, metadata: { featureDice: [die(2, 8)] } })!;
+    expect(changed.features[0].source.applied).toEqual(["unlinked.focus", pcFeatureDiceMark([die(2, 8)])]);
+    expect(pcFeatureDice(changed.features[0], changed.classes)).toEqual(die(2, 8));
+    const dropped = refreshPcOrigin(build, ref, { ...sneak, revision: 2, metadata: {} })!;
+    expect(dropped.features[0].source.applied).toEqual(["unlinked.focus"]);
+    expect(pcFeatureDice(dropped.features[0], dropped.classes)).toBeUndefined();
+    expect(pcWithOptionMarks(pcCatalogOrigin(runes), runes).applied).toBeUndefined();
+    // Removing the Rogue clears the feature's class link, so its dice read nothing.
+    const removed = detachRemovedClasses(build, { ...build, classes: [] }, entity);
+    expect(removed.features[0].classId).toBeUndefined();
+    expect(pcFeatureDice(removed.features[0], removed.classes)).toBeUndefined();
+  });
+
+  test("a class losing Combat Superiority takes its pool; Undo below 3 leaves the pool nothing to count", () => {
+    const { build: taken } = acquire(superiority, withClass(fighter(3)), { classId: FIGHTER });
+    const removed = detachRemovedClasses(taken, { ...taken, classes: [] }, entity);
+    expect(removed.pools).toEqual([]);
+    expect(removed.features[0].classId).toBeUndefined();
+    expect(pcFeatureDice(taken.features[0], [fighter(2)])).toBeUndefined();
   });
 });
 
