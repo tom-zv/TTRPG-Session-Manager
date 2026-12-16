@@ -6,8 +6,10 @@ import { findTerm, listTerms } from "src/api/compendium/dnd5eLibrary/dnd5eLibrar
 import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { SOURCE_CODE_LIMIT, validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
+import type { PcCatalogSpellList, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
+import type { PcSpellListOwner, PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import {
-  SPELL_LIMITS, spellKey, type SpellCampaignsInput, type SpellDuplicateInput, type SpellInput, type SpellListQuery, type SpellLists,
+  SPELL_LIMITS, buildSpellLookup, resolveSpell, spellKey, type SpellCampaignsInput, type SpellDuplicateInput, type SpellInput, type SpellLists,
   type SpellUsage, type SpellUsageScope, type SpellVisibilityInput,
 } from "shared/domain/dnd5e/spell.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
@@ -17,8 +19,11 @@ import { checkCampaigns } from "../compendiumScope.js";
 import {
   changeSpellLists,
   fetchAllSpells,
+  fetchExpandedSpellIds,
+  fetchExpansionOptions,
   fetchListOptionIds,
   fetchSpellById,
+  fetchSpellRefIndex,
   fetchSpellUsage,
   findSpellIdByNameSource,
   insertSpell,
@@ -41,9 +46,53 @@ import type { SpellLockDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types
 const notFound = () => new NotFoundError("Spell not found");
 const noOfficial = () => new HttpError(409, "This spell has no official version.");
 
-async function getAllSpells(viewer: SpellViewer, filter: SpellListQuery = {}): Promise<SpellSummaryWithTags[]> {
-  // The index and its tags come from one read view.
-  return withReadSnapshot(dnd5ePool, connection => fetchAllSpells(connection, viewer, filter));
+/** The picker supplies candidate owners. A Level save derives them independently from the reconciled sheet. */
+export async function expandedSpellIds(
+  connection: PoolConnection, viewer: SpellViewer, listOptionId: number, owners: PcSpellListOwner[],
+): Promise<number[]> {
+  const options = new Map((await fetchExpansionOptions(connection, viewer, [listOptionId, ...owners.map(owner => owner.optionId)]))
+    .map(option => [option.id, option]));
+  const base = options.get(listOptionId);
+  if (base?.kind !== "class" && base?.kind !== "subclass") return [];
+  const lists: PcCatalogSpellList[] = [];
+  const named: { ref: PcCatalogSuggestion; imported: boolean }[] = [];
+  for (const { optionId, kind, classLevel, branches } of owners) {
+    const option = options.get(optionId);
+    if (!option || option.kind !== kind) continue;
+    const { spellGroups, spellLists, spellSuggestions } = option.metadata;
+    const active = new Set(spellGroups?.filter(({ branch }) => !branch ||
+      branches?.find(pick => pick.groupId === branch.groupId)?.alternativeId === branch.alternativeId).map(group => group.id));
+    for (const list of spellLists ?? []) {
+      if (active.has(list.groupId) && (list.level ?? 0) <= classLevel) lists.push(list);
+    }
+    for (const ref of spellSuggestions ?? []) {
+      if (ref.mode === "expanded" && ref.spellGrant && active.has(ref.spellGrant.groupId) && (ref.level ?? 0) <= classLevel) {
+        named.push({ ref, imported: option.origin === "imported" });
+      }
+    }
+  }
+
+  // Match fixed grants. Even a hidden exact printing blocks fallback, then the viewer's scope filters the result.
+  const lookup = buildSpellLookup(await fetchSpellRefIndex(connection, [...new Set(named.map(({ ref }) => ref.name.trim()))]));
+  const exact: number[] = [];
+  const fallback = new Map<number, string>();
+  for (const { ref, imported } of named) {
+    const found = resolveSpell(lookup, ref);
+    if (found) exact.push(found.id);
+    else if (imported && ref.source.trim().toLowerCase() === "phb") {
+      const candidates = lookup.byName.get(ref.name.trim().toLowerCase())?.filter(row => row.source.trim().toLowerCase() === "xphb");
+      if (candidates?.length === 1) fallback.set(candidates[0].id, spellKey(ref.name, "XPHB"));
+    }
+  }
+  return fetchExpandedSpellIds(connection, viewer, lists, exact, fallback);
+}
+
+async function getAllSpells(viewer: SpellViewer, filter: PcSpellListQuery = {}): Promise<SpellSummaryWithTags[]> {
+  return withReadSnapshot(dnd5ePool, async connection => {
+    const expanded = filter.listOptionId && filter.listOwners?.length
+      ? await expandedSpellIds(connection, viewer, filter.listOptionId, filter.listOwners) : [];
+    return fetchAllSpells(connection, viewer, filter, expanded);
+  });
 }
 
 /** The codes a spell's school may have. */

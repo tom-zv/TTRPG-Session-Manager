@@ -179,7 +179,10 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     await picks.refuse(resolver, state.build, save.acquire);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
       { unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum },
-      final => resolver.refuseLostKnownPicks(final));
+      async final => {
+        resolver.refuseLostKnownPicks(final);
+        await resolver.refuseLostExpandedPicks(final);
+      });
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;
@@ -268,7 +271,7 @@ function savedCurrentHp(locked: LockedSheet, maximum: number | undefined, raised
  */
 async function storeBuild(
   connection: PoolConnection, entityId: number, viewer: PcSheetViewer, locked: LockedSheet, resolved: PcBuild, requested: NonNullable<PcBuildSave["entity"]>,
-  confirmed: ConfirmedChange = {}, judge?: (final: PcBuild) => void,
+  confirmed: ConfirmedChange = {}, judge?: (final: PcBuild) => Promise<void>,
 ): Promise<{ sheet: PcSheet; changed: boolean }> {
   const currentDomain = dnd5eEntityDbToDomain(locked.entity);
   // A selected formula whose last owner the save dropped at any stage (a displaced pick, a refresh) goes with it, unless the
@@ -280,7 +283,7 @@ async function storeBuild(
   if (issues.length > 0) {
     throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));
   }
-  judge?.(build);
+  await judge?.(build);
   const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
   const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
   // Another write since the preview (a template maximum, a level, a benefit) would store a maximum the player did not confirm.

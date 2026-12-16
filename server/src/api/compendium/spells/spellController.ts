@@ -6,8 +6,10 @@ import {
 } from "shared/domain/compendiumScope.js";
 import {
   SPELL_ORIGINS, validateSpellDuplicate, validateSpellInput, validateSpellLists,
-  type SpellCampaignsResult, type SpellInput, type SpellListQuery, type SpellOrigin, type SpellWriteResult,
+  type SpellCampaignsResult, type SpellInput, type SpellOrigin, type SpellWriteResult,
 } from "shared/domain/dnd5e/spell.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import type { PcSpellListOwner, PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import {
   spellDbToDomain,
   spellDbToSummary,
@@ -22,8 +24,19 @@ function readSpellId(req: Request): number {
   return id;
 }
 
-function readListQuery({ origin, source, listOptionId }: Request["query"]): SpellListQuery {
-  const query: SpellListQuery = {};
+function isListOwner(value: unknown): value is PcSpellListOwner {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { kind, optionId, classLevel, branches } = value as Record<string, unknown>;
+  const ruleId = (id: unknown) => typeof id === "string" && id.length <= PC_LIMITS.localId && !!id.trim();
+  return (kind === "class" || kind === "subclass" || kind === "background" || kind === "feat")
+    && isCompendiumId(optionId) && typeof classLevel === "number" && Number.isInteger(classLevel) && classLevel >= 1 && classLevel <= PC_LIMITS.level
+    && (branches === undefined || (Array.isArray(branches) && branches.length <= PC_LIMITS.entries
+      && branches.every((branch: unknown) => !!branch && typeof branch === "object"
+        && "groupId" in branch && ruleId(branch.groupId) && "alternativeId" in branch && ruleId(branch.alternativeId))));
+}
+
+function readListQuery({ origin, source, listOptionId, listOwners }: Request["query"]): PcSpellListQuery {
+  const query: PcSpellListQuery = {};
   if (origin !== undefined) {
     if (!(SPELL_ORIGINS as readonly unknown[]).includes(origin)) throw new ValidationError(`origin must be one of: ${SPELL_ORIGINS.join(", ")}.`);
     query.origin = origin as SpellOrigin;
@@ -36,6 +49,14 @@ function readListQuery({ origin, source, listOptionId }: Request["query"]): Spel
     const id = typeof listOptionId === "string" && /^\d+$/.test(listOptionId) ? Number(listOptionId) : NaN;
     if (!isCompendiumId(id)) throw new ValidationError("listOptionId must be a PC option ID.");
     query.listOptionId = id;
+  }
+  if (listOwners !== undefined) {
+    const invalid = () => new ValidationError("Provide listOwners as a JSON array of spell list owners alongside listOptionId.");
+    if (!query.listOptionId || typeof listOwners !== "string") throw invalid();
+    let owners: unknown;
+    try { owners = JSON.parse(listOwners); } catch { throw invalid(); }
+    if (!Array.isArray(owners) || owners.length > PC_LIMITS.entries || !owners.every(isListOwner)) throw invalid();
+    query.listOwners = owners;
   }
   return query;
 }

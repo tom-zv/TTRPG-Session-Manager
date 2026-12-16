@@ -19,6 +19,7 @@ import {
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { pcSpellListOwners } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import { PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryAnswer, isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds, pcWithMasteryMarks } from "shared/domain/encounters/dnd5e/pcMastery.js";
@@ -27,6 +28,7 @@ import {
 } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { findAssignablePcOption, readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchListOptionIds, fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
+import { expandedSpellIds } from "src/api/compendium/spells/spellService.js";
 import { samePcJson } from "./pcSheetModel.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
 import { linkScope, redactSelection, typedOrigin, type LinkScope } from "./pcSheetView.js";
@@ -296,6 +298,7 @@ export class BuildResolver {
   private readonly acquired = new Set<PcOriginRef>();
   /** The `known` picks judged new or changed in this save: their spell must outlive its reconciliation. */
   private readonly knownPicks: { owner: number; key: string; spellId: number; path: string }[] = [];
+  private readonly expandedPicks: { classId: PcClassId; level: number; picks: { spellId: number; path: string }[] }[] = [];
   /** One distribution per answer across all requests in this save, even when an earlier request created the feat. */
   private readonly awarded = new Map<PcOriginRef, Map<string, PcFeatureChoice>>();
   /** One alternative per owner's group across all requests in this save (14b-R4), by `<owner> <groupId>`. */
@@ -859,8 +862,20 @@ export class BuildResolver {
     return { choices, issues, dropped };
   }
 
-  /** Level stops identify new class picks by compendium ID. Resolve each once on this class's
-   * own list, at the class level reached by that record, independently of feature copies. */
+  /** Check only new picks. Losing an expansion leaves earlier class spells on their original source. */
+  async refuseLostExpandedPicks(build: PcBuild): Promise<void> {
+    const viewer = { isGm: false, campaignId: this.viewer.campaignId };
+    for (const { classId, level, picks } of this.expandedPicks) {
+      const entry = build.classes.find(row => row.id === classId);
+      const listId = entry && pcCastingListIds({ classes: [entry] })[0];
+      const ids = entry && listId
+        ? await expandedSpellIds(this.connection, viewer, listId, pcSpellListOwners(build, { ...entry, level })) : [];
+      const lost = picks.find(pick => !ids.includes(pick.spellId));
+      if (lost) throw buildIssue(lost.path, "This spell is not available for this class level.");
+    }
+  }
+
+  /** Resolve new class picks at the class level reached by that record, independently of feature copies. */
   async levelSpells(input: PcBuild, entity: PcAcquireEntity): Promise<PcBuild> {
     let build = input;
     const previous = this.stored;
@@ -868,7 +883,7 @@ export class BuildResolver {
     const viewer = { isGm: false, campaignId: this.viewer.campaignId };
     for (const entry of input.classes) {
       const { spellcasting, subclassSpellcasting } = entry.rules ?? {};
-      const list = spellcasting && spellcasting.progression !== "none" ? entry.origin : entry.subclass;
+      const [listId] = pcCastingListIds({ classes: [entry] });
       const records = input.levels?.filter(row => row.classId === entry.id) ?? [];
       const old = previous?.levels?.filter(row => row.classId === entry.id) ?? [];
       const source = input.spellSources.find(row => row.classId === entry.id && !row.featureId);
@@ -879,7 +894,7 @@ export class BuildResolver {
       for (const [index, record] of records.entries()) {
         const path = `build.levels.${record.level - 1}.spells`;
         const earlier = old.find(row => row.level === record.level);
-        if (earlier && (spellcasting || subclassSpellcasting) && list?.catalogId) {
+        if (earlier && listId) {
           if (!samePcJson(earlier.spells, record.spells)) throw buildIssue(path, "A saved level cannot acquire new spells.");
           continue;
         }
@@ -890,12 +905,13 @@ export class BuildResolver {
           }
           continue;
         }
-        if (!list?.catalogId) continue; // A class written by hand keeps its manual list.
-        if (!source || (held && source.id !== held.id) || (source.origin.catalogId !== entry.origin.catalogId && source.origin.catalogId !== list.catalogId)
+        if (!listId) continue; // A class written by hand keeps its manual list.
+        if (!source || (held && source.id !== held.id) || (source.origin.catalogId !== entry.origin.catalogId && source.origin.catalogId !== listId)
           || input.spellSources.filter(row => row.classId === entry.id && !row.featureId).length !== 1) {
           throw buildIssue(path, "Choose spells on the class's own source.");
         }
         const level = index + 1;
+        const picks: { spellId: number; path: string }[] = [];
         const casting = classCasting({ ...entry, level });
         const fixed = new Map(casting.fixed?.unlocks.filter(row => row.level === level).map(row => [row.spellLevel, row.count]));
         let cantrips = (casting.cantripLimit ?? 0) - heldSpells.filter(spell => spell.level === 0).length;
@@ -908,9 +924,13 @@ export class BuildResolver {
           if (!pick || duplicates.length || known.has(pick.id) || heldSpells.some(spell => spell.spellId === spellId)
             || pcTrainingOwners(input).some(owner => pcSpellMarks(owner.origin).some(mark => mark.id === pick.id))) throw invalid();
           const found = await this.spell(spellId);
-          if (!found || found.spell.level !== pick.level || !(await fetchListOptionIds(this.connection, viewer, { spellId })).includes(list.catalogId)) throw invalid();
+          if (!found || found.spell.level !== pick.level) throw invalid();
           const rank = found.spell.level;
           const special = pick.availability === "alwaysPrepared" || pick.withSlot === false;
+          if (!(await fetchListOptionIds(this.connection, viewer, { spellId })).includes(listId)) {
+            if (special) throw invalid();
+            picks.push({ spellId, path: `${path}.${at}` });
+          }
           if (special) {
             const remaining = fixed.get(rank) ?? 0;
             if (!remaining || pick.availability !== "alwaysPrepared" || pick.withSlot !== false) throw invalid();
@@ -935,6 +955,7 @@ export class BuildResolver {
           added.set(spell.id, spell);
           heldSpells.push(spell);
         }
+        if (picks.length) this.expandedPicks.push({ classId: entry.id, level, picks });
       }
       if (!source || !marks.length) continue;
       build = {

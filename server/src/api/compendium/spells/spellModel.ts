@@ -1,8 +1,9 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogOptionDetail, PcCatalogSpellList } from "shared/DTO/pcCatalog/types.js";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import { buildSpellLookup, spellKey, type SpellInput, type SpellListQuery, type SpellRef, type SpellUsage } from "shared/domain/dnd5e/spell.js";
-import { pcCatalogOptionVisibility } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { pcCatalogOptionVisibility, pcCatalogOriginSql } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { formerSpellName, identifySpell, type SpellRefEntry } from "src/imports/5etools/convert/spell-references.js";
 import { ENTITY_SCOPE_JOIN, entityVisibleTo } from "../entities/entityScopeModel.js";
 import type { SpellDB, SpellLockDB, SpellScopeDB, SpellSummaryDB, SpellTagDB, SpellViewer, SpellWriteDB } from "./types.js";
@@ -274,9 +275,9 @@ export interface SpellSummaryWithTags {
 }
 
 // The catalog never reads full text or detail-only tags.
-export async function fetchAllSpells(db: Queryable, viewer: SpellViewer, filter: SpellListQuery = {}): Promise<SpellSummaryWithTags[]> {
+export async function fetchAllSpells(db: Queryable, viewer: SpellViewer, filter: SpellListQuery = {}, expanded: number[] = []): Promise<SpellSummaryWithTags[]> {
   const conditions = [visibleTo(viewer)];
-  const values: Array<string | number> = [];
+  const values: Array<string | number | number[]> = [];
   if (filter.origin !== undefined) {
     conditions.push("IF(s.import_key IS NULL, 'homebrew', IF(s.locally_edited, 'edited', 'imported')) = ?");
     values.push(filter.origin);
@@ -288,8 +289,10 @@ export async function fetchAllSpells(db: Queryable, viewer: SpellViewer, filter:
   if (filter.listOptionId !== undefined) {
     // A list the viewer cannot see is empty.
     if ((await fetchListOptionIds(db, viewer, [filter.listOptionId])).length === 0) return [];
-    conditions.push("EXISTS (SELECT 1 FROM dnd5e.spell_list_entries l WHERE l.spell_id = s.id AND l.option_id = ?)");
+    const plain = "EXISTS (SELECT 1 FROM dnd5e.spell_list_entries l WHERE l.spell_id = s.id AND l.option_id = ?)";
+    conditions.push(expanded.length ? `(${plain} OR s.id IN (?))` : plain);
     values.push(filter.listOptionId);
+    if (expanded.length) values.push(expanded);
   }
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT s.id, s.name, s.source, s.level, s.school, s.ritual, s.concentration, s.casting_time, s.casting_unit,
@@ -410,6 +413,51 @@ export async function replaceSpellCampaigns(
 }
 
 // ─── Spell lists ──────────────────────────────────────────────────────────────
+
+type ExpansionOption = Pick<PcCatalogOptionDetail, "id" | "kind" | "origin" | "metadata">;
+
+/** Read just the rules of the visible owners and casting list, in the caller's transaction. */
+export async function fetchExpansionOptions(db: Queryable, viewer: SpellViewer, ids: number[]): Promise<ExpansionOption[]> {
+  const visible = pcCatalogOptionVisibility("o", { campaignId: viewer.campaignId, includeHidden: viewer.isGm });
+  const [rows] = await db.query<(RowDataPacket & ExpansionOption)[]>(
+    `SELECT o.id, o.kind, ${pcCatalogOriginSql("o")} AS origin, o.content->'$.metadata' AS metadata
+     FROM dnd5e.pc_catalog_options o WHERE o.id IN (?) AND ${visible.sql}`, [ids, ...visible.params],
+  );
+  return rows;
+}
+
+/** Class expansions follow current list memberships, including GM additions, never display tags or subclass lists. */
+export async function fetchExpandedSpellIds(
+  db: Queryable, viewer: SpellViewer, lists: PcCatalogSpellList[], exact: number[], fallback: Map<number, string>,
+): Promise<number[]> {
+  const conditions: string[] = [];
+  const values: Array<number | string | number[] | string[] | null> = [viewer.campaignId];
+  let join = "";
+  if (lists.some(list => list.classes?.length)) {
+    const visible = pcCatalogOptionVisibility("o", { campaignId: viewer.campaignId, includeHidden: viewer.isGm });
+    join = `LEFT JOIN dnd5e.spell_list_entries l ON l.spell_id = s.id
+      LEFT JOIN dnd5e.pc_catalog_options o ON o.id = l.option_id AND o.kind = 'class' AND ${visible.sql}`;
+    values.push(...visible.params);
+  }
+  for (const { classes, sources, levels } of lists) {
+    const match = [];
+    if (classes?.length) { match.push("o.name IN (?)"); values.push(classes); }
+    if (sources?.length) { match.push("s.source IN (?)"); values.push(sources); }
+    if (!match.length) continue;
+    if (levels?.length) { match.push("s.level IN (?)"); values.push(levels); }
+    conditions.push(`(${match.join(" AND ")})`);
+  }
+  if (exact.length) { conditions.push("s.id IN (?)"); values.push(exact); }
+  for (const [id, key] of fallback) {
+    conditions.push("(s.id = ? AND s.import_key = CAST(? AS BINARY))");
+    values.push(id, key);
+  }
+  if (!conditions.length) return [];
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT DISTINCT s.id ${fromSpells} ${join} WHERE ${visibleTo(viewer)} AND (${conditions.join(" OR ")})`, values,
+  );
+  return rows.map(row => row.id as number);
+}
 
 /** Which of these options, or of every option with the spell on its list, are classes or subclasses the viewer sees. */
 export async function fetchListOptionIds(db: Queryable, viewer: SpellViewer, of: number[] | { spellId: number }): Promise<number[]> {
