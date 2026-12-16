@@ -150,9 +150,9 @@ function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
   const spellSources = build.spellSources.map((source, index) => {
     const path = `build.spellSources.${index}`;
     const spells = source.spells.map((spell, at) => {
-      if (spell.binding) throw buildIssue(`${path}.spells.${at}.binding`, "Casting terms can only be assigned by a spell grant.");
       const previous = granted.get(spell.id);
       if (!previous) {
+        if (spell.binding) throw buildIssue(`${path}.spells.${at}.binding`, "Casting terms can only be assigned by a spell grant.");
         if (spell.freeUsePoolId?.startsWith(PC_SPELL_POOL)) throw buildIssue(`${path}.spells.${at}.freeUsePoolId`, "This use belongs to another spell.");
         return spell;
       }
@@ -161,6 +161,7 @@ function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
         || old.origin.catalogId !== source.origin.catalogId || spell.spellId !== previous.spell.spellId) {
         throw buildIssue(`${path}.spells.${at}`, "A granted spell must stay on its own source.");
       }
+      // Replay even slotless and repeatable grants. Only explicit origin refresh can change their terms.
       const { note, attackOverride, dcOverride } = spell;
       return { ...previous.spell, note, attackOverride, dcOverride };
     });

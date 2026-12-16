@@ -4918,6 +4918,66 @@ describe('catalog spell filters and slot-level grants', () => {
     expect((await made.stored())?.build).toEqual(before.build);
   };
 
+  test('Dragonmark keeps its checked cast and private links across a hidden spell, hidden owner and player resave', async () => {
+    const { read, save, create, detail, spell, hide, http, gm, campaign, owner, command, stored } = await scene();
+    const shield = await spell({ name: 'Shield', classes: ['Sorcerer'] });
+    const key = 'spells-1-prepared-_-rest-1-1';
+    const terms = { kind: 'limited', capacity: { kind: 'fixed', uses: 1 }, recovery: 'short', per: 'spell' } as const;
+    const mark = await detail((await create({
+      kind: 'feat', name: 'Aberrant Dragonmark', description: 'Aberrant Magic.',
+      metadata: { spellGroups: [{ id: 'spells-1', label: 'Magic', ability: 'con' }] },
+      choices: [{ kind: 'spell', key, label: 'Choose spells', mode: 'prepared', count: 1, filter: { levels: [1], classes: ['Sorcerer'] },
+        spellGrant: { groupId: 'spells-1', withSlot: true, terms } }],
+    })).id);
+    const first = await read();
+    const request = take(first, mark, [answer(key, shield)]);
+    const pending = take(first, mark, [answer(key, await spell({ name: 'Wrong class' }))]);
+    await save(pending, owner.token).expect(400);
+    expect((await read()).revisions).toEqual(first.revisions);
+    const granted = (await save(request, owner.token).expect(200)).body as PcSheet;
+    const [source] = granted.build.spellSources;
+    const [row] = source.spells;
+    const poolId = row.freeUsePoolId!;
+    const rights = { withSlot: true, ritual: false, atWill: false, poolId };
+    expect(granted.calculated.spells).toMatchObject([{ ability: 'con', prepared: true, rights, binding: { ...terms, poolId, withSlot: true } }]);
+    const cast = async (sheet: PcSheet) => (await command({ kind: 'cast', spellId: row.id, sourceId: source.id, payment: { kind: 'freeUse', poolId },
+      expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    await asToken(http.put(`/api/dnd5e/spells/${shield}/visibility?campaignId=${campaign.id}`), gm.token).send({ scope: 'campaign', hidden: true }).expect(200);
+    for (const hiddenOwner of [false, true]) {
+      if (hiddenOwner) await hide(mark.id);
+      const hidden = await read();
+      const saved = (await save({ expectedRevision: hidden.revisions.build, build: hidden.build }, owner.token).expect(200)).body as PcSheet;
+      const reread = await read();
+      const used = await cast(reread);
+      for (const sheet of [hidden, saved, reread, used]) {
+        const [feature] = sheet.build.features;
+        expect(feature.choices[0].selections[0].spellId).toBeUndefined();
+        expect(sheet.build.spellSources[0].spells[0].spellId).toBeUndefined();
+        const [view] = sheet.calculated.spells;
+        expect(view.spellId).toBeUndefined();
+        expect(view).toMatchObject({ eligible: true, prepared: true, rights });
+        if (hiddenOwner) {
+          expect(feature.source.catalogId).toBeUndefined();
+          expect(pcSpellMarks(feature.source)).toEqual([]);
+          expect(sheet.build.spellSources[0].origin.catalogId).toBeUndefined();
+          expect(sheet.calculated.pools.find(pool => pool.id === poolId)?.source.catalogId).toBeUndefined();
+        }
+      }
+      expect(used.play.spent[poolId]).toBe(1);
+      expect((await stored())?.build).toEqual(granted.build);
+      await command({ kind: 'rest', rest: { kind: 'long', completed: true }, expected: { build: used.revisions.build, play: used.revisions.play } }).expect(200);
+    }
+    const visible = await read();
+    const removed = (await save({ expectedRevision: visible.revisions.build, build: { ...visible.build, features: [] } }, owner.token).expect(200)).body as PcSheet;
+    expect(removed.build.spellSources).toEqual([]);
+    expect(removed.build.pools).toEqual([]);
+    const retry = { ...request, expectedRevision: removed.revisions.build, build: removed.build };
+    await save(retry, owner.token).expect(400);
+    await hide(mark.id, false);
+    await save(retry, owner.token).expect(400);
+    expect((await read()).revisions).toEqual(removed.revisions);
+  });
+
   test('Abjuration Adept: a rank 2 grant arrives with rank 2 slots, leaves with Undo through a refresh, and is offered once again', async () => {
     const made = await scene();
     const { spell, option, level, create, detail, save, read, command } = made;
