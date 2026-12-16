@@ -807,3 +807,34 @@ test.each([
   expect(result.nodes[0].lines.find(view => view.line.apply?.kind === "pool")?.detail)
     .toBe(`${uses} ${uses === 1 ? "use" : "uses"} · Fighter level table`);
 });
+
+// X8 (07-R1): a granted pool feature in a nested preview, added with "Its own class" (no class on the item), previews the
+// count its owning class gives, as the applied pool holds it: `capacityText` falls back to `pcOwningClassId`.
+test("a nested granted pool previews the applied count through its owning class", () => {
+  const fighter = "fighter" as PcClassId;
+  const parent = { id: 1970, kind: "class" as const, name: "Fighter", source: "XPHB", origin: "imported" as const };
+  const surge: PcCatalogOptionDetail = {
+    id: 1971, kind: "classFeature", name: "Action Surge", source: "XPHB", origin: "imported", level: 2, parent,
+    sections: [], choices: [], references: [], metadata: { resources: [{
+      key: "action-surge", label: "Action Surge", recovery: [{ on: "short", kind: "all" }, { on: "long", kind: "all" }],
+      capacity: { kind: "table", by: "classLevel", table: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2] },
+    }] },
+  };
+  const tactics: PcCatalogOptionDetail = {
+    id: 1972, kind: "classFeature", name: "Battle Tactics", source: "HB", origin: "homebrew", level: 2, parent,
+    sections: [{ text: "You gain Action Surge." }], choices: [], metadata: {},
+    references: [{ relation: "feature", option: { id: surge.id, kind: surge.kind, name: surge.name, source: surge.source, origin: surge.origin } }],
+  };
+  const stored: PcBuild = {
+    ...emptyCaster.build, startingClassId: fighter,
+    classes: [{ id: fighter, origin: { name: "Fighter", catalogId: 1970, choices: [] }, level: 17, hitDie: 10 }],
+    levels: Array.from({ length: 17 }, (_, index) => ({ level: index + 1, classId: fighter, spells: [] })),
+  };
+  const result = previewAcquire({ stored, build: stored, entity: emptyCaster.entity }, [{ optionId: tactics.id }], { ticks: {}, choices: {} },
+    { options: new Map([[surge.id, surge], [tactics.id, tactics]]), failed: new Set() });
+  const nested = result.nodes.find(node => node.option.id === surge.id);
+  expect(nested?.depth).toBe(1);
+  const pool = reprojectSheet(emptyCaster, { build: result.build }).calculated.pools.find(entry => entry.label === surge.name);
+  expect(pool?.capacity).toBe(2);
+  expect(nested?.lines.find(view => view.line.apply?.kind === "pool")?.detail).toBe("2 uses · Fighter level table");
+});
