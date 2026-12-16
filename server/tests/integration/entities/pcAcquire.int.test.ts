@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
@@ -4785,6 +4785,76 @@ describe('shared dice ownership evidence through the real save (catalog-resource
     expect(byOption(sheet, superiority)).toHaveLength(2);
     expect([byOption(sheet, ambush)[0].poolIds, byOption(sheet, trip)[0].poolIds]).toEqual([[first.id], [second.id]]);
     expect(sheet.calculated.pools.find(entry => entry.id === first.id)?.current).toBe(3);
+  });
+
+  test('02-R2/R5 omitted definition: a player claim with the dice left out neither restores nor relinks; manual conversion, overlap, own and other counters stay', async () => {
+    const made = await setup();
+    const option = async (input: PcCatalogCreateInput) => made.detail((await made.create(input)).id);
+    const fighter = await option({ kind: 'class', name: 'Fighter', description: 'Fights.' });
+    const superiority = await option({ kind: 'optionalFeature', name: 'Combat Superiority', description: 'Dice.', metadata: resource('superiority-dice', 'Superiority Dice', [0, 0, 4, 4, 4, 4, 5]) });
+    const ambush = await option({ kind: 'optionalFeature', name: 'Ambush', description: 'Hide.', metadata: pay('superiority-dice') });
+    const trip = await option({ kind: 'optionalFeature', name: 'Trip Attack', description: 'Trip.', metadata: pay('superiority-dice') });
+    const start = await made.read();
+    await made.save({ expectedRevision: start.revisions.build, build: { ...start.build, startingClassId: ID, classes: [{ id: ID, origin: pcBuildOrigin(fighter), level: 3, hitDie: 10 }],
+      levels: Array.from({ length: 3 }, (_, i) => ({ level: i + 1, classId: ID, spells: [] })) } }).expect(200);
+    let sheet = await acquire(made, [superiority, ID], [ambush, ID], [trip, ID]);
+    const pool = sheet.build.pools.find(entry => entry.resourceKey === 'superiority-dice')!;
+    const [original] = byOption(sheet, superiority);
+    const [ambushId, tripId] = [byOption(sheet, ambush)[0].id, byOption(sheet, trip)[0].id];
+    expect([original, ...byOption(sheet, ambush), ...byOption(sheet, trip)].map(feature => feature.poolIds)).toEqual([[pool.id], [pool.id], [pool.id]]);
+    // A player's own counter and a manual counter of another key, both linked to Trip Attack; then one die spent.
+    const own: PcPoolDefinition = { id: 'own' as PcManualPoolId, label: 'Own', capacity: 2, source: { name: 'Own' }, recovery: [] };
+    const other: PcPoolDefinition = { id: 'other-key' as PcManualPoolId, label: 'Runes', capacity: 1, source: { name: 'Runes' }, resourceKey: 'runes', recovery: [] };
+    const withoutDice = (build: PcBuild) => build.pools.filter(entry => entry.id !== pool.id);
+    sheet = await put(made, build => withPoolIds(tripId, [own.id, other.id])({ ...build, pools: [...build.pools, own, other] }));
+    expect(byOption(sheet, trip)[0]).toMatchObject({ poolIds: [own.id, other.id], source: { applied: expect.arrayContaining(['unlinked.superiority-dice']) } });
+    await made.command({ kind: 'spendPool', expected: { build: sheet.revisions.build, play: sheet.revisions.play }, poolId: pool.id, amount: 1 }).expect(200);
+
+    // 02-R5: the unlinked Trip Attack sends the dice ID back. With the definition included (control) or omitted, Trip stays
+    // unlinked, Ambush keeps the pool and its spend, and Trip's own and other-key counters stay.
+    for (const pools of [(build: PcBuild) => build.pools, withoutDice]) {
+      sheet = await put(made, build => withPoolIds(tripId, [own.id, other.id, pool.id])({ ...build, pools: pools(build) }));
+      expect(sheet.build.pools.filter(entry => entry.resourceKey === 'superiority-dice')).toEqual([pool]);
+      expect([byOption(sheet, trip)[0].poolIds, byOption(sheet, ambush)[0].poolIds]).toEqual([[own.id, other.id], [pool.id]]);
+      expect(sheet.calculated.pools.find(entry => entry.id === pool.id)?.current).toBe(3);
+    }
+    expect((await put(made, build => build)).build).toEqual(sheet.build);
+
+    // 02-R2: an ungranted copy that claims the ID while the original is removed. With the definition included (control) or
+    // omitted, nothing restores the pool and no feature keeps the link; the independent counters stay.
+    const copy: PcFeature = { id: 'feature-copy' as PcFeatureId, name: superiority.name, category: 'class', classId: ID, choices: [], paragraphs: [],
+      source: { name: superiority.name, catalogId: superiority.id } };
+    sheet = await put(made, build => ({ ...build, features: [...build.features, copy] }));
+    const locked = sheet;
+    for (const pools of [(build: PcBuild) => build.pools, withoutDice]) {
+      const stored = await made.stored();
+      await dnd5ePool.execute('UPDATE dnd5e.pc_sheets SET build = ? WHERE entity_id = ?', [JSON.stringify({ ...stored!.build, ...locked.build }), made.id]);
+      sheet = await put(made, build => ({ ...build, pools: pools(build), features: build.features.filter(feature => feature.id !== original.id)
+        .map(feature => feature.id === copy.id ? { ...feature, poolIds: [pool.id] as PcFeature['poolIds'] } : feature) }));
+      expect(sheet.build.pools.filter(entry => entry.resourceKey === 'superiority-dice')).toEqual([]);
+      expect([copy.id, ambushId, tripId].map(id => sheet.build.features.find(feature => feature.id === id)?.poolIds ?? [])).toEqual([[], [], [own.id, other.id]]);
+      expect((await put(made, build => build)).build).toEqual(sheet.build);
+    }
+
+    // A genuine overlap the locked build records (the copy also holds the granted ID) survives the original's removal with the
+    // definition omitted: the pool, its spend and Ambush's link stay.
+    const overlap = { ...locked.build, features: locked.build.features.map(feature => feature.id === copy.id ? { ...feature, poolIds: [pool.id] } : feature) };
+    await dnd5ePool.execute('UPDATE dnd5e.pc_sheets SET build = ? WHERE entity_id = ?', [JSON.stringify({ ...(await made.stored())!.build, ...overlap }), made.id]);
+    sheet = await put(made, build => ({ ...build, pools: withoutDice(build), features: build.features.filter(feature => feature.id !== original.id) }));
+    expect(sheet.build.pools.filter(entry => entry.resourceKey === 'superiority-dice')).toEqual([pool]);
+    expect([copy.id, ambushId, tripId].map(id => sheet.build.features.find(feature => feature.id === id)?.poolIds)).toEqual([[pool.id], [pool.id], [own.id, other.id]]);
+    expect(sheet.calculated.pools.find(entry => entry.id === pool.id)?.current).toBe(3);
+
+    // A deliberate manual conversion in one save keeps the link Trip sends to it.
+    sheet = await put(made, build => withPoolIds(tripId, [own.id, other.id, pool.id])({ ...build, pools: build.pools.map(entry => {
+      if (entry.id !== pool.id) return entry;
+      const manual = { ...entry, capacity: 4 };
+      delete manual.scaling;
+      return manual;
+    }) }));
+    expect(sheet.build.pools.find(entry => entry.id === pool.id)?.scaling).toBeUndefined();
+    expect(byOption(sheet, trip)[0].poolIds).toEqual([own.id, other.id, pool.id]);
+    expect(byOption(sheet, ambush)[0].poolIds).toEqual([pool.id]);
   });
 
   test('02-R3: another key keeps the class link beside a sibling counter, and a player still links it by hand', async () => {
