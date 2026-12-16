@@ -1,7 +1,8 @@
-import type { PcCatalogBranch, PcCatalogChoice, PcCatalogSpellGrant, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogBranch, PcCatalogChoice, PcCatalogSpellGrant, PcCatalogSuggestion, PcSpellAllowance } from "shared/DTO/pcCatalog/types.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type {
-  PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellId, PcSpellSource,
+  PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcClassId, PcFeatureChoice, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition,
+  PcSpell, PcSpellBinding, PcSpellId, PcSpellSource, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
 import { classCasting, spellcastingSlots } from "./pcClassRules.js";
 
@@ -74,7 +75,26 @@ export function pcFixedSpell(entry: PcClass, spell: PcSpell): boolean {
     && classCasting(entry).fixed?.unlocks.some(row => row.level === mark.level && row.spellLevel === spell.level));
 }
 
+/** A retained row keeps its allowance across refreshes. A shared bucket outlives any one row. */
+export function pcSpellAllowanceId(owner: PcOriginRef, source: PcOrigin, id: PcSpellId, terms: PcSpellAllowance): PcManualPoolId {
+  const key = pcSpellKey(owner, source.catalogId, terms.per, terms.per === "group" ? terms.bucketId : id);
+  return `${PC_SPELL_POOL}limited-${key}` as PcManualPoolId;
+}
+
 export function pcSpellPool(owner: PcOriginRef, source: PcOrigin, spell: PcSpell, line: string, grant?: Grant): PcPoolDefinition | undefined {
+  const terms = grant?.spellGrant?.terms;
+  if (terms?.kind === "limited") {
+    const { capacity } = terms;
+    const scaling: PcPoolDefinition["scaling"] = capacity.kind === "fixed" ? { kind: "fixed", amount: capacity.uses }
+      : capacity.kind === "proficiency" ? { kind: "formula", by: "proficiency", factor: 1 }
+      : { kind: "formula", by: "characterLevel", factor: 0, ability: capacity.ability, minimum: 1 };
+    const recovery: PcPoolDefinition["recovery"] = [{ on: "long", kind: "all" }];
+    if (terms.recovery === "short") recovery.unshift({ on: "short", kind: "all" });
+    return {
+      id: pcSpellAllowanceId(owner, source, spell.id, terms), source, label: terms.per === "group" ? source.name : spell.name,
+      capacity: 0, scaling, recovery,
+    };
+  }
   const daily = grant?.spellGrant?.daily;
   if (grant && !daily) return undefined;
   const scope = grant ? daily!.per : "fixed";
@@ -83,6 +103,63 @@ export function pcSpellPool(owner: PcOriginRef, source: PcOrigin, spell: PcSpell
   return {
     id: `${PC_SPELL_POOL}${scope}-${key}` as PcManualPoolId, source,
     label: list ? source.name : spell.name, capacity: daily?.uses ?? 1, recovery: [{ on: "long", kind: "all" }],
+  };
+}
+
+/** These costs all draw from the acquired class itself. A detached or ambiguous tracker cannot pay. */
+export function pcSpellResourcePool(build: PcBuild, binding: Extract<PcSpellBinding, { kind: "resource" }>) {
+  const entry = build.classes.find(candidate => candidate.id === binding.classId);
+  if (entry?.origin.catalogId === undefined) return undefined;
+  const matches = build.pools.filter(pool => pool.resourceKey === binding.resourceKey
+    && pool.scaling?.classId === entry.id && pool.source.catalogId === entry.origin.catalogId);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** Index only active package marks. Class awards and book picks never authorize a binding. */
+export function pcSpellRights(build: PcBuild) {
+  const total = Math.max(1, build.classes.reduce((sum, entry) => sum + entry.level, 0));
+  const active = new Map<PcSpellId, {
+    ref: PcOriginRef; origin: PcOrigin; classId?: PcClassId; picks?: PcFeatureChoice["selections"];
+  }>();
+  function index(ref: PcOriginRef, origin: PcOrigin, classId?: PcClassId, answers = origin.choices ?? []) {
+    if (origin.catalogId === undefined) return;
+    const entry = build.classes.find(candidate => candidate.id === classId);
+    if (classId && !entry) return;
+    for (const mark of pcSpellMarks(origin)) {
+      if (mark.line === "book" || !mark.mark.startsWith(PC_SPELL_MARK)) continue;
+      const level = mark.slotLevel ? pcSlotRank(build.classes) : mark.classLevel ? entry?.level : total;
+      if (level === undefined || !(mark.level <= level)) continue;
+      if (mark.branch && !answers.some(answer => pcSpellKey(answer.key, answer.selections[0]?.key) === mark.branch)) continue;
+      const picks = mark.choice ? answers.find(answer => pcSpellKey(answer.key) === mark.choice)?.selections : undefined;
+      if (mark.choice && !picks) continue;
+      active.set(mark.id, { ref, origin, classId, picks });
+    }
+  }
+  for (const entry of build.classes) {
+    index(`class:${entry.id}`, entry.origin, entry.id);
+    if (entry.subclass) index(`subclass:${entry.id}`, entry.subclass, entry.id);
+  }
+  if (build.species) index("species", build.species);
+  if (build.background) index("background", build.background);
+  for (const feature of build.features) index(`feature:${feature.id}`, feature.source, feature.classId, feature.choices);
+
+  return (source: PcSpellSource, spell: PcSpell, binding: PcSpellBinding): PcSpellView["rights"] => {
+    const owner = active.get(spell.id);
+    if (!owner || (owner.picks && !owner.picks.some(pick => pick.spellId === spell.spellId))) return undefined;
+    if (source.classId ? source.classId !== owner.classId : source.origin.catalogId !== owner.origin.catalogId) return undefined;
+    if (source.featureId && owner.ref !== `feature:${source.featureId}`) return undefined;
+    const withSlot = binding.kind === "limited" && binding.withSlot;
+    const ritual = binding.kind === "ritual" || binding.kind === "chain" || (withSlot && spell.ritual === true);
+    const rights = { withSlot, ritual, atWill: binding.kind === "chain" };
+    if (binding.kind === "resource" && binding.classId === owner.classId) {
+      const pool = pcSpellResourcePool(build, binding);
+      if (pool) return { ...rights, poolId: pool.id };
+    }
+    if (binding.kind === "limited" && binding.poolId === pcSpellAllowanceId(owner.ref, owner.origin, spell.id, binding)
+      && build.pools.some(pool => pool.id === binding.poolId && pool.source.catalogId === owner.origin.catalogId)) {
+      return { ...rights, poolId: binding.poolId };
+    }
+    return rights;
   };
 }
 

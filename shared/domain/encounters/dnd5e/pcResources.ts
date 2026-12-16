@@ -158,21 +158,30 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
   const cast = {
     sourceId: source.id, spellId: spell.id, payment, castLevel: spell.level, attack: spell.attack, dc: spell.dc,
   };
+  const { binding, rights } = spell;
+  if (binding && !rights) return conflict("eligibility", "The spell grant is unavailable.", "build");
+  let amount = 1;
   switch (payment.kind) {
     case "atWill":
-      return spell.atWill || (spell.level === 0 && !spell.freeUsePoolId?.startsWith(PC_SPELL_POOL))
+      return (rights?.atWill ?? (spell.atWill || (spell.level === 0 && !spell.freeUsePoolId?.startsWith(PC_SPELL_POOL))))
         ? { change: {}, cast } : conflict("eligibility", "This spell cannot be cast at will.", "build");
     case "ritual":
-      return spell.ritual && (spell.prepared || (spell.inSpellbook && source.ritualFromSpellbook))
+      return (rights?.ritual ?? (spell.ritual && (spell.prepared || (spell.inSpellbook && source.ritualFromSpellbook))))
         ? { change: {}, cast } : conflict("eligibility", "This source cannot cast the spell as a ritual.", "build");
     case "resource":
-      return conflict("eligibility", "Resource casting is unavailable.", "build");
+      if (binding?.kind !== "resource" || !rights?.poolId || rights.poolId !== payment.poolId || !isPcInteger(binding.amount, 1, 100)) {
+        return conflict("eligibility", "The resource cannot pay for this spell.", "build");
+      }
+      amount = binding.amount;
+      break;
     case "freeUse":
-      if (spell.freeUsePoolId !== payment.poolId) return conflict("eligibility", "The pool does not pay for this spell.", "build");
+      if (binding ? binding.kind !== "limited" || !rights?.poolId || rights.poolId !== payment.poolId : spell.freeUsePoolId !== payment.poolId) {
+        return conflict("eligibility", "The pool does not pay for this spell.", "build");
+      }
       break;
     case "slot": {
       const pool = sheet.calculated.pools.find(entry => entry.id === payment.poolId);
-      if (spell.level === 0 || !spell.prepared || !(spell.withSlot ?? source.classId !== undefined)
+      if (spell.level === 0 || !spell.prepared || !(rights?.withSlot ?? spell.withSlot ?? source.classId !== undefined)
         || pool?.slotLevel === undefined || pool.slotLevel < spell.level) {
         return conflict("eligibility", "This spell cannot use the selected slot.", "build");
       }
@@ -181,7 +190,7 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
     }
   }
 
-  const result = planPool(sheet, { kind: "spendPool", poolId: payment.poolId, amount: 1, expected: command.expected });
+  const result = planPool(sheet, { kind: "spendPool", poolId: payment.poolId, amount, expected: command.expected });
   return "ok" in result ? result : { ...result, cast };
 }
 

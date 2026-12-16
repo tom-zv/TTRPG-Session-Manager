@@ -5,7 +5,7 @@ import type {
   PcWalkingSpeed,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { PC_SPELL_POOL, pcFixedSpell } from "./pcSpellGrants.js";
+import { PC_SPELL_POOL, pcFixedSpell, pcSpellRights } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
@@ -178,6 +178,7 @@ function sourceSpellLevel(entry: PcClass | undefined): number {
 }
 
 function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbility, number>, proficiency: number, items: { attack: number; dc: number }): PcSpellView[] {
+  let grantRights: ReturnType<typeof pcSpellRights> | undefined;
   return build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const maxLevel = sourceSpellLevel(entry);
@@ -187,14 +188,16 @@ function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbili
       const abilityModifier = ability === undefined ? undefined : modifiers[ability];
       const base = abilityModifier === undefined ? undefined : abilityModifier + proficiency;
       // Class preparation caps do not limit separate feature/item access like Mystic Arcanum.
-      const eligible = spell.level <= maxLevel || (entry !== undefined && pcFixedSpell(entry, spell));
+      const rights = spell.binding && (grantRights ??= pcSpellRights(build))(source, spell, spell.binding);
+      const eligible = spell.binding ? !!rights : spell.level <= maxLevel || (entry !== undefined && pcFixedSpell(entry, spell));
       // A known caster's book entries and slotless extras are not spells known.
       const known = casting?.knowsSpells && spell.availability === "learned" && !spell.inSpellbook && spell.withSlot !== false;
       return {
         ...spell, sourceId: source.id, ability, abilityModifier, proficiency, eligible,
+        ...(spell.binding ? { rights: rights ?? { withSlot: false, ritual: false, atWill: false } } : {}),
         prepared: eligible && (spell.level === 0 || spell.availability === "alwaysPrepared" || known === true
           || (spell.availability === "preparable" && play.preparedSpellIds.includes(spell.id))),
-        canPrepare: eligible && spell.level > 0 && spell.availability === "preparable",
+        canPrepare: !spell.binding && eligible && spell.level > 0 && spell.availability === "preparable",
         attack: spell.attackOverride ?? source.attackOverride ?? (base === undefined ? undefined : base + items.attack),
         dc: spell.dcOverride ?? source.dcOverride ?? (base === undefined ? undefined : 8 + base + items.dc),
       };
