@@ -162,11 +162,11 @@ describe("a Diviner's Savant picks (09)", () => {
   const EVOCATIONS = [spellSummary(914, "Burning Hands", 1, ["Wizard"]), spellSummary(915, "Shatter", 2, ["Wizard"]), spellSummary(916, "Thunderwave", 1, ["Wizard"])];
 
   /** Jonas: Wizard `level` · Diviner, with Detect Magic and Magic Missile in the book and `answers` on the subclass. */
-  function jonas(level: number, answers: PcFeatureChoice[] = [], [cls, sub] = [wizard, diviner]): PcSheet {
+  function jonas(level: number, answers: PcFeatureChoice[] = [], [cls, sub]: [PcCatalogOptionDetail, PcCatalogOptionDetail | null] = [wizard, diviner]): PcSheet {
     const sheet = realSheet("humanBard");
     const build: PcBuild = {
       ...sheet.build, startingClassId: WIZARD, features: [], pools: [],
-      classes: [{ id: WIZARD, origin: pcBuildOrigin(cls), subclass: { ...pcBuildOrigin(sub), choices: answers }, level, hitDie: 6, rules: { spellcasting: casting } }],
+      classes: [{ id: WIZARD, origin: pcBuildOrigin(cls), ...(sub ? { subclass: { ...pcBuildOrigin(sub), choices: answers } } : {}), level, hitDie: 6, rules: { spellcasting: casting } }],
       levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: WIZARD, spells: [], hp: { method: "average" as const, value: 4 } })),
       spellSources: [{ id: BOOK, origin: { name: cls.name, catalogId: cls.id }, classId: WIZARD, ability: "int", ritualFromSpellbook: true, spells: [held(903), held(906)] }],
     };
@@ -242,6 +242,33 @@ describe("a Diviner's Savant picks (09)", () => {
     await user.click(stop.getByRole("button", { name: "Save answers" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(2));
     expect(recorder.saves[1].acquire).toEqual(recorder.saves[0].acquire);
+  });
+
+  test("choosing Diviner at the open Level 3 stop asks its award there and sends it with the subclass", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderJonas(withGrantedLevel(jonas(2, [], [wizard, null]), 3), { run: (_command, current) => ({ kind: "ok", sheet: current }) });
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 3" }));
+    expect(stop.queryByRole("button", { name: /Divination Savant/ })).toBeNull();
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose Wizard subclass" }));
+    await user.click(await picker.findByRole("option", { name: /^Diviner\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Diviner" }));
+    await user.click(await stop.findByRole("button", { name: /Divination Savant/ }));
+    const panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    await panel.findByRole("checkbox", { name: "Comprehend Languages" });
+    expect(offered(panel)).toEqual(["Comprehend Languages", "Identify", "Detect Thoughts", "Locate Object"]);
+    await user.click(panel.getByRole("checkbox", { name: "Comprehend Languages" }));
+    await user.click(panel.getByRole("checkbox", { name: "Detect Thoughts" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 3" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.classes[0].subclass?.catalogId).toBe(diviner.id);
+    expect(save.acquire?.find(request => request.optionId === diviner.id)).toMatchObject({
+      classId: WIZARD, selections: [{ key: "savant-3", selections: [expect.objectContaining({ spellId: 901 }), expect.objectContaining({ spellId: 902 })] }],
+      keys: expect.arrayContaining([`${diviner.id}:spell:choice.savant-3.901`, `${diviner.id}:spell:choice.savant-3.902`]),
+    });
+    expect(save.build.levels?.find(record => record.level === 3)?.spells).toEqual([]);
   });
 
   test("the Mage's Evoker reads the Mage's list, capped at the rank a Wizard 3 casts", async () => {
