@@ -1,8 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { isPcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { usePcSheetAdapter } from "../adapter.js";
+import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { StopSpellPicksContext, type StopSpellPicks } from "../features/choosers/ChoiceChooser.js";
 import { initialLevelUp, LevelUpBody, type LevelUpState } from "../host/LevelUpBody.js";
+import { classSpellAdditions } from "./classSpells.js";
 
 /**
  * A Level stop's answers while it is open, by entity id (design §4.1). They outlive the view, so closing
@@ -17,6 +21,25 @@ function keptAnswers(entityId: number, build: PcBuild): LevelUpState | null {
   if (kept && kept.startLevel === pcTotalLevel(build)) return kept;
   levelAnswers.delete(entityId);
   return null;
+}
+
+/**
+ * The spells the stop's answers take (design §6): the class's ordinary picks, and a school's free book picks, which are the
+ * answers to a subclass's book choice. Each chooser leaves out the other's.
+ */
+function useStopSpellPicks(state: LevelUpState): StopSpellPicks {
+  const catalog = usePcCatalogAdapter();
+  // A book choice is a subclass's own, so it is answered on a requested node, never a nested one.
+  const ids = useMemo(() => [...new Set(Object.keys(state.answers.choices).flatMap(id => id.includes(">") ? [] : [Number(id.split("@")[0])]))], [state.answers.choices]);
+  const options = catalog?.useDetails(ids).options;
+  return useMemo(() => ({
+    ordinary: Object.values(state.spells ?? {}).flatMap(picks => picks ? classSpellAdditions(picks).flatMap(pick => pick.spellId ?? []) : []),
+    free: Object.entries(state.answers.choices).flatMap(([id, drafts]) => {
+      const option = id.includes(">") ? undefined : options?.get(Number(id.split("@")[0]));
+      return Object.entries(drafts).flatMap(([key, draft]) => isPcBookChoice(option?.choices.find(choice => choice.key === key))
+        ? draft.picks.flatMap(pick => pick.spellId ?? []) : []);
+    }),
+  }), [state.spells, state.answers.choices, options]);
 }
 
 /**
@@ -52,6 +75,7 @@ export function LevelStop({ blocked, onPendingChange, earlierOrigin, onOrigin }:
   useEffect(() => {
     justCreated.delete(entityId);
   }, [entityId]);
+  const spellPicks = useStopSpellPicks(state);
   const update = (next: LevelUpState) => {
     levelAnswers.set(entityId, next);
     setState(next);
@@ -63,6 +87,8 @@ export function LevelStop({ blocked, onPendingChange, earlierOrigin, onOrigin }:
     setState(initialLevelUp(current.build, current.entity.hp));
   };
   return (
-    <LevelUpBody earlierOrigin={earlierOrigin} onOrigin={onOrigin} state={state} onState={update} onDone={drop} onCancel={drop} blocked={blocked} onPendingChange={onPendingChange} startWithClassPicker={startWithClassPicker} />
+    <StopSpellPicksContext.Provider value={spellPicks}>
+      <LevelUpBody earlierOrigin={earlierOrigin} onOrigin={onOrigin} state={state} onState={update} onDone={drop} onCancel={drop} blocked={blocked} onPendingChange={onPendingChange} startWithClassPicker={startWithClassPicker} />
+    </StopSpellPicksContext.Provider>
   );
 }

@@ -1,8 +1,9 @@
-import { useId } from "react";
+import { createContext, useContext, useId } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import { pcProgressionGrantIds, pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
+import { isPcBookChoice, pcBookRankFits, type PcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { isPcTrainingCategory, pcHoldsExpertise, pcHoldsTraining, pcTypedTraining } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { RichText } from "../../../RichText/RichText.js";
 import { AbilityChooser } from "./AbilityChooser.js";
@@ -14,6 +15,13 @@ import { SpellChooser } from "./SpellChooser.js";
 import { spellFitsFilter } from "./fits.js";
 import { linkedOptions, type ChoiceDraft, type Pick } from "./draft.js";
 import styles from "./Choosers.module.css";
+
+/**
+ * The spells a Level stop's two kinds of pick take (design §6): the class's ordinary picks (its Spells row) and a school's
+ * free book picks. Each leaves out what the other takes, so the same spell never answers both. Outside a Level stop both are empty.
+ */
+export type StopSpellPicks = { ordinary: readonly number[]; free: readonly number[] };
+export const StopSpellPicksContext = createContext<StopSpellPicks>({ ordinary: [], free: [] });
 
 const HELD_WORDS = "Already proficient";
 const EXPERT_WORDS = "Already expert";
@@ -48,8 +56,27 @@ export type ChoiceChooserProps = {
    * The option the choice is on: a progression pick never offers what it grants outright (`pcProgressionGrantIds`), and
    * a package's "a different spell" pick never offers the spell its other package names (`pcSiblingNamedSpells`).
    */
-  owner?: { references: PcCatalogOptionDetail["references"]; metadata?: PcCatalogOptionDetail["metadata"]; choices?: PcCatalogChoice[] };
+  owner?: {
+    references: PcCatalogOptionDetail["references"]; metadata?: PcCatalogOptionDetail["metadata"]; choices?: PcCatalogChoice[];
+    /** A school's book picks (design §6) read the list of the class the subclass belongs to, and its rank at the award. */
+    id?: number; parent?: PcCatalogOptionDetail["parent"];
+  };
 };
+
+/**
+ * What a school's free book pick offers (design §6, 08's contract): the owning class's list (the Wizard's, or the Mage's
+ * for the WoW copy), ranks up to the class's at the award, and never a spell the class's book holds but this award's own
+ * picks, saved or drafted. The book in `build` is the stop's preview, so the stop's other free picks are in it already.
+ */
+function bookOffer(definition: PcBookChoice, build: PcBuild | undefined, owner: ChoiceChooserProps["owner"], own: readonly Pick[]) {
+  const entry = build?.classes.find(candidate => owner?.id !== undefined && candidate.subclass?.catalogId === owner.id
+    && candidate.origin.catalogId !== undefined && candidate.origin.catalogId === owner.parent?.id);
+  if (!entry || !build) return undefined;
+  const mine = new Set(own.flatMap(pick => pick.spellId ?? []));
+  const book = build.spellSources.filter(source => source.classId === entry.id && !source.featureId)
+    .flatMap(source => source.spells.flatMap(spell => spell.spellId === undefined || mine.has(spell.spellId) ? [] : [spell.spellId]));
+  return { listOptionId: entry.origin.catalogId!, levels: (definition.filter.levels ?? []).filter(rank => pcBookRankFits(entry, definition, rank)), book };
+}
 
 /** Whether a value that must be untrained (`eligibility`) is held already: its destination's own check, by key or by name. */
 function holdsUntrained(build: PcBuild | undefined, { value, label, category, eligibility }: PcCatalogValue, own: readonly Pick[]): boolean {
@@ -80,6 +107,7 @@ function holdsExpertise(build: PcBuild | undefined, value: PcCatalogValue, kind:
 export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, eligibility, saved, disabled, owner }: ChoiceChooserProps) {
   const textId = useId();
   const catalog = usePcCatalogAdapter();
+  const stopPicks = useContext(StopSpellPicksContext);
   const setPicks = (picks: Pick[]) => onChange({ ...draft, picks, dirty: true });
   let body;
   switch (definition.kind) {
@@ -137,6 +165,23 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
       break;
     case "spell": {
       const named = owner?.metadata && owner.choices ? pcSiblingNamedSpells({ metadata: owner.metadata, choices: owner.choices }, definition) : new Set<string>();
+      if (isPcBookChoice(definition)) {
+        const offer = bookOffer(definition, build, owner, [...draft.picks, ...saved ?? []]);
+        body = !offer || offer.levels.length === 0 ? <p className={styles.muted}>{offer ? "No spell rank of this award is reached yet." : "Choose the class's school first."}</p> : (
+          <SpellChooser
+            label={definition.label}
+            count={definition.count}
+            query={{ listOptionId: offer.listOptionId, levels: offer.levels, classes: definition.filter.classes }}
+            fits={spell => spellFitsFilter({ ...definition.filter, levels: offer.levels }, spell)}
+            picks={draft.picks}
+            onChange={setPicks}
+            // Ordinary picks of this stop are left out too: the same spell never answers both (`StopSpellPicksContext`).
+            exclude={[...offer.book, ...stopPicks.ordinary]}
+            disabled={disabled}
+          />
+        );
+        break;
+      }
       body = (
         <SpellChooser
           label={definition.label}

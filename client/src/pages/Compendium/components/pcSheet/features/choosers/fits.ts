@@ -5,12 +5,13 @@ const lower = (value: string) => value.split("|")[0].trim().toLowerCase();
 
 /**
  * Whether a visible spell fits a catalog spell choice, with the predicates step 05 applies on save
- * (levels, class list, source book, damage type; case-insensitive).
+ * (levels, school, class list, source book, damage type; case-insensitive but the school, which is canonical).
  */
 export function spellFitsFilter(filter: PcCatalogSpellFilter, spell: SpellSummary): boolean {
   const has = (values: string[], wanted: string[] | undefined) =>
     !wanted?.length || wanted.some(entry => values.some(value => lower(value) === lower(entry)));
   return (!filter.levels?.length || filter.levels.includes(spell.level))
+    && (!filter.schools?.length || filter.schools.some(school => school === spell.school))
     && has(spell.classes, filter.classes)
     && has([spell.source], filter.sources)
     && has(spell.damageTypes, filter.damageTypes);
