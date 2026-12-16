@@ -762,7 +762,7 @@ describe("settling the owed catalog HP bonus (catalog-vitals 04)", () => {
 describe("Fighter pools on rests (catalog-effects-gaps 04)", () => {
   const shortOrLong = [{ on: "short", kind: "all" }, { on: "long", kind: "all" }] as const;
   const counter = (id: number, kind: PcCatalogOptionDetail["kind"], name: string, level: number, key: string, table: number[], short: boolean): PcCatalogOptionDetail => ({
-    id, kind, name, source: "XPHB", origin: "official", revision: 1, level, sections: [{ text: `${name}.` }], choices: [], references: [],
+    id, kind, name, source: "XPHB", origin: "imported", revision: 1, level, sections: [{ text: `${name}.` }], choices: [], references: [],
     metadata: { resources: [{ key, label: key === "superiority-dice" ? "Superiority Dice" : name, capacity: { kind: "table", by: "classLevel", table },
       recovery: short ? [...shortOrLong] : [{ on: "long", kind: "all" }] }] },
   });

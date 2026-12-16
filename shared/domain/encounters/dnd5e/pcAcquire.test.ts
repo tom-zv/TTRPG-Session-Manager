@@ -2259,6 +2259,13 @@ describe("feature dice and the Fighter pools (catalog-effects-gaps 04)", () => {
     const capacity = (level: number) => calculatePcSheet(entity, { ...taken, classes: [fighter(level)] }, initialPcPlayState())
       .pools.find(pool => pool.id === taken.pools[0].id)?.capacity;
     expect([3, 7, 13, 15, 18].map(capacity)).toEqual([4, 5, 5, 6, 6]);
+    // Declining the pool line keeps the feature and its dice, without a counter; a later plan offers the pool again.
+    const declined = acquire(superiority, build, { classId: FIGHTER }, key => !key.includes(":pool:")).build;
+    expect(declined.pools).toEqual([]);
+    expect(declined.features[0].poolIds ?? []).toEqual([]);
+    expect(pcFeatureDice(declined.features[0], [fighter(3)])).toEqual(die(4, 8));
+    expect(resolveAcquirePlan(superiority, { build: declined, entity, characterLevel: 3, classId: FIGHTER, featureId: declined.features[0].id }).lines
+      .filter(line => line.kind === "pool").map(line => [line.label, !!line.alreadyPresent])).toEqual([["Superiority Dice", false]]);
   });
 
   test("Nyx's Sneak Attack follows the Rogue's level only, from the level it is held, and nothing reads without a link or a sound mark", () => {

@@ -9,10 +9,12 @@ import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquir
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
 import { pcSpellMarks } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
 import { PC_ARMOR_FORMULAS, pcHitPointBonus } from 'shared/domain/encounters/dnd5e/pcVitals.js';
+import { PC_FEATURE_DICE_MARK, pcFeatureDice } from 'shared/domain/encounters/dnd5e/pcFeatureDice.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
+import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { FEATURE_BENEFITS } from 'src/imports/5etools/convert/featureBenefits.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -4181,5 +4183,152 @@ describe('catalog vitals marks through the real save (catalog-vitals 02)', () =>
     expect(cleared.build.features.map(feature => feature.source.catalogId)).toEqual([plain.id]);
     expect(cleared.build.armor).toEqual({ options: [], manual: null });
     expect((await stored())?.build.armor).toEqual({ options: [], manual: null });
+  });
+});
+
+// catalog-effects-gaps 04 (D3, D6, design §4): the reviewed Fighter pools and feature dice, from the real converter through
+// the import, the build save, commands and Undo. Excerpts of the pinned XPHB Fighter, Battle Master, Rogue and WoW copies.
+describe('Fighter pools and feature dice through the real save (catalog-effects-gaps 04)', () => {
+  const SAME = ['Use it again after a rest.'];
+  const bm = { className: 'Fighter', classSource: 'XPHB', subclassShortName: 'Battle Master', subclassSource: 'XPHB', source: 'XPHB' };
+  const fighterFeature = (name: string, level: number) => ({ name, source: 'XPHB', className: 'Fighter', classSource: 'XPHB', level, entries: SAME });
+
+  async function catalog() {
+    const made = await setup();
+    const plan = buildPcCatalogImportPlan({
+      classFiles: [{ file: 'class/class-fighter.json', data: {
+        class: [{ name: 'Fighter', source: 'XPHB', edition: 'one', hd: { number: 1, faces: 10 }, classFeatures: [
+          'Action Surge|Fighter|XPHB|2', { classFeature: 'Fighter Subclass|Fighter|XPHB|3', gainSubclassFeature: true },
+          'Indomitable|Fighter|XPHB|9', 'Indomitable|Fighter|XPHB|13', 'Action Surge|Fighter|XPHB|17', 'Indomitable|Fighter|XPHB|17',
+        ] }],
+        subclass: [{ name: 'Battle Master', shortName: 'Battle Master', source: 'XPHB', className: 'Fighter', classSource: 'XPHB', edition: 'one',
+          subclassFeatures: ['Battle Master|Fighter|XPHB|Battle Master|XPHB|3'] }],
+        classFeature: [
+          ...[2, 17].map(level => fighterFeature('Action Surge', level)), ...[9, 13, 17].map(level => fighterFeature('Indomitable', level)),
+          { ...fighterFeature('Fighter Subclass', 3), entries: ['Choose a subclass.'] },
+        ],
+        subclassFeature: [
+          { ...bm, name: 'Battle Master', level: 3, entries: [{ type: 'refSubclassFeature', subclassFeature: 'Combat Superiority|Fighter|XPHB|Battle Master|XPHB|3' }] },
+          { ...bm, name: 'Combat Superiority', level: 3, entries: ['Four Superiority Dice, d8s.'] },
+        ],
+      } }, { file: 'class/class-warrior.json', data: {
+        class: [{ name: 'Warrior', source: 'WoW', _copy: { name: 'Fighter', source: 'XPHB' } }],
+        subclass: [{ name: 'Battle Master', shortName: 'Battle Master', source: 'WoW', className: 'Warrior', classSource: 'WoW',
+          _copy: { name: 'Battle Master', source: 'XPHB', shortName: 'Battle Master', className: 'Fighter', classSource: 'XPHB' } }],
+      } }, { file: 'class/class-rogue.json', data: {
+        class: [{ name: 'Rogue', source: 'XPHB', edition: 'one', hd: { number: 1, faces: 8 }, classFeatures: ['Sneak Attack|Rogue|XPHB|1'],
+          classTableGroups: [{ colLabels: ['Sneak Attack'], rows: Array.from({ length: 20 }, (_, i) => [{ type: 'dice', toRoll: [{ number: Math.ceil((i + 1) / 2), faces: 6 }] }]) }] }],
+        classFeature: [{ name: 'Sneak Attack', source: 'XPHB', className: 'Rogue', classSource: 'XPHB', level: 1, entries: ['Extra damage.'] }],
+      } }],
+      optionalFeatures: { optionalfeature: [{ name: 'Trip Attack', source: 'XPHB', featureType: ['MV:B'], consumes: { name: 'Superiority Die' }, entries: ['Trip.'] }] },
+      feats: { feat: [] }, backgrounds: { background: [] }, races: { race: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(plan.invalid).toEqual([]);
+    expect(plan.unsupported).toEqual([{ label: 'optionalFeature:trip attack|xphb', message: 'Unresolved resource "Superiority Die" stays manual.' }]);
+    expect((await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, import_key FROM pc_catalog_options');
+    const byKey = (key: string) => made.detail(rows.find(row => row.import_key === key)!.id as number);
+    return { ...made, byKey };
+  }
+
+  /** The GM's save of a Fighter (or Warrior) of the Battle Master at `level`, confirming every line and pool, as Build's preview does. */
+  async function fighterAt(made: Awaited<ReturnType<typeof catalog>>, copy: 'xphb' | 'wow', level: number) {
+    const [fighter, master] = await Promise.all(copy === 'wow'
+      ? [made.byKey('class:warrior|wow'), made.byKey('subclass:battle master|warrior|wow|wow')]
+      : [made.byKey('class:fighter|xphb'), made.byKey('subclass:battle master|fighter|xphb|xphb')]);
+    const children = await Promise.all(['subclassFeature:battle master|fighter|xphb|battle master|xphb|3|xphb',
+      'subclassFeature:combat superiority|fighter|xphb|battle master|xphb|3|xphb',
+      'classFeature:action surge|fighter|xphb|2|xphb', 'classFeature:indomitable|fighter|xphb|9|xphb'].map(made.byKey));
+    const body = made.levelTo(await made.read(), fighter, level);
+    body.build.classes[0].subclass = pcBuildOrigin(master);
+    const request = (option: PcCatalogOptionDetail): PcAcquireRequest => ({ optionId: option.id, classId: ID, keys: resolveAcquirePlan(option,
+      { build: body.build, entity: (body as { entity?: DnD5eEntityDetails }).entity, classId: ID, characterLevel: level }).lines
+      .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key) });
+    await made.save({ ...body, acquire: [...body.acquire, request(master), ...children.map(request)] }).expect(200);
+    return { sheet: await made.read(), fighter, master, children };
+  }
+  const counts = (sheet: PcSheet) => [...sheet.build.pools].sort((a, b) => String(a.resourceKey).localeCompare(String(b.resourceKey))).map(pool => {
+    const calculated = sheet.calculated.pools.find(entry => entry.id === pool.id)!;
+    return [pool.resourceKey, pool.label, calculated.capacity, calculated.current];
+  });
+  const expected = (sheet: PcSheet) => ({ build: sheet.revisions.build, play: sheet.revisions.play });
+
+  test.each(['xphb', 'wow'] as const)('Brakka (XPHB) and Garona (WoW copy) at 13: one entry per base feature, the three pools, rests, and an unchanged save keeps marks and spends (%s)', async copy => {
+    const made = await catalog();
+    const { sheet, children: [, superiority] } = await fighterAt(made, copy, 13);
+    const names = sheet.build.features.map(feature => feature.name);
+    expect(names.filter(name => name === 'Action Surge')).toHaveLength(1);
+    expect(names.filter(name => name === 'Indomitable')).toHaveLength(1);
+    expect(counts(sheet)).toEqual([
+      ['action-surge', 'Action Surge', 1, 1], ['indomitable', 'Indomitable', 2, 2], ['superiority-dice', 'Superiority Dice', 5, 5],
+    ]);
+    for (const pool of sheet.build.pools) {
+      expect(sheet.build.features.filter(feature => feature.poolIds?.includes(pool.id)).map(feature => feature.name)).toEqual([pool.label === 'Superiority Dice' ? 'Combat Superiority' : pool.label]);
+    }
+    const dice = sheet.build.features.find(feature => feature.source.catalogId === superiority.id)!;
+    expect(pcFeatureDice(dice, sheet.build.classes)).toEqual({ count: 5, faces: 10 });
+
+    // A maneuver added beside the pool stays unlinked (D6).
+    const trip = await made.byKey('optionalFeature:trip attack|xphb');
+    const maneuver: PcFeature = { id: 'feature-trip' as PcFeatureId, name: trip.name, category: 'class', classId: ID, choices: [], paragraphs: [],
+      source: { name: trip.name, catalogId: trip.id } };
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: [...sheet.build.features, maneuver] } }, made.owner.token).expect(200);
+    const withManeuver = await made.read();
+    expect(withManeuver.build.features.at(-1)).toMatchObject({ id: maneuver.id, source: { catalogId: trip.id } });
+    expect(withManeuver.build.features.at(-1)?.poolIds ?? []).toEqual([]);
+    expect(withManeuver.build.features.at(-1)?.source.applied ?? []).toEqual([]);
+
+    for (const pool of withManeuver.build.pools) {
+      await made.command({ kind: 'spendPool', expected: expected(await made.read()), poolId: pool.id, amount: 1 }).expect(200);
+    }
+    const spent = await made.read();
+    expect(counts(spent).map(row => row[3])).toEqual([0, 1, 4]);
+    // An unchanged save, and one that drops or forges the dice mark, keep the stored marks and the spends.
+    const forged = spent.build.features.map(feature => feature.id === dice.id
+      ? { ...feature, source: { ...feature.source, applied: ['effect.dice=20d20'] } } : feature);
+    for (const build of [spent.build, { ...spent.build, features: forged }]) {
+      await made.save({ expectedRevision: (await made.read()).revisions.build, build }, made.owner.token).expect(200);
+      const kept = await made.read();
+      expect(kept.build.features).toEqual(spent.build.features);
+      expect(kept.build.pools).toEqual(spent.build.pools);
+      expect(kept.play.spent).toEqual(spent.play.spent);
+    }
+    await made.command({ kind: 'rest', expected: expected(await made.read()), rest: { kind: 'short', completed: true } }).expect(200);
+    const short = await made.read();
+    expect(counts(short).map(row => row[3])).toEqual([1, 1, 5]);
+    await made.command({ kind: 'rest', expected: expected(short), rest: { kind: 'long', completed: true } }).expect(200);
+    expect(counts(await made.read()).map(row => row[3])).toEqual([1, 2, 5]);
+  });
+
+  test('Nyx: Sneak Attack reads the Rogue column through Undo; a typed namesake gains no mark; removing the class unlinks its dice', async () => {
+    const made = await catalog();
+    const rogue = await made.byKey('class:rogue|xphb');
+    await made.save(made.levelTo(await made.read(), rogue, 5)).expect(200);
+    const five = await made.read();
+    const sneak = five.build.features.find(feature => feature.name === 'Sneak Attack')!;
+    expect(sneak.source.applied?.filter(mark => mark.startsWith(PC_FEATURE_DICE_MARK))).toHaveLength(1);
+    expect(pcFeatureDice(sneak, five.build.classes)).toEqual({ count: 3, faces: 6 });
+
+    const options = new Map([rogue, await made.byKey('classFeature:sneak attack|rogue|xphb|1|xphb')].map(option => [option.id, option]));
+    const undo = resolveChangePlan(five, { kind: 'removeLevels', fromLevel: 5 }, options);
+    await made.save({ build: undo.build, expectedRevision: five.revisions.build }).expect(200);
+    const four = await made.read();
+    expect(pcFeatureDice(four.build.features.find(feature => feature.id === sneak.id)!, four.build.classes)).toEqual({ count: 2, faces: 6 });
+
+    // A typed feature of the same name, with a forged mark, is stored without it.
+    const namesake: PcFeature = { id: 'feature-typed' as PcFeatureId, name: 'Sneak Attack', category: 'class', classId: ID, choices: [], paragraphs: ['Typed.'],
+      source: { name: 'Sneak Attack', applied: [`${PC_FEATURE_DICE_MARK}9d6`] } };
+    await made.save({ expectedRevision: four.revisions.build, build: { ...four.build, features: [...four.build.features, namesake] } }, made.owner.token).expect(200);
+    const typed = (await made.read()).build.features.find(feature => feature.id === namesake.id)!;
+    expect(typed.source.applied).toBeUndefined();
+    expect(pcFeatureDice(typed, four.build.classes)).toBeUndefined();
+
+    const withTyped = await made.read();
+    const removal = resolveChangePlan(withTyped, { kind: 'removeLevels', fromLevel: 1 }, options);
+    await made.save({ build: removal.build, expectedRevision: withTyped.revisions.build }).expect(200);
+    const left = await made.read();
+    expect(left.build.classes).toEqual([]);
+    expect(left.build.features.filter(feature => feature.classId !== undefined)).toEqual([]);
+    expect(left.build.features.flatMap(feature => pcFeatureDice(feature, left.build.classes) ?? [])).toEqual([]);
   });
 });
