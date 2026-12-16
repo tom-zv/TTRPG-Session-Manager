@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -776,4 +776,31 @@ describe("Class spell lists (design §6, §7)", () => {
     expect(added).toMatchObject({ origin: { name: "Rune Rites" }, classId: RUNE_IDS.classId, spells: [{ name: "Stone Word" }] });
     expect(added && "ability" in added).toBe(false);
   });
+});
+
+test("clearing the lineage removes its results from an open class search", async () => {
+  const user = userEvent.setup();
+  const { build } = runeguardTamsin;
+  const species = { name: "Dwarf", catalogId: 801, choices: [
+    { key: "lineage", selections: [{ key: "pick", label: "Mark of Warding", catalogId: 802 }] },
+  ] };
+  const catalog = createFakeCatalog({
+    spellLists: { [RUNE_IDS.runeguard]: [104] },
+    expandedSpells: query => query.listOwners?.some(owner => owner.kind === "lineage" && owner.speciesId === 801 && owner.optionId === 802) ? [105] : [],
+  });
+  let refresh!: () => Promise<void>;
+  renderSheet(adapter => {
+    refresh = adapter.refresh;
+    return <PcCatalogAdapterContext.Provider value={catalog.adapter}><SpellsTab layout="wide" /></PcCatalogAdapterContext.Provider>;
+  }, {
+    sheet: reprojectSheet(runeguardTamsin, { build: { ...build, species } }),
+    refresh: () => reprojectSheet(runeguardTamsin, { build: { ...build, species: { ...species, choices: [] } } }),
+  });
+  await user.click(screen.getByRole("button", { name: "Quick add spell to Runeguard" }));
+  await user.type(screen.getByRole("searchbox", { name: /Search catalog to add/ }), "s");
+  expect(await screen.findByRole("option", { name: /Misty Step/ })).toBeVisible();
+  await act(refresh);
+  expect(screen.getByRole("option", { name: /Shield/ })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /Misty Step/ })).toBeNull();
+  expect(catalog.calls.spellSearches.at(-1)?.listOwners).toEqual([{ kind: "class", optionId: RUNE_IDS.runeguard, classLevel: 3 }]);
 });

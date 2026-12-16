@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail, PcCatalogSpellcasting, PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
@@ -548,4 +548,34 @@ describe("loose ends count only the class's own awards (11-R1, 11-R2)", () => {
       await waitFor(() => expect(screen.queryByText(/fixed-level/)).not.toBeInTheDocument());
     });
   });
+});
+
+test("Level follows a replaced lineage and still limits Warding spells to the class's rank", async () => {
+  const user = userEvent.setup();
+  const base = songweaverOne();
+  const sheet = (catalogId: number) => reprojectSheet(base, { build: {
+    ...base.build, species: { name: "Dwarf", catalogId: 801, choices: [
+      { key: "lineage", selections: [{ key: "pick", label: catalogId === 802 ? "Mark of Warding" : "Hill", catalogId }] },
+    ] },
+  } });
+  const catalog = createFakeCatalog({
+    options: [songweaver], spellLists: { [SONG]: [714] },
+    spells: [...SPELLS, spellSummary(811, "Armor of Agathys", 1, ["Warlock"]), spellSummary(812, "Knock", 2, ["Wizard"])],
+    expandedSpells: query => query.listOwners?.some(owner => owner.kind === "lineage" && owner.speciesId === 801 && owner.optionId === 802) ? [811, 812] : [],
+  });
+  let refresh!: () => Promise<void>;
+  renderSheet(adapter => {
+    refresh = adapter.refresh;
+    return <PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>;
+  }, { sheet: sheet(802), refresh: () => sheet(803) });
+  const stop = await openLevelStop(user, 2);
+  await user.click(await stop.findByRole("button", { name: "Spells" }));
+  expect(stop.getByRole("checkbox", { name: "Armor of Agathys" })).toBeVisible();
+  expect(stop.queryByRole("checkbox", { name: "Knock" })).toBeNull();
+  await act(refresh);
+  expect(stop.queryByRole("checkbox", { name: "Armor of Agathys" })).toBeNull();
+  expect(stop.getByRole("checkbox", { name: "Thunderwave" })).toBeVisible();
+  expect(catalog.calls.spellSearches.findLast(query => query.listOwners)?.listOwners).toContainEqual(
+    { kind: "lineage", speciesId: 801, optionId: 803, classLevel: 2 },
+  );
 });
