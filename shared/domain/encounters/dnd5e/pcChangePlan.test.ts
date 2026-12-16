@@ -112,7 +112,11 @@ test("Undo uses accepted school award levels even after the catalog question cha
     spellSources: [{ id: "book" as PcSpellSourceId, classId: RG, origin: pcCatalogOrigin(runeguard), spells: [early, late, copy] }],
   });
   const play = { ...initialPcPlayState(), preparedSpellIds: [early.id, late.id, copy.id] };
-  const undo = resolveChangePlan({ build, entity: ENTITY, play }, { kind: "removeLevels", fromLevel: 5 }, CATALOG);
+  const edited = option(stonebound.id, "subclass", "Stonebound", { choices: [{
+    kind: "spell", destination: "book", level: 7, key: "savant-3", label: "Revised", count: 1,
+    filter: { levels: [1], schools: ["divination"], classes: ["Wizard"] },
+  }] });
+  const undo = resolveChangePlan({ build, entity: ENTITY, play }, { kind: "removeLevels", fromLevel: 5 }, new Map(CATALOG).set(edited.id, edited));
   expect(undo.build.classes[0].subclass?.choices).toEqual([answers[0]]);
   expect(undo.build.spellSources[0].spells).toEqual([early, copy]);
   expect(undo.drops.preparedSpellIds).toEqual([late.id]);

@@ -19,7 +19,7 @@ import {
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { PC_SPELL_POOL, isPcBookChoice, pcBookRankFits, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryAnswer, isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds, pcWithMasteryMarks } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import {
@@ -42,7 +42,7 @@ const CLASS_OPTION_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "clas
 const linked = (selection: PcFeatureChoiceSelection) => selection.catalogId !== undefined || selection.spellId !== undefined;
 const sameOriginText = (a: PcOrigin, b: PcOrigin) => a.name === b.name && a.book === b.book && a.page === b.page;
 
-/** A compendium spell against a catalog spell filter (levels, classes, sources, damage types). */
+/** A compendium spell against a catalog spell filter. */
 function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"], found: SpellWithTags): boolean {
   const lower = (value: string) => value.split("|")[0].trim().toLowerCase();
   const tagged = (type: string) => new Set(found.tags.filter(tag => tag.tag_type === type).map(tag => lower(tag.tag)));
@@ -559,8 +559,7 @@ export class BuildResolver {
       if (!isPcBookChoice(pcChoiceDefinition(option, answer.key))) continue;
       for (const [at, pick] of answer.selections.entries()) {
         const field = `${path}.selections.${index}.selections.${at}.spellId`;
-        if (marks.some(mark => mark.line === "book" && mark.choice === pcSpellKey(answer.key)
-          && source?.spells.some(spell => spell.id === mark.id && spell.spellId === pick.spellId))) continue;
+        if (pick.spellId !== undefined && pcBookChoiceOwns(marks, sources, answer.key, pick.spellId)) continue;
         if (sources.length > 1 || (held && source?.id !== held.id) || (source && source.origin.catalogId !== entry.origin.catalogId)) {
           throw buildIssue(field, "Choose spells on the class's own source.");
         }

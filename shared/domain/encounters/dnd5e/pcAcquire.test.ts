@@ -2461,6 +2461,10 @@ describe("school spells belong to the class book", () => {
     expect(fresh(evoker, taken, context)).toMatchObject([{ label: "Evocation Savant", level: 3, unticked: "choice" }]);
     expect(acquire(evoker, taken, context).build.spellSources).toEqual(taken.spellSources);
     expect(refreshPcOrigin(taken, `subclass:${ID}`, evoker)?.spellSources).toEqual(taken.spellSources);
+    const replacement = [{ key: "savant-3", selections: [{ key: "new", spellId: 14, label: "Burning Hands" }] }];
+    const draft = pcWithOriginAnswers(taken, `subclass:${ID}`, replacement);
+    const changed = acquire(evoker, draft, { classId: ID, selections: replacement }).build;
+    expect(changed.spellSources[0].spells).toMatchObject([{ name: "Burning Hands", spellId: 14 }]);
     const withdrawn = refreshPcOrigin(taken, `subclass:${ID}`, { ...evoker, choices: [] });
     expect(withdrawn?.spellSources[0].spells).toEqual([]);
     expect(withdrawn?.classes[0].subclass?.choices).toEqual([]);

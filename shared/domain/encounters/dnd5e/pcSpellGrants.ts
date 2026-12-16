@@ -1,7 +1,7 @@
 import type { PcCatalogBranch, PcCatalogChoice, PcCatalogSpellGrant, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type {
-  PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellId,
+  PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellId, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import { classCasting } from "./pcClassRules.js";
 
@@ -49,6 +49,15 @@ export function pcSpellMarks(origin: PcOrigin | undefined) {
     const [line, basis, gate, choice, branch, ...parts] = mark.slice(prefix.length).split(".");
     return [{ mark, line, classLevel: basis === "c", level: Number(gate), choice, branch, id: parts.join(".") as PcSpellId }];
   });
+}
+
+/** An independent copy on the very same list never answers the school question. */
+export function pcBookChoiceOwns(
+  marks: ReturnType<typeof pcSpellMarks>, sources: readonly PcSpellSource[], choice: string, spellId: number,
+): boolean {
+  const key = pcSpellKey(choice);
+  return marks.some(mark => mark.line === "book" && mark.choice === key
+    && sources.some(source => source.spells.some(spell => spell.id === mark.id && spell.spellId === spellId)));
 }
 
 export function pcFixedSpell(entry: PcClass, spell: PcSpell): boolean {

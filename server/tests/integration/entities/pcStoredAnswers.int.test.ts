@@ -1958,7 +1958,7 @@ describe('Divination Savant adds only the chosen spells to the Wizard book', () 
   });
 
   test('a refused award leaves both revisions and the held book unchanged, including collisions with the same save', async () => {
-    const { start, take, save, refuse, spell, comprehend, detect, clairvoyance } = await jonas();
+    const { start, take, save, refuse, spell, comprehend, detect, clairvoyance, diviner } = await jonas();
     const copied = await spell('Copied', 1);
     const first = await start(4);
     const held = await save({ ...first, acquire: [...first.acquire, take(first.build, answer(3, comprehend))] });
@@ -1979,6 +1979,8 @@ describe('Divination Savant adds only the chosen spells to the Wizard book', () 
     const valid = attempt(answer(3, comprehend, detect));
     await refuse({ ...valid, acquire: [{ ...valid.acquire[0], keys: [] }] });
     const [book] = build.spellSources;
+    await refuse({ ...valid, build: { ...build, spellSources: [book, { ...book, id: 'second', spells: [] }] } });
+    await refuse({ ...valid, build: { ...build, spellSources: [{ ...book, origin: pcBuildOrigin(diviner) }] } });
     const five: PcBuild = { ...build, classes: [{ ...build.classes[0], level: 5 }],
       levels: [...build.levels!, { level: 5, classId, spells: [] }] };
     const later = take(five, answer(5, detect));
@@ -1990,6 +1992,23 @@ describe('Divination Savant adds only the chosen spells to the Wizard book', () 
       spellSources: [{ ...book, spells: [...book.spells, ordinary] }] } });
     const retry = await save(valid);
     expect(retry.build.spellSources[0].spells.map(row => row.spellId)).toEqual([comprehend, copied, detect]);
+  });
+
+  test('a hidden subclass still releases only its lost award on a direct level decrease, even with the old book posted', async () => {
+    const { start, take, save, read, player, hide, diviner, comprehend, clairvoyance } = await jonas();
+    const first = await start(5);
+    const full = await save({ ...first, acquire: [...first.acquire, take(first.build, answer(3, comprehend), answer(5, clairvoyance))] });
+    await hide(diviner);
+    const seen = await read(player.token);
+    expect(seen.build.classes[0].subclass?.catalogId).toBeUndefined();
+    expect(seen.build.classes[0].subclass?.applied).toBeUndefined();
+    await save({ expectedRevision: seen.revisions.build, build: {
+      ...seen.build, classes: [{ ...seen.build.classes[0], level: 4 }], levels: seen.build.levels!.slice(0, 4),
+    } }, player.token);
+    const lowered = await read();
+    expect(lowered.build.spellSources[0].spells).toEqual([full.build.spellSources[0].spells[0]]);
+    expect(lowered.build.classes[0].subclass?.choices).toMatchObject([{ key: 'savant-3' }]);
+    expect(pcSpellMarks(lowered.build.classes[0].subclass).map(mark => mark.level)).toEqual([3]);
   });
 
   test('replacing and refreshing one answer preserves an independent grant and a hidden pick through a player save', async () => {

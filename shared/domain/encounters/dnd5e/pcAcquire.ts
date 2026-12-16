@@ -6,7 +6,7 @@ import type {
   PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcPoolId, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookRankFits, pcFixedSpell, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
+import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcFixedSpell, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { pcVitalEffects } from "./pcVitals.js";
@@ -555,6 +555,7 @@ function withPicksAsGrants(build: PcBuild, ref: PcOriginRef, picks: readonly PcP
 /** Whether the option's spells belong to its class's own spell source. */
 function castsWithClass(option: PcCatalogOptionDetail, entry: PcClass | undefined): entry is PcClass {
   if (!entry || !CLASS_KINDS.includes(option.kind)) return false;
+  if (option.choices.some(isPcBookChoice)) return true;
   const { spellcasting } = option.metadata;
   const block = option.kind === "class" ? "spellcasting" : option.kind === "subclass" ? "subclassSpellcasting" : undefined;
   return isCaster(block && !hasRules(entry, block, spellcasting) && (spellcasting || block === "spellcasting") ? withRules(entry, block, spellcasting) : entry);
@@ -2055,10 +2056,8 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       ...(group?.branch ? { branch: group.branch } : {}), ...(ability ? { ability } : {}),
     };
     const line = spellLine(`${option.id}:spell:${detail}`, grant);
-    const book = isPcBookChoice(option.choices.find(choice => choice.key === spell.choice));
-    const present = book
-      ? marks.some(mark => mark.line === "book" && mark.choice === pcSpellKey(spell.choice)
-        && sources.some(source => source.spells.some(entry => entry.id === mark.id && entry.spellId === spell.spellId)))
+    const present = spell.choice && spell.spellId !== undefined && isPcBookChoice(pcChoiceDefinition(option, spell.choice))
+      ? pcBookChoiceOwns(marks, sources, spell.choice, spell.spellId)
       : marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
       || (!offer.spellGrant && sources.some(source => source.spells.some(known =>
         spell.spellId !== undefined && known.spellId !== undefined ? known.spellId === spell.spellId
@@ -2462,7 +2461,7 @@ export function applyAcquireLines(
     const id = data.newId("source") as PcSpellSourceId;
     const ability = withClass ? undefined : castingAbility(option, spellAnswers, castingChoice);
     const featureId = withClass ? undefined : ownerFeature(build, owner)?.id;
-    // A class feature's spells go to the class's source, which is named after the class. The class's marks and answers
+    // Class features and school awards use the class's source. The class's marks and answers
     // stay on the class alone: a copy here would be read past the class's redaction (10cut-A2).
     const origin = withClass && (!isPcOriginKind(option.kind) || option.choices.some(isPcBookChoice))
       ? { ...entry.origin, applied: undefined, choices: undefined } : pcCatalogOrigin(option);
@@ -2585,7 +2584,7 @@ export function applyAcquireLines(
         const source = build.spellSources.find(entry => entry.id === sourceId);
         const entry = classEntry();
         if (!owner || !source) break;
-        const book = isPcBookChoice(option.choices.find(choice => choice.key === apply.spell.choice));
+        const book = apply.spell.choice && isPcBookChoice(pcChoiceDefinition(option, apply.spell.choice));
         const line = book ? "book" : spellLine(key, apply.spell);
         const copy = { ...spell, id: data.newId("spell") as PcSpellId };
         const added: PcSpell = book ? { ...copy, availability: "preparable", inSpellbook: true } : grantedSpell(copy, apply.spell, source, entry);
@@ -2668,6 +2667,8 @@ export function applyAcquireLines(
     if (isPcBuildOriginRef(owner)) build = pcWithoutOriginAnswers(build, owner, displaced);
     else build = { ...build, features: replaceWhere(build.features, feature => `feature:${feature.id}` === owner,
       feature => ({ ...feature, choices: feature.choices.filter(keep) })) };
+  }
+  if (owner && (option.metadata.spellGroups?.length || option.choices.some(isPcBookChoice))) {
     build = pcReconcileSpellGrants(context.build, build);
   }
   return pcReconcileTraits(context.build, { build: linkCosts(context.build, withoutLostPoolLinks(context.build, build)), entity });
