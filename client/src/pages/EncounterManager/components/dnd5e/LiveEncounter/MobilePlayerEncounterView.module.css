@@ -130,6 +130,20 @@
   grid-column: auto;
 }
 
+.notice {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  padding: var(--spacing-sm);
+  color: var(--warning);
+  background: var(--bg-primary);
+  overflow-wrap: anywhere;
+}
+
+.notice p {
+  margin: 0;
+}
+
 .toolbar {
   justify-content: flex-end;
   border-bottom: 1px solid var(--border-color);

@@ -34,7 +34,8 @@ function TurnStrip({ controller }: ViewProps) {
     encounter, isRunning, activeEntityName, headingRef, quickSheet, openQuickSheetPanel,
     isWritable, sourceCombatants, sourceScope, actingAs, sourceOptions, sourceKey, setSourceOverride,
   } = controller;
-  const pc = openQuickSheetPanel?.entity ?? quickSheet.openable.find(entity => entity.instanceId === quickSheet.defaultInstanceId)
+  const pc = openQuickSheetPanel?.entity
+    ?? quickSheet.openable.find(entity => entity.instanceId === quickSheet.defaultInstanceId)
     ?? sourceCombatants.find(entity => entity.role === "pc");
 
   return (
@@ -77,7 +78,7 @@ function MobileBoard({ controller }: ViewProps) {
   const trigger = useRef<HTMLElement>(null);
   const [detailId, setDetailId] = useState<number>();
   // A turn change or a lost selection must never replace the inspected card with another combatant.
-  const showDetail = sheetRoute.boardActive && !controller.quickSheetShown && detailId === selectedEntityId;
+  const showDetail = detailId !== undefined && sheetRoute.boardActive && !controller.quickSheetShown && detailId === selectedEntityId;
   if (detailId !== undefined && (!showDetail || isBootstrapping || hasDataError)) setDetailId(undefined);
   if (isHistory && phase !== undefined && phase !== "ended") return <p role="status">The GM reopened this encounter, so it is no longer a past fight.</p>;
   if (hasDataError) return <p role="alert">Failed to load encounter data.</p>;
@@ -147,7 +148,8 @@ function CombatSheet({ controller, viewer, panel: { entity, openable } }: SheetP
     userId: viewer.userId, isGm: false, campaignId, templateId: entity.templateId, boardEncounterId: encounterId,
   });
   useEscapeWithin(root, sheetRoute.close);
-  useEffect(() => { root.current?.focus(); }, []);
+  // Back from Compendium mounts this sheet before the shell clears the page's inert state.
+  useEffect(() => { queueMicrotask(() => root.current?.focus()); }, []);
 
   const unavailable = <p role="status">This character&apos;s sheet is not available to you.</p>;
   const notice = binding.error ? (
@@ -158,6 +160,7 @@ function CombatSheet({ controller, viewer, panel: { entity, openable } }: SheetP
 
   return (
     <section className={styles.sheet} ref={root} tabIndex={-1} aria-label="My Sheet">
+      {binding.status === "ready" && notice && <div className={styles.notice}>{notice}</div>}
       <div className={styles.toolbar}>
         {openable.length > 1 && (
           <select aria-label="Character" value={entity.instanceId} onChange={event => sheetRoute.switchTo(Number(event.target.value))}>
@@ -184,7 +187,6 @@ function CombatSheet({ controller, viewer, panel: { entity, openable } }: SheetP
                   tab={tab}
                   onTabChange={(next, target) => { setTab(next); setFocus(target); }}
                   quickVitals={boardQuickVitals(entity)}
-                  notice={notice}
                   unavailable={unavailable}
                   panels={{
                     spells: <SpellsTab layout="compact" focus={focus && "spellKey" in focus ? focus : undefined} />,
