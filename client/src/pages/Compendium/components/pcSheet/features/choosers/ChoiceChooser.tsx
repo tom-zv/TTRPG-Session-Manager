@@ -1,6 +1,6 @@
 import { createContext, useContext, useId } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import { pcProgressionGrantIds, pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcClassSpellSources, pcProgressionGrantIds, pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { isPcBookChoice, pcBookRankFits, type PcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
@@ -73,7 +73,8 @@ function bookOffer(definition: PcBookChoice, build: PcBuild | undefined, owner: 
     && candidate.origin.catalogId !== undefined && candidate.origin.catalogId === owner.parent?.id);
   if (!entry || !build) return undefined;
   const mine = new Set(own.flatMap(pick => pick.spellId ?? []));
-  const book = build.spellSources.filter(source => source.classId === entry.id && !source.featureId)
+  // The class's book as the server finds it (09-R2): its linked source, else a legacy one matched by origin. A feature's source is its own.
+  const book = pcClassSpellSources(build, entry)
     .flatMap(source => source.spells.flatMap(spell => spell.spellId === undefined || mine.has(spell.spellId) ? [] : [spell.spellId]));
   return { listOptionId: entry.origin.catalogId!, levels: (definition.filter.levels ?? []).filter(rank => pcBookRankFits(entry, definition, rank)), book };
 }

@@ -207,6 +207,20 @@ describe("a Diviner's Savant picks (09)", () => {
     expect(save.build.levels?.flatMap(record => record.spells)).toEqual([]);
   });
 
+  // 09-R2: a book made before class links has no classId; the server finds it by its origin and refuses a spell it holds.
+  test("a legacy book without a class link still keeps its spells out of the award, before any pick", async () => {
+    const user = userEvent.setup();
+    const sheet = jonas(3);
+    renderJonas(reprojectSheet(sheet, { build: { ...sheet.build, spellSources: sheet.build.spellSources.map(({ classId: _classId, ...source }) => source) } }));
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await screen.findByRole("navigation", { name: "Build track" });
+    const stop = within(await finishedLevel(user, 3));
+    await user.click(stop.getByRole("button", { name: /Divination Savant/ }));
+    const panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    await panel.findByRole("checkbox", { name: /Comprehend Languages/ });
+    expect(offered(panel)).toEqual(["Comprehend Languages", "Identify", "Detect Thoughts", "Locate Object"]);
+  });
+
   test("a partial award reopens as one row with its held pick, is finished with the whole answer, and a refusal keeps the draft for a retry", async () => {
     const user = userEvent.setup();
     const stored = { key: "a", label: "Comprehend Languages", spellId: 901 };
@@ -269,6 +283,67 @@ describe("a Diviner's Savant picks (09)", () => {
       keys: expect.arrayContaining([`${diviner.id}:spell:choice.savant-3.901`, `${diviner.id}:spell:choice.savant-3.902`]),
     });
     expect(save.build.levels?.find(record => record.level === 3)?.spells).toEqual([]);
+  });
+
+  // 09-R1: only the answers Confirm sends reserve a spell. A cleared subclass's or another class's drafts stay for a switch back.
+  test("clearing the subclass or giving the level to another class frees its Savant picks for ordinary ones", async () => {
+    const user = userEvent.setup();
+    const MAGE = "mage" as PcClassId;
+    const sheet = jonas(2, [], [wizard, null]);
+    // A second caster with a book of its own, reading the same list. Its own entity: a stop's answers outlive the view.
+    const twoBooks = reprojectSheet(sheet, { entity: { ...sheet.entity, templateId: sheet.entity.templateId + 9001 }, build: { ...sheet.build,
+      classes: [...sheet.build.classes, { ...sheet.build.classes[0], id: MAGE, origin: pcBuildOrigin(mage), level: 2 }],
+      levels: [...sheet.build.levels ?? [], ...[3, 4].map(level => ({ level, classId: MAGE, spells: [], hp: { method: "average" as const, value: 4 } }))],
+      spellSources: [...sheet.build.spellSources, { ...sheet.build.spellSources[0], id: "mage-book" as PcSpellSourceId, origin: { name: mage.name, catalogId: mage.id }, classId: MAGE }] } });
+    const catalog = createFakeCatalog({ options: [wizard, diviner, mage, evoker], spells: [...SPELLS, ...EVOCATIONS], spellLists: { [wizard.id]: LIST, [mage.id]: LIST } });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>,
+      { sheet: withGrantedLevel(twoBooks, 5), run: (_command, current) => ({ kind: "ok", sheet: current }) });
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 5" }));
+    await user.click(stop.getByRole("radio", { name: "Wizard 2 → 3" }));
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose Wizard subclass" }));
+    await user.click(await picker.findByRole("option", { name: /^Diviner\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Diviner" }));
+    await user.click(await stop.findByRole("button", { name: /Divination Savant/ }));
+    const panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    await user.click(await panel.findByRole("checkbox", { name: "Detect Thoughts" }));
+    const bookOffers = async () => {
+      await user.click(stop.getByRole("button", { name: "Spells" }));
+      const ordinary = within(stop.getByRole("group", { name: /^Add to spellbook/ }));
+      await ordinary.findByRole("checkbox", { name: "Locate Object" });
+      return offered(ordinary);
+    };
+    expect(await bookOffers()).not.toContain("Detect Thoughts");
+
+    // Cleared: the award and its request are gone, so the spell is an ordinary pick again.
+    await user.click(stop.getByRole("button", { name: "Clear" }));
+    expect(stop.queryByRole("button", { name: /Divination Savant/ })).toBeNull();
+    expect(await bookOffers()).toContain("Detect Thoughts");
+
+    // Back to Diviner: the kept draft answers the award again and reserves its spell.
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const again = within(await stop.findByRole("region", { name: "Choose Wizard subclass" }));
+    await user.click(await again.findByRole("option", { name: /^Diviner\b/ }));
+    await user.click(await again.findByRole("button", { name: "Select Diviner" }));
+    expect(await stop.findByRole("button", { name: /Divination Savant/ })).toHaveAccessibleDescription(/Detect Thoughts/);
+    expect(await bookOffers()).not.toContain("Detect Thoughts");
+
+    // The Mage takes the level: the Wizard's subclass answer is not sent, so the Mage's book may add the spell.
+    await user.click(stop.getByRole("button", { name: /^Class\b/ }));
+    await user.click(stop.getByRole("radio", { name: "Mage 2 → 3" }));
+    expect(await bookOffers()).toContain("Detect Thoughts");
+    await user.click(within(stop.getByRole("group", { name: /^Add to spellbook/ })).getByRole("checkbox", { name: "Locate Object" }));
+
+    // Back to the Wizard: the Mage's ordinary pick is not sent, so the Savant award may take it.
+    await user.click(stop.getByRole("button", { name: /^Class\b/ }));
+    await user.click(stop.getByRole("radio", { name: "Wizard 2 → 3" }));
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const last = within(await stop.findByRole("region", { name: "Choose Wizard subclass" }));
+    await user.click(await last.findByRole("option", { name: /^Diviner\b/ }));
+    await user.click(await last.findByRole("button", { name: "Select Diviner" }));
+    await user.click(await stop.findByRole("button", { name: /Divination Savant/ }));
+    expect(await within(stop.getByRole("region", { name: /Divination Savant/ })).findByRole("checkbox", { name: "Locate Object" })).toBeVisible();
   });
 
   test("the Mage's Evoker reads the Mage's list, capped at the rank a Wizard 3 casts", async () => {

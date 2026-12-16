@@ -1656,6 +1656,38 @@ describe("weapon mastery at its stops (09)", () => {
     expect(recorder.saves[0].build.training).toEqual(brakka(3).build.training);
   });
 
+  // 09-R3: a feat's award is judged as its plan judges it, by distinct offered kinds, not by any stored pick.
+  test("a homebrew feat's partial award reopens on its stop with its pick, and is finished there with the whole answer", async () => {
+    const user = userEvent.setup();
+    const bladesmith = base({ id: 954, kind: "feat", name: "Bladesmith", origin: "homebrew", choices: [award(undefined, 2, "weapon-mastery")] });
+    const all = [fighter, bladesmith];
+    const sheet = brakka(4, [{ key: "weapon-mastery-4", selections: picks("Longbow") }]);
+    const feat: PcFeature = { id: "feature-bladesmith" as PcFeatureId, name: "Bladesmith", source: { name: "Bladesmith", catalogId: bladesmith.id }, category: "feat",
+      acquiredAtLevel: 4, choices: [{ key: "weapon-mastery", selections: picks("Maul") }], paragraphs: [] };
+    const partial = reprojectSheet(sheet, { build: { ...sheet.build, features: [feat] } });
+    const view = renderTrack(partial, createFakeCatalog({ options: all }).adapter, all);
+    await openBuild(user);
+    expect(track().getByRole("button", { name: "Level 4" })).toHaveAccessibleDescription(/1 open/);
+    const four = await openOn(user, "Level 4", "Finished Level 4");
+    const featRow = four.getByRole("button", { name: /^Weapon Mastery/, description: /Maul/ });
+    expect(featRow).toHaveAccessibleDescription(/Maul · 1 of 2/);
+    await user.click(featRow);
+    const panel = within(four.getByRole("region", { name: /^Weapon Mastery/ }));
+    expect(panel.getByRole("button", { name: "Maul" })).toHaveAttribute("aria-pressed", "true");
+    // The class's Longbow and Level 1's three stay out.
+    expect(chips(panel)).toEqual(["Maul", "Handaxe", "Glaive"]);
+    await user.click(panel.getByRole("button", { name: "Glaive" }));
+    await user.click(four.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(view.stored.sheet).toBeDefined());
+    const stored = view.stored.sheet!.build;
+    expect(stored.features.find(entry => entry.id === feat.id)?.choices).toEqual([{ key: "weapon-mastery", selections: [
+      expect.objectContaining({ key: "weapon:maul" }), expect.objectContaining({ key: "weapon:glaive" }),
+    ] }]);
+    expect(stored.classes[0].origin.choices).toEqual(sheet.build.classes[0].origin.choices);
+    expect(stored.training).toEqual(sheet.build.training);
+    expect(track().getByRole("button", { name: "Level 4" })).not.toHaveAccessibleDescription(/open/);
+  });
+
   test("a partial award stays one open row with its pick after a reload, and is finished there", async () => {
     const user = userEvent.setup();
     const sheet = brakka(1);

@@ -838,3 +838,28 @@ test("a nested granted pool previews the applied count through its owning class"
   expect(pool?.capacity).toBe(2);
   expect(nested?.lines.find(view => view.line.apply?.kind === "pool")?.detail).toBe("2 uses · Fighter level table");
 });
+
+// 09-R3: a feat's weapon mastery award held in part is asked again with its held pick, held or edited (Features → Edit
+// choices), and the next pick sends the whole answer.
+test.each([false, true])("a feat's partial mastery award keeps its held pick as its draft (editing %s)", editing => {
+  const kinds = ["Maul", "Glaive", "Handaxe"].map(label => ({ label, value: `weapon:${label.toLowerCase()}` }));
+  const award: PcCatalogChoice = { kind: "proficiency", mastery: true, key: "weapon-mastery", label: "Weapon Mastery", count: 2, values: kinds };
+  const bladesmith: PcCatalogOptionDetail = { id: 1980, kind: "feat", name: "Bladesmith", source: "HB", origin: "homebrew", sections: [], metadata: {}, references: [], choices: [award] };
+  const featureId = "feature-bladesmith" as PcFeatureId;
+  const build: PcBuild = { ...emptyCaster.build, features: [{
+    id: featureId, name: "Bladesmith", source: { name: "Bladesmith", catalogId: bladesmith.id }, category: "feat", acquiredAtLevel: 1,
+    choices: [{ key: "weapon-mastery", selections: [{ key: "weapon:maul", label: "Maul" }] }], paragraphs: [],
+  }] };
+  const catalog = { options: new Map([[bladesmith.id, bladesmith]]), failed: new Set<number>() };
+  const item = { optionId: bladesmith.id, featureId, ...(editing ? { editing: true } : {}) };
+  const id = acquireItemId(item);
+  const held = previewAcquire({ build, entity: emptyCaster.entity, previous: build }, [item], { ticks: {}, choices: {} }, catalog);
+  const node = held.nodes.find(entry => entry.id === id)!;
+  expect(node.reached.map(choice => choice.key)).toEqual(["weapon-mastery"]);
+  expect(node.drafts["weapon-mastery"]?.picks).toEqual([{ key: "weapon:maul", label: "Maul" }]);
+  const picks = [{ key: "weapon:maul", label: "Maul" }, { key: "weapon:glaive", label: "Glaive" }];
+  const finished = previewAcquire({ build, entity: emptyCaster.entity, previous: build }, [item],
+    { ticks: {}, choices: { [id]: { "weapon-mastery": { picks, dirty: true } } } }, catalog);
+  expect(finished.build.features[0].choices).toEqual([{ key: "weapon-mastery", selections: picks }]);
+  expect(finished.build.training).toEqual(build.training);
+});

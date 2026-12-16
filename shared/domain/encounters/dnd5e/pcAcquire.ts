@@ -447,6 +447,8 @@ export function pcFeatureChoiceAnswered(build: PcBuild, option: PcCatalogOptionD
     return pcTypedAnswer(choice.training.kind, texts, choice.training.count).entries.length >= choice.training.count;
   }
   if (choice.kind === "spell") return stored.selections.length >= choice.count;
+  // A weapon mastery award, as its plan judges it: by the distinct offered kinds it holds (09-R3).
+  if (isPcMasteryChoice(choice)) return new Set(stored.selections.map(pick => pick.key).filter(key => choice.values.some(value => value.value === key))).size >= choice.count;
   if (!isCastingAbilityChoice(choice)) return true;
   return !build.spellSources.some(source => ownSource(option, `feature:${feature.id}`)(source) && source.ability === undefined);
 }
