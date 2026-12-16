@@ -90,7 +90,7 @@ interface PcCatalogChoiceBase {
 export interface PcCatalogSpellGrant {
   groupId: string;
   /** Gate on the enclosing suggestion or choice's level. */
-  levelBasis?: "characterLevel" | "classLevel";
+  levelBasis?: "characterLevel" | "classLevel" | "slotLevel";
   withSlot?: boolean;
   /** "group" shares uses within one daily list (group ID, mode, level basis and unlock level). "spell" gives each spell its own uses. */
   daily?: { uses: number; per: "group" | "spell"; recovery: "long" };
@@ -105,7 +105,19 @@ export interface PcCatalogSpellGroup {
   abilityChoiceKey?: string;
 }
 
+export interface PcCatalogSpellList {
+  groupId: string;
+  /** Class level, omitted for expansions gated only by ordinary spell rank limits. */
+  level?: number;
+  classes?: string[];
+  sources?: string[];
+  levels?: number[];
+}
+
 export interface PcCatalogSpellFilter {
+  names?: string[];
+  ritual?: true;
+  ownList?: true;
   schools?: (typeof SPELL_SCHOOLS)[number][];
   levels?: number[];
   classes?: string[];
@@ -312,6 +324,7 @@ export interface PcCatalogMetadata {
   /** Link only to an existing resource in this owner. No automatic spending. */
   consumes?: Array<{ resourceKey: string; amount: number }>;
   spellGroups?: PcCatalogSpellGroup[];
+  spellLists?: PcCatalogSpellList[];
   spellSuggestions?: PcCatalogSuggestion[];
   equipmentSuggestions?: PcCatalogEquipmentSuggestion[];
   /** Older stored rows only. New rows write `spellcasting.ability`. */
