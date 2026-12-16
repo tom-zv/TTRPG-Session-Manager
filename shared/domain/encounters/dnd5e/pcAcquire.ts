@@ -1097,22 +1097,28 @@ export function pcParentGrants(option: PcCatalogOptionDetail): {
  */
 export function pcSpeciesLineageIds(species: PcCatalogOptionDetail, build: PcBuild, selections?: readonly PcFeatureChoice[]): number[] {
   const choice = species.choices.find(entry => entry.kind === "lineage");
-  if (!choice) return [];
-  const origin = build.species?.catalogId === species.id ? build.species : undefined;
-  const answer = (answers: readonly PcFeatureChoice[] | undefined) => answers?.find(entry => entry.key === choice.key)?.selections[0]?.catalogId;
-  const picked = (ref: string, catalogId?: number) => build.features.filter(feature => feature.from?.ref === ref && feature.from.choice === choice.key
+  return choice ? pcSelectedLineages(build, species.id, choice.key, selections).map(row => row.id) : [];
+}
+
+/** The linked feature carries the selected package. An explicit answer supersedes an older feature. */
+export function pcSelectedLineages(
+  build: Pick<PcBuild, "species" | "features">, speciesId: number, key: string, selections?: readonly PcFeatureChoice[],
+): { id: number; feature?: PcFeature }[] {
+  const origin = build.species?.catalogId === speciesId ? build.species : undefined;
+  const answer = (answers: readonly PcFeatureChoice[] | undefined) => answers?.find(entry => entry.key === key)?.selections[0]?.catalogId;
+  const picked = (ref: string, catalogId?: number) => build.features.find(feature => feature.from?.ref === ref && feature.from.choice === key
     && feature.source.catalogId !== undefined && (catalogId === undefined || feature.source.catalogId === catalogId));
-  const direct = answer(selections) ?? answer(origin?.choices) ?? (origin ? picked("species")[0]?.source.catalogId : undefined);
+  const direct = answer(selections) ?? answer(origin?.choices) ?? (origin ? picked("species")?.source.catalogId : undefined);
   if (direct === undefined) return [];
-  const ids = [direct];
-  let feature = origin ? picked("species", direct)[0] : undefined;
-  while (feature && ids.length < 4) {
+  let feature = origin ? picked("species", direct) : undefined;
+  const chain = [{ id: direct, feature }];
+  while (feature && chain.length < 4) {
     const nested = answer(feature.choices);
-    if (nested === undefined || ids.includes(nested)) break;
-    ids.push(nested);
-    feature = picked(`feature:${feature.id}`, nested)[0];
+    if (nested === undefined || chain.some(row => row.id === nested)) break;
+    feature = picked(`feature:${feature.id}`, nested);
+    chain.push({ id: nested, feature });
   }
-  return ids;
+  return chain;
 }
 
 /**

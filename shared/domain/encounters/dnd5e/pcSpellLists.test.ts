@@ -33,3 +33,26 @@ test("each caster uses its own class level and subclass, plus the shared backgro
   ]);
   expect(pcSpellListOwners(build, bard)).toEqual([{ kind: "class", optionId: 5, classLevel: 10 }, ...common(10)]);
 });
+
+test("each caster follows the selected lineage, falling back only to the species' linked answer", () => {
+  const cleric = { ...fighter, origin: origin(10, "Cleric"), rules: { spellcasting: { progression: "full", preparation: "prepared" } } } satisfies PcClass;
+  const wizard = { ...cleric, id: "wizard" as PcClassId, origin: origin(11, "Wizard"), level: 3 };
+  const mark = {
+    id: "warding" as PcFeatureId, name: "Mark of Warding", category: "species" as const, source: origin(21, "Mark of Warding"),
+    paragraphs: [], choices: [], from: { ref: "species" as const, choice: "lineage" },
+  };
+  const dwarf = { name: "Dwarf", catalogId: 20, choices: [] };
+  const linked = { species: dwarf, features: [mark] };
+  const answer = (catalogId: number) => ({ key: "lineage", selections: [{ key: "pick", label: "Lineage", catalogId }] });
+  const owners = (current: Parameters<typeof pcSpellListOwners>[0], caster: PcClass = cleric) =>
+    pcSpellListOwners(current, caster).filter(owner => owner.kind === "lineage");
+  expect(owners(linked)).toEqual([{ kind: "lineage", speciesId: 20, optionId: 21, classLevel: 1 }]);
+  expect(owners(linked, wizard)).toEqual([{ kind: "lineage", speciesId: 20, optionId: 21, classLevel: 3 }]);
+  expect(owners(linked, fighter)).toEqual([]);
+  expect(owners({ ...linked, species: { ...dwarf, choices: [answer(22)] } })).toEqual([
+    { kind: "lineage", speciesId: 20, optionId: 22, classLevel: 1 },
+  ]);
+  expect(owners({ species: dwarf, features: [{ ...mark, from: { ref: "species", choice: "other" } }] })).toEqual([]);
+  expect(owners({ species: { name: "Dwarf" }, features: [mark] })).toEqual([]);
+  expect(owners({ ...linked, features: [{ ...mark, choices: [answer(23)] }] }).map(row => row.optionId)).toEqual([21, 23]);
+});
