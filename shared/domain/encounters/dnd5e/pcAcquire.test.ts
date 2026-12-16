@@ -2864,15 +2864,16 @@ describe("weapon mastery is a saved answer, never training (catalog-effects-gaps
       expect(issue(withFeat("Glaive"), stored)).toBeUndefined();
       expect(pcMasteryPicks(withFeat("Glaive"), catalog).map(pick => [pick.ref, pick.key, pick.value]))
         .toEqual([[`class:${PALADIN}`, "weapon-mastery-1", "weapon:longsword"], [`class:${PALADIN}`, "weapon-mastery-1", "weapon:javelin"], [`feature:feature-${weaponMaster.id}`, "weapon-mastery", "weapon:glaive"]]);
-      expect(pcMasteryTaken(withFeat("Glaive"), catalog, `feature:feature-${weaponMaster.id}`, "weapon-mastery")).toEqual(new Set(["weapon:longsword", "weapon:javelin"]));
+      expect(pcMasteryTaken(withFeat("Glaive"), catalog, `feature:feature-${weaponMaster.id}` as PcOriginRef, "weapon-mastery")).toEqual(new Set(["weapon:longsword", "weapon:javelin"]));
     });
 
     test("repeats within an answer and across the owner's awards are refused; an unknown kind is refused", () => {
       expect(issue(buildOf([fighter1([answer("weapon-mastery-1", "Longsword", "Longsword", "Javelin")])]))).toMatchObject({ at: 1 });
-      const fighter4 = classIn(FIGHTER, fighterClass, 4, [answer("weapon-mastery-1", "Longsword", "Javelin", "Greatsword")]);
-      const later = { ...fighter4, origin: { ...fighter4.origin, choices: [...fighter4.origin.choices, answer("weapon-mastery-4", "Greatsword")] } };
+      const first = answer("weapon-mastery-1", "Longsword", "Javelin", "Greatsword");
+      const fighter4 = classIn(FIGHTER, fighterClass, 4, [first]);
+      const later = classIn(FIGHTER, fighterClass, 4, [first, answer("weapon-mastery-4", "Greatsword")]);
       expect(issue(buildOf([later]), buildOf([fighter4]))).toMatchObject({ key: "weapon-mastery-4", at: 0 });
-      const unknown = { ...fighter4, origin: { ...fighter4.origin, choices: [...fighter4.origin.choices, { key: "weapon-mastery-4", selections: [{ key: "weapon:spoon", label: "Spoon" }] }] } };
+      const unknown = classIn(FIGHTER, fighterClass, 4, [first, { key: "weapon-mastery-4", selections: [{ key: "weapon:spoon", label: "Spoon" }] }]);
       expect(issue(buildOf([unknown]), buildOf([fighter4]))).toMatchObject({ key: "weapon-mastery-4", message: "Not one of this choice's values." });
     });
 
