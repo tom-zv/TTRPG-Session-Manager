@@ -1610,6 +1610,52 @@ describe("weapon mastery at its stops (09)", () => {
     expect(view.stored.sheet!.build.training).toEqual(sheet.build.training);
   });
 
+  test("the Weapon Master feat taken at Fighter 4 asks one kind beside its increase; it and the class's award leave out each other's pick", async () => {
+    const user = userEvent.setup();
+    const idOf = ({ id, kind, name, source, origin }: PcCatalogOptionDetail) => ({ id, kind, name, source, origin });
+    const asiFeat = base({ id: 952, kind: "feat", name: "Ability Score Improvement", families: ["G"] });
+    const weaponMaster = base({ id: 953, kind: "feat", name: "Weapon Master", families: ["G"], choices: [
+      { kind: "ability", key: "ability-1", label: "Ability score increase", count: 1, amount: 1, values: [{ value: "str", label: "Strength" }, { value: "dex", label: "Dexterity" }] },
+      award(undefined, 1, "weapon-mastery"),
+    ] });
+    const asiFeature = base({ id: 951, kind: "classFeature", name: "Ability Score Improvement", level: 4, references: [{ relation: "mention", option: idOf(asiFeat) }] });
+    const withAsi = { ...fighter, references: [{ relation: "progression" as const, option: idOf(asiFeature), level: 4 }] };
+    const all = [withAsi, asiFeature, asiFeat, weaponMaster];
+    const catalog = createFakeCatalog({ options: all }).adapter;
+    catalog.useEligible = request => {
+      const rows = all.filter(option => option.kind === "feat" && (!request.ids || request.ids.includes(option.id)));
+      return { status: "ready", retry: () => {}, data: { rows, offset: 0, limit: 25, total: rows.length, unmetHidden: false, unmetIds: [] } };
+    };
+    const { recorder } = renderTrack(withGrantedLevel(brakka(3), 4), catalog, all);
+    const stop = await openOn(user, /^Level 4/, "Level 4");
+    await user.click(within(stop.getByRole("listitem", { name: "Choose a feat" })).getByRole("button", { name: "Change…" }));
+    const picker = within((await stop.findAllByRole("region", { name: "Choose a feat" })).at(-1)!);
+    await user.click(await picker.findByRole("option", { name: /^Weapon Master\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Weapon Master" }));
+    const [classAward, featAward] = await stop.findAllByRole("button", { name: /^Weapon Mastery/ });
+    const panelOf = async (button: HTMLElement) => {
+      await user.click(button);
+      // One workspace is open at a time.
+      return within(stop.getByRole("region", { name: /^(Weapon Mastery|Ability score increase)/ }));
+    };
+    // The feat's pick first: the class's award, asked before it, leaves it out too.
+    let panel = await panelOf(featAward);
+    expect(chips(panel)).toEqual(["Longbow", "Maul", "Handaxe", "Glaive"]);
+    await user.click(panel.getByRole("button", { name: "Glaive" }));
+    panel = await panelOf(classAward);
+    expect(chips(panel)).toEqual(["Longbow", "Maul", "Handaxe"]);
+    await user.click(panel.getByRole("button", { name: "Longbow" }));
+    panel = await panelOf(featAward);
+    // With one to choose, pressing another switches: the class's Longbow is left out.
+    expect(chips(panel)).toEqual(["Maul", "Handaxe", "Glaive"]);
+    await user.click(await panelOf(stop.getByRole("button", { name: /^Ability score increase/ })).then(region => region.getByRole("button", { name: /Strength/ })));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const answers = recorder.saves[0].acquire?.flatMap(request => (request.selections ?? []).map(answer => [request.optionId, answer.key, answer.selections.map(pick => pick.key)]));
+    expect(answers).toEqual(expect.arrayContaining([[fighter.id, "weapon-mastery-4", ["weapon:longbow"]], [weaponMaster.id, "weapon-mastery", ["weapon:glaive"]]]));
+    expect(recorder.saves[0].build.training).toEqual(brakka(3).build.training);
+  });
+
   test("a partial award stays one open row with its pick after a reload, and is finished there", async () => {
     const user = userEvent.setup();
     const sheet = brakka(1);
