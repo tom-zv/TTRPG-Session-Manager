@@ -11,6 +11,7 @@ import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { pcVitalEffects } from "./pcVitals.js";
 import { PC_FEATURE_DICE_MARK, pcFeatureDiceMark } from "./pcFeatureDice.js";
+import { isPcMasteryChoice } from "./pcMastery.js";
 import {
   calculatePcSheet, initialPcPlayState, PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_LIMITS, PC_SKILL_ABILITIES, pcEffectMark, pcWalkingMark,
 } from "./pcSheet.js";
@@ -2084,6 +2085,13 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       continue;
     }
     if (isCastingAbilityChoice(choice)) continue;
+    // A weapon mastery award (design §5) grants nothing: its picks are saved answers, checked by `pcMasteryIssue`, and
+    // never reach the training below. It stays open until it holds as many distinct offered kinds as it asks for.
+    if (isPcMasteryChoice(choice)) {
+      const kinds = new Set(selectionsOf(choice, selections).map(pick => pick.key).filter(key => choice.values.some(value => value.value === key)));
+      if (kinds.size < choice.count) add("training", `choice.${choice.key}`, choice.label, { unticked: "choice", level: choice.level });
+      continue;
+    }
     // A substitute is asked only when the character already had its primary grant before this option gave it.
     const primary = choice.kind === "proficiency" && choice.substituteFor ? substitutePrimary(option, choice.substituteFor) : undefined;
     // A replay of stored answers (`answered`) keeps a substitute already taken after its trigger goes (15-R3). One the

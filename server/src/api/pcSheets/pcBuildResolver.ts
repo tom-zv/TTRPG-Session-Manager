@@ -21,6 +21,7 @@ import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining 
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_SPELL_POOL, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import {
   pcHoldsTraining, pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory,
 } from "shared/domain/encounters/dnd5e/pcTraining.js";
@@ -74,6 +75,8 @@ function typedFallbackIssue(training: { kind: PcTrainingCategory; count: number 
  * (a skill, or a skill's Expertise). Never a label. Lines the owner marked as not its own stand for nothing.
  */
 function answerTraining(answer: PcFeatureChoice, definition: PcCatalogChoice | undefined, origin: PcOrigin): string[] {
+  // A weapon mastery answer's `weapon:` picks never gave training (catalog-effects-gaps 06).
+  if (isPcMasteryChoice(definition)) return [];
   const prior = pcPriorTraining(origin);
   return answer.selections.flatMap(pick => {
     if (/^(resistances|immunities|conditionImmunities|vulnerabilities):/.test(pick.key)) return [];
@@ -1152,7 +1155,39 @@ export class BuildResolver {
     if (ref) sentSubstitutes.forEach(({ answer }) => this.substitutes.set(`${ref} ${answer.key}`, answer));
     // A held fixed grant another owner gives is this owner's second claim: recorded for a later refresh (Q57).
     if (ref) applied.build = pcWithShareMarks(applied.build, ref, option, reclaimed);
+    // Its new mastery picks against every other one the character holds by now, this save's earlier ones included (design §5).
+    if (ref) {
+      await this.refuseMastery(applied.build, candidate => candidate === ref, ({ key, at }) => {
+        const sent = request.selections?.findIndex(choice => choice.key === key) ?? -1;
+        return sent >= 0 ? `${path ? `${path}.` : ""}selections.${sent}.selections.${at}.key` : undefined;
+      });
+    }
     return applied;
+  }
+
+  /**
+   * Refuses the first new mastery pick of the owners `only` names that its award does not offer, that its owner has not
+   * reached (a class's by its own class level, whatever the other classes add) or whose weapon kind another mastery pick
+   * of the character holds (`pcMasteryIssue`, design §5). Every owner is read as the campaign holds it, hidden or not, so
+   * a hidden owner's kind counts without being named. `at` gives the request path of a pick, else its build path is used.
+   */
+  private async refuseMastery(
+    build: PcBuild, only: (ref: PcOriginRef) => boolean, at: (issue: { ref: PcOriginRef; key: string; at: number }) => string | undefined = () => undefined,
+  ): Promise<void> {
+    const ids = pcMasteryOwnerIds(build);
+    if (ids.length === 0) return;
+    const read = await Promise.all(ids.map(async id => [id, await this.ownedDetail(id)] as const));
+    const options = new Map(read.flatMap(([id, detail]) => detail ? [[id, detail] as const] : []));
+    const issue = pcMasteryIssue(build, options, this.stored, only);
+    if (!issue) return;
+    const { ref, key } = issue;
+    const answers = (owner: PcBuildOrigin | undefined) => owner?.catalogId !== undefined ? owner.choices : [];
+    const feature = build.features.findIndex(candidate => `feature:${candidate.id}` === ref);
+    const entry = build.classes.findIndex(candidate => ref === `class:${candidate.id}` || ref === `subclass:${candidate.id}`);
+    const where = feature >= 0 ? { base: `build.features.${feature}.choices`, list: build.features[feature].choices }
+      : entry >= 0 && ref.startsWith("subclass:") ? { base: `build.classes.${entry}.subclass.choices`, list: answers(build.classes[entry].subclass) }
+        : { base: `build.classes.${entry}.origin.choices`, list: answers(build.classes[entry]?.origin) };
+    throw buildIssue(at(issue) ?? `${where.base}.${where.list.findIndex(answer => answer.key === key)}.selections.${issue.at}.key`, issue.message);
   }
 
   /**
@@ -1193,7 +1228,8 @@ export class BuildResolver {
         if (invalid >= 0) throw buildIssue(at(c, invalid), "This spell is not available for this package or level.");
         continue;
       }
-      if (!definition || !TRAINING_CHOICES.includes(definition.kind)) continue;
+      // A mastery pick makes no line: `refuseMastery` judges it.
+      if (!definition || !TRAINING_CHOICES.includes(definition.kind) || isPcMasteryChoice(definition)) continue;
       const accepted = new Set(taken.find(choice => choice.key === answer.key)?.selections.map(pick => pick.key));
       const made = (pick: PcFeatureChoiceSelection) => accepted.has(pick.key) || lines.some(line => line.key.endsWith(`:choice.${answer.key}.${pick.key}`)
         || line.key.endsWith(`:choice.${answer.key}.${pick.key}.expertise`));
@@ -1255,6 +1291,9 @@ export class BuildResolver {
   async settleOwners(state: { build: PcBuild; entity: PcAcquireEntity }): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
     let { build } = state;
     const characterLevel = Math.max(1, pcTotalLevel(build));
+    // Mastery picks an owner holds without an acquisition this save (a feat's answers sent with the build), judged once the
+    // save's acquisitions are in, so a pick of one kind in a request and in the build collide either way (design §5).
+    await this.refuseMastery(build, ref => !this.acquired.has(ref));
     const claimed = await this.claimed();
     for (const { ref, origin, classId, featureId, selections } of pcTrainingOwners(build)) {
       if (origin.catalogId === undefined || this.acquired.has(ref)) continue;

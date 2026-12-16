@@ -131,11 +131,12 @@ export function pcHoldsExpertise(build: PcBuild, category: PcTrainingCategory, k
 
 /**
  * The destination a choice's untyped values write to. A typed value names its own; an older proficiency
- * choice names its kind only in its key or label, and tools are the usual ones.
+ * choice names its kind only in its key or label, and tools are the usual ones. A weapon mastery choice
+ * (`mastery: true`, catalog-effects-gaps 06) has none: its `weapon:` values are answers, never training.
  */
 export function pcLegacyChoiceCategory(choice: PcCatalogChoice): PcTrainingCategory | undefined {
   if (choice.kind === "skill" || choice.kind === "expertise") return "skill";
-  if (choice.kind !== "proficiency") return undefined;
+  if (choice.kind !== "proficiency" || choice.mastery) return undefined;
   const named = /armor|weapon|language|save/i.exec(`${choice.key} ${choice.label}`)?.[0].toLowerCase();
   return (named ?? "tool") as PcTrainingCategory;
 }
