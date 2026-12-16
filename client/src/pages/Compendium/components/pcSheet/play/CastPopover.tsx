@@ -30,7 +30,7 @@ export function castPoolId(spell: PcSpellView) {
 export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   if (!spell.binding) return "No slot left";
   const pool = sheet.calculated.pools.find(entry => entry.id === castPoolId(spell));
-  if (!spell.eligible || !pool) return "Grant unavailable";
+  if (!spell.eligible || !pool || pool.current >= (spell.binding.kind === "resource" ? spell.binding.amount : 1)) return "Grant unavailable";
   if (spell.binding.kind === "resource") return `Needs ${spell.binding.amount} ${pool.label} · ${pool.current} left`;
   return pool.recovery.some(rule => rule.on === "short") ? "Spent · short or long rest" : "Spent · long rest";
 }
@@ -41,7 +41,7 @@ export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
  */
 export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId: PcSpellId): PcCastChoice[] {
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
-  if (!spell) return [];
+  if (!spell || (spell.binding && (!spell.eligible || !spell.rights))) return [];
   const pools = sheet.calculated.pools;
   const poolId = castPoolId(spell);
   const resource = spell.binding?.kind === "resource" ? spell.binding : undefined;
@@ -55,6 +55,11 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
   ];
   const expected = { build: sheet.revisions.build, play: sheet.revisions.play };
   return candidates.flatMap(({ payment, label }) => {
+    if (spell.binding && spell.rights) {
+      if (payment.kind === "slot" && !spell.rights.withSlot) return [];
+      if (payment.kind === "ritual" && !spell.rights.ritual) return [];
+      if (payment.kind === "atWill" && !spell.rights.atWill) return [];
+    }
     const result = applyPcSheetCommand(sheet, { kind: "cast", sourceId, spellId, payment, expected });
     if (!result.ok || !result.cast) return [];
     const pool = "poolId" in payment ? pools.find(entry => entry.id === payment.poolId) : undefined;
@@ -64,7 +69,7 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
     return [{
       payment,
       castLevel: result.cast.castLevel,
-      label: payment.kind === "resource" ? `${resource?.amount} ${pool?.label}` : recharge ? `Free use · ${pool?.label}` : pool?.label ?? label,
+      label: payment.kind === "resource" ? `${pool?.label} × ${resource?.amount}` : recharge ? `Free use · ${pool?.label}` : pool?.label ?? label,
       remaining: pool ? `${pool.current} of ${pool.capacity} left${recharge}` : undefined,
     }];
   });

@@ -189,7 +189,7 @@ function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
       {spell.level > 0 && (
         <div className={styles.actionSide}>
           {pool && pool.current > 0 && payable && <span className={styles.actionMeta}>
-            {spell.binding?.kind === "resource" ? `${spell.binding.amount} ${pool.label} · ${pool.current} left` : `${pool.current} free`}
+            {spell.binding?.kind === "resource" ? `${pool.label} × ${spell.binding.amount} · ${pool.current} left` : `${pool.current} free`}
           </span>}
           {!payable && <span className={styles.muted}>{castUnavailable(sheet, spell)}</span>}
           <Button

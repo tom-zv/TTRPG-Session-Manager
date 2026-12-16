@@ -1,6 +1,8 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
+import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
+import { predictSheet } from "../predictSheet.js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcBuild, PcAttackId, PcSheet, PcSpell, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -803,4 +805,117 @@ test("clearing the lineage removes its results from an open class search", async
   expect(screen.getByRole("option", { name: /Shield/ })).toBeVisible();
   expect(screen.queryByRole("option", { name: /Misty Step/ })).toBeNull();
   expect(catalog.calls.spellSearches.at(-1)?.listOwners).toEqual([{ kind: "class", optionId: RUNE_IDS.runeguard, classLevel: 3 }]);
+});
+
+describe("Casting from a protected grant", () => {
+  test.each([
+    ["shadow", "Sorcery Points × 3", "6 of 6 left"],
+    ["monk", "Focus Points × 1", "3 of 3 left"],
+  ] as const)("%s shows the full price and sends only the resource identity", async (key, price, balance) => {
+    const user = userEvent.setup();
+    const sheet = pcCastingFixture(key);
+    const { recorder } = renderSpells(sheet);
+    const spell = sheet.calculated.spells[0];
+    const trigger = screen.getByRole("button", { name: `Cast ${spell.name}` });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const choices = castChoices(screen.getByRole("dialog"));
+    expect(choices).toHaveLength(1);
+    expect(choices[0]).toHaveFocus();
+    expect(choices[0]).toHaveTextContent(price);
+    expect(choices[0]).toHaveTextContent(balance);
+    await user.keyboard("{Enter}");
+    expect(recorder.runs).toEqual([{
+      kind: "cast", sourceId: spell.sourceId, spellId: spell.id, payment: { kind: "resource", poolId: "points" },
+      expected: { build: sheet.revisions.build, play: sheet.revisions.play },
+    }]);
+    expect(trigger).toHaveFocus();
+  });
+
+  test("two points cannot pay three, even with slots available", () => {
+    const sheet = pcCastingFixture("shadow");
+    renderSpells(reprojectSheet(sheet, { play: { ...sheet.play, spent: { [sheet.calculated.spells[0].rights!.poolId!]: 4 } } }));
+    expect(screen.getByText(/Needs 3 Sorcery Points.*2 left/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Cast Summon Beast/ })).toBeNull();
+  });
+
+  test("Guardian's Augury cannot use ritual and exhausts Clairvoyance too", async () => {
+    const user = userEvent.setup();
+    const sheet = pcCastingFixture("guardian");
+    const { recorder } = renderSpells(sheet);
+    expect(screen.getByRole("button", { name: "Cast Clairvoyance" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Cast Augury" }));
+    const choices = castChoices(screen.getByRole("dialog"));
+    expect(choices).toHaveLength(1);
+    expect(choices[0]).toHaveTextContent(/1 of 1 left.*short or long rest/);
+    await user.click(choices[0]);
+    expect(recorder.runs[0]).toMatchObject({ payment: { kind: "freeUse", poolId: sheet.calculated.spells[0].rights!.poolId } });
+    expect(screen.getAllByText(/Spent.*short or long rest/)).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Cast Clairvoyance" })).toBeNull();
+  });
+
+  test.each([
+    ["wild", "Cast Beast Sense as ritual", ["Ritual, no slot"], 0, { kind: "ritual" }],
+    ["chain", "Cast Find Familiar", ["Magic action, no slot", "Ritual, no slot"], 0, { kind: "atWill" }],
+    ["chain", "Cast Find Familiar", ["Magic action, no slot", "Ritual, no slot"], 1, { kind: "ritual" }],
+  ] as const)("%s offers only its printed modes and pays choice $3", async (key, name, labels, index, payment) => {
+    const user = userEvent.setup();
+    const { recorder } = renderSpells(pcCastingFixture(key));
+    await user.click(screen.getByRole("button", { name }));
+    const choices = castChoices(screen.getByRole("dialog"));
+    expect(choices.map(button => button.textContent?.trim())).toEqual(labels);
+    await user.click(choices[index]);
+    expect(recorder.runs).toEqual([expect.objectContaining({ payment })]);
+  });
+
+  test("Forest Gnome can choose ritual, free use, a slot or an upcast independently", async () => {
+    const user = userEvent.setup();
+    const sheet = pcCastingFixture("gnome");
+    const { recorder } = renderSpells(sheet);
+    for (const [index, label] of [/Ritual/, /Free use/, /Level 1 slot/, /Level 2 slot/].entries()) {
+      await user.click(screen.getByRole("button", { name: "Cast Speak with Animals" }));
+      const choices = castChoices(screen.getByRole("dialog"));
+      expect(choices).toHaveLength(4);
+      expect(choices[index]).toHaveTextContent(label);
+      await user.click(choices[index]);
+    }
+    expect(recorder.runs.map(command => command.kind === "cast" && command.payment)).toEqual([
+      { kind: "ritual" }, { kind: "freeUse", poolId: sheet.calculated.spells[0].rights!.poolId },
+      { kind: "slot", poolId: "slot:1" }, { kind: "slot", poolId: "slot:2" },
+    ]);
+  });
+
+  test("prediction retains only projected rights when the granting catalog link is hidden", () => {
+    const sheet = pcCastingFixture("monk");
+    sheet.build.features[0].source = { name: "Shadow Arts" };
+    sheet.build.spellSources[0].origin = { name: "Shadow Arts" };
+    const spell = sheet.calculated.spells[0];
+    const poolId = spell.rights!.poolId!;
+    const predicted = predictSheet(sheet, [{ build: () => ({
+      kind: "correctPool", poolId, amount: 2,
+      expected: { build: sheet.revisions.build, play: sheet.revisions.play },
+    }) }]);
+    expect(predicted.calculated.pools.find(pool => pool.id === poolId)?.current).toBe(2);
+    expect(predicted.calculated.spells[0]).toMatchObject({ eligible: true, rights: spell.rights });
+    expect(predicted.build.features[0].source).toEqual({ name: "Shadow Arts" });
+  });
+});
+
+test("saving an independent copy leaves the granted spell and its payment intact", async () => {
+  const user = userEvent.setup();
+  const sheet = pcCastingFixture("monk");
+  sheet.build.levels = [1, 2, 3].map(level => ({ level, classId: sheet.build.classes[0].id, spells: [] }));
+  const { recorder } = renderSpells(sheet);
+  await user.click(screen.getByRole("button", { name: "Edit spells" }));
+  const editor = within(screen.getByRole("region", { name: "Edit spell list" }));
+  expect(editor.queryByRole("button", { name: "Edit Darkness" })).toBeNull();
+  await user.click(editor.getByRole("button", { name: "Add custom spell to Shadow Arts" }));
+  await user.type(editor.getByRole("textbox", { name: "Spell name" }), "Darkness");
+  await user.click(editor.getByRole("button", { name: "Add custom spell" }));
+  await user.click(editor.getByRole("button", { name: "Save spell list" }));
+  expect(screen.queryAllByRole("alert").map(entry => entry.textContent)).toEqual([]);
+  const [grant, copy] = recorder.saves[0].build.spellSources[0].spells;
+  expect(grant).toEqual(sheet.build.spellSources[0].spells[0]);
+  expect(copy.name).toBe(grant.name);
+  expect(copy.binding).toBeUndefined();
 });
