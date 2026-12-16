@@ -9,6 +9,9 @@ import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
 import { pcWithReleasedLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { openDecisions } from "../build/buildStatus.js";
 import { acquireItemId, keepRules, lostRules, previewAcquire, withTypedAnswers, type AcquireAnswers } from "./acquireDraft.js";
+import { removeFeature } from "./buildChanges.js";
+import { applyUses, poolSharers } from "./featureUses.js";
+import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 
 const SKILLS = ["arcana", "history", "insight", "stealth"].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
 const skillExpert: PcCatalogOptionDetail = {
@@ -862,4 +865,63 @@ test.each([false, true])("a feat's partial mastery award keeps its held pick as 
     { ticks: {}, choices: { [id]: { "weapon-mastery": { picks, dirty: true } } } }, catalog);
   expect(finished.build.features[0].choices).toEqual([{ key: "weapon-mastery", selections: picks }]);
   expect(finished.build.training).toEqual(build.training);
+});
+
+describe("previewing paid spell awards", () => {
+  const featureId = "gift" as PcFeatureId;
+  const item = { optionId: skillExpert.id, featureId };
+  const preview = (option: PcCatalogOptionDetail, key: string, pick: { key: string; label: string; spellId?: number }) =>
+    previewAcquire({
+      entity: emptyCaster.entity,
+      build: { ...emptyCaster.build, features: [{
+        id: featureId, category: "feat", name: option.name, source: { name: option.name, catalogId: option.id }, choices: [], paragraphs: [],
+      }] },
+    }, [item], { ticks: {}, choices: { [acquireItemId(item)]: { [key]: { picks: [pick], dirty: true } } } },
+    { options: new Map([[option.id, option]]), failed: new Set<number>() });
+  const group = { id: "spells-1", label: "Spell package 1" };
+  const grant = { groupId: group.id, withSlot: true };
+
+  test("Dragonmark sends the chosen line and previews one short-rest allowance that leaves with the feat", () => {
+    const key = "spells-1-prepared-_-rest-1-1";
+    const terms = { kind: "limited", capacity: { kind: "fixed", uses: 1 }, recovery: "short", per: "spell" } as const;
+    const option: PcCatalogOptionDetail = {
+      ...skillExpert, name: "Aberrant Dragonmark", metadata: { spellGroups: [{ ...group, ability: "con" }] },
+      choices: [{ kind: "spell", key, label: "Choose spells", count: 1, filter: { levels: [1], classes: ["Sorcerer"] }, mode: "prepared", spellGrant: { ...grant, terms } }],
+    };
+    const result = preview(option, key, { key: "new-spell-103", label: "Shield", spellId: 103 });
+    expect(result.requests[0].keys).toContain(`${option.id}:spell:choice.${key}.103`);
+    const { spells, pools } = reprojectSheet(emptyCaster, { build: result.build }).calculated;
+    const [pool] = result.build.pools;
+    expect(spells).toMatchObject([{ spellId: 103, prepared: true, ability: "con", binding: { ...terms, poolId: pool.id }, rights: { withSlot: true, poolId: pool.id } }]);
+    expect(pools.find(row => row.id === pool.id)).toMatchObject({ current: 1, recovery: [{ on: "short" }, { on: "long" }] });
+    expect(removeFeature(result.build, featureId)).toMatchObject({ spellSources: [], pools: [] });
+  });
+
+  test("Forest Gnome uses the selected ability for casting and proficiency for its allowance", () => {
+    const key = "spellcasting-ability";
+    const result = preview({
+      ...skillExpert, kind: "lineage", name: "Forest Gnome", metadata: {
+        spellGroups: [{ ...group, abilityChoiceKey: key }],
+        spellSuggestions: [{ name: "Speak with Animals", source: "XPHB", level: 1, mode: "prepared", spellGrant: {
+          ...grant, levelBasis: "characterLevel", terms: { kind: "limited", capacity: { kind: "proficiency" }, recovery: "long", per: "spell" },
+        } }],
+      },
+      choices: [{ kind: "ability", context: "spellcasting", key, label: "Ability", count: 1, values: [{ value: "wis", label: "Wisdom" }] }],
+    }, key, { key: "wis", label: "Wisdom" });
+    const { spells, pools, proficiency } = reprojectSheet(emptyCaster, { build: result.build }).calculated;
+    expect(spells).toMatchObject([{ ability: "wis", prepared: true, rights: { withSlot: true, poolId: result.build.pools[0].id } }]);
+    expect(pools.find(row => row.id === spells[0].rights?.poolId)?.capacity).toBe(proficiency);
+  });
+
+  test("stopping tracking or removing a feature keeps a class pool spent by a spell", () => {
+    const { build } = pcCastingFixture("monk");
+    const [pool] = build.pools;
+    const [feature] = build.features;
+    feature.poolIds = [pool.id];
+    expect(poolSharers(build, pool.id, feature.id)).toEqual([build.spellSources[0].spells[0].name]);
+    expect(applyUses(build, feature.id, pool.id).pools).toEqual([pool]);
+    const removed = removeFeature(build, feature.id);
+    expect(removed.pools).toEqual([pool]);
+    expect(removed.spellSources.flatMap(source => source.spells)).toEqual([]);
+  });
 });

@@ -53,7 +53,7 @@ const withClass = (entry = classOf(), patch: Partial<PcBuild> = {}): PcBuild => 
 function acquire(detail: PcCatalogOptionDetail, build: PcBuild, context: Partial<PcAcquireContext> = {}, include: (key: string) => boolean = () => true) {
   const input = { build, entity, characterLevel: build.classes.reduce((sum, entry) => sum + entry.level, 0), ...context };
   const { lines } = resolveAcquirePlan(detail, input);
-  let next = 0;
+  let next = build.spellSources.reduce((count, source) => count + 1 + source.spells.length, 0);
   return applyAcquireLines(detail, { ...input, entity: input.entity ?? entity }, lines.filter(line => include(line.key)), {
     options: new Map([detail, runes, ward, strike].map(entry => [entry.id, entry])),
     spells: new Map(lines.filter(line => line.kind === "spell").map(line => [line.key, { name: line.label, level: 1, ...(line.apply?.kind === "spell" && line.apply.spell.spellId ? { spellId: line.apply.spell.spellId } : {}) }])),
@@ -3415,5 +3415,62 @@ describe("slot-level grants", () => {
   test("a slot grant's line carries no level, since its rank is not a character level", () => {
     const { lines } = resolveAcquirePlan(gift, { build: held(caster("full", 3)), entity, characterLevel: 3, featureId: feature.id });
     expect(lines.filter(line => line.kind === "spell").map(line => line.level)).toEqual([undefined, undefined]);
+  });
+});
+
+describe("payments on acquired spells", () => {
+  const group = { id: "spells-1", label: "Spells", ability: "wis" } as const;
+  const grant = { groupId: group.id, levelBasis: "classLevel", withSlot: false } as const;
+  const view = (build: PcBuild) => calculatePcSheet(entity, build, initialPcPlayState()).spells;
+
+  test("a noncaster's subclass pays from its own acquired points and loses the spell below the unlock", () => {
+    const monk = option(10, "class", "Monk", { metadata: { resources: [
+      { key: "focus-points", label: "Focus Points", capacity: { kind: "formula", by: "classLevel", factor: 1 }, recovery: [{ on: "short", kind: "all" }] },
+    ] } });
+    const terms = { kind: "resource", resourceKey: "focus-points", amount: 1 } as const;
+    const shadow = option(61, "subclass", "Shadow", { parent: monk, metadata: {
+      spellGroups: [group], spellSuggestions: [{ name: "Darkness", source: "XPHB", level: 3, mode: "innate", spellGrant: { ...grant, terms } }],
+    } });
+    const entry = classOf({ origin: pcBuildOrigin(monk), subclass: pcBuildOrigin(shadow) });
+    const base = acquire(monk, withClass(entry), { classId: ID }).build;
+    const linked = acquire(shadow, base, { classId: ID }).build;
+    const [pool] = base.pools;
+    expect(linked.pools).toEqual([pool]);
+    expect(linked.spellSources[0].classId).toBeUndefined();
+    expect(view(linked)).toMatchObject([{ eligible: true, ability: "wis", binding: { ...terms, classId: ID }, rights: { poolId: pool.id } }]);
+    expect(view(linked)[0].freeUsePoolId).toBeUndefined();
+    const manual = { ...pool, scaling: undefined };
+    expect(view({ ...linked, pools: [manual] })[0].rights?.poolId).toBeUndefined();
+    const lower = { ...linked.classes[0], level: 2 };
+    const undo = pcReconcileSpellGrants(linked, { ...linked, classes: [lower], levels: classRecords(lower) });
+    expect(view(undo)).toEqual([]);
+    expect(reconcilePcPlayState(undo, { ...initialPcPlayState(), spent: { [pool.id]: 2 } }).spent).toEqual({ [pool.id]: 2 });
+    expect(fresh(shadow, undo, { classId: ID }).some(line => line.kind === "spell")).toBe(false);
+  });
+
+  test("Consult the Spirits shares one use per owner through sibling withdrawal and removal", () => {
+    const terms = { kind: "limited", capacity: { kind: "fixed", uses: 1 }, recovery: "short", per: "group", bucketId: "consult-the-spirits" } as const;
+    const guardian = option(62, "subclass", "Spiritual Guardian", { metadata: {
+      spellGroups: [group], spellSuggestions: ["Augury", "Clairvoyance"].map(name =>
+        ({ name, source: "XPHB", level: 10, mode: "innate", spellGrant: { ...grant, terms } })),
+    } });
+    const first = classOf({ level: 10, subclass: pcBuildOrigin(guardian) });
+    const second = { ...first, id: "other" as PcClassId };
+    const one = acquire(guardian, withClass(first, { classes: [first, second] }), { classId: ID }).build;
+    const both = acquire(guardian, one, { classId: second.id }).build;
+    const [pool, other] = both.pools;
+    expect(pool.id).not.toBe(other.id);
+    expect(view(both).map(spell => spell.rights?.poolId)).toEqual([pool.id, pool.id, other.id, other.id]);
+    const held = view(both)[1].id;
+    const spent = { ...initialPcPlayState(), spent: { [pool.id]: 1, [other.id]: 1 } };
+    const refreshed = refreshPcOrigin(both, `subclass:${ID}`, {
+      ...guardian, revision: 2, metadata: { ...guardian.metadata, spellSuggestions: guardian.metadata.spellSuggestions!.slice(1) },
+    })!;
+    expect(view(refreshed).map(spell => spell.id)).toEqual([held, ...view(both).slice(2).map(spell => spell.id)]);
+    expect(view(refreshed)[0]).toMatchObject({ binding: { ...terms, poolId: pool.id, withSlot: false }, rights: { ritual: false } });
+    expect(reconcilePcPlayState(refreshed, spent).spent).toEqual(spent.spent);
+    const removed = pcReconcileSpellGrants(refreshed, { ...refreshed, classes: refreshed.classes.slice(1) });
+    expect(removed.pools).toEqual([other]);
+    expect(reconcilePcPlayState(removed, spent).spent).toEqual({ [other.id]: 1 });
   });
 });

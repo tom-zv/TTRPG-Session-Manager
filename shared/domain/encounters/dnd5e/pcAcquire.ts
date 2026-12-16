@@ -6,7 +6,7 @@ import type {
   PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcPoolId, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcFixedSpell, pcSlotRank, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
+import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcFixedSpell, pcSlotRank, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcSpellResourcePool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { pcVitalEffects } from "./pcVitals.js";
@@ -471,8 +471,10 @@ const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
  * Costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04) count only
  * toward one class, so they need an unambiguous owner.
  */
-const followsOneClass = ({ metadata }: PcCatalogOptionDetail) =>
-  !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length;
+const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
+  metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
+  || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
+  || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length;
 
 /** The class a class option belongs to: the one named, else the one that links its parent. */
 function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcClass | undefined {
@@ -540,6 +542,7 @@ export function pcChoiceBranch(option: PcCatalogOptionDetail, choice: PcCatalogC
 function spellOffered(option: PcCatalogOptionDetail, offer: SpellOffer, selected: ReadonlyMap<string, string>, context: PcAcquireContext, limit: number) {
   const group = spellGroup(option, offer);
   if (offer.mode === "expanded" || (offer.spellGrant && (!group || !inSelected(selected)(group)))) return false;
+  if (offer.spellGrant?.terms?.kind === "resource" && !owningClass(option, context)) return false;
   const basis = offer.spellGrant?.levelBasis;
   const level = basis === "classLevel" ? context.classLevel ?? owningClass(option, context)?.level ?? 0
     : basis === "characterLevel" ? context.characterLevel : basis === "slotLevel" ? pcSlotRank(context.build.classes) : limit;
@@ -2553,6 +2556,22 @@ function grantedSpell(spell: Omit<PcSpell, "availability">, offer: PcGrantSpell,
   };
 }
 
+/** Set the payment on a fresh local copy, both for a confirmed line and for explicit refresh. */
+function bindSpell(
+  build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, spell: PcSpell, line: string, offer: PcGrantSpell, entry?: PcClass,
+): PcBuild {
+  const terms = offer.spellGrant?.terms;
+  const pool = pcSpellPool(owner, pcCatalogOrigin(option), spell, line, offer);
+  if (pool) {
+    spell.freeUsePoolId = pool.id;
+    if (terms?.kind === "limited") spell.binding = { ...terms, poolId: pool.id, withSlot: spell.withSlot === true };
+    return pcWithSpellPool(build, pool);
+  }
+  if (terms?.kind === "resource" && entry) spell.binding = { ...terms, classId: entry.id };
+  if (terms?.kind === "ritual" || terms?.kind === "chain") spell.binding = terms;
+  return build;
+}
+
 /** The catalog data a plan line names but does not hold. */
 export interface PcAcquireData {
   /** The server records who awarded the actual copy, never a preview's temporary ID. */
@@ -2740,11 +2759,7 @@ export function applyAcquireLines(
         const line = book ? "book" : spellLine(key, apply.spell);
         const copy = { ...spell, id: data.newId("spell") as PcSpellId };
         const added: PcSpell = book ? { ...copy, availability: "preparable", inSpellbook: true } : grantedSpell(copy, apply.spell, source, entry);
-        const pool = pcSpellPool(owner, pcCatalogOrigin(option), added, line, apply.spell);
-        if (pool) {
-          build = pcWithSpellPool(build, pool);
-          added.freeUsePoolId = pool.id;
-        }
+        build = bindSpell(build, owner, option, added, line, apply.spell, entry);
         const basis = apply.spell.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
         const mark = pcSpellMark(added.id, line, apply.spell.level, basis, apply.spell.choice, apply.spell.branch);
         build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...origin.applied ?? [], mark] }));
@@ -2892,12 +2907,9 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
       delete copy.freeUsePoolId;
       delete copy.withSlot;
       delete copy.ability;
+      delete copy.binding;
       const refreshed = grantedSpell(copy, offer, source, entry);
-      const pool = pcSpellPool(ref, pcCatalogOrigin(option), refreshed, mark.line, offer);
-      if (pool) {
-        next = pcWithSpellPool(next, pool);
-        refreshed.freeUsePoolId = pool.id;
-      }
+      next = bindSpell(next, ref, option, refreshed, mark.line, offer, entry);
       return refreshed;
     });
     return { ...source, spells, ...(ownSource(option, ref)(source) ? { ability } : {}) };
@@ -2922,7 +2934,7 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
   const pools = build.pools.map(pool => {
     // Refresh a spell allowance with its owning line below. Other copies of this option
     // keep their own payment rules and revision until explicitly refreshed.
-    if (kind === "feature" && pool.id.startsWith(PC_SPELL_POOL)) return pool;
+    if (pool.id.startsWith(PC_SPELL_POOL)) return pool;
     if (pool.source.catalogId !== option.id || (single ? kind !== "pool" || pool.id !== id : !follows(pool.scaling?.classId))) return pool;
     const source = refreshedOrigin(option, pool.source);
     const resource = metadata.resources?.find(entry => entry.key === pool.resourceKey);
@@ -2985,6 +2997,13 @@ function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
     const borrowed = pcCostPools(previous, feature);
     return feature.poolIds?.filter(id => borrowed.has(id)) ?? [];
   }));
+  for (const source of previous.spellSources) {
+    for (const { binding } of source.spells) {
+      if (binding?.kind !== "resource") continue;
+      const pool = pcSpellResourcePool(previous, binding);
+      if (pool) costs.add(pool.id);
+    }
+  }
   const missing = omitted.filter(pool => {
     if (!costs.has(pool.id)) return false;
     const entry = next.classes.find(candidate => candidate.id === pool.scaling?.classId);
@@ -3091,7 +3110,8 @@ export function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
     ...spellSources.flatMap(source => source.spells.flatMap(spell => spell.freeUsePoolId ? [spell.freeUsePoolId] : []))]);
   const borrowed = pcCostPools(build, feature);
   const owned = new Set<string>(feature.poolIds?.filter(id => !borrowed.has(id)) ?? []);
-  return withoutRetiredPools(build, { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) });
+  const next = { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) };
+  return pcReconcileSpellGrants(build, withoutRetiredPools(build, keepConsumedPools(build, next)));
 }
 
 /**
