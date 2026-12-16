@@ -2811,6 +2811,25 @@ describe('catalog counters and recovery', () => {
     return { ...made, monk, strike, sheet, focus: sheet.build.pools[0].id };
   };
 
+  test('refreshing the class replaces saved recovery without replacing the counter or its spend', async () => {
+    const { monk, focus, sheet, command, edit, detail, read } = await monkWithFocus();
+    await command({ kind: 'spendPool', poolId: focus, amount: 1, expected: sheet.revisions }).expect(200);
+    const recovery = [
+      { on: 'short', kind: 'all' }, { on: 'long', kind: 'all' }, { on: 'initiative', kind: 'floor', amount: 4, fromLevel: 15 },
+    ] satisfies PcBuild['pools'][number]['recovery'];
+    await edit(monk.id, { metadata: { ...monk.metadata, resources: [{ ...monk.metadata.resources![0], recovery }] } });
+    const changed = await detail(monk.id);
+    await edit(monk.id, {});
+    expect((await detail(monk.id)).authoring).toEqual(changed.authoring);
+    expect((await read()).build.pools).toEqual(sheet.build.pools);
+    await command({ kind: 'refreshOrigin', originRef: `class:${ID}`, expected: { build: sheet.revisions.build } }).expect(200);
+    const refreshed = await read();
+    expect(refreshed.build.pools).toMatchObject([{ id: focus, recovery }]);
+    expect(refreshed.play.spent).toEqual({ [focus]: 1 });
+    await command({ kind: 'rest', rest: { kind: 'short', completed: true }, expected: refreshed.revisions }).expect(200);
+    expect((await read()).play.spent).toEqual({});
+  });
+
   test('06-R1: Add from Compendium and relinking a feature resolve its costs immediately without a child request', async () => {
     const { create, owner, save, read, sheet, focus } = await monkWithFocus();
     const step = await create({ kind: 'classFeature', name: 'Quick Step', description: 'Pay one Focus.', level: 1,
