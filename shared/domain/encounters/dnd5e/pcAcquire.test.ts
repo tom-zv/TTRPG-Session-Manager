@@ -9,7 +9,7 @@ import {
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
   pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
   pcFeatureChoiceAnswered, pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks, pcWithShareMarks,
-  pcCatalogOrigin, pcOwningClassId, pcWithFeatureMarks, pcWithOptionMarks, pcWithoutLostArmorFormula,
+  pcCatalogOrigin, pcOwningClassId, pcWithFeatureMarks, pcWithOptionMarks, pcWithoutLostArmorFormula, withoutFeature,
 } from "./pcAcquire.js";
 import { pcLegacyChoiceCategory, pcSaveOf, pcTrainingKey, pcTypedFallback } from "./pcTraining.js";
 import { pcMasteryIssue, pcMasteryMark, pcMasteryPicks, pcMasteryTaken, pcWithMasteryMarks } from "./pcMastery.js";
@@ -2971,5 +2971,196 @@ describe("weapon mastery is a saved answer, never training (catalog-effects-gaps
       const unanswered = { ...marked, features: [{ ...marked.features[0], choices: [] }, marked.features[1]] };
       expect(pcWithMasteryMarks(unanswered, catalog).features[0].source).not.toHaveProperty("applied");
     });
+  });
+});
+
+// catalog-resource-costs 02 (design §3): a one-die cost borrows the single Superiority or Psionic Energy Dice pool that a
+// still-held feature grants on the same class instance. Ownership comes from the provider, never from a borrower.
+describe("shared dice owned by a granting feature (catalog-resource-costs 02)", () => {
+  const FIGHTER = "fighter" as PcClassId;
+  const SECOND = "fighter-2" as PcClassId;
+  const ROGUE = "rogue" as PcClassId;
+  const dice = (key: "superiority-dice" | "psionic-energy-dice", label: string): NonNullable<PcCatalogMetadata["resources"]>[number] =>
+    ({ key, label, capacity: { kind: "table", by: "classLevel", table: [0, 0, 4, 4, 4, 4, 5] }, recovery: [{ on: "short", kind: "all" }, { on: "long", kind: "all" }] });
+  const cost = (key: string, amount = 1): PcCatalogMetadata => ({ consumes: [{ resourceKey: key, amount }] });
+  const master = option(871, "subclass", "Battle Master");
+  const psiWarrior = option(881, "subclass", "Psi Warrior");
+  const soulknife = option(891, "subclass", "Soulknife");
+  const superiority = option(872, "subclassFeature", "Combat Superiority", { level: 3, parent: master, metadata: { resources: [dice("superiority-dice", "Superiority Dice")] } });
+  const ambush = option(873, "optionalFeature", "Ambush", { families: ["MV:B"], metadata: cost("superiority-dice") });
+  const trip = option(874, "optionalFeature", "Trip Attack", { families: ["MV:B"], metadata: cost("superiority-dice") });
+  const maneuvers = { kind: "optionalFeature" as const, key: "optionalfeatureProgression-1-3", label: "Maneuvers", count: 3, filter: { families: ["MV:B"] }, level: 3 };
+  const masterWithPicks = { ...master, choices: [maneuvers] };
+  const psionicPower = (id: number, parent: PcCatalogOptionDetail) =>
+    option(id, "subclassFeature", "Psionic Power", { level: 3, parent, metadata: { resources: [dice("psionic-energy-dice", "Psionic Energy Dice")] } });
+  const psiPower = psionicPower(882, psiWarrior);
+  const knifePower = psionicPower(892, soulknife);
+  const field = option(883, "subclassFeature", "Protective Field", { level: 3, parent: psiWarrior, metadata: cost("psionic-energy-dice") });
+  const teleport = option(893, "subclassFeature", "Psychic Teleportation", { level: 3, parent: soulknife, metadata: cost("psionic-energy-dice") });
+
+  const fighterOf = (id: PcClassId, subclass: PcCatalogOptionDetail = master, catalogId = 870): PcClass =>
+    classOf({ id, level: 3, origin: { name: "Fighter", catalogId, choices: [] }, subclass: { name: subclass.name, catalogId: subclass.id, choices: [] } });
+  const builds = (...classes: PcClass[]) => withClass(classes[0], { classes, levels: classRecords(...classes) });
+  const take = (detail: PcCatalogOptionDetail, build: PcBuild, context: Partial<PcAcquireContext> = {}, targets: PcCatalogOptionDetail[] = []) => {
+    const input = { build, entity, characterLevel: build.classes.reduce((sum, entry) => sum + entry.level, 0), ...context };
+    let next = 0;
+    return applyAcquireLines(detail, { ...input, entity }, resolveAcquirePlan(detail, input).lines, {
+      options: new Map([detail, ...targets].map(entry => [entry.id, entry])), spells: new Map(),
+      newId: prefix => `${prefix}-${detail.id}-${build.features.length}-${next += 1}`,
+    }).build;
+  };
+  const named = (build: PcBuild, name: string) => build.features.filter(feature => feature.name === name);
+  const poolOf = (build: PcBuild, classId: PcClassId, key = "superiority-dice") =>
+    build.pools.find(pool => pool.resourceKey === key && pool.scaling?.classId === classId)!;
+  const pick = (target: PcCatalogOptionDetail) => ({ key: `new-${target.id}`, label: target.name, catalogId: target.id });
+  /** Battle Master's confirmed maneuver picks, applied as Build's preview and the server do. */
+  const pickManeuvers = (build: PcBuild, classId: PcClassId, ...targets: PcCatalogOptionDetail[]) =>
+    take(masterWithPicks, build, { classId, selections: [{ key: maneuvers.key, selections: targets.map(pick) }] }, targets);
+
+  test("a confirmed Battle Master pick is a real held feature on its class that borrows the Combat Superiority pool, in either order", () => {
+    const base = builds(fighterOf(FIGHTER));
+    const providerFirst = pickManeuvers(take(superiority, base, { classId: FIGHTER }), FIGHTER, ambush, trip);
+    const pool = poolOf(providerFirst, FIGHTER);
+    expect(named(providerFirst, "Combat Superiority")).toEqual([expect.objectContaining({ classId: FIGHTER, poolIds: [pool.id] })]);
+    for (const name of ["Ambush", "Trip Attack"]) {
+      expect(named(providerFirst, name)).toEqual([expect.objectContaining({
+        classId: FIGHTER, from: { ref: `subclass:${FIGHTER}`, choice: maneuvers.key }, poolIds: [pool.id],
+        source: expect.objectContaining({ applied: ["consumes.superiority-dice"] }),
+      })]);
+    }
+    // Picks confirmed before the provider link when the pool arrives.
+    const picksFirst = pickManeuvers(base, FIGHTER, ambush);
+    expect(named(picksFirst, "Ambush")[0].poolIds).toBeUndefined();
+    const later = take(superiority, picksFirst, { classId: FIGHTER });
+    expect(named(later, "Ambush")[0].poolIds).toEqual([poolOf(later, FIGHTER).id]);
+    // One pool for the owner and both consumers.
+    expect(later.pools).toHaveLength(1);
+  });
+
+  test("only a one-die cost of the shared dice is recorded; other keys keep their amounts; forged marks are replaced", () => {
+    const marks = (detail: PcCatalogOptionDetail, applied?: string[]) => pcWithFeatureMarks({ ...pcCatalogOrigin(detail), ...applied ? { applied } : {} }, detail).applied ?? [];
+    expect(marks(option(1, "optionalFeature", "Costly", { metadata: cost("superiority-dice", 2) }))).toEqual([]);
+    expect(marks(option(1, "subclassFeature", "Bastion", { parent: psiWarrior, metadata: cost("psionic-energy-dice", 3) }))).toEqual([]);
+    expect(marks(option(1, "optionalFeature", "Flurry", { metadata: cost("focus", 2) }))).toEqual(["consumes.focus"]);
+    expect(marks(field)).toEqual(["consumes.psionic-energy-dice", `subclass.${psiWarrior.id}`]);
+    expect(marks(psiPower)).toEqual([`subclass.${psiWarrior.id}`]);
+    // Only the subclass's own shared dice are bound: a maneuver and a parented feature of another key are not.
+    expect(marks(ambush)).toEqual(["consumes.superiority-dice"]);
+    expect(marks(option(1, "subclassFeature", "Rune", { parent: psiWarrior, metadata: cost("runes") }))).toEqual(["consumes.runes"]);
+    expect(marks(ambush, ["consumes.focus", "subclass.999", "unlinked.focus"])).toEqual(["unlinked.focus", "consumes.superiority-dice"]);
+  });
+
+  test("two identical Fighter instances, a feature on another class and one without a class never borrow across owners", () => {
+    let build = builds(fighterOf(FIGHTER), fighterOf(SECOND), classOf({ id: ROGUE, origin: { name: "Rogue", catalogId: 895, choices: [] } }));
+    build = take(superiority, take(superiority, build, { classId: FIGHTER }), { classId: SECOND });
+    const [first, second] = [poolOf(build, FIGHTER), poolOf(build, SECOND)];
+    expect(first.id).not.toBe(second.id);
+    build = pickManeuvers(build, SECOND, ambush);
+    expect(named(build, "Ambush")).toEqual([expect.objectContaining({ classId: SECOND, poolIds: [second.id] })]);
+    // Trip Attack following the Rogue, and one added without a class (no parent to infer one from), stay manual.
+    expect(pcOwningClassId(trip, build)).toBeUndefined();
+    const onRogue = take(trip, build, { classId: ROGUE });
+    expect(named(onRogue, "Trip Attack")[0]).toMatchObject({ classId: ROGUE });
+    expect(named(onRogue, "Trip Attack")[0].poolIds ?? []).toEqual([]);
+    const loose = take(trip, build);
+    expect(named(loose, "Trip Attack")[0].classId).toBeUndefined();
+    expect(named(loose, "Trip Attack")[0].poolIds ?? []).toEqual([]);
+  });
+
+  test("Psi consumers pay only from their own subclass's Psionic Power; a wrong parent or a misplaced provider never links", () => {
+    let build = builds(fighterOf(FIGHTER, psiWarrior), classOf({ id: ROGUE, level: 3, origin: { name: "Rogue", catalogId: 895, choices: [] },
+      subclass: { name: soulknife.name, catalogId: soulknife.id, choices: [] } }));
+    build = take(knifePower, take(psiPower, build, { classId: FIGHTER }), { classId: ROGUE });
+    const [psi, knife] = [poolOf(build, FIGHTER, "psionic-energy-dice"), poolOf(build, ROGUE, "psionic-energy-dice")];
+    expect(named(take(field, build, { classId: FIGHTER }), "Protective Field")[0].poolIds).toEqual([psi.id]);
+    expect(named(take(teleport, build, { classId: ROGUE }), "Psychic Teleportation")[0].poolIds).toEqual([knife.id]);
+    // Protective Field following the Soulknife Rogue has the wrong parent.
+    const wrong = named(take(field, build, { classId: ROGUE }), "Protective Field")[0];
+    expect(wrong).toMatchObject({ classId: ROGUE });
+    expect(wrong.poolIds ?? []).toEqual([]);
+    // A Psi Warrior's Psionic Power held on the Rogue provides nothing there, even to an unbound homebrew consumer.
+    const misplaced = take(psiPower, builds(classOf({ id: ROGUE, level: 3, origin: { name: "Rogue", catalogId: 895, choices: [] },
+      subclass: { name: soulknife.name, catalogId: soulknife.id, choices: [] } })), { classId: ROGUE });
+    const homebrew = option(899, "optionalFeature", "Mind Spark", { metadata: cost("psionic-energy-dice") });
+    expect(named(take(homebrew, misplaced, { classId: ROGUE }), "Mind Spark")[0].poolIds ?? []).toEqual([]);
+    // A subclass change drops the bound link.
+    const changed = detachRemovedClasses(build, { ...take(field, build, { classId: FIGHTER }), classes: build.classes.map(entry => entry.id === FIGHTER
+      ? { ...entry, subclass: { name: master.name, catalogId: master.id, choices: [] } } : entry) }, entity);
+    expect(named(changed, "Protective Field")[0].poolIds ?? []).toEqual([]);
+  });
+
+  test("two providers on one class suppress the automatic link until resolved; a player's own link stays", () => {
+    const linked = pickManeuvers(take(superiority, builds(fighterOf(FIGHTER)), { classId: FIGHTER }), FIGHTER, ambush);
+    const pool = poolOf(linked, FIGHTER);
+    const own: PcFeature["poolIds"] = ["own" as PcManualPoolId];
+    const withOwn = { ...linked, pools: [...linked.pools, { id: "own" as PcManualPoolId, label: "Own", capacity: 2, source: { name: "Own" }, recovery: [] }],
+      features: linked.features.map(feature => feature.name === "Ambush" ? { ...feature, poolIds: [pool.id, ...own] } : feature) };
+    // A second provider of the same option (a homebrew copy) on the same Fighter.
+    const doubled = take({ ...superiority, id: 879, name: "Combat Superiority II" }, withOwn, { classId: FIGHTER });
+    expect(doubled.pools.filter(entry => entry.resourceKey === "superiority-dice")).toHaveLength(2);
+    expect(named(doubled, "Ambush")[0].poolIds).toEqual(own);
+    expect(named(doubled, "Ambush")[0].source.applied).toEqual(["consumes.superiority-dice"]);
+    // Resolving it (removing the copy and its pool) links the remaining provider again.
+    const copy = named(doubled, "Combat Superiority II")[0];
+    const resolved = detachRemovedClasses(doubled, withoutFeature(doubled, copy.id), entity);
+    expect(named(resolved, "Ambush")[0].poolIds).toEqual([...own, pool.id]);
+  });
+
+  test("removing the provider retires its pool and every borrower's link, by Undo's removal and by a save; Undo of that restores a fresh link", () => {
+    const linked = pickManeuvers(take(superiority, builds(fighterOf(FIGHTER)), { classId: FIGHTER }), FIGHTER, ambush, trip);
+    const provider = named(linked, "Combat Superiority")[0];
+    const pool = poolOf(linked, FIGHTER);
+    const removed = withoutFeature(linked, provider.id);
+    expect(removed.pools).toEqual([]);
+    expect(removed.features.map(feature => feature.poolIds ?? [])).toEqual([[], []]);
+    // A save that omits the provider but keeps its pool (the borrowers still point at it) retires both.
+    const saved = detachRemovedClasses(linked, { ...linked, features: linked.features.filter(feature => feature.id !== provider.id) }, entity);
+    expect(saved.pools).toEqual([]);
+    expect(saved.features.map(feature => feature.poolIds ?? [])).toEqual([[], []]);
+    // Removing the last borrower keeps the provider's pool; a save omitting it restores it while the provider holds.
+    const lastBorrower = detachRemovedClasses(linked, { ...withoutFeature(linked, named(linked, "Ambush")[0].id), pools: [] }, entity);
+    expect(lastBorrower.pools).toEqual([pool]);
+    expect(named(lastBorrower, "Trip Attack")[0].poolIds).toEqual([pool.id]);
+    // The provider restored with a new pool ID links both consumers again (neither was unlinked).
+    const restored = take(superiority, saved, { classId: FIGHTER });
+    const again = poolOf(restored, FIGHTER);
+    expect(again.id).not.toBe(pool.id);
+    expect(restored.features.filter(feature => feature.name !== "Combat Superiority").map(feature => feature.poolIds)).toEqual([[again.id], [again.id]]);
+  });
+
+  test("an explicit unlink survives refresh, provider replacement and save; a detached manual pool keeps its link; reacquiring starts fresh", () => {
+    const linked = pickManeuvers(take(superiority, builds(fighterOf(FIGHTER)), { classId: FIGHTER }), FIGHTER, ambush, trip);
+    const pool = poolOf(linked, FIGHTER);
+    const ambushId = named(linked, "Ambush")[0].id;
+    const untracked = detachRemovedClasses(linked, { ...linked, features: linked.features.map(feature => feature.id === ambushId ? { ...feature, poolIds: [] } : feature) }, entity);
+    expect(named(untracked, "Ambush")[0].source.applied).toEqual(["consumes.superiority-dice", "unlinked.superiority-dice"]);
+    // Unchanged save, refresh of the consumer and of the provider, level up.
+    const kept = detachRemovedClasses(untracked, untracked, entity);
+    expect(kept).toEqual(untracked);
+    const refreshed = refreshPcOrigin(refreshPcOrigin(kept, `feature:${ambushId}`, ambush)!, `feature:${named(kept, "Combat Superiority")[0].id}`, superiority)!;
+    expect(named(refreshed, "Ambush")[0].poolIds).toEqual([]);
+    expect(named(refreshed, "Trip Attack")[0].poolIds).toEqual([pool.id]);
+    // Provider removed and restored under a new pool ID: Ambush stays unlinked, Trip Attack relinks.
+    const replaced = take(superiority, withoutFeature(refreshed, named(refreshed, "Combat Superiority")[0].id), { classId: FIGHTER });
+    const again = poolOf(replaced, FIGHTER);
+    expect(named(replaced, "Ambush")[0].poolIds).toEqual([]);
+    expect(named(replaced, "Trip Attack")[0].poolIds).toEqual([again.id]);
+    // Removing and reacquiring Ambush is a fresh link.
+    const reacquired = pickManeuvers({ ...withoutFeature(replaced, ambushId), classes: replaced.classes.map(entry => ({ ...entry, subclass: { ...entry.subclass!, choices: [] } })) }, FIGHTER, ambush);
+    expect(named(reacquired, "Ambush").map(feature => feature.poolIds)).toEqual([[again.id]]);
+    // Made manual by the player, the provider's pool keeps the links it had, and no new consumer links it automatically.
+    const manual = { ...again, capacity: 4, scaling: undefined };
+    const detached = detachRemovedClasses(reacquired, { ...reacquired, pools: [manual] }, entity);
+    expect(named(detached, "Trip Attack")[0].poolIds).toEqual([again.id]);
+    expect(named(take(option(875, "optionalFeature", "Riposte", { metadata: cost("superiority-dice") }), detached, { classId: FIGHTER }), "Riposte")[0].poolIds ?? []).toEqual([]);
+  });
+
+  test("a maneuver stored before the link existed links on refresh and on a save, never as an explicit unlink", () => {
+    const provider = take(superiority, builds(fighterOf(FIGHTER)), { classId: FIGHTER });
+    const stored: PcBuild = { ...provider, features: [...provider.features, { id: "feature-old" as PcFeatureId, name: "Ambush", category: "class", classId: FIGHTER,
+      source: pcWithFeatureMarks(pcCatalogOrigin(ambush), ambush), choices: [], paragraphs: [], poolIds: [] }] };
+    const pool = poolOf(stored, FIGHTER);
+    expect(named(refreshPcOrigin(stored, "feature:feature-old", ambush)!, "Ambush")[0]).toMatchObject({ poolIds: [pool.id], source: { applied: ["consumes.superiority-dice"] } });
+    expect(named(detachRemovedClasses(stored, stored, entity), "Ambush")[0]).toMatchObject({ poolIds: [pool.id], source: { applied: ["consumes.superiority-dice"] } });
   });
 });

@@ -212,15 +212,59 @@ const ANY_ENTITY: Parameters<typeof calculatePcSheet>[0] = { ac: 10, abilityScor
 // so a pool confirmed after the feature can still be linked, without matching display names.
 const CONSUMES = "consumes.";
 const UNLINKED = "unlinked.";
+/**
+ * The reviewed shared dice (catalog-resource-costs D1, D2): a cost links them only at one die, and a holder whose option
+ * belongs to a subclass (`PC_SUBCLASS_MARK`) pays or provides them only on a class of that subclass.
+ */
+const SHARED_DICE: ReadonlySet<string> = new Set(["superiority-dice", "psionic-energy-dice"]);
+/** Server-owned on a feature whose option is a subclass's and pays or provides shared dice: `subclass.<catalogId>`. */
+export const PC_SUBCLASS_MARK = "subclass.";
+
 export function pcWithFeatureMarks(origin: PcOrigin, detail: PcCatalogOptionDetail): PcOrigin {
   const source = pcWithOptionMarks(origin, detail);
-  const kept = (source.applied ?? []).filter(mark => !mark.startsWith(CONSUMES));
-  const costs = detail.metadata.consumes ?? [];
-  if (!costs.length && kept.length === (source.applied ?? []).length) return source;
-  return { ...source, applied: [...kept, ...costs.map(cost => CONSUMES + cost.resourceKey)] };
+  const before = source.applied ?? [];
+  const kept = before.filter(mark => !mark.startsWith(CONSUMES) && !mark.startsWith(PC_SUBCLASS_MARK));
+  // A larger or variable payment of shared dice is never recorded, so it cannot link a one-die spend.
+  const costs = (detail.metadata.consumes ?? []).filter(cost => !SHARED_DICE.has(cost.resourceKey) || cost.amount === 1);
+  const shared = costs.some(cost => SHARED_DICE.has(cost.resourceKey)) || (detail.metadata.resources ?? []).some(resource => SHARED_DICE.has(resource.key));
+  const parent = detail.parent?.kind === "subclass" && shared ? [PC_SUBCLASS_MARK + detail.parent.id] : [];
+  const applied = [...kept, ...costs.map(cost => CONSUMES + cost.resourceKey), ...parent];
+  if (applied.length === before.length && applied.every((mark, index) => mark === before[index])) return source;
+  return { ...source, applied };
 }
 
-/** Pool ID to resource key for costs borrowed from a class or species. */
+/** The subclass a feature's option belongs to, when it pays or provides shared dice. */
+function boundSubclass(feature: PcFeature): number | undefined {
+  const mark = feature.source.applied?.find(entry => entry.startsWith(PC_SUBCLASS_MARK));
+  const id = mark === undefined ? NaN : Number(mark.slice(PC_SUBCLASS_MARK.length));
+  return Number.isInteger(id) && id > 0 ? id : undefined;
+}
+
+/** A feature bound to a subclass is held on a class of that subclass. Shared dice only. */
+const fitsSubclass = (feature: PcFeature, entry: PcClass, key: string | undefined) => {
+  const bound = key !== undefined && SHARED_DICE.has(key) ? boundSubclass(feature) : undefined;
+  return bound === undefined || entry.subclass?.catalogId === bound;
+};
+
+/**
+ * The held features on this class instance that grant a catalog pool of their own option (Combat Superiority's
+ * Superiority Dice). A borrower never counts: its option is not the pool's.
+ */
+const poolProviders = (build: PcBuild, entry: PcClass, pool: PcPoolDefinition, except?: PcFeatureId) =>
+  build.features.filter(feature => feature.id !== except && feature.classId === entry.id && feature.source.catalogId !== undefined
+    && feature.source.catalogId === pool.source.catalogId && fitsSubclass(feature, entry, pool.resourceKey));
+
+/**
+ * Whether a keyed catalog pool belongs to this class instance: its class, its subclass, or a still-held feature on it
+ * whose option grants the pool. A manual (detached) pool or one whose granting feature went never does.
+ */
+function ownedByClass(build: PcBuild, entry: PcClass, pool: PcPoolDefinition, except?: PcFeatureId): boolean {
+  if (pool.source.catalogId === undefined || pool.scaling?.classId !== entry.id) return false;
+  if (pool.source.catalogId === entry.origin.catalogId || pool.source.catalogId === entry.subclass?.catalogId) return true;
+  return poolProviders(build, entry, pool, except).length > 0;
+}
+
+/** Pool ID to resource key for costs borrowed from a class, its subclass, a feature granted on that class, or a species. */
 export function pcCostPools(build: PcBuild, feature: PcFeature): Map<PcPoolId, string> {
   const entry = feature.classId && build.classes.find(candidate => candidate.id === feature.classId);
   const species = feature.category === "species" && build.species?.catalogId;
@@ -232,9 +276,10 @@ export function pcCostPools(build: PcBuild, feature: PcFeature): Map<PcPoolId, s
       ids.set(`arcane-recovery:${entry.id}`, key);
       continue;
     }
+    if (entry && !fitsSubclass(feature, entry, key)) continue;
+    // Exactly one candidate within the owner: two providers on one class wait until the player resolves them.
     const matches = build.pools.filter(pool => pool.resourceKey === key && pool.source.catalogId !== undefined
-      && (entry ? pool.scaling?.classId === entry.id && (pool.source.catalogId === entry.origin.catalogId || pool.source.catalogId === entry.subclass?.catalogId)
-        : species === pool.source.catalogId));
+      && (entry ? ownedByClass(build, entry, pool, feature.id) : species === pool.source.catalogId));
     if (matches.length === 1) ids.set(matches[0].id, key);
   }
   return ids;
@@ -243,7 +288,8 @@ export function pcCostPools(build: PcBuild, feature: PcFeature): Map<PcPoolId, s
 /**
  * A first match links automatically, even when the pool is confirmed after the feature.
  * Remember an explicit unlink by resource key so it also survives a pool going away and returning.
- * A new feature or catalog link starts with its own marks.
+ * A new feature or catalog link starts with its own marks. Only a link the feature held before and lost now is an
+ * unlink: an available pool it never linked (a provider gained, a stored build from before the link existed) links.
  */
 function linkCosts(previous: PcBuild | null, build: PcBuild): PcBuild {
   const before = new Map(previous?.features.map(feature => [feature.id, feature]));
@@ -263,7 +309,7 @@ function linkCosts(previous: PcBuild | null, build: PcBuild): PcBuild {
     const unlinked: string[] = [];
     for (const [id, key] of current) {
       if (kept?.includes(id) || feature.source.applied?.includes(UNLINKED + key)) continue;
-      if (sameSource && old?.get(id) === key) unlinked.push(UNLINKED + key);
+      if (sameSource && old?.get(id) === key && held?.poolIds?.includes(id)) unlinked.push(UNLINKED + key);
       else added.push(id);
     }
     if (!added.length && !unlinked.length && kept?.length === feature.poolIds?.length) return feature;
@@ -273,6 +319,29 @@ function linkCosts(previous: PcBuild | null, build: PcBuild): PcBuild {
     };
   });
   return { ...build, features };
+}
+
+/** `next` without the pools its removed providers granted (`retiredProviderPools`) and every link to them. */
+function withoutRetiredPools(previous: PcBuild, next: PcBuild): PcBuild {
+  const retired = retiredProviderPools(previous, next);
+  return retired.size ? withoutPoolLinks({ ...next, pools: next.pools.filter(pool => !retired.has(pool.id)) }, retired) : next;
+}
+
+/**
+ * Pools whose granting feature `next` no longer holds on their class (the provider removed by a save or Undo), retired
+ * even while borrowers point at them. A detached manual copy, and a pool of a class, subclass or species, stay.
+ */
+function retiredProviderPools(previous: PcBuild, next: PcBuild): Set<string> {
+  const retired = new Set<string>();
+  for (const pool of next.pools) {
+    const classId = pool.scaling?.classId;
+    if (classId === undefined || pool.resourceKey === undefined || pool.source.catalogId === undefined) continue;
+    const was = previous.classes.find(entry => entry.id === classId);
+    const now = next.classes.find(entry => entry.id === classId);
+    if (!was || !now || [now.origin.catalogId, now.subclass?.catalogId].includes(pool.source.catalogId)) continue;
+    if (poolProviders(previous, was, pool).length > 0 && poolProviders(next, now, pool).length === 0) retired.add(pool.id);
+  }
+  return retired;
 }
 
 /** Hit Dice, spell slots and the other pools the classes bring without a definition. Which ones exist depends on the classes only. */
@@ -1180,7 +1249,7 @@ export function pcAsideOf(mark: string): { key: string; id: number } | undefined
 }
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
-  || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED)
+  || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED) || mark.startsWith(PC_SUBCLASS_MARK)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
   || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK);
 
@@ -2823,7 +2892,10 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
 
 // ─── Removing a class ─────────────────────────────────────────────────────────
 
-/** Removing a feature or untracking a hidden cost can omit its last linked pool. The class or species still owns it. */
+/**
+ * Removing a feature or untracking a hidden cost can omit its last linked pool. The class, its subclass, a feature still
+ * granting it on that class, or the species still owns it.
+ */
 function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
   const kept = new Set(next.pools.map(pool => pool.id));
   const omitted = previous.pools.filter(pool => !kept.has(pool.id));
@@ -2836,7 +2908,7 @@ function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
     if (!costs.has(pool.id)) return false;
     const entry = next.classes.find(candidate => candidate.id === pool.scaling?.classId);
     const owner = pool.source.catalogId;
-    if (entry ? entry.origin.catalogId !== owner && entry.subclass?.catalogId !== owner : next.species?.catalogId !== owner) return false;
+    if (entry ? !ownedByClass(next, entry, pool) : next.species?.catalogId !== owner) return false;
     const { scaling } = pool;
     if (scaling?.kind !== "table") return true;
     const level = scaling.by === "classLevel" ? entry?.level : next.classes.reduce((sum, candidate) => sum + candidate.level, 0);
@@ -2869,7 +2941,9 @@ export function pcWithoutLostArmorFormula(previous: PcBuild | null, next: PcBuil
 
 export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, entity: DnD5eEntityDetails): PcBuild {
   // Settle direct Compendium links after restoring omitted counters, even on saves without acquire requests.
-  next = pcWithoutLostArmorFormula(previous, linkCosts(previous, previous ? keepConsumedPools(previous, next) : next));
+  // A provider the save removed takes its pool and every link to it, also a borrower's (catalog-resource-costs §3).
+  next = previous ? withoutRetiredPools(previous, keepConsumedPools(previous, next)) : next;
+  next = pcWithoutLostArmorFormula(previous, linkCosts(previous, next));
   if (!previous) return next;
   const current = new Map(next.classes.map(entry => [entry.id, entry]));
   const before = new Map(previous.classes.map(entry => [entry.id, entry]));
@@ -2936,7 +3010,7 @@ export function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
     ...spellSources.flatMap(source => source.spells.flatMap(spell => spell.freeUsePoolId ? [spell.freeUsePoolId] : []))]);
   const borrowed = pcCostPools(build, feature);
   const owned = new Set<string>(feature.poolIds?.filter(id => !borrowed.has(id)) ?? []);
-  return { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) };
+  return withoutRetiredPools(build, { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) });
 }
 
 /**
