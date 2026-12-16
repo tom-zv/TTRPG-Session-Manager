@@ -171,6 +171,8 @@ export function previewAcquire(
   base: { build: PcBuild; entity: DnD5eEntityDetails; previous?: PcBuild; stored?: PcBuild }, items: readonly AcquireItem[], answers: AcquireAnswers, catalog: AcquireCatalog,
 ): AcquirePreview {
   const stored = base.stored ?? base.previous;
+  // What the sheet holds saved: its answers are replayed, never an answer only drafted here.
+  const savedBuild = stored ?? base.build;
   let build = stored ? previewLinks(base.build, stored, catalog) : base.build;
   let entity: PcAcquireEntity = base.entity;
   const characterLevel = characterLevelOf(build);
@@ -255,7 +257,9 @@ export function previewAcquire(
         { answers: originAnswers, options: catalog.options }));
     }
 
-    const context = { build, entity, classId, featureId, characterLevel, selections, options: catalog.options };
+    const saved = feature ? savedBuild.features.find(entry => entry.id === feature.id && entry.source.catalogId === option.id)?.choices
+      : isPcBuildOriginRef(owner) && pcOriginAt(savedBuild, owner)?.catalogId === option.id ? pcOriginAt(savedBuild, owner)?.choices : undefined;
+    const context = { build, entity, classId, featureId, characterLevel, selections, saved, options: catalog.options };
     const ownLine = `${option.id}:feature:${option.id}`;
     const lines = resolveAcquirePlan(option, context).lines.filter(line => line.key !== ownLine).map((line): AcquireLineView => {
       const view = { id: `${id}|${line.key}`, line };

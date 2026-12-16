@@ -675,3 +675,57 @@ describe("a replaced pick and the selected armor formula (catalog-vitals 02-R2)"
     expect(regranted.build.armor.selectedId).toBe("formula:monk");
   });
 });
+
+describe("a held substitute is read again as answered, and only as saved (catalog-effects-gaps 02)", () => {
+  const tool = (label: string) => ({ category: "tool" as const, value: `tool:${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, label, eligibility: "untrained" as const });
+  const [leather, tinker] = ["Leatherworker's Tools", "Tinker's Tools"].map(tool);
+  const trades: PcCatalogOptionDetail = {
+    id: 1950, kind: "subclassFeature", name: "Tools of the Trade", source: "EFA", origin: "imported", sections: [{ text: "Tools." }], references: [], level: 3,
+    metadata: { proficiencies: [{ kind: "tool", value: "smith's tools", label: "Smith's Tools", source: "XPHB", grantId: "tool-smith-s-tools" }] },
+    choices: [{ kind: "proficiency", key: "instead", label: "Instead of Smith's Tools", count: 1, substituteFor: "tool-smith-s-tools", values: [leather, tinker] }],
+  };
+  const catalog = { options: new Map([[trades.id, trades]]), failed: new Set<number>() };
+  const pick = (value: { value: string; label: string }) => ({ key: "instead", selections: [{ key: value.value, label: value.label }] });
+  const copy = (id: string, choices: PcFeatureChoice[]) => (
+    { id: id as PcFeatureId, name: trades.name, source: { name: trades.name, catalogId: trades.id }, category: "subclass" as const, paragraphs: [], choices });
+  const tools = (...names: string[]) => ({ armor: [], weapons: [], tools: names, languages: [] });
+  const saved: PcBuild = { ...emptyCaster.build, training: tools("Smith's Tools", "Leatherworker's Tools"), features: [copy("feat-1", [pick(leather)])] };
+  const item = { optionId: trades.id, featureId: "feat-1" as PcFeatureId };
+  const drafted = (key: string, value: { value: string; label: string }): AcquireAnswers =>
+    ({ ticks: {}, choices: { [key]: { instead: { picks: [{ key: value.value, label: value.label }], dirty: true } } } });
+  const open = (nodes: ReturnType<typeof previewAcquire>["nodes"]) => nodes.flatMap(node => node.lines.filter(view => view.state === "open"));
+
+  test("the saved pick fills its line, the tool is stored once and nothing is sent; regaining the trigger reads the same", () => {
+    const decided = (build: PcBuild) => openDecisions(build, emptyCaster.entity, catalog).decisions.filter(decision => decision.kind !== "origin");
+    expect(decided(saved)).toEqual([]);
+    const reread = previewAcquire({ build: saved, entity: emptyCaster.entity }, [item], { ticks: {}, choices: {} }, catalog);
+    expect(open(reread.nodes)).toEqual([]);
+    expect(reread.requests.flatMap(request => request.keys)).toEqual([]);
+    expect(reread.build.training.tools).toEqual(["Smith's Tools", "Leatherworker's Tools"]);
+    const lost: PcBuild = { ...saved, training: tools("Leatherworker's Tools") };
+    expect(decided(lost).map(decision => [decision.kind, decision.label])).toEqual([["line", "Smith's Tools"], ["manual", "Instead of Smith's Tools"]]);
+    expect(decided({ ...lost, training: saved.training })).toEqual([]);
+  });
+
+  test("editing the held answer replays it, takes an untrained replacement and refuses a trained one", () => {
+    const edit = (value: typeof leather, build = saved) => previewAcquire(
+      { build, entity: emptyCaster.entity, previous: build }, [{ ...item, editing: true }], drafted(`${trades.id}@feat-1`, value), catalog);
+    expect(open(edit(leather).nodes)).toEqual([]);
+    expect(edit(tinker).requests.flatMap(request => request.keys)).toEqual([`${trades.id}:training:choice.instead.tool:tinker-s-tools`]);
+    const trained: PcBuild = { ...saved, training: tools("Smith's Tools", "Leatherworker's Tools", "Tinker's Tools") };
+    expect(edit(tinker, trained).requests.flatMap(request => request.keys)).toEqual([]);
+    expect(open(edit(tinker, trained).nodes)).toHaveLength(1);
+  });
+
+  test("an answer only drafted here, and a second copy's repeat of the first's, are not replayed", () => {
+    // Held, but never answered: the trained tool cannot be drafted as its replacement.
+    const unanswered: PcBuild = { ...saved, features: [copy("feat-1", [])] };
+    const first = previewAcquire({ build: unanswered, entity: emptyCaster.entity }, [item], drafted(`${trades.id}@feat-1`, leather), catalog);
+    expect(open(first.nodes)).toHaveLength(1);
+    const second = previewAcquire(
+      { build: { ...saved, features: [...saved.features, copy("feat-2", [])] }, entity: emptyCaster.entity, stored: saved },
+      [{ optionId: trades.id, featureId: "feat-2" as PcFeatureId, answered: true }], drafted(`${trades.id}@feat-2`, leather), catalog);
+    expect(open(second.nodes)).toHaveLength(1);
+    expect(second.requests.flatMap(request => request.keys)).not.toContain(`${trades.id}:training:choice.instead.tool:leatherworker-s-tools`);
+  });
+});
