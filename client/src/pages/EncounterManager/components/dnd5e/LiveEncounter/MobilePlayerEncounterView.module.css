@@ -89,13 +89,19 @@
   padding-right: 1.9rem;
 }
 
-.rows [data-entity-instance-id] > div:has(input[aria-label="HP amount"]) {
+.rows [data-entity-instance-id] > div:has([role="group"]) {
   flex-wrap: wrap;
+}
+
+/* Keep HP, temporary HP and AC together when they fit beside the initiative gutter. */
+.rows [data-entity-instance-id] > div:has([role="group"]) > div:first-child:not(:last-child) > div {
+  flex-basis: auto;
 }
 
 /* The shared Dialog owns the backdrop, Escape, focus trap and return to the row. */
 .drawer:global(.dialog-container) {
   align-self: flex-end;
+  container: entity-card / inline-size;
   width: min(100%, 40rem);
   max-height: 80dvh;
   padding-bottom: env(safe-area-inset-bottom);
@@ -103,9 +109,25 @@
 }
 
 .sheet {
+  position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--bg-secondary);
+}
+
+/* The identity's desktop flex basis is a width. In the stacked quick header it would
+   reserve 14rem vertically. Let content size the rows and share one row between HP and AC. */
+.sheet article[data-layout="compact"] > header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sheet article[data-layout="compact"] > header > dl {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.sheet article[data-layout="compact"] > header [data-health] {
+  grid-column: auto;
 }
 
 .toolbar {
@@ -151,7 +173,9 @@
 
 @media (pointer: coarse) {
   .toolbar :is(select, a),
-  .strip button {
+  .strip button,
+  .rows [role="group"] :is(button, input) {
+    min-width: var(--control-h-lg);
     min-height: var(--control-h-lg);
   }
 }
