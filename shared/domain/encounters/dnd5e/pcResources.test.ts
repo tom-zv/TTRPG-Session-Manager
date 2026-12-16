@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcBuild, PcClass, PcConditionId, PcFeature, PcInventoryRow, PcItemRules, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
+  PcBuild, PcCastingPayment, PcClass, PcConditionId, PcFeature, PcInventoryRow, PcItemRules, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
   PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { applyAcquireLines, resolveAcquirePlan } from "./pcAcquire.js";
+import { pcCastingFixture } from "./pcCastingFixtures.testSupport.js";
 import { applyPcSheetCommand, type PcCommandResult } from "./pcResources.js";
 import { initialPcBuild, initialPcPlayState, projectPcSheet, type PcSheetInput } from "./pcSheet.js";
 
@@ -733,6 +734,125 @@ test("Drow unlocks and per-spell uses debit independently while members of a dai
   expect(use("Darkness").ok).toBe(false);
   sheet = commit(sheet, applyPcSheetCommand(sheet, { kind: "rest", rest: { kind: "long", completed: true }, expected: { build: 0, play: 3 } }));
   expect(balances()).toEqual([1, 1, 1, 1]);
+});
+
+describe("casting a granted spell", () => {
+  function cast(sheet: PcSheet, payment: PcCastingPayment, index = 0) {
+    const { sourceId, id: spellId } = sheet.calculated.spells[index];
+    return applyPcSheetCommand(sheet, { kind: "cast", sourceId, spellId, payment, expected: sheet.revisions });
+  }
+  const rest = (sheet: PcSheet, kind: "short" | "long") => commit(sheet, applyPcSheetCommand(sheet, {
+    kind: "rest", rest: { kind, completed: true }, expected: sheet.revisions,
+  }));
+
+  test("Summon Beast spends three points together or none, even with a stale displayed balance", () => {
+    const sheet = pcCastingFixture("shadow");
+    const poolId = sheet.build.pools[0].id;
+    const payment = { kind: "resource", poolId } as const;
+    const first = commit(sheet, cast(sheet, payment));
+    expect(first.play.spent).toEqual({ [poolId]: 3 });
+    expect(first.revisions).toEqual({ build: 0, play: 1, inventory: 0 });
+    const short = { ...first, play: { ...first.play, spent: { [poolId]: 4 } } };
+    expect(cast(short, payment)).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    expect(short.play.spent).toEqual({ [poolId]: 4 });
+    expect(commit(first, cast(first, payment)).play.spent).toEqual({ [poolId]: 6 });
+    const row = sheet.build.spellSources[0].spells[0];
+    if (row.binding?.kind !== "resource") throw new Error("Missing resource binding");
+    for (const amount of [0, -1, 1.5]) {
+      row.binding.amount = amount;
+      expect(cast(sheet, payment).ok).toBe(false);
+    }
+  });
+
+  test("generic flags, another class and a detached tracker cannot pay for a resource spell", () => {
+    const sheet = pcCastingFixture("shadow");
+    const [pool] = sheet.build.pools;
+    const other = { ...sheet.build.classes[0], id: wizard.id };
+    sheet.build.classes.push(other);
+    sheet.build.pools.push({ ...pool, id: ward, scaling: { kind: "fixed", amount: 6, classId: other.id } });
+    Object.assign(sheet.build.spellSources[0].spells[0], { atWill: true, ritual: true, withSlot: true, freeUsePoolId: pool.id });
+    for (const payment of [
+      { kind: "atWill" }, { kind: "ritual" }, { kind: "slot", poolId: "slot:2" },
+      { kind: "freeUse", poolId: pool.id }, { kind: "resource", poolId: ward },
+    ] as const) expect(cast(sheet, payment)).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    const own = { kind: "resource", poolId: pool.id } as const;
+    expect(cast(sheet, own).ok).toBe(true);
+    sheet.build.features[0].classId = other.id;
+    expect(cast(sheet, own).ok).toBe(false);
+    sheet.build.features[0].classId = sheet.build.classes[0].id;
+    delete pool.scaling;
+    expect(cast(sheet, own).ok).toBe(false);
+    expect(sheet.play.spent).toEqual({});
+  });
+
+  test("the last Focus Point pays for Darkness once and returns on a short rest", () => {
+    const sheet = pcCastingFixture("monk");
+    const poolId = sheet.build.pools[0].id;
+    sheet.play.spent[poolId] = 2;
+    const payment = { kind: "resource", poolId } as const;
+    const empty = commit(sheet, cast(sheet, payment));
+    expect(empty.play.spent).toEqual({ [poolId]: 3 });
+    expect(cast(empty, payment).ok).toBe(false);
+    expect(rest(empty, "short").play.spent).toEqual({});
+  });
+
+  test("Guardian siblings share one use on either rest and Augury has no ritual shortcut", () => {
+    const sheet = pcCastingFixture("guardian");
+    const payment = { kind: "freeUse", poolId: sheet.build.pools[0].id } as const;
+    const empty = commit(sheet, cast(sheet, payment, 1));
+    expect(cast(empty, payment).ok).toBe(false);
+    expect(cast(empty, { kind: "ritual" }).ok).toBe(false);
+    for (const kind of ["short", "long"] as const) expect(cast(rest(empty, kind), payment).ok).toBe(true);
+  });
+
+  test("Wild Heart grants only rituals and Chain also grants a repeatable Magic action", () => {
+    for (const key of ["wild", "chain"] as const) {
+      const sheet = pcCastingFixture(key);
+      sheet.build.classes.push(wizard);
+      const unchanged = { ok: true, change: {}, revisions: sheet.revisions };
+      expect(cast(sheet, { kind: "ritual" })).toMatchObject(unchanged);
+      expect(cast(sheet, { kind: "atWill" })).toMatchObject(key === "chain" ? unchanged : { ok: false });
+      expect(cast(sheet, { kind: "slot", poolId: "slot:2" }).ok).toBe(false);
+    }
+  });
+
+  test("Forest Gnome uses grow at five and shrink again independently of the slot and ritual alternatives", () => {
+    const sheet = pcCastingFixture("gnome");
+    const poolId = sheet.build.pools[0].id;
+    const payment = { kind: "freeUse", poolId } as const;
+    const once = commit(sheet, cast(sheet, payment));
+    const twice = commit(once, cast(once, payment));
+    expect(cast(twice, payment).ok).toBe(false);
+    expect(cast(twice, { kind: "ritual" })).toMatchObject({ ok: true, revisions: twice.revisions });
+    const paid = commit(twice, cast(twice, { kind: "slot", poolId: "slot:1" }));
+    expect(paid.play.spent).toEqual({ [poolId]: 2, "slot:1": 1 });
+    paid.build.classes[0].level = 5;
+    expect(commit(paid, cast(paid, payment)).play.spent[poolId]).toBe(3);
+    paid.build.classes[0].level = 4;
+    expect(cast(paid, payment).ok).toBe(false);
+  });
+
+  test("Archfey carries spent uses across Charisma changes until a long rest clears even hidden spending", () => {
+    const sheet = pcCastingFixture("archfey");
+    const poolId = sheet.build.pools[0].id;
+    const payment = { kind: "freeUse", poolId } as const;
+    const once = commit(sheet, cast(sheet, payment));
+    const twice = commit(once, cast(once, payment));
+    const at = (cha: number, from = twice) => projection(["cast", "rest"], {
+      build: from.build, play: from.play, entity: { ...from.entity, abilityScores: { ...from.entity.abilityScores, cha } },
+    });
+    const balance = (from: PcSheet) => from.calculated.pools.find(pool => pool.id === poolId)!;
+    expect(balance(twice)).toMatchObject({ capacity: 3, current: 1 });
+    expect(balance(at(14)).current).toBe(0);
+    expect(balance(at(18)).current).toBe(2);
+    expect(cast(at(14), payment).ok).toBe(false);
+    const pact = `pact:${sheet.build.classes[0].id}` as const;
+    expect(commit(at(14), cast(at(14), { kind: "slot", poolId: pact })).play.spent).toEqual({ [poolId]: 2, [pact]: 1 });
+    const low = at(8);
+    expect(balance(low)).toMatchObject({ capacity: 1, current: 0, spent: 1 });
+    expect(rest(low, "short").play.spent[poolId]).toBe(2);
+    expect(balance(at(18, rest(low, "long"))).current).toBe(4);
+  });
 });
 
 describe("settling the owed catalog HP bonus (catalog-vitals 04)", () => {

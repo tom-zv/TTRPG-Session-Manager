@@ -4,6 +4,8 @@ import type {
   PcArmorId, PcAttackId, PcBuild, PcClass, PcFeature, PcInventoryRow, PcManualPoolId, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
+import { pcCastingFixture } from "./pcCastingFixtures.testSupport.js";
+import { pcSpellMark, pcSpellPool, pcWithSpellPool } from "./pcSpellGrants.js";
 import {
   calculatePcModifier, calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, pcGrantedEffects, pcJackOfAllTrades, projectPcSheet,
   reconcilePcPlayState, validatePcBuild,
@@ -27,6 +29,89 @@ function project(build?: PcBuild, base = entity) {
 function pcClass(name: string, level: number, spellcasting?: PcClass["spellcasting"]): PcClass {
   return { id: name as PcClass["id"], origin: { name }, level, hitDie: 8, spellcasting };
 }
+
+describe("granted spell rights", () => {
+  test("a noncaster's active grant bypasses class rank only for the marked row and selected branch", () => {
+    const { build } = pcCastingFixture("monk");
+    const [source] = build.spellSources;
+    const [row] = source.spells;
+    const [feature] = build.features;
+    const branch = { groupId: "path", alternativeId: "shadow" };
+    feature.source.applied = [pcSpellMark(row.id, "darkness", 3, "classLevel", "pick", branch)];
+    row.spellId = 27;
+    feature.choices = [
+      { key: "branch.path", selections: [{ key: "shadow", label: "Shadow" }] },
+      { key: "pick", selections: [{ key: "one", label: row.name, spellId: 27 }] },
+    ];
+    source.spells.push({ id: "manual" as PcSpellId, name: row.name, level: row.level, availability: "preparable" });
+    const calculated = () => project(build).calculated;
+    expect(calculated().spells).toMatchObject([
+      { eligible: true, canPrepare: false, ability: "wis", dc: 11, rights: { withSlot: false, ritual: false, atWill: false, poolId: "points" } },
+      { eligible: false, canPrepare: false },
+    ]);
+    expect(calculated().spellPreparation[0]).toMatchObject({ limit: 0, count: 0 });
+    build.classes[0].level = 2;
+    expect(calculated().spells[0].eligible).toBe(false);
+    build.classes[0].level = 3;
+    feature.choices[0].selections[0].key = "other";
+    expect(calculated().spells[0].eligible).toBe(false);
+    feature.choices[0].selections[0].key = "shadow";
+    feature.choices[1].selections[0].spellId = 28;
+    expect(calculated().spells[0].eligible).toBe(false);
+  });
+
+  test("no linked debit survives a missing or ambiguous resource provider or an unmarked grant", () => {
+    const { build } = pcCastingFixture("shadow");
+    const view = () => project(build).calculated.spells[0];
+    const [pool] = build.pools;
+    build.pools.push({ ...pool, id: "duplicate" as PcManualPoolId });
+    expect(view().rights?.poolId).toBeUndefined();
+    build.pools.pop();
+    pool.source.catalogId = 11;
+    expect(view().rights?.poolId).toBeUndefined();
+    build.pools = [];
+    expect(view().rights?.poolId).toBeUndefined();
+    build.features = [];
+    expect(view().eligible).toBe(false);
+  });
+
+  test("equipment affects both Steps of the Fey capacity and casting, and a missing allowance leaves only slots", () => {
+    const { build, entity: base, play } = pcCastingFixture("archfey");
+    const { spells, pools } = calculatePcSheet(base, build, play, [{
+      name: "Crown", rowId: "crown", quantity: 1, equipped: true,
+      rules: { effects: [{ kind: "abilityScore", ability: "cha", mode: "bonus", value: 2 }] },
+    }]);
+    expect(spells[0]).toMatchObject({ abilityModifier: 4, attack: 6, dc: 14, rights: { poolId: build.pools[0].id } });
+    expect(pools.find(pool => pool.id === spells[0].rights?.poolId)?.current).toBe(4);
+    build.pools = [];
+    expect(project(build).calculated.spells[0].rights).toEqual({ withSlot: true, ritual: false, atWill: false });
+  });
+
+  test("the last Guardian sibling keeps the spent bucket while another owner has its own full allowance", () => {
+    let { build } = pcCastingFixture("guardian");
+    const [source] = build.spellSources;
+    const [owner] = build.features;
+    const held = build.pools[0].id;
+    const row = source.spells[1];
+    const terms = row.binding;
+    if (terms?.kind !== "limited") throw new Error("Missing Guardian allowance");
+    const grant = { spellGrant: { groupId: "spirits", terms, withSlot: false } };
+    const next = pcSpellPool(`feature:${owner.id}`, owner.source, row, "changed-line", grant)!;
+    expect(next.id).toBe(held);
+    const id = "second" as PcSpellId;
+    const second = { ...owner, id: "second-owner" as PcFeature["id"], source: { ...owner.source, applied: [pcSpellMark(id, "other")] } };
+    const pool = pcSpellPool(`feature:${second.id}`, second.source, row, "other", grant)!;
+    build.features.push(second);
+    build = pcWithSpellPool(build, pool);
+    source.spells = [row, { ...row, id, binding: { ...terms, poolId: pool.id }, freeUsePoolId: pool.id }];
+    owner.source.applied = owner.source.applied?.slice(1);
+    const play = { ...initialPcPlayState(), spent: { [held]: 1 } };
+    const { spells, pools } = calculatePcSheet(entity, build, play);
+    expect(spells.map(spell => pools.find(entry => entry.id === spell.rights?.poolId)?.current)).toEqual([0, 1]);
+    build.pools = [pool];
+    expect(reconcilePcPlayState(build, play).spent).toEqual({});
+  });
+});
 
 describe("PC sheet projection", () => {
   test("a legacy noncaster opens with all checks and preserves authored stats, text and frequency groups", () => {
