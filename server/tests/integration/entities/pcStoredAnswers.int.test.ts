@@ -5,6 +5,7 @@ import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcOrigin, P
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import { pcAcquireChoices, pcBackgroundGrantCounts, pcBranchChoices, pcBuildOrigin, pcBuildOrigins, pcFeatureChoiceAnswered, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { pcSpellMarks } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
@@ -22,7 +23,7 @@ import { finalScores, heldIncreases } from '../../../../client/src/pages/Compend
 /** A plain skill answer as the server stores it, with the destination it accepted the picks into (02-R15). */
 const accepted = (key: string, label: string): PcFeatureChoice => ({ key: 'skill-1', category: 'skill', selections: [{ key, label }] });
 
-async function setup() {
+async function setup(name = 'Sylwen') {
   const plan = buildPcCatalogImportPlan(pcBuilderRealInputs(), createSourceFilter({ only: ['XPHB', 'SCAG'] }));
   expect((await import5eToolsPcCatalog(plan, { revision: 'stored-answers', mode: 'upsert', continueOnError: false, force: false })).failed).toEqual([]);
   const http = createHttpAgent();
@@ -35,7 +36,7 @@ async function setup() {
     return (await asToken(http.get(`/api/dnd5e/pc-options/${row.id}?campaignId=${campaign.id}`), gm.token).expect(200)).body as PcCatalogOptionDetail;
   };
   const { templateId: id } = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
-    name: 'Sylwen', size: 'medium', ac: 12, hp: 8, speed: 30, imageUrl: null, abilityScores: { str: 8, dex: 14, con: 12, int: 15, wis: 13, cha: 10 },
+    name, size: 'medium', ac: 12, hp: 8, speed: 30, imageUrl: null, abilityScores: { str: 8, dex: 14, con: 12, int: 15, wis: 13, cha: 10 },
   }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
   const url = (path = '') => `/api/dnd5e/entities/${id}/pc-sheet${path}?campaignId=${campaign.id}`;
   const read = async (token = gm.token) => (await asToken(http.get(url()), token).expect(200)).body as PcSheet;
@@ -68,7 +69,7 @@ async function setup() {
   };
   const hide = (option: PcCatalogOptionDetail) => asToken(http.put(`/api/dnd5e/pc-options/${option.id}/visibility`), gm.token).send({ hidden: true }).expect(200);
   const command = (body: object) => asToken(http.post(url('/commands')), gm.token).send(body);
-  return { id, gm, player, read, save, stored, request, detail, command, elf, highElf, lineage, skill, elfTaken, hide };
+  return { id, gm, player, read, save, stored, request, detail, command, elf, highElf, lineage, skill, elfTaken, hide, http, url };
 }
 
 describe('answers stored on the origin they answer', () => {
@@ -1815,5 +1816,211 @@ describe('weapon mastery answers (catalog-effects-gaps 06)', () => {
     expect(after.source.applied).toContain('mastery.mastery-1');
     expect(after.source.applied).not.toContain('mastery.mastery-2');
     expect((await read()).build.training).toEqual(sheet.build.training);
+  });
+});
+
+describe('Divination Savant adds only the chosen spells to the Wizard book', () => {
+  const classId = 'wizard' as PcClassId;
+  const answer = (level: number, ...ids: number[]): PcFeatureChoice => ({
+    key: `savant-${level}`, selections: ids.map((spellId, i) => ({ key: `new-${i}`, label: 'Client label', spellId })),
+  });
+  const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
+
+  async function jonas() {
+    const world = await setup('Jonas');
+    const { gm, http, read, save, url, command } = world;
+    const create = async (input: PcCatalogCreateInput) =>
+      (await asToken(http.post('/api/dnd5e/pc-options'), gm.token).send({ placement: 'global', ...input }).expect(201)).body as PcCatalogOptionDetail;
+    const wizard = await create({ kind: 'class', name: 'Wizard', description: 'Spellbook.', metadata: {
+      subclassEntryLevel: 3, spellcasting: { ability: 'int', progression: 'full', preparation: 'prepared', countByLevel: [4, 5, 6, 7, 9],
+        bookByLevel: [6, 2, 2, 2, 2], allowLowerBookLevels: true },
+    } });
+    const diviner = await create({ kind: 'subclass', name: 'Diviner', description: 'Divination Savant.', parentId: wizard.id,
+      choices: [3, 5].map(level => ({
+        kind: 'spell', destination: 'book', key: `savant-${level}`, label: 'Divination Savant', level, count: level === 3 ? 2 : 1,
+        filter: { levels: level === 3 ? [1, 2] : [1, 2, 3], schools: ['divination'], classes: ['Wizard'] },
+      })),
+    });
+    const spell = async (name: string, level: number, { school = 'divination', listed = true, hidden = false, ritual = false } = {}) => {
+      const { id } = ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
+        name, source: 'homebrew', level, school, ritual, concentration: false, castingTime: '1 action', castingUnit: 'action',
+        range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+        description: `${name} rules.`, classes: ['Wizard'], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden },
+      }).expect(201)).body as { spell: { id: number } }).spell;
+      if (listed) await asToken(http.put(`/api/dnd5e/spells/${id}/lists`), gm.token).send({ optionIds: [wizard.id] }).expect(200);
+      return id;
+    };
+    const comprehend = await spell('Comprehend Languages', 1, { ritual: true });
+    const detect = await spell('Detect Thoughts', 2);
+    const clairvoyance = await spell('Clairvoyance', 3);
+    const start = async (level: number, ordinary: number[] = []) => {
+      const first = await read();
+      const build: PcBuild = {
+        ...first.build, startingClassId: classId, classes: [{ id: classId, level, hitDie: 6, origin: pcBuildOrigin(wizard), subclass: pcBuildOrigin(diviner) }],
+        levels: Array.from({ length: level }, (_, i) => ({
+          level: i + 1, classId, spells: i === 0 ? ordinary.slice(0, 6) : ordinary.slice(4 + 2 * i, 6 + 2 * i),
+        })),
+        spellSources: ordinary.length ? [{ id: 'book' as PcBuild['spellSources'][number]['id'], classId, origin: { name: wizard.name, catalogId: wizard.id },
+          spells: ordinary.map(spellId => ({ id: `ordinary-${spellId}` as PcBuild['spellSources'][number]['spells'][number]['id'],
+            spellId, level: 1, name: 'Client label', availability: 'preparable' })) }] : [],
+      };
+      return { expectedRevision: first.revisions.build, build, acquire: [{ optionId: wizard.id, classId, keys: [`${wizard.id}:classRules:class`] }] };
+    };
+    const take = (build: PcBuild, ...selections: PcFeatureChoice[]): PcAcquireRequest => {
+      const { lines } = resolveAcquirePlan(diviner, { build, classId, characterLevel: build.classes[0].level, selections });
+      return { optionId: diviner.id, classId, selections, keys: lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key) };
+    };
+    const submit = (sheet: PcSheet, ...choices: PcFeatureChoice[]) =>
+      save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [take(sheet.build, ...choices)] });
+    const refuse = async (body: object, status = 400) => {
+      const before = await read();
+      await asToken(http.put(url('/build')), gm.token).send(body).expect(status);
+      const after = await read();
+      expect(after.revisions).toEqual(before.revisions);
+      expect(after.build).toEqual(before.build);
+      expect(after.play).toEqual(before.play);
+    };
+    const refresh = async (sheet: PcSheet) => (await command({
+      kind: 'refreshOrigin', originRef: `subclass:${classId}`, expected: { build: sheet.revisions.build },
+    }).expect(200)).body as PcSheet;
+    return { ...world, create, start, take, submit, refuse, refresh, wizard, diviner, spell, comprehend, detect, clairvoyance };
+  }
+
+  test('Jonas keeps all twelve ordinary picks at four, his copy and his rituals through Undo and subclass loss', async () => {
+    const { start, take, save, read, submit, command, wizard, diviner, spell, comprehend, detect, clairvoyance } = await jonas();
+    const ordinary: number[] = [];
+    for (let i = 1; i <= 14; i++) ordinary.push(await spell(`Ordinary ${i}`, 1, { ritual: i === 1 }));
+    const first = await start(3, ordinary.slice(0, 10));
+    const partial = await save({ ...first, acquire: [...first.acquire, take(first.build, answer(3, comprehend))] });
+    const book = (sheet: PcSheet) => sheet.build.spellSources[0];
+    const bonus = (sheet: PcSheet) => pcSpellMarks(sheet.build.classes[0].subclass).map(mark => mark.id);
+    const languages = book(partial).spells.find(row => row.spellId === comprehend)!;
+    expect(languages).toMatchObject({ name: 'Comprehend Languages', level: 1, ritual: true, availability: 'preparable', inSpellbook: true });
+    expect(bonus(partial)).toEqual([languages.id]);
+    const full = await submit(await read(), answer(3, comprehend, detect));
+    const thoughts = book(full).spells.find(row => row.spellId === detect)!;
+    expect(bonus(full)).toEqual([languages.id, thoughts.id]);
+    expect(full.build.classes[0].subclass?.choices).toMatchObject([{ key: 'savant-3', selections: [
+      { label: 'Comprehend Languages', spellId: comprehend }, { label: 'Detect Thoughts', spellId: detect },
+    ] }]);
+    expect(full.play.preparedSpellIds).toEqual([]);
+    expect(full.calculated.spells.filter(row => bonus(full).includes(row.id))).toMatchObject([
+      { prepared: false, canPrepare: true }, { prepared: false, canPrepare: true },
+    ]);
+    const again = await submit(full, ...full.build.classes[0].subclass!.choices!);
+    expect(again.revisions).toEqual(full.revisions);
+    expect(again.build).toEqual(full.build);
+    await command({ kind: 'cast', sourceId: book(full).id, spellId: languages.id, payment: { kind: 'ritual' }, expected: expected(again) }).expect(200);
+    const advance = async (sheet: PcSheet, level: number, ...choices: PcFeatureChoice[]) => {
+      const source = book(sheet);
+      const spells = ordinary.slice((level - 4) * 2 + 10, (level - 4) * 2 + 12);
+      const build: PcBuild = {
+        ...sheet.build, classes: [{ ...sheet.build.classes[0], level }], levels: [...sheet.build.levels!, { classId, level, spells }],
+        spellSources: [{ ...source, spells: [...source.spells, ...spells.map(spellId => ({
+          ...source.spells[0], id: `ordinary-${spellId}` as typeof languages.id, spellId,
+        }))] }],
+      };
+      return save({ expectedRevision: sheet.revisions.build, build, acquire: [take(build, ...choices)] });
+    };
+    const four = await advance(await read(), 4);
+    expect(four.build.spellSources).toHaveLength(1);
+    expect(book(four).spells).toHaveLength(14);
+    expect(four.build.levels?.flatMap(row => row.spells)).toEqual(ordinary.slice(0, 12));
+    const copied = { ...languages, id: 'independent-copy' as typeof languages.id };
+    const withCopy = await save({ expectedRevision: four.revisions.build, build: {
+      ...four.build, spellSources: [{ ...book(four), spells: [...book(four).spells, copied] }],
+    } });
+    const five = await advance(withCopy, 5, answer(5, clairvoyance));
+    expect(book(five).spells).toHaveLength(18);
+    const sight = book(five).spells.find(row => row.spellId === clairvoyance)!;
+    expect(bonus(five)).toEqual([languages.id, thoughts.id, sight.id]);
+    expect(five.build.levels?.flatMap(row => row.spells)).toEqual(ordinary);
+    let prepared = five;
+    for (const spellId of [copied.id, thoughts.id, sight.id]) {
+      prepared = (await command({ kind: 'setPrepared', sourceId: book(five).id, spellId, prepared: true, expected: expected(prepared) }).expect(200)).body as PcSheet;
+    }
+    const options = new Map([wizard, diviner].map(option => [option.id, option]));
+    const undo = resolveChangePlan(prepared, { kind: 'removeLevels', fromLevel: 5 }, options);
+    expect(undo.drops.preparedSpellIds).toEqual([sight.id]);
+    expect(undo.build.spellSources).toEqual(withCopy.build.spellSources);
+    await save({ expectedRevision: prepared.revisions.build, build: undo.build });
+    const back = await read();
+    expect(back.build.spellSources).toEqual(withCopy.build.spellSources);
+    expect(bonus(back)).toEqual([languages.id, thoughts.id]);
+    expect(back.play.preparedSpellIds).toEqual([copied.id, thoughts.id]);
+    const remove = resolveChangePlan(back, { kind: 'subclass', classId }, options);
+    expect(remove.drops.preparedSpellIds).toEqual([thoughts.id]);
+    await save({ expectedRevision: back.revisions.build, build: remove.build });
+    const left = await read();
+    expect(book(left).spells).toEqual([...book(four).spells.filter(row => !bonus(four).includes(row.id)), copied]);
+    expect(left.play.preparedSpellIds).toEqual([copied.id]);
+    await command({ kind: 'cast', sourceId: book(left).id, spellId: copied.id, payment: { kind: 'ritual' }, expected: expected(left) }).expect(200);
+  });
+
+  test('a refused award leaves both revisions and the held book unchanged, including collisions with the same save', async () => {
+    const { start, take, save, refuse, spell, comprehend, detect, clairvoyance } = await jonas();
+    const copied = await spell('Copied', 1);
+    const first = await start(4);
+    const held = await save({ ...first, acquire: [...first.acquire, take(first.build, answer(3, comprehend))] });
+    const source = held.build.spellSources[0];
+    const copy = { ...source.spells[0], id: 'copy' as typeof source.spells[number]['id'], spellId: copied, name: 'Copied' };
+    const sheet = await save({ expectedRevision: held.revisions.build, build: {
+      ...held.build, spellSources: [{ ...source, spells: [...source.spells, copy] }],
+    } });
+    const { build, revisions } = sheet;
+    const attempt = (...choices: PcFeatureChoice[]) => ({ expectedRevision: revisions.build, build, acquire: [take(build, ...choices)] });
+    for (const id of [
+      await spell('Other school', 1, { school: 'evocation' }), await spell('Off list', 1, { listed: false }),
+      await spell('Secret', 1, { hidden: true }), await spell('Cantrip', 0), clairvoyance, copied, comprehend,
+    ]) await refuse(attempt(answer(3, comprehend, id)));
+    await refuse(attempt(answer(3, comprehend, detect, copied)));
+    await refuse(attempt(answer(5, detect)));
+    await refuse({ ...attempt(answer(3, comprehend, detect)), expectedRevision: held.revisions.build }, 409);
+    const valid = attempt(answer(3, comprehend, detect));
+    await refuse({ ...valid, acquire: [{ ...valid.acquire[0], keys: [] }] });
+    const [book] = build.spellSources;
+    const five: PcBuild = { ...build, classes: [{ ...build.classes[0], level: 5 }],
+      levels: [...build.levels!, { level: 5, classId, spells: [] }] };
+    const later = take(five, answer(5, detect));
+    await refuse({ ...valid, build: five, acquire: [...valid.acquire, later] });
+    await refuse({ ...valid, build: five, acquire: [later, ...valid.acquire] });
+    await refuse({ ...valid, build: five, acquire: [take(five, answer(3, comprehend, detect), answer(5, detect))] });
+    const ordinary = { ...copy, id: 'ordinary' as typeof copy.id, spellId: detect, level: 2 };
+    await refuse({ ...valid, build: { ...five, levels: [...build.levels!, { level: 5, classId, spells: [detect] }],
+      spellSources: [{ ...book, spells: [...book.spells, ordinary] }] } });
+    const retry = await save(valid);
+    expect(retry.build.spellSources[0].spells.map(row => row.spellId)).toEqual([comprehend, copied, detect]);
+  });
+
+  test('replacing and refreshing one answer preserves an independent grant and a hidden pick through a player save', async () => {
+    const { http, gm, player, start, take, save, read, stored, submit, create, request, refresh, spell, comprehend, detect, wizard } = await jonas();
+    const gift = await create({ kind: 'feat', name: 'Mind Reader', description: 'Granted separately.',
+      choices: [{ kind: 'spell', key: 'gift', label: 'Spell', count: 1, filter: { levels: [2] } }] });
+    const first = await start(3);
+    const independent = request(gift, await read(), first.build, [{ ...answer(3, detect), key: 'gift' }]);
+    const taken = await save({ ...first, acquire: [...first.acquire, independent, take(first.build, answer(3, comprehend, detect))] });
+    const [feat, book] = taken.build.spellSources;
+    expect(feat.featureId).toBe(taken.build.features[0].id);
+    expect(feat.spells).toMatchObject([{ spellId: detect, availability: 'alwaysPrepared' }]);
+    expect(book).toMatchObject({ classId, origin: { catalogId: wizard.id }, ritualFromSpellbook: true });
+    expect(book.featureId).toBeUndefined();
+    const replacement = await spell('Other Divination', 2);
+    const swapped = await submit(taken, answer(3, comprehend, replacement));
+    expect(swapped.build.spellSources[0]).toEqual(feat);
+    expect(swapped.build.spellSources[1].spells).toEqual([book.spells[0], expect.objectContaining({ spellId: replacement })]);
+    await asToken(http.put(`/api/dnd5e/spells/${comprehend}/visibility`), gm.token).send({ scope: 'library', hidden: true }).expect(200);
+    const seen = await read(player.token);
+    expect(seen.build.classes[0].subclass?.choices?.[0].selections[0].spellId).toBeUndefined();
+    expect(seen.build.spellSources[1].spells[0].spellId).toBeUndefined();
+    expect(seen.calculated.spells.find(row => row.id === book.spells[0].id)?.spellId).toBeUndefined();
+    await save({ expectedRevision: seen.revisions.build, build: seen.build }, player.token);
+    expect((await read()).revisions).toEqual(swapped.revisions);
+    expect(await stored()).toEqual(swapped.build);
+    await asToken(http.put(`/api/dnd5e/spells/${replacement}/lists`), gm.token).send({ optionIds: [] }).expect(200);
+    const changed = await refresh(swapped);
+    expect(changed.refreshIssues).toHaveLength(1);
+    expect(changed.build.spellSources).toEqual([feat, { ...book, spells: [book.spells[0]] }]);
+    expect(changed.build.classes[0].subclass?.choices).toMatchObject([{ key: 'savant-3', selections: [{ spellId: comprehend }] }]);
+    expect(pcSpellMarks(changed.build.classes[0].subclass).map(mark => mark.id)).toEqual([book.spells[0].id]);
   });
 });
