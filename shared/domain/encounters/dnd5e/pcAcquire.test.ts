@@ -3388,7 +3388,7 @@ describe("slot-level grants", () => {
     const lowered = pcReconcileSpellGrants(reached, { ...reached, classes: [caster(progression, below)], levels: classRecords(caster(progression, below)) });
     expect(names(lowered).sort()).toEqual(["Lesser Restoration", "Shield"]);
     expect(lowered.spellSources.find(source => source.id === "own")).toEqual(independent);
-    const refreshed = refreshPcOrigin(lowered, "feature:gift", gift)!;
+    const refreshed = refreshPcOrigin(lowered, `feature:${feature.id}`, gift)!;
     expect(refreshed.spellSources).toEqual(lowered.spellSources);
     expect(offered(refreshed)).toEqual([]);
     const regained = { ...refreshed, classes: [caster(progression, at)], levels: classRecords(caster(progression, at)) };
