@@ -2385,6 +2385,151 @@ describe("named counters and existing resource costs", () => {
   });
 });
 
+// catalog-effects-gaps 04 (D3, D6, design §4): the reviewed Fighter pools, the repeated Fighter grants and the two dice
+// tables, on excerpts of the pinned class/class-fighter.json, class-warrior.json and class-rogue.json records.
+describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effects-gaps 04)", () => {
+  const ACTION_SURGE = ["You can take one additional action.", "Once you use this feature, you can't do so again until you finish a Short or Long Rest. Starting at level 17, you can use it twice before a rest."];
+  const INDOMITABLE = ["If you fail a saving throw, you can reroll it.", "You can use this feature twice before a Long Rest starting at level 13 and three times starting at level 17."];
+  const bm = { className: "Fighter", classSource: "XPHB", subclassShortName: "Battle Master", subclassSource: "XPHB", source: "XPHB" };
+  const sneak = (level: number) => [{ type: "dice", toRoll: [{ number: Math.ceil(level / 2), faces: 6 }], rollable: true }];
+  type Patch = { indomitable13?: string[]; sneakAttack?: unknown[][] };
+  const inputs = ({ indomitable13 = INDOMITABLE, sneakAttack = Array.from({ length: 20 }, (_, i) => sneak(i + 1)) }: Patch = {}) => ({
+    classFiles: [{ file: "class/class-fighter.json", data: {
+      class: [
+        { name: "Fighter", source: "XPHB", edition: "one", hd: { number: 1, faces: 10 },
+          classTableGroups: [{ colLabels: ["Second Wind", "Weapon Mastery"], rows: Array.from({ length: 20 }, (_, i) => [i < 3 ? "2" : i < 9 ? "3" : "4", "3"]) }],
+          classFeatures: [
+            "Second Wind|Fighter|XPHB|1", "Action Surge|Fighter|XPHB|2", { classFeature: "Fighter Subclass|Fighter|XPHB|3", gainSubclassFeature: true },
+            "Indomitable|Fighter|XPHB|9", "Indomitable|Fighter|XPHB|13", "Action Surge|Fighter|XPHB|17", "Indomitable|Fighter|XPHB|17",
+          ] },
+        // An unreviewed class repeating a feature the same way keeps every grant.
+        { name: "Gladiator", source: "HB", hd: { number: 1, faces: 10 }, classFeatures: ["Indomitable|Gladiator|HB|9", "Indomitable|Gladiator|HB|13"] },
+      ],
+      subclass: [{ name: "Battle Master", shortName: "Battle Master", source: "XPHB", className: "Fighter", classSource: "XPHB", edition: "one",
+        subclassFeatures: ["Battle Master|Fighter|XPHB|Battle Master|XPHB|3", "Improved Combat Superiority|Fighter|XPHB|Battle Master|XPHB|10"] }],
+      classFeature: [
+        { name: "Second Wind", source: "XPHB", className: "Fighter", classSource: "XPHB", level: 1, entries: ["Regain Hit Points."] },
+        { name: "Fighter Subclass", source: "XPHB", className: "Fighter", classSource: "XPHB", level: 3, entries: ["Choose a subclass."] },
+        ...[2, 17].map(level => ({ name: "Action Surge", source: "XPHB", className: "Fighter", classSource: "XPHB", level, entries: ACTION_SURGE })),
+        ...[9, 13, 17].map(level => ({ name: "Indomitable", source: "XPHB", className: "Fighter", classSource: "XPHB", level,
+          entries: level === 13 ? indomitable13 : INDOMITABLE })),
+        ...[9, 13].map(level => ({ name: "Indomitable", source: "HB", className: "Gladiator", classSource: "HB", level, entries: INDOMITABLE })),
+      ],
+      subclassFeature: [
+        { ...bm, name: "Battle Master", level: 3, entries: [{ type: "refSubclassFeature", subclassFeature: "Combat Superiority|Fighter|XPHB|Battle Master|XPHB|3" }] },
+        { ...bm, name: "Combat Superiority", level: 3, entries: ["You have four Superiority Dice, which are d8s. You regain them on a Short or Long Rest."] },
+        { ...bm, name: "Improved Combat Superiority", level: 10, entries: ["Your Superiority Die becomes a d10."] },
+      ],
+    } }, { file: "class/class-warrior.json", data: {
+      class: [{ name: "Warrior", source: "WoW", _copy: { name: "Fighter", source: "XPHB" } }],
+      subclass: [{ name: "Battle Master", shortName: "Battle Master", source: "WoW", className: "Warrior", classSource: "WoW",
+        _copy: { name: "Battle Master", source: "XPHB", shortName: "Battle Master", className: "Fighter", classSource: "XPHB" } }],
+    } }, { file: "class/class-rogue.json", data: {
+      class: [
+        { name: "Rogue", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 }, classTableGroups: [{ colLabels: ["Sneak Attack"], rows: sneakAttack }],
+          classFeatures: ["Sneak Attack|Rogue|XPHB|1"] },
+        { name: "Rogue", source: "WoW", _copy: { name: "Rogue", source: "XPHB" } },
+      ],
+      classFeature: [{ name: "Sneak Attack", source: "XPHB", className: "Rogue", classSource: "XPHB", level: 1, entries: ["Extra damage: {@dice 1d6}."] }],
+    } }],
+    races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] },
+    optionalFeatures: { optionalfeature: ["Trip Attack", "Mortal Strike"].map(name => ({
+      name, source: name === "Mortal Strike" ? "WoW" : "XPHB", featureType: ["MV:B"], consumes: { name: "Superiority Die" }, entries: [`${name}.`],
+    })) },
+  });
+  const planOf = (patch?: Patch) => buildPcCatalogImportPlan(inputs(patch), createSourceFilter({ exclude: [], includeReprinted: true }));
+  const row = (rows: PcCatalogImportRow[], key: string) => {
+    const found = rows.find(candidate => candidate.key === key);
+    if (!found) throw new Error(`Missing option ${key}`);
+    return found;
+  };
+  const AS = "classFeature:action surge|fighter|xphb|2|xphb";
+  const IND = "classFeature:indomitable|fighter|xphb|9|xphb";
+  const CS = "subclassFeature:combat superiority|fighter|xphb|battle master|xphb|3|xphb";
+  const SNEAK = "classFeature:sneak attack|rogue|xphb|1|xphb";
+  const at = <T>(table: readonly T[], level: number) => table[Math.min(level, table.length) - 1];
+  const capacity = (found: PcCatalogImportRow, level: number) => {
+    const scale = found.content.metadata.resources?.[0].capacity;
+    return scale?.kind === "table" ? at(scale.table, level) : undefined;
+  };
+  const progression = (found: PcCatalogImportRow) => found.references.filter(ref => ref.relation === "progression").map(ref => ref.target.key);
+
+  test("the three pools carry their fixed keys, labels and recoveries, and Brakka's numbers at each threshold", () => {
+    const { rows, invalid } = planOf();
+    expect(invalid).toEqual([]);
+    const pool = (key: string) => {
+      const { key: resourceKey, label, recovery } = row(rows, key).content.metadata.resources![0];
+      return { resourceKey, label, recovery };
+    };
+    const shortOrLong = [{ on: "short", kind: "all" }, { on: "long", kind: "all" }];
+    expect(pool(AS)).toEqual({ resourceKey: "action-surge", label: "Action Surge", recovery: shortOrLong });
+    expect(pool(IND)).toEqual({ resourceKey: "indomitable", label: "Indomitable", recovery: [{ on: "long", kind: "all" }] });
+    expect(pool(CS)).toEqual({ resourceKey: "superiority-dice", label: "Superiority Dice", recovery: shortOrLong });
+    for (const key of [AS, IND, CS]) expect(row(rows, key).content.metadata.resources).toHaveLength(1);
+    const numbers = (level: number) => [AS, IND, CS].map(key => capacity(row(rows, key), level));
+    expect(numbers(2)).toEqual([1, 0, 0]);
+    expect(numbers(3)).toEqual([1, 0, 4]);
+    expect(numbers(9)).toEqual([1, 1, 5]);
+    expect(numbers(13)).toEqual([1, 2, 5]);
+    expect(numbers(16)).toEqual([1, 2, 6]);
+    expect(numbers(17)).toEqual([2, 3, 6]);
+    expect(numbers(20)).toEqual([2, 3, 6]);
+    // Battle Master 3/7/10/15/18: four d8, five d8, five d10, six d10, six d12.
+    const dice = row(rows, CS).content.metadata.featureDice!;
+    expect([3, 7, 10, 13, 15, 17, 18, 20].map(level => at(dice, level))).toEqual([
+      { count: 4, faces: 8 }, { count: 5, faces: 8 }, { count: 5, faces: 10 }, { count: 5, faces: 10 },
+      { count: 6, faces: 10 }, { count: 6, faces: 10 }, { count: 6, faces: 12 }, { count: 6, faces: 12 },
+    ]);
+    for (const level of [3, 7, 15]) expect(at(dice, level).count).toBe(capacity(row(rows, CS), level));
+    // Later rule rows and upgrades stay browsable and own nothing; Second Wind keeps its table pool.
+    for (const key of ["classFeature:indomitable|fighter|xphb|13|xphb", "classFeature:indomitable|fighter|xphb|17|xphb",
+      "classFeature:action surge|fighter|xphb|17|xphb", "subclassFeature:improved combat superiority|fighter|xphb|battle master|xphb|10|xphb"]) {
+      expect(row(rows, key).content.metadata).toEqual({});
+    }
+    expect(row(rows, "class:fighter|xphb").content.metadata.resources?.map(resource => resource.key)).toEqual(["second-wind"]);
+    for (const key of [AS, IND, CS, SNEAK]) {
+      const { kind, name, level, content: { metadata, choices } } = row(rows, key);
+      expect([key, validatePcCatalogOption({ kind, name, description: "Rules.", level, metadata, choices } as never)]).toEqual([key, expect.objectContaining({ ok: true })]);
+    }
+  });
+
+  test("the XPHB Fighter and its WoW copy grant Action Surge and Indomitable once; a changed reprint and an unreviewed class keep theirs", () => {
+    const { rows, unsupported } = planOf();
+    const once = ["classFeature:second wind|fighter|xphb|1|xphb", AS, "classFeature:fighter subclass|fighter|xphb|3|xphb", IND];
+    expect(progression(row(rows, "class:fighter|xphb"))).toEqual(once);
+    expect(progression(row(rows, "class:warrior|wow"))).toEqual(once);
+    expect(progression(row(rows, "class:gladiator|hb"))).toEqual(["classFeature:indomitable|gladiator|hb|9|hb", "classFeature:indomitable|gladiator|hb|13|hb"]);
+    expect(unsupported.filter(issue => /Repeated/.test(issue.message))).toEqual([]);
+
+    const changed = planOf({ indomitable13: ["If you fail a saving throw, you can reroll it with advantage."] });
+    expect(progression(row(changed.rows, "class:fighter|xphb"))).toEqual([...once, "classFeature:indomitable|fighter|xphb|13|xphb"]);
+    expect(changed.unsupported).toContainEqual({ label: "class:fighter|xphb", message: expect.stringMatching(/Repeated "Indomitable" at level 13 differs/) });
+  });
+
+  test("Sneak Attack reads the Rogue's dice column, shared by the WoW Rogue; Nyx's levels; a malformed column stays text", () => {
+    const { rows } = planOf();
+    const dice = row(rows, SNEAK).content.metadata.featureDice!;
+    expect(dice).toHaveLength(20);
+    expect([1, 4, 5, 6, 7].map(level => at(dice, level))).toEqual([1, 2, 3, 3, 4].map(count => ({ count, faces: 6 })));
+    expect(progression(row(rows, "class:rogue|wow"))).toEqual([SNEAK]);
+    expect(row(rows, SNEAK).content.sections).toEqual([{ text: "Extra damage: 1d6." }]);
+
+    for (const sneakAttack of [[[{ type: "dice", toRoll: [{ number: 1, faces: 7 }] }]], [["1d6"]], [[{ type: "dice", toRoll: [{ number: 1, faces: 6 }, { number: 1, faces: 6 }] }]]]) {
+      const broken = planOf({ sneakAttack });
+      expect(row(broken.rows, SNEAK).content.metadata.featureDice).toBeUndefined();
+      expect(broken.unsupported).toContainEqual({ label: SNEAK, message: 'Unsupported dice column "Sneak Attack" stays text.' });
+    }
+  });
+
+  test("no maneuver links the Superiority Dice pool (D6): each keeps its unresolved cost warning", () => {
+    const { rows, unsupported } = planOf();
+    for (const key of ["optionalFeature:trip attack|xphb", "optionalFeature:mortal strike|wow"]) {
+      expect(row(rows, key).content.metadata.consumes).toBeUndefined();
+      expect(unsupported.filter(issue => issue.label === key)).toEqual([{ label: key, message: 'Unresolved resource "Superiority Die" stays manual.' }]);
+    }
+  });
+});
+
 describe("calculated initiative, Jack of All Trades and movement (08)", () => {
   const empty = { classFiles: [], backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] }, races: { race: [] } };
   const speedTable = [0, 10, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20, 20, 25, 25, 25, 25, 30, 30, 30];
