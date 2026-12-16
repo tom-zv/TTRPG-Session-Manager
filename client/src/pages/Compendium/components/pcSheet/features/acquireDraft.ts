@@ -1,6 +1,6 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolId, PcSkill, PcSpell,
+  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolId, PcSkill, PcSpell,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
@@ -8,6 +8,7 @@ import {
   pcAbilityIssue, pcAcquireEntity, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcOwningClassId, pcWithOptionMarks, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, pcWithoutLostArmorFormula, resolveAcquirePlan,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { isPcMasteryChoice, pcMasteryOwnerIds, pcMasteryTaken } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import {
   calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS, pcGrantedEffects, pcJackOfAllTrades,
@@ -138,6 +139,9 @@ function batches(lines: PcAcquireLine[]): PcAcquireLine[][] {
 
 const MAX_DEPTH = 6;
 
+/** The save's own refusal (`pcMasteryIssue`), shown before the save. */
+const MASTERY_TAKEN = "The character already has this weapon's mastery: choose another.";
+
 /** A direct link gets its effects even when the option has no lines to request. Never refresh a held owner. */
 function previewLinks(build: PcBuild, stored: PcBuild, catalog: AcquireCatalog): PcBuild {
   const fresh = (origin: PcOrigin, previous?: PcOrigin) =>
@@ -183,6 +187,10 @@ export function previewAcquire(
   const unavailable: number[] = [];
   let loading = false;
   let ids = 0;
+  // The mastery kinds each node's answers pick here, so no two awards of one stop take the same kind (design §5).
+  const masteryGiven: { node: string; key: string; values: string[] }[] = [];
+  // The owners whose held mastery picks a chooser leaves out are read too.
+  for (const ownerId of pcMasteryOwnerIds(stored ?? base.build)) needed.add(ownerId);
 
   const capacityText = (line: PcAcquireLine, option: PcCatalogOptionDetail, classId: PcClassId | undefined): string | undefined => {
     if (line.apply?.kind !== "pool") return undefined;
@@ -311,9 +319,23 @@ export function previewAcquire(
       }
       eligibleFor.set(choice.key, eligible);
     }
+    // A weapon mastery award offers the kinds no other award of the character holds; a kind this answer keeps stays, so it
+    // can be let go, and is flagged. Later awards of this stop are judged after the loop.
+    const masteryTaken = (key: string) => pcMasteryTaken(build, catalog.options, owner ?? `feature:${id}` as PcOriginRef, key);
+    for (const choice of reached) {
+      if (!isPcMasteryChoice(choice)) continue;
+      const picked = given.find(answer => answer.key === choice.key)?.selections.map(pick => pick.key) ?? [];
+      if (picked.length) masteryGiven.push({ node: id, key: choice.key, values: picked });
+      if (picked.some(value => masteryTaken(choice.key).has(value))) errors[choice.key] = MASTERY_TAKEN;
+    }
     // Two training substitutes never take the same value: what one holds is left out of the other's list.
     const substituteKeys = new Set(reached.filter(choice => choice.kind === "proficiency" && choice.substituteFor).map(choice => choice.key));
     const offered = asked.map(choice => {
+      if (isPcMasteryChoice(choice)) {
+        const taken = masteryTaken(choice.key);
+        const picked = given.find(answer => answer.key === choice.key)?.selections ?? [];
+        return { ...choice, values: choice.values.filter(value => !taken.has(value.value) || picked.some(pick => pick.key === value.value)) };
+      }
       if (choice.kind === "proficiency" && choice.substituteFor) {
         const taken = new Set(given.filter(answer => answer.key !== choice.key && substituteKeys.has(answer.key)).flatMap(answer => answer.selections.map(pick => pick.key)));
         return { ...choice, values: choice.values.filter(value => !taken.has(value.value)) };
@@ -387,6 +409,20 @@ export function previewAcquire(
     }
   };
   for (const item of items) visit(item, acquireItemId(item), 0);
+  // Each award also leaves out what the stop's other awards pick, in both directions; a kind picked twice is flagged on both.
+  for (const node of nodes) {
+    const elsewhere = (key: string) => new Set(masteryGiven.filter(entry => entry.node !== node.id || entry.key !== key).flatMap(entry => entry.values));
+    const narrow = (choice: PcCatalogChoice): PcCatalogChoice => {
+      if (!isPcMasteryChoice(choice)) return choice;
+      const taken = elsewhere(choice.key);
+      const picked = node.drafts[choice.key]?.picks ?? [];
+      if (picked.some(pick => taken.has(pick.key))) node.errors[choice.key] = MASTERY_TAKEN;
+      return { ...choice, values: choice.values.filter(value => !taken.has(value.value) || picked.some(pick => pick.key === value.value)) };
+    };
+    node.choices = node.choices.map(narrow);
+    node.earlierChoices = node.earlierChoices.map(narrow);
+    node.reached = node.reached.map(narrow);
+  }
   // As the save does: a selected formula whose last owner a displaced pick took goes, unless a new pick grants it (02-R2).
   build = pcWithoutLostArmorFormula(stored ?? base.build, build);
   return {

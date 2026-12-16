@@ -2,6 +2,7 @@ import { useId } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import { pcProgressionGrantIds, pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
+import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { isPcTrainingCategory, pcHoldsExpertise, pcHoldsTraining, pcTypedTraining } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { RichText } from "../../../RichText/RichText.js";
 import { AbilityChooser } from "./AbilityChooser.js";
@@ -89,6 +90,13 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     case "skill":
     case "expertise":
     case "proficiency": {
+      // A weapon mastery award is no training (design §5): proficiency with the weapon neither blocks nor gives it. The kinds
+      // another award holds are left out of its values by the preview.
+      if (isPcMasteryChoice(definition)) {
+        const chips: Chip[] = definition.values.map(value => ({ pick: { key: value.value, label: value.label } }));
+        body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun="weapons" />;
+        break;
+      }
       const skills = definition.kind !== "proficiency";
       // An Expertise choice raises a skill held already: only a skill or proficiency choice can be wasted on one.
       const holds = (category: string | undefined) => definition.kind === "skill" || (definition.kind === "proficiency" && category === "skill") ? held?.skills
