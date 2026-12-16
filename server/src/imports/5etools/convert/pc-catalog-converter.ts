@@ -23,6 +23,7 @@ import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/p
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
 import { consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, vitalGrants } from "./resourceGrants.js";
 import { initiateWithSlot, spellEntries } from "./spellGrants.js";
+import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
 
 export interface PcCatalogInputs {
   classFiles: Array<{ file: string; data: unknown }>;
@@ -446,7 +447,73 @@ type NormalizeContext = {
   reference: (relation: PcCatalogRelationKind, kind: PcCatalogKind, uid: unknown, options?: { progression?: boolean; grantsSubclass?: boolean; level?: number }) => number | undefined;
   /** The feature's `options` entries made only of linked options, for the progression check. */
   optionLists: OptionList[];
+  /** The rules-text spell prompt a reviewed school award replaces (catalogAwards.schoolAwards), with its warning. */
+  supersededChoice?: string;
 };
+
+/** Reviewed awards computed once for the whole plan, before any row is normalized. */
+interface CatalogAwards {
+  /** The weapon-kind vocabulary every mastery choice offers. */
+  masteryKinds: PcCatalogValue[];
+  /** Paired school subclasses: their book choices and the `additionalSpells` left for ordinary processing. */
+  schools: ReadonlyMap<string, NonNullable<ReturnType<typeof schoolAwards>>>;
+  /** Savant feature key → the inferred prompt key its subclass's book choices replace. */
+  superseded: ReadonlyMap<string, string>;
+  /** Shared dice features reached by a copy whose resolved column differs, with those copies' keys. */
+  diceConflicts: ReadonlyMap<string, string[]>;
+}
+
+const NO_AWARDS: CatalogAwards = { masteryKinds: [], schools: new Map(), superseded: new Map(), diceConflicts: new Map() };
+
+/** The keys a class or subclass progression lists, decoded exactly. */
+function progressionKeys(raw: UpstreamRecord, kind: "classFeature" | "subclassFeature"): string[] {
+  return asArray(raw[`${kind}s`]).flatMap(entry => {
+    const uid = isRecord(entry) ? entry[kind] : entry;
+    const key = typeof uid === "string" ? decodeUid(kind, uid)?.key : undefined;
+    return key ? [key] : [];
+  });
+}
+
+function catalogAwards(inputs: PcCatalogInputs, index: ReadonlyMap<string, InputRow>, kept: ReadonlySet<string>): CatalogAwards {
+  const resolved = (key: string) => kept.has(key) ? index.get(key)?.normalized : undefined;
+  const keptOf = (kind: PcCatalogKind) => [...kept].flatMap(key => {
+    const input = index.get(key);
+    return input?.identity.kind === kind ? [input] : [];
+  });
+  const subclasses = keptOf("subclass");
+  // Every result first: a copy compares with its original's unchanged record, whichever runs first.
+  const paired = new Map(subclasses.flatMap(input => {
+    const result = schoolAwards(input.identity.key, resolved);
+    return result ? [[input.identity.key, result] as const] : [];
+  }));
+  // A Savant feature shared by a paired subclass and one that did not pair (a changed copy) keeps its prompt on
+  // both: the original and the copy must agree before the shared feature loses it.
+  const features = new Map(subclasses.map(input => [input.identity.key, progressionKeys(input.normalized, "subclassFeature")]));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const key of [...paired.keys()]) {
+      const own = new Set(features.get(key));
+      if (subclasses.some(other => !paired.has(other.identity.key) && features.get(other.identity.key)!.some(feature => own.has(feature)))) {
+        paired.delete(key);
+        changed = true;
+      }
+    }
+  }
+  const superseded = new Map([...paired.values()].map(({ superseded }) => [superseded.featureKey, superseded.choiceKey]));
+
+  // A copy of the dice owner that reaches the same feature row but resolves another column keeps the dice as text.
+  const classes = keptOf("class");
+  const quiet = () => undefined;
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const diceConflicts = new Map(Object.entries(FEATURE_DICE_COLUMNS).flatMap(([featureKey, { owner, column }]) => {
+    const expected = diceColumn(index.get(owner)?.normalized, column, quiet);
+    const conflicting = classes.filter(input => input.identity.key !== owner &&
+      progressionKeys(input.normalized, "classFeature").includes(featureKey) &&
+      !same(diceColumn(input.normalized, column, quiet), expected)).map(input => input.identity.key);
+    return conflicting.length ? [[featureKey, conflicting] as const] : [];
+  }));
+  return { masteryKinds: masteryKinds(inputs.itemsBase), schools: paired, superseded, diceConflicts };
+}
 
 function valuesOf(list: string[], names?: Readonly<Record<string, string>>): PcCatalogValue[] {
   return uniqueBy(list.map(value => ({ value, label: names?.[value] ?? titleLabel(value) })), option => option.value);
@@ -1483,6 +1550,7 @@ function processText(value: string, context: NormalizeContext, requires: number[
       if (page !== "spells") continue;
       const filter = spellFilter(expression.join("|"));
       const choiceKey = `spell-rule-${key}-${++spellChoices}`;
+      if (choiceKey === context.supersededChoice) continue;
       if (filter) {
         const count = Number(/\bchoose\s+(\d+)\b/i.exec(value)?.[1] ?? 1);
         const known = /\byour known\b/i.test(value) || undefined;
@@ -1907,9 +1975,12 @@ function repeatedGrants(ownerKey: string, entries: unknown[], index: Map<string,
 
 function normalizeRow(
   input: InputRow, index: Map<string, InputRow>, variants: InputRow[], plan: PcCatalogImportPlan, pools: TrainingPools,
-  optionLists?: Map<string, OptionList[]>,
+  optionLists?: Map<string, OptionList[]>, awards: CatalogAwards = NO_AWARDS,
 ): PcCatalogImportRow {
-  const { identity, normalized: raw } = input;
+  const { identity } = input;
+  const school = awards.schools.get(identity.key);
+  // Ordinary processing reads the spells the school award leaves, on a copy: the index keeps every record unchanged.
+  const raw = school ? { ...input.normalized, additionalSpells: school.additionalSpells } : input.normalized;
   const prerequisiteLevels = records(raw.prerequisite).map(branch => prerequisiteLevel(branch.level));
   const row: PcCatalogImportRow = {
     key: identity.key, kind: identity.kind, name: displayName(identity.name), source: identity.source,
@@ -1923,7 +1994,7 @@ function normalizeRow(
   const unsupportedMessages = new Set<string>();
   let renderedParagraphs: string[] | undefined;
   const context: NormalizeContext = {
-    row, pools: pools.tools, weapons: pools.weapons, optionLists: [],
+    row, pools: pools.tools, weapons: pools.weapons, optionLists: [], supersededChoice: awards.superseded.get(identity.key),
     poolEdition: poolEditionOf(raw, identity.source),
     paragraphs: () => (renderedParagraphs ??= paragraphs(raw.entries)),
     itemLines: () => itemLines(raw.entries),
@@ -1975,6 +2046,7 @@ function normalizeRow(
   const { metadata } = row.content;
   normalizeDefenses(raw, context);
   if (!variantPositions.length || records(raw.additionalSpells).length <= 1) normalizeSpells(raw, context);
+  if (school) row.content.choices.push(...school.choices);
   if (isRecord(raw.hd)) {
     const count = integer(raw.hd.number, 1, 20);
     const upstreamFaces = integer(raw.hd.faces);
@@ -2014,7 +2086,10 @@ function normalizeRow(
   featureBenefits(context);
   resourceGrants(row.key, metadata);
   const diceSource = FEATURE_DICE_COLUMNS[row.key];
-  if (diceSource) {
+  const diceConflict = awards.diceConflicts.get(row.key);
+  if (diceSource && diceConflict) {
+    context.unsupported(`Dice column "${diceSource.column}" differs on ${diceConflict.join(", ")}; the dice stay text.`);
+  } else if (diceSource) {
     const featureDice = diceColumn(index.get(diceSource.owner)?.normalized, diceSource.column, context.unsupported);
     if (featureDice) metadata.featureDice = featureDice;
   }
@@ -2024,6 +2099,9 @@ function normalizeRow(
   normalizeMovement(raw, row);
   calculatedEffects(context, raw);
   abilityChoices(raw, context);
+  const mastery = masteryAwards(row.key, raw, awards.masteryKinds);
+  row.content.choices.push(...mastery.choices);
+  if (mastery.diagnostic) context.unsupported(mastery.diagnostic);
   normalizeGroups(raw, context);
   const entries = [
     ...asArray(raw.entries),
@@ -2388,10 +2466,11 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   }
 
   const optionLists = new Map<string, OptionList[]>();
+  const awards = catalogAwards(inputs, index, kept);
   for (const key of kept) {
     const input = index.get(key);
     if (!input || firstInvalid.has(key)) continue;
-    const row = normalizeRow(input, index, uniqueBy(variants.get(key) ?? [], variant => variant.identity.key), plan, pools, optionLists);
+    const row = normalizeRow(input, index, uniqueBy(variants.get(key) ?? [], variant => variant.identity.key), plan, pools, optionLists, awards);
     plan.rows.push(row);
   }
   const invalid = new Set(plan.invalid.map(issue => issue.label));

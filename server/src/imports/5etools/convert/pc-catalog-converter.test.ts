@@ -2396,9 +2396,13 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
     "Second Wind|Fighter|XPHB|1", "Action Surge|Fighter|XPHB|2", { classFeature: "Fighter Subclass|Fighter|XPHB|3", gainSubclassFeature: true },
     "Indomitable|Fighter|XPHB|9", "Indomitable|Fighter|XPHB|13", "Action Surge|Fighter|XPHB|17", "Indomitable|Fighter|XPHB|17",
   ];
-  type Patch = { indomitable13?: string[]; indomitable13Fields?: Record<string, unknown>; fighterFeatures?: unknown[]; sneakAttack?: unknown[][] };
+  type Patch = {
+    indomitable13?: string[]; indomitable13Fields?: Record<string, unknown>; fighterFeatures?: unknown[]; sneakAttack?: unknown[][];
+    wowRogue?: Record<string, unknown>;
+  };
   const inputs = ({
     indomitable13 = INDOMITABLE, indomitable13Fields = {}, fighterFeatures = FIGHTER_FEATURES, sneakAttack = Array.from({ length: 20 }, (_, i) => sneak(i + 1)),
+    wowRogue = {},
   }: Patch = {}) => ({
     classFiles: [{ file: "class/class-fighter.json", data: {
       class: [
@@ -2431,7 +2435,7 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
       class: [
         { name: "Rogue", source: "XPHB", edition: "one", hd: { number: 1, faces: 8 }, classTableGroups: [{ colLabels: ["Sneak Attack"], rows: sneakAttack }],
           classFeatures: ["Sneak Attack|Rogue|XPHB|1"] },
-        { name: "Rogue", source: "WoW", _copy: { name: "Rogue", source: "XPHB" } },
+        { name: "Rogue", source: "WoW", _copy: { name: "Rogue", source: "XPHB" }, ...wowRogue },
       ],
       classFeature: [{ name: "Sneak Attack", source: "XPHB", className: "Rogue", classSource: "XPHB", level: 1, entries: ["Extra damage: {@dice 1d6}."] }],
     } }],
@@ -2440,7 +2444,7 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
       name, source: name === "Mortal Strike" ? "WoW" : "XPHB", featureType: ["MV:B"], consumes: { name: "Superiority Die" }, entries: [`${name}.`],
     })) },
   });
-  const planOf = (patch?: Patch) => buildPcCatalogImportPlan(inputs(patch), createSourceFilter({ exclude: [], includeReprinted: true }));
+  const planOf = (patch?: Patch, filter = createSourceFilter({ exclude: [], includeReprinted: true })) => buildPcCatalogImportPlan(inputs(patch), filter);
   const row = (rows: PcCatalogImportRow[], key: string) => {
     const found = rows.find(candidate => candidate.key === key);
     if (!found) throw new Error(`Missing option ${key}`);
@@ -2548,6 +2552,29 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
       expect(row(broken.rows, SNEAK).content.metadata.featureDice).toBeUndefined();
       expect(broken.unsupported).toContainEqual({ label: SNEAK, message: 'Unsupported dice column "Sneak Attack" stays text.' });
     }
+  });
+
+  test("X7: a WoW Rogue whose resolved Sneak Attack column changes keeps the shared dice as text; the matching pin and the original alone keep them", () => {
+    // Same reference to the XPHB feature row, level one now 1d8.
+    const changedColumn = Array.from({ length: 20 }, (_, i) => i ? sneak(i + 1) : [{ type: "dice", toRoll: [{ number: 1, faces: 8 }], rollable: true }]);
+    const changed = planOf({ wowRogue: { classTableGroups: [{ colLabels: ["Sneak Attack"], rows: changedColumn }] } });
+    expect(progression(row(changed.rows, "class:rogue|wow"))).toEqual([SNEAK]);
+    expect(row(changed.rows, SNEAK).content.metadata.featureDice).toBeUndefined();
+    expect(changed.unsupported).toContainEqual({ label: SNEAK, message: 'Dice column "Sneak Attack" differs on class:rogue|wow; the dice stay text.' });
+    expect(row(changed.rows, SNEAK).content.sections).toEqual([{ text: "Extra damage: 1d6." }]);
+    // A copy that drops the column while still granting the feature conflicts too.
+    const dropped = planOf({ wowRogue: { classTableGroups: [] } });
+    expect(row(dropped.rows, SNEAK).content.metadata.featureDice).toBeUndefined();
+
+    const matching = planOf().rows;
+    const original = planOf(undefined, createSourceFilter({ only: ["XPHB"] }));
+    expect(original.rows.some(candidate => candidate.key === "class:rogue|wow")).toBe(false);
+    // Excluded copies are not judged: only the rows the plan publishes.
+    const excludedChanged = planOf({ wowRogue: { classTableGroups: [{ colLabels: ["Sneak Attack"], rows: changedColumn }] } }, createSourceFilter({ only: ["XPHB"] }));
+    for (const rows of [matching, original.rows, excludedChanged.rows]) {
+      expect(at(row(rows, SNEAK).content.metadata.featureDice!, 1)).toEqual({ count: 1, faces: 6 });
+    }
+    expect(original.unsupported.filter(issue => /differs on/.test(issue.message))).toEqual([]);
   });
 
   test("no maneuver links the Superiority Dice pool (D6): each keeps its unresolved cost warning", () => {
@@ -2902,5 +2929,220 @@ describe("prerequisite rules beside the rendered text (catalog prerequisites 02)
     expect(decide(option(rows, "Alert", "XPHB"), [])).toBe("met");
     expect(byName(rows, "Fighter", "class").content.prerequisiteRules).toBeUndefined();
     expect(byName(rows, "Elf", "species").content.prerequisiteRules).toBeUndefined();
+  });
+});
+
+describe("weapon mastery and school book awards through the converter (catalog-effects-gaps 09)", () => {
+  const weapon = (name: string, weaponCategory = "martial") => ({ name, source: "XPHB", weaponCategory, mastery: ["Topple|XPHB"] });
+  const itemsBase = { baseitem: [
+    ...["Longsword", "Javelin", "Greatsword", "Longbow", "Maul", "Handaxe", "Greataxe", "Battleaxe", "Shortbow", "Dagger", "Glaive", "Musket"].map(name => weapon(name)),
+    weapon("Quarterstaff", "simple"), weapon("Staff", "simple"),
+    { ...weapon("Flame Tongue Longsword"), rarity: "rare" },
+  ] };
+  const FIGHTER = { 1: 3, 4: 4, 10: 5, 16: 6 };
+  const BARBARIAN = { 1: 2, 4: 3, 10: 4 };
+  const ONCE = { 1: 2 };
+  const ORIGINALS: Record<string, Record<number, number> | undefined> = {
+    Barbarian: BARBARIAN, Fighter: FIGHTER, Paladin: ONCE, Ranger: ONCE, Rogue: ONCE, Monk: undefined, Wizard: undefined,
+  };
+  const COPIES = [["Shaman", "Barbarian"], ["Warrior", "Fighter"], ["Death Knight", "Paladin"], ["Paladin", "Paladin"],
+    ["Demon Hunter", "Ranger"], ["Hunter", "Ranger"], ["Rogue", "Rogue"], ["Mage", "Wizard"]] as const;
+
+  type School = { name: string; source: "XPHB" | "AU"; code: string; title: string };
+  const DIVINER: School = { name: "Diviner", source: "XPHB", code: "D", title: "Divination Savant" };
+  const EVOKER: School = { name: "Evoker", source: "XPHB", code: "V", title: "Evocation Savant" };
+  const ILLUSIONIST: School = { name: "Illusionist", source: "XPHB", code: "I", title: "Illusion Savant" };
+  const uid = ({ name, source }: School, label: string) => `${label}|Wizard|XPHB|${name}|${source}|3${source === "AU" ? "|AU" : ""}`;
+  const pick = (code: string, ranks: number) => ({ choose: `level=0;${Array.from({ length: ranks }, (_, i) => i + 1).join(";")}|class=Wizard|school=${code}` });
+  const known = (code: string) => ({
+    3: [pick(code, 2), pick(code, 2)],
+    ...Object.fromEntries([5, 7, 9, 11, 13, 15, 17].map(level => [level, [pick(code, (level + 1) / 2)]])),
+  });
+  const subclass = (school: School, extra: Record<string, unknown> = {}) => ({
+    name: school.name, shortName: school.name, source: school.source, className: "Wizard", classSource: "XPHB", edition: "one",
+    subclassFeatures: [uid(school, school.name)], additionalSpells: [{ known: known(school.code) }], ...extra,
+  });
+  const features = (school: School, savant = `Choose two {@filter Wizard spells|spells|level=0;1;2|class=Wizard|school=${school.code}} and add them to your spellbook for free.`) => {
+    const base = { className: "Wizard", classSource: "XPHB", subclassShortName: school.name, subclassSource: school.source, source: school.source, level: 3 };
+    return [
+      { ...base, name: school.name, entries: ["A school of magic.", { type: "refSubclassFeature", subclassFeature: uid(school, school.title) }] },
+      { ...base, name: school.title, entries: [savant, "Whenever you gain access to a new level of spell slots, add one spell of that school."] },
+    ];
+  };
+
+  type Patch = { diviner?: string; mageEvoker?: Record<string, unknown>; illusionist?: Record<string, unknown>; itemsBase?: unknown };
+  const inputs = (patch: Patch = {}) => {
+    const cls = (name: string, totals: Record<number, number> | undefined) => ({
+      name, source: "XPHB", edition: "one", hd: { number: 1, faces: 8 }, classFeatures: [], ...totals && { itemMasteriesProgression: totals },
+    });
+    return {
+      classFiles: [{ file: "class/xphb.json", data: {
+        class: Object.entries(ORIGINALS).map(([name, totals]) => cls(name, totals)),
+        subclass: [
+          subclass(DIVINER),
+          subclass(EVOKER),
+          subclass(ILLUSIONIST, patch.illusionist ?? { additionalSpells: [{ known: { ...known("I"), 3: ["minor illusion|xphb#c", ...known("I")[3]] } }] }),
+        ],
+        subclassFeature: [...features(DIVINER, patch.diviner), ...features(EVOKER), ...features(ILLUSIONIST)],
+      } }, { file: "class/wow.json", data: {
+        class: COPIES.map(([name, original]) => ({ name, source: "WoW", _copy: { name: original, source: "XPHB" } })),
+        subclass: [{ name: "Evoker", shortName: "Evoker", source: "WoW", className: "Mage", classSource: "WoW",
+          _copy: { name: "Evoker", source: "XPHB", shortName: "Evoker", className: "Wizard", classSource: "XPHB" }, ...patch.mageEvoker }],
+      } }],
+      races: { race: [] }, backgrounds: { background: [] },
+      feats: { feat: [
+        { name: "Weapon Master", source: "XPHB", category: "G", ability: [{ choose: { from: ["str", "dex"] } }], entries: ["You gain the Mastery property of one kind of weapon."] },
+        { name: "Weapon Master", source: "PHB", weaponProficiencies: [{ choose: { fromFilter: "type=martial weapon", count: 4 } }], entries: ["You gain proficiency with four weapons."] },
+        { name: "Tough", source: "XPHB", category: "G", entries: ["Hit points."] },
+      ] },
+      optionalFeatures: { optionalfeature: [] },
+      itemsBase: "itemsBase" in patch ? patch.itemsBase : itemsBase,
+    };
+  };
+  const ALL = createSourceFilter({ exclude: [], includeReprinted: true });
+  const planOf = (patch?: Patch, filter = ALL) => buildPcCatalogImportPlan(inputs(patch), filter);
+  const row = (rows: PcCatalogImportRow[], key: string) => {
+    const found = rows.find(candidate => candidate.key === key);
+    if (!found) throw new Error(`Missing option ${key}`);
+    return found;
+  };
+  const masteries = (found: PcCatalogImportRow) => found.content.choices.flatMap(choice =>
+    choice.kind === "proficiency" && choice.mastery ? [[choice.key, choice.level, choice.count]] : []);
+  const valid = (found: PcCatalogImportRow) => {
+    const { kind, name, level, content: { metadata, choices } } = found;
+    return validatePcCatalogOption({ kind, name, description: "Rules.", level, metadata, choices } as never);
+  };
+  const DIVINER_KEY = "subclass:diviner|wizard|xphb|xphb";
+  const EVOKER_KEY = "subclass:evoker|wizard|xphb|xphb";
+  const MAGE_EVOKER_KEY = "subclass:evoker|mage|wow|wow";
+  const savantKey = (school: School) => "subclassFeature:" + `${school.title}|Wizard|XPHB|${school.name}|${school.source}|3|${school.source}`.toLowerCase();
+  const savantPicks = (found: PcCatalogImportRow) => found.content.choices.flatMap(choice =>
+    choice.kind === "spell" && choice.destination === "book" ? [[choice.key, choice.level, choice.count, choice.filter.levels?.at(-1)]] : []);
+  const GROUPED = [["savant-3", 3, 2, 2], ...[5, 7, 9, 11, 13, 15, 17].map(level => [`savant-${level}`, level, 1, (level + 1) / 2])];
+
+  test("all twelve owners ask for their printed totals as increments with one vocabulary; Monk, Wizard and Mage ask nothing", () => {
+    const { rows, invalid, unsupported } = planOf();
+    expect(invalid).toEqual([]);
+    const expected = (totals: Record<number, number> | undefined) => totals === FIGHTER ? [[1, 3], [4, 1], [10, 1], [16, 1]]
+      : totals === BARBARIAN ? [[1, 2], [4, 1], [10, 1]] : totals === ONCE ? [[1, 2]] : [];
+    const owners: [string, Record<number, number> | undefined][] = [
+      ...Object.entries(ORIGINALS).map(([name, totals]): [string, Record<number, number> | undefined] => [`class:${name.toLowerCase()}|xphb`, totals]),
+      ...COPIES.map(([name, original]): [string, Record<number, number> | undefined] => [`class:${name.toLowerCase()}|wow`, ORIGINALS[original]]),
+    ];
+    expect(owners.filter(([, totals]) => totals)).toHaveLength(12);
+    const vocabulary = row(rows, "class:fighter|xphb").content.choices.find(choice => choice.kind === "proficiency" && choice.mastery);
+    expect(vocabulary && "values" in vocabulary && vocabulary.values.map(value => value.value)).toEqual([
+      "weapon:battleaxe", "weapon:dagger", "weapon:glaive", "weapon:greataxe", "weapon:greatsword", "weapon:handaxe", "weapon:javelin",
+      "weapon:longbow", "weapon:longsword", "weapon:maul", "weapon:musket", "weapon:quarterstaff", "weapon:shortbow",
+    ]);
+    for (const [key, totals] of owners) {
+      const found = row(rows, key);
+      expect([key, masteries(found).map(([, level, count]) => [level, count])]).toEqual([key, expected(totals)]);
+      for (const choice of found.content.choices) {
+        if (choice.kind === "proficiency" && choice.mastery) expect(choice).toMatchObject({ label: "Weapon Mastery", values: vocabulary && "values" in vocabulary ? vocabulary.values : [] });
+      }
+      // No weapon proficiency is granted by a mastery award.
+      expect(found.content.metadata.proficiencies ?? []).toEqual([]);
+      expect([key, valid(found)]).toEqual([key, expect.objectContaining({ ok: true })]);
+    }
+    expect(masteries(row(rows, "class:warrior|wow"))).toEqual(masteries(row(rows, "class:fighter|xphb")));
+    expect(unsupported.filter(issue => /mastery/i.test(issue.message))).toEqual([]);
+  });
+
+  test("only the XPHB Weapon Master feat adds one kind beside its ability increase; the PHB feat and other feats add none", () => {
+    const { rows } = planOf();
+    const feat = row(rows, "feat:weapon master|xphb");
+    expect(feat.content.choices.map(choice => [choice.kind, choice.key])).toEqual([["ability", "ability-1"], ["proficiency", "weapon-mastery"]]);
+    expect(masteries(feat)).toEqual([["weapon-mastery", undefined, 1]]);
+    expect(valid(feat)).toMatchObject({ ok: true });
+    expect(masteries(row(rows, "feat:weapon master|phb"))).toEqual([]);
+    expect(masteries(row(rows, "feat:tough|xphb"))).toEqual([]);
+    const all = rows.filter(found => masteries(found).length).map(found => found.key).sort();
+    expect(all).toHaveLength(13);
+    expect(all.filter(key => !key.startsWith("class:"))).toEqual(["feat:weapon master|xphb"]);
+  });
+
+  test("without a vocabulary, owners and the feat get no choice and a diagnostic", () => {
+    const { rows, unsupported } = planOf({ itemsBase: undefined });
+    expect(rows.filter(found => masteries(found).length)).toEqual([]);
+    for (const key of ["class:fighter|xphb", "class:warrior|wow", "feat:weapon master|xphb"]) {
+      expect(unsupported).toContainEqual({ label: key, message: "Missing or insufficient weapon mastery vocabulary." });
+    }
+    expect(row(rows, "feat:weapon master|xphb").content.choices.map(choice => choice.key)).toEqual(["ability-1"]);
+  });
+
+  test("Jonas: the Diviner's Savant becomes one grouped book choice per award, and the inferred prompt and its warning go", () => {
+    const { rows, unsupported } = planOf();
+    const diviner = row(rows, DIVINER_KEY);
+    expect(savantPicks(diviner)).toEqual(GROUPED);
+    expect(diviner.content.choices.find(choice => choice.key === "savant-3")).toMatchObject({
+      label: "Divination Savant", filter: { classes: ["Wizard"], schools: ["divination"], levels: [1, 2] },
+    });
+    expect(diviner.content.choices.filter(choice => choice.kind === "spell" && choice.destination !== "book")).toEqual([]);
+    const savant = row(rows, savantKey(DIVINER));
+    expect(savant.content.choices).toEqual([]);
+    expect(savant.content.sections.map(section => section.text)).toEqual([
+      "Choose two Wizard spells and add them to your spellbook for free.",
+      "Whenever you gain access to a new level of spell slots, add one spell of that school.",
+    ]);
+    for (const key of [DIVINER_KEY, savantKey(DIVINER)]) expect(unsupported.filter(issue => issue.label === key)).toEqual([]);
+    for (const key of [DIVINER_KEY, savantKey(DIVINER), EVOKER_KEY, MAGE_EVOKER_KEY]) {
+      expect([key, valid(row(rows, key))]).toEqual([key, expect.objectContaining({ ok: true })]);
+    }
+  });
+
+  test("the Illusionist keeps Minor Illusion as an ordinary fixed grant", () => {
+    const { rows } = planOf();
+    const illusionist = row(rows, "subclass:illusionist|wizard|xphb|xphb");
+    expect(savantPicks(illusionist)).toEqual(GROUPED);
+    expect(illusionist.content.metadata.spellSuggestions).toEqual([expect.objectContaining({ name: "minor illusion", source: "xphb", level: 3, mode: "known" })]);
+    expect(illusionist.content.choices.filter(choice => choice.kind !== "spell" || choice.destination !== "book")).toEqual([]);
+  });
+
+  test("the imported Mage's Evoker pairs beside the Wizard's, sharing one suppressed Savant row", () => {
+    const { rows, unsupported } = planOf();
+    expect(savantPicks(row(rows, EVOKER_KEY))).toEqual(GROUPED);
+    expect(savantPicks(row(rows, MAGE_EVOKER_KEY))).toEqual(GROUPED);
+    expect(row(rows, MAGE_EVOKER_KEY).references.filter(ref => ref.relation === "progression").map(ref => ref.target.key))
+      .toEqual(row(rows, EVOKER_KEY).references.filter(ref => ref.relation === "progression").map(ref => ref.target.key));
+    expect(row(rows, savantKey(EVOKER)).content.choices).toEqual([]);
+    expect(unsupported.filter(issue => issue.label === savantKey(EVOKER))).toEqual([]);
+  });
+
+  test("narrow selections and a changed copy: the shared Savant row keeps its prompt unless every owner that reaches it paired", () => {
+    const ordinary = (found: PcCatalogImportRow) => found.content.choices.map(choice => [choice.kind, choice.key]);
+    // WoW alone: the Evoker's original is not in the plan, so the copy stays ordinary.
+    const wow = planOf(undefined, createSourceFilter({ only: ["WoW"] }));
+    expect(savantPicks(row(wow.rows, MAGE_EVOKER_KEY))).toEqual([]);
+    expect(ordinary(row(wow.rows, MAGE_EVOKER_KEY)).length).toBeGreaterThan(0);
+    // XPHB alone: the originals pair as in the full import.
+    const xphb = planOf(undefined, createSourceFilter({ only: ["XPHB"] }));
+    expect(savantPicks(row(xphb.rows, EVOKER_KEY))).toEqual(GROUPED);
+    expect(row(xphb.rows, savantKey(EVOKER)).content.choices).toEqual([]);
+    // Both, with a copy that changes its spells: neither Evoker pairs and the shared row keeps its prompt and warning.
+    const changed = planOf({ mageEvoker: { additionalSpells: [{ known: known("V"), prepared: { 5: ["fireball|xphb"] } }] } });
+    for (const key of [EVOKER_KEY, MAGE_EVOKER_KEY]) expect([key, savantPicks(row(changed.rows, key))]).toEqual([key, []]);
+    expect(row(changed.rows, savantKey(EVOKER)).content.choices).toEqual([expect.objectContaining({ kind: "manual", key: "spell-rule-1-1" })]);
+    expect(changed.unsupported).toContainEqual({ label: savantKey(EVOKER), message: "Unsupported spell filter in rules text." });
+    // Other schools are unaffected.
+    expect(savantPicks(row(changed.rows, DIVINER_KEY))).toEqual(GROUPED);
+  });
+
+  test("a missing pair leaves both sides to ordinary conversion", () => {
+    const { rows, unsupported } = planOf({ diviner: "Choose two {@filter Wizard spells|spells|level=0;1;2|class=Wizard|school=I}." });
+    expect(savantPicks(row(rows, DIVINER_KEY))).toEqual([]);
+    expect(row(rows, savantKey(DIVINER)).content.choices).toEqual([expect.objectContaining({ kind: "manual", key: "spell-rule-1-1" })]);
+    expect(unsupported).toContainEqual({ label: savantKey(DIVINER), message: "Unsupported spell filter in rules text." });
+    expect(unsupported).toContainEqual({ label: DIVINER_KEY, message: "Unsupported spell grant or filter." });
+    expect(savantPicks(row(rows, EVOKER_KEY))).toEqual(GROUPED);
+  });
+
+  test("successive plans are identical and leave the inputs unchanged", () => {
+    const source = inputs();
+    const before = structuredClone(source);
+    const first = buildPcCatalogImportPlan(source, ALL);
+    const second = buildPcCatalogImportPlan(source, ALL);
+    expect(second).toEqual(first);
+    expect(source).toEqual(before);
   });
 });
