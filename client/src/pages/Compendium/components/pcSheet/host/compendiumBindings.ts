@@ -67,11 +67,11 @@ function useDetails(ids: readonly number[]): PcCatalogDetails {
 const useUsage: NonNullable<PcCatalogAdapter["lifecycle"]>["useUsage"] = id => catalogLoad(usePcCatalogUsage(useItemViewer(), id));
 
 /** A class list read when a picker asks for it: GM edits to lists are not pushed to other browsers. */
-function useSpellList(optionId: number | undefined, enabled: boolean) {
+function useSpellList({ listOptionId: optionId, listOwners }: PcSpellSearch, enabled: boolean) {
   const viewer = useItemViewer();
   return useQuery({
-    queryKey: viewer && optionId !== undefined ? [...SPELL_KEYS.viewer(viewer), "pc-sheet-list", optionId] : ["spells", "dnd5e", "none"],
-    queryFn: ({ signal }) => PcSheetApi.spellListIds(viewer?.campaignId ?? null, optionId ?? 0, signal),
+    queryKey: viewer && optionId !== undefined ? [...SPELL_KEYS.viewer(viewer), "pc-sheet-list", optionId, listOwners] : ["spells", "dnd5e", "none"],
+    queryFn: ({ signal }) => PcSheetApi.spellListIds(viewer?.campaignId ?? null, optionId ?? 0, signal, listOwners),
     enabled: enabled && viewer !== null && optionId !== undefined,
     staleTime: 0,
     refetchOnWindowFocus: false,
@@ -80,7 +80,7 @@ function useSpellList(optionId: number | undefined, enabled: boolean) {
 
 function useSpellSearch(query: PcSpellSearch, options?: { enabled?: boolean }): PcCatalogLoad<SpellSummary[]> {
   const index = useSpellIndex(options);
-  const list = useSpellList(query.listOptionId, options?.enabled ?? true);
+  const list = useSpellList(query, options?.enabled ?? true);
   const listed = list.data ? new Set(list.data) : undefined;
   const text = query.q.trim().toLowerCase();
   const classes = query.classes?.map(value => value.toLowerCase());

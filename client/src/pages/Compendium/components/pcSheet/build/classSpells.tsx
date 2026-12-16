@@ -1,9 +1,10 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import type { PcAbility, PcBuild, PcClass, PcClassId, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcSpellListOwner } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PickList } from "../features/choosers/PickList.js";
 import type { PcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { classSpellList, usePcCatalogAdapter } from "../catalogAdapter.js";
 import { newLocalId } from "../features/buildChanges.js";
 import type { Pick } from "../features/choosers/draft.js";
 import { SpellChooser } from "../features/choosers/SpellChooser.js";
@@ -29,6 +30,7 @@ export type ClassSpellAsk = {
   className: string;
   /** The class (or the subclass that casts) whose spell list is offered. */
   listOptionId: number;
+  listOwners?: PcSpellListOwner[];
   /** How many of each may be picked now. */
   cantrips: number;
   spells: number;
@@ -57,12 +59,9 @@ function classSpellSource(build: PcBuild, entry: PcClass): PcSpellSource | undef
 }
 
 /** The owning class after levelling, against its source and preparations before this stop. */
-export function classSpellAsk(entry: PcClass, before: PcBuild, modifiers: Record<PcAbility, number>, prepared: readonly PcSpellId[]): ClassSpellAsk | undefined {
-  const { spellcasting, subclassSpellcasting } = entry.rules ?? {};
-  if (!spellcasting && !subclassSpellcasting) return undefined;
-  const ownList = spellcasting !== undefined && spellcasting.progression !== "none";
-  const listOptionId = ownList || !subclassSpellcasting ? entry.origin.catalogId : entry.subclass?.catalogId;
-  if (listOptionId === undefined) return undefined;
+export function classSpellAsk(entry: PcClass, preview: PcBuild, before: PcBuild, modifiers: Record<PcAbility, number>, prepared: readonly PcSpellId[]): ClassSpellAsk | undefined {
+  const list = classSpellList(preview, entry);
+  if (!list) return undefined;
   const casting = classCasting(entry);
   const held = classSpellSource(before, entry)?.spells ?? [];
   const cantrips = Math.max(0, (casting.cantripLimit ?? 0) - held.filter(spell => spell.level === 0).length);
@@ -80,7 +79,7 @@ export function classSpellAsk(entry: PcClass, before: PcBuild, modifiers: Record
   const fixed = casting.fixed?.unlocks.filter(row => row.level === entry.level);
   if (!cantrips && !spells && !book?.prepare && !casting.fixed?.additions) return undefined;
   return {
-    classId: entry.id, className: entry.origin.name, listOptionId, cantrips, spells, book, fixed,
+    classId: entry.id, className: entry.origin.name, ...list, cantrips, spells, book, fixed,
     maxLevel: casting.maxSpellLevel, knows: casting.knowsSpells === true,
     held: before.spellSources.flatMap(source => source.spells.flatMap(spell => spell.spellId ?? [])),
     classHeld: held.flatMap(spell => spell.spellId ?? []),
@@ -222,15 +221,18 @@ const spellLevels = (ask: ClassSpellAsk) => ask.book && !ask.book.allowLowerLeve
 /** Re-read even a previously resolved pick against the current visible list, including after a class change. */
 export function useClassSpellData(ask: ClassSpellAsk | undefined, picks: ClassSpellPicks) {
   const catalog = usePcCatalogAdapter();
-  const enabled = !!ask && classSpellAdditions(picks).length > 0;
-  const list = catalog?.useSpellSearch({ listOptionId: ask?.listOptionId, q: "", limit: 2_000 }, { enabled });
-  const reading = enabled && list?.status === "loading";
+  const query = { listOptionId: ask?.listOptionId, q: "", limit: 2_000 };
+  const ordinary = !!ask && (picks.cantrips.length > 0 || picks.spells.length > 0);
+  const hasFixed = !!ask && Object.values(picks.fixed ?? {}).some(rows => rows.length > 0);
+  const list = catalog?.useSpellSearch({ ...query, listOwners: ask?.listOwners }, { enabled: ordinary });
+  const plain = catalog?.useSpellSearch(query, { enabled: hasFixed });
+  const reading = (ordinary && list?.status === "loading") || (hasFixed && plain?.status === "loading");
   const missing: string[] = [];
   if (!ask) return { picks: NO_CLASS_SPELLS, reading, missing };
 
-  function resolve(selected: Pick[], levels: number[], exclude: number[] = []): ClassSpellPick[] {
+  function resolve(result: typeof list, selected: Pick[], levels: number[], exclude: number[] = []): ClassSpellPick[] {
     return selected.map(({ key, label, spellId }) => {
-      const row = list?.data?.find(entry => entry.id === spellId && levels.includes(entry.level) && !exclude.includes(entry.id));
+      const row = result?.data?.find(entry => entry.id === spellId && levels.includes(entry.level) && !exclude.includes(entry.id));
       if (!row) {
         if (!reading) missing.push(label);
         return { key, label, spellId };
@@ -238,14 +240,14 @@ export function useClassSpellData(ask: ClassSpellAsk | undefined, picks: ClassSp
       return { key, label: row.name, spellId, spell: { level: row.level, source: row.source, ritual: row.ritual } };
     });
   }
-  const spells = resolve(picks.spells.slice(0, ask.spells), spellLevels(ask), ask.book ? ask.classHeld : ask.held);
+  const spells = resolve(list, picks.spells.slice(0, ask.spells), spellLevels(ask), ask.book ? ask.classHeld : ask.held);
   const fixed: Record<number, ClassSpellPick[]> = {};
   for (const { spellLevel, count } of ask.fixed ?? []) {
-    fixed[spellLevel] = resolve((picks.fixed?.[spellLevel] ?? []).slice(0, count), [spellLevel], ask.classHeld);
+    fixed[spellLevel] = resolve(plain, (picks.fixed?.[spellLevel] ?? []).slice(0, count), [spellLevel], ask.classHeld);
   }
   const available = [...(ask.book?.available ?? []), ...spells];
   const prepare = picks.prepare?.filter(pick => available.some(row => row.key === pick.key)).slice(0, ask.book?.prepare ?? 0);
-  return { picks: { cantrips: resolve(picks.cantrips.slice(0, ask.cantrips), [0], ask.held), spells, fixed, prepare }, reading, missing };
+  return { picks: { cantrips: resolve(list, picks.cantrips.slice(0, ask.cantrips), [0], ask.held), spells, fixed, prepare }, reading, missing };
 }
 
 export function ClassSpellsPanel({ ask, picks, onPicks, disabled }: {
@@ -254,7 +256,7 @@ export function ClassSpellsPanel({ ask, picks, onPicks, disabled }: {
   onPicks: (picks: ClassSpellPicks) => void;
   disabled?: boolean;
 }) {
-  const { listOptionId, book } = ask;
+  const { listOptionId, listOwners, book } = ask;
   const available = [...(book?.available ?? []), ...picks.spells];
   // A school's free book picks of this stop are not offered as ordinary ones (design §6).
   const { free } = useContext(StopSpellPicksContext);
@@ -262,13 +264,13 @@ export function ClassSpellsPanel({ ask, picks, onPicks, disabled }: {
   return (
     <>
       {ask.cantrips > 0 && (
-        <SpellChooser label="Cantrips" named count={ask.cantrips} query={{ listOptionId, levels: [0] }}
+        <SpellChooser label="Cantrips" named count={ask.cantrips} query={{ listOptionId, listOwners, levels: [0] }}
           picks={picks.cantrips} onChange={cantrips => onPicks({ ...picks, cantrips })} exclude={ask.held} disabled={disabled} />
       )}
       {ask.spells > 0 && (
         <SpellChooser
           label={book ? "Add to spellbook" : ask.maxLevel > 1 ? `Level 1–${ask.maxLevel} spells` : "Level 1 spells"}
-          named count={ask.spells} query={{ listOptionId, levels: spellLevels(ask) }}
+          named count={ask.spells} query={{ listOptionId, listOwners, levels: spellLevels(ask) }}
           picks={picks.spells} exclude={book ? classHeld : [...ask.held, ...free]} disabled={disabled}
           onChange={spells => onPicks({ ...picks, spells })}
         />

@@ -1,3 +1,4 @@
+import type { PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import type { PcBuildSave, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand, PcSheetConflict } from "shared/DTO/pcSheets/types.js";
 import { inCampaign, requestJson, send } from "src/api/request.js";
 import { WriteValidationError, writeFailure } from "src/api/writeFailure.js";
@@ -53,9 +54,11 @@ async function write(
 }
 
 /** The IDs of the spells on a class's or subclass's list (design §7), as the viewer sees them in the campaign. */
-async function spellListIds(campaignId: number | null, optionId: number, signal?: AbortSignal): Promise<number[]> {
+async function spellListIds(campaignId: number | null, optionId: number, signal?: AbortSignal, listOwners?: PcSpellListQuery["listOwners"]): Promise<number[]> {
+  const params = new URLSearchParams({ listOptionId: String(optionId) });
+  if (listOwners) params.set("listOwners", JSON.stringify(listOwners));
   const data = await requestJson<{ spells: { id: number }[] }>(
-    inCampaign(`/api/dnd5e/spells?listOptionId=${optionId}`, campaignId), "Failed to load the class's spell list", { signal }, writeFailure,
+    inCampaign(`/api/dnd5e/spells?${params}`, campaignId), "Failed to load the class's spell list", { signal }, writeFailure,
   );
   return data.spells.map(spell => spell.id);
 }

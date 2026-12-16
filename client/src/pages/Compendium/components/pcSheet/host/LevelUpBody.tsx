@@ -259,7 +259,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // come with the acquire) against what its source held before the level.
   const spellEntry = ready && !manualClass ? preview.build.classes.find(entry => entry.id === nextEntry?.id) : undefined;
   const modifiers = Object.fromEntries(Object.entries(preview.entity.abilityScores).map(([key, score]) => [key, modifier(score)])) as Record<PcAbility, number>;
-  const spellAsk = catalog && spellEntry ? classSpellAsk(spellEntry, previous, modifiers, sheet.play.preparedSpellIds) : undefined;
+  const spellAsk = catalog && spellEntry ? classSpellAsk(spellEntry, preview.build, previous, modifiers, sheet.play.preparedSpellIds) : undefined;
   const spellPicks = (spellAsk && state.spells?.[spellAsk.classId]) ?? NO_CLASS_SPELLS;
   const spellData = useClassSpellData(spellAsk, spellPicks);
   const spellsTaken = spellData.picks;

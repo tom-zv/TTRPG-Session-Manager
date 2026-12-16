@@ -1,5 +1,6 @@
-import type { PcBuild, PcOriginRef } from "shared/DTO/pcSheets/types.js";
-import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcBuild, PcClass, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import { pcSpellListOwners, type PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
+import { pcBuildOrigins, pcCastingListIds } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import type { PcEligibilityRequest, PcEligibilityPage } from "shared/DTO/pcCatalog/eligibility.js";
 import { createContext, useContext } from "react";
 import type {
@@ -27,8 +28,14 @@ export type PcCatalogWriteOutcome =
   | { kind: "unavailable" }
   | { kind: "failed"; message: string };
 
+export function classSpellList(build: PcBuild, entry: PcClass | undefined) {
+  if (!entry) return undefined;
+  const [listOptionId] = pcCastingListIds({ classes: [entry] });
+  return listOptionId === undefined ? undefined : { listOptionId, listOwners: pcSpellListOwners(build, entry) };
+}
+
 /** A lookup over the visible spell index (existing spell catalog; no separate spell list). */
-export type PcSpellSearch = {
+export type PcSpellSearch = Pick<PcSpellListQuery, "listOptionId" | "listOwners"> & {
   /** Name text, case-insensitive. Empty lists the first matches. */
   q: string;
   /** Exact spell levels (0 = cantrip). */
@@ -39,8 +46,6 @@ export type PcSpellSearch = {
   sources?: string[];
   /** Damage types, case-insensitive: a spell dealing any of them matches. */
   damageTypes?: string[];
-  /** Only spells on this class's or subclass's list (design §7). */
-  listOptionId?: number;
   /** At most this many results (default 25). */
   limit?: number;
 };
