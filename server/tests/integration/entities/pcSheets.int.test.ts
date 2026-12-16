@@ -1506,4 +1506,91 @@ describe('spell payments through the locked sheet', () => {
     expect(mixed.play.spent).toEqual({ [pool.id]: 3 });
     expect(balance(mixed, pool.id)).toBe(0);
   });
+
+  test('Summon Beast charges three Sorcery Points, while a prepared manual copy can upcast using only its chosen slot', async () => {
+    const { sheet, other, owner, elsewhere, command, read, saveBuild, save, send, persisted, refused } = await acquireSubclass('Sorcerer', {
+      spellcasting: { ability: 'cha', progression: 'full', preparation: 'known', countByLevel: [2] },
+      resources: [{ key: 'sorcery-points', label: 'Sorcery Points', capacity: { kind: 'formula', by: 'classLevel', factor: 1 },
+        recovery: [{ on: 'long', kind: 'all' }] }],
+    }, 'Shadow', 6, [{ name: 'Summon Beast', rank: 2 }], { kind: 'resource', resourceKey: 'sorcery-points', amount: 3 });
+    const [beast] = sheet.calculated.spells;
+    const [points] = sheet.build.pools;
+    expect(beast.rights?.poolId).toBe(points.id);
+    const manual = { sourceId: 'manual', spellId: 'copy' };
+    const both = await persisted(await saveBuild(owner.token, {
+      expectedRevision: sheet.revisions.build, build: { ...sheet.build, spellSources: [...sheet.build.spellSources, {
+        id: manual.sourceId, origin: { name: 'Independent magic' },
+        spells: [{ id: manual.spellId, name: 'Summon Beast', level: 2, availability: 'preparable', withSlot: true }],
+      }] },
+    }).expect(200));
+    const prepared = await persisted(await send({ kind: 'setPrepared', ...manual, prepared: true, expected: expected(both) }).expect(200));
+    expect(prepared.play.preparedSpellIds).toEqual(['copy']);
+    const payment = { kind: 'resource', poolId: points.id };
+    const cast = { kind: 'cast', sourceId: beast.sourceId, spellId: beast.id, payment, expected: expected(prepared) };
+    await command(other.token, cast).expect(404);
+    await command(owner.token, cast, elsewhere.id).expect(404);
+    await send({ ...cast, payment: { ...payment, amount: 1 } }).expect(400);
+    expect(await read()).toEqual(prepared);
+    await refused({ ...cast, sourceId: manual.sourceId }, prepared, 'eligibility');
+    await refused({ ...cast, ...manual }, prepared, 'eligibility');
+    const slot = { kind: 'slot', poolId: 'slot:3' };
+    await refused({ ...cast, payment: slot }, prepared, 'eligibility');
+    const paid = await persisted(await send(cast).expect(200));
+    expect(paid.revisions).toEqual({ ...prepared.revisions, play: prepared.revisions.play + 1 });
+    expect(paid.play.spent).toEqual({ [points.id]: 3 });
+    expect(balance(paid, points.id)).toBe(3);
+    expect(balance(paid, 'slot:3')).toBe(3);
+
+    const upcast = await persisted(await send({ ...cast, ...manual, payment: slot, expected: expected(paid) }).expect(200));
+    expect(upcast.revisions).toEqual({ ...paid.revisions, play: paid.revisions.play + 1 });
+    expect(upcast.play.spent).toEqual({ [points.id]: 3, 'slot:3': 1 });
+    expect(balance(upcast, 'slot:3')).toBe(2);
+    expect(balance(upcast, 'slot:2')).toBe(3);
+    expect(upcast.build).toEqual(prepared.build);
+    expect(upcast.play.preparedSpellIds).toEqual(['copy']);
+
+    const short = await persisted(await send({ kind: 'spendPool', poolId: points.id, amount: 1, expected: expected(upcast) }).expect(200));
+    expect(balance(short, points.id)).toBe(2);
+    await refused({ ...cast, expected: expected(short) }, short, 'resource');
+    const build = structuredClone(short.build);
+    delete build.classes[0].subclass;
+    const removed = await persisted(await save(short, build).expect(200));
+    expect(removed.revisions).toEqual({ ...short.revisions, build: short.revisions.build + 1 });
+    expect(removed.calculated.spells).toMatchObject([{ id: 'copy', name: 'Summon Beast', prepared: true }]);
+    expect(removed.build.classes[0].subclass).toBeUndefined();
+    expect(removed.play.preparedSpellIds).toEqual(['copy']);
+    expect(removed.play.spent).toEqual({ [points.id]: 4, 'slot:3': 1 });
+    await refused({ ...cast, expected: expected(short) }, removed, 'stale');
+    await refused({ ...cast, expected: expected(removed) }, removed, 'eligibility');
+    const stale = (await save(short, short.build).expect(409)).body as PcSheetConflict;
+    expect(stale).toMatchObject({ reason: 'stale', domain: 'build' });
+    expect(stale.sheet).toEqual(removed);
+    expect(await read()).toEqual(removed);
+  });
+
+  test('Darkness without an acquired class tracker cannot draw on a manual pool with the same label', async () => {
+    const { sheet, save, persisted, refused } = await acquireSubclass('Monk', {}, 'Shadow', 3,
+      [{ name: 'Darkness', rank: 2 }], { kind: 'resource', resourceKey: 'focus-points', amount: 1 });
+    const poolId = 'manual-focus' as PcPoolDefinition['id'];
+    const manual = await persisted(await save(sheet, { ...sheet.build, pools: [
+      { id: poolId, source: { name: 'Monk' }, label: 'Focus Points', capacity: 3, recovery: [] },
+    ] }).expect(200));
+    const [darkness] = manual.calculated.spells;
+    expect(darkness.binding).toMatchObject({ kind: 'resource', resourceKey: 'focus-points', classId });
+    expect(darkness.rights?.poolId).toBeUndefined();
+    expect(balance(manual, poolId)).toBe(3);
+    await refused({ kind: 'cast', sourceId: darkness.sourceId, spellId: darkness.id,
+      payment: { kind: 'resource', poolId }, expected: expected(manual) }, manual, 'eligibility');
+  });
+
+  test('a Wild Heart ritual accepts repeated requests without changing either revision or writing a debit', async () => {
+    const { sheet, send, persisted, refused } = await acquireSubclass('Barbarian', {}, 'Wild Heart', 3,
+      [{ name: 'Speak with Animals', rank: 1, ritual: true }], { kind: 'ritual' });
+    const [animals] = sheet.calculated.spells;
+    const cast = { kind: 'cast', sourceId: animals.sourceId, spellId: animals.id, expected: expected(sheet) };
+    await refused({ ...cast, payment: { kind: 'atWill' } }, sheet, 'eligibility');
+    for (let i = 0; i < 2; i++) {
+      expect(await persisted(await send({ ...cast, payment: { kind: 'ritual' } }).expect(200))).toEqual(sheet);
+    }
+  });
 });
