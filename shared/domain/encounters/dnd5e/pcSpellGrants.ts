@@ -145,7 +145,7 @@ export function pcSpellRights(build: PcBuild) {
 
   return (source: PcSpellSource, spell: PcSpell, binding: PcSpellBinding): PcSpellView["rights"] => {
     const owner = active.get(spell.id);
-    if (!owner || (owner.picks && !owner.picks.some(pick => pick.spellId === spell.spellId))) return undefined;
+    if (!owner || (owner.picks && (spell.spellId === undefined || !owner.picks.some(pick => pick.spellId === spell.spellId)))) return undefined;
     if (source.classId ? source.classId !== owner.classId : source.origin.catalogId !== owner.origin.catalogId) return undefined;
     if (source.featureId && owner.ref !== `feature:${source.featureId}`) return undefined;
     const withSlot = binding.kind === "limited" && binding.withSlot;

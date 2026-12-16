@@ -58,6 +58,9 @@ describe("granted spell rights", () => {
     feature.choices[0].selections[0].key = "shadow";
     feature.choices[1].selections[0].spellId = 28;
     expect(calculated().spells[0].eligible).toBe(false);
+    delete row.spellId;
+    delete feature.choices[1].selections[0].spellId;
+    expect(calculated().spells[0].eligible).toBe(false);
   });
 
   test("no linked debit survives a missing or ambiguous resource provider or an unmarked grant", () => {
