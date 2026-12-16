@@ -6,7 +6,7 @@ import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { LiveInput, LiveSelect, LiveSpecField, LiveToggle, RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import type { OptionDraft, OptionModes } from "./model/optionDraft.js";
 import { FACTOR_SUGGESTIONS, formatFactor, parseFactor } from "./model/fractions.js";
-import { ABILITY_OPTIONS, entryLens, lensField, newEntryKey, numberField, textField, withField, type Lens } from "./model/optionFields.js";
+import { ABILITY_OPTIONS, SUPERIORITY_DICE, entryLens, lensField, newEntryKey, numberField, textField, withField, type Lens } from "./model/optionFields.js";
 import { NUMBER_CELL, TABLE_LEVELS } from "./model/progressionTable.js";
 import { Group, Line } from "./EditorParts.js";
 import { useOptionEdit } from "./OptionEditContext.js";
@@ -188,6 +188,12 @@ function RecoveryFields({ resource }: { resource: PcCatalogResource }) {
 }
 
 /** Limited uses: how many, by level or formula, and how they come back. */
+const duplicateDice = "This option already has a Superiority Dice resource.";
+
+const newResource = (key: string, label: string): PcCatalogResource => ({
+  key, label, capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
+});
+
 export function ResourceFields() {
   const edit = useOptionEdit();
   const resources = edit.draft.resources ?? [];
@@ -217,11 +223,18 @@ export function ResourceFields() {
           if (!name) return { ok: true, patch: {} };
           if (name.length > PC_LIMITS.label) return { ok: false, message: "That name is too long." };
           const stored = draft.resources ?? [];
-          return { ok: true, patch: { resources: [...stored, {
-            key: newEntryKey(name, stored, "resource"), label: name, capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
-          }] } };
+          if (newEntryKey(name, [], "resource") === SUPERIORITY_DICE && stored.some(entry => entry.key === SUPERIORITY_DICE)) {
+            return { ok: false, message: duplicateDice };
+          }
+          return { ok: true, patch: { resources: [...stored, newResource(newEntryKey(name, stored, "resource"), name)] } };
         }}
       />
+      <LiveSelect id="resources.preset" label="Resource preset" value="" prompt="+ Add a resource preset"
+        options={[{ value: SUPERIORITY_DICE, label: "Superiority Dice" }]}
+        onChange={() => {
+          if (resources.some(entry => entry.key === SUPERIORITY_DICE)) return duplicateDice;
+          return edit.commit({ resources: [...resources, newResource(SUPERIORITY_DICE, "Superiority Dice")] });
+        }} />
     </Group>
   );
 }

@@ -17,9 +17,11 @@ type Parse = FieldParse<OptionDraft, OptionModes>;
 
 // ---- Which rules a kind shows ----
 
+export const SUPERIORITY_DICE = "superiority-dice";
+
 const RULE_FIELDS = [
   "hitDie", "primaryAbilities", "savingThrows", "subclassEntryLevel", "startingProficiencies", "multiclassProficiencies", "proficiencies",
-  "abilityIncreases", "sizes", "speeds", "senses", "equipmentSuggestions", "spellcasting", "spellSuggestions", "resources", "featureDice",
+  "abilityIncreases", "sizes", "speeds", "senses", "equipmentSuggestions", "spellcasting", "spellSuggestions", "resources", "featureDice", "consumes",
 ] as const;
 export type RuleField = typeof RULE_FIELDS[number];
 
@@ -27,9 +29,9 @@ const FEATURE_RULES: readonly RuleField[] = ["proficiencies", "abilityIncreases"
 const KIND_RULES: Record<PcCatalogKind, readonly RuleField[]> = {
   class: ["hitDie", "primaryAbilities", "savingThrows", "subclassEntryLevel", "startingProficiencies", "multiclassProficiencies", "equipmentSuggestions", "spellcasting", "resources"],
   subclass: ["proficiencies", "spellcasting", "spellSuggestions", "resources"],
-  classFeature: [...FEATURE_RULES, "featureDice"],
-  subclassFeature: [...FEATURE_RULES, "featureDice"],
-  optionalFeature: FEATURE_RULES,
+  classFeature: [...FEATURE_RULES, "featureDice", "consumes"],
+  subclassFeature: [...FEATURE_RULES, "featureDice", "consumes"],
+  optionalFeature: [...FEATURE_RULES, "consumes"],
   feat: [...FEATURE_RULES, "spellcasting"],
   species: [...FEATURE_RULES, "sizes", "spellcasting"],
   lineage: [...FEATURE_RULES, "sizes"],
@@ -41,7 +43,7 @@ const holdsValue = (value: unknown): boolean =>
 
 /** The kind's own rules, plus any other rule the option already holds, so nothing is saved unseen. */
 export const ruleFields = (draft: OptionDraft): RuleField[] => RULE_FIELDS.filter(field =>
-  KIND_RULES[draft.kind].includes(field) || holdsValue(draft[field]) || (field === "spellcasting" && draft.spellcastingAbility !== undefined));
+  KIND_RULES[draft.kind].includes(field) || (field !== "consumes" && holdsValue(draft[field])) || (field === "spellcasting" && draft.spellcastingAbility !== undefined));
 
 // ---- Reaching one value inside the draft ----
 
