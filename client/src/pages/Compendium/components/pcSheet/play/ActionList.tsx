@@ -7,7 +7,7 @@ import { PipCounter } from "../ui/PipCounter.js";
 import { SheetPreview, useCloseSheetPreview } from "./SheetPreview.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
-import { CastPopover, pcCastChoices } from "./CastPopover.js";
+import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "./CastPopover.js";
 import { FeatureDetail, FeaturePreview } from "./FeaturePreview.js";
 import { PlayChooser } from "./PlayChooser.js";
 import { withModuleChoices, type ActionEntry, type Attack } from "./playEntries.js";
@@ -52,7 +52,7 @@ function damageText(attack: Attack): string {
 function SpellSlotState({ spell, name }: { spell: PcSpellView; name: string }) {
   const { sheet } = usePcSheetAdapter();
   const choices = pcCastChoices(sheet, spell.sourceId, spell.id);
-  if (choices.length === 0) return <span className={styles.muted}>No slot left</span>;
+  if (choices.length === 0) return <span className={styles.muted}>{castUnavailable(sheet, spell)}</span>;
   return (
     <ul className={styles.slotState} aria-label={`${name} slots`}>
       {choices.map(choice => {
@@ -151,7 +151,7 @@ function AttackRow({ onCast, ...parts }: AttackParts & { onCast: OnCast }) {
             {damage && <span className={styles.actionDmgPill}>{damage}</span>}
           </div>
         )}
-        {feature && <FeaturePools feature={feature} />}
+        {feature && !spell?.binding && <FeaturePools feature={feature} />}
         {castable && <SpellSlotState spell={spell} name={attack.name} />}
         {castable && (
           <Button
@@ -178,7 +178,7 @@ function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
     spell.details?.range,
     spell.details?.concentration ? "Concentration" : undefined,
   ].filter(Boolean).join(" · ");
-  const free = sheet.calculated.pools.find(pool => pool.id === spell.freeUsePoolId)?.current ?? 0;
+  const pool = sheet.calculated.pools.find(entry => entry.id === castPoolId(spell));
   const payable = spell.level > 0 && pcCastChoices(sheet, spell.sourceId, spell.id).length > 0;
   return (
     <li className={styles.actionRow}>
@@ -188,8 +188,10 @@ function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
       </div>
       {spell.level > 0 && (
         <div className={styles.actionSide}>
-          {free > 0 && <span className={styles.actionMeta}>{free} free</span>}
-          {!payable && <span className={styles.muted}>No slot left</span>}
+          {pool && pool.current > 0 && payable && <span className={styles.actionMeta}>
+            {spell.binding?.kind === "resource" ? `${spell.binding.amount} ${pool.label} · ${pool.current} left` : `${pool.current} free`}
+          </span>}
+          {!payable && <span className={styles.muted}>{castUnavailable(sheet, spell)}</span>}
           <Button
             size="sm"
             disabled={!payable || !canRun(context, "cast")}

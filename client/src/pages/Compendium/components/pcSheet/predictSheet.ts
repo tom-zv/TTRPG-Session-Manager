@@ -31,6 +31,18 @@ export function predictSheet(real: PcSheet, predictions: readonly Prediction[]):
     const { change } = result;
     const play = change.play ?? sheet.play;
     const items = change.items ?? sheet.inventory.items;
+    const calculated = calculatePcSheet(sheet.entity, sheet.build, play, items);
+    // Play and inventory writes cannot change grant ownership. Redaction may have removed
+    // the evidence needed to derive it locally. Keep the server's decision in both directions.
+    for (const spell of calculated.spells) {
+      if (!spell.binding) continue;
+      const granted = real.calculated.spells.find(row => row.sourceId === spell.sourceId && row.id === spell.id);
+      if (granted) {
+        spell.rights = granted.rights;
+        spell.eligible = granted.eligible;
+        spell.prepared = granted.prepared;
+      }
+    }
     sheet = {
       ...sheet,
       play,
@@ -38,7 +50,7 @@ export function predictSheet(real: PcSheet, predictions: readonly Prediction[]):
       vitals: sheet.context.authority.kind === "persistent"
         ? { ...sheet.vitals, currentHp: change.currentHp ?? sheet.vitals.currentHp, tempHp: play.tempHp, exhaustion: play.exhaustion }
         : sheet.vitals,
-      calculated: calculatePcSheet(sheet.entity, sheet.build, play, items),
+      calculated,
     };
   }
   return sheet;

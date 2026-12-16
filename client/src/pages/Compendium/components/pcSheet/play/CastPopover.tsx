@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { PcCastingPayment, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -22,6 +22,19 @@ export type PcCastChoice = {
 
 const paymentKey = (payment: PcCastingPayment) => "poolId" in payment ? `${payment.kind}:${payment.poolId}` : payment.kind;
 
+/** A bound spell can only use the pool resolved for this grant. */
+export function castPoolId(spell: PcSpellView) {
+  return spell.binding ? spell.rights?.poolId : spell.freeUsePoolId;
+}
+
+export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
+  if (!spell.binding) return "No slot left";
+  const pool = sheet.calculated.pools.find(entry => entry.id === castPoolId(spell));
+  if (!spell.eligible || !pool) return "Grant unavailable";
+  if (spell.binding.kind === "resource") return `Needs ${spell.binding.amount} ${pool.label} · ${pool.current} left`;
+  return pool.recovery.some(rule => rule.on === "short") ? "Spent · short or long rest" : "Spent · long rest";
+}
+
 /**
  * The ways this feature can be cast now. Each candidate is checked with step 01's command planner
  * against the canonical sheet, so the popup never picks a winning source with its own rules.
@@ -30,10 +43,12 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
   if (!spell) return [];
   const pools = sheet.calculated.pools;
+  const poolId = castPoolId(spell);
+  const resource = spell.binding?.kind === "resource" ? spell.binding : undefined;
   const candidates: { payment: PcCastingPayment; label: string }[] = [
-    { payment: { kind: "atWill" }, label: "At will" },
+    { payment: { kind: "atWill" }, label: spell.binding?.kind === "chain" ? "Magic action, no slot" : "At will" },
     { payment: { kind: "ritual" }, label: "Ritual, no slot" },
-    ...(spell.freeUsePoolId ? [{ payment: { kind: "freeUse", poolId: spell.freeUsePoolId } as const, label: "Free use" }] : []),
+    ...(poolId ? [{ payment: { kind: resource ? "resource" : "freeUse", poolId } as const, label: "Free use" }] : []),
     // Spellcasting slots by level, then Pact Magic: display order only; eligibility comes from the planner.
     ...[...pools.filter(pool => pool.kind === "slot"), ...pools.filter(pool => pool.kind === "pact")]
       .map(pool => ({ payment: { kind: "slot", poolId: pool.id } as const, label: pool.label })),
@@ -43,11 +58,14 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
     const result = applyPcSheetCommand(sheet, { kind: "cast", sourceId, spellId, payment, expected });
     if (!result.ok || !result.cast) return [];
     const pool = "poolId" in payment ? pools.find(entry => entry.id === payment.poolId) : undefined;
+    const recharge = payment.kind === "freeUse" && spell.binding?.kind === "limited"
+      ? pool?.recovery.some(rule => rule.on === "short") ? " · short or long rest" : " · long rest"
+      : "";
     return [{
       payment,
       castLevel: result.cast.castLevel,
-      label: pool?.label ?? label,
-      remaining: pool ? `${pool.current} of ${pool.capacity} left` : undefined,
+      label: payment.kind === "resource" ? `${resource?.amount} ${pool?.label}` : recharge ? `Free use · ${pool?.label}` : pool?.label ?? label,
+      remaining: pool ? `${pool.current} of ${pool.capacity} left${recharge}` : undefined,
     }];
   });
 }
@@ -155,7 +173,7 @@ export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverP
               </button>
             ))}
           </div>
-        ) : !command.pending && <p className={styles.empty}>No eligible slot or free use remains for this spell.</p>}
+        ) : !command.pending && <p className={styles.empty}>{spell.binding ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell."}</p>}
         <CommandNote command={command} />
       </div>
     </Popover>

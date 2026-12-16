@@ -8,7 +8,7 @@ import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
-import { CastPopover, pcCastChoices } from "../play/CastPopover.js";
+import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "../play/CastPopover.js";
 import { recoveryLabel } from "../play/PlayTab.js";
 import { poolCounter } from "../play/ResourceCounter.js";
 import { SheetSpellText, SpellActionName } from "../play/SpellActionPreview.js";
@@ -110,13 +110,14 @@ function PrepareToggle({ spell, full, limitId, limitText }: {
 
 function FreeCastInline({ spell }: { spell: PcSpellView }) {
   const { sheet } = usePcSheetAdapter();
-  if (!spell.freeUsePoolId) return null;
-  const pool = sheet.calculated.pools.find(entry => entry.id === spell.freeUsePoolId);
+  const poolId = castPoolId(spell);
+  if (!poolId || spell.binding?.kind === "resource") return null;
+  const pool = sheet.calculated.pools.find(entry => entry.id === poolId);
   const available = (pool?.current ?? 0) > 0;
   return (
     <span className={styles.freeCast} data-available={available || undefined}>
       <span className={styles.freeLabel} aria-hidden="true">Free</span>
-      <PipCounter label={`${spell.name} free casts`} hideLabel {...poolCounter(spell.freeUsePoolId)} />
+      <PipCounter label={`${spell.name} free casts`} hideLabel {...poolCounter(poolId)} />
     </span>
   );
 }
@@ -139,7 +140,7 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
     [context, sheet, spell.sourceId, spell.id],
   );
   const canCast = choices.length > 0;
-  const ritualOnly = canCast && !spell.prepared && choices.every(choice => choice.payment.kind === "ritual");
+  const ritualOnly = canCast && (!spell.prepared || spell.binding?.kind === "ritual") && choices.every(choice => choice.payment.kind === "ritual");
   const unprepared = spell.level > 0 && spell.availability === "preparable" && !spell.prepared;
   const uncastableKnown = spell.level > 0 && spell.availability === "learned" && canRun(context, "cast") && !canCast;
   const uncastableLabel = !spell.eligible ? "Reference" : "No slot";
@@ -187,6 +188,8 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
               >
                 {ritualOnly ? "Ritual" : "Cast"}
               </button>
+            ) : spell.binding && canRun(context, "cast") ? (
+              <span className={styles.freeLabel}>{castUnavailable(sheet, spell)}</span>
             ) : uncastableKnown ? (
               <span className={styles.uncastableCue} title={uncastableTitle}>{uncastableLabel}</span>
             ) : null}
