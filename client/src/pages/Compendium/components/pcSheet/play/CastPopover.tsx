@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { PcCastingPayment, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
-import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -35,10 +35,7 @@ export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   return pool.recovery.some(rule => rule.on === "short") ? "Spent · short or long rest" : "Spent · long rest";
 }
 
-/**
- * The ways this feature can be cast now. Each candidate is checked with step 01's command planner
- * against the canonical sheet, so the popup never picks a winning source with its own rules.
- */
+/** Offer each payment the shared planner accepts for this projected spell. */
 export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId: PcSpellId): PcCastChoice[] {
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
   if (!spell || (spell.binding && (!spell.eligible || !spell.rights))) return [];
@@ -55,12 +52,7 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
   ];
   const expected = { build: sheet.revisions.build, play: sheet.revisions.play };
   return candidates.flatMap(({ payment, label }) => {
-    if (spell.binding && spell.rights) {
-      if (payment.kind === "slot" && !spell.rights.withSlot) return [];
-      if (payment.kind === "ritual" && !spell.rights.ritual) return [];
-      if (payment.kind === "atWill" && !spell.rights.atWill) return [];
-    }
-    const result = applyPcSheetCommand(sheet, { kind: "cast", sourceId, spellId, payment, expected });
+    const result = previewPcSheetCommand(sheet, { kind: "cast", sourceId, spellId, payment, expected });
     if (!result.ok || !result.cast) return [];
     const pool = "poolId" in payment ? pools.find(entry => entry.id === payment.poolId) : undefined;
     const recharge = payment.kind === "freeUse" && spell.binding?.kind === "limited"

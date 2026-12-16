@@ -885,17 +885,28 @@ describe("Casting from a protected grant", () => {
     ]);
   });
 
-  test("prediction retains only projected rights when the granting catalog link is hidden", () => {
+  test("a hidden grant still offers its projected cast and predicts the last point", async () => {
+    const user = userEvent.setup();
     const sheet = pcCastingFixture("monk");
     sheet.build.features[0].source = { name: "Shadow Arts" };
     sheet.build.spellSources[0].origin = { name: "Shadow Arts" };
     const spell = sheet.calculated.spells[0];
     const poolId = spell.rights!.poolId!;
-    const predicted = predictSheet(sheet, [{ build: () => ({
-      kind: "correctPool", poolId, amount: 2,
-      expected: { build: sheet.revisions.build, play: sheet.revisions.play },
-    }) }]);
-    expect(predicted.calculated.pools.find(pool => pool.id === poolId)?.current).toBe(2);
+    const expected = { build: sheet.revisions.build, play: sheet.revisions.play };
+    const last = predictSheet(sheet, [{ build: () => ({ kind: "correctPool", poolId, amount: 1, expected }) }]);
+    const { recorder } = renderSpells(last);
+    await user.click(screen.getByRole("button", { name: "Cast Darkness" }));
+    const choices = castChoices(screen.getByRole("dialog"));
+    expect(choices).toHaveLength(1);
+    expect(choices[0]).toHaveTextContent(/Focus Points × 1.*1 of 3 left/);
+    await user.click(choices[0]);
+    const command = {
+      kind: "cast", sourceId: spell.sourceId, spellId: spell.id, payment: { kind: "resource", poolId }, expected,
+    } as const;
+    expect(recorder.runs).toEqual([command]);
+    const predicted = predictSheet(last, [{ build: () => command }]);
+    expect(predicted.calculated.pools.find(pool => pool.id === poolId)?.current).toBe(0);
+    expect(predictSheet(predicted, [{ build: () => command }])).toBe(predicted);
     expect(predicted.calculated.spells[0]).toMatchObject({ eligible: true, rights: spell.rights });
     expect(predicted.build.features[0].source).toEqual({ name: "Shadow Arts" });
   });

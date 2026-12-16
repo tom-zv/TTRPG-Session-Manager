@@ -7,7 +7,7 @@ import type {
 import type { DnD5eEntityDetails } from "./entity.js";
 import { applyAcquireLines, resolveAcquirePlan } from "./pcAcquire.js";
 import { pcCastingFixture } from "./pcCastingFixtures.testSupport.js";
-import { applyPcSheetCommand, type PcCommandResult } from "./pcResources.js";
+import { applyPcSheetCommand, previewPcSheetCommand, type PcCommandResult } from "./pcResources.js";
 import { initialPcBuild, initialPcPlayState, projectPcSheet, type PcSheetInput } from "./pcSheet.js";
 
 const entity: DnD5eEntityDetails = {
@@ -744,6 +744,44 @@ describe("casting a granted spell", () => {
   const rest = (sheet: PcSheet, kind: "short" | "long") => commit(sheet, applyPcSheetCommand(sheet, {
     kind: "rest", rest: { kind, completed: true }, expected: sheet.revisions,
   }));
+
+  test("only the preview can use projected rights without the granting marks", () => {
+    const sheet = pcCastingFixture("monk");
+    sheet.build.features[0].source = { name: "Shadow Arts" };
+    sheet.build.spellSources[0].origin = { name: "Shadow Arts" };
+    const [spell] = sheet.calculated.spells;
+    const poolId = spell.rights!.poolId!;
+    const command = {
+      kind: "cast", sourceId: spell.sourceId, spellId: spell.id, payment: { kind: "resource", poolId }, expected: sheet.revisions,
+    } as const;
+    const preview = () => previewPcSheetCommand(sheet, command);
+    expect(preview()).toMatchObject({ ok: true, change: { play: { spent: { [poolId]: 1 } } } });
+    expect(applyPcSheetCommand(sheet, command)).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    expect(sheet.play.spent).toEqual({});
+    sheet.play.spent[poolId] = 3;
+    expect(preview()).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    sheet.play.spent = {};
+    expect(previewPcSheetCommand(sheet, { ...command, expected: { build: 1, play: 0 } }))
+      .toMatchObject({ ok: false, issue: { reason: "stale" } });
+    sheet.context.capabilities.commands = [];
+    expect(preview()).toMatchObject({ ok: false, issue: { reason: "capability" } });
+  });
+
+  test("preview cannot infer a denied grant or borrow another row's permission", () => {
+    const sheet = pcCastingFixture("monk");
+    const [spell] = sheet.calculated.spells;
+    const command = {
+      kind: "cast", sourceId: spell.sourceId, spellId: spell.id,
+      payment: { kind: "resource", poolId: spell.rights!.poolId! }, expected: sheet.revisions,
+    } as const;
+    for (const row of [
+      { ...spell, eligible: false }, { ...spell, rights: undefined },
+      { ...spell, sourceId: wizardSource }, { ...spell, id: bookSpell },
+    ]) {
+      sheet.calculated.spells = [row];
+      expect(previewPcSheetCommand(sheet, command)).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    }
+  });
 
   test("Summon Beast spends three points together or none, even with a stale displayed balance", () => {
     const sheet = pcCastingFixture("shadow");
