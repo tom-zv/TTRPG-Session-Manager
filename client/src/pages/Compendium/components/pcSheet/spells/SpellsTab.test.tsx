@@ -694,6 +694,35 @@ describe("Class spell lists (design §6, §7)", () => {
     await user.click(within(popover).getByRole("checkbox", { name: "All spells" }));
     expect(await within(popover).findByRole("option", { name: /Misty Step/ })).toBeInTheDocument();
     expect(catalog.calls.spellSearches.at(-1)?.listOptionId).toBeUndefined();
+    expect(catalog.calls.spellSearches.at(-1)?.listOwners).toBeUndefined();
+  });
+
+  test("both class searches use the casting subclass and current background", async () => {
+    const user = userEvent.setup();
+    const { build } = runeguardTamsin;
+    const entry = build.classes[0];
+    const sheet = reprojectSheet(runeguardTamsin, { build: {
+      ...build, background: { name: "Lorehold", catalogId: 982, choices: [] },
+      classes: [{ ...entry, subclass: { name: "Knight", catalogId: 981, choices: [] }, rules: { subclassSpellcasting: entry.rules!.spellcasting } }],
+    } });
+    const catalog = createFakeCatalog({
+      spellLists: { [981]: [104] },
+      expandedSpells: query => query.listOwners?.some(owner => owner.kind === "background" && owner.optionId === 982 && owner.classLevel === 3) ? [105] : [],
+    });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><SpellsTab layout="wide" /></PcCatalogAdapterContext.Provider>, { sheet });
+    await user.click(screen.getByRole("button", { name: "Quick add spell to Runeguard" }));
+    await user.type(screen.getByRole("searchbox", { name: /Search catalog to add/ }), "s");
+    expect(await screen.findByRole("option", { name: /Misty Step/ })).toBeVisible();
+    expect(screen.getByRole("option", { name: /Shield/ })).toBeVisible();
+    expect(screen.queryByRole("option", { name: /Magic Missile/ })).toBeNull();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Edit spells" }));
+    await user.click(screen.getByRole("button", { name: "+ Add custom source" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "For class" }), "Runeguard");
+    await user.type(screen.getByRole("combobox", { name: "Find a catalog spell" }), "s");
+    expect(await screen.findByRole("option", { name: /Misty Step/ })).toBeVisible();
+    expect(screen.getByRole("option", { name: /Shield/ })).toBeVisible();
+    expect(screen.queryByRole("option", { name: /Magic Missile/ })).toBeNull();
   });
 
   test("a spell quick-added to a class that prepares, before its source holds any, can be prepared", async () => {

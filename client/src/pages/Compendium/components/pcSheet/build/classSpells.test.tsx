@@ -416,9 +416,15 @@ test("WoW Warlock 11 offers one sixth-level spell on its own list independently 
       spellSources: [{ id: sourceId, origin, classId: songId, spells: [] }],
     },
   }), 11);
-  const { recorder } = renderCaster(sheet, warlock, [
-    spellSummary(951, "Hold Monster", 5, ["Warlock"]), spellSummary(952, "Eyebite", 6, ["Warlock"]), spellSummary(953, "Forcecage", 7, ["Warlock"]),
-  ]);
+  const catalog = createFakeCatalog({
+    options: [warlock], spellLists: { [warlock.id]: [952, 953] },
+    expandedSpells: query => query.listOwners?.some(owner => owner.optionId === warlock.id && owner.classLevel === 11) ? [951, 954] : [],
+    spells: [
+      spellSummary(951, "Hold Monster", 5, ["Wizard"]), spellSummary(952, "Eyebite", 6, ["Warlock"]),
+      spellSummary(953, "Forcecage", 7, ["Warlock"]), spellSummary(954, "Heal", 6, ["Cleric"]),
+    ],
+  });
+  const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet });
   const stop = await openLevelStop(user, 11);
   await user.click(await stop.findByRole("button", { name: "Spells" }));
   const fixed = within(stop.getByRole("group", { name: /Level 6 spells/ }));

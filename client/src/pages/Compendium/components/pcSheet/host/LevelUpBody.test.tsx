@@ -91,3 +91,37 @@ test("Level 2: a known target takes the cantrip picked in the same level, which 
   expect(save.acquire?.find(request => request.optionId === spear.id)?.selections)
     .toEqual([{ key: "cantrip", selections: [expect.objectContaining({ spellId: 702 })] }]);
 });
+
+test("changing the feat at this stop removes its extra cantrip and invalidates a pending pick", async () => {
+  const user = userEvent.setup();
+  const base = realSheet("humanBard");
+  const asi = catalogOption({ id: 971, name: "Ability Score Improvement", kind: "feat", source: "IRONVALE", origin: "homebrew" });
+  const feature = catalogOption({ ...asi, id: 972, kind: "classFeature", level: 2, references: [{ relation: "mention", option: asi }] });
+  const caster = catalogOption({ ...warlock, choices: [], references: [{ relation: "progression", option: feature, level: 2 }] });
+  const feat = catalogOption({ ...asi, id: 973, name: "Extra Magic" });
+  const build: PcBuild = {
+    ...base.build, startingClassId: WARLOCK, features: [], pools: [], spellSources: [],
+    classes: [{ id: WARLOCK, origin: pcBuildOrigin(caster), level: 1, hitDie: 8, rules: { spellcasting: casting } }],
+    levels: [{ level: 1, classId: WARLOCK, spells: [], hp: { method: "max", value: 8 } }],
+  };
+  const sheet = withGrantedLevel(reprojectSheet(base, { build }), 2);
+  const catalog = createFakeCatalog({
+    options: [caster, feature, asi, feat], spells: SPELLS, spellLists: { [caster.id]: [701] },
+    expandedSpells: query => query.listOwners?.some(owner => owner.kind === "feat" && owner.optionId === feat.id) ? [702, 703] : [],
+  });
+  const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet });
+  await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+  const stop = within(await screen.findByRole("form", { name: "Level 2" }));
+  const featRow = () => within(stop.getByRole("listitem", { name: "Choose a feat" }));
+  await user.click(featRow().getByRole("button", { name: "Change…" }));
+  await user.click(await stop.findByRole("option", { name: /^Extra Magic/ }));
+  await user.click(await stop.findByRole("button", { name: "Select Extra Magic" }));
+  await user.click(stop.getByRole("button", { name: "Spells" }));
+  await user.click(stop.getByRole("checkbox", { name: "Eldritch Blast" }));
+  expect(stop.getByRole("checkbox", { name: "Chill Touch" })).toBeVisible();
+  await user.click(featRow().getByRole("button", { name: "Use Ability Score Improvement" }));
+  expect(stop.queryByRole("checkbox", { name: "Chill Touch" })).toBeNull();
+  await user.click(stop.getByRole("button", { name: "Confirm Level 2" }));
+  expect(await screen.findByText(/Eldritch Blast could not be read/)).toBeVisible();
+  expect(recorder.saves).toHaveLength(0);
+});

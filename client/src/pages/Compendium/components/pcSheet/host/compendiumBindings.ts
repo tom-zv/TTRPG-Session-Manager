@@ -70,7 +70,7 @@ const useUsage: NonNullable<PcCatalogAdapter["lifecycle"]>["useUsage"] = id => c
 function useSpellList({ listOptionId: optionId, listOwners }: PcSpellSearch, enabled: boolean) {
   const viewer = useItemViewer();
   return useQuery({
-    queryKey: viewer && optionId !== undefined ? [...SPELL_KEYS.viewer(viewer), "pc-sheet-list", optionId, listOwners] : ["spells", "dnd5e", "none"],
+    queryKey: viewer && optionId !== undefined ? [...SPELL_KEYS.viewer(viewer), "pc-sheet-list", optionId, ...(listOwners ? [listOwners] : [])] : ["spells", "dnd5e", "none"],
     queryFn: ({ signal }) => PcSheetApi.spellListIds(viewer?.campaignId ?? null, optionId ?? 0, signal, listOwners),
     enabled: enabled && viewer !== null && optionId !== undefined,
     staleTime: 0,
