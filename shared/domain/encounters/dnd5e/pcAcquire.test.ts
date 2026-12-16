@@ -3235,6 +3235,44 @@ describe("shared dice owned by a granting feature (catalog-resource-costs 02)", 
     expect(withoutFeature(overlap, original.id).pools).toEqual([pool]);
   });
 
+  test("02-R2, R5 omitted definition: a claim with the shared pool left out is guarded too; manual conversion and overlap stay", () => {
+    const linked = pickManeuvers(pickManeuvers(take(superiority, builds(fighterOf(FIGHTER)), { classId: FIGHTER }), FIGHTER, ambush), FIGHTER, trip);
+    const pool = poolOf(linked, FIGHTER);
+    const direct: PcFeature = { id: "feature-copy" as PcFeatureId, name: "Combat Superiority", category: "class", classId: FIGHTER,
+      source: pcWithFeatureMarks(pcCatalogOrigin(superiority), superiority), choices: [], paragraphs: [] };
+    const doubled = detachRemovedClasses(linked, { ...linked, features: [...linked.features, direct] }, entity);
+    const [original, copy] = named(doubled, "Combat Superiority");
+    const claim = (base: PcBuild, id: PcFeatureId) => base.features.map(feature => feature.id === id ? { ...feature, poolIds: [pool.id] } : feature);
+    // R2: the original removed, the copy claims the ID and the definition is omitted: nothing restores the pool or keeps a link.
+    for (const pools of [doubled.pools, []]) {
+      const saved = detachRemovedClasses(doubled, { ...doubled, pools, features: claim(doubled, copy.id).filter(feature => feature.id !== original.id) }, entity);
+      expect(saved.pools).toEqual([]);
+      for (const name of ["Combat Superiority", "Ambush", "Trip Attack"]) expect(named(saved, name)[0].poolIds ?? []).toEqual([]);
+    }
+    // R5: Trip explicitly unlinked keeps no link it sends back, with the definition sent or omitted; Ambush keeps the pool.
+    const tripId = named(doubled, "Trip Attack")[0].id;
+    const unlinked = detachRemovedClasses(doubled, { ...doubled, features: doubled.features.map(feature => feature.id === tripId ? { ...feature, poolIds: [] } : feature) }, entity);
+    expect(named(unlinked, "Trip Attack")[0].source.applied).toContain("unlinked.superiority-dice");
+    for (const pools of [unlinked.pools, []]) {
+      const saved = detachRemovedClasses(unlinked, { ...unlinked, pools, features: claim(unlinked, tripId) }, entity);
+      expect(saved.pools).toEqual([pool]);
+      expect(named(saved, "Trip Attack")[0].poolIds ?? []).toEqual([]);
+      expect(named(saved, "Ambush")[0].poolIds).toEqual([pool.id]);
+    }
+    // A manual conversion in the same save keeps a link sent to it, also a new one.
+    const manual: PcPoolDefinition = { ...pool, capacity: 4 };
+    delete manual.scaling;
+    const converted = detachRemovedClasses(unlinked, { ...unlinked, pools: [manual], features: claim(unlinked, tripId) }, entity);
+    expect(converted.pools).toEqual([manual]);
+    expect(named(converted, "Trip Attack")[0].poolIds).toEqual([pool.id]);
+    // A genuine overlap the locked build records survives the original's removal with the definition omitted.
+    const overlap: PcBuild = { ...doubled, features: claim(doubled, copy.id) };
+    const survived = detachRemovedClasses(overlap, { ...overlap, pools: [], features: overlap.features.filter(feature => feature.id !== original.id) }, entity);
+    expect(survived.pools).toEqual([pool]);
+    expect(named(survived, "Ambush")[0].poolIds).toEqual([pool.id]);
+    expect(named(survived, "Combat Superiority")[0].poolIds).toEqual([pool.id]);
+  });
+
   test("02-R3: another key keeps class ownership; a sibling feature's counter neither steals nor drops a class link", () => {
     const classPool: PcPoolDefinition = { id: "runes-class" as PcManualPoolId, label: "Rune Charges", capacity: 0,
       scaling: { kind: "formula", by: "classLevel", factor: 2, classId: ID }, source: pcCatalogOrigin(runeguard), resourceKey: "runes", recovery: [] };

@@ -346,11 +346,15 @@ function linkCosts(previous: PcBuild | null, build: PcBuild): PcBuild {
 
 /**
  * A save never links a feature to the reviewed shared dice itself (02-R5): a link to such a pool the feature did not hold in
- * `previous` goes, and the reconcile (`linkCosts`) adds only the eligible ones, honoring an explicit unlink. A feature's own
- * counter, a detached copy and other keys stay as sent.
+ * `previous` goes, and the reconcile (`linkCosts`) adds only the eligible ones, honoring an explicit unlink. The guarded pools
+ * are the scaled shared dice sent and the locked ones the save omits, so a claim cannot prove ownership to `keepConsumedPools`
+ * (02-R2) nor slip past an unlink (02-R5) by leaving the definition out. A pool sent without scaling (made manual in this
+ * save), a feature's own counter and other keys stay as sent.
  */
 function withoutSubmittedSharedLinks(previous: PcBuild, next: PcBuild): PcBuild {
-  const shared = new Set<string>(next.pools.filter(isSharedDicePool).map(pool => pool.id));
+  const sent = new Set<string>(next.pools.map(pool => pool.id));
+  const shared = new Set<string>([...next.pools.filter(isSharedDicePool), ...previous.pools.filter(pool => !sent.has(pool.id) && isSharedDicePool(pool))]
+    .map(pool => pool.id));
   if (!shared.size) return next;
   const held = new Map(previous.features.map(feature => [feature.id, feature.poolIds ?? []]));
   let changed = false;
