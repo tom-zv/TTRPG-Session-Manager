@@ -137,13 +137,18 @@ async function buildOption(
   const id = current?.id;
   const stored = current?.stored.kind === input.kind ? current.stored : undefined;
   // Editing the last token of a typed pool can leave only plain labels. Never turn a saved
-  // destination into a label-based guess under the same answer key.
-  const typedKeys = new Set(stored?.content.choices.flatMap(choice =>
-    "values" in choice && choice.values.some(value => value.category) ? [choice.key] : []));
+  // destination into a label-based guess or reinterpret a mastery or book answer under the same key.
+  const previous = new Map(stored?.content.choices.map(choice => [choice.key, choice]));
+  const award = (choice: PcCatalogChoiceInput | PcCatalogStoredOption["content"]["choices"][number]) =>
+    choice.kind === "proficiency" && choice.mastery ? "mastery" : choice.kind === "spell" ? choice.destination : undefined;
   for (const [index, choice] of choices.entries()) {
-    if (typedKeys.has(choice.key) && (!("values" in choice) || choice.values.some(value => !value.category))) {
+    const prior = previous.get(choice.key);
+    if (!prior) continue;
+    const typed = "values" in prior && prior.values.some(value => value.category);
+    if (award(prior) !== award(choice) || (typed && (!("values" in choice) || choice.values.some(value => !value.category)))) {
       throw new ValidationError("Invalid PC option input.", [{
-        path: `choices.${index}.values`, message: "Keep the destinations of this choice or replace it with a new choice.",
+        path: choice.kind === "spell" ? `choices.${index}.destination` : `choices.${index}.values`,
+        message: "Keep the destinations of this choice or replace it with a new choice.",
       }]);
     }
   }
