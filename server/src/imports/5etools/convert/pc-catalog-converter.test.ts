@@ -3038,9 +3038,8 @@ describe("weapon mastery and school book awards through the converter (catalog-e
     for (const [key, totals] of owners) {
       const found = row(rows, key);
       expect([key, masteries(found).map(([, level, count]) => [level, count])]).toEqual([key, expected(totals)]);
-      for (const choice of found.content.choices) {
-        if (choice.kind === "proficiency" && choice.mastery) expect(choice).toMatchObject({ label: "Weapon Mastery", values: vocabulary && "values" in vocabulary ? vocabulary.values : [] });
-      }
+      const awards = found.content.choices.filter(choice => choice.kind === "proficiency" && choice.mastery);
+      expect(awards).toEqual(awards.map(() => expect.objectContaining({ label: "Weapon Mastery", values: vocabulary && "values" in vocabulary ? vocabulary.values : [] })));
       // No weapon proficiency is granted by a mastery award.
       expect(found.content.metadata.proficiencies ?? []).toEqual([]);
       expect([key, valid(found)]).toEqual([key, expect.objectContaining({ ok: true })]);
