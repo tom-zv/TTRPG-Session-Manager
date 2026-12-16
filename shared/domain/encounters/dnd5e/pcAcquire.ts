@@ -10,6 +10,7 @@ import { PC_SPELL_MARK, PC_SPELL_POOL, pcFixedSpell, pcSpellKey, pcSpellMark, pc
 import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { pcVitalEffects } from "./pcVitals.js";
+import { PC_FEATURE_DICE_MARK, pcFeatureDiceMark } from "./pcFeatureDice.js";
 import {
   calculatePcSheet, initialPcPlayState, PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_LIMITS, PC_SKILL_ABILITIES, pcEffectMark, pcWalkingMark,
 } from "./pcSheet.js";
@@ -1304,12 +1305,13 @@ export function pcWithCarriedRanks(
  * each goes with its owner. A speed equal to the walking speed is accepted by its own line; its mark stays only while
  * the option still grants that speed with that restriction. Its vitals (catalog-vitals 02) are automatic too: maximum HP
  * `effect.hp=<by>:<n>`, each armor formula by ID `effect.armor=<id>`, an additive `effect.armorBonus=<when>:<n>` and a
- * species' `effect.size=<size>@<level>,…`. A refresh that drops one drops its mark.
+ * species' `effect.size=<size>@<level>,…`. A feature's dice by class level are `effect.dice=` (`pcFeatureDice.ts`). A refresh that
+ * drops one drops its mark.
  */
 export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
-  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds, hitPointBonus, armorFormulas, armorBonus, sizeByLevel } = option.metadata;
+  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds, hitPointBonus, armorFormulas, armorBonus, sizeByLevel, featureDice } = option.metadata;
   const walking = new Set((walkingSpeeds ?? []).map(pcWalkingMark));
-  const automatic = (["initiative", "jack", "hp", "armor", "armorBonus", "size"] as const).map(effect => pcEffectMark(effect, ""));
+  const automatic = [...(["initiative", "jack", "hp", "armor", "armorBonus", "size"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK];
   const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)));
   const applied = [
@@ -1319,6 +1321,7 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
     ...[...new Set((armorFormulas ?? []).map(entry => entry.id))].map(id => pcEffectMark("armor", id)),
     ...armorBonus ? [pcEffectMark("armorBonus", `${armorBonus.when}:${armorBonus.amount}`)] : [],
     ...sizeByLevel?.length ? [pcEffectMark("size", sizeByLevel.map(entry => `${entry.size}@${entry.level}`).join(","))] : [],
+    ...featureDice?.length ? [pcFeatureDiceMark(featureDice)] : [],
   ];
   if (applied.length === (origin.applied ?? []).length && applied.every((mark, index) => mark === origin.applied?.[index])) return origin;
   const next: T = { ...origin, applied };

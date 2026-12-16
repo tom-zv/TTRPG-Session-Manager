@@ -21,7 +21,7 @@ import { render5eToolsText, renderEntry } from "./text-renderer.js";
 import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weaponsMatching, type WeaponPools } from "./trainingGrants.js";
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
-import { consumption, resourceGrants, vitalGrants } from "./resourceGrants.js";
+import { consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, vitalGrants } from "./resourceGrants.js";
 import { initiateWithSlot, spellEntries } from "./spellGrants.js";
 
 export interface PcCatalogInputs {
@@ -1847,6 +1847,42 @@ function normalizePrimaryAbilities(raw: UpstreamRecord): PcAbility[] | undefined
   return abilities.length ? abilities : undefined;
 }
 
+/**
+ * Base features whose later progression entries reprint them unchanged (design §4): the class grants each once, at its
+ * first level, and the counter it owns scales with the class level. Reviewed for the XPHB Fighter and its unmodified
+ * WoW copy only. The later rows stay in the catalog to browse.
+ */
+const REPEATED_GRANTS: Readonly<Record<string, readonly string[]>> = {
+  "class:fighter|xphb": ["action surge", "indomitable"],
+  "class:warrior|wow": ["action surge", "indomitable"],
+};
+
+/**
+ * Whether a progression entry of `ownerKey` is a later reprint of a reviewed base feature, to grant nothing: same name
+ * and printing as the first entry of that name, a higher level, and the same text. A reprint that differs stays a grant
+ * and is reported.
+ */
+function repeatedGrants(ownerKey: string, index: Map<string, InputRow>, unsupported: (message: string) => void): (uid: unknown) => boolean {
+  const names = REPEATED_GRANTS[ownerKey];
+  if (!names) return () => false;
+  const first = new Map<string, InputRow>();
+  return uid => {
+    const target = typeof uid === "string" ? decodeUid("classFeature", uid) : undefined;
+    const name = target?.name.toLowerCase();
+    const input = target && index.get(target.key);
+    if (!target || !name || !names.includes(name) || !input) return false;
+    const base = first.get(name);
+    if (!base) {
+      first.set(name, input);
+      return false;
+    }
+    const same = base.identity.source === target.source && (base.identity.level ?? 0) < (target.level ?? 0)
+      && JSON.stringify(base.normalized.entries) === JSON.stringify(input.normalized.entries);
+    if (!same) unsupported(`Repeated "${target.name}" at level ${target.level ?? "?"} differs from its first grant and stays a grant.`);
+    return same;
+  };
+}
+
 function normalizeRow(
   input: InputRow, index: Map<string, InputRow>, variants: InputRow[], plan: PcCatalogImportPlan, pools: TrainingPools,
   optionLists?: Map<string, OptionList[]>,
@@ -1893,8 +1929,10 @@ function normalizeRow(
   if (input.parent) row.references.push({ relation: "parent", target: { kind: input.parent.kind, key: input.parent.key } });
   const progressionKind = row.kind === "class" ? "classFeature" : row.kind === "subclass" ? "subclassFeature" : undefined;
   if (progressionKind) {
+    const repeated = repeatedGrants(row.key, index, context.unsupported);
     for (const entry of asArray(raw[`${progressionKind}s`])) {
       const uid = isRecord(entry) ? entry[progressionKind] : entry;
+      if (repeated(uid)) continue;
       context.reference("progression", progressionKind, uid, { progression: true, grantsSubclass: isRecord(entry) && entry.gainSubclassFeature === true });
     }
   }
@@ -1952,6 +1990,11 @@ function normalizeRow(
   CURATED_TRAINING[row.key]?.(context);
   featureBenefits(context);
   resourceGrants(row.key, metadata);
+  const diceSource = FEATURE_DICE_COLUMNS[row.key];
+  if (diceSource) {
+    const featureDice = diceColumn(index.get(diceSource.owner)?.normalized, diceSource.column, context.unsupported);
+    if (featureDice) metadata.featureDice = featureDice;
+  }
   vitalGrants(row.key, metadata);
   const equipment = normalizeEquipment(raw);
   if (equipment.length) metadata.equipmentSuggestions = equipment;

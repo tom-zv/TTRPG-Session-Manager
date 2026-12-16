@@ -1,4 +1,5 @@
-import type { PcCatalogMetadata, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogDice, PcCatalogMetadata, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
+import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isRecord } from "./primitives.js";
 
@@ -8,6 +9,25 @@ const once: PcCatalogResource["capacity"] = { kind: "fixed", amount: 1 };
 function counter(key: string, label: string, capacity: PcCatalogResource["capacity"]): PcCatalogResource {
   return { key, label, capacity, recovery: [{ on: "long", kind: "all" }] };
 }
+
+/** A value by class level from level one, each step holding from its level on: `steps([2, 1], [17, 2])` is 0 at 1, 1 at 2–16, 2 at 17. */
+function steps(...from: Array<[level: number, value: number]>): number[] {
+  const last = from[from.length - 1][0];
+  return Array.from({ length: last }, (_, index) => from.reduce((value, [level, next]) => level <= index + 1 ? next : value, 0));
+}
+
+const shortOrLong: PcCatalogResource["recovery"] = [{ on: "short", kind: "all" }, { on: "long", kind: "all" }];
+
+/**
+ * class/class-fighter.json subclassFeature Combat Superiority|Fighter|XPHB|Battle Master|XPHB|3: four d8 Superiority Dice, a
+ * fifth at Fighter 7 and a sixth at 15; Improved Combat Superiority (10) makes them d10, Ultimate Combat Superiority (18)
+ * d12. The table starts at class level one, so levels 1 and 2 repeat the level-3 dice as filler the reader never shows.
+ */
+const SUPERIORITY_COUNTS = steps([1, 4], [7, 5], [15, 6]);
+const SUPERIORITY_FACES = steps([1, 8], [10, 10], [18, 12]);
+const SUPERIORITY_DICE: PcCatalogDice[] = SUPERIORITY_FACES.map((faces, index) => ({
+  count: SUPERIORITY_COUNTS[Math.min(index, SUPERIORITY_COUNTS.length - 1)], faces: faces as PcCatalogDice["faces"],
+}));
 
 /** Only the reviewed printing owns a counter. Repeated lineage text and later upgrades grant nothing. */
 export function resourceGrants(key: string, metadata: PcCatalogMetadata): void {
@@ -26,6 +46,25 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata): void {
       break;
     case "classFeature:uncanny metabolism|monk|xphb|2|xphb":
       metadata.resources = [counter("uncanny-metabolism", "Uncanny Metabolism", once)];
+      break;
+    // class/class-fighter.json, XPHB base features (D3, design §4). The keys and labels are fixed: the Features tab finds
+    // the dice pool by its label and goal catalog-resource-costs links maneuvers by its key. No maneuver links here (D6).
+    // Action Surge|Fighter|XPHB|2: once per Short or Long Rest, twice from 17.
+    case "classFeature:action surge|fighter|xphb|2|xphb":
+      metadata.resources = [{
+        ...counter("action-surge", "Action Surge", { kind: "table", by: "classLevel", table: steps([2, 1], [17, 2]) }), recovery: shortOrLong,
+      }];
+      break;
+    // Indomitable|Fighter|XPHB|9: once per Long Rest, twice from 13, three times from 17.
+    case "classFeature:indomitable|fighter|xphb|9|xphb":
+      metadata.resources = [counter("indomitable", "Indomitable", { kind: "table", by: "classLevel", table: steps([9, 1], [13, 2], [17, 3]) })];
+      break;
+    case "subclassFeature:combat superiority|fighter|xphb|battle master|xphb|3|xphb":
+      metadata.resources = [{
+        ...counter("superiority-dice", "Superiority Dice", { kind: "table", by: "classLevel", table: steps([3, 4], [7, 5], [15, 6]) }),
+        recovery: shortOrLong,
+      }];
+      metadata.featureDice = SUPERIORITY_DICE.map(entry => ({ ...entry }));
       break;
     case "subclassFeature:portent|wizard|phb|divination|phb|2|phb":
     case "subclassFeature:portent|wizard|xphb|diviner|xphb|3|xphb":
@@ -53,6 +92,48 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata): void {
         counter("large-form", "Large Form", { kind: "table", by: "characterLevel", table: [0, 0, 0, 0, 1] }),
       ];
   }
+}
+
+/**
+ * A feature whose current dice are a structured dice column of its class's resolved table (design §4): the feature row,
+ * the class row whose `classTableGroups` hold the column, and the column's label. The WoW Rogue copies the XPHB Rogue
+ * and reaches the same feature row, so it reads the same column.
+ */
+export const FEATURE_DICE_COLUMNS: Readonly<Record<string, { owner: string; column: string }>> = {
+  // class/class-rogue.json Rogue|XPHB, column Sneak Attack: 1d6 at 1, one more d6 every odd level to 10d6 at 19.
+  "classFeature:sneak attack|rogue|xphb|1|xphb": { owner: "class:rogue|xphb", column: "Sneak Attack" },
+};
+
+/**
+ * One reviewed dice column of a resolved class record, one `{ count, faces }` per class level from level one. Each cell
+ * must be a single `dice` roll with a count of 1–20 and faces of a die the catalog knows, in 1–20 rows; anything else
+ * is reported and gives nothing.
+ */
+export function diceColumn(raw: unknown, column: string, unsupported: (message: string) => void): PcCatalogDice[] | undefined {
+  const groups = isRecord(raw) && Array.isArray(raw.classTableGroups) ? raw.classTableGroups.filter(isRecord) : [];
+  const found = groups.flatMap(group => {
+    const index = Array.isArray(group.colLabels) ? group.colLabels.indexOf(column) : -1;
+    return index >= 0 && Array.isArray(group.rows) ? [{ rows: group.rows as unknown[], index }] : [];
+  });
+  if (found.length !== 1) {
+    unsupported(`${found.length ? "Ambiguous" : "Missing"} dice column "${column}" stays text.`);
+    return undefined;
+  }
+  const { rows, index } = found[0];
+  const cells = rows.map(row => {
+    const cell: unknown = Array.isArray(row) ? row[index] : undefined;
+    const rolls = isRecord(cell) && cell.type === "dice" && Array.isArray(cell.toRoll) ? cell.toRoll : [];
+    const roll: unknown = rolls.length === 1 ? rolls[0] : undefined;
+    if (!isRecord(roll) || roll.modifier !== undefined) return undefined;
+    const { number: count, faces } = roll;
+    const die = PC_HIT_DICE.find(entry => entry === faces);
+    return typeof count === "number" && Number.isInteger(count) && count >= 1 && count <= 20 && die ? { count, faces: die } : undefined;
+  });
+  if (cells.length < 1 || cells.length > 20 || !cells.every(cell => cell !== undefined)) {
+    unsupported(`Unsupported dice column "${column}" stays text.`);
+    return undefined;
+  }
+  return cells;
 }
 
 type Vitals = Pick<PcCatalogMetadata, "hitPointBonus" | "armorFormulas" | "armorBonus" | "sizeByLevel">;
