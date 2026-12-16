@@ -1,3 +1,4 @@
+import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import {
   PC_CATALOG_KINDS,
   type PcCatalogChoice, type PcCatalogDefense, type PcCatalogEdition, type PcCatalogKind, type PcCatalogMetadata,
@@ -22,7 +23,7 @@ import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weapo
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
 import { applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, vitalGrants } from "./resourceGrants.js";
-import { initiateWithSlot, spellEntries } from "./spellGrants.js";
+import { initiateWithSlot, invocationCondition, SCHOOL_CODES, spellEntries } from "./spellGrants.js";
 import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
 
 export interface PcCatalogInputs {
@@ -1225,14 +1226,15 @@ function normalizeMovement(raw: UpstreamRecord, row: PcCatalogImportRow): void {
   if (Object.keys(senses).length) metadata.senses = senses;
 }
 
-function spellFilter(expression: string): PcCatalogSpellFilter | undefined {
+function spellFilter(expression: string, allowSchool = false): PcCatalogSpellFilter | undefined {
   const filter: PcCatalogSpellFilter = {};
   for (const clause of expression.split("|")) {
     const [key, value] = clause.split("=");
     if (!value || clause.split("=").length !== 2) return undefined;
     const values = value.split(";").map(part => part.trim()).filter(Boolean);
-    if (!values.length || values.some(part => /^[!~]/.test(part))) return undefined;
-    switch (key.toLowerCase().trim()) {
+    const field = key.toLowerCase().trim();
+    if (!values.length || values.some(part => part.startsWith("~") || (field !== "source" && part.startsWith("!")))) return undefined;
+    switch (field) {
       case "level": {
         const levels = values.map(value => /^\d$/.test(value) ? Number(value) : undefined);
         if (!levels.every(level => level !== undefined)) return undefined;
@@ -1240,7 +1242,23 @@ function spellFilter(expression: string): PcCatalogSpellFilter | undefined {
         break;
       }
       case "class": filter.classes = values; break;
-      case "source": filter.sources = values; break;
+      case "source": {
+        const sources = values.filter(part => !part.startsWith("!"));
+        if (!sources.length || sources.some(source => values.some(value => value.toLowerCase() === "!" + source.toLowerCase()))) return undefined;
+        filter.sources = sources;
+        break;
+      }
+      case "school": {
+        if (!allowSchool) return undefined;
+        const schools = values.map(code => SCHOOL_CODES.get(code.toUpperCase()));
+        if (!schools.every(school => school !== undefined)) return undefined;
+        filter.schools = schools;
+        break;
+      }
+      case "components & miscellaneous":
+        if (values.length !== 1 || values[0] !== "ritual") return undefined;
+        filter.ritual = true;
+        break;
       case "damage type": filter.damageTypes = values; break;
       default: return undefined;
     }
@@ -1303,14 +1321,17 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
       const levels = group[mode];
       if (!isRecord(levels)) continue;
       for (const [atLevel, entry] of Object.entries(levels)) {
-        const level = /^\d+$/.test(atLevel) ? integer(Number(atLevel), 1, 20) : undefined;
-        if (atLevel !== "_" && !level) {
+        const slot = /^s[1-9]$/.test(atLevel);
+        const rankExpansion = mode === "expanded" && (slot || atLevel === "s0");
+        const level = rankExpansion ? undefined : slot ? Number(atLevel.slice(1))
+          : /^\d+$/.test(atLevel) ? integer(Number(atLevel), 1, 20) : undefined;
+        if (atLevel !== "_" && !level && !rankExpansion) {
           unsupported("Spell grant uses a slot-level or special unlock.");
-          // A slot-level gate is not a class or character level. Never make it an immediate grant.
-          if (mode !== "expanded") continue;
+          continue;
         }
         for (const { value, path, daily } of spellEntries(entry, unsupported)) {
-          const spellGrant: PcCatalogSpellGrant = { groupId, ...(level ? { levelBasis: basis } : {}) };
+          const spellGrant: PcCatalogSpellGrant = { groupId };
+          if (level) spellGrant.levelBasis = slot ? "slotLevel" : basis;
           if (daily && mode !== "expanded") {
             spellGrant.daily = daily;
             const list = pcSharedDailyListKey({ spellGrant, mode, level });
@@ -1329,14 +1350,27 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
             continue;
           }
           if (mode === "expanded" && value.choose === undefined) {
-            unsupported("Spell list expansion is not imported.");
+            const list = typeof value.all === "string" && spellFilter(value.all);
+            if (list && (list.classes || list.sources) && !list.damageTypes && !list.ritual) {
+              (row.content.metadata.spellLists ??= []).push({ groupId, level, ...list });
+            } else unsupported("Spell list expansion is not imported.");
             continue;
           }
-          const expression = text(value.choose);
-          const filter = expression ? spellFilter(expression) : undefined;
-          const count = value.count === undefined ? 1 : integer(value.count, 1, PC_CATALOG_LIMITS.entries);
+          const choose = value.choose;
+          // A failed Savant pairing must not turn a book award into an ordinary spell grant.
+          const allowSchool = !(row.kind === "subclass" && raw.className === "Wizard");
+          let filter = typeof choose === "string" ? spellFilter(choose, allowSchool) : undefined;
+          let quantity = value.count;
+          if (isRecord(choose) && Array.isArray(choose.from) && value.count === undefined) {
+            const names = choose.from.map(uid => typeof uid === "string" ? suggestion(uid, "PHB")?.name : undefined);
+            if (names.length && names.every(name => name !== undefined)) filter = { names };
+            quantity = choose.count;
+          }
+          const count = quantity === undefined ? 1 : integer(quantity, 1, PC_CATALOG_LIMITS.entries);
           const key = `${groupId}-${mode}-${atLevel}${path}`;
-          if (filter && count) {
+          if (filter && count && (!filter.names || count <= filter.names.length)) {
+            if (row.key === "feat:boon of magic school mastery|au" && mode === "prepared" && path === "-will-1"
+              && filter.levels?.length === 1 && filter.levels[0] === 1 && filter.schools) filter.ownList = true;
             if (daily && mode !== "expanded" && groups.length === 1 && atLevel === "_") {
               spellGrant.withSlot = initiateWithSlot(row.key, mode, filter, count, daily);
             }
@@ -1548,13 +1582,15 @@ function processText(value: string, context: NormalizeContext, requires: number[
     } else if (tag === "filter" && context.inferSpellChoices && /^\s*choose\b/i.test(value)) {
       const [label, page, ...expression] = uid.split("|");
       if (page !== "spells") continue;
-      const filter = spellFilter(expression.join("|"));
+      const rule = expression.join("|");
+      const condition = invocationCondition(row.key, rule);
+      const filter = condition ? { classes: ["Warlock"], levels: [0], damageTypes: [...DAMAGE_TYPES] } : spellFilter(rule);
       const choiceKey = `spell-rule-${key}-${++spellChoices}`;
       if (choiceKey === context.supersededChoice) continue;
       if (filter) {
         const count = Number(/\bchoose\s+(\d+)\b/i.exec(value)?.[1] ?? 1);
-        const known = /\byour known\b/i.test(value) || undefined;
-        row.content.choices.push({ kind: "spell", key: choiceKey, label: `Choose ${label}`, count, filter: { ...filter, known } });
+        const known = !!condition || /\byour known\b/i.test(value) || undefined;
+        row.content.choices.push({ kind: "spell", key: choiceKey, label: condition ? `Choose a known damaging Warlock cantrip (${condition})` : `Choose ${label}`, count, filter: { ...filter, known } });
       } else {
         row.content.choices.push({ kind: "manual", key: choiceKey, label: `Choose ${label}`, text: render5eToolsText(value) });
         context.unsupported("Unsupported spell filter in rules text.");

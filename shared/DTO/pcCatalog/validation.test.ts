@@ -132,6 +132,18 @@ describe("catalog effect limits and packages", () => {
   const unlock = { level: 11, spellLevel: 6, count: 1 };
   const alternative = { id: "a", label: "A" };
 
+  test("list expansions need a real group and a list, while slot gates require a spell rank", () => {
+    const list = { groupId: group.id, sources: ["EGW"] };
+    const grant = { ...spell, level: 9, spellGrant: { ...spell.spellGrant, levelBasis: "slotLevel" } };
+    const valid = (entry: unknown, suggestion = grant) => validatePcCatalogOption(option({
+      spellGroups: [group], spellLists: [entry], spellSuggestions: [suggestion],
+    })).ok;
+    expect(valid(list)).toBe(true);
+    expect(valid({ ...list, groupId: "missing" })).toBe(false);
+    expect(valid({ groupId: group.id, levels: [1] })).toBe(false);
+    expect(valid(list, { ...grant, level: 10 })).toBe(false);
+  });
+
   test("a spell pick must agree with a suggestion's shared count only on the same daily list", () => {
     const suggestion = { ...spell, level: 3, spellGrant: { ...spell.spellGrant, levelBasis: "characterLevel" } };
     const pick = {

@@ -151,6 +151,7 @@ export type FakeCatalogOptions = {
   options?: PcCatalogOptionDetail[];
   /** Spell IDs on each class's or subclass's list, by option ID. */
   spellLists?: Record<number, number[]>;
+  expandedSpells?: (query: PcSpellSearch) => number[];
   /** The visible spells; the six of `CATALOG_SPELLS` by default. */
   spells?: SpellSummary[];
   /** Answers the next write instead of applying it. */
@@ -173,7 +174,7 @@ const matchesText = (detail: PcCatalogOptionDetail, q: string) => {
  * rows without placement or authoring. Writes change the store, and every mounted hook re-reads
  * it, the way a host invalidates its catalog queries after a write.
  */
-export function createFakeCatalog({ gm = false, campaignId = 1, options = catalogOptions(), answer, spellLists = {}, spells = CATALOG_SPELLS }: FakeCatalogOptions = {}) {
+export function createFakeCatalog({ gm = false, campaignId = 1, options = catalogOptions(), answer, spellLists = {}, expandedSpells, spells = CATALOG_SPELLS }: FakeCatalogOptions = {}) {
   let rows = options.map(entry => ({ ...entry }));
   let version = 0;
   const listeners = new Set<() => void>();
@@ -265,13 +266,14 @@ export function createFakeCatalog({ gm = false, campaignId = 1, options = catalo
       if (settings.enabled === false) return { data: undefined, status: "loading", retry: () => {} };
       calls.spellSearches.push(query);
       const needle = query.q.toLowerCase();
+      const extra = expandedSpells?.(query) ?? [];
       const found = spells.filter(spell =>
         spell.name.toLowerCase().includes(needle)
         && (!query.levels?.length || query.levels.includes(spell.level))
         && (!query.classes?.length || query.classes.some(entry => spell.classes.some(name => name.toLowerCase() === entry.toLowerCase())))
         && (!query.sources?.length || query.sources.includes(spell.source))
         && (!query.damageTypes?.length || query.damageTypes.some(entry => spell.damageTypes.includes(entry.toLowerCase())))
-        && (query.listOptionId === undefined || (spellLists[query.listOptionId] ?? []).includes(spell.id)));
+        && (query.listOptionId === undefined || extra.includes(spell.id) || (spellLists[query.listOptionId] ?? []).includes(spell.id)));
       return ready(found.slice(0, query.limit ?? 25));
     },
     useSpellDetail: id => {

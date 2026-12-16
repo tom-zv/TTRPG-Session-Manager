@@ -1,6 +1,6 @@
-import { createContext, useContext, useId } from "react";
+import { createContext, useContext, useId, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import { pcClassSpellSources, pcProgressionGrantIds, pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcCastingListIds, pcClassSpellSources, pcProgressionGrantIds, pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { isPcBookChoice, pcBookRankFits, type PcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
@@ -100,6 +100,21 @@ function holdsExpertise(build: PcBuild | undefined, value: PcCatalogValue, kind:
   return pcHoldsExpertise(build, category, key) || pcHoldsExpertise(build, category, value.label);
 }
 
+/** The spells on any of these casting lists, one read for each: the lookup takes one list at a time. */
+function OnLists({ lists, levels, found = new Set(), children }: {
+  lists: readonly number[]; levels?: number[]; found?: ReadonlySet<number>; children: (found: ReadonlySet<number>) => ReactNode;
+}) {
+  const catalog = usePcCatalogAdapter();
+  const [list, ...rest] = lists;
+  const result = catalog?.useSpellSearch({ listOptionId: list, levels, q: "", limit: 2_000 }, { enabled: list !== undefined });
+  if (list === undefined || !result) return children(found);
+  if (result.status === "loading") return <p className={styles.muted}>Reading the spells…</p>;
+  if (result.status === "error") {
+    return <p className={styles.error}>Could not load spells. <button type="button" className={styles.linkButton} onClick={result.retry}>Retry</button></p>;
+  }
+  return <OnLists lists={rest} levels={levels} found={new Set([...found, ...(result.data ?? []).map(spell => spell.id)])}>{children}</OnLists>;
+}
+
 /**
  * One choice's answer, drawn as the control that fits its kind: ability tiles, chips, a spell or
  * option list, or a text box for what the import cannot express. It presents only; the save's
@@ -183,18 +198,28 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
         );
         break;
       }
-      body = (
+      // A `known` pick is among the spells the character holds (and the picks it saved), never a new one (D3).
+      const known = definition.filter.known ? new Set([
+        ...heldSpells ?? [],
+        ...build?.spellSources.flatMap(source => source.spells.flatMap(spell => spell.spellId ?? [])) ?? [],
+        ...saved?.flatMap(pick => pick.spellId ?? []) ?? [],
+      ]) : undefined;
+      const chooser = (listed?: ReadonlySet<number>) => (
         <SpellChooser
           label={definition.label}
           count={definition.count}
           query={{ levels: definition.filter.levels, classes: definition.filter.classes, sources: definition.filter.sources, damageTypes: definition.filter.damageTypes }}
-          fits={spell => spellFitsFilter(definition.filter, spell) && !named.has(spell.name.toLowerCase())}
+          fits={spell => spellFitsFilter(definition.filter, spell) && !named.has(spell.name.toLowerCase())
+            && (known?.has(spell.id) ?? true) && (listed?.has(spell.id) ?? true)}
           picks={draft.picks}
           onChange={setPicks}
-          exclude={heldSpells}
+          exclude={known ? undefined : heldSpells}
           disabled={disabled}
         />
       );
+      body = definition.filter.ownList
+        ? <OnLists lists={build ? pcCastingListIds(build) : []} levels={definition.filter.levels}>{chooser}</OnLists>
+        : chooser();
       break;
     }
     case "manual":

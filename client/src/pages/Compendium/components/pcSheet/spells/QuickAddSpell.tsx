@@ -6,7 +6,7 @@ import { Button } from "src/components/Button/Button.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { usePcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { classSpellList, usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { newLocalId, useBuildSave } from "../features/buildChanges.js";
 import { detailsFromCatalogSpell } from "./SpellListEditor.js";
@@ -64,7 +64,7 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
   const catalog = usePcCatalogAdapter();
   // A class's own spells come from its list unless the player asks for every spell.
   const sourceClass = source.classId === undefined ? undefined : sheet.build.classes.find(entry => entry.id === source.classId);
-  const listOptionId = sourceClass?.origin.catalogId;
+  const list = classSpellList(sheet.build, sourceClass);
   const preparation = classPreparation(sheet, source, sourceClass);
   const [allSpells, setAllSpells] = useState(false);
   const save = useBuildSave();
@@ -91,7 +91,7 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
   const search = catalog?.useSpellSearch(
     {
       q: q.trim(), ...(searchLevels ? { levels: searchLevels } : {}), limit: schoolFilter ? 50 : 25,
-      ...(listOptionId !== undefined && !allSpells ? { listOptionId } : {}),
+      ...(allSpells ? {} : list),
     },
     { enabled: !!catalog && open },
   );
@@ -262,7 +262,7 @@ export function QuickAddSpell({ source, onOpenEditor }: QuickAddSpellProps) {
                   <option key={school} value={school}>{capitalize(school)}</option>
                 ))}
               </select>
-              {listOptionId !== undefined && (
+              {list && (
                 <label className={styles.allSpells}>
                   <input type="checkbox" checked={allSpells} onChange={event => { setAllSpells(event.target.checked); setActiveIndex(0); }} />
                   All spells

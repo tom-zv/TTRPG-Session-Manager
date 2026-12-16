@@ -12,7 +12,7 @@ import { pcSharedDailyListKey } from "./spellGrants.js";
 import {
   PC_CATALOG_KINDS, type PcCatalogBranch, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcCatalogMetadata,
   type PcCatalogOptionInput, type PcCatalogProficiency, type PcCatalogReferenceInput,
-  type PcCatalogSectionInput, type PcCatalogSpellFilter, type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcCatalogSuggestion,
+  type PcCatalogSectionInput, type PcCatalogSpellFilter, type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcCatalogSpellList, type PcCatalogSuggestion,
   type PcCatalogTextSuggestion, type PcCatalogValue, type PcCatalogVisibilityInput,
 } from "./types.js";
 
@@ -90,7 +90,7 @@ const proficiency = object<PcCatalogProficiency>({
 });
 const spellMode = oneOf("innate", "known", "prepared", "expanded");
 const spellGrant = object<PcCatalogSpellGrant>({
-  groupId: ruleId, levelBasis: optional(oneOf("classLevel", "characterLevel")), withSlot: optional(flag),
+  groupId: ruleId, levelBasis: optional(oneOf("classLevel", "characterLevel", "slotLevel")), withSlot: optional(flag),
   daily: optional(object({ uses: count, per: oneOf("group", "spell"), recovery: oneOf("long") })),
 });
 const suggestion = {
@@ -162,6 +162,10 @@ const metadata = object<PcCatalogMetadata>({
   spellGroups: optional(list(object<PcCatalogSpellGroup>({
     ...namedRule, branch: optional(branch), ability: optional(ability), abilityChoiceKey: optional(label),
   }), 1)),
+  spellLists: optional(list(object<PcCatalogSpellList>({
+    groupId: ruleId, level: optional(level),
+    levels: optional(list(integer(0, 9), 1)), classes: optional(list(label, 1)), sources: optional(list(source, 1)),
+  }))),
   spellSuggestions: optional(list(spellSuggestion)),
   equipmentSuggestions: optional(list(equipmentSuggestion)),
   spellcastingAbility: optional(ability),
@@ -204,6 +208,7 @@ const choiceShapes: Record<PcCatalogChoiceInput["kind"], Check> = {
     mode: optional(spellMode), spellGrant: optional(spellGrant), filter: object<PcCatalogSpellFilter>({
       levels: optional(list(integer(0, 9), 1)), classes: optional(list(label, 1)), sources: optional(list(source, 1)),
       schools: optional(list(oneOf(...SPELL_SCHOOLS), 1, SPELL_SCHOOLS.length)),
+      names: optional(list(label, 1)), ritual: optional(oneOf(true)), ownList: optional(oneOf(true)),
       damageTypes: optional(list(label, 1)), known: optional(flag),
     }),
   }),
@@ -352,6 +357,10 @@ function checkSpells(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     }
     groups.set(group.id, group);
   }
+  for (const [index, list] of (metadata.spellLists ?? []).entries()) {
+    if (!groups.has(list.groupId)) return issue(`metadata.spellLists.${index}.groupId`, "Use an existing spell group.");
+    if (!list.classes && !list.sources) return issue(`metadata.spellLists.${index}`, "Specify a class or source to expand the list.");
+  }
   const sharedUses = new Map<string, number>();
   const check = ({ spellGrant, mode, level }: Pick<PcCatalogSuggestion, "spellGrant" | "mode" | "level">, path: string, branch?: PcCatalogBranch) => {
     if (!spellGrant) return;
@@ -360,6 +369,9 @@ function checkSpells(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     if (!group || (branch && !sameBranch(group.branch, branch))) return issue(path, "Use a spell group from this branch.");
     if (!mode || (mode === "expanded" && (daily || withSlot !== undefined))) return issue(path, "Supply a mode. List expansions cannot grant casts.");
     if (levelBasis && !level) return issue(path, "A level basis requires a level gate.");
+    if (levelBasis === "slotLevel" && (mode === "expanded" || (level && level > 9))) {
+      return issue(path, "Only grants can require a spell slot of rank 1 to 9.");
+    }
     const list = pcSharedDailyListKey({ spellGrant, mode, level });
     if (daily && list !== undefined) {
       if (sharedUses.has(list) && sharedUses.get(list) !== daily.uses) return issue(path, "Shared daily counts disagree.");

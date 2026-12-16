@@ -203,6 +203,49 @@ describe("PC option import planning", () => {
     }
   });
 
+  test("only the reviewed invocations defer the extra condition on a known damaging Warlock cantrip", () => {
+    const invocation = (name: string, clause: string) => ({
+      name, source: "XPHB", featureType: ["EI"],
+      entries: [`Choose one of your known {@filter Warlock cantrips|spells|level=0|class=Warlock|${clause}}.`],
+    });
+    const { rows, unsupported } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), optionalFeatures: { optionalfeature: [
+        invocation("Eldritch Spear", `damage type=${DAMAGE_TYPES.join(";")}|range=point`),
+        invocation("Repelling Blast", "spell attack=m;r;o"), invocation("Other", "spell attack=m;r;o"),
+      ] },
+    }, createSourceFilter({ only: ["XPHB"] }));
+    for (const [name, condition] of [["Eldritch Spear", "10+ feet"], ["Repelling Blast", "attack roll"]]) {
+      expect(byName(rows, name).content.choices).toMatchObject([{
+        kind: "spell", count: 1, label: expect.stringContaining(condition),
+        filter: { known: true, levels: [0], classes: ["Warlock"], damageTypes: DAMAGE_TYPES },
+      }]);
+    }
+    expect(byName(rows, "Other").content.choices).toMatchObject([{ kind: "manual" }]);
+    expect(unsupported).toContainEqual({ label: "optionalFeature:other|xphb", message: "Unsupported spell filter in rules text." });
+  });
+
+  test("the Boon's own-list limit applies only at will and named alternatives retain their count across printings", () => {
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [
+        { name: "Boon of Magic School Mastery", source: "AU", additionalSpells: [{ prepared: { _: {
+          will: [{ choose: "level=1|school=V" }], daily: { 1: [{ choose: "level=1;2|school=V" }] },
+        } } }] },
+        { name: "Alternatives", source: "AU", additionalSpells: [{ known: { _: [
+          { choose: { from: ["light|xphb#c", "blade ward#c", "guidance"], count: 2 } },
+          { choose: "level=1|components & miscellaneous=ritual" },
+        ] }, expanded: { 1: [{ all: "source=EGW;!XGE" }, { all: "source=!XGE" }] } }] },
+      ] },
+    }, createSourceFilter({ only: ["AU"] }));
+    expect(byName(rows, "Boon of Magic School Mastery").content.choices.map(choice => choice.kind === "spell" && choice.filter))
+      .toEqual([{ levels: [1], schools: ["evocation"], ownList: true }, { levels: [1, 2], schools: ["evocation"] }]);
+    const { choices, metadata } = byName(rows, "Alternatives").content;
+    expect(choices).toMatchObject([
+      { count: 2, filter: { names: ["light", "blade ward", "guidance"] } },
+      { count: 1, filter: { levels: [1], ritual: true } },
+    ]);
+    expect(metadata.spellLists).toEqual([{ level: 1, groupId: "spells-1", sources: ["EGW"] }]);
+  });
+
   test("a class gate never becomes an immediate grant, and malformed daily data never grants a use", () => {
     const caster = { name: "Caller", source: "HB", additionalSpells: [{ innate: {
       3: { daily: { 1: ["shield"], 0: ["slow"], "101e": ["blur"], pb: ["jump"] } },
@@ -212,7 +255,10 @@ describe("PC option import planning", () => {
       ...pcCatalogFixtureInputs(), classFiles: [{ file: "class/caller.json", data: { class: [caster] } }],
     }, createSourceFilter({ only: ["HB"] }));
     const { choices, metadata } = byName(rows, "Caller").content;
-    expect(metadata.spellSuggestions).toMatchObject([{ name: "shield", level: 3, spellGrant: { levelBasis: "classLevel", withSlot: false } }]);
+    expect(metadata.spellSuggestions).toMatchObject([
+      { name: "shield", level: 3, spellGrant: { levelBasis: "classLevel", withSlot: false } },
+      { name: "light", level: 1, spellGrant: { levelBasis: "slotLevel" } },
+    ]);
     expect(choices).toMatchObject([{ level: 5, spellGrant: { levelBasis: "classLevel", daily: { per: "spell" } } }]);
     expect(unsupported).toContainEqual(expect.objectContaining({ label: "class:caller|hb", message: expect.stringContaining("daily") }));
   });
@@ -744,11 +790,15 @@ describe("proficiency choices that name any item or language", () => {
     expect(valuesOfChoice(plan(["XPHB", "FRHoF"]).rows, "Bard", "class", "starting-tool-1-anyMusicalInstrument")).toContain("tool:cittern");
   });
 
-  test("an expanded spell list is no choice: no manual spell row, reported as unsupported", () => {
+  test("Bard expands lower ranks at class level ten and higher ranks without another class gate", () => {
     const { rows, unsupported } = plan();
     const bardRow = byName(rows, "Bard", "class");
     expect(bardRow.content.choices.filter(choice => choice.label === "Choose spells")).toEqual([]);
-    expect(unsupported.filter(issue => issue.label === bardRow.key && issue.message.includes("expansion"))).toHaveLength(1);
+    expect(bardRow.content.metadata.spellLists).toEqual([
+      { groupId: "spells-1", level: 10, levels: [1, 2], classes: ["Cleric", "Druid", "Wizard"] },
+      { groupId: "spells-1", levels: [6], classes: ["Cleric"] },
+    ]);
+    expect(unsupported.filter(issue => issue.label === bardRow.key && issue.message.includes("Spell"))).toEqual([]);
   });
 });
 

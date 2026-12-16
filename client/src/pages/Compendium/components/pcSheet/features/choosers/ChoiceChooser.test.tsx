@@ -3,7 +3,7 @@ import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { NERIS_IDS as N, emptyCaster, nerisVoss, reprojectSheet } from "../../testSupport/fixtures.js";
 import { renderSheet } from "../../testSupport/renderSheet.js";
@@ -710,5 +710,51 @@ describe("assignment options", () => {
     });
     expect(screen.getByText("No options match.")).toBeVisible();
     expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+});
+
+describe("a spell choice's filters", () => {
+  const spells = [
+    spellSummary(201, "Eldritch Blast", 0, ["Warlock"], { damageTypes: ["force"] }),
+    spellSummary(202, "Chill Touch", 0, ["Warlock"], { damageTypes: ["necrotic"] }),
+    spellSummary(203, "Fire Bolt", 0, ["Wizard"], { damageTypes: ["fire"] }),
+    spellSummary(204, "Alarm", 1, ["Wizard"], { ritual: true }),
+    spellSummary(205, "Fog Cloud", 1, ["Wizard"]),
+  ];
+  const choice = (filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"], label = "Choose spells"): PcCatalogChoice =>
+    ({ kind: "spell", key: "spells", label, count: 1, filter });
+  const offered = async () => (await screen.findAllByRole("checkbox")).map(box => box.getAttribute("aria-label")).sort();
+  const sheetWith = (...spellIds: number[]) => ({ spellSources: [{ spells: spellIds.map(spellId => ({ spellId })) }] }) as unknown as PcBuild;
+
+  test.each([
+    ["ritual", { ritual: true as const }, ["Alarm"]],
+    ["names, in any case", { names: ["fog cloud", "Unlisted"] }, ["Fog Cloud"]],
+  ])("%s", async (_, filter, expected) => {
+    renderChooser(choice(filter), { catalog: { spells } });
+    expect(await offered()).toEqual(expected);
+  });
+
+  const known = choice({ levels: [0], classes: ["Warlock"], damageTypes: ["force", "necrotic", "fire"], known: true },
+    "Choose a known damaging Warlock cantrip with a range of 10+ feet");
+
+  test.each([
+    ["the build holds it", { build: sheetWith(201, 203) }],
+    ["the stop's picks hold it", { heldSpells: [201, 203] }],
+  ])("known offers only a cantrip that fits and %s, under the printed condition", async (_, props) => {
+    const user = userEvent.setup();
+    const { saved } = renderChooser(known, { ...props, catalog: { spells } });
+    expect(await offered()).toEqual(["Eldritch Blast"]);
+    expect(screen.getByRole("group", { name: /range of 10\+ feet/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Eldritch Blast" }));
+    expect(saved().choices[0].selections).toMatchObject([{ spellId: 201 }]);
+  });
+
+  test("ownList offers the spells on the casting list of any of the character's classes", async () => {
+    const build = { spellSources: [], classes: [
+      { origin: { name: "Wizard", catalogId: 31 }, rules: { spellcasting: { progression: "full" } } },
+      { origin: { name: "Fighter", catalogId: 32 }, subclass: { name: "Eldritch Knight", catalogId: 33 }, rules: { subclassSpellcasting: { progression: "third" } } },
+    ] } as unknown as PcBuild;
+    renderChooser(choice({ ownList: true }), { build, catalog: { spells, spellLists: { 31: [204], 32: [202], 33: [205] } } });
+    expect(await offered()).toEqual(["Alarm", "Fog Cloud"]);
   });
 });

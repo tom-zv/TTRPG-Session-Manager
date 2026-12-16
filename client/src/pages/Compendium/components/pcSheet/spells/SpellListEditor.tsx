@@ -6,7 +6,7 @@ import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { ComboboxInput } from "src/components/FormControls/ComboboxInput.js";
 import { usePcSheetAdapter } from "../adapter.js";
-import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { classSpellList, usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { newLocalId, sameJson, useBuildSave } from "../features/buildChanges.js";
 import { textParagraphs } from "../features/LocalFeatureForm.js";
@@ -227,18 +227,18 @@ const spellOptionLabel = (spell: SpellSummary) =>
  * Quick search over the visible catalog spells, through the catalog seam (never the global spell
  * index, so a spell hidden from this viewer is not offered). Picking one fills the draft.
  */
-function CatalogSpellLookup({ onChoose, focusOnMount, listOptionId }: {
+function CatalogSpellLookup({ onChoose, focusOnMount, list }: {
   onChoose: (spell: SpellSummary) => void;
   focusOnMount?: boolean;
   /** The class list the search starts on, with "All spells" to leave it. */
-  listOptionId?: number;
+  list?: ReturnType<typeof classSpellList>;
 }) {
   const catalog = usePcCatalogAdapter();
   const [q, setQ] = useState("");
   const [allSpells, setAllSpells] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const result = catalog?.useSpellSearch(
-    { q: q.trim(), limit: 10, ...(listOptionId !== undefined && !allSpells ? { listOptionId } : {}) },
+    { q: q.trim(), limit: 10, ...(allSpells ? {} : list) },
     { enabled: !!catalog && q.trim().length > 0 },
   );
   useEffect(() => {
@@ -263,7 +263,7 @@ function CatalogSpellLookup({ onChoose, focusOnMount, listOptionId }: {
           setQ("");
         }}
       />
-      {listOptionId !== undefined && (
+      {list && (
         <label className={styles.inlineCheck}>
           <input type="checkbox" checked={allSpells} onChange={event => setAllSpells(event.target.checked)} />
           All spells, not only the class's list
@@ -421,7 +421,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
   /** A new source for a class casts with the class's ability and slots (design §6). */
   const [customClassId, setCustomClassId] = useState<PcClassId | "">("");
   const classListOf = (classId: PcClassId | undefined) =>
-    classId === undefined ? undefined : sheet.build.classes.find(entry => entry.id === classId)?.origin.catalogId;
+    classId === undefined ? undefined : classSpellList(sheet.build, sheet.build.classes.find(entry => entry.id === classId));
   const [adding, setAdding] = useState<SpellDraft>(emptyDraft);
   const [editing, setEditing] = useState<InlineEdit | null>(null);
   const [filterQuery, setFilterQuery] = useState("");
@@ -603,7 +603,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
         <>
           <CatalogSpellLookup
             focusOnMount={addPanel?.target !== CUSTOM_SOURCE}
-            listOptionId={classListOf(addPanel?.target === CUSTOM_SOURCE
+            list={classListOf(addPanel?.target === CUSTOM_SOURCE
               ? customClassId || undefined : sources.find(source => source.id === addPanel?.target)?.classId)}
             onChoose={spell => setAdding({
               ...adding,

@@ -6,7 +6,7 @@ import type {
   PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcPoolId, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcFixedSpell, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
+import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcFixedSpell, pcSlotRank, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { pcVitalEffects } from "./pcVitals.js";
@@ -521,6 +521,17 @@ function spellLine(key: string, { spellGrant, branch }: PcGrantSpell) {
   return spellGrant ? pcSpellKey(key, spellGrant.groupId, branch?.groupId, branch?.alternativeId) : pcSpellKey(key);
 }
 
+/** The lists the character's classes cast from, as a Level stop picks them (`classSpellAsk`): what `ownList` reads. */
+export function pcCastingListIds({ classes }: Pick<PcBuild, "classes">): number[] {
+  return classes.flatMap(({ rules, origin, subclass }) => {
+    const { spellcasting, subclassSpellcasting } = rules ?? {};
+    if (!spellcasting && !subclassSpellcasting) return [];
+    const own = spellcasting !== undefined && spellcasting.progression !== "none";
+    const id = own || !subclassSpellcasting ? origin.catalogId : subclass?.catalogId;
+    return id === undefined ? [] : [id];
+  });
+}
+
 /** A spell pick may inherit its branch without repeating it on the choice itself. */
 export function pcChoiceBranch(option: PcCatalogOptionDetail, choice: PcCatalogChoice) {
   return choice.branch ?? (choice.kind === "spell" ? spellGroup(option, choice)?.branch : undefined);
@@ -531,7 +542,7 @@ function spellOffered(option: PcCatalogOptionDetail, offer: SpellOffer, selected
   if (offer.mode === "expanded" || (offer.spellGrant && (!group || !inSelected(selected)(group)))) return false;
   const basis = offer.spellGrant?.levelBasis;
   const level = basis === "classLevel" ? context.classLevel ?? owningClass(option, context)?.level ?? 0
-    : basis === "characterLevel" ? context.characterLevel : limit;
+    : basis === "characterLevel" ? context.characterLevel : basis === "slotLevel" ? pcSlotRank(context.build.classes) : limit;
   return offer.level === undefined || offer.level <= level;
 }
 
@@ -1086,22 +1097,35 @@ export function pcParentGrants(option: PcCatalogOptionDetail): {
  */
 export function pcSpeciesLineageIds(species: PcCatalogOptionDetail, build: PcBuild, selections?: readonly PcFeatureChoice[]): number[] {
   const choice = species.choices.find(entry => entry.kind === "lineage");
-  if (!choice) return [];
-  const origin = build.species?.catalogId === species.id ? build.species : undefined;
-  const answer = (answers: readonly PcFeatureChoice[] | undefined) => answers?.find(entry => entry.key === choice.key)?.selections[0]?.catalogId;
-  const picked = (ref: string, catalogId?: number) => build.features.filter(feature => feature.from?.ref === ref && feature.from.choice === choice.key
+  return choice ? pcSelectedLineages(build, species.id, choice.key, selections).map(row => row.id) : [];
+}
+
+export const PC_LINEAGE_DEPTH = 4;
+
+/** The linked feature carries the selected package. An explicit answer supersedes an older feature. */
+export function pcSelectedLineages(
+  build: Pick<PcBuild, "species" | "features">, speciesId: number, key: string, selections?: readonly PcFeatureChoice[],
+): { id: number; feature?: PcFeature }[] {
+  const origin = build.species?.catalogId === speciesId ? build.species : undefined;
+  const answer = (answers: readonly PcFeatureChoice[] | undefined) => answers?.find(entry => entry.key === key)?.selections[0]?.catalogId;
+  const picked = (ref: string, catalogId?: number) => build.features.find(feature => feature.from?.ref === ref && feature.from.choice === key
     && feature.source.catalogId !== undefined && (catalogId === undefined || feature.source.catalogId === catalogId));
-  const direct = answer(selections) ?? answer(origin?.choices) ?? (origin ? picked("species")[0]?.source.catalogId : undefined);
+  const direct = answer(selections) ?? answer(origin?.choices) ?? (origin ? picked("species")?.source.catalogId : undefined);
   if (direct === undefined) return [];
-  const ids = [direct];
-  let feature = origin ? picked("species", direct)[0] : undefined;
-  while (feature && ids.length < 4) {
+  let feature = origin ? picked("species", direct) : undefined;
+  const chain = [{ id: direct, feature }];
+  while (feature && chain.length < PC_LINEAGE_DEPTH) {
     const nested = answer(feature.choices);
-    if (nested === undefined || ids.includes(nested)) break;
-    ids.push(nested);
-    feature = picked(`feature:${feature.id}`, nested)[0];
+    if (nested === undefined || chain.some(row => row.id === nested)) break;
+    feature = picked(`feature:${feature.id}`, nested);
+    chain.push({ id: nested, feature });
   }
-  return ids;
+  return chain;
+}
+
+export function pcOffersLineage(parent: PcCatalogOptionDetail, id: number, key?: string): boolean {
+  return parent.choices.some(choice => choice.kind === "lineage" && (key === undefined || choice.key === key)
+    && choice.options.some(target => target.id === id));
 }
 
 /**
@@ -1117,8 +1141,7 @@ export function pcLineageChain(
   for (const id of ids) {
     const detail = options?.get(id);
     if (detail?.kind !== "lineage") return { details: [], known: false };
-    const offered = parent.choices.some(choice => choice.kind === "lineage" && choice.options.some(target => target.id === id));
-    if (!offered) break;
+    if (!pcOffersLineage(parent, id)) break;
     details.push(detail);
     parent = detail;
   }
@@ -1612,7 +1635,8 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
     for (const grant of pcSpellMarks(origin)) {
       const spell = spells.get(grant.id);
       const record = grant.line === "fixed" || grant.line === "level";
-      const reached = grant.line === "level" || grant.level <= (grant.classLevel ? entry?.level ?? 0 : total);
+      const reached = grant.line === "level"
+        || grant.level <= (grant.slotLevel ? pcSlotRank(next.classes) : grant.classLevel ? entry?.level ?? 0 : total);
       const fits = spell && reached
         && (grant.line !== "book" || !before?.classes.some(old => old.id === classId && old.origin.catalogId !== entry?.origin.catalogId
           && pcSpellMarks(old.subclass).some(mark => mark.id === grant.id)))
@@ -2180,7 +2204,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       || (!offer.spellGrant && sources.some(source => source.spells.some(known =>
         spell.spellId !== undefined && known.spellId !== undefined ? known.spellId === spell.spellId
           : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))));
-    add("spell", detail, spell.name, { apply: { kind: "spell", spell: grant }, unticked, level: offer.level, present });
+    // A line's level places it on a Level stop: a slot grant's is a spell rank, so its line carries none.
+    const at = offer.spellGrant?.levelBasis === "slotLevel" ? undefined : offer.level;
+    add("spell", detail, spell.name, { apply: { kind: "spell", spell: grant }, unticked, level: at, present });
   };
   const packages = option.choices.some(choice => choice.key === "spell-package");
   for (const { suggestion, detail } of suggestions) {

@@ -5,7 +5,8 @@ const lower = (value: string) => value.split("|")[0].trim().toLowerCase();
 
 /**
  * Whether a visible spell fits a catalog spell choice, with the predicates step 05 applies on save
- * (levels, school, class list, source book, damage type; case-insensitive but the school, which is canonical).
+ * (levels, school, class list, source book, damage type, ritual, name; case-insensitive but the school, which is
+ * canonical). `known` and `ownList` depend on the character, so the chooser applies them.
  */
 export function spellFitsFilter(filter: PcCatalogSpellFilter, spell: SpellSummary): boolean {
   const has = (values: string[], wanted: string[] | undefined) =>
@@ -14,7 +15,9 @@ export function spellFitsFilter(filter: PcCatalogSpellFilter, spell: SpellSummar
     && (!filter.schools?.length || filter.schools.some(school => school === spell.school))
     && has(spell.classes, filter.classes)
     && has([spell.source], filter.sources)
-    && has(spell.damageTypes, filter.damageTypes);
+    && has(spell.damageTypes, filter.damageTypes)
+    && (!filter.ritual || spell.ritual)
+    && has([spell.name], filter.names);
 }
 
 export type FamilyChoice = Extract<PcCatalogChoice, { kind: "feat" | "optionalFeature" }>;

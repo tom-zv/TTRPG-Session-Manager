@@ -1,3 +1,4 @@
+import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import type { PcCatalogSpellFilter, PcCatalogSpellGrant, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { isRecord } from "./primitives.js";
@@ -62,4 +63,17 @@ export function initiateWithSlot(
   return mode === "innate" && count === 1 && daily.uses === 1 && daily.per === "group"
     && filter.levels?.length === 1 && filter.levels[0] === 1
     && filter.classes?.length === 1 && filter.classes[0].toLowerCase() === INITIATE_LISTS.get(key);
+}
+
+export const SCHOOL_CODES = new Map<string, NonNullable<PcCatalogSpellFilter["schools"]>[number]>([
+  ["A", "abjuration"], ["C", "conjuration"], ["D", "divination"], ["E", "enchantment"],
+  ["V", "evocation"], ["I", "illusion"], ["N", "necromancy"], ["T", "transmutation"],
+]);
+
+/** Only these two reviewed prompts leave one condition for the player to verify. */
+export function invocationCondition(key: string, expression: string): string | undefined {
+  if (key === "optionalFeature:eldritch spear|xphb"
+    && expression === `level=0|class=Warlock|damage type=${DAMAGE_TYPES.join(";")}|range=point`) return "range of 10+ feet";
+  if (key === "optionalFeature:repelling blast|xphb"
+    && expression === "level=0|class=Warlock|spell attack=m;r;o") return "requires an attack roll";
 }
