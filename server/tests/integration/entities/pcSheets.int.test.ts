@@ -1593,4 +1593,65 @@ describe('spell payments through the locked sheet', () => {
       expect(await persisted(await send({ ...cast, payment: { kind: 'ritual' } }).expect(200))).toEqual(sheet);
     }
   });
+
+  test('Guardian refresh keeps the shared spend until a rest, then Undo retires the final grant and its debit', async () => {
+    const { sheet, parent, subclass, http, gm, owner, detail, read, saveBuild, send, persisted, refused, race } =
+      await acquireSubclass('Barbarian', {}, 'Spiritual Guardian', 10, [
+        { name: 'Augury', rank: 2, ritual: true }, { name: 'Clairvoyance', rank: 3 },
+      ], { kind: 'limited', capacity: { kind: 'fixed', uses: 1 }, recovery: 'short', per: 'group', bucketId: 'consult-the-spirits' });
+    const augury = sheet.calculated.spells.find(row => row.name === 'Augury')!;
+    const sight = sheet.calculated.spells.find(row => row.name === 'Clairvoyance')!;
+    const [pool] = sheet.build.pools;
+    expect(sheet.calculated.spells.map(row => row.rights?.poolId)).toEqual([pool.id, pool.id]);
+    expect(balance(sheet, pool.id)).toBe(1);
+    const cast = { kind: 'cast', sourceId: augury.sourceId, spellId: augury.id, payment: { kind: 'freeUse', poolId: pool.id } };
+    const sibling = { ...cast, sourceId: sight.sourceId, spellId: sight.id };
+    await refused({ ...cast, payment: { kind: 'ritual' }, expected: expected(sheet) }, sheet, 'eligibility');
+    const request = { ...cast, expected: expected(sheet) };
+    const spent = await race(sheet, request, request);
+    expect(spent.play.spent).toEqual({ [pool.id]: 1 });
+    expect(balance(spent, pool.id)).toBe(0);
+    await refused({ ...sibling, expected: expected(spent) }, spent, 'resource');
+
+    // Withdrawing the spell that spent the use must not refill the surviving sibling.
+    const spellSuggestions = subclass.metadata.spellSuggestions!.filter(spell => spell.name === 'Clairvoyance');
+    await asToken(http.put(`/api/dnd5e/pc-options/${subclass.id}`), gm.token).send({
+      ...subclass.authoring, metadata: { ...subclass.metadata, spellSuggestions },
+    }).expect(200);
+    expect((await read()).build).toEqual(spent.build);
+    const result = await send({ kind: 'refreshOrigin', originRef: `subclass:${classId}`, expected: { build: spent.revisions.build } }).expect(200);
+    const { refreshIssues, ...saved } = result.body as PcSheet;
+    expect(refreshIssues).toEqual([{ field: 'spellSources.spells', message: 'Augury' }]);
+    const refreshed = await read();
+    expect(refreshed).toEqual(saved);
+    expect(expected(refreshed)).toEqual({ build: 2, play: 1 });
+    expect(pcSpellMarks(refreshed.build.classes[0].subclass).map(mark => mark.id)).toEqual([sight.id]);
+    expect(refreshed.calculated.spells).toMatchObject([{ id: sight.id, rights: { poolId: pool.id } }]);
+    expect(refreshed.play.spent).toEqual({ [pool.id]: 1 });
+    expect(balance(refreshed, pool.id)).toBe(0);
+
+    const rested = await persisted(await send({ kind: 'rest', rest: { kind: 'short', completed: true }, expected: expected(refreshed) }).expect(200));
+    expect(expected(rested)).toEqual({ build: 2, play: 2 });
+    expect(rested.play.spent).toEqual({});
+    expect(balance(rested, pool.id)).toBe(1);
+    await refused({ ...sibling, expected: expected(refreshed) }, rested, 'stale');
+    await refused({ ...cast, expected: expected(rested) }, rested, 'eligibility');
+    const used = await persisted(await send({ ...sibling, expected: expected(rested) }).expect(200));
+    expect(expected(used)).toEqual({ build: 2, play: 3 });
+    expect(used.play.spent).toEqual({ [pool.id]: 1 });
+
+    const catalog = new Map([[parent.id, parent], [subclass.id, await detail(subclass.id)]]);
+    const undo = resolveChangePlan(used, { kind: 'removeLevels', fromLevel: 10 }, catalog);
+    const nine = await persisted(await saveBuild(owner.token, {
+      expectedRevision: used.revisions.build, build: undo.build, entity: undo.entity,
+    }).expect(200));
+    expect(expected(nine)).toEqual({ build: 3, play: 4 });
+    expect(nine.build.classes[0].level).toBe(9);
+    expect(pcSpellMarks(nine.build.classes[0].subclass)).toEqual([]);
+    expect(nine.calculated.spells).toEqual([]);
+    expect(nine.build.pools).toEqual([]);
+    expect(nine.play.spent).toEqual({});
+    expect(nine.play.preparedSpellIds).toEqual([]);
+    await refused({ ...sibling, expected: expected(nine) }, nine, 'eligibility');
+  });
 });
