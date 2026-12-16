@@ -4300,6 +4300,54 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
     expect(counts(await made.read()).map(row => row[3])).toEqual([1, 2, 5]);
   });
 
+  // 04-R1: Features → Add with the default "Its own class" sends the feature without a class, as the form does. The server
+  // records the one class holding its parent, so the dice read that class's level after a reload; two such classes stay
+  // unlinked, and an explicit class holds.
+  test('Nyx: Sneak Attack added directly to a Rogue 5 without it follows the Rogue and reads 3d6 after reload; ambiguous stays unlinked; explicit holds', async () => {
+    const made = await catalog();
+    const rogue = await made.byKey('class:rogue|xphb');
+    const sneakOption = await made.byKey('classFeature:sneak attack|rogue|xphb|1|xphb');
+    await made.save(made.levelTo(await made.read(), rogue, 5)).expect(200);
+    const leveled = await made.read();
+    const without = (sheet: PcSheet) => sheet.build.features.filter(feature => feature.source.catalogId !== sneakOption.id);
+    await made.save({ expectedRevision: leveled.revisions.build, build: { ...leveled.build, features: without(leveled) } }, made.owner.token).expect(200);
+    const five = await made.read();
+    expect(without(five)).toEqual(five.build.features);
+
+    const add = async (before: PcSheet, patch: Partial<PcFeature> = {}) => {
+      const feature: PcFeature = { id: 'feature-sneak' as PcFeatureId, name: sneakOption.name, category: 'class', level: 1, choices: [], paragraphs: [],
+        source: { name: sneakOption.name, book: 'XPHB', catalogId: sneakOption.id }, ...patch };
+      const build = { ...before.build, features: [...without(before), feature] };
+      const keys = resolveAcquirePlan(sneakOption, { build, entity: before.entity, featureId: feature.id, characterLevel: 5 }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      const acquire = keys.length ? [{ optionId: sneakOption.id, featureId: feature.id, keys }] : undefined;
+      await made.save({ expectedRevision: before.revisions.build, build, ...acquire ? { acquire } : {} }, made.owner.token).expect(200);
+      const sheet = await made.read();
+      return { sheet, added: sheet.build.features.find(entry => entry.id === feature.id)! };
+    };
+    const { sheet: sole, added } = await add(five);
+    expect(added.classId).toBe(ID);
+    expect(added.source.applied?.filter(mark => mark.startsWith(PC_FEATURE_DICE_MARK))).toHaveLength(1);
+    expect(pcFeatureDice(added, sole.build.classes)).toEqual({ count: 3, faces: 6 });
+    // An unchanged save keeps the link and the mark.
+    await made.save({ expectedRevision: sole.revisions.build, build: sole.build }, made.owner.token).expect(200);
+    expect((await made.read()).build.features.find(entry => entry.id === added.id)).toEqual(added);
+
+    // Two classes holding the Rogue (the GM adds the second): the default add names none; an explicit class is kept and reads its own level.
+    const second = 'second' as PcClassId;
+    const [entry] = sole.build.classes;
+    const twoClasses = { ...sole.build, features: without(sole), classes: [entry, { ...entry, id: second, level: 2 }],
+      levels: [...sole.build.levels ?? [], { level: 6, classId: second, spells: [] }, { level: 7, classId: second, spells: [] }] };
+    await made.save({ expectedRevision: sole.revisions.build, build: twoClasses }).expect(200);
+    const both = await made.read();
+    const ambiguous = await add(both);
+    expect(ambiguous.added.classId).toBeUndefined();
+    expect(pcFeatureDice(ambiguous.added, ambiguous.sheet.build.classes)).toBeUndefined();
+    const explicit = await add(ambiguous.sheet, { classId: second });
+    expect(explicit.added.classId).toBe(second);
+    expect(pcFeatureDice(explicit.added, explicit.sheet.build.classes)).toEqual({ count: 1, faces: 6 });
+  });
+
   test('Nyx: Sneak Attack reads the Rogue column through Undo; a typed namesake gains no mark; removing the class unlinks its dice', async () => {
     const made = await catalog();
     const rogue = await made.byKey('class:rogue|xphb');

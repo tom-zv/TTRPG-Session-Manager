@@ -1849,38 +1849,60 @@ function normalizePrimaryAbilities(raw: UpstreamRecord): PcAbility[] | undefined
 
 /**
  * Base features whose later progression entries reprint them unchanged (design §4): the class grants each once, at its
- * first level, and the counter it owns scales with the class level. Reviewed for the XPHB Fighter and its unmodified
- * WoW copy only. The later rows stay in the catalog to browse.
+ * reviewed base entry, and the counter it owns scales with the class level. Reviewed for the XPHB Fighter and its
+ * unmodified WoW copy only, by exact base and later keys. The later rows stay in the catalog to browse.
  */
-const REPEATED_GRANTS: Readonly<Record<string, readonly string[]>> = {
-  "class:fighter|xphb": ["action surge", "indomitable"],
-  "class:warrior|wow": ["action surge", "indomitable"],
+const FIGHTER_REPRINTS: readonly { base: string; later: readonly string[] }[] = [
+  { base: "classFeature:action surge|fighter|xphb|2|xphb", later: ["classFeature:action surge|fighter|xphb|17|xphb"] },
+  { base: "classFeature:indomitable|fighter|xphb|9|xphb", later: ["classFeature:indomitable|fighter|xphb|13|xphb", "classFeature:indomitable|fighter|xphb|17|xphb"] },
+];
+const REPEATED_GRANTS: Readonly<Record<string, typeof FIGHTER_REPRINTS>> = {
+  "class:fighter|xphb": FIGHTER_REPRINTS,
+  "class:warrior|wow": FIGHTER_REPRINTS,
 };
+/** Record fields a reprint may change: where it is printed, not what it grants. Every other field must be equal. */
+const REPRINT_FIELDS = new Set(["level", "page", "srd", "srd52", "basicRules", "basicRules2024"]);
+
+const withoutFields = (record: UpstreamRecord, fields: ReadonlySet<string>) =>
+  JSON.stringify(Object.entries(record).filter(([field]) => !fields.has(field)).sort(([a], [b]) => a.localeCompare(b)));
 
 /**
- * Whether a progression entry of `ownerKey` is a later reprint of a reviewed base feature, to grant nothing: same name
- * and printing as the first entry of that name, a higher level, and the same text. A reprint that differs stays a grant
- * and is reported.
+ * The progression entries of `ownerKey` that reprint a reviewed base feature, to grant nothing: a reviewed later key whose
+ * base key is granted too, by an entry with the same edge flags, and whose resolved record equals the base's apart from
+ * its level and page. A later entry without its base, or one that differs, stays a grant and is reported.
  */
-function repeatedGrants(ownerKey: string, index: Map<string, InputRow>, unsupported: (message: string) => void): (uid: unknown) => boolean {
-  const names = REPEATED_GRANTS[ownerKey];
-  if (!names) return () => false;
-  const first = new Map<string, InputRow>();
-  return uid => {
-    const target = typeof uid === "string" ? decodeUid("classFeature", uid) : undefined;
-    const name = target?.name.toLowerCase();
-    const input = target && index.get(target.key);
-    if (!target || !name || !names.includes(name) || !input) return false;
-    const base = first.get(name);
-    if (!base) {
-      first.set(name, input);
-      return false;
+function repeatedGrants(ownerKey: string, entries: unknown[], index: Map<string, InputRow>, unsupported: (message: string) => void): Set<number> {
+  const skipped = new Set<number>();
+  const reprints = REPEATED_GRANTS[ownerKey];
+  if (!reprints) return skipped;
+  // The first entry of each key, by position.
+  const byKey = new Map<string, number>();
+  for (const [position, entry] of entries.entries()) {
+    const uid = isRecord(entry) ? entry.classFeature : entry;
+    const key = typeof uid === "string" ? decodeUid("classFeature", uid)?.key : undefined;
+    if (key && !byKey.has(key)) byKey.set(key, position);
+  }
+  const flags = (entry: unknown) => isRecord(entry) ? withoutFields(entry, new Set(["classFeature"])) : "[]";
+  for (const { base, later } of reprints) {
+    const basePosition = byKey.get(base);
+    const baseRow = index.get(base);
+    for (const key of later) {
+      const position = byKey.get(key);
+      if (position === undefined) continue;
+      const row = index.get(key);
+      const name = row?.identity.name ?? key;
+      const level = row?.identity.level ?? "?";
+      if (basePosition === undefined || basePosition > position || !baseRow) {
+        unsupported(`Repeated "${name}" at level ${level} has no reviewed base grant and stays a grant.`);
+      } else if (!row || flags(entries[position]) !== flags(entries[basePosition])
+        || withoutFields(row.normalized, REPRINT_FIELDS) !== withoutFields(baseRow.normalized, REPRINT_FIELDS)) {
+        unsupported(`Repeated "${name}" at level ${level} differs from its first grant and stays a grant.`);
+      } else {
+        skipped.add(position);
+      }
     }
-    const same = base.identity.source === target.source && (base.identity.level ?? 0) < (target.level ?? 0)
-      && JSON.stringify(base.normalized.entries) === JSON.stringify(input.normalized.entries);
-    if (!same) unsupported(`Repeated "${target.name}" at level ${target.level ?? "?"} differs from its first grant and stays a grant.`);
-    return same;
-  };
+  }
+  return skipped;
 }
 
 function normalizeRow(
@@ -1929,10 +1951,11 @@ function normalizeRow(
   if (input.parent) row.references.push({ relation: "parent", target: { kind: input.parent.kind, key: input.parent.key } });
   const progressionKind = row.kind === "class" ? "classFeature" : row.kind === "subclass" ? "subclassFeature" : undefined;
   if (progressionKind) {
-    const repeated = repeatedGrants(row.key, index, context.unsupported);
-    for (const entry of asArray(raw[`${progressionKind}s`])) {
+    const entries = asArray(raw[`${progressionKind}s`]);
+    const repeated = repeatedGrants(row.key, entries, index, context.unsupported);
+    for (const [position, entry] of entries.entries()) {
+      if (repeated.has(position)) continue;
       const uid = isRecord(entry) ? entry[progressionKind] : entry;
-      if (repeated(uid)) continue;
       context.reference("progression", progressionKind, uid, { progression: true, grantsSubclass: isRecord(entry) && entry.gainSubclassFeature === true });
     }
   }

@@ -350,9 +350,12 @@ export function pcAcquireOwner(option: PcCatalogOptionDetail, { build, classId, 
 const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
   owner?.startsWith("feature:") ? build.features.find(feature => `feature:${feature.id}` === owner) : undefined;
 
-/** Costs, counters and per-class-level maximum HP count only toward one class, so they need an unambiguous owner. */
+/**
+ * Costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04) count only
+ * toward one class, so they need an unambiguous owner.
+ */
 const followsOneClass = ({ metadata }: PcCatalogOptionDetail) =>
-  !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class";
+  !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length;
 
 /** The class a class option belongs to: the one named, else the one that links its parent. */
 function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcClass | undefined {
@@ -366,9 +369,9 @@ function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId 
 }
 
 /**
- * The class a class option with costs, counters or maximum HP per class level follows when the player names none ("Its own
- * class"): the one class that holds its parent, so its costs reach that class's pools (13-F001) and its HP counts that
- * class's levels (catalog-vitals 02). An ambiguous owner, or an option with nothing to link, names none.
+ * The class a class option with costs, counters, maximum HP per class level or dice by class level follows when the player
+ * names none ("Its own class"): the one class that holds its parent, so its costs reach that class's pools (13-F001), its
+ * HP counts that class's levels (catalog-vitals 02) and its dice read that class's level (catalog-effects-gaps 04). An ambiguous owner, or an option with nothing to link, names none.
  */
 export function pcOwningClassId(option: PcCatalogOptionDetail, build: PcBuild): PcClassId | undefined {
   if (!followsOneClass(option)) return undefined;

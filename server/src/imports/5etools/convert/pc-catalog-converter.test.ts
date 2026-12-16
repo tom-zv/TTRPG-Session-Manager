@@ -2392,16 +2392,19 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
   const INDOMITABLE = ["If you fail a saving throw, you can reroll it.", "You can use this feature twice before a Long Rest starting at level 13 and three times starting at level 17."];
   const bm = { className: "Fighter", classSource: "XPHB", subclassShortName: "Battle Master", subclassSource: "XPHB", source: "XPHB" };
   const sneak = (level: number) => [{ type: "dice", toRoll: [{ number: Math.ceil(level / 2), faces: 6 }], rollable: true }];
-  type Patch = { indomitable13?: string[]; sneakAttack?: unknown[][] };
-  const inputs = ({ indomitable13 = INDOMITABLE, sneakAttack = Array.from({ length: 20 }, (_, i) => sneak(i + 1)) }: Patch = {}) => ({
+  const FIGHTER_FEATURES: unknown[] = [
+    "Second Wind|Fighter|XPHB|1", "Action Surge|Fighter|XPHB|2", { classFeature: "Fighter Subclass|Fighter|XPHB|3", gainSubclassFeature: true },
+    "Indomitable|Fighter|XPHB|9", "Indomitable|Fighter|XPHB|13", "Action Surge|Fighter|XPHB|17", "Indomitable|Fighter|XPHB|17",
+  ];
+  type Patch = { indomitable13?: string[]; indomitable13Fields?: Record<string, unknown>; fighterFeatures?: unknown[]; sneakAttack?: unknown[][] };
+  const inputs = ({
+    indomitable13 = INDOMITABLE, indomitable13Fields = {}, fighterFeatures = FIGHTER_FEATURES, sneakAttack = Array.from({ length: 20 }, (_, i) => sneak(i + 1)),
+  }: Patch = {}) => ({
     classFiles: [{ file: "class/class-fighter.json", data: {
       class: [
         { name: "Fighter", source: "XPHB", edition: "one", hd: { number: 1, faces: 10 },
           classTableGroups: [{ colLabels: ["Second Wind", "Weapon Mastery"], rows: Array.from({ length: 20 }, (_, i) => [i < 3 ? "2" : i < 9 ? "3" : "4", "3"]) }],
-          classFeatures: [
-            "Second Wind|Fighter|XPHB|1", "Action Surge|Fighter|XPHB|2", { classFeature: "Fighter Subclass|Fighter|XPHB|3", gainSubclassFeature: true },
-            "Indomitable|Fighter|XPHB|9", "Indomitable|Fighter|XPHB|13", "Action Surge|Fighter|XPHB|17", "Indomitable|Fighter|XPHB|17",
-          ] },
+          classFeatures: fighterFeatures },
         // An unreviewed class repeating a feature the same way keeps every grant.
         { name: "Gladiator", source: "HB", hd: { number: 1, faces: 10 }, classFeatures: ["Indomitable|Gladiator|HB|9", "Indomitable|Gladiator|HB|13"] },
       ],
@@ -2412,7 +2415,7 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
         { name: "Fighter Subclass", source: "XPHB", className: "Fighter", classSource: "XPHB", level: 3, entries: ["Choose a subclass."] },
         ...[2, 17].map(level => ({ name: "Action Surge", source: "XPHB", className: "Fighter", classSource: "XPHB", level, entries: ACTION_SURGE })),
         ...[9, 13, 17].map(level => ({ name: "Indomitable", source: "XPHB", className: "Fighter", classSource: "XPHB", level,
-          entries: level === 13 ? indomitable13 : INDOMITABLE })),
+          entries: level === 13 ? indomitable13 : INDOMITABLE, ...level === 13 && indomitable13Fields })),
         ...[9, 13].map(level => ({ name: "Indomitable", source: "HB", className: "Gladiator", classSource: "HB", level, entries: INDOMITABLE })),
       ],
       subclassFeature: [
@@ -2501,9 +2504,35 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
     expect(progression(row(rows, "class:gladiator|hb"))).toEqual(["classFeature:indomitable|gladiator|hb|9|hb", "classFeature:indomitable|gladiator|hb|13|hb"]);
     expect(unsupported.filter(issue => /Repeated/.test(issue.message))).toEqual([]);
 
-    const changed = planOf({ indomitable13: ["If you fail a saving throw, you can reroll it with advantage."] });
-    expect(progression(row(changed.rows, "class:fighter|xphb"))).toEqual([...once, "classFeature:indomitable|fighter|xphb|13|xphb"]);
-    expect(changed.unsupported).toContainEqual({ label: "class:fighter|xphb", message: expect.stringMatching(/Repeated "Indomitable" at level 13 differs/) });
+    // 04-R2: changed text, a changed structured field (a real upgrade) or changed edge flags keep the later grant, reported
+    // on the Fighter and its copy alike; the upgrade's own proficiency still reaches the catalog row.
+    const IND13 = "classFeature:indomitable|fighter|xphb|13|xphb";
+    const IND17 = "classFeature:indomitable|fighter|xphb|17|xphb";
+    const kept = [...once.slice(0, 3), IND, IND13];
+    for (const patch of [
+      { indomitable13: ["If you fail a saving throw, you can reroll it with advantage."] },
+      { indomitable13Fields: { skillProficiencies: [{ athletics: true }] } },
+      { fighterFeatures: FIGHTER_FEATURES.map(entry => entry === "Indomitable|Fighter|XPHB|13" ? { classFeature: entry, tableDisplayName: "Indomitable (two uses)" } : entry) },
+    ] satisfies Patch[]) {
+      const changed = planOf(patch);
+      for (const owner of ["class:fighter|xphb", "class:warrior|wow"]) {
+        expect([patch, progression(row(changed.rows, owner))]).toEqual([patch, kept]);
+        expect(changed.unsupported).toContainEqual({ label: owner, message: 'Repeated "Indomitable" at level 13 differs from its first grant and stays a grant.' });
+        expect(changed.unsupported.filter(issue => issue.label === owner && /Repeated/.test(issue.message))).toHaveLength(1);
+      }
+    }
+    const upgrade = planOf({ indomitable13Fields: { skillProficiencies: [{ athletics: true }] } });
+    expect(row(upgrade.rows, IND13).content.metadata.proficiencies).toEqual([expect.objectContaining({ kind: "skill", value: "athletics" })]);
+
+    // A missing reviewed base keeps every later entry of that feature and reports each, on both owners; Action Surge is unaffected.
+    const baseless = planOf({ fighterFeatures: FIGHTER_FEATURES.filter(entry => entry !== "Indomitable|Fighter|XPHB|9") });
+    for (const owner of ["class:fighter|xphb", "class:warrior|wow"]) {
+      expect(progression(row(baseless.rows, owner))).toEqual([...once.slice(0, 3), IND13, IND17]);
+      expect(baseless.unsupported.filter(issue => issue.label === owner && /Repeated/.test(issue.message)).map(issue => issue.message)).toEqual([
+        'Repeated "Indomitable" at level 13 has no reviewed base grant and stays a grant.',
+        'Repeated "Indomitable" at level 17 has no reviewed base grant and stays a grant.',
+      ]);
+    }
   });
 
   test("Sneak Attack reads the Rogue's dice column, shared by the WoW Rogue; Nyx's levels; a malformed column stays text", () => {

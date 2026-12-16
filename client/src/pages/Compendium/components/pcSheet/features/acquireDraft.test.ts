@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClass, PcClassId, PcFeatureChoice, PcFeatureId, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcAttunementLimit } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcFeatureDice, pcFeatureDiceMark } from "shared/domain/encounters/dnd5e/pcFeatureDice.js";
 import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
@@ -727,5 +728,51 @@ describe("a held substitute is read again as answered, and only as saved (catalo
       [{ optionId: trades.id, featureId: "feat-2" as PcFeatureId, answered: true }], drafted(`${trades.id}@feat-2`, leather), catalog);
     expect(open(second.nodes)).toHaveLength(1);
     expect(second.requests.flatMap(request => request.keys)).not.toContain(`${trades.id}:training:choice.instead.tool:leatherworker-s-tools`);
+  });
+});
+
+// catalog-effects-gaps 04-R1: Features → Add with the default "Its own class" names no class. A feature with dice by class
+// level follows the one class holding its parent, as costs and counters do, so its dice read that class's level.
+describe("a feature with dice added with its own class follows the sole class of its parent (catalog-effects-gaps 04-R1)", () => {
+  const ROGUE = "rogue" as PcClassId;
+  const OTHER = "second" as PcClassId;
+  const rogueOption = { id: 1960, kind: "class" as const, name: "Rogue", source: "XPHB", origin: "imported" as const };
+  const sneakDice = Array.from({ length: 20 }, (_, index) => ({ count: Math.ceil((index + 1) / 2), faces: 6 as const }));
+  const sneak: PcCatalogOptionDetail = {
+    id: 1961, kind: "classFeature", name: "Sneak Attack", source: "XPHB", origin: "imported", level: 1, sections: [{ text: "Extra damage." }],
+    parent: rogueOption, metadata: { featureDice: sneakDice }, choices: [], references: [],
+  };
+  const catalog = { options: new Map([[sneak.id, sneak]]), failed: new Set<number>() };
+  const rogueClass = (id: PcClassId, level: number): PcClass => ({ id, origin: { name: "Rogue", catalogId: rogueOption.id, choices: [] }, level, hitDie: 8 });
+  const rogues = (...classes: PcClass[]): PcBuild => ({ ...emptyCaster.build, startingClassId: classes[0].id, classes,
+    levels: classes.flatMap(entry => Array.from({ length: entry.level }, () => ({ classId: entry.id, spells: [] }))).map((entry, index) => ({ ...entry, level: index + 1 })) });
+  const featureId = "feature-sneak" as PcFeatureId;
+  /** The Add form's preview: the stored sheet, the feature appended as the form makes it, and its item. */
+  const add = (stored: PcBuild, classId?: PcClassId) => {
+    const feature = { id: featureId, name: sneak.name, category: "class" as const, level: 1, source: { name: sneak.name, book: sneak.source, catalogId: sneak.id },
+      choices: [], paragraphs: [], ...(classId ? { classId } : {}) };
+    const preview = previewAcquire({ build: { ...stored, features: [...stored.features, feature] }, entity: emptyCaster.entity, stored },
+      [{ optionId: sneak.id, featureId, answered: true, ...(classId ? { classId } : {}) }], { ticks: {}, choices: {} }, catalog);
+    const added = preview.build.features.find(entry => entry.id === featureId)!;
+    return { preview, added, dice: pcFeatureDice(added, preview.build.classes) };
+  };
+
+  test("Rogue 5 without Sneak Attack: the default add links the Rogue, keeps the dice mark and reads 3d6", () => {
+    const { preview, added, dice } = add(rogues(rogueClass(ROGUE, 5)));
+    expect(preview.invalid).toBe(false);
+    expect(added.classId).toBe(ROGUE);
+    expect(added.source.applied).toEqual([pcFeatureDiceMark(sneakDice)]);
+    expect(dice).toEqual({ count: 3, faces: 6 });
+  });
+
+  test("two classes holding the Rogue: the default add stays unlinked and reads no dice; an explicit class holds and reads its level", () => {
+    const both = rogues(rogueClass(ROGUE, 5), rogueClass(OTHER, 2));
+    const ambiguous = add(both);
+    expect(ambiguous.added.classId).toBeUndefined();
+    expect(ambiguous.added.source.applied).toEqual([pcFeatureDiceMark(sneakDice)]);
+    expect(ambiguous.dice).toBeUndefined();
+    const explicit = add(both, OTHER);
+    expect(explicit.added.classId).toBe(OTHER);
+    expect(explicit.dice).toEqual({ count: 1, faces: 6 });
   });
 });
