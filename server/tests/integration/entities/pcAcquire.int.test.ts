@@ -3816,7 +3816,7 @@ describe('spell packages saved as the client sends them (12 fix round 1)', () =>
     key, selections: spells.map(spell => ({ key: `pick-${spell.spellId}`, spellId: spell.spellId, label: spell.name })),
   });
 
-  async function packaged() {
+  async function packaged(repeatable = false) {
     const made = await setup();
     const shield = { spellId: await made.createSpell('Shield'), name: 'Shield' };
     const missile = { spellId: await made.createSpell('Magic Missile'), name: 'Magic Missile' };
@@ -3830,7 +3830,9 @@ describe('spell packages saved as the client sends them (12 fix round 1)', () =>
     }, choices: [
       ...['cleric', 'wizard'].map(id => ({
         kind: 'spell' as const, key: `${id}-pick`, label: 'Spell', count: 1, mode: 'innate' as const, filter: { levels: [1] },
-        branch: { groupId: 'spell-package', alternativeId: id }, spellGrant: { groupId: id, withSlot: false, daily },
+        branch: { groupId: 'spell-package', alternativeId: id },
+        spellGrant: { groupId: id, withSlot: false, ...(repeatable
+          ? { terms: id === 'wizard' ? { kind: 'chain' as const } : { kind: 'ritual' as const } } : { daily }) },
       })),
       { kind: 'manual' as const, key: 'notes-text', label: 'Notes', text: 'Use the rules text.', branch: { groupId: 'spell-package', alternativeId: 'notes' } },
     ] })).id);
@@ -3867,6 +3869,27 @@ describe('spell packages saved as the client sends them (12 fix round 1)', () =>
     expect(reloaded.build.features.find(held => held.id === FEAT)?.choices.map(row => row.key)).toEqual(['branch.spell-package', 'wizard-pick']);
     expect(reloaded.build.spellSources).toEqual(saved.build.spellSources);
     expect(resolveAcquirePlan(option, { build: reloaded.build, characterLevel: 1, featureId: FEAT }).lines.filter(line => line.apply && !line.alreadyPresent && line.kind === 'spell')).toEqual([]);
+  });
+
+  test('switching packages replaces Chain with ritual-only rights even without a pool to protect', async () => {
+    const { add, read, edit, save, owner, shield, bless, command } = await packaged(true);
+    const held = (await add(await read(), [branch('wizard'), pick('wizard-pick', shield)]).expect(200)).body as PcSheet;
+    const [chain] = held.calculated.spells;
+    expect(chain).toMatchObject({ binding: { kind: 'chain' }, rights: { atWill: true, ritual: true, withSlot: false } });
+    expect(held.build.pools).toEqual([]);
+    const next = [branch('cleric'), pick('cleric-pick', bless)];
+    const switched = (await edit(held, next, next).expect(200)).body as PcSheet;
+    const [ritual] = switched.calculated.spells;
+    expect(ritual.id).not.toBe(chain.id);
+    const forged = structuredClone(switched.build);
+    forged.spellSources[0].spells[0].binding = chain.binding;
+    const saved = (await save({ build: forged, expectedRevision: switched.revisions.build }, owner.token).expect(200)).body as PcSheet;
+    expect(saved.calculated.spells).toMatchObject([{ spellId: bless.spellId, ability: 'wis', binding: { kind: 'ritual' },
+      rights: { ritual: true, atWill: false, withSlot: false } }]);
+    const cast = { kind: 'cast', sourceId: ritual.sourceId, spellId: ritual.id, expected: expected(saved) };
+    await command({ ...cast, payment: { kind: 'atWill' } }).expect(409);
+    await command({ ...cast, payment: { kind: 'ritual' } }).expect(200);
+    expect((await read()).build).toEqual(saved.build);
   });
 
   test('a manual-only package is saved with its branch and adds nothing', async () => {
