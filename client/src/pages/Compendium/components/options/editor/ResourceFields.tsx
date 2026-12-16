@@ -3,7 +3,7 @@ import type { PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcClass, PcRecoveryRule } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { LiveInput, LiveSelect, LiveSpecField, RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
+import { LiveInput, LiveSelect, LiveSpecField, LiveToggle, RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import type { OptionDraft, OptionModes } from "./model/optionDraft.js";
 import { FACTOR_SUGGESTIONS, formatFactor, parseFactor } from "./model/fractions.js";
 import { ABILITY_OPTIONS, entryLens, lensField, newEntryKey, numberField, textField, withField, type Lens } from "./model/optionFields.js";
@@ -128,6 +128,8 @@ const RECOVERIES: ReadonlyArray<{ value: string; label: string; rule: PcRecovery
   { value: "long-fixed", label: "some on a long rest", rule: { on: "long", kind: "fixed", amount: 1 } },
   { value: "short-choice", label: "up to some, player's choice, on a short rest", rule: { on: "short", kind: "choice", amount: 1 } },
   { value: "long-choice", label: "up to some, player's choice, on a long rest", rule: { on: "long", kind: "choice", amount: 1 } },
+  { value: "initiative-fixed", label: "regain some at combat start", rule: { on: "initiative", kind: "fixed", amount: 1 } },
+  { value: "initiative-floor", label: "refill to a minimum at combat start", rule: { on: "initiative", kind: "floor", amount: 1 } },
   { value: "dawn-manual", label: "at dawn", rule: { on: "dawn", kind: "manual" } },
   { value: "manual-manual", label: "another way", rule: { on: "manual", kind: "manual" } },
 ];
@@ -139,10 +141,10 @@ function RecoveryFields({ resource }: { resource: PcCatalogResource }) {
   const id = `resources[${key}].recovery`;
   const lens = entryLens("resources", key);
   const change = (next: PcRecoveryRule[]) => edit.commit(lens.set({ ...resource, recovery: next }, edit.draft, edit.modes));
-  const ruleLens = <K extends PcRecoveryRule["kind"]>(index: number, kind: K): Lens<Extract<PcRecoveryRule, { kind: K }>> => ({
+  const ruleLens = <T extends PcRecoveryRule>(index: number, expected: T): Lens<T> => ({
     get: (draft, modes) => {
       const rule = lens.get(draft, modes)?.recovery[index];
-      return rule?.kind === kind ? rule as Extract<PcRecoveryRule, { kind: K }> : undefined;
+      return rule?.kind === expected.kind && rule.on === expected.on ? rule as T : undefined;
     },
     set: (rule, draft, modes) => {
       const value = lens.get(draft, modes);
@@ -153,20 +155,26 @@ function RecoveryFields({ resource }: { resource: PcCatalogResource }) {
     <Line label="Regains">
       {recovery.map((rule, index) => {
         const place = `${label} recovery ${index + 1}`;
-        // "fixed" and "choice" share one member of the union, so either kind's lens reaches both.
-        const some = { get: (draft: OptionDraft, modes: OptionModes) => lens.get(draft, modes)?.recovery[index], set: ruleLens(index, rule.kind).set } as Lens<Extract<PcRecoveryRule, { amount: number }>>;
         return (
           <span key={index} className={styles.rule} role="group" aria-label={place}>
             {RECOVERIES.find(entry => entry.value === recoveryValue(rule))?.label ?? recoveryValue(rule)}
             {"amount" in rule && (
               <>
-                : <LiveSpecField spec={numberField(some, "amount", { id: `${id}.${index}.amount`, label: `${place} amount` }, { min: 1, max: PC_LIMITS.amount, required: true })} />
-                <span className={styles.pair}>if <LiveSpecField spec={textField(some, "condition", { id: `${id}.${index}.condition`, label: `${place} condition`, placeholder: "always" }, { max: PC_LIMITS.label })} /></span>
+                : <LiveSpecField spec={numberField(ruleLens(index, rule), "amount", { id: `${id}.${index}.amount`, label: `${place} amount` }, { min: 1, max: PC_LIMITS.amount, required: true })} />
+                {rule.on !== "initiative" && (
+                  <span className={styles.pair}>if <LiveSpecField spec={textField(ruleLens(index, rule), "condition", { id: `${id}.${index}.condition`, label: `${place} condition`, placeholder: "always" }, { max: PC_LIMITS.label })} /></span>
+                )}
+                {rule.on === "initiative" && rule.kind === "fixed" && (
+                  <LiveToggle id={`${id}.${index}.whenEmpty`} label={`${place} only when empty`} text="only when empty" pressed={rule.whenEmpty === true}
+                    onToggle={on => change(recovery.map((entry, at) => at === index ? withField(rule, "whenEmpty", on || undefined) : entry))} />
+                )}
               </>
             )}
             {rule.kind === "manual" && (
-              <>: <LiveSpecField spec={textField(ruleLens(index, "manual"), "description", { id: `${id}.${index}.description`, label: `${place} description`, placeholder: "describe it" }, { max: PC_LIMITS.text })} /></>
+              <>: <LiveSpecField spec={textField(ruleLens(index, rule), "description", { id: `${id}.${index}.description`, label: `${place} description`, placeholder: "describe it" }, { max: PC_LIMITS.text })} /></>
             )}
+            <span className={styles.pair}>from class level <LiveSpecField spec={numberField(ruleLens(index, rule), "fromLevel",
+              { id: `${id}.${index}.fromLevel`, label: `${place} from class level`, placeholder: "any" }, { min: 1, max: PC_LIMITS.level })} /></span>
             <RemoveLiveEntry label={`Remove ${place}`} targetIds={[`${id}.${index}`]} focusId={id} onRemove={() => change(recovery.filter((_, at) => at !== index))} />
           </span>
         );

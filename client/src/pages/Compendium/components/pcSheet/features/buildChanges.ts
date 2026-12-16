@@ -86,7 +86,7 @@ export function poolFromConfig(id: PcManualPoolId, label: string, source: PcOrig
 
 /** The config a pool's form starts from. Fixed/choice recoveries read as their rest kind. */
 export function configFromPool(pool: PcPoolDefinition): ResourceConfig {
-  const rule = pool.recovery[0];
+  const rule = pool.recovery.find(entry => entry.on !== "initiative");
   return { capacity: pool.capacity, recovery: rule?.on ?? "manual", ...(pool.scaling ? { scaled: true as const } : {}) };
 }
 

@@ -2,7 +2,7 @@ import { useId, useState, type RefObject } from "react";
 import { FiX } from "react-icons/fi";
 import type { PcPoolId, PcPoolView, PcRest, PcRestKind, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { applyPcSheetCommand, pcRestRecovery } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -76,8 +76,8 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
 /** Pools where the player chooses how much to recover on this rest (choice or conditional rules). */
 function choicePools(sheet: PcSheet, kind: PcRestKind): { pool: PcPoolView; max: number; condition?: string }[] {
   return sheet.calculated.pools.flatMap(pool => {
-    const rule = pool.recovery.find(entry => entry.on === kind && (entry.kind === "choice" || (entry.kind === "fixed" && entry.condition)));
-    if (!rule || rule.kind === "all" || rule.kind === "manual" || pool.spent === 0) return [];
+    const rule = pcRestRecovery(pool, kind).find(entry => entry.kind === "choice" || (entry.kind === "fixed" && entry.condition));
+    if (!rule || rule.kind === "all" || pool.spent === 0) return [];
     return [{ pool, max: Math.min(rule.amount, pool.spent), condition: rule.condition }];
   });
 }

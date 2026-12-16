@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcSheetFrame } from "../PcSheetFrame.js";
 import { NERIS_IDS, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
@@ -30,6 +30,24 @@ const frailNeris = reprojectSheet(nerisVoss, {
 });
 
 describe("Short rest", () => {
+  test("Play explains combat recovery but the rest preview excludes it and locked choices", async () => {
+    const user = userEvent.setup();
+    const id = "ward" as PcManualPoolId;
+    renderRest(reprojectSheet(nerisVoss, {
+      build: { ...nerisVoss.build, pools: [...nerisVoss.build.pools, {
+        id, label: "Ward", source: { name: "Wizard" }, capacity: 4,
+        scaling: { kind: "fixed", amount: 4, classId: NERIS_IDS.wizard },
+        recovery: [{ on: "initiative", kind: "floor", amount: 3, fromLevel: 4 },
+          { on: "short", kind: "choice", amount: 2, fromLevel: 5 }],
+      }] },
+      play: { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [id]: 4 } },
+    }));
+    expect(screen.getByRole("region", { name: "Limited uses" })).toHaveTextContent(/Refill to 3 at combat start/);
+    await user.click(screen.getByRole("button", { name: "Short rest" }));
+    const dialog = screen.getByRole("dialog", { name: "Short rest" });
+    expect(dialog).not.toHaveTextContent(/Ward|combat start|Choose recoveries/);
+  });
+
   test("applies the minimum per die, stops at maximum HP and sends exactly the previewed selection", async () => {
     const user = userEvent.setup();
     const { recorder } = renderRest(frailNeris);

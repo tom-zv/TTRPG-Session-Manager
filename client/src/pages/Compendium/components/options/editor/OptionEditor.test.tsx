@@ -128,6 +128,31 @@ describe("Option editor", () => {
     }]);
   });
 
+  test("a stored combat floor survives editing another rule and a GM can add empty-only combat recovery", async () => {
+    const authoring: PcCatalogOptionAuthoring = {
+      ...runeWarden(), metadata: { resources: [{
+        key: "power", label: "Power", capacity: { kind: "fixed", amount: 5 },
+        recovery: [{ on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }, { on: "long", kind: "all" }],
+      }] },
+    };
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, authoring);
+    expect(field("Power recovery 1 from class level")).toHaveValue("15");
+    expect(field("Power recovery 1 amount")).toHaveValue("4");
+    expect(group("Power recovery 1").queryByRole("button", { name: /only when empty/ })).toBeNull();
+    await retype(user, field("Power recovery 2 from class level"), "2");
+    await user.selectOptions(pick("Add Power recovery"), "initiative-fixed");
+    await user.click(screen.getByRole("button", { name: "Power recovery 3 only when empty" }));
+    await retype(user, field("Power recovery 3 amount"), "2");
+    await retype(user, field("Power recovery 3 from class level"), "20");
+    await user.selectOptions(pick("Add Power recovery"), "initiative-floor");
+    await retype(user, field("Power recovery 4 amount"), "3");
+    await save(user);
+    expect(catalog.calls.updates[0].input.metadata?.resources?.[0].recovery).toEqual([
+      { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }, { on: "long", kind: "all", fromLevel: 2 },
+      { on: "initiative", kind: "fixed", amount: 2, fromLevel: 20, whenEmpty: true }, { on: "initiative", kind: "floor", amount: 3 },
+    ]);
+  });
+
   test("only classes, subclasses and feats offer mastery, and typed kinds use the imported weapon keys", async () => {
     const { user, catalog } = await open("/compendium?option=new");
     const kind = group("Identity").getByRole("combobox", { name: "Kind" });
