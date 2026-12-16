@@ -21,7 +21,7 @@ import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining 
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_SPELL_POOL, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
-import { isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds } from "shared/domain/encounters/dnd5e/pcMastery.js";
+import { isPcMasteryAnswer, isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds, pcWithMasteryMarks } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import {
   pcHoldsTraining, pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory,
 } from "shared/domain/encounters/dnd5e/pcTraining.js";
@@ -75,8 +75,9 @@ function typedFallbackIssue(training: { kind: PcTrainingCategory; count: number 
  * (a skill, or a skill's Expertise). Never a label. Lines the owner marked as not its own stand for nothing.
  */
 function answerTraining(answer: PcFeatureChoice, definition: PcCatalogChoice | undefined, origin: PcOrigin): string[] {
-  // A weapon mastery answer's `weapon:` picks never gave training (catalog-effects-gaps 06).
-  if (isPcMasteryChoice(definition)) return [];
+  // A weapon mastery answer's `weapon:` picks never gave training (catalog-effects-gaps 06), even once the catalog has
+  // removed its choice: the owner's `mastery.` mark says what it was (06-R1).
+  if (isPcMasteryChoice(definition) || isPcMasteryAnswer(origin, answer.key)) return [];
   const prior = pcPriorTraining(origin);
   return answer.selections.flatMap(pick => {
     if (/^(resistances|immunities|conditionImmunities|vulnerabilities):/.test(pick.key)) return [];
@@ -1174,11 +1175,7 @@ export class BuildResolver {
   private async refuseMastery(
     build: PcBuild, only: (ref: PcOriginRef) => boolean, at: (issue: { ref: PcOriginRef; key: string; at: number }) => string | undefined = () => undefined,
   ): Promise<void> {
-    const ids = pcMasteryOwnerIds(build);
-    if (ids.length === 0) return;
-    const read = await Promise.all(ids.map(async id => [id, await this.ownedDetail(id)] as const));
-    const options = new Map(read.flatMap(([id, detail]) => detail ? [[id, detail] as const] : []));
-    const issue = pcMasteryIssue(build, options, this.stored, only);
+    const issue = pcMasteryIssue(build, await this.masteryOptions(build), this.stored, only);
     if (!issue) return;
     const { ref, key } = issue;
     const answers = (owner: PcBuildOrigin | undefined) => owner?.catalogId !== undefined ? owner.choices : [];
@@ -1188,6 +1185,21 @@ export class BuildResolver {
       : entry >= 0 && ref.startsWith("subclass:") ? { base: `build.classes.${entry}.subclass.choices`, list: answers(build.classes[entry].subclass) }
         : { base: `build.classes.${entry}.origin.choices`, list: answers(build.classes[entry]?.origin) };
     throw buildIssue(at(issue) ?? `${where.base}.${where.list.findIndex(answer => answer.key === key)}.selections.${issue.at}.key`, issue.message);
+  }
+
+  /** The options of the build's owners that hold answers, as the campaign holds them, hidden or not (`ownedDetail`). */
+  private async masteryOptions(build: PcBuild): Promise<Map<number, PcCatalogOptionDetail>> {
+    const read = await Promise.all(pcMasteryOwnerIds(build).map(async id => [id, await this.ownedDetail(id)] as const));
+    return new Map(read.flatMap(([id, detail]) => detail ? [[id, detail] as const] : []));
+  }
+
+  /**
+   * An option as the campaign holds it, hidden or not, with only its mastery awards: what a lowered level takes from an
+   * owner the campaign now hides (06-R5, R6). Read only to trim the held answers, never sent to the viewer.
+   */
+  async masteryAwards(optionId: number): Promise<PcCatalogOptionDetail | undefined> {
+    const detail = await this.ownedDetail(optionId);
+    return detail ? { ...detail, choices: detail.choices.filter(isPcMasteryChoice) } : undefined;
   }
 
   /**
@@ -1319,6 +1331,8 @@ export class BuildResolver {
       const shared = lines.filter(line => line.alreadyPresent && pcTrainingMark(line.apply) !== undefined && decided(line) && !unowned.includes(line));
       build = pcWithShareMarks(build, ref, option, shared);
     }
+    // Each held mastery answer is marked as one, so its picks never read as training once its choice is gone (06-R1).
+    build = pcWithMasteryMarks(build, await this.masteryOptions(build));
     return { ...state, build };
   }
 

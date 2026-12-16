@@ -11,7 +11,7 @@ import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { pcVitalEffects } from "./pcVitals.js";
 import { PC_FEATURE_DICE_MARK, pcFeatureDiceMark } from "./pcFeatureDice.js";
-import { isPcMasteryChoice } from "./pcMastery.js";
+import { isPcMasteryChoice, PC_MASTERY_MARK } from "./pcMastery.js";
 import {
   calculatePcSheet, initialPcPlayState, PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_LIMITS, PC_SKILL_ABILITIES, pcEffectMark, pcWalkingMark,
 } from "./pcSheet.js";
@@ -1179,7 +1179,7 @@ export function pcAsideOf(mark: string): { key: string; id: number } | undefined
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
   || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
-  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK);
+  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
 export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;

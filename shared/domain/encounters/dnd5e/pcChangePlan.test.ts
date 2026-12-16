@@ -2591,4 +2591,27 @@ describe("weapon mastery answers through Undo and a lost feat (catalog-effects-g
     expect(result.build.training).toEqual(start.build.training);
     expect(labels(result.removes, "training")).toEqual([]);
   });
+
+  test("Undo to 4 keeps an editor-authored feat taken at 4 and its earlier pick, and loses only Maul from its award at 5 (06-R6)", () => {
+    // As the option editor stores a feat's later award: a mastery choice from character level 5.
+    const drillMaster = option(953, "feat", "Drill Master", { choices: [
+      { kind: "proficiency", mastery: true, label: "Weapon mastery", key: "mastery-1", count: 1, values: kinds },
+      { kind: "proficiency", mastery: true, label: "Weapon mastery", key: "mastery-2", level: 5, count: 1, values: kinds },
+    ] });
+    const options = new Map(catalog).set(drillMaster.id, drillMaster);
+    const fighter: PcClass = { id: FIGHTER, origin: { ...pcBuildOrigin(fighterClass), choices: [answer("weapon-mastery-1", "Longsword", "Javelin", "Greatsword")] }, level: 5, hitDie: 10 };
+    const feat: PcFeature = {
+      id: "feature-drill" as PcFeatureId, name: drillMaster.name, category: "feat", acquiredAtLevel: 4, paragraphs: [],
+      source: { ...pcBuildOrigin(drillMaster), applied: ["mastery.mastery-1", "mastery.mastery-2"] }, choices: [answer("mastery-1", "Glaive"), answer("mastery-2", "Maul")],
+    };
+    const five = trained([fighter], [feat]);
+    const result = plan(five, { kind: "removeLevels", fromLevel: 5 }, options);
+    expect(result.build.features).toEqual([{ ...feat, source: { ...feat.source, applied: ["mastery.mastery-1"] }, choices: [answer("mastery-1", "Glaive")] }]);
+    expect(labels(result.removes, "feature")).toEqual([]);
+    expect(result.build.classes[0].origin.choices).toEqual(fighter.origin.choices);
+    expect(result.build.training).toEqual(five.build.training);
+    // A class lowered below an award loses its answer's mastery mark with it.
+    const marked = { ...fighter.origin, choices: [...fighter.origin.choices ?? [], answer("weapon-mastery-4", "Longbow")], applied: ["mastery.weapon-mastery-1", "mastery.weapon-mastery-4"] };
+    expect(answersThroughLevel(marked, fighterClass, 3).applied).toEqual(["mastery.weapon-mastery-1"]);
+  });
 });

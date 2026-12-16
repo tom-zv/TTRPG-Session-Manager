@@ -12,7 +12,7 @@ import {
   pcCatalogOrigin, pcOwningClassId, pcWithFeatureMarks, pcWithOptionMarks, pcWithoutLostArmorFormula,
 } from "./pcAcquire.js";
 import { pcLegacyChoiceCategory, pcSaveOf, pcTrainingKey, pcTypedFallback } from "./pcTraining.js";
-import { pcMasteryIssue, pcMasteryPicks, pcMasteryTaken } from "./pcMastery.js";
+import { pcMasteryIssue, pcMasteryMark, pcMasteryPicks, pcMasteryTaken, pcWithMasteryMarks } from "./pcMastery.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, reconcilePcPlayState, validatePcBuild } from "./pcSheet.js";
 import { pcWithoutReleasedTraining } from "./pcChangePlan.js";
 import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects } from "./pcVitals.js";
@@ -2893,11 +2893,51 @@ describe("weapon mastery is a saved answer, never training (catalog-effects-gaps
       expect(issue(doubled, stored)).toMatchObject({ ref: `class:${FIGHTER}` });
       const fresh = buildOf([fighter1([]), classIn(BARBARIAN, barbarianClass, 1)]);
       expect(issue(doubled, fresh)).toMatchObject({ ref: `class:${BARBARIAN}` });
-      // `only` judges one owner's picks; the others still count as taken.
-      expect(pcMasteryIssue(doubled, catalog, fresh, ref => ref === `class:${FIGHTER}`)).toBeUndefined();
+      // `only` judges one owner's picks; the others' new picks (an earlier request of the save) claim their kinds first,
+      // whatever the build order (06-R2): judging the Fighter alone refuses its Longsword, as judging the Barbarian alone does.
+      expect(pcMasteryIssue(doubled, catalog, fresh, ref => ref === `class:${FIGHTER}`)).toMatchObject({ ref: `class:${FIGHTER}`, at: 0, message: expect.stringContaining("already") });
+      expect(pcMasteryIssue(doubled, catalog, fresh, ref => ref === `class:${BARBARIAN}`)).toMatchObject({ ref: `class:${BARBARIAN}`, at: 0 });
+      // A feat before a class: the feat's new Longsword (acquired first) refuses the Fighter's, and the other way round.
+      const featFirst = buildOf([fighter1()], [featHeld(fieldMaster, [answer("mastery-1", "Longsword")])]);
+      const none = buildOf([fighter1([])]);
+      expect(pcMasteryIssue(featFirst, catalog, none, ref => ref === `class:${FIGHTER}`)).toMatchObject({ ref: `class:${FIGHTER}`, at: 0 });
+      expect(pcMasteryIssue(featFirst, catalog, none, ref => ref === `feature:feature-${fieldMaster.id}`)).toMatchObject({ ref: `feature:feature-${fieldMaster.id}` });
       // Partial answers are fine; an owner whose option is not read counts nothing.
       expect(issue(buildOf([fighter1([answer("weapon-mastery-1", "Longsword")])]))).toBeUndefined();
       expect(pcMasteryIssue(doubled, new Map(), fresh)).toBeUndefined();
+    });
+
+    test("a pick of an award above a level its class lost is new, not held: sent back after Fighter 4 → 3 it is refused (06-R3)", () => {
+      const answers = [answer("weapon-mastery-1", "Longsword", "Javelin", "Greatsword"), answer("weapon-mastery-4", "Longbow")];
+      const four = buildOf([classIn(FIGHTER, fighterClass, 4, answers)]);
+      const replayed = buildOf([classIn(FIGHTER, fighterClass, 3, answers)]);
+      expect(issue(replayed, four)).toEqual({ ref: `class:${FIGHTER}`, key: "weapon-mastery-4", at: 0, message: "The character has not reached this award." });
+      expect(issue(four, four)).toBeUndefined();
+      // An award the catalog moved above a level the class never lost stays held: the unchanged save passes.
+      expect(issue(replayed, replayed)).toBeUndefined();
+    });
+
+    test("a class's award answered on a feature is refused, whatever the character level (06-R4)", () => {
+      const mixed = (features: PcFeature[]) => buildOf([classIn(FIGHTER, fighterClass, 3), classIn(BARBARIAN, barbarianClass, 1)], features);
+      const posed = featHeld(barbarianClass, [answer("weapon-mastery-4", "Battleaxe")]);
+      expect(issue(mixed([posed]), mixed([]))).toEqual({ ref: `feature:feature-${barbarianClass.id}`, key: "weapon-mastery-4", at: 0, message: "This award is not this owner's to give." });
+      // A subclass's own award is on its subclass; a class option posed as the subclass is refused too.
+      const asSubclass = buildOf([{ ...classIn(BARBARIAN, barbarianClass, 4), subclass: { name: "Posed", catalogId: fighterClass.id, choices: [answer("weapon-mastery-1", "Maul")] } }]);
+      expect(issue(asSubclass, buildOf([classIn(BARBARIAN, barbarianClass, 4)]))).toMatchObject({ ref: `subclass:${BARBARIAN}`, message: "This award is not this owner's to give." });
+    });
+
+    test("pcWithMasteryMarks marks each answered mastery award on its owner, keeps a mark whose choice is gone, and drops one whose answer went (06-R1)", () => {
+      const build = buildOf([classIn(FIGHTER, fighterClass, 1, [answer("weapon-mastery-1", "Longsword")])], [featHeld(fieldMaster, [answer("mastery-1", "Maul")]), featHeld(armsTraining, [{ key: "weapon-1", selections: [{ key: "weapon:longsword", label: "Longsword" }] }])]);
+      const marked = pcWithMasteryMarks(build, catalog);
+      expect(marked.classes[0].origin.applied).toEqual([pcMasteryMark("weapon-mastery-1")]);
+      expect(marked.features.map(feature => feature.source.applied)).toEqual([[pcMasteryMark("mastery-1")], undefined]);
+      expect(pcWithMasteryMarks(marked, catalog)).toBe(marked);
+      // The GM removed the choice: the mark is the answer's only evidence and stays.
+      const removed = new Map(catalog).set(fieldMaster.id, { ...fieldMaster, choices: [] });
+      expect(pcWithMasteryMarks(marked, removed).features[0].source.applied).toEqual([pcMasteryMark("mastery-1")]);
+      // The answer went: so does its mark.
+      const unanswered = { ...marked, features: [{ ...marked.features[0], choices: [] }, marked.features[1]] };
+      expect(pcWithMasteryMarks(unanswered, catalog).features[0].source).not.toHaveProperty("applied");
     });
   });
 });

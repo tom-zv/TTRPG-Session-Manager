@@ -17,6 +17,7 @@ import {
   pcReconcileSpellGrants, detachRemovedClasses, pcWithoutLostArmorFormula, isPcBuildOriginRef, parsePcOriginRef, pcAcquireEntity as acquireEntity, pcOriginAt, pcPicksNowGranted, pcReconcileTraits, pcReleaseAbilityAnswers, type PcScoreDecrease,
 } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { pcFeatureMasteryThroughLevel } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -127,14 +128,26 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const sent = acquireEntity({ ...currentDomain, ...patch });
     const lowered = owedLowered(sent, owed, previous?.originScores?.base);
     const resolved = detachRemovedClasses(locked.row.build, await resolver.build(requested, previous, sent), currentDomain);
-    // Held answers are server-owned. A lower class must not regain its old higher-level picks.
+    // Held answers are server-owned. A lower class must not regain its old higher-level picks. A class the campaign hides
+    // now still loses the mastery picks of its lost levels, by its held detail (06-R5).
     for (const entry of resolved.classes) {
       const held = previous?.classes.find(candidate => candidate.id === entry.id);
       if (!held || held.level <= entry.level) continue;
       const retained = async (origin: PcBuildOrigin) => origin.catalogId === undefined ? origin
-        : answersThroughLevel(origin, await resolver.option(origin.catalogId) ?? undefined, entry.level);
+        : answersThroughLevel(origin, await resolver.option(origin.catalogId) ?? await resolver.masteryAwards(origin.catalogId), entry.level);
       entry.origin = await retained(entry.origin);
       if (entry.subclass) entry.subclass = await retained(entry.subclass);
+    }
+    // A feat held through a lowered character level loses the mastery picks it stored of awards above it; one sent anew is
+    // judged (06-R6).
+    const total = pcTotalLevel(resolved);
+    const before = previous;
+    if (before && total < pcTotalLevel(before)) {
+      resolved.features = await Promise.all(resolved.features.map(async feature => {
+        const held = before.features.find(candidate => candidate.id === feature.id && candidate.source.catalogId === feature.source.catalogId);
+        return held?.source.catalogId === undefined ? feature
+          : pcFeatureMasteryThroughLevel(feature, await resolver.masteryAwards(held.source.catalogId), total, held.choices);
+      }));
     }
     // Which picks stay held is followed through every stage: one released here and taken again later is new (D5, 04-R1).
     const picks = new FreePickTracker(locked.row.build);
