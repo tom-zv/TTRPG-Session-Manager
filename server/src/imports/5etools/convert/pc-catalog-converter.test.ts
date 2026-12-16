@@ -1599,8 +1599,9 @@ describe("training values by destination (02)", () => {
     expect(weapons("Rogue").find(entry => entry.label === "Whip")).toEqual({ kind: "weapon", value: "whip", label: "Whip", source: "XPHB" });
     for (const name of ["Monk", "Rogue"]) {
       expect(byName(rows, name, "class").content.choices.filter(entry => entry.kind === "manual")).toEqual([]);
-      // This Monk has no class table, so its missing Unarmored Movement table is reported apart (08).
-      expect(unsupported.filter(issue => issue.label === byName(rows, name, "class").key && !issue.message.startsWith("Unarmored Movement"))).toEqual([]);
+      // This Monk has no class table, so its missing movement and Focus columns are reported separately.
+      expect(unsupported.filter(issue => issue.label === byName(rows, name, "class").key &&
+        !/^(Unarmored Movement|Missing or changed focus-points)/.test(issue.message))).toEqual([]);
     }
   });
 
@@ -3143,5 +3144,72 @@ describe("weapon mastery and school book awards through the converter (catalog-e
     const second = buildPcCatalogImportPlan(source, ALL);
     expect(second).toEqual(first);
     expect(source).toEqual(before);
+  });
+});
+
+describe("printed class counter recovery", () => {
+  const long = { on: "long", kind: "all" };
+  const one = { on: "short", kind: "fixed", amount: 1 };
+  const all = { on: "short", kind: "all" };
+  const empty = { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 20 };
+  const points = Array.from({ length: 20 }, (_, i) => i ? i + 1 : 0);
+  const cases = [
+    ["Barbarian", "XPHB", ["Shaman"], "Rages", [2,2,3,3,3,4,4,4,4,4,4,5,5,5,5,5,6,6,6,6], [["Rage", 1]], [one, long]],
+    ["Cleric", "XPHB", ["Priest"], "Channel Divinity", [0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3,3,4,4,4], [["Channel Divinity", 2]], [one, long]],
+    ["Paladin", "XPHB", ["Paladin", "Death Knight"], "Channel Divinity", [0,0,2,2,2,2,2,2,2,2,3,3,3,3,3,3,3,3,3,3], [["Channel Divinity", 3]], [one, long]],
+    ["Fighter", "XPHB", ["Warrior"], "Second Wind", [2,2,2,3,3,3,3,3,3,4,4,4,4,4,4,4,4,4,4,4], [["Second Wind", 1]], [one, long]],
+    ["Druid", "XPHB", ["Druid"], "Wild Shape", [0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3,4,4,4,4],
+      [["Wild Shape", 2], ["Archdruid", 20]], [one, long, empty]],
+    ["Monk", "XPHB", ["Monk"], "Focus Points", points, [["Monk's Focus", 2], ["Perfect Focus", 15]],
+      [all, long, { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }]],
+    ["Monk", "PHB", [], "Ki Points", points, [["Ki", 2], ["Perfect Self", 20]], [all, long, { ...empty, amount: 4 }]],
+    ["Sorcerer", "PHB", [], "Sorcery Points", points, [["Font of Magic", 2], ["Sorcerous Restoration", 20]],
+      [{ ...one, amount: 4, fromLevel: 20 }, long]],
+    ["Sorcerer", "XPHB", ["Evoker"], "Sorcery Points", points, [["Font of Magic", 2], ["Sorcerous Restoration", 5]], [long]],
+  ] as const;
+
+  const convert = ([name, source, copies, label, counts, features]: typeof cases[number], patch = {}) => {
+    const owner = {
+      name, source, hd: { number: 1, faces: 8 }, ...(source === "XPHB" ? { edition: "one" } : {}),
+      classTableGroups: [{ colLabels: [label, "Other Uses"], rows: counts.map(count => [count, 1]) }],
+      classFeatures: features.map(([feature, level]) => `${feature}|${name}|${source === "PHB" ? "" : source}|${level}`),
+    };
+    return buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/classes.json", data: {
+        class: [owner, ...copies.map(copy => ({ name: copy, source: "WoW", _copy: { name, source }, ...patch })),
+          { name: "Other", source: "HB", _copy: { name, source } }],
+        classFeature: features.map(([feature, level]) => ({
+          name: feature, level, className: name, classSource: source, source, entries: ["Rules."],
+        })),
+      } }],
+      races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+  };
+
+  for (const row of cases) {
+    const [name, source, copies, label, , , recovery] = row;
+    test(`${name} ${source} and its reviewed copies recover ${label} independently of other columns`, () => {
+      const plan = convert(row);
+      expect(plan.invalid).toEqual([]);
+      expect(plan.unsupported.filter(entry => entry.message.includes("long-rest recovery"))).toEqual([]);
+      for (const key of [`class:${name}|${source}`, ...copies.map(copy => `class:${copy}|WoW`), "class:Other|HB"]) {
+        const resources = plan.rows.find(entry => entry.key === key.toLowerCase())?.content.metadata.resources;
+        expect(resources).toMatchObject([{ label, recovery: key === "class:Other|HB" ? [long] : recovery }, { recovery: [long] }]);
+      }
+    });
+  }
+
+  test("a copy that loses its upgrade or changes or drops its column keeps the default and a diagnostic", () => {
+    for (const patch of [
+      { classFeatures: ["Monk's Focus|Monk|XPHB|2"] },
+      { classTableGroups: [{ colLabels: ["Focus Points"], rows: points.map(n => [n + 1]) }] },
+      { classTableGroups: [] },
+    ]) {
+      const plan = convert(cases[5], patch);
+      expect(plan.unsupported).toContainEqual({ label: "class:monk|wow", message: expect.stringMatching(/focus-points.*long-rest recovery/) });
+      const monk = plan.rows.find(entry => entry.key === "class:monk|wow");
+      expect(monk).toBeDefined();
+      for (const pool of monk?.content.metadata.resources ?? []) expect(pool.recovery).toEqual([long]);
+    }
   });
 });

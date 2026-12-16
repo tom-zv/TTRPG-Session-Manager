@@ -18,6 +18,79 @@ function steps(...from: Array<[level: number, value: number]>): number[] {
 
 const shortOrLong: PcCatalogResource["recovery"] = [{ on: "short", kind: "all" }, { on: "long", kind: "all" }];
 
+interface ClassRecovery {
+  owners: string[];
+  key: string;
+  counts: number[];
+  features: string[];
+  recovery: PcCatalogResource["recovery"];
+}
+
+const oneOnShort: PcCatalogResource["recovery"] = [{ on: "short", kind: "fixed", amount: 1 }, { on: "long", kind: "all" }];
+const points = Array.from({ length: 20 }, (_, i) => i === 0 ? 0 : i + 1);
+
+// Exact class keys, including copies, and the feature rows in their resolved progressions.
+// Optional benefits (Persistent Rage, Uncanny Metabolism and XPHB Sorcerous Restoration) stay manual.
+const CLASS_RECOVERY: ClassRecovery[] = [
+  {
+    owners: ["class:barbarian|xphb", "class:shaman|wow"], key: "rages", counts: steps([1, 2], [3, 3], [6, 4], [12, 5], [17, 6]),
+    features: ["classFeature:rage|barbarian|xphb|1|xphb"], recovery: oneOnShort,
+  },
+  {
+    owners: ["class:cleric|xphb", "class:priest|wow"], key: "channel-divinity", counts: steps([2, 2], [6, 3], [18, 4]),
+    features: ["classFeature:channel divinity|cleric|xphb|2|xphb"], recovery: oneOnShort,
+  },
+  {
+    owners: ["class:paladin|xphb", "class:paladin|wow", "class:death knight|wow"], key: "channel-divinity", counts: steps([3, 2], [11, 3]),
+    features: ["classFeature:channel divinity|paladin|xphb|3|xphb"], recovery: oneOnShort,
+  },
+  {
+    owners: ["class:druid|xphb", "class:druid|wow"], key: "wild-shape", counts: steps([2, 2], [6, 3], [17, 4]),
+    features: ["classFeature:wild shape|druid|xphb|2|xphb", "classFeature:archdruid|druid|xphb|20|xphb"],
+    recovery: [...oneOnShort, { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 20 }],
+  },
+  {
+    owners: ["class:fighter|xphb", "class:warrior|wow"], key: "second-wind", counts: steps([1, 2], [4, 3], [10, 4]),
+    features: ["classFeature:second wind|fighter|xphb|1|xphb"], recovery: oneOnShort,
+  },
+  {
+    owners: ["class:monk|xphb", "class:monk|wow"], key: "focus-points", counts: points,
+    features: ["classFeature:monk's focus|monk|xphb|2|xphb", "classFeature:perfect focus|monk|xphb|15|xphb"],
+    recovery: [...shortOrLong, { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }],
+  },
+  {
+    owners: ["class:monk|phb"], key: "ki-points", counts: points,
+    features: ["classFeature:ki|monk|phb|2|phb", "classFeature:perfect self|monk|phb|20|phb"],
+    recovery: [...shortOrLong, { on: "initiative", kind: "fixed", amount: 4, whenEmpty: true, fromLevel: 20 }],
+  },
+  {
+    owners: ["class:sorcerer|phb"], key: "sorcery-points", counts: points,
+    features: ["classFeature:font of magic|sorcerer|phb|2|phb", "classFeature:sorcerous restoration|sorcerer|phb|20|phb"],
+    recovery: [{ on: "short", kind: "fixed", amount: 4, fromLevel: 20 }, { on: "long", kind: "all" }],
+  },
+  {
+    owners: ["class:sorcerer|xphb", "class:evoker|wow"], key: "sorcery-points", counts: points,
+    features: ["classFeature:font of magic|sorcerer|xphb|2|xphb", "classFeature:sorcerous restoration|sorcerer|xphb|5|xphb"],
+    recovery: [{ on: "long", kind: "all" }],
+  },
+];
+
+export function applyClassRecovery(
+  owner: string, resources: PcCatalogResource[] | undefined, progression: Set<string>, unsupported: (message: string) => void,
+): void {
+  const match = CLASS_RECOVERY.find(rule => rule.owners.includes(owner));
+  if (!match) return;
+  const { key, counts, features, recovery } = match;
+  const resource = resources?.find(entry => entry.key === key);
+  const table = resource?.capacity.kind === "table" ? resource.capacity.table : [];
+  if (!resource || resources?.some(entry => entry.key === `${key}-2`) || table.length !== 20 ||
+      table.some((count, i) => count !== counts[Math.min(i, counts.length - 1)]) || !features.every(feature => progression.has(feature))) {
+    unsupported(`Missing or changed ${key} column or feature progression. Keeping default long-rest recovery.`);
+    return;
+  }
+  resource.recovery = recovery.map(rule => ({ ...rule }));
+}
+
 /**
  * class/class-fighter.json subclassFeature Combat Superiority|Fighter|XPHB|Battle Master|XPHB|3: four d8 Superiority Dice, a
  * fifth at Fighter 7 and a sixth at 15; Improved Combat Superiority (10) makes them d10, Ultimate Combat Superiority (18)

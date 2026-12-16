@@ -21,7 +21,7 @@ import { render5eToolsText, renderEntry } from "./text-renderer.js";
 import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weaponsMatching, type WeaponPools } from "./trainingGrants.js";
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
-import { consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, vitalGrants } from "./resourceGrants.js";
+import { applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, vitalGrants } from "./resourceGrants.js";
 import { initiateWithSlot, spellEntries } from "./spellGrants.js";
 import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
 
@@ -2063,6 +2063,9 @@ function normalizeRow(
   }
   if (row.kind === "class") {
     const resources = normalizeClassResources(raw);
+    const progression = new Set(row.references.flatMap(ref =>
+      ref.relation === "progression" && index.has(ref.target.key) ? [ref.target.key] : []));
+    applyClassRecovery(row.key, resources, progression, context.unsupported);
     if (resources) metadata.resources = resources;
     const primaryAbilities = normalizePrimaryAbilities(raw);
     if (primaryAbilities) metadata.primaryAbilities = primaryAbilities;
