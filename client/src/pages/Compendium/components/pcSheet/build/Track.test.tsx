@@ -1535,3 +1535,179 @@ describe("a held feature's typed training choice on its finished stop (09-R6)", 
     expect(regained.queryByRole("button", { name: /^Instead of Lute/, description: /^To choose/ })).not.toBeInTheDocument();
   });
 });
+
+// catalog-effects-gaps 09 (design §5): weapon mastery awards are finite choices on the class origin by award key, and on a
+// feat's feature. Every award offers the whole vocabulary less the kinds the character's other awards hold.
+describe("weapon mastery at its stops (09)", () => {
+  const FIGHTER = "fighter" as PcClassId;
+  const KINDS = ["Longsword", "Javelin", "Greatsword", "Longbow", "Maul", "Handaxe", "Glaive"].map(label => ({ label, value: `weapon:${label.toLowerCase()}` }));
+  const award = (level: number | undefined, count: number, key = `weapon-mastery-${level}`): PcCatalogChoice =>
+    ({ kind: "proficiency", mastery: true, key, label: "Weapon Mastery", count, values: KINDS, ...(level !== undefined ? { level } : {}) });
+  const base = (detail: Pick<PcCatalogOptionDetail, "id" | "kind" | "name"> & Partial<PcCatalogOptionDetail>): PcCatalogOptionDetail =>
+    ({ source: "XPHB", origin: "imported", revision: 1, sections: [{ text: `${detail.name}.` }], metadata: {}, choices: [], references: [], ...detail });
+  const fighter = base({ id: 950, kind: "class", name: "Fighter", metadata: { hitDie: { count: 1, faces: 10 } },
+    choices: [award(1, 3), award(4, 1), award(10, 1)] });
+  const options = [fighter];
+  const picks = (...labels: string[]) => labels.map(label => ({ key: `weapon:${label.toLowerCase()}`, label }));
+
+  /** Fighter `level` holding Longsword, Javelin and Greatsword from level 1, with a record for each level. */
+  function brakka(level: number, more: PcFeatureChoice[] = []): PcSheet {
+    const { build: start, entity } = runeguardTamsin;
+    const origin = { ...pcBuildOrigin(fighter), choices: [{ key: "weapon-mastery-1", selections: picks("Longsword", "Javelin", "Greatsword") }, ...more] };
+    return reprojectSheet(runeguardTamsin, { entity: { ...entity, templateId: ++nextId }, build: {
+      ...withFinishedOrigin(start), startingClassId: FIGHTER, features: [], spellSources: [], pools: [],
+      classes: [{ id: FIGHTER, origin, level, hitDie: 10 as const }],
+      levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: FIGHTER, spells: [], hp: { method: "average" as const, value: 6 } })),
+    } });
+  }
+  /** The kinds a mastery chooser offers, with the ones it shows but will not take. */
+  const chips = (panel: ReturnType<typeof within>) => within(panel.getByRole("list", { name: "Weapon Mastery" })).getAllByRole("button")
+    .map(chip => (chip as HTMLButtonElement).disabled ? `${chip.textContent} (off)` : chip.textContent);
+
+  test("the Level 4 stop offers one kind less the three held at 1, sends it as the class's level 4 answer and adds no training", async () => {
+    const user = userEvent.setup();
+    const sheet = withGrantedLevel(brakka(3), 4);
+    const { recorder } = renderTrack(sheet, createFakeCatalog({ options }).adapter, options);
+    const stop = await openOn(user, /^Level 4/, "Level 4");
+    expect(stop.getByRole("button", { name: "Weapon Mastery" })).toHaveAccessibleDescription(/Not chosen/);
+    await user.click(stop.getByRole("button", { name: "Weapon Mastery" }));
+    const panel = within(stop.getByRole("region", { name: "Weapon Mastery" }));
+    // Weapon training neither blocks a kind nor is given by one: only the three held at level 1 are left out.
+    expect(chips(panel)).toEqual(["Longbow", "Maul", "Handaxe", "Glaive"]);
+    await user.click(panel.getByRole("button", { name: "Longbow" }));
+    expect(stop.getByRole("button", { name: "Weapon Mastery" })).toHaveAccessibleDescription("Done Longbow");
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const answers = recorder.saves[0].acquire?.filter(request => request.optionId === fighter.id).flatMap(request => request.selections ?? []);
+    expect(answers).toEqual([{ key: "weapon-mastery-4", selections: [expect.objectContaining({ key: "weapon:longbow", label: "Longbow" })] }]);
+    // No plan line comes from a mastery pick, and the level record names no spell.
+    expect(recorder.saves[0].acquire?.flatMap(request => request.keys).filter(key => key.includes("weapon-mastery"))).toEqual([]);
+    expect(recorder.saves[0].build.training).toEqual(sheet.build.training);
+  });
+
+  test("after a reload each award reads its kinds on its own stop, and Level 1 is changed in place without touching Level 4's pick", async () => {
+    const user = userEvent.setup();
+    const sheet = brakka(4, [{ key: "weapon-mastery-4", selections: picks("Longbow") }]);
+    const view = renderTrack(sheet, createFakeCatalog({ options }).adapter, options);
+    await openBuild(user);
+    expect(track().getByRole("button", { name: "Level 4" })).not.toHaveAccessibleDescription(/open/);
+    const four = await openOn(user, "Level 4", "Finished Level 4");
+    expect(four.getByRole("button", { name: "Weapon Mastery" })).toHaveAccessibleDescription("Done Longbow");
+    const one = await openOn(user, "Level 1", "Finished Level 1");
+    expect(one.getByRole("button", { name: "Weapon Mastery" })).toHaveAccessibleDescription("Done Longsword, Javelin, Greatsword");
+    await user.click(one.getByRole("button", { name: "Weapon Mastery" }));
+    const panel = within(one.getByRole("region", { name: "Weapon Mastery" }));
+    // Level 4's Longbow is not offered to Level 1; Level 1's own picks are, pressed, and the rest wait for one to go.
+    expect(chips(panel)).toEqual(["Longsword", "Javelin", "Greatsword", "Maul (off)", "Handaxe (off)", "Glaive (off)"]);
+    await user.click(panel.getByRole("button", { name: "Greatsword" }));
+    await user.click(panel.getByRole("button", { name: "Maul" }));
+    await user.click(one.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(view.stored.sheet).toBeDefined());
+    expect(view.stored.sheet!.build.classes[0].origin.choices).toEqual([
+      { key: "weapon-mastery-1", selections: [expect.objectContaining({ key: "weapon:longsword" }), expect.objectContaining({ key: "weapon:javelin" }), expect.objectContaining({ key: "weapon:maul" })] },
+      { key: "weapon-mastery-4", selections: picks("Longbow") },
+    ]);
+    expect(view.stored.sheet!.build.training).toEqual(sheet.build.training);
+  });
+
+  test("the Weapon Master feat taken at Fighter 4 asks one kind beside its increase; it and the class's award leave out each other's pick", async () => {
+    const user = userEvent.setup();
+    const idOf = ({ id, kind, name, source, origin }: PcCatalogOptionDetail) => ({ id, kind, name, source, origin });
+    const asiFeat = base({ id: 952, kind: "feat", name: "Ability Score Improvement", families: ["G"] });
+    const weaponMaster = base({ id: 953, kind: "feat", name: "Weapon Master", families: ["G"], choices: [
+      { kind: "ability", key: "ability-1", label: "Ability score increase", count: 1, amount: 1, values: [{ value: "str", label: "Strength" }, { value: "dex", label: "Dexterity" }] },
+      award(undefined, 1, "weapon-mastery"),
+    ] });
+    const asiFeature = base({ id: 951, kind: "classFeature", name: "Ability Score Improvement", level: 4, references: [{ relation: "mention", option: idOf(asiFeat) }] });
+    const withAsi = { ...fighter, references: [{ relation: "progression" as const, option: idOf(asiFeature), level: 4 }] };
+    const all = [withAsi, asiFeature, asiFeat, weaponMaster];
+    const catalog = createFakeCatalog({ options: all }).adapter;
+    catalog.useEligible = request => {
+      const rows = all.filter(option => option.kind === "feat" && (!request.ids || request.ids.includes(option.id)));
+      return { status: "ready", retry: () => {}, data: { rows, offset: 0, limit: 25, total: rows.length, unmetHidden: false, unmetIds: [] } };
+    };
+    const { recorder } = renderTrack(withGrantedLevel(brakka(3), 4), catalog, all);
+    const stop = await openOn(user, /^Level 4/, "Level 4");
+    await user.click(within(stop.getByRole("listitem", { name: "Choose a feat" })).getByRole("button", { name: "Change…" }));
+    const picker = within((await stop.findAllByRole("region", { name: "Choose a feat" })).at(-1)!);
+    await user.click(await picker.findByRole("option", { name: /^Weapon Master\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Weapon Master" }));
+    const [classAward, featAward] = await stop.findAllByRole("button", { name: /^Weapon Mastery/ });
+    const panelOf = async (button: HTMLElement) => {
+      await user.click(button);
+      // One workspace is open at a time.
+      return within(stop.getByRole("region", { name: /^(Weapon Mastery|Ability score increase)/ }));
+    };
+    // The feat's pick first: the class's award, asked before it, leaves it out too.
+    let panel = await panelOf(featAward);
+    expect(chips(panel)).toEqual(["Longbow", "Maul", "Handaxe", "Glaive"]);
+    await user.click(panel.getByRole("button", { name: "Glaive" }));
+    panel = await panelOf(classAward);
+    expect(chips(panel)).toEqual(["Longbow", "Maul", "Handaxe"]);
+    await user.click(panel.getByRole("button", { name: "Longbow" }));
+    panel = await panelOf(featAward);
+    // With one to choose, pressing another switches: the class's Longbow is left out.
+    expect(chips(panel)).toEqual(["Maul", "Handaxe", "Glaive"]);
+    await user.click(await panelOf(stop.getByRole("button", { name: /^Ability score increase/ })).then(region => region.getByRole("button", { name: /Strength/ })));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const answers = recorder.saves[0].acquire?.flatMap(request => (request.selections ?? []).map(answer => [request.optionId, answer.key, answer.selections.map(pick => pick.key)]));
+    expect(answers).toEqual(expect.arrayContaining([[fighter.id, "weapon-mastery-4", ["weapon:longbow"]], [weaponMaster.id, "weapon-mastery", ["weapon:glaive"]]]));
+    expect(recorder.saves[0].build.training).toEqual(brakka(3).build.training);
+  });
+
+  // 09-R3: a feat's award is judged as its plan judges it, by distinct offered kinds, not by any stored pick.
+  test("a homebrew feat's partial award reopens on its stop with its pick, and is finished there with the whole answer", async () => {
+    const user = userEvent.setup();
+    const bladesmith = base({ id: 954, kind: "feat", name: "Bladesmith", origin: "homebrew", choices: [award(undefined, 2, "weapon-mastery")] });
+    const all = [fighter, bladesmith];
+    const sheet = brakka(4, [{ key: "weapon-mastery-4", selections: picks("Longbow") }]);
+    const feat: PcFeature = { id: "feature-bladesmith" as PcFeatureId, name: "Bladesmith", source: { name: "Bladesmith", catalogId: bladesmith.id }, category: "feat",
+      acquiredAtLevel: 4, choices: [{ key: "weapon-mastery", selections: picks("Maul") }], paragraphs: [] };
+    const partial = reprojectSheet(sheet, { build: { ...sheet.build, features: [feat] } });
+    const view = renderTrack(partial, createFakeCatalog({ options: all }).adapter, all);
+    await openBuild(user);
+    expect(track().getByRole("button", { name: "Level 4" })).toHaveAccessibleDescription(/1 open/);
+    const four = await openOn(user, "Level 4", "Finished Level 4");
+    const featRow = four.getByRole("button", { name: /^Weapon Mastery/, description: /Maul/ });
+    expect(featRow).toHaveAccessibleDescription(/Maul · 1 of 2/);
+    await user.click(featRow);
+    const panel = within(four.getByRole("region", { name: /^Weapon Mastery/ }));
+    expect(panel.getByRole("button", { name: "Maul" })).toHaveAttribute("aria-pressed", "true");
+    // The class's Longbow and Level 1's three stay out.
+    expect(chips(panel)).toEqual(["Maul", "Handaxe", "Glaive"]);
+    await user.click(panel.getByRole("button", { name: "Glaive" }));
+    await user.click(four.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(view.stored.sheet).toBeDefined());
+    const stored = view.stored.sheet!.build;
+    expect(stored.features.find(entry => entry.id === feat.id)?.choices).toEqual([{ key: "weapon-mastery", selections: [
+      expect.objectContaining({ key: "weapon:maul" }), expect.objectContaining({ key: "weapon:glaive" }),
+    ] }]);
+    expect(stored.classes[0].origin.choices).toEqual(sheet.build.classes[0].origin.choices);
+    expect(stored.training).toEqual(sheet.build.training);
+    expect(track().getByRole("button", { name: "Level 4" })).not.toHaveAccessibleDescription(/open/);
+  });
+
+  test("a partial award stays one open row with its pick after a reload, and is finished there", async () => {
+    const user = userEvent.setup();
+    const sheet = brakka(1);
+    const partial = reprojectSheet(sheet, { build: { ...sheet.build, classes: sheet.build.classes.map(entry => ({
+      ...entry, origin: { ...entry.origin, choices: [{ key: "weapon-mastery-1", selections: picks("Longsword") }] },
+    })) } });
+    const view = renderTrack(partial, createFakeCatalog({ options }).adapter, options);
+    await openBuild(user);
+    expect(track().getByRole("button", { name: "Level 1" })).toHaveAccessibleDescription(/1 open/);
+    const one = await openOn(user, "Level 1", "Finished Level 1");
+    expect(one.getByRole("button", { name: "Weapon Mastery" })).toHaveAccessibleDescription(/Longsword · 1 of 3/);
+    await user.click(one.getByRole("button", { name: "Weapon Mastery" }));
+    const panel = within(one.getByRole("region", { name: "Weapon Mastery" }));
+    expect(panel.getByRole("button", { name: "Longsword" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(panel.getByRole("button", { name: "Javelin" }));
+    await user.click(panel.getByRole("button", { name: "Greatsword" }));
+    await user.click(one.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(view.stored.sheet).toBeDefined());
+    expect(view.stored.sheet!.build.classes[0].origin.choices).toEqual([{ key: "weapon-mastery-1", selections: [
+      expect.objectContaining({ key: "weapon:longsword" }), expect.objectContaining({ key: "weapon:javelin" }), expect.objectContaining({ key: "weapon:greatsword" }),
+    ] }]);
+  });
+});

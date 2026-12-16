@@ -14,9 +14,11 @@ import {
   answersThroughLevel, outsideFeatureId, pcAcquiredTrim, pcPlanUnprepared, pcWithoutLostAwards, pcWithoutReleasedTraining, resolveChangePlan,
 } from "./pcChangePlan.js";
 import { pcTotalLevel } from "./pcLevels.js";
-import { pcExcessPreparations } from "./pcSpellGrants.js";
+import { pcTrainingKey } from "./pcTraining.js";
+import { pcExcessPreparations, pcSpellMark } from "./pcSpellGrants.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
 import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects } from "./pcVitals.js";
+import { pcFeatureDice } from "./pcFeatureDice.js";
 
 // ─── Catalog ──────────────────────────────────────────────────────────────────
 
@@ -92,6 +94,34 @@ function stoneboundTamsin(): State {
   const build = { ...withClass.build, classes: withClass.build.classes.map(entry => ({ ...entry, subclass: pcBuildOrigin(stonebound) })) };
   return acquire(stonebound, { ...withClass, build }, { classId: RG });
 }
+
+test("Undo uses accepted school award levels even after the catalog question changes, leaving the earlier and copied spells prepared", () => {
+  const spell = (name: string, spellId: number) => ({
+    id: name as PcSpellId, name, spellId, level: 1, availability: "preparable" as const, inSpellbook: true,
+  });
+  const early = spell("First", 17);
+  const late = spell("Second", 18);
+  const copy = spell("Copy", 18);
+  const answers = [early, late].map((row, index) => ({
+    key: `savant-${3 + index * 2}`, selections: [{ key: "pick-1", label: row.name, spellId: row.spellId }],
+  }));
+  const subclass = { ...pcBuildOrigin(stonebound), choices: answers, applied: [
+    pcSpellMark(early.id, "book", 3, "classLevel", answers[0].key), pcSpellMark(late.id, "book", 5, "classLevel", answers[1].key),
+  ] };
+  const build = withClasses([{ id: RG, origin: pcBuildOrigin(runeguard), subclass, level: 5, hitDie: 8 }], {
+    spellSources: [{ id: "book" as PcSpellSourceId, classId: RG, origin: pcCatalogOrigin(runeguard), spells: [early, late, copy] }],
+  });
+  const play = { ...initialPcPlayState(), preparedSpellIds: [early.id, late.id, copy.id] };
+  const edited = option(stonebound.id, "subclass", "Stonebound", { choices: [{
+    kind: "spell", destination: "book", level: 7, key: "savant-3", label: "Revised", count: 1,
+    filter: { levels: [1], schools: ["divination"], classes: ["Wizard"] },
+  }] });
+  const undo = resolveChangePlan({ build, entity: ENTITY, play }, { kind: "removeLevels", fromLevel: 5 }, new Map(CATALOG).set(edited.id, edited));
+  expect(undo.build.classes[0].subclass?.choices).toEqual([answers[0]]);
+  expect(undo.build.spellSources[0].spells).toEqual([early, copy]);
+  expect(undo.drops.preparedSpellIds).toEqual([late.id]);
+  expect(undo.removes.filter(row => row.what === "spell")).toMatchObject([{ id: late.id }]);
+});
 
 // ─── Reading results ──────────────────────────────────────────────────────────
 
@@ -2043,6 +2073,88 @@ describe("keyed feature benefits leave with their owner (15)", () => {
   });
 });
 
+// catalog-effects-gaps 04 (expectations Brakka, Nyx): the Fighter's base features are granted once and their pools scale with
+// the class level, so Undo changes capacities and removes a pool only below its first level; feature dice follow Undo too.
+describe("Undo with the Fighter pools and feature dice (catalog-effects-gaps 04)", () => {
+  const FIGHTER = "fighter" as PcClassId;
+  const ROGUE = "rogue" as PcClassId;
+  const table = (key: string, label: string, entries: number[], short: boolean) => ({ resources: [{ key, label, capacity: { kind: "table" as const, by: "classLevel" as const, table: entries },
+    recovery: short ? [{ on: "short" as const, kind: "all" as const }, { on: "long" as const, kind: "all" as const }] : [{ on: "long" as const, kind: "all" as const }] }] });
+  const surge = option(941, "classFeature", "Action Surge", { level: 2, metadata: table("action-surge", "Action Surge", [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2], true) });
+  const indomitable = option(942, "classFeature", "Indomitable", { level: 9, metadata: table("indomitable", "Indomitable", [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3], false) });
+  const superiority = option(943, "subclassFeature", "Combat Superiority", { level: 3, metadata: {
+    ...table("superiority-dice", "Superiority Dice", [0, 0, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6], true),
+    featureDice: Array.from({ length: 18 }, (_, i) => ({ count: i >= 14 ? 6 : i >= 6 ? 5 : 4, faces: (i >= 17 ? 12 : i >= 9 ? 10 : 8) as 8 | 10 | 12 })),
+  } });
+  const heading = option(944, "subclassFeature", "Battle Master", { level: 3, references: [{ relation: "feature", option: identity(superiority) }] });
+  const fighter = option(945, "class", "Fighter", { metadata: { subclassEntryLevel: 3 }, references: [gains(2, surge), gains(9, indomitable)] });
+  const master = option(946, "subclass", "Battle Master", { parent: identity(fighter), references: [gains(3, heading)] });
+  const sneak = option(947, "classFeature", "Sneak Attack", { level: 1, metadata: {
+    featureDice: Array.from({ length: 20 }, (_, i) => ({ count: Math.ceil((i + 1) / 2), faces: 6 as const })),
+  } });
+  const rogue = option(948, "class", "Rogue", { references: [gains(1, sneak)] });
+  const catalog = new Map([surge, indomitable, superiority, heading, fighter, master, sneak, rogue].map(row => [row.id, row]));
+  const featureOf = (state: State, name: string) => state.build.features.find(row => row.name === name)!;
+  const child = (state: State, detail: PcCatalogOptionDetail, classId: PcClassId) =>
+    acquire(detail, state, { classId, featureId: featureOf(state, detail.name).id }, catalog);
+
+  /** Brakka, Fighter 13 of the Battle Master, every pool confirmed and one use of each spent. */
+  function brakka(): State {
+    const start: State = { build: withClasses([{ id: FIGHTER, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(master), level: 13, hitDie: 10 }]), entity: ENTITY, play: initialPcPlayState() };
+    let state = acquire(master, acquire(fighter, start, { classId: FIGHTER }, catalog), { classId: FIGHTER }, catalog);
+    state = acquire(heading, state, { classId: FIGHTER, featureId: featureOf(state, "Battle Master").id }, catalog);
+    for (const detail of [surge, indomitable, superiority]) state = child(state, detail, FIGHTER);
+    state.play.spent = Object.fromEntries(state.build.pools.map(pool => [pool.id, 1]));
+    return state;
+  }
+  const capacities = (state: State) => calculatePcSheet(state.entity, state.build, state.play).pools
+    .filter(pool => pool.kind === "manual").map(pool => [pool.label, pool.capacity]);
+
+  test("Brakka holds one entry per base feature; Undo 13 lowers Indomitable only, Undo 9 takes its pool and use, Undo 3 the dice", () => {
+    const state = brakka();
+    expect(featureNames(state.build)).toEqual(["Action Surge", "Indomitable", "Battle Master", "Combat Superiority"]);
+    expect(capacities(state)).toEqual([["Action Surge", 1], ["Indomitable", 2], ["Superiority Dice", 5]]);
+    const dice = (next: State) => pcFeatureDice(featureOf(next, "Combat Superiority"), next.build.classes);
+    expect(dice(state)).toEqual({ count: 5, faces: 10 });
+
+    const twelve = plan(state, { kind: "removeLevels", fromLevel: 13 }, catalog);
+    expect([...labels(twelve.removes, "feature"), ...labels(twelve.removes, "pool")]).toEqual([]);
+    expect(twelve.drops.spentPoolIds).toEqual([]);
+    const after12 = applyPlan(state, twelve);
+    expect(capacities(after12)).toEqual([["Action Surge", 1], ["Indomitable", 1], ["Superiority Dice", 5]]);
+    expect(dice(after12)).toEqual({ count: 5, faces: 10 });
+
+    const eight = plan(state, { kind: "removeLevels", fromLevel: 9 }, catalog);
+    const indomitablePool = state.build.pools.find(pool => pool.resourceKey === "indomitable")!;
+    expect(labels(eight.removes, "feature")).toEqual(["Indomitable"]);
+    expect(labels(eight.removes, "pool")).toEqual(["Indomitable"]);
+    expect(eight.drops.spentPoolIds).toEqual([indomitablePool.id]);
+    const after8 = applyPlan(state, eight);
+    expect(capacities(after8)).toEqual([["Action Surge", 1], ["Superiority Dice", 5]]);
+    expect(dice(after8)).toEqual({ count: 5, faces: 8 });
+
+    const two = plan(state, { kind: "removeLevels", fromLevel: 3 }, catalog);
+    expect(featureNames(two.build)).toEqual(["Action Surge"]);
+    expect(two.build.pools.map(pool => pool.resourceKey)).toEqual(["action-surge"]);
+  });
+
+  test("Nyx: Undo Rogue 5 to 4 reads 2d6 again; Undo a Fighter level above Rogue 6 keeps 3d6", () => {
+    const start: State = { build: withClasses([{ id: ROGUE, origin: pcBuildOrigin(rogue), level: 5, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
+    const state = acquire(rogue, start, { classId: ROGUE }, catalog);
+    const read = (next: State) => pcFeatureDice(featureOf(next, "Sneak Attack"), next.build.classes);
+    expect(featureOf(state, "Sneak Attack").classId).toBe(ROGUE);
+    expect(read(state)).toEqual({ count: 3, faces: 6 });
+    expect(read(applyPlan(state, plan(state, { kind: "removeLevels", fromLevel: 5 }, catalog)))).toEqual({ count: 2, faces: 6 });
+
+    const classes = [{ id: ROGUE, origin: pcBuildOrigin(rogue), level: 6, hitDie: 8 as const }, { id: FIGHTER, origin: { name: "Fighter" }, level: 1, hitDie: 10 as const }];
+    const multi = acquire(rogue, { ...start, build: withClasses(classes) }, { classId: ROGUE }, catalog);
+    expect(read(multi)).toEqual({ count: 3, faces: 6 });
+    const undone = applyPlan(multi, plan(multi, { kind: "removeLevels", fromLevel: 7 }, catalog));
+    expect(undone.build.classes.map(entry => entry.level)).toEqual([6]);
+    expect(read(undone)).toEqual({ count: 3, faces: 6 });
+  });
+});
+
 test("Undo across character level five removes Large Form and its spent ID from the plan, keeping Giant Ancestry", () => {
   const goliath = option(910, "species", "Goliath", { metadata: { resources: [
     { key: "ancestry", label: "Giant Ancestry", capacity: { kind: "formula", by: "proficiency", factor: 1 }, recovery: [] },
@@ -2447,5 +2559,87 @@ describe("Q69: Undo that lowers a class's preparation limit", () => {
       expect(pcPlanUnprepared(settled)).toEqual([book(4), book(5)]);
       expect(labels(settled.removes, "spell")).toEqual(["Book 7", "Book 8", "Book 4 (no longer prepared)", "Book 5 (no longer prepared)"]);
     });
+  });
+});
+
+describe("weapon mastery answers through Undo and a lost feat (catalog-effects-gaps 06)", () => {
+  const kind = (label: string) => ({ label, value: `weapon:${pcTrainingKey(label)}` });
+  const kinds = ["Battleaxe", "Glaive", "Greataxe", "Greatsword", "Handaxe", "Javelin", "Longbow", "Longsword", "Maul"].map(kind);
+  const awards = (totals: Record<number, number>) => {
+    let previous = 0;
+    return Object.entries(totals).map(([level, total]) => {
+      const count = total - previous;
+      previous = total;
+      return { kind: "proficiency" as const, mastery: true as const, label: "Weapon Mastery", key: `weapon-mastery-${level}`, level: Number(level), count, values: kinds };
+    });
+  };
+  const fighterClass = option(950, "class", "Fighter", { choices: awards({ 1: 3, 4: 4, 10: 5, 16: 6 }) });
+  const paladinClass = option(951, "class", "Paladin", { choices: awards({ 1: 2 }) });
+  const weaponMaster = option(952, "feat", "Weapon Master", { choices: [
+    { kind: "ability", key: "ability-1", label: "Ability increase", count: 1, amount: 1, values: [{ value: "str", label: "Strength" }, { value: "dex", label: "Dexterity" }] },
+    { kind: "proficiency", mastery: true, label: "Weapon Mastery", key: "weapon-mastery", count: 1, values: kinds },
+  ] });
+  const catalog = new Map([fighterClass, paladinClass, weaponMaster].map(entry => [entry.id, entry]));
+  const answer = (key: string, ...labels: string[]): PcFeatureChoice => ({ key, selections: labels.map(label => ({ key: kind(label).value, label })) });
+  const FIGHTER = "fighter" as PcClassId;
+  const PALADIN = "paladin" as PcClassId;
+  // Longsword is held as weapon training by hand: no mastery pick may give it or take it away.
+  const trained = (classes: PcClass[], features: PcFeature[] = []): State => ({
+    entity: ENTITY, play: initialPcPlayState(),
+    build: withClasses(classes, { features, training: { ...initialPcBuild(ENTITY).training, weapons: ["Longsword"] } }),
+  });
+
+  test("Undo Fighter 16 loses only Handaxe; Undo to 9 loses the fifth pick; neither touches training or lists a removal", () => {
+    const answers = [answer("weapon-mastery-1", "Longsword", "Javelin", "Greatsword"), answer("weapon-mastery-4", "Longbow"), answer("weapon-mastery-10", "Maul"), answer("weapon-mastery-16", "Handaxe")];
+    const brakka = trained([{ id: FIGHTER, origin: { ...pcBuildOrigin(fighterClass), choices: answers }, level: 16, hitDie: 10 }]);
+    const undo16 = plan(brakka, { kind: "removeLevels", fromLevel: 16 }, catalog);
+    expect(undo16.build.classes[0].origin.choices).toEqual(answers.slice(0, 3));
+    expect(undo16.build.training).toEqual(brakka.build.training);
+    expect(undo16.removes.filter(row => row.what !== "level")).toEqual([]);
+    const undo10 = plan(brakka, { kind: "removeLevels", fromLevel: 10 }, catalog);
+    expect(undo10.build.classes[0].origin.choices).toEqual(answers.slice(0, 2));
+    expect(undo10.build.training).toEqual(brakka.build.training);
+  });
+
+  test("a Paladin 4 losing the Weapon Master feat taken at 4 loses Glaive and STR +1, keeps Longsword and Javelin and the training", () => {
+    const paladin: PcClass = { id: PALADIN, origin: { ...pcBuildOrigin(paladinClass), choices: [answer("weapon-mastery-1", "Longsword", "Javelin")] }, level: 4, hitDie: 10 };
+    const start = trained([paladin]);
+    const featAnswers = [{ key: "ability-1", selections: [{ key: "str", label: "Strength" }] }, answer("weapon-mastery", "Glaive")];
+    const taken = acquire(weaponMaster, start, { selections: featAnswers }, catalog);
+    const held = taken.build.features.find(entry => entry.source.catalogId === weaponMaster.id)!;
+    expect(held.choices).toEqual(featAnswers);
+    expect(taken.entity.abilityScores.str).toBe(ENTITY.abilityScores.str + 1);
+    expect(taken.build.training).toEqual(start.build.training);
+    const atFour = { ...taken, build: { ...taken.build, features: [{ ...held, id: "feature-feat-at-level-4" as PcFeatureId, acquiredAtLevel: 4 }] } };
+    const result = plan(atFour, { kind: "removeLevels", fromLevel: 4 }, catalog);
+    expect(result.build.features).toEqual([]);
+    expect(labels(result.removes, "feature")).toEqual(["Weapon Master"]);
+    expect(result.entity.abilityScores.str).toBe(ENTITY.abilityScores.str);
+    expect(result.build.classes[0].origin.choices).toEqual(paladin.origin.choices);
+    expect(result.build.training).toEqual(start.build.training);
+    expect(labels(result.removes, "training")).toEqual([]);
+  });
+
+  test("Undo to 4 keeps an editor-authored feat taken at 4 and its earlier pick, and loses only Maul from its award at 5 (06-R6)", () => {
+    // As the option editor stores a feat's later award: a mastery choice from character level 5.
+    const drillMaster = option(953, "feat", "Drill Master", { choices: [
+      { kind: "proficiency", mastery: true, label: "Weapon mastery", key: "mastery-1", count: 1, values: kinds },
+      { kind: "proficiency", mastery: true, label: "Weapon mastery", key: "mastery-2", level: 5, count: 1, values: kinds },
+    ] });
+    const options = new Map(catalog).set(drillMaster.id, drillMaster);
+    const fighter: PcClass = { id: FIGHTER, origin: { ...pcBuildOrigin(fighterClass), choices: [answer("weapon-mastery-1", "Longsword", "Javelin", "Greatsword")] }, level: 5, hitDie: 10 };
+    const feat: PcFeature = {
+      id: "feature-drill" as PcFeatureId, name: drillMaster.name, category: "feat", acquiredAtLevel: 4, paragraphs: [],
+      source: { ...pcBuildOrigin(drillMaster), applied: ["mastery.mastery-1", "mastery.mastery-2"] }, choices: [answer("mastery-1", "Glaive"), answer("mastery-2", "Maul")],
+    };
+    const five = trained([fighter], [feat]);
+    const result = plan(five, { kind: "removeLevels", fromLevel: 5 }, options);
+    expect(result.build.features).toEqual([{ ...feat, source: { ...feat.source, applied: ["mastery.mastery-1"] }, choices: [answer("mastery-1", "Glaive")] }]);
+    expect(labels(result.removes, "feature")).toEqual([]);
+    expect(result.build.classes[0].origin.choices).toEqual(fighter.origin.choices);
+    expect(result.build.training).toEqual(five.build.training);
+    // A class lowered below an award loses its answer's mastery mark with it.
+    const marked = { ...fighter.origin, choices: [...fighter.origin.choices ?? [], answer("weapon-mastery-4", "Longbow")], applied: ["mastery.weapon-mastery-1", "mastery.weapon-mastery-4"] };
+    expect(answersThroughLevel(marked, fighterClass, 3).applied).toEqual(["mastery.weapon-mastery-1"]);
   });
 });

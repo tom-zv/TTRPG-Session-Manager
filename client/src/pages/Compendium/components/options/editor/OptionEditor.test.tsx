@@ -11,7 +11,7 @@ import { renderWithProviders, testCampaign, testUser } from "src/test/render.js"
 import { useCompendiumUrl } from "../../../hooks/useCompendiumUrl.js";
 import { PcCatalogAdapterContext, type PcCatalogLifecycle } from "../../pcSheet/catalogAdapter.js";
 import { OptionLibrary } from "../../pcSheet/features/OptionLibrary.js";
-import { CATALOG_IDS, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../../pcSheet/testSupport/catalogFixtures.js";
+import { CATALOG_IDS, catalogOptions, createFakeCatalog, spellSummary, type FakeCatalogOptions } from "../../pcSheet/testSupport/catalogFixtures.js";
 import { runeWarden } from "./model/optionDraft.fixtures.js";
 import { dropOptionSlot } from "./optionDraftStore.js";
 
@@ -128,6 +128,68 @@ describe("Option editor", () => {
     }]);
   });
 
+  test("only classes, subclasses and feats offer mastery, and typed kinds use the imported weapon keys", async () => {
+    const { user, catalog } = await open("/compendium?option=new");
+    const kind = group("Identity").getByRole("combobox", { name: "Kind" });
+    const mastery = () => within(pick("Add a choice")).queryByRole("option", { name: "Weapon mastery" });
+    for (const value of ["species", "classFeature"]) {
+      await user.selectOptions(kind, value);
+      expect(mastery()).toBeNull();
+    }
+    for (const value of ["class", "subclass", "feat"]) {
+      await user.selectOptions(kind, value);
+      expect(mastery()).toBeInTheDocument();
+    }
+    await user.type(field("Name"), "Blade lore");
+    await user.type(field("Section 1 text"), "Choose weapons.");
+    await user.selectOptions(pick("Add a choice"), "Weapon mastery");
+    await user.type(field("Add a value for Weapon mastery"), "Longsword{Enter}Hand Crossbow{Enter}");
+    await retype(user, field("Weapon mastery picks"), "2");
+    await retype(user, field("Weapon mastery level"), "4");
+    await retype(user, field("Choice name"), "Weapons of choice");
+    await save(user);
+    expect(catalog.calls.creates[0]?.choices).toEqual([{
+      key: "weapon-mastery", kind: "proficiency", mastery: true, label: "Weapons of choice", count: 2, level: 4,
+      values: [{ label: "Longsword", value: "weapon:longsword" }, { label: "Hand Crossbow", value: "weapon:hand-crossbow" }],
+    }]);
+  });
+
+  test("a feature starts with its first die even if entered late, and keeps it until the next change", async () => {
+    const { user, catalog } = await open("/compendium?option=new");
+    await user.selectOptions(group("Identity").getByRole("combobox", { name: "Kind" }), "subclassFeature");
+    await user.type(field("Name"), "Strike");
+    await user.type(field("Section 1 text"), "Roll extra dice.");
+    await retype(user, field("Dice by class level, level 3"), "1d6");
+    await retype(user, field("Dice by class level, level 5"), "2d6");
+    await save(user);
+    expect(catalog.calls.creates[0]?.metadata?.featureDice).toEqual([
+      ...Array(4).fill({ count: 1, faces: 6 }), { count: 2, faces: 6 },
+    ]);
+  });
+
+  test("a stored scale on another kind can be emptied and a book preview filters before truncating", async () => {
+    const authoring: PcCatalogOptionAuthoring = {
+      ...runeWarden(), kind: "subclass", metadata: { featureDice: [{ count: 20, faces: 20 }] },
+      choices: [
+        { key: "trained", kind: "proficiency", mastery: true, label: "Blades", count: 1, values: [{ label: "Longsword", value: "weapon:longsword" }] },
+        { key: "book", kind: "spell", destination: "book", label: "Savant", level: 3, count: 1,
+          filter: { classes: ["Wizard"], levels: [1, 2], schools: ["abjuration"] } },
+      ],
+    };
+    const spells = [
+      ...Array.from({ length: 6 }, (_, i) => spellSummary(i + 1, "Other " + i, 1, ["Wizard"])),
+      spellSummary(7, "Shield", 1, ["Wizard"], { school: "abjuration" }),
+    ];
+    const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, { spells }, authoring);
+    expect(group("Savant").getByRole("status")).toHaveTextContent(/^Matches Shield\.$/);
+    expect(field("Add a value for Blades")).toBeVisible();
+    const first = field("Dice by class level, level 1");
+    expect(first).toHaveValue("20d20");
+    await retype(user, first, "");
+    await save(user);
+    expect(catalog.calls.updates[0]?.input).toEqual({ ...authoring, metadata: {} });
+  });
+
   test("a pasted table with 21 values is refused with a message and changes nothing", async () => {
     const { user } = await open(`/compendium?option=${WARDEN}&edit=1`);
     const table = group("Cantrips");
@@ -236,6 +298,22 @@ describe("Option editor", () => {
     expect(screen.getByRole("list", { name: "Issues" })).toHaveTextContent("Choice Variant: Supply enough distinct options");
     expect(group("Variant").getByRole("textbox", { name: "Choice name" })).toHaveFocus();
     expect(catalog.calls.updates).toEqual([]);
+  });
+
+  test.each([
+    ["metadata.featureDice.1.faces", "Dice by class level, level 2"],
+    ["choices.0.values.0.value", "Value for Blades 1"],
+  ])("a refusal at %s focuses the affected field", async (path, label) => {
+    const { user } = await open(`/compendium?option=${WARDEN}&edit=1`, {
+      answer: () => ({ kind: "invalid", issues: [{ path, message: "Check this value." }] }),
+    }, {
+      ...runeWarden(), metadata: { featureDice: [{ count: 1, faces: 6 }, { count: 2, faces: 6 }] },
+      choices: [{ key: "mastery", kind: "proficiency", mastery: true, label: "Blades", count: 1,
+        values: [{ label: "Longsword", value: "weapon:longsword" }] }],
+    });
+    await retype(user, field("Section 1 text"), "Updated rules.");
+    await save(user);
+    await waitFor(() => expect(field(label)).toHaveFocus());
   });
 
   test("a server refusal keeps the draft and points at the row it names, past blank ones", async () => {

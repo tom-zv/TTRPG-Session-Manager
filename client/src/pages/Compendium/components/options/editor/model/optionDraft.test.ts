@@ -33,6 +33,7 @@ describe("option draft", () => {
       ] },
     ];
     for (const input of inputs) {
+      expect(draftToInput(inputToDraft(input))).toStrictEqual(input);
       const state = reduce(createSheetDraftState(draftOf(input)), { type: "commit", patch: { name: "Renamed" } });
       const edited = { ...input, name: "Renamed" };
       expect(validatePcCatalogOption(knownInput(state.draft))).toEqual({ ok: true, value: edited });

@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClass, PcClassId, PcFeatureChoice, PcFeatureId, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcAttunementLimit } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcFeatureDice, pcFeatureDiceMark } from "shared/domain/encounters/dnd5e/pcFeatureDice.js";
 import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
-import { emptyCaster } from "../testSupport/fixtures.js";
+import { emptyCaster, reprojectSheet } from "../testSupport/fixtures.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
 import { pcWithReleasedLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { openDecisions } from "../build/buildStatus.js";
@@ -728,4 +729,137 @@ describe("a held substitute is read again as answered, and only as saved (catalo
     expect(open(second.nodes)).toHaveLength(1);
     expect(second.requests.flatMap(request => request.keys)).not.toContain(`${trades.id}:training:choice.instead.tool:leatherworker-s-tools`);
   });
+});
+
+// catalog-effects-gaps 04-R1: Features → Add with the default "Its own class" names no class. A feature with dice by class
+// level follows the one class holding its parent, as costs and counters do, so its dice read that class's level.
+describe("a feature with dice added with its own class follows the sole class of its parent (catalog-effects-gaps 04-R1)", () => {
+  const ROGUE = "rogue" as PcClassId;
+  const OTHER = "second" as PcClassId;
+  const rogueOption = { id: 1960, kind: "class" as const, name: "Rogue", source: "XPHB", origin: "imported" as const };
+  const sneakDice = Array.from({ length: 20 }, (_, index) => ({ count: Math.ceil((index + 1) / 2), faces: 6 as const }));
+  const sneak: PcCatalogOptionDetail = {
+    id: 1961, kind: "classFeature", name: "Sneak Attack", source: "XPHB", origin: "imported", level: 1, sections: [{ text: "Extra damage." }],
+    parent: rogueOption, metadata: { featureDice: sneakDice }, choices: [], references: [],
+  };
+  const catalog = { options: new Map([[sneak.id, sneak]]), failed: new Set<number>() };
+  const rogueClass = (id: PcClassId, level: number): PcClass => ({ id, origin: { name: "Rogue", catalogId: rogueOption.id, choices: [] }, level, hitDie: 8 });
+  const rogues = (...classes: PcClass[]): PcBuild => ({ ...emptyCaster.build, startingClassId: classes[0].id, classes,
+    levels: classes.flatMap(entry => Array.from({ length: entry.level }, () => ({ classId: entry.id, spells: [] }))).map((entry, index) => ({ ...entry, level: index + 1 })) });
+  const featureId = "feature-sneak" as PcFeatureId;
+  /** The Add form's preview: the stored sheet, the feature appended as the form makes it, and its item. */
+  const add = (stored: PcBuild, classId?: PcClassId) => {
+    const feature = { id: featureId, name: sneak.name, category: "class" as const, level: 1, source: { name: sneak.name, book: sneak.source, catalogId: sneak.id },
+      choices: [], paragraphs: [], ...(classId ? { classId } : {}) };
+    const preview = previewAcquire({ build: { ...stored, features: [...stored.features, feature] }, entity: emptyCaster.entity, stored },
+      [{ optionId: sneak.id, featureId, answered: true, ...(classId ? { classId } : {}) }], { ticks: {}, choices: {} }, catalog);
+    const added = preview.build.features.find(entry => entry.id === featureId)!;
+    return { preview, added, dice: pcFeatureDice(added, preview.build.classes) };
+  };
+
+  test("Rogue 5 without Sneak Attack: the default add links the Rogue, keeps the dice mark and reads 3d6", () => {
+    const { preview, added, dice } = add(rogues(rogueClass(ROGUE, 5)));
+    expect(preview.invalid).toBe(false);
+    expect(added.classId).toBe(ROGUE);
+    expect(added.source.applied).toEqual([pcFeatureDiceMark(sneakDice)]);
+    expect(dice).toEqual({ count: 3, faces: 6 });
+  });
+
+  test("two classes holding the Rogue: the default add stays unlinked and reads no dice; an explicit class holds and reads its level", () => {
+    const both = rogues(rogueClass(ROGUE, 5), rogueClass(OTHER, 2));
+    const ambiguous = add(both);
+    expect(ambiguous.added.classId).toBeUndefined();
+    expect(ambiguous.added.source.applied).toEqual([pcFeatureDiceMark(sneakDice)]);
+    expect(ambiguous.dice).toBeUndefined();
+    const explicit = add(both, OTHER);
+    expect(explicit.added.classId).toBe(OTHER);
+    expect(explicit.dice).toEqual({ count: 1, faces: 6 });
+  });
+});
+
+test.each([
+  { level: 5, explicit: false, uses: 1 },
+  { level: 17, explicit: true, uses: 2 },
+])("Action Surge previews the applied pool at Fighter $level (explicit link: $explicit)", ({ level, explicit, uses }) => {
+  const fighter = "fighter" as PcClassId;
+  const featureId = "surge" as PcFeatureId;
+  const option: PcCatalogOptionDetail = {
+    id: 1971, kind: "classFeature", name: "Action Surge", source: "XPHB", origin: "imported", level: 2,
+    parent: { id: 1970, kind: "class", name: "Fighter", source: "XPHB", origin: "imported" },
+    sections: [], choices: [], references: [], metadata: { resources: [{
+      key: "action-surge", label: "Action Surge", recovery: [{ on: "short", kind: "all" }, { on: "long", kind: "all" }],
+      capacity: { kind: "table", by: "classLevel", table: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2] },
+    }] },
+  };
+  const stored: PcBuild = {
+    ...emptyCaster.build, startingClassId: fighter,
+    classes: [{ id: fighter, origin: explicit ? { name: "Fighter" } : { name: "Fighter", catalogId: 1970, choices: [] }, level, hitDie: 10 }],
+    levels: Array.from({ length: level }, (_, index) => ({ level: index + 1, classId: fighter, spells: [] })),
+  };
+  const link = explicit ? { classId: fighter } : {};
+  const feature = { id: featureId, name: option.name, category: "class" as const, level: 2, ...link,
+    source: { name: option.name, catalogId: option.id }, choices: [], paragraphs: [] };
+  const result = previewAcquire({ stored, build: { ...stored, features: [feature] }, entity: emptyCaster.entity },
+    [{ optionId: option.id, featureId, answered: true, ...link }], { ticks: {}, choices: {} },
+    { options: new Map([[option.id, option]]), failed: new Set() });
+  const pool = reprojectSheet(emptyCaster, { build: result.build }).calculated.pools.find(entry => entry.label === option.name);
+  expect(pool?.capacity).toBe(uses);
+  expect(result.nodes[0].lines.find(view => view.line.apply?.kind === "pool")?.detail)
+    .toBe(`${uses} ${uses === 1 ? "use" : "uses"} · Fighter level table`);
+});
+
+// X8 (07-R1): a granted pool feature in a nested preview, added with "Its own class" (no class on the item), previews the
+// count its owning class gives, as the applied pool holds it: `capacityText` falls back to `pcOwningClassId`.
+test("a nested granted pool previews the applied count through its owning class", () => {
+  const fighter = "fighter" as PcClassId;
+  const parent = { id: 1970, kind: "class" as const, name: "Fighter", source: "XPHB", origin: "imported" as const };
+  const surge: PcCatalogOptionDetail = {
+    id: 1971, kind: "classFeature", name: "Action Surge", source: "XPHB", origin: "imported", level: 2, parent,
+    sections: [], choices: [], references: [], metadata: { resources: [{
+      key: "action-surge", label: "Action Surge", recovery: [{ on: "short", kind: "all" }, { on: "long", kind: "all" }],
+      capacity: { kind: "table", by: "classLevel", table: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2] },
+    }] },
+  };
+  const tactics: PcCatalogOptionDetail = {
+    id: 1972, kind: "classFeature", name: "Battle Tactics", source: "HB", origin: "homebrew", level: 2, parent,
+    sections: [{ text: "You gain Action Surge." }], choices: [], metadata: {},
+    references: [{ relation: "feature", option: { id: surge.id, kind: surge.kind, name: surge.name, source: surge.source, origin: surge.origin } }],
+  };
+  const stored: PcBuild = {
+    ...emptyCaster.build, startingClassId: fighter,
+    classes: [{ id: fighter, origin: { name: "Fighter", catalogId: 1970, choices: [] }, level: 17, hitDie: 10 }],
+    levels: Array.from({ length: 17 }, (_, index) => ({ level: index + 1, classId: fighter, spells: [] })),
+  };
+  const result = previewAcquire({ stored, build: stored, entity: emptyCaster.entity }, [{ optionId: tactics.id }], { ticks: {}, choices: {} },
+    { options: new Map([[surge.id, surge], [tactics.id, tactics]]), failed: new Set() });
+  const nested = result.nodes.find(node => node.option.id === surge.id);
+  expect(nested?.depth).toBe(1);
+  const pool = reprojectSheet(emptyCaster, { build: result.build }).calculated.pools.find(entry => entry.label === surge.name);
+  expect(pool?.capacity).toBe(2);
+  expect(nested?.lines.find(view => view.line.apply?.kind === "pool")?.detail).toBe("2 uses · Fighter level table");
+});
+
+// 09-R3: a feat's weapon mastery award held in part is asked again with its held pick, held or edited (Features → Edit
+// choices), and the next pick sends the whole answer.
+test.each([false, true])("a feat's partial mastery award keeps its held pick as its draft (editing %s)", editing => {
+  const kinds = ["Maul", "Glaive", "Handaxe"].map(label => ({ label, value: `weapon:${label.toLowerCase()}` }));
+  const award: PcCatalogChoice = { kind: "proficiency", mastery: true, key: "weapon-mastery", label: "Weapon Mastery", count: 2, values: kinds };
+  const bladesmith: PcCatalogOptionDetail = { id: 1980, kind: "feat", name: "Bladesmith", source: "HB", origin: "homebrew", sections: [], metadata: {}, references: [], choices: [award] };
+  const featureId = "feature-bladesmith" as PcFeatureId;
+  const build: PcBuild = { ...emptyCaster.build, features: [{
+    id: featureId, name: "Bladesmith", source: { name: "Bladesmith", catalogId: bladesmith.id }, category: "feat", acquiredAtLevel: 1,
+    choices: [{ key: "weapon-mastery", selections: [{ key: "weapon:maul", label: "Maul" }] }], paragraphs: [],
+  }] };
+  const catalog = { options: new Map([[bladesmith.id, bladesmith]]), failed: new Set<number>() };
+  const item = { optionId: bladesmith.id, featureId, ...(editing ? { editing: true } : {}) };
+  const id = acquireItemId(item);
+  const held = previewAcquire({ build, entity: emptyCaster.entity, previous: build }, [item], { ticks: {}, choices: {} }, catalog);
+  const node = held.nodes.find(entry => entry.id === id)!;
+  expect(node.reached.map(choice => choice.key)).toEqual(["weapon-mastery"]);
+  expect(node.drafts["weapon-mastery"]?.picks).toEqual([{ key: "weapon:maul", label: "Maul" }]);
+  const picks = [{ key: "weapon:maul", label: "Maul" }, { key: "weapon:glaive", label: "Glaive" }];
+  const finished = previewAcquire({ build, entity: emptyCaster.entity, previous: build }, [item],
+    { ticks: {}, choices: { [id]: { "weapon-mastery": { picks, dirty: true } } } }, catalog);
+  expect(finished.build.features[0].choices).toEqual([{ key: "weapon-mastery", selections: picks }]);
+  expect(finished.build.training).toEqual(build.training);
 });

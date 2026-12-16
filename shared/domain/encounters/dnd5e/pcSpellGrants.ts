@@ -1,12 +1,22 @@
-import type { PcCatalogBranch, PcCatalogSpellGrant, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogBranch, PcCatalogChoice, PcCatalogSpellGrant, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type {
-  PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellId,
+  PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellId, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import { classCasting } from "./pcClassRules.js";
 
 export type PcGrantSpell = Extract<PcBuildPatch, { kind: "spell" }>["spell"];
 type Grant = Pick<PcCatalogSuggestion, "spellGrant" | "level" | "mode">;
+
+export type PcBookChoice = Extract<PcCatalogChoice, { kind: "spell" }> & { destination: "book"; level: number };
+export const isPcBookChoice = (choice: PcCatalogChoice | undefined): choice is PcBookChoice =>
+  choice?.kind === "spell" && choice.destination === "book" && choice.level !== undefined;
+
+/** A late answer uses the class's own slots at the award, even on a multiclass character. */
+export function pcBookRankFits(entry: PcClass, choice: PcBookChoice, rank: number): boolean {
+  const casting = classCasting({ ...entry, level: choice.level });
+  return entry.level >= choice.level && !!casting.book && rank >= 1 && rank <= casting.maxSpellLevel;
+}
 
 // Keep even a 128-character owner ID and arbitrary group/choice labels within local ID and mark limits.
 export function pcSpellKey(...parts: unknown[]): string {
@@ -39,6 +49,15 @@ export function pcSpellMarks(origin: PcOrigin | undefined) {
     const [line, basis, gate, choice, branch, ...parts] = mark.slice(prefix.length).split(".");
     return [{ mark, line, classLevel: basis === "c", level: Number(gate), choice, branch, id: parts.join(".") as PcSpellId }];
   });
+}
+
+/** An independent copy on the very same list never answers the school question. */
+export function pcBookChoiceOwns(
+  marks: ReturnType<typeof pcSpellMarks>, sources: readonly PcSpellSource[], choice: string, spellId: number,
+): boolean {
+  const key = pcSpellKey(choice);
+  return marks.some(mark => mark.line === "book" && mark.choice === key
+    && sources.some(source => source.spells.some(spell => spell.id === mark.id && spell.spellId === spellId)));
 }
 
 export function pcFixedSpell(entry: PcClass, spell: PcSpell): boolean {

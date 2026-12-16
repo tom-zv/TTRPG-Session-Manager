@@ -9,6 +9,7 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { pcAsideOf, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
@@ -157,6 +158,8 @@ function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
     seen.add(catalogId);
   }
   const scope = { ...links, vitalGroups };
+  // The local book copy is a second route to the same catalog link as its subclass answer.
+  const awards = new Set(build.classes.flatMap(entry => pcSpellMarks(entry.subclass).filter(mark => mark.line === "book").map(mark => mark.id)));
   return {
     ...build,
     classes: build.classes.map(entry => ({
@@ -168,7 +171,15 @@ function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
       ...feature, source: redactOrigin(feature.source, scope),
       choices: feature.choices.map(choice => ({ ...choice, selections: choice.selections.map(selection => redactSelection(selection, scope)) })),
     })),
-    spellSources: build.spellSources.map(source => ({ ...source, origin: redactOrigin(source.origin, scope) })),
+    spellSources: build.spellSources.map(source => ({
+      ...source, origin: redactOrigin(source.origin, scope),
+      spells: source.spells.map(spell => {
+        if (!awards.has(spell.id) || spell.spellId === undefined || scope.spells.has(spell.spellId)) return spell;
+        const copy = { ...spell };
+        delete copy.spellId;
+        return copy;
+      }),
+    })),
     pools: build.pools.map(pool => ({ ...pool, source: redactOrigin(pool.source, scope) })),
   };
 }

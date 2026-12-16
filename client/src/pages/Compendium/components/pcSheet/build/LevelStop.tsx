@@ -1,8 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { isPcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { usePcSheetAdapter } from "../adapter.js";
+import { usePcCatalogAdapter } from "../catalogAdapter.js";
+import { acquireItemId } from "../features/acquireDraft.js";
+import { StopSpellPicksContext, type StopSpellPicks } from "../features/choosers/ChoiceChooser.js";
 import { initialLevelUp, LevelUpBody, type LevelUpState } from "../host/LevelUpBody.js";
+import { classSpellAdditions } from "./classSpells.js";
 
 /**
  * A Level stop's answers while it is open, by entity id (design §4.1). They outlive the view, so closing
@@ -17,6 +22,32 @@ function keptAnswers(entityId: number, build: PcBuild): LevelUpState | null {
   if (kept && kept.startLevel === pcTotalLevel(build)) return kept;
   levelAnswers.delete(entityId);
   return null;
+}
+
+/**
+ * The spells the stop's answers take (design §6): the class's ordinary picks, and a school's free book picks, which are the
+ * answers to a subclass's book choice. Each chooser leaves out the other's. Only the answers Confirm would send count (09-R1):
+ * the ordinary picks of the class that takes the level, and the book answers of that class's subclass. Drafts kept for a class
+ * or subclass the player switched away from stay in the state, unreserved, until the player switches back.
+ */
+function useStopSpellPicks(state: LevelUpState, build: PcBuild): StopSpellPicks {
+  const catalog = usePcCatalogAdapter();
+  const classId = state.newClass?.id ?? state.classId;
+  const subclassId = state.newClass ? undefined : state.subclass?.catalogId ?? build.classes.find(entry => entry.id === classId)?.subclass?.catalogId;
+  // A book choice is a subclass's own, so it is answered on the requested subclass node, never a nested one.
+  const subclassItem = classId !== undefined && subclassId !== undefined ? acquireItemId({ optionId: subclassId, classId }) : undefined;
+  const ids = useMemo(() => subclassId === undefined ? [] : [subclassId], [subclassId]);
+  const options = catalog?.useDetails(ids).options;
+  return useMemo(() => {
+    const option = subclassId === undefined ? undefined : options?.get(subclassId);
+    const drafts = subclassItem === undefined ? {} : state.answers.choices[subclassItem] ?? {};
+    const picks = classId === undefined ? undefined : state.spells?.[classId];
+    return {
+      ordinary: picks ? classSpellAdditions(picks).flatMap(pick => pick.spellId ?? []) : [],
+      free: Object.entries(drafts).flatMap(([key, draft]) => isPcBookChoice(option?.choices.find(choice => choice.key === key))
+        ? draft.picks.flatMap(pick => pick.spellId ?? []) : []),
+    };
+  }, [state.spells, state.answers.choices, options, classId, subclassId, subclassItem]);
 }
 
 /**
@@ -52,6 +83,7 @@ export function LevelStop({ blocked, onPendingChange, earlierOrigin, onOrigin }:
   useEffect(() => {
     justCreated.delete(entityId);
   }, [entityId]);
+  const spellPicks = useStopSpellPicks(state, sheet.build);
   const update = (next: LevelUpState) => {
     levelAnswers.set(entityId, next);
     setState(next);
@@ -63,6 +95,8 @@ export function LevelStop({ blocked, onPendingChange, earlierOrigin, onOrigin }:
     setState(initialLevelUp(current.build, current.entity.hp));
   };
   return (
-    <LevelUpBody earlierOrigin={earlierOrigin} onOrigin={onOrigin} state={state} onState={update} onDone={drop} onCancel={drop} blocked={blocked} onPendingChange={onPendingChange} startWithClassPicker={startWithClassPicker} />
+    <StopSpellPicksContext.Provider value={spellPicks}>
+      <LevelUpBody earlierOrigin={earlierOrigin} onOrigin={onOrigin} state={state} onState={update} onDone={drop} onCancel={drop} blocked={blocked} onPendingChange={onPendingChange} startWithClassPicker={startWithClassPicker} />
+    </StopSpellPicksContext.Provider>
   );
 }

@@ -6,10 +6,12 @@ import type {
   PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcPoolId, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { PC_SPELL_MARK, PC_SPELL_POOL, pcFixedSpell, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
+import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcFixedSpell, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { pcVitalEffects } from "./pcVitals.js";
+import { PC_FEATURE_DICE_MARK, pcFeatureDiceMark } from "./pcFeatureDice.js";
+import { isPcMasteryChoice, PC_MASTERY_MARK } from "./pcMastery.js";
 import {
   calculatePcSheet, initialPcPlayState, PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_LIMITS, PC_SKILL_ABILITIES, pcEffectMark, pcWalkingMark,
 } from "./pcSheet.js";
@@ -349,9 +351,12 @@ export function pcAcquireOwner(option: PcCatalogOptionDetail, { build, classId, 
 const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
   owner?.startsWith("feature:") ? build.features.find(feature => `feature:${feature.id}` === owner) : undefined;
 
-/** Costs, counters and per-class-level maximum HP count only toward one class, so they need an unambiguous owner. */
+/**
+ * Costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04) count only
+ * toward one class, so they need an unambiguous owner.
+ */
 const followsOneClass = ({ metadata }: PcCatalogOptionDetail) =>
-  !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class";
+  !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length;
 
 /** The class a class option belongs to: the one named, else the one that links its parent. */
 function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcClass | undefined {
@@ -365,9 +370,9 @@ function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId 
 }
 
 /**
- * The class a class option with costs, counters or maximum HP per class level follows when the player names none ("Its own
- * class"): the one class that holds its parent, so its costs reach that class's pools (13-F001) and its HP counts that
- * class's levels (catalog-vitals 02). An ambiguous owner, or an option with nothing to link, names none.
+ * The class a class option with costs, counters, maximum HP per class level or dice by class level follows when the player
+ * names none ("Its own class"): the one class that holds its parent, so its costs reach that class's pools (13-F001), its
+ * HP counts that class's levels (catalog-vitals 02) and its dice read that class's level (catalog-effects-gaps 04). An ambiguous owner, or an option with nothing to link, names none.
  */
 export function pcOwningClassId(option: PcCatalogOptionDetail, build: PcBuild): PcClassId | undefined {
   if (!followsOneClass(option)) return undefined;
@@ -442,6 +447,8 @@ export function pcFeatureChoiceAnswered(build: PcBuild, option: PcCatalogOptionD
     return pcTypedAnswer(choice.training.kind, texts, choice.training.count).entries.length >= choice.training.count;
   }
   if (choice.kind === "spell") return stored.selections.length >= choice.count;
+  // A weapon mastery award, as its plan judges it: by the distinct offered kinds it holds (09-R3).
+  if (isPcMasteryChoice(choice)) return new Set(stored.selections.map(pick => pick.key).filter(key => choice.values.some(value => value.value === key))).size >= choice.count;
   if (!isCastingAbilityChoice(choice)) return true;
   return !build.spellSources.some(source => ownSource(option, `feature:${feature.id}`)(source) && source.ability === undefined);
 }
@@ -550,6 +557,7 @@ function withPicksAsGrants(build: PcBuild, ref: PcOriginRef, picks: readonly PcP
 /** Whether the option's spells belong to its class's own spell source. */
 function castsWithClass(option: PcCatalogOptionDetail, entry: PcClass | undefined): entry is PcClass {
   if (!entry || !CLASS_KINDS.includes(option.kind)) return false;
+  if (option.choices.some(isPcBookChoice)) return true;
   const { spellcasting } = option.metadata;
   const block = option.kind === "class" ? "spellcasting" : option.kind === "subclass" ? "subclassSpellcasting" : undefined;
   return isCaster(block && !hasRules(entry, block, spellcasting) && (spellcasting || block === "spellcasting") ? withRules(entry, block, spellcasting) : entry);
@@ -563,7 +571,7 @@ const ownSource = (option: PcCatalogOptionDetail, owner: PcOriginRef | undefined
  * The spell sources that hold a class's own spells. Without a linked one, that is the source made
  * before class links existed or left by a removed class, which is linked once the plan is applied.
  */
-function classSources(build: PcBuild, entry: PcClass): PcSpellSource[] {
+export function pcClassSpellSources(build: PcBuild, entry: PcClass): PcSpellSource[] {
   const linked = build.spellSources.filter(source => source.classId === entry.id && !source.featureId);
   if (linked.length > 0) return linked;
   const unlinked = build.spellSources.find(({ classId, featureId, origin }) => classId === undefined && featureId === undefined
@@ -1174,7 +1182,7 @@ export function pcAsideOf(mark: string): { key: string; id: number } | undefined
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
   || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
-  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK);
+  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
 export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;
@@ -1304,12 +1312,13 @@ export function pcWithCarriedRanks(
  * each goes with its owner. A speed equal to the walking speed is accepted by its own line; its mark stays only while
  * the option still grants that speed with that restriction. Its vitals (catalog-vitals 02) are automatic too: maximum HP
  * `effect.hp=<by>:<n>`, each armor formula by ID `effect.armor=<id>`, an additive `effect.armorBonus=<when>:<n>` and a
- * species' `effect.size=<size>@<level>,…`. A refresh that drops one drops its mark.
+ * species' `effect.size=<size>@<level>,…`. A feature's dice by class level are `effect.dice=` (`pcFeatureDice.ts`). A refresh that
+ * drops one drops its mark.
  */
 export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
-  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds, hitPointBonus, armorFormulas, armorBonus, sizeByLevel } = option.metadata;
+  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds, hitPointBonus, armorFormulas, armorBonus, sizeByLevel, featureDice } = option.metadata;
   const walking = new Set((walkingSpeeds ?? []).map(pcWalkingMark));
-  const automatic = (["initiative", "jack", "hp", "armor", "armorBonus", "size"] as const).map(effect => pcEffectMark(effect, ""));
+  const automatic = [...(["initiative", "jack", "hp", "armor", "armorBonus", "size"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK];
   const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)));
   const applied = [
@@ -1319,6 +1328,7 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
     ...[...new Set((armorFormulas ?? []).map(entry => entry.id))].map(id => pcEffectMark("armor", id)),
     ...armorBonus ? [pcEffectMark("armorBonus", `${armorBonus.when}:${armorBonus.amount}`)] : [],
     ...sizeByLevel?.length ? [pcEffectMark("size", sizeByLevel.map(entry => `${entry.size}@${entry.level}`).join(","))] : [],
+    ...featureDice?.length ? [pcFeatureDiceMark(featureDice)] : [],
   ];
   if (applied.length === (origin.applied ?? []).length && applied.every((mark, index) => mark === origin.applied?.[index])) return origin;
   const next: T = { ...origin, applied };
@@ -1488,6 +1498,8 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
       const record = grant.line === "fixed" || grant.line === "level";
       const reached = grant.line === "level" || grant.level <= (grant.classLevel ? entry?.level ?? 0 : total);
       const fits = spell && reached
+        && (grant.line !== "book" || !before?.classes.some(old => old.id === classId && old.origin.catalogId !== entry?.origin.catalogId
+          && pcSpellMarks(old.subclass).some(mark => mark.id === grant.id)))
         && (!record || next.levels?.some(row => row.classId === classId && row.spells.includes(spell.spellId!)))
         && (grant.line !== "fixed" || (entry && pcFixedSpell(entry, spell)))
         && (!grant.branch || selections.some(answer => pcSpellKey(answer.key, answer.selections[0]?.key) === grant.branch))
@@ -2007,7 +2019,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   }
 
   const withClass = castsWithClass(option, entry);
-  const sources = withClass ? classSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
+  const sources = withClass ? pcClassSpellSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
   // Number repeated grants within a package before filtering by level, so reaching a
   // second copy cannot change the identity of one already held.
   const repeats = new Map<string, Set<string>>();
@@ -2046,7 +2058,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       ...(group?.branch ? { branch: group.branch } : {}), ...(ability ? { ability } : {}),
     };
     const line = spellLine(`${option.id}:spell:${detail}`, grant);
-    const present = marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
+    const present = spell.choice && spell.spellId !== undefined && isPcBookChoice(pcChoiceDefinition(option, spell.choice))
+      ? pcBookChoiceOwns(marks, sources, spell.choice, spell.spellId)
+      : marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
       || (!offer.spellGrant && sources.some(source => source.spells.some(known =>
         spell.spellId !== undefined && known.spellId !== undefined ? known.spellId === spell.spellId
           : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))));
@@ -2078,6 +2092,13 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       continue;
     }
     if (isCastingAbilityChoice(choice)) continue;
+    // A weapon mastery award (design §5) grants nothing: its picks are saved answers, checked by `pcMasteryIssue`, and
+    // never reach the training below. It stays open until it holds as many distinct offered kinds as it asks for.
+    if (isPcMasteryChoice(choice)) {
+      const kinds = new Set(selectionsOf(choice, selections).map(pick => pick.key).filter(key => choice.values.some(value => value.value === key)));
+      if (kinds.size < choice.count) add("training", `choice.${choice.key}`, choice.label, { unticked: "choice", level: choice.level });
+      continue;
+    }
     // A substitute is asked only when the character already had its primary grant before this option gave it.
     const primary = choice.kind === "proficiency" && choice.substituteFor ? substitutePrimary(option, choice.substituteFor) : undefined;
     // A replay of stored answers (`answered`) keeps a substitute already taken after its trigger goes (15-R3). One the
@@ -2432,7 +2453,7 @@ export function applyAcquireLines(
   const ensureSource = (): PcSpellSourceId => {
     const entry = classEntry();
     const withClass = castsWithClass(option, entry);
-    const [existing] = withClass ? classSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
+    const [existing] = withClass ? pcClassSpellSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
     if (existing) {
       if (withClass && existing.classId === undefined) {
         build = { ...build, spellSources: replaceWhere(build.spellSources, source => source === existing, source => ({ ...source, classId })) };
@@ -2442,9 +2463,10 @@ export function applyAcquireLines(
     const id = data.newId("source") as PcSpellSourceId;
     const ability = withClass ? undefined : castingAbility(option, spellAnswers, castingChoice);
     const featureId = withClass ? undefined : ownerFeature(build, owner)?.id;
-    // A class feature's spells go to the class's source, which is named after the class. The class's marks and answers
+    // Class features and school awards use the class's source. The class's marks and answers
     // stay on the class alone: a copy here would be read past the class's redaction (10cut-A2).
-    const origin = withClass && !isPcOriginKind(option.kind) ? { ...entry.origin, applied: undefined, choices: undefined } : pcCatalogOrigin(option);
+    const origin = withClass && (!isPcOriginKind(option.kind) || option.choices.some(isPcBookChoice))
+      ? { ...entry.origin, applied: undefined, choices: undefined } : pcCatalogOrigin(option);
     build = { ...build, spellSources: [...build.spellSources, {
       id, origin, ...(withClass ? { classId } : {}), ...(featureId ? { featureId } : {}), ...(ability ? { ability } : {}), spells: [],
     }] };
@@ -2564,8 +2586,10 @@ export function applyAcquireLines(
         const source = build.spellSources.find(entry => entry.id === sourceId);
         const entry = classEntry();
         if (!owner || !source) break;
-        const line = spellLine(key, apply.spell);
-        const added = grantedSpell({ ...spell, id: data.newId("spell") as PcSpellId }, apply.spell, source, entry);
+        const book = apply.spell.choice && isPcBookChoice(pcChoiceDefinition(option, apply.spell.choice));
+        const line = book ? "book" : spellLine(key, apply.spell);
+        const copy = { ...spell, id: data.newId("spell") as PcSpellId };
+        const added: PcSpell = book ? { ...copy, availability: "preparable", inSpellbook: true } : grantedSpell(copy, apply.spell, source, entry);
         const pool = pcSpellPool(owner, pcCatalogOrigin(option), added, line, apply.spell);
         if (pool) {
           build = pcWithSpellPool(build, pool);
@@ -2574,7 +2598,9 @@ export function applyAcquireLines(
         const basis = apply.spell.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
         const mark = pcSpellMark(added.id, line, apply.spell.level, basis, apply.spell.choice, apply.spell.branch);
         build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...origin.applied ?? [], mark] }));
-        build = { ...build, spellSources: replaceWhere(build.spellSources, entry => entry.id === sourceId, entry => ({ ...entry, spells: [...entry.spells, added] })) };
+        build = { ...build, spellSources: replaceWhere(build.spellSources, entry => entry.id === sourceId, entry => ({
+          ...entry, ...(book ? { ritualFromSpellbook: true } : {}), spells: [...entry.spells, added],
+        })) };
         break;
       }
       case "pool": {
@@ -2643,6 +2669,8 @@ export function applyAcquireLines(
     if (isPcBuildOriginRef(owner)) build = pcWithoutOriginAnswers(build, owner, displaced);
     else build = { ...build, features: replaceWhere(build.features, feature => `feature:${feature.id}` === owner,
       feature => ({ ...feature, choices: feature.choices.filter(keep) })) };
+  }
+  if (owner && (option.metadata.spellGroups?.length || option.choices.some(isPcBookChoice))) {
     build = pcReconcileSpellGrants(context.build, build);
   }
   return pcReconcileTraits(context.build, { build: linkCosts(context.build, withoutLostPoolLinks(context.build, build)), entity });
@@ -2699,6 +2727,13 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
     const spells = source.spells.map(spell => {
       const mark = marks.find(candidate => candidate.id === spell.id);
       if (!mark || mark.line === "level" || mark.line === "fixed") return spell;
+      if (mark.line === "book") {
+        const choice = option.choices.find(candidate => pcSpellKey(candidate.key) === mark.choice);
+        if (entry && isPcBookChoice(choice) && pcBookRankFits(entry, choice, spell.level)) {
+          retained.set(mark.mark, pcSpellMark(spell.id, "book", choice.level, "classLevel", choice.key));
+        }
+        return spell;
+      }
       const offer = offers.get(mark.line);
       if (!offer) return spell;
       const basis = offer.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");

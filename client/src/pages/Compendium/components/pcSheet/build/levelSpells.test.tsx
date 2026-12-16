@@ -2,7 +2,10 @@ import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { PcBuild, PcClassId, PcLevelRecord, PcSheet, PcSpell, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcClassId, PcFeatureChoice, PcLevelRecord, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { createFakeCatalog, spellSummary } from "../testSupport/catalogFixtures.js";
@@ -113,5 +116,288 @@ describe("the Level stop's save names the spells it picked", () => {
     expect(build.levels?.find(record => record.level === 2)?.spells).toEqual([803, 816]);
     // The earlier record is left as it was saved.
     expect(build.levels?.find(record => record.level === 1)?.spells).toEqual([]);
+  });
+});
+
+// catalog-effects-gaps 09 (design §6, 08's contract): a school Savant's free book picks at their own stop. They come from the
+// owning class's list (the Wizard's, or the Mage's for the WoW copy), in the school, up to the class's rank at the award, and
+// never a spell the book holds or another pick of the stop takes. They are sent as the subclass's answer with one line each,
+// and never as ordinary picks of the level's record.
+describe("a Diviner's Savant picks (09)", () => {
+  const WIZARD = "wizard" as PcClassId;
+  const BOOK = "wizard-book" as PcSpellSourceId;
+  const savant = (level: number, count: number, ranks: number, school: "divination" | "evocation" = "divination"): PcCatalogChoice => ({
+    kind: "spell", destination: "book", key: `savant-${level}`, label: school === "divination" ? "Divination Savant" : "Evocation Savant", level, count,
+    filter: { classes: ["Wizard"], schools: [school], levels: Array.from({ length: ranks }, (_, i) => i + 1) },
+  });
+  const base = (detail: Pick<PcCatalogOptionDetail, "id" | "kind" | "name"> & Partial<PcCatalogOptionDetail>): PcCatalogOptionDetail =>
+    ({ source: "XPHB", origin: "imported", revision: 1, sections: [{ text: `${detail.name}.` }], metadata: {}, choices: [], references: [], ...detail });
+  const casting: PcCatalogSpellcastingRules = { progression: "full", preparation: "prepared", ability: "int", bookByLevel: [6, 2, 2, 2, 2], countByLevel: [4, 5, 6, 7, 9] };
+  const wizard = base({ id: 970, kind: "class", name: "Wizard", metadata: { hitDie: { count: 1, faces: 6 }, spellcasting: casting, subclassEntryLevel: 3 } });
+  const diviner = base({ id: 971, kind: "subclass", name: "Diviner", level: 3, parent: { id: wizard.id, kind: "class", name: "Wizard", source: "XPHB", origin: "imported" },
+    choices: [savant(3, 2, 2), savant(5, 1, 3), savant(7, 1, 4)] });
+  const divination = { school: "divination" as const };
+  const SPELLS = [
+    spellSummary(901, "Comprehend Languages", 1, ["Wizard"], divination), spellSummary(902, "Detect Thoughts", 2, ["Wizard"], divination),
+    spellSummary(903, "Detect Magic", 1, ["Wizard"], divination), spellSummary(904, "Identify", 1, ["Wizard"], divination),
+    spellSummary(905, "Clairvoyance", 3, ["Wizard"], divination), spellSummary(906, "Magic Missile", 1, ["Wizard"]),
+    spellSummary(907, "Augury", 2, ["Cleric"], divination), spellSummary(908, "See Invisibility", 2, ["Wizard"], divination),
+    spellSummary(909, "Fireball", 3, ["Wizard"]), spellSummary(910, "Locate Object", 2, ["Wizard"], divination),
+    spellSummary(911, "Shield", 1, ["Wizard"], { school: "abjuration" }), spellSummary(912, "Counterspell", 3, ["Wizard"], { school: "abjuration" }),
+    spellSummary(913, "Tongues", 3, ["Wizard"], divination),
+  ];
+  // Augury is on no Wizard list; See Invisibility is, but the list read leaves it out here to show the list is read.
+  const LIST = [901, 902, 903, 904, 905, 906, 909, 910, 911, 912, 913];
+  const held = (id: number): PcSpell => {
+    const summary = SPELLS.find(entry => entry.id === id)!;
+    return { id: `spell-${id}` as PcSpellId, name: summary.name, source: "XPHB", spellId: id, level: summary.level, availability: "preparable", inSpellbook: true };
+  };
+
+  // The WoW Mage copies the Wizard; its Evoker reads the Mage's list. This one's first award names rank 3, which a
+  // Wizard 3 has not reached: the class's rank at the award caps it.
+  const mage = { ...wizard, id: 972, name: "Mage", source: "WoW" };
+  const evoker = base({ id: 973, kind: "subclass", name: "Evoker", source: "WoW", level: 3, parent: { id: mage.id, kind: "class", name: "Mage", source: "WoW", origin: "imported" },
+    choices: [savant(3, 2, 3, "evocation")] });
+  const MAGE_LIST = [906, 909, 914, 915];
+  const EVOCATIONS = [spellSummary(914, "Burning Hands", 1, ["Wizard"]), spellSummary(915, "Shatter", 2, ["Wizard"]), spellSummary(916, "Thunderwave", 1, ["Wizard"])];
+
+  /** Jonas: Wizard `level` · Diviner, with Detect Magic and Magic Missile in the book and `answers` on the subclass. */
+  function jonas(level: number, answers: PcFeatureChoice[] = [], [cls, sub]: [PcCatalogOptionDetail, PcCatalogOptionDetail | null] = [wizard, diviner]): PcSheet {
+    const sheet = realSheet("humanBard");
+    const build: PcBuild = {
+      ...sheet.build, startingClassId: WIZARD, features: [], pools: [],
+      classes: [{ id: WIZARD, origin: pcBuildOrigin(cls), ...(sub ? { subclass: { ...pcBuildOrigin(sub), choices: answers } } : {}), level, hitDie: 6, rules: { spellcasting: casting } }],
+      levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId: WIZARD, spells: [], hp: { method: "average" as const, value: 4 } })),
+      spellSources: [{ id: BOOK, origin: { name: cls.name, catalogId: cls.id }, classId: WIZARD, ability: "int", ritualFromSpellbook: true, spells: [held(903), held(906)] }],
+    };
+    return reprojectSheet(sheet, { build });
+  }
+  function renderJonas(sheet: PcSheet, options: Partial<RenderSheetOptions> = {}) {
+    const catalog = createFakeCatalog({ options: [wizard, diviner, mage, evoker], spells: [...SPELLS, ...EVOCATIONS],
+      spellLists: { [wizard.id]: [...LIST, 914, 916], [mage.id]: MAGE_LIST } });
+    return { ...renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet, ...options }), catalog };
+  }
+  const offered = (panel: ReturnType<typeof within>) => panel.getAllByRole("checkbox").map((box: HTMLElement) => box.getAttribute("aria-label") ?? box.closest("label")?.textContent);
+
+  test("the finished Level 3 stop asks one grouped question of two: the Wizard list's divinations of rank 1–2 the book lacks", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderJonas(jonas(3));
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await screen.findByRole("navigation", { name: "Build track" });
+    const stop = within(await finishedLevel(user, 3));
+    const savantRows = stop.getAllByRole("button", { name: /Divination Savant/ });
+    expect(savantRows).toHaveLength(1);
+    await user.click(savantRows[0]);
+    const panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    await panel.findByRole("checkbox", { name: /Comprehend Languages/ });
+    // Not Detect Magic (in the book), Shield (abjuration), Clairvoyance (rank 3), Augury or See Invisibility (off the list).
+    expect(offered(panel)).toEqual(["Comprehend Languages", "Identify", "Detect Thoughts", "Locate Object"]);
+    await user.click(panel.getByRole("checkbox", { name: "Comprehend Languages" }));
+    await user.click(panel.getByRole("checkbox", { name: "Detect Thoughts" }));
+    expect(savantRows[0]).toHaveAccessibleDescription(/Done Comprehend Languages, Detect Thoughts/);
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.acquire).toEqual([{
+      optionId: diviner.id, classId: WIZARD,
+      selections: [{ key: "savant-3", selections: [expect.objectContaining({ spellId: 901, label: "Comprehend Languages" }), expect.objectContaining({ spellId: 902, label: "Detect Thoughts" })] }],
+      keys: [`${diviner.id}:spell:choice.savant-3.901`, `${diviner.id}:spell:choice.savant-3.902`],
+    }]);
+    // Free picks are no ordinary picks of a level.
+    expect(save.build.levels?.flatMap(record => record.spells)).toEqual([]);
+  });
+
+  // 09-R2: a book made before class links has no classId; the server finds it by its origin and refuses a spell it holds.
+  test("a legacy book without a class link still keeps its spells out of the award, before any pick", async () => {
+    const user = userEvent.setup();
+    const sheet = jonas(3);
+    renderJonas(reprojectSheet(sheet, { build: { ...sheet.build, spellSources: sheet.build.spellSources.map(({ classId: _classId, ...source }) => source) } }));
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await screen.findByRole("navigation", { name: "Build track" });
+    const stop = within(await finishedLevel(user, 3));
+    await user.click(stop.getByRole("button", { name: /Divination Savant/ }));
+    const panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    await panel.findByRole("checkbox", { name: /Comprehend Languages/ });
+    expect(offered(panel)).toEqual(["Comprehend Languages", "Identify", "Detect Thoughts", "Locate Object"]);
+  });
+
+  test("a partial award reopens as one row with its held pick, is finished with the whole answer, and a refusal keeps the draft for a retry", async () => {
+    const user = userEvent.setup();
+    const stored = { key: "a", label: "Comprehend Languages", spellId: 901 };
+    const sheet = jonas(3, [{ key: "savant-3", selections: [stored] }]);
+    // As the server stores a held pick: its book row, marked on the subclass as this award's.
+    const partial = reprojectSheet(sheet, { build: { ...sheet.build,
+      classes: sheet.build.classes.map(entry => ({ ...entry, subclass: { ...entry.subclass!, applied: [pcSpellMark(held(901).id, "book", 3, "classLevel", "savant-3")] } })),
+      spellSources: sheet.build.spellSources.map(source => ({ ...source, spells: [...source.spells, held(901)] })) } });
+    let refuse = true;
+    const { recorder } = renderJonas(partial, { saveBuild: (change, current) => refuse
+      ? { kind: "invalid", issues: [{ path: "acquire.0.selections.0.selections.1.spellId", message: "The spell is not available for this class award." }] }
+      : { kind: "ok", sheet: reprojectSheet(current, { build: change.build }) } });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const nav = within(await screen.findByRole("navigation", { name: "Build track" }));
+    expect(nav.getByRole("button", { name: "Level 3" })).toHaveAccessibleDescription(/1 open/);
+    const stop = within(await finishedLevel(user, 3));
+    const savantRow = stop.getByRole("button", { name: /Divination Savant/ });
+    expect(savantRow).toHaveAccessibleDescription(/Comprehend Languages · 1 of 2/);
+    await user.click(savantRow);
+    const panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    // The held pick is this award's own: listed and pressed though the book holds it.
+    expect(await panel.findByRole("checkbox", { name: "Comprehend Languages" })).toBeChecked();
+    await user.click(panel.getByRole("checkbox", { name: "Detect Thoughts" }));
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const request = recorder.saves[0].acquire?.find(entry => entry.optionId === diviner.id);
+    // The whole answer goes, the held pick as stored; only the new pick has a line to confirm.
+    expect(request?.selections).toEqual([{ key: "savant-3", selections: [stored, expect.objectContaining({ spellId: 902 })] }]);
+    expect(request?.keys).toEqual([`${diviner.id}:spell:choice.savant-3.902`]);
+    expect(await stop.findByText("Diviner: The spell is not available for this class award.")).toBeVisible();
+    expect(stop.getByRole("button", { name: /Divination Savant/ })).toHaveAccessibleDescription(/Comprehend Languages, Detect Thoughts/);
+    refuse = false;
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(recorder.saves[1].acquire).toEqual(recorder.saves[0].acquire);
+  });
+
+  test("choosing Diviner at the open Level 3 stop asks its award there and sends it with the subclass", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderJonas(withGrantedLevel(jonas(2, [], [wizard, null]), 3), { run: (_command, current) => ({ kind: "ok", sheet: current }) });
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 3" }));
+    expect(stop.queryByRole("button", { name: /Divination Savant/ })).toBeNull();
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose Wizard subclass" }));
+    await user.click(await picker.findByRole("option", { name: /^Diviner\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Diviner" }));
+    await user.click(await stop.findByRole("button", { name: /Divination Savant/ }));
+    const panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    await panel.findByRole("checkbox", { name: "Comprehend Languages" });
+    expect(offered(panel)).toEqual(["Comprehend Languages", "Identify", "Detect Thoughts", "Locate Object"]);
+    await user.click(panel.getByRole("checkbox", { name: "Comprehend Languages" }));
+    await user.click(panel.getByRole("checkbox", { name: "Detect Thoughts" }));
+    await user.click(stop.getByRole("button", { name: "Confirm Level 3" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.classes[0].subclass?.catalogId).toBe(diviner.id);
+    expect(save.acquire?.find(request => request.optionId === diviner.id)).toMatchObject({
+      classId: WIZARD, selections: [{ key: "savant-3", selections: [expect.objectContaining({ spellId: 901 }), expect.objectContaining({ spellId: 902 })] }],
+      keys: expect.arrayContaining([`${diviner.id}:spell:choice.savant-3.901`, `${diviner.id}:spell:choice.savant-3.902`]),
+    });
+    expect(save.build.levels?.find(record => record.level === 3)?.spells).toEqual([]);
+  });
+
+  // 09-R1: only the answers Confirm sends reserve a spell. A cleared subclass's or another class's drafts stay for a switch back.
+  test("clearing the subclass or giving the level to another class frees its Savant picks for ordinary ones", async () => {
+    const user = userEvent.setup();
+    const MAGE = "mage" as PcClassId;
+    const sheet = jonas(2, [], [wizard, null]);
+    // A second caster with a book of its own, reading the same list. Its own entity: a stop's answers outlive the view.
+    const twoBooks = reprojectSheet(sheet, { entity: { ...sheet.entity, templateId: sheet.entity.templateId + 9001 }, build: { ...sheet.build,
+      classes: [...sheet.build.classes, { ...sheet.build.classes[0], id: MAGE, origin: pcBuildOrigin(mage), level: 2 }],
+      levels: [...sheet.build.levels ?? [], ...[3, 4].map(level => ({ level, classId: MAGE, spells: [], hp: { method: "average" as const, value: 4 } }))],
+      spellSources: [...sheet.build.spellSources, { ...sheet.build.spellSources[0], id: "mage-book" as PcSpellSourceId, origin: { name: mage.name, catalogId: mage.id }, classId: MAGE }] } });
+    const catalog = createFakeCatalog({ options: [wizard, diviner, mage, evoker], spells: [...SPELLS, ...EVOCATIONS], spellLists: { [wizard.id]: LIST, [mage.id]: LIST } });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>,
+      { sheet: withGrantedLevel(twoBooks, 5), run: (_command, current) => ({ kind: "ok", sheet: current }) });
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 5" }));
+    await user.click(stop.getByRole("radio", { name: "Wizard 2 → 3" }));
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose Wizard subclass" }));
+    await user.click(await picker.findByRole("option", { name: /^Diviner\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Diviner" }));
+    await user.click(await stop.findByRole("button", { name: /Divination Savant/ }));
+    const panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    await user.click(await panel.findByRole("checkbox", { name: "Detect Thoughts" }));
+    const bookOffers = async () => {
+      await user.click(stop.getByRole("button", { name: "Spells" }));
+      const ordinary = within(stop.getByRole("group", { name: /^Add to spellbook/ }));
+      await ordinary.findByRole("checkbox", { name: "Locate Object" });
+      return offered(ordinary);
+    };
+    expect(await bookOffers()).not.toContain("Detect Thoughts");
+
+    // Cleared: the award and its request are gone, so the spell is an ordinary pick again.
+    await user.click(stop.getByRole("button", { name: "Clear" }));
+    expect(stop.queryByRole("button", { name: /Divination Savant/ })).toBeNull();
+    expect(await bookOffers()).toContain("Detect Thoughts");
+
+    // Back to Diviner: the kept draft answers the award again and reserves its spell.
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const again = within(await stop.findByRole("region", { name: "Choose Wizard subclass" }));
+    await user.click(await again.findByRole("option", { name: /^Diviner\b/ }));
+    await user.click(await again.findByRole("button", { name: "Select Diviner" }));
+    expect(await stop.findByRole("button", { name: /Divination Savant/ })).toHaveAccessibleDescription(/Detect Thoughts/);
+    expect(await bookOffers()).not.toContain("Detect Thoughts");
+
+    // The Mage takes the level: the Wizard's subclass answer is not sent, so the Mage's book may add the spell.
+    await user.click(stop.getByRole("button", { name: /^Class\b/ }));
+    await user.click(stop.getByRole("radio", { name: "Mage 2 → 3" }));
+    expect(await bookOffers()).toContain("Detect Thoughts");
+    await user.click(within(stop.getByRole("group", { name: /^Add to spellbook/ })).getByRole("checkbox", { name: "Locate Object" }));
+
+    // Back to the Wizard: the Mage's ordinary pick is not sent, so the Savant award may take it.
+    await user.click(stop.getByRole("button", { name: /^Class\b/ }));
+    await user.click(stop.getByRole("radio", { name: "Wizard 2 → 3" }));
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const last = within(await stop.findByRole("region", { name: "Choose Wizard subclass" }));
+    await user.click(await last.findByRole("option", { name: /^Diviner\b/ }));
+    await user.click(await last.findByRole("button", { name: "Select Diviner" }));
+    await user.click(await stop.findByRole("button", { name: /Divination Savant/ }));
+    expect(await within(stop.getByRole("region", { name: /Divination Savant/ })).findByRole("checkbox", { name: "Locate Object" })).toBeVisible();
+  });
+
+  test("the Mage's Evoker reads the Mage's list, capped at the rank a Wizard 3 casts", async () => {
+    const user = userEvent.setup();
+    renderJonas(jonas(3, [], [mage, evoker]));
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await screen.findByRole("navigation", { name: "Build track" });
+    const stop = within(await finishedLevel(user, 3));
+    await user.click(stop.getByRole("button", { name: /Evocation Savant/ }));
+    const panel = within(stop.getByRole("region", { name: /Evocation Savant/ }));
+    await panel.findByRole("checkbox", { name: "Burning Hands" });
+    // Not Thunderwave (the Wizard's list only), Magic Missile (in the book) or Fireball (rank 3).
+    expect(offered(panel)).toEqual(["Burning Hands", "Shatter"]);
+  });
+
+  test("at the open Level 5 stop the award and the ordinary book picks leave out each other's, and only the ordinary ones are the level's", async () => {
+    const user = userEvent.setup();
+    const answered = [{ key: "savant-3", selections: [{ key: "a", label: "Comprehend Languages", spellId: 901 }, { key: "b", label: "Detect Thoughts", spellId: 902 }] }];
+    const sheet = jonas(4, answered);
+    const withPicks = reprojectSheet(sheet, { build: { ...sheet.build, spellSources: sheet.build.spellSources.map(source => ({ ...source, spells: [...source.spells, held(901), held(902)] })) } });
+    const { recorder } = renderJonas(withGrantedLevel(withPicks, 5), { run: (_command, current) => ({ kind: "ok", sheet: current }) });
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 5" }));
+    await user.click(await stop.findByRole("button", { name: /Divination Savant/ }));
+    let panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    await panel.findByRole("checkbox", { name: "Clairvoyance" });
+    // Rank 3 is reached at Wizard 5; the book's four are not offered.
+    expect(offered(panel)).toEqual(["Identify", "Locate Object", "Clairvoyance", "Tongues"]);
+    await user.click(panel.getByRole("checkbox", { name: "Clairvoyance" }));
+
+    // The book's ordinary additions at Wizard 5 are of rank 3; the free pick is not one of them.
+    await user.click(stop.getByRole("button", { name: "Spells" }));
+    const ordinary = within(stop.getByRole("group", { name: /^Add to spellbook/ }));
+    await ordinary.findByRole("checkbox", { name: "Tongues" });
+    // One rank is grouped by school: abjuration, divination, evocation. Clairvoyance is not offered.
+    expect(offered(ordinary)).toEqual(["Counterspell", "Tongues", "Fireball"]);
+    await user.click(ordinary.getByRole("checkbox", { name: "Tongues" }));
+    await user.click(ordinary.getByRole("checkbox", { name: "Fireball" }));
+
+    await user.click(stop.getByRole("button", { name: /Divination Savant/ }));
+    panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    await panel.findByRole("checkbox", { name: "Clairvoyance" });
+    expect(offered(panel)).toEqual(["Identify", "Locate Object", "Clairvoyance"]);
+
+    await user.click(stop.getByRole("button", { name: "Confirm Level 5" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    const subclass = save.acquire?.filter(request => request.optionId === diviner.id);
+    expect(subclass).toEqual([expect.objectContaining({
+      classId: WIZARD, selections: [{ key: "savant-5", selections: [expect.objectContaining({ spellId: 905, label: "Clairvoyance" })] }],
+      keys: expect.arrayContaining([`${diviner.id}:spell:choice.savant-5.905`]),
+    })]);
+    expect(save.build.levels?.find(record => record.level === 5)?.spells).toEqual([913, 909]);
+    // The ordinary picks go into the book in the save; the free one comes from its line.
+    expect(save.build.spellSources[0].spells.map(spell => spell.spellId)).toEqual([903, 906, 901, 902, 913, 909]);
   });
 });

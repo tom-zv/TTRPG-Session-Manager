@@ -8,8 +8,9 @@ import {
   pcReconcileSpellGrants, pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcPriorRanks, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutFeature, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
 } from "./pcAcquire.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
-import { pcExcessPreparations, pcSpellMarks } from "./pcSpellGrants.js";
+import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
+import { pcFeatureMasteryThroughLevel, pcMasteryMark } from "./pcMastery.js";
 import { calculatePcSheet, PC_LIMITS, pcEffectMark, pcGrantedEffects } from "./pcSheet.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "./playerCharacter.js";
 
@@ -184,6 +185,9 @@ export function resolveChangePlan(
       draft.build = { ...draft.build, levels: records.filter(record => record.level < change.fromLevel) };
       // A species unlock follows total level, even when the lost level was in a different class.
       const total = pcTotalLevel({ ...draft.build, classes: draft.classes });
+      // A feat that stays loses only the mastery picks of its awards above the new character level (06-R6).
+      draft.build = { ...draft.build, features: draft.build.features.map(feature => feature.source.catalogId === undefined ? feature
+        : pcFeatureMasteryThroughLevel(feature, draft.options.get(feature.source.catalogId), total)) };
       for (const pool of build.pools) {
         const { scaling } = pool;
         if (pool.resourceKey !== undefined && scaling?.kind === "table" && scaling.by === "characterLevel"
@@ -248,13 +252,20 @@ function classLevelOf(build: PcBuild, entry: PcClass, level: number): number | u
 /** Lowering a class invalidates only answers the catalog places above its new level.
  * The server uses this on its own stored answers, even if the client sent none. */
 export function answersThroughLevel(origin: PcBuildOrigin, option: PcCatalogOptionDetail | undefined, level: number): PcBuildOrigin {
-  if (!option || origin.catalogId === undefined) return origin;
-  const above = option.choices.filter(choice => choice.level !== undefined && choice.level > level);
+  if (origin.catalogId === undefined) return origin;
+  // A hidden or reimported subclass can lack its old question. Its accepted book marks still know the award level.
+  const books = pcSpellMarks(origin).filter(mark => mark.line === "book");
+  const above = [
+    ...origin.choices.filter(answer => books.some(mark => mark.choice === pcSpellKey(answer.key) && mark.level > level)),
+    ...(option?.choices ?? []).filter(choice => choice.level !== undefined && choice.level > level
+      && !books.some(mark => mark.choice === pcSpellKey(choice.key))),
+  ];
   if (!above.length) return origin;
   const choices = origin.choices.filter(answer => !above.some(choice => choice.key === answer.key));
   // An award above the level goes with its answer: its typed marks and the ownership marks of its lines (02-R3).
   const keys = above.map(choice => choice.key);
-  const applied = origin.applied?.filter(mark => !above.some(choice => mark.startsWith(`choice.${choice.key}.`)) && !isPcPriorMarkOf(mark, keys));
+  const applied = origin.applied?.filter(mark => !above.some(choice => mark.startsWith(`choice.${choice.key}.`) || mark === pcMasteryMark(choice.key))
+    && !isPcPriorMarkOf(mark, keys));
   return withApplied({ ...origin, choices }, applied ?? []);
 }
 

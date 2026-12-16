@@ -1,4 +1,5 @@
 import { previewVitals, VitalsPreview } from "./VitalsPreview.js";
+import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FiPlus } from "react-icons/fi";
@@ -190,7 +191,8 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const answeredHere = status.answered.filter(answer => answer.stop === key);
   const editable = answeredHere.flatMap(answer => {
     const { optionId, choice } = answer;
-    if (!entry || !optionId || !choice || (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog")) return [];
+    // A weapon mastery award is changed in place like a linked pick (design §5): the rebuild path, no rest dialog.
+    if (!entry || !optionId || !choice || (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog" && !isPcMasteryChoice(choice))) return [];
     const item = { optionId, classId: entry.id };
     const stored = originOf(previous, item)?.choices?.find(row => row.key === choice.key);
     return stored ? [{ ...answer, kind: "answered" as const, item, choice, stored }] : [];

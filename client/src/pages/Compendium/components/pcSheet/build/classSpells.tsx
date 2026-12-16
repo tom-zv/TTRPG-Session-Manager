@@ -1,4 +1,4 @@
-import { createContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import type { PcAbility, PcBuild, PcClass, PcClassId, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PickList } from "../features/choosers/PickList.js";
@@ -7,6 +7,7 @@ import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { newLocalId } from "../features/buildChanges.js";
 import type { Pick } from "../features/choosers/draft.js";
 import { SpellChooser } from "../features/choosers/SpellChooser.js";
+import { StopSpellPicksContext } from "../features/choosers/ChoiceChooser.js";
 
 // Class spells at a Level stop (pass 4, O11): what the level lets the character pick from its class's
 // list, the picks written into the class's spell source in the stop's one build save, and the picks
@@ -255,6 +256,9 @@ export function ClassSpellsPanel({ ask, picks, onPicks, disabled }: {
 }) {
   const { listOptionId, book } = ask;
   const available = [...(book?.available ?? []), ...picks.spells];
+  // A school's free book picks of this stop are not offered as ordinary ones (design §6).
+  const { free } = useContext(StopSpellPicksContext);
+  const classHeld = [...ask.classHeld ?? [], ...free];
   return (
     <>
       {ask.cantrips > 0 && (
@@ -265,7 +269,7 @@ export function ClassSpellsPanel({ ask, picks, onPicks, disabled }: {
         <SpellChooser
           label={book ? "Add to spellbook" : ask.maxLevel > 1 ? `Level 1–${ask.maxLevel} spells` : "Level 1 spells"}
           named count={ask.spells} query={{ listOptionId, levels: spellLevels(ask) }}
-          picks={picks.spells} exclude={book ? ask.classHeld : ask.held} disabled={disabled}
+          picks={picks.spells} exclude={book ? classHeld : [...ask.held, ...free]} disabled={disabled}
           onChange={spells => onPicks({ ...picks, spells })}
         />
       )}
