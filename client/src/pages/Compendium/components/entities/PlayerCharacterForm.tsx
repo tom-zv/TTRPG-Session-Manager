@@ -20,6 +20,8 @@ type PlayerCharacterFormProps = {
   onCancel?: () => void;
   /** Puts the cursor in Name on open: for a form the person asked for, not one a tab lands on. */
   focusName?: boolean;
+  /** Hears the typed name, for a host that may remount the form and pass it back in `defaults`. */
+  onNameChange?: (name: string) => void;
 };
 
 /**
@@ -27,7 +29,7 @@ type PlayerCharacterFormProps = {
  * Level 1 and Origin stops, or in Details. The server still needs every field, so the defaults go with it.
  */
 export const PlayerCharacterForm: React.FC<PlayerCharacterFormProps> = ({
-  defaults, title, intro, submitLabel, pending, error, onSubmit, onCancel, focusName = false,
+  defaults, title, intro, submitLabel, pending, error, onSubmit, onCancel, focusName = false, onNameChange,
 }) => {
   const id = useId();
   const [name, setName] = useState(defaults.name);
@@ -68,7 +70,10 @@ export const PlayerCharacterForm: React.FC<PlayerCharacterFormProps> = ({
           value={name}
           maxLength={ENTITY_LIMITS.name}
           autoComplete="off"
-          onChange={event => setName(event.target.value)}
+          onChange={event => {
+            setName(event.target.value);
+            onNameChange?.(event.target.value);
+          }}
         />
         {nameIssue && <span id={`${id}-name-issue`} className={styles.issue}>{nameIssue}</span>}
       </div>

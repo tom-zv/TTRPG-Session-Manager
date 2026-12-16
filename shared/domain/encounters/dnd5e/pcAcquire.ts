@@ -322,6 +322,11 @@ export interface PcAcquireContext {
    * held is not judged ineligible again (02). Without it every pick is judged before it is taken.
    */
   answered?: boolean;
+  /**
+   * The owner's saved answers, given by the client's preview only. A substitute whose picks are exactly the saved ones,
+   * all made, is read again for what it gave: the training it gave itself does not rule it out. Other picks are judged.
+   */
+  saved?: readonly PcFeatureChoice[];
   /** Visible held feat details when resolving Potent Dragonmark. */
   options?: ReadonlyMap<number, PcCatalogOptionDetail>;
 }
@@ -2082,6 +2087,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     if (choice.kind === "spell" && !spellChoices.includes(choice)) continue;
     let picks = selectionsOf(choice, selections);
     const at = (value: string | number) => `choice.${choice.key}.${value}`;
+    const saved = primary && context.saved?.find(answer => answer.key === choice.key)?.selections;
+    const replayed = choice.kind === "proficiency" && saved?.length === choice.count && picks.length === choice.count
+      && picks.every(pick => saved.some(entry => entry.key === pick.key));
     /**
      * A typed value's pick, by one rule for skill and proficiency choices (design §2, 02-R7, R11): only a real eligible
      * answer counts, judged before this answer with what the plan gave earlier, and compared by its stable key, never its
@@ -2089,7 +2097,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
      */
     const takeTyped = (pick: PcFeatureChoiceSelection, value: PcCatalogValue, typed: { category: PcTrainingCategory; key: string }) => {
       const identity = pcTrainingIdentity(typed.category, typed.key);
-      const judged = !context.answered;
+      const judged = !context.answered && !replayed;
       const has = holds(typed.category, typed.key);
       if (judged && value.eligibility === "untrained" && has) return false;
       // Expertise on a value the character lacks gives the proficiency first (design §2), unless it must be held already.

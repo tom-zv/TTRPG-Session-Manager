@@ -1529,5 +1529,9 @@ describe("a held feature's typed training choice on its finished stop (09-R6)", 
     renderTrack(held(["Lute", "Harp"]), createFakeCatalog({ options: all }).adapter, all);
     await openBuild(user);
     expect(screen.queryByText(/Needs review/)).not.toBeInTheDocument();
+    // Regained, the saved Harp answers its row: the training it gave does not reopen it.
+    await user.click(track().getByRole("button", { name: "Level 2" }));
+    const regained = within(await screen.findByRole("form", { name: "Finished Level 2" }));
+    expect(regained.queryByRole("button", { name: /^Instead of Lute/, description: /^To choose/ })).not.toBeInTheDocument();
   });
 });

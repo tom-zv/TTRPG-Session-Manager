@@ -231,6 +231,25 @@ export const leaveThrough = (guard: RefObject<LeaveGuard | null> | undefined): L
  */
 export type CompendiumLeaveGuard = { guarded: boolean; mayLeave: LeaveGuard };
 
+/** The history state of the Compendium's own URL writes; a link from anywhere else does not carry it. */
+const OWN_WRITE = { compendiumWrite: true } as const;
+
+const isOwnWrite = (state: unknown) => typeof state === "object" && state !== null && "compendiumWrite" in state;
+
+/**
+ * The history entry of the last link followed to a character's sheet while `isActive`, or null. It
+ * changes on every such link, even to the character already selected, and not on the Compendium's
+ * own writes (a tab, section or selection change).
+ */
+export function useFollowedEntityLink(isActive: boolean): string | null {
+  const { key, state, search } = useLocation();
+  const location = isActive && !isOwnWrite(state) ? readLocation(new URLSearchParams(search)) : null;
+  const followed = location?.section === "entities" && location.id !== null && location.view !== "browse";
+  const [link, setLink] = useState(followed ? key : null);
+  if (followed && link !== key) setLink(key);
+  return followed ? key : link;
+}
+
 /**
  * The Compendium's section and selections, mirrored in the URL. Only this hook reads or writes the
  * Compendium's parameters, and only while the page is shown: a hidden page or tab never touches the URL.
@@ -326,14 +345,14 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
     if (leftKey.current !== null) return;
     const canonical = writeLocation(searchParams, currentLocation(state));
     if (ownedParamsKey(canonical) !== ownedParamsKey(searchParams)) {
-      setSearchParams(canonical, { replace: true });
+      setSearchParams(canonical, { replace: true, state: OWN_WRITE });
     }
   }, [isActive, searchParams, setSearchParams, state, held, mayLeave, guarded, navigate, entries]);
 
   /** Moves to `next` as a new history entry, so Back returns to where this was. */
   const push = (next: CompendiumState) => {
     setState(next);
-    if (isActive) setSearchParams(params => writeLocation(params, currentLocation(next)));
+    if (isActive) setSearchParams(params => writeLocation(params, currentLocation(next)), { state: OWN_WRITE });
   };
 
   /** Switch tabs as a new history entry, so Back returns to the previous tab. */

@@ -1183,6 +1183,34 @@ describe("training by destination (02)", () => {
       expect(fresh(bard, withLute(), { selections: [pick("lute-substitute", flute)] }).map(line => line.label)).toContain("Flute");
     });
 
+    test("replays the saved pick whose own training it reads, and judges any other answer", () => {
+      const build = held(bard, { training: { armor: [], weapons: [], tools: ["Lute", "Flute"], languages: [] } });
+      const saved = [pick("lute-substitute", flute)];
+      const lines = (context: Partial<PcAcquireContext>) => resolveAcquirePlan(bard, { build, entity, characterLevel: 3, selections: saved, ...context })
+        .lines.filter(line => line.key.includes(":choice."));
+      expect(lines({ saved }).map(line => [line.label, line.alreadyPresent])).toEqual([["Flute", true]]);
+      // Without the saved answer the flute is already trained, so the slot is open.
+      expect(lines({}).map(line => line.apply)).toEqual([undefined]);
+      expect(lines({ saved: [pick("lute-substitute", lute)] }).map(line => line.apply)).toEqual([undefined]);
+    });
+
+    test("a half answer to two picks stays open, and one saved slot never fills another's", () => {
+      const [viol, horn] = [typed("tool", "viol", "Viol"), typed("tool", "horn", "Horn")];
+      const pair = option(70, "background", "Troupe", {
+        metadata: { proficiencies: [{ kind: "tool", value: "lute", label: "Lute", grantId: "lute" }, { kind: "tool", value: "drum", label: "Drum", grantId: "drum" }] },
+        choices: [
+          { key: "lute-substitute", label: "For the lute", kind: "proficiency", count: 2, substituteFor: "lute", values: [flute, viol, horn] },
+          { key: "drum-substitute", label: "For the drum", kind: "proficiency", count: 1, substituteFor: "drum", values: [flute, viol, horn] },
+        ],
+      });
+      const build = held(pair, { training: { armor: [], weapons: [], tools: ["Lute", "Drum", "Flute", "Viol"], languages: [] } });
+      const open = (answers: PcFeatureChoice[]) => resolveAcquirePlan(pair, { build, entity, characterLevel: 3, selections: answers, saved: answers })
+        .lines.filter(line => line.key.includes(":choice.") && !line.apply).map(line => line.key.split("choice.")[1]);
+      expect(open([pick("lute-substitute", flute)])).toContain("lute-substitute");
+      expect(open([pick("lute-substitute", flute, viol), pick("drum-substitute", horn)])).toEqual([]);
+      expect(open([pick("lute-substitute", flute, viol), pick("drum-substitute", flute)])).toEqual(["drum-substitute"]);
+    });
+
     test("never offers the primary itself, by identity, whether its value is typed or not", () => {
       const chosen = (detail: PcCatalogOptionDetail) => resolveAcquirePlan(detail, { build: withLute(), entity, characterLevel: 3, selections: [pick("lute-substitute", lute)] })
         .lines.filter(line => line.apply && line.key.includes(":choice."));

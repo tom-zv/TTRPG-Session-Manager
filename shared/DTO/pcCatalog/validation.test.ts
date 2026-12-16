@@ -170,3 +170,49 @@ describe("catalog effect limits and packages", () => {
     ["fixed language Expertise", { proficiencies: [{ kind: "language", value: "orc", label: "Orc", rank: "expertise" }] }],
   ])("refuses %s", (_case, metadata) => expect(validatePcCatalogOption(option(metadata)).ok).toBe(false));
 });
+
+describe("catalog feature dice and awards", () => {
+  const weapon = { value: "weapon:longsword", label: "Longsword" };
+  const mastery = { kind: "proficiency", mastery: true, key: "mastery", label: "Mastery", count: 1, values: [weapon] };
+  const filter = { schools: ["divination"], levels: [1, 2], classes: ["Wizard"] };
+  const book = { kind: "spell", destination: "book", key: "savant", label: "Savant", count: 2, level: 3, filter };
+  const accepts = (kind: string, choice: object) => validatePcCatalogOption({ ...option({}), kind, choices: [choice] }).ok;
+
+  test("feature dice use one bounded count and die per class level", () => {
+    const die = { count: 1, faces: 6 };
+    const valid = (featureDice: unknown) => validatePcCatalogOption({ ...option({ featureDice }), kind: "classFeature" }).ok;
+    expect(valid(Array(20).fill({ count: 20, faces: 12 }))).toBe(true);
+    for (const scale of [[], Array(21).fill(die), [null], [die, { faces: 6 }], [{ ...die, level: 1 }],
+      [{ ...die, faces: 7 }], ...[0, 1.5, 21].map(count => [{ ...die, count }])]) {
+      expect(valid(scale)).toBe(false);
+    }
+  });
+
+  test("only classes, subclasses and feats offer distinct weapon kinds without training", () => {
+    for (const kind of ["class", "subclass", "feat"]) expect(accepts(kind, mastery)).toBe(true);
+    for (const kind of ["species", "lineage", "background", "classFeature", "subclassFeature", "optionalFeature"]) {
+      expect(accepts(kind, mastery)).toBe(false);
+    }
+    for (const change of [{ mastery: false }, { kind: "skill" }, { kind: "ability" }, { linkedSave: "any" },
+      { amount: 1 }, { context: "starting" }, { key: "m".repeat(129) }, { count: 2 }, { values: [weapon, weapon] }]) {
+      expect(accepts("class", { ...mastery, ...change })).toBe(false);
+    }
+    for (const change of [{ value: "tool:longsword" }, { value: "weapon:" }, { value: "weapon:Longsword" },
+      { category: "weapon" }, { rank: "proficient" }, { eligibility: "untrained" }, { item: { name: "Longsword" } }]) {
+      expect(accepts("feat", { ...mastery, values: [{ ...weapon, ...change }] })).toBe(false);
+    }
+  });
+
+  test("school awards are leveled subclass book additions separate from regular spell grants", () => {
+    expect(accepts("subclass", book)).toBe(true);
+    expect(accepts("feat", book)).toBe(false);
+    for (const change of [{ level: undefined }, { key: "s".repeat(129) }, { count: 0 }, { count: 101 },
+      { mode: "known" }, { destination: "prepared" }, { spellGrant: { groupId: "gift" } }]) {
+      expect(accepts("subclass", { ...book, ...change })).toBe(false);
+    }
+    for (const change of [{ schools: [] }, { schools: ["Divination"] }, { schools: ["illusion", "illusion"] },
+      { levels: undefined }, { levels: [0, 1] }, { levels: [3] }, { levels: [1, 1] }, { classes: ["Bard"] }, { known: true }]) {
+      expect(accepts("subclass", { ...book, filter: { ...filter, ...change } })).toBe(false);
+    }
+  });
+});

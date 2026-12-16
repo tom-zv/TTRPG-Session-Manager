@@ -1,4 +1,5 @@
 import type { PcAbility, PcArmorFormula, PcRecoveryRule, PcSize } from "../pcSheets/types.js";
+import type { SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns, CompendiumGmState, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 
@@ -105,6 +106,7 @@ export interface PcCatalogSpellGroup {
 }
 
 export interface PcCatalogSpellFilter {
+  schools?: (typeof SPELL_SCHOOLS)[number][];
   levels?: number[];
   classes?: string[];
   sources?: string[];
@@ -127,6 +129,8 @@ export type PcCatalogChoice =
       linkedSave?: "any" | "untrained";
       /** Offer these values only if the named fixed proficiency was already held. */
       substituteFor?: string;
+      /** A finite weapon-kind answer that grants no proficiency. */
+      mastery?: true;
       context?: "starting" | "multiclass" | "spellcasting";
     })
   | (PcCatalogChoiceBase & {
@@ -144,6 +148,8 @@ export type PcCatalogChoice =
     })
   | (PcCatalogChoiceBase & {
       kind: "spell"; count: number; filter: PcCatalogSpellFilter;
+      /** An addition to the owning class's spellbook, independent of ordinary spell grants. */
+      destination?: "book";
       mode?: PcCatalogSuggestion["mode"]; spellGrant?: PcCatalogSpellGrant;
     })
   | (PcCatalogChoiceBase & {
@@ -265,8 +271,15 @@ export interface PcCatalogResource {
   recovery: PcRecoveryRule[];
 }
 
+export interface PcCatalogDice {
+  count: number;
+  faces: 4 | 6 | 8 | 10 | 12 | 20;
+}
+
 export interface PcCatalogMetadata {
-  hitDie?: { count: number; faces: 4 | 6 | 8 | 10 | 12 | 20 };
+  hitDie?: PcCatalogDice;
+  /** Full dice at each class level, starting with level one. */
+  featureDice?: PcCatalogDice[];
   savingThrows?: string[];
   startingProficiencies?: PcCatalogProficiency[];
   multiclassProficiencies?: PcCatalogProficiency[];

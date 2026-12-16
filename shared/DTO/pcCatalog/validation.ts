@@ -3,8 +3,9 @@ import { pcArmorFormula, PC_VITAL_BONUS_MAX } from "shared/domain/encounters/dnd
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { checkPcCatalogResource, checkPcSpellcasting } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
-import { pcFixedIdentity, pcTrainingIdentity } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { pcFixedIdentity, pcTrainingIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
+import { SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
 import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
 import { pcSharedDailyListKey } from "./spellGrants.js";
@@ -16,7 +17,7 @@ import {
 } from "./types.js";
 
 export const PC_CATALOG_LIMITS = {
-  id: 2_147_483_647, name: 255, source: 32, text: 16_000, level: 20, entries: 100,
+  diceCount: 20, id: 2_147_483_647, name: 255, source: 32, text: 16_000, level: 20, entries: 100,
   query: 128, pageSize: 100, defaultPageSize: 25, offset: 1_000_000,
 } as const;
 
@@ -119,8 +120,10 @@ const catalogSpellcasting: Check = (value, path) => {
   if (error) return error;
   if (allowLowerBookLevels !== undefined && !bookByLevel) return issue(`${path}.allowLowerBookLevels`, "Supply book additions first.");
 };
+const dice = object({ count: integer(1, PC_CATALOG_LIMITS.diceCount), faces: oneOf(...PC_HIT_DICE) });
 const metadata = object<PcCatalogMetadata>({
-  hitDie: optional(object({ count: integer(1, 20), faces: oneOf(...PC_HIT_DICE) })),
+  hitDie: optional(dice),
+  featureDice: optional(byLevel(dice)),
   savingThrows: optional(list(ability)),
   startingProficiencies: optional(list(proficiency)),
   multiclassProficiencies: optional(list(proficiency)),
@@ -186,7 +189,7 @@ const choiceShapes: Record<PcCatalogChoiceInput["kind"], Check> = {
   ability: object({ ...finite, kind: oneOf("ability"), ceiling: optional(ceiling), linkedSave: optional(oneOf("any", "untrained")) }),
   skill: object({ ...finite, kind: oneOf("skill") }),
   expertise: object({ ...finite, kind: oneOf("expertise") }),
-  proficiency: object({ ...finite, kind: oneOf("proficiency"), substituteFor: optional(ruleId) }),
+  proficiency: object({ ...finite, kind: oneOf("proficiency"), substituteFor: optional(ruleId), mastery: optional(oneOf(true)) }),
   weightedAbility: object({
     ...choiceBase, kind: oneOf("weightedAbility"), values: list(object({ value: ability, label }), 1),
     distributions: list(list(integer(1, 30), 1), 1), ceiling: optional(ceiling),
@@ -197,8 +200,10 @@ const choiceShapes: Record<PcCatalogChoiceInput["kind"], Check> = {
   feat: group("feat"),
   optionalFeature: group("optionalFeature"),
   spell: object({
-    ...choiceBase, kind: oneOf("spell"), count, mode: optional(spellMode), spellGrant: optional(spellGrant), filter: object<PcCatalogSpellFilter>({
+    ...choiceBase, kind: oneOf("spell"), count, destination: optional(oneOf("book")),
+    mode: optional(spellMode), spellGrant: optional(spellGrant), filter: object<PcCatalogSpellFilter>({
       levels: optional(list(integer(0, 9), 1)), classes: optional(list(label, 1)), sources: optional(list(source, 1)),
+      schools: optional(list(oneOf(...SPELL_SCHOOLS), 1, SPELL_SCHOOLS.length)),
       damageTypes: optional(list(label, 1)), known: optional(flag),
     }),
   }),
@@ -400,10 +405,44 @@ function checkRules({ kind, metadata = {}, choices = [] }: PcCatalogOptionInput)
   return checkGroups(metadata, choices) ?? checkSpells(metadata, choices);
 }
 
-function checkChoices(choices: PcCatalogChoiceInput[]): WriteIssue | undefined {
+function checkAward(kind: PcCatalogOptionInput["kind"], choice: PcCatalogChoiceInput, path: string): WriteIssue | undefined {
+  if (choice.kind === "proficiency" && choice.mastery) {
+    if (kind !== "class" && kind !== "subclass" && kind !== "feat") {
+      return issue(`${path}.mastery`, "Only classes, subclasses and feats offer weapon mastery.");
+    }
+    if (choice.context || choice.amount !== undefined || choice.substituteFor || choice.branch) {
+      return issue(`${path}.mastery`, "Offer mastery separately from training and other grants.");
+    }
+    for (const [index, entry] of choice.values.entries()) {
+      if (entry.category || entry.rank || entry.eligibility || entry.item || entry.value !== `weapon:${pcTrainingKey(entry.label)}`) {
+        return issue(`${path}.values.${index}`, "Use the weapon key of the kind's name without training or an item link.");
+      }
+    }
+    return ruleId(choice.key, `${path}.key`);
+  }
+  if (choice.kind !== "spell") return;
+  const { schools, levels, classes, known } = choice.filter;
+  if (schools && !unique(schools)) return issue(`${path}.filter.schools`, "List each school once.");
+  if (choice.destination !== "book") return;
+  if (kind !== "subclass" || !choice.level || choice.mode || choice.spellGrant || choice.branch || known !== undefined) {
+    return issue(`${path}.destination`, "Give a subclass book award a level and no ordinary spell grant.");
+  }
+  if (!schools || classes?.length !== 1 || classes[0] !== "Wizard") {
+    return issue(`${path}.filter`, "Choose Wizard spells from a school.");
+  }
+  const maximum = Math.ceil(choice.level / 2);
+  if (!levels || !unique(levels) || levels.some(rank => rank < 1 || rank > maximum)) {
+    return issue(`${path}.filter.levels`, "List distinct leveled spell ranks available at this Wizard level.");
+  }
+  return ruleId(choice.key, `${path}.key`);
+}
+
+function checkChoices({ kind, choices = [] }: PcCatalogOptionInput): WriteIssue | undefined {
   if (!unique(choices.map(choice => choice.key))) return issue("choices", "Choice keys must be unique.");
   for (const [index, choice] of choices.entries()) {
     const path = `choices.${index}`;
+    const awardIssue = checkAward(kind, choice, path);
+    if (awardIssue) return awardIssue;
     if ("values" in choice && !unique(choice.values.map(value => value.value))) {
       return issue(`${path}.values`, "Choice values must be unique.");
     }
@@ -440,7 +479,7 @@ function validateOption<T extends PcCatalogOptionInput>(value: unknown, shape: C
   const resourceKeys = input.metadata?.resources?.map(resource => resource.key) ?? [];
   const duplicate = resourceKeys.findIndex((key, index) => resourceKeys.indexOf(key) !== index);
   if (duplicate !== -1) return { ok: false, issues: [issue(`metadata.resources.${duplicate}.key`, "Resource keys must be unique.")] };
-  const choiceIssue = checkChoices(input.choices ?? []) ?? checkRules(input);
+  const choiceIssue = checkChoices(input) ?? checkRules(input);
   return choiceIssue ? { ok: false, issues: [choiceIssue] } : { ok: true, value: input };
 }
 

@@ -4,6 +4,9 @@
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
+  /* index.html opts into viewport-fit=cover: keep every page clear of notches and the home
+     indicator. The insets are 0 elsewhere. Portalled dialogs add their own. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
 .app-content {

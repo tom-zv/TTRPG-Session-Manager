@@ -7,8 +7,11 @@ import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeature, PcFeatur
 import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
+import { pcSpellMarks } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
 import { PC_ARMOR_FORMULAS, pcHitPointBonus } from 'shared/domain/encounters/dnd5e/pcVitals.js';
 import { dnd5ePool } from 'src/db.js';
+import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
+import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { FEATURE_BENEFITS } from 'src/imports/5etools/convert/featureBenefits.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
@@ -50,8 +53,8 @@ async function setup() {
   const hide = (optionId: number, hidden = true) => asToken(http.put(`${options}/${optionId}/visibility`), gm.token).send({ hidden }).expect(200);
   const remove = (optionId: number) => asToken(http.delete(`${options}/${optionId}?cascade=1`), gm.token);
   const onList = (id: number, optionId: number) => asToken(http.put(`/api/dnd5e/spells/${id}/lists`), gm.token).send({ optionIds: [optionId] }).expect(200);
-  const createSpell = async (name: string, hidden = false, level = 1, ritual = false) => ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
-    name, source: 'IRONVALE', level, school: 'evocation', ritual, concentration: false, castingTime: '1 action', castingUnit: 'action',
+  const createSpell = async (name: string, hidden = false, level = 1, ritual = false, source = 'IRONVALE') => ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
+    name, source, level, school: 'evocation', ritual, concentration: false, castingTime: '1 action', castingUnit: 'action',
     range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, duration: 'Instantaneous', description: `${name} rules.`,
     classes: ['Wizard'], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden },
   } satisfies SpellCreateRequest).expect(201)).body as { spell: Spell }).spell.id;
@@ -84,7 +87,7 @@ async function setup() {
   };
   const inventoryUrl = `/api/dnd5e/entities/${id}/inventory?campaignId=${campaign.id}`;
   const replaceInventory = (items: unknown[]) => asToken(http.put(inventoryUrl), owner.token).send({ items }).expect(200);
-  return { id, gm, owner, elsewhere, read, save, command, stored, create, detail, edit, hide, remove, createSpell, onList, runeguard, levelTo, acquired, replaceInventory };
+  return { id, http, gm, owner, campaign, elsewhere, read, save, command, stored, create, detail, edit, hide, remove, createSpell, onList, runeguard, levelTo, acquired, replaceInventory };
 }
 
 describe('acquiring catalog options with a build save', () => {
@@ -3244,6 +3247,189 @@ describe('initiative and movement from accepted owners through the real save (08
     const refreshed = (await made.command({ kind: 'refreshOrigin', originRef: 'species', expected: { build: walked.revisions.build } }).expect(200)).body as PcSheet;
     expect(refreshed.build.species).toMatchObject({ catalogRevision: revised.revision, applied: ['speed.walk.35', 'effect.initiative=proficiency'] });
     expect([refreshed.calculated.speeds, refreshed.calculated.initiative.total]).toEqual([{ walk: 35 }, 4]);
+  });
+});
+
+describe('imported fixed PHB spell grants', () => {
+  const printing = async (name: string, level = 1, source = 'XPHB', alias: string[] = []) => {
+    const { results } = await import5eToolsSpells([{
+      name, source, level, alias, school: 'V', time: [{ number: 1, unit: 'action' }],
+      range: { type: 'point', distance: { type: 'feet', amount: 60 } }, components: { v: true },
+      duration: [{ type: 'instant' }], entries: [`${source} rules.`],
+    }]);
+    expect(results[0].status).toBe('inserted');
+    return results[0].spellId!;
+  };
+
+  async function catalog() {
+    const made = await setup();
+    const plan = buildPcCatalogImportPlan({
+      classFiles: [{ file: 'class/class-artificer.json', data: {
+        class: [{ name: 'Artificer', source: 'EFA', hd: { number: 1, faces: 8 }, casterProgression: 'artificer', spellcastingAbility: 'int',
+          preparedSpellsProgression: [2, 3, 4, 5, 6] }],
+        subclass: [{ name: 'Armorer', shortName: 'Armorer', className: 'Artificer', classSource: 'EFA', source: 'TCE', edition: 'classic',
+          additionalSpells: [{ prepared: { 3: ['magic missile', 'thunderwave'], 5: ['mirror image', 'shatter'] } }],
+          subclassFeatures: ['Tools of the Trade|Artificer|TCE|Armorer|TCE|3'] }],
+        subclassFeature: [{ name: 'Tools of the Trade', className: 'Artificer', classSource: 'TCE', source: 'TCE',
+          subclassShortName: 'Armorer', subclassSource: 'TCE', level: 3, entries: ['Training.'] }],
+      } }],
+      feats: { feat: [{ name: 'Storm Gift', source: 'XPHB', edition: 'one', additionalSpells: [{ innate: { _: ['thunderwave'] } }] }] },
+      itemsBase: { baseitem: [{ name: "Leatherworker's Tools", type: 'AT', source: 'PHB' }] },
+      backgrounds: { background: [] }, races: { race: [] }, optionalFeatures: { optionalfeature: [] },
+    });
+    expect(plan.invalid).toEqual([]);
+    await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false });
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, kind FROM pc_catalog_options');
+    const detail = (kind: string) => made.detail(rows.find(row => row.kind === kind)!.id as number);
+    const [artificer, armorer, tools, gift] = await Promise.all([detail('class'), detail('subclass'), detail('subclassFeature'), detail('feat')]);
+    return { ...made, artificer, armorer, tools, gift };
+  }
+
+  const take = (option: PcCatalogOptionDetail, build: PcBuild, level: number, selections?: PcFeatureChoice[]): PcAcquireRequest => {
+    const classId = option.kind === 'feat' ? undefined : ID;
+    const { lines } = resolveAcquirePlan(option, { build, characterLevel: level, classId, selections });
+    return { optionId: option.id, classId, selections, keys: lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key) };
+  };
+
+  test('Elyra keeps her Armorer printings through retry, re-confirmation and Undo, then loses only that subclass’s grants', async () => {
+    const { read, save, levelTo, artificer, armorer, tools, gift, command } = await catalog();
+    const missile = await printing('Magic Missile');
+    const wave = await printing('Thunderwave');
+    const mirror = await printing('Mirror Image', 2);
+    const start = levelTo(await read(), artificer, 2);
+    const prior = ["Smith's Tools", 'Flute'];
+    start.build.training.tools = prior;
+    await save(start).expect(200);
+    const three = levelTo(await read(), artificer, 3);
+    three.build.classes[0].subclass = pcBuildOrigin(armorer);
+    const selections = [{ key: 'tool-instead', selections: [{ key: 'tool:leatherworker-s-tools', label: "Leatherworker's Tools" }] }];
+    const subclass = take(armorer, three.build, 3);
+    await save({ ...three, acquire: [...three.acquire, subclass, take(tools, three.build, 3, selections), take(gift, three.build, 3)] }).expect(200);
+    const held = await read();
+    expect(held.build.training).toMatchObject({ armor: ['Heavy'], tools: [...prior, "Leatherworker's Tools"] });
+    expect(held.build.features.find(row => row.source.catalogId === tools.id)?.choices).toMatchObject(selections);
+    const [source, independent] = held.build.spellSources;
+    expect(source.spells).toMatchObject([
+      { spellId: missile, source: 'XPHB', name: 'Magic Missile', availability: 'alwaysPrepared' },
+      { spellId: wave, source: 'XPHB', name: 'Thunderwave', availability: 'alwaysPrepared' },
+    ]);
+    expect(independent.spells).toMatchObject([{ spellId: wave, source: 'XPHB' }]);
+    expect(pcSpellMarks(held.build.classes[0].subclass).map(mark => mark.id)).toEqual(source.spells.map(spell => spell.id));
+
+    const five = levelTo(held, artificer, 5);
+    const more = take(armorer, five.build, 5);
+    const attempt = { ...five, acquire: [...five.acquire, more] };
+    expect((await save(attempt).expect(400)).body.details).toEqual([{ path: 'acquire.1.keys.1', message: 'The spell is not available.' }]);
+    expect(await read()).toMatchObject({ revisions: held.revisions, build: held.build });
+    const shatter = await printing('Shatter', 2);
+    await save(attempt).expect(200);
+    const saved = await read();
+    const spells = saved.build.spellSources[0].spells;
+    expect(spells).toMatchObject([...source.spells,
+      { spellId: mirror, source: 'XPHB', level: 2, availability: 'alwaysPrepared' },
+      { spellId: shatter, source: 'XPHB', level: 2, availability: 'alwaysPrepared' },
+    ]);
+
+    await printing('Thunderwave', 1, 'PHB');
+    await save({ expectedRevision: saved.revisions.build, build: saved.build, acquire: [subclass, more] }).expect(200);
+    const again = await read();
+    expect(again.build.spellSources).toEqual(saved.build.spellSources);
+    expect(again.build.classes[0].subclass).toEqual(saved.build.classes[0].subclass);
+    await command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: again.revisions.build } }).expect(200);
+    const refreshed = await read();
+    expect(refreshed.build.spellSources).toEqual(saved.build.spellSources);
+
+    const options = new Map([artificer, armorer, tools, gift].map(option => [option.id, option]));
+    const undo = resolveChangePlan(refreshed, { kind: 'removeLevels', fromLevel: 5 }, options);
+    await save({ build: undo.build, expectedRevision: refreshed.revisions.build }).expect(200);
+    const lowered = await read();
+    expect(lowered.build.spellSources).toEqual([source, independent]);
+    const remove = resolveChangePlan(lowered, { kind: 'subclass', classId: ID }, options);
+    await save({ build: remove.build, expectedRevision: lowered.revisions.build }).expect(200);
+    const left = await read();
+    expect(left.build.spellSources.flatMap(row => row.spells)).toEqual(independent.spells);
+    expect(left.build.training).toMatchObject({ armor: [], tools: prior });
+  });
+
+  test('a fresh grant prefers PHB even when XPHB was imported first', async () => {
+    const { save, read, gift, owner } = await catalog();
+    await printing('Thunderwave');
+    const exact = await printing('Thunderwave', 1, 'PHB');
+    const { build } = await read();
+    await save({ build, expectedRevision: 0, acquire: [take(gift, build, 1)] }, owner.token).expect(200);
+    expect((await read()).build.spellSources).toMatchObject([{ spells: [
+      { spellId: exact, source: 'PHB', name: 'Thunderwave', details: { paragraphs: ['PHB rules.'] } },
+    ] }]);
+  });
+
+  test.each([
+    ['PHB', 'hidden'], ['PHB', 'elsewhere'], ['XPHB', 'hidden'], ['XPHB', 'elsewhere'],
+  ])('a %s printing that is %s refuses the grant without revealing it or saving anything', async (source, scope) => {
+    const { save, read, gift, http, gm, campaign, elsewhere, owner } = await catalog();
+    const fallback = await printing('Thunderwave');
+    const id = source === 'PHB' ? await printing('Thunderwave', 1, 'PHB') : fallback;
+    const path = `/api/dnd5e/spells/${id}`;
+    if (scope === 'hidden') {
+      await asToken(http.put(`${path}/visibility?campaignId=${campaign.id}`), gm.token).send({ scope: 'campaign', hidden: true }).expect(200);
+    } else {
+      await asToken(http.put(`${path}/campaigns`), gm.token).send({ campaignIds: [elsewhere.id] }).expect(200);
+    }
+    const { build, revisions } = await read();
+    const request = { build, expectedRevision: 0, acquire: [take(gift, build, 1)] };
+    for (const token of [owner.token, gm.token]) {
+      expect((await save(request, token).expect(400)).body.details).toEqual([{ path: 'acquire.0.keys.2', message: 'The spell is not available.' }]);
+    }
+    expect(await read()).toMatchObject({ build, revisions });
+  });
+
+  test('XPHB aliases, renamed imports and homebrew namesakes cannot supply a grant', async () => {
+    const { save, read, gift, createSpell, owner, http, gm } = await catalog();
+    const { build, revisions } = await read();
+    const request = { build, expectedRevision: 0, acquire: [take(gift, build, 1)] };
+    const refused = async () => {
+      expect((await save(request, owner.token).expect(400)).body.details).toEqual([{ path: 'acquire.0.keys.2', message: 'The spell is not available.' }]);
+      expect((await read()).revisions).toEqual(revisions);
+    };
+    const rename = async (id: number, name: string) => {
+      const path = `/api/dnd5e/spells/${id}`;
+      const { spell } = (await asToken(http.get(`${path}/official`), gm.token).expect(200)).body;
+      await asToken(http.put(path), gm.token).send({ ...spell, name, aliases: [] }).expect(200);
+    };
+    const other = await printing('Rolling Thunder', 1, 'XPHB', ['Thunderwave']);
+    await refused();
+    await rename(other, 'Thunderwave');
+    await refused();
+    await asToken(http.delete(`/api/dnd5e/spells/${other}`), gm.token).expect(204);
+    await rename(await printing('Thunderwave'), 'Distant Thunder');
+    await refused();
+    await createSpell('Thunderwave', false, 1, false, 'XPHB');
+    await refused();
+  });
+
+  test('a PHB manual reference stays unlinked and neither a stale ID nor a homebrew grant can claim XPHB', async () => {
+    const { save, read, create, detail, owner, gm, http } = await setup();
+    const stale = await printing('Thunderwave', 1, 'PHB');
+    await asToken(http.delete(`/api/dnd5e/spells/${stale}`), gm.token).expect(204);
+    await printing('Thunderwave');
+    const homebrew = await detail((await create({ kind: 'feat', name: 'Echo', description: 'Magic.',
+      metadata: { spellSuggestions: [{ name: 'Thunderwave', source: 'PHB', mode: 'prepared' }] },
+      choices: [{ kind: 'spell', key: 'pick', label: 'Spell', count: 1, filter: { levels: [1] } }] })).id);
+    const { build, revisions } = await read();
+    const manual = (spellId?: number) => ({ ...build, spellSources: [{ id: 'own', origin: { name: 'Own' },
+      spells: [{ id: 'wave', name: 'Thunderwave', source: 'PHB', level: 1, availability: 'alwaysPrepared', spellId }] }] });
+    const grant = take(homebrew, build, 1);
+    expect((await save({ expectedRevision: 0, build, acquire: [grant] }, owner.token).expect(400)).body.details)
+      .toMatchObject([{ path: 'acquire.0.keys.2' }]);
+    const selections = [{ key: 'pick', selections: [{ key: 'pick', label: 'Thunderwave', spellId: stale }] }];
+    expect((await save({ expectedRevision: 0, build, acquire: [{ ...grant, selections }] }, owner.token).expect(400)).body.details)
+      .toMatchObject([{ path: 'acquire.0.selections.0.selections.0.spellId' }]);
+    expect((await save({ expectedRevision: 0, build: manual(stale) }, owner.token).expect(400)).body.details)
+      .toMatchObject([{ path: 'build.spellSources.0.spells.0.spellId' }]);
+    expect(await read()).toMatchObject({ revisions, build });
+    await save({ expectedRevision: 0, build: manual() }, owner.token).expect(200);
+    const [spell] = (await read()).build.spellSources[0].spells;
+    expect(spell.source).toBe('PHB');
+    expect(spell.spellId).toBeUndefined();
   });
 });
 

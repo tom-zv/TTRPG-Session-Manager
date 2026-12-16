@@ -3,8 +3,10 @@ import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import type { PcConditionId } from "shared/DTO/pcSheets/types.js";
 import type { PcSheetFocus, PcSheetTab, PcCommandOutcome } from "./adapter.js";
+import { BrowserActiveContext } from "../browser/BrowserLayout.js";
 import { PcSheetFrame, type PcSheetFrameProps } from "./PcSheetFrame.js";
 import { BOUND_ENCOUNTER_NAME, boundNeris, nerisVoss, reprojectSheet } from "./testSupport/fixtures.js";
 import { applyLocally, deferred, renderSheet, type RenderSheetOptions } from "./testSupport/renderSheet.js";
@@ -65,6 +67,67 @@ describe("PcSheetFrame tabs", () => {
   test("a tab without a panel from the host says it is not available", () => {
     renderFrame({ initialTab: "gear", panels: { spells: <p>Spell panel</p> } });
     expect(within(screen.getByRole("tabpanel", { name: "Gear" })).getByText("Not available here.")).toBeInTheDocument();
+  });
+});
+
+describe("PcSheetFrame with a subset of tabs", () => {
+  const combat: readonly PcSheetTab[] = ["play", "spells", "features", "gear"];
+  const tabNames = () => screen.getAllByRole("tab").map(tab => tab.textContent);
+
+  test("offers only those tabs, and arrows, Home, End and the tab shortcuts cycle within them", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    // The `,` and `.` tab shortcuts run only on the active Compendium section.
+    renderSheet(
+      <KeyboardShortcutsProvider>
+        <BrowserActiveContext.Provider value={true}><ControlledFrame visibleTabs={combat} onTabChange={onTabChange} /></BrowserActiveContext.Provider>
+      </KeyboardShortcutsProvider>,
+      { sheet: nerisVoss },
+    );
+    expect(tabNames()).toEqual(["Play", "Spells", "Features", "Gear"]);
+
+    act(() => screen.getByRole("tab", { name: "Play" }).focus());
+    await user.keyboard("{End}");
+    expect(screen.getByRole("tab", { name: "Gear" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "Play" })).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("tab", { name: "Gear" })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Home}");
+    expect(screen.getByRole("tab", { name: "Play" })).toHaveFocus();
+    await user.keyboard(",");
+    expect(screen.getByRole("tab", { name: "Gear" })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard(".");
+    expect(screen.getByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true");
+    expect(onTabChange.mock.calls.map(([tab]) => tab)).toEqual(["gear", "play", "gear", "play", "gear", "play"]);
+  });
+
+  test("a tab outside the list shows the first one, without asking the host to change it", () => {
+    const onTabChange = vi.fn();
+    renderFrame({ initialTab: "story", visibleTabs: ["spells", "gear"], onTabChange, panels: { spells: <p>Spell panel</p> } });
+    const spells = screen.getByRole("tab", { name: "Spells" });
+    expect(spells).toHaveAttribute("aria-selected", "true");
+    expect(spells).toHaveAttribute("tabindex", "0");
+    const panel = screen.getByRole("tabpanel", { name: "Spells" });
+    expect(panel).toHaveTextContent("Spell panel");
+    expect(spells).toHaveAttribute("aria-controls", panel.id);
+    expect(onTabChange).not.toHaveBeenCalled();
+  });
+
+  test("a quick sheet is Play without tabs by default, and keeps its header above the tabs it is given", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderFrame({ variant: "quick", initialTab: "spells" }, { sheet: boundNeris });
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.getByText("Change HP on the board.")).toBeInTheDocument();
+    unmount();
+
+    renderFrame({ variant: "quick", visibleTabs: combat, panels: { spells: <p>Spell panel</p> } }, { sheet: boundNeris });
+    expect(tabNames()).toEqual(["Play", "Spells", "Features", "Gear"]);
+    expect(screen.getByText("Change HP on the board.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Short rest" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Spells" }));
+    expect(screen.getByRole("tabpanel", { name: "Spells" })).toHaveTextContent("Spell panel");
+    expect(screen.getByText("Change HP on the board.")).toBeInTheDocument();
   });
 });
 

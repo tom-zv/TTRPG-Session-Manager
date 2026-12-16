@@ -1,6 +1,6 @@
 import type { RowDataPacket } from "mysql2/promise";
 import { describe, expect, test, vi } from "vitest";
-import type { PcCatalogCreateInput, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogPage, PcCatalogQuery } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoiceInput, PcCatalogCreateInput, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogPage, PcCatalogQuery } from "shared/DTO/pcCatalog/types.js";
 import type { Dnd5eSource } from "shared/DTO/dnd5eLibrary/types.js";
 import campaignService from "../../../src/api/campaigns/campaignService.js";
 import { dnd5ePool } from "../../../src/db.js";
@@ -441,6 +441,49 @@ describe("PC option lifecycle", () => {
       ...before, revision: before.revision! + 2, renamed: expect.objectContaining({ total: 0 }),
     });
     expect(await links(fighter)).toEqual(priorLinks);
+  });
+
+  test("dice, mastery and school awards survive renaming and duplication without changing their destinations", async () => {
+    const { gm, create, detail, replace, duplicate } = await setup();
+    const mastery = {
+      kind: "proficiency", key: "mastery", label: "Mastery", count: 1, mastery: true,
+      values: [{ value: "weapon:musket", label: "Musket" }],
+    } satisfies PcCatalogChoiceInput;
+    const book = {
+      kind: "spell", key: "savant", label: "Savant", count: 2, destination: "book", level: 3,
+      filter: { schools: ["divination"], classes: ["Wizard"], levels: [1, 2] },
+    } satisfies PcCatalogChoiceInput;
+    const inputs: PcCatalogCreateInput[] = [
+      { ...globalOption, name: "Sneak", kind: "classFeature", metadata: { featureDice: [{ count: 1, faces: 6 }] } },
+      { ...globalOption, name: "Diviner", kind: "subclass", choices: [mastery, book] },
+      { ...globalOption, name: "Warrior", kind: "class", choices: [mastery] },
+      { ...globalOption, name: "Master", choices: [mastery] },
+    ];
+    for (const input of inputs) {
+      const { id } = await create(input);
+      const before = await detail(gm, id);
+      const edited = { ...before.authoring!, name: input.name + " revised" };
+      await replace(gm, id, edited).expect(200);
+      const saved = await detail(gm, id);
+      const rules = { choices: input.choices ?? [], metadata: input.metadata ?? {} };
+      expect(saved).toMatchObject({ ...rules, authoring: edited, revision: before.revision! + 1 });
+      const copy = (await duplicate(gm, id).expect(201)).body as PcCatalogOptionDetail;
+      expect(await detail(gm, copy.id)).toMatchObject({ ...rules, authoring: rules });
+      const invalid = input.kind === "classFeature" ? [
+        { metadata: { featureDice: [{ count: 0, faces: 6 }] } },
+      ] : input.kind === "subclass" ? [
+        { choices: [{ ...mastery, values: [{ value: "tool:musket", label: "Musket" }] }] },
+        { choices: [{ ...mastery, linkedSave: "any" }] },
+        { choices: [{ ...mastery, values: [{ ...mastery.values[0], category: "weapon" }] }] },
+        { kind: "species", choices: [mastery] }, { kind: "classFeature", choices: [mastery] },
+        { choices: [{ ...book, filter: { ...book.filter, schools: ["unknown"] } }] },
+        { choices: [{ ...book, mode: "known" }] },
+        { choices: [{ ...book, destination: undefined }] },
+        { choices: [{ ...mastery, mastery: undefined }] },
+      ] : [];
+      for (const patch of invalid) await replace(gm, id, { ...edited, ...patch }).expect(400);
+      expect(await detail(gm, id)).toEqual(saved);
+    }
   });
 
   test("class rules survive an import, an edit, a reset and a duplicate unchanged", async () => {

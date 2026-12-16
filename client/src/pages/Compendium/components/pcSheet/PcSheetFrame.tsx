@@ -47,6 +47,11 @@ export type PcSheetFrameProps = {
   /** Host notice under the header, e.g. a load error or stale warning. */
   notice?: ReactNode;
   variant?: "full" | "quick";
+  /**
+   * The tabs offered, in this order; all of them when omitted or empty. A `tab` outside the list shows
+   * the first one. A quick sheet has tabs only when this is given, and is Play alone without it.
+   */
+  visibleTabs?: readonly PcSheetTab[];
   quickVitals?: PcQuickVitals;
   /** The bound encounter's name when the binding is visible to this viewer ("Live in …"). */
   liveEncounterName?: string;
@@ -329,7 +334,7 @@ function ReconcileNotice() {
 
 /** Header, rests, tablist and tab panels for every sheet host (surfaces U3). */
 export function PcSheetFrame({
-  layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", quickVitals, liveEncounterName, unavailable,
+  layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", visibleTabs, quickVitals, liveEncounterName, unavailable,
 }: PcSheetFrameProps) {
   const rootRef = useRef<HTMLElement>(null);
   const layout = usePcSheetLayout(rootRef, variant === "quick" ? layoutOverride ?? "compact" : layoutOverride);
@@ -354,34 +359,30 @@ export function PcSheetFrame({
   const status = useMemo<PcSheetStatus>(() => ({ announce, unavailable: () => setUnavailable(true) }), [announce]);
   const isBrowserActive = useContext(BrowserActiveContext);
   const quick = variant === "quick";
+  const tabs = visibleTabs?.length ? visibleTabs : PC_SHEET_TABS;
+  const tabbed = !quick || Boolean(visibleTabs?.length);
+  const activeTab = tabs.includes(tab) ? tab : tabs[0];
+  const stepTab = (step: number) => tabs[(tabs.indexOf(activeTab) + step + tabs.length) % tabs.length];
 
   useKeyboardShortcuts({
     id: `pc-sheet-tabs-${baseId}`,
     title: "Character Sheet",
     priority: 12,
-    enabled: !quick && isBrowserActive && !isUnavailable,
+    enabled: tabbed && isBrowserActive && !isUnavailable,
     shortcuts: [
       {
         id: "pc-sheet-prev-tab",
         bindings: [{ key: "," }],
         label: "Previous sheet tab",
         section: "view",
-        action: () => {
-          const index = PC_SHEET_TABS.indexOf(tab);
-          const prev = index <= 0 ? PC_SHEET_TABS.length - 1 : index - 1;
-          onTabChange(PC_SHEET_TABS[prev]);
-        },
+        action: () => { onTabChange(stepTab(-1)); },
       },
       {
         id: "pc-sheet-next-tab",
         bindings: [{ key: "." }],
         label: "Next sheet tab",
         section: "view",
-        action: () => {
-          const index = PC_SHEET_TABS.indexOf(tab);
-          const next = index >= PC_SHEET_TABS.length - 1 ? 0 : index + 1;
-          onTabChange(PC_SHEET_TABS[next]);
-        },
+        action: () => { onTabChange(stepTab(1)); },
       },
     ],
   });
@@ -398,17 +399,15 @@ export function PcSheetFrame({
   };
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const index = PC_SHEET_TABS.indexOf(tab);
-    const last = PC_SHEET_TABS.length - 1;
     const target = {
-      ArrowRight: index === last ? 0 : index + 1,
-      ArrowLeft: index === 0 ? last : index - 1,
-      Home: 0,
-      End: last,
+      ArrowRight: stepTab(1),
+      ArrowLeft: stepTab(-1),
+      Home: tabs[0],
+      End: tabs[tabs.length - 1],
     }[event.key];
     if (target === undefined) return;
     event.preventDefault();
-    selectTab(PC_SHEET_TABS[target]);
+    selectTab(target);
   };
   const panelFor = (current: PcSheetTab): ReactNode => {
     switch (current) {
@@ -432,12 +431,12 @@ export function PcSheetFrame({
               {quick ? <QuickHeader quickVitals={quickVitals} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
               {notice && <div className={styles.notice}>{notice}</div>}
               <ReconcileNotice />
-              {quick ? (
+              {!tabbed ? (
                 <div className={styles.panel}>{panelFor("play")}</div>
               ) : (
                 <>
                   <div className={styles.tablist} role="tablist" aria-label="Character sheet sections">
-                    {PC_SHEET_TABS.map(current => (
+                    {tabs.map(current => (
                       <button
                         key={current}
                         ref={element => {
@@ -447,9 +446,9 @@ export function PcSheetFrame({
                         type="button"
                         role="tab"
                         className={styles.tab}
-                        aria-selected={tab === current}
+                        aria-selected={activeTab === current}
                         aria-controls={`${baseId}-panel-${current}`}
-                        tabIndex={tab === current ? 0 : -1}
+                        tabIndex={activeTab === current ? 0 : -1}
                         onClick={() => onTabChange(current)}
                         onKeyDown={onTabKeyDown}
                       >
@@ -458,12 +457,12 @@ export function PcSheetFrame({
                     ))}
                   </div>
                   <div
-                    id={`${baseId}-panel-${tab}`}
+                    id={`${baseId}-panel-${activeTab}`}
                     role="tabpanel"
-                    aria-labelledby={`${baseId}-tab-${tab}`}
+                    aria-labelledby={`${baseId}-tab-${activeTab}`}
                     className={styles.panel}
                   >
-                    {panelFor(tab)}
+                    {panelFor(activeTab)}
                   </div>
                 </>
               )}

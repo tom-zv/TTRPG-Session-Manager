@@ -6,6 +6,7 @@ import { GiBookshelf, GiDragonHead, GiScrollUnfurled, GiSpellBook, GiSwapBag } f
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
+import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { MY_CHARACTER_KEYS } from "../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../api/query/inventoryKeys.js";
 import { forgetOtherViewers } from "../api/query/itemCache.js";
@@ -43,7 +44,8 @@ const COMPENDIUM_PATH = "/compendium";
 //
 // Layout: finding things happens in the left column (mode switch, filters, list); reading takes the
 // whole right side. Each browser renders its details into its section's reader through a portal
-// (BrowserDetailSlot). On narrow screens there is only the column, and details open in a dialog.
+// (BrowserDetailSlot). On narrow screens there is only the column, and details open in a dialog, except
+// a player's own character sheet, which fills the column.
 export const Compendium: React.FC = () => {
   const isActive = useLocation().pathname === COMPENDIUM_PATH;
   // An open build editor with unsaved changes: leaving its entity, view or section asks first, in
@@ -74,6 +76,10 @@ export const Compendium: React.FC = () => {
   const entitiesActive = isActive && section === "entities";
   const visits = useSectionVisits(isActive ? section : null, viewer !== null && !viewer.isGm);
   const isNarrow = useMediaQuery(NARROW_BROWSER_QUERY);
+  // A player's own sheet fills the page up to the mobile width, wider than where the other browsers
+  // turn narrow. In between, the reader is hidden rather than removed, so they keep what is in it.
+  const mobileSheet = usePlayerLayoutMode() === "mobile" && playerViewer !== null && !playerViewer.isGm
+    && section === "entities" && playerView === "mine";
   const [spellsReader, setSpellsReader] = useState<HTMLDivElement | null>(null);
   const [entitiesReader, setEntitiesReader] = useState<HTMLDivElement | null>(null);
   const [itemsReader, setItemsReader] = useState<HTMLDivElement | null>(null);
@@ -132,10 +138,10 @@ export const Compendium: React.FC = () => {
   });
 
   return (
-    <div className={styles.compendium}>
+    <div className={styles.compendium} data-mobile-sheet={mobileSheet || undefined}>
       {/* The same Group in both layouts, so the column (and every browser's state) never remounts. */}
-      <Group orientation="horizontal" className={styles.panels}>
-        <Panel id="compendium-finder" defaultSize="36%" minSize="22%" maxSize={isNarrow ? "100%" : "55%"} className={styles.finderPanel}>
+      <Group orientation="horizontal" className={styles.panels} disabled={mobileSheet}>
+        <Panel id="compendium-finder" defaultSize="36%" minSize="22%" maxSize={isNarrow || mobileSheet ? "100%" : "55%"} className={styles.finderPanel}>
           <div className={styles.finder}>
             <h1 className="visually-hidden">Compendium</h1>
             <div className={styles.modeRow}>
