@@ -5096,12 +5096,11 @@ describe('catalog spell filters and slot-level grants', () => {
         const [view] = sheet.calculated.spells;
         expect(view.spellId).toBeUndefined();
         expect(view).toMatchObject({ eligible: true, prepared: true, rights });
-        if (hiddenOwner) {
-          expect(feature.source.catalogId).toBeUndefined();
-          expect(pcSpellMarks(feature.source)).toEqual([]);
-          expect(sheet.build.spellSources[0].origin.catalogId).toBeUndefined();
-          expect(sheet.calculated.pools.find(pool => pool.id === poolId)?.source.catalogId).toBeUndefined();
-        }
+        const link = hiddenOwner ? undefined : mark.id;
+        expect(feature.source.catalogId).toBe(link);
+        expect(pcSpellMarks(feature.source)).toHaveLength(hiddenOwner ? 0 : 1);
+        expect(sheet.build.spellSources[0].origin.catalogId).toBe(link);
+        expect(sheet.calculated.pools.find(pool => pool.id === poolId)?.source.catalogId).toBe(link);
       }
       expect(used.play.spent[poolId]).toBe(1);
       expect((await stored())?.build).toEqual(granted.build);
