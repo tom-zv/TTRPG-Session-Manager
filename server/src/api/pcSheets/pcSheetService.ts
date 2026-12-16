@@ -178,7 +178,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
     await picks.refuse(resolver, state.build, save.acquire);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
-      { unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum });
+      { unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum },
+      final => resolver.refuseLostKnownPicks(final));
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;
@@ -263,10 +264,11 @@ function savedCurrentHp(locked: LockedSheet, maximum: number | undefined, raised
  * Stores a resolved build and its stat-block patch under the locked revision plus one, or nothing when both are unchanged.
  * `confirmed.unprepared`, the preparations a confirmed level change showed it would unprepare, must match the locked trim
  * (19-R3); `confirmed.maximum`, the maximum HP and credit it showed, must match the locked result of the HP ledger.
+ * `judge` sees the build as it will be stored, before anything is written.
  */
 async function storeBuild(
   connection: PoolConnection, entityId: number, viewer: PcSheetViewer, locked: LockedSheet, resolved: PcBuild, requested: NonNullable<PcBuildSave["entity"]>,
-  confirmed: ConfirmedChange = {},
+  confirmed: ConfirmedChange = {}, judge?: (final: PcBuild) => void,
 ): Promise<{ sheet: PcSheet; changed: boolean }> {
   const currentDomain = dnd5eEntityDbToDomain(locked.entity);
   // A selected formula whose last owner the save dropped at any stage (a displaced pick, a refresh) goes with it, unless the
@@ -278,6 +280,7 @@ async function storeBuild(
   if (issues.length > 0) {
     throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));
   }
+  judge?.(build);
   const maxHpChanged = patch.hp !== undefined && patch.hp !== locked.entity.hp;
   const entity: DnD5eEntityDetails = { ...currentDomain, ...patch };
   // Another write since the preview (a template maximum, a level, a benefit) would store a maximum the player did not confirm.

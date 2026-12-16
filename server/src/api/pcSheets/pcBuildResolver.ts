@@ -294,6 +294,8 @@ export class BuildResolver {
   /** Training this save's acquisitions applied (`pcTrainingMark`), and the owners they acquired into. */
   private readonly appliedTraining = new Set<string>();
   private readonly acquired = new Set<PcOriginRef>();
+  /** The `known` picks judged new or changed in this save: their spell must outlive its reconciliation. */
+  private readonly knownPicks: { owner: number; key: string; spellId: number; path: string }[] = [];
   /** One distribution per answer across all requests in this save, even when an earlier request created the feat. */
   private readonly awarded = new Map<PcOriginRef, Map<string, PcFeatureChoice>>();
   /** One alternative per owner's group across all requests in this save (14b-R4), by `<owner> <groupId>`. */
@@ -588,6 +590,19 @@ export class BuildResolver {
   }
 
   /**
+   * Refuses a new or changed `known` pick whose spell the finished `build` no longer holds: it was judged against the
+   * submitted build, and the save's own reconciliation can remove that copy. An answer the save dropped is not judged.
+   */
+  refuseLostKnownPicks(build: PcBuild): void {
+    const held = new Set(build.spellSources.flatMap(source => source.spells.map(spell => spell.spellId)));
+    const owners = pcTrainingOwners(build);
+    const lost = this.knownPicks.find(pick => !held.has(pick.spellId) && owners.some(({ origin, selections }) =>
+      origin.catalogId === pick.owner && selections.some(answer =>
+        answer.key === pick.key && answer.selections.some(selection => selection.spellId === pick.spellId))));
+    if (lost) throw buildIssue(lost.path, "The spell is not available.");
+  }
+
+  /**
    * One new or changed answer against the option's current choice definition. `owner`: the option the choice is
    * on, whose outright grants its progression picks cannot take again (`pcProgressionGrantIds`). `build`: the character
    * a new pick is judged against (`fitsCharacter`). A refresh gives none, so a saved pick is not judged on it again.
@@ -668,6 +683,9 @@ export class BuildResolver {
           }
           if (pcSiblingNamedSpells(owner, definition).has(found.spell.name.toLowerCase())) {
             throw issue(`selections.${s}.spellId`, `${owner.name} grants ${found.spell.name} in its other package: choose a different spell.`);
+          }
+          if (build && definition.filter.known) {
+            this.knownPicks.push({ owner: owner.id, key: choice.key, spellId: found.spell.id, path: `${at}.selections.${s}.spellId` });
           }
           selections.push({ key: "", label: found.spell.name, paragraphs: textParagraphs(found.spell.description), spellId: found.spell.id });
         }

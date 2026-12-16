@@ -3398,6 +3398,20 @@ describe("slot-level grants", () => {
     expect(offered(again)).toEqual([]);
   });
 
+  test("lowering shared multiclass slots below the rank removes only that copy, and regaining them offers it once", () => {
+    const classes = (second: number) => [caster("full", 2), { ...other, level: second }];
+    const at = (build: PcBuild, second: number): PcBuild => ({ ...build, classes: classes(second), levels: classRecords(...classes(second)) });
+    const reached = take(held(...classes(2)));
+    const lowered = pcReconcileSpellGrants(reached, at(reached, 1));
+    expect(names(lowered)).toEqual(["Shield"]);
+    expect(offered(lowered)).toEqual([]);
+    const regained = at(lowered, 2);
+    expect(offered(regained)).toEqual(["Lesser Restoration"]);
+    const again = take(regained);
+    expect(names(again).sort()).toEqual(["Lesser Restoration", "Shield"]);
+    expect(offered(again)).toEqual([]);
+  });
+
   test("a slot grant's line carries no level, since its rank is not a character level", () => {
     const { lines } = resolveAcquirePlan(gift, { build: held(caster("full", 3)), entity, characterLevel: 3, featureId: feature.id });
     expect(lines.filter(line => line.kind === "spell").map(line => line.level)).toEqual([undefined, undefined]);

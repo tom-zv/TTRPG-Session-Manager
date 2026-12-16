@@ -1,0 +1,93 @@
+import { useState } from "react";
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { beforeEach, expect, test } from "vitest";
+import type { PcCatalogOptionDetail, PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcClassId, PcSpellSourceId, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { BuildChip } from "../build/BuildChip.js";
+import { BuildView } from "../build/BuildView.js";
+import { catalogOption, createFakeCatalog, spellSummary } from "../testSupport/catalogFixtures.js";
+import { reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
+import { acquireAsServer, realSheet } from "../testSupport/realShapes.js";
+import { renderSheet } from "../testSupport/renderSheet.js";
+
+beforeEach(() => {
+  installLayoutApis();
+  installMatchMedia(1280);
+});
+
+const WARLOCK = "warlock" as PcClassId;
+const casting: PcCatalogSpellcastingRules = { progression: "pact", preparation: "known", ability: "cha", cantripsByLevel: [2, 2], countByLevel: [2, 3] };
+const warlock = catalogOption({
+  id: 960, kind: "class", name: "Hexer", source: "IRONVALE", origin: "homebrew", metadata: { hitDie: { count: 1, faces: 8 }, spellcasting: casting },
+  choices: [{ kind: "optionalFeature", key: "invocations", label: "Invocations", level: 2, count: 2, filter: { families: ["EI"] } }],
+});
+const invocation = (id: number, name: string, label: string, known: boolean): PcCatalogOptionDetail => catalogOption({
+  id, kind: "optionalFeature", name, source: "IRONVALE", origin: "homebrew", families: ["EI"],
+  choices: [{ kind: "spell", key: "cantrip", label, count: 1, filter: { levels: [0], classes: ["Warlock"], ...(known ? { known: true } : {}) } }],
+});
+const spear = invocation(961, "Eldritch Spear", "Spear target", true);
+const tome = invocation(962, "Pact Tome", "Tome cantrip", false);
+const cantrip = (id: number, name: string) => spellSummary(id, name, 0, ["Warlock"]);
+const SPELLS = [cantrip(701, "Mage Hand"), cantrip(702, "Eldritch Blast"), cantrip(703, "Chill Touch"), cantrip(704, "Friends")];
+
+function BuildHost() {
+  const [open, setOpen] = useState(false);
+  if (open) return <BuildView onClose={() => setOpen(false)} layout="wide" />;
+  return <><button type="button" onClick={() => setOpen(true)}>Build</button><BuildChip onOpen={() => setOpen(true)} /></>;
+}
+
+test("Level 2: a known target takes the cantrip picked in the same level, which other choices then leave out", async () => {
+  const user = userEvent.setup();
+  const base = realSheet("humanBard");
+  const build: PcBuild = {
+    ...base.build, startingClassId: WARLOCK, features: [], pools: [],
+    classes: [{ id: WARLOCK, origin: pcBuildOrigin(warlock), level: 1, hitDie: 8, rules: { spellcasting: casting } }],
+    levels: [{ level: 1, classId: WARLOCK, spells: [], hp: { method: "max", value: 8 } }],
+    spellSources: [{
+      id: "pact" as PcSpellSourceId, origin: { name: "Hexer", catalogId: warlock.id }, classId: WARLOCK, ability: "cha",
+      spells: [{ id: "hand" as PcSpellId, name: "Mage Hand", spellId: 701, level: 0, availability: "learned" }],
+    }],
+  };
+  const sheet = withGrantedLevel(reprojectSheet(base, { build }), 2);
+  const options = [warlock, spear, tome];
+  const catalog = createFakeCatalog({ options, spells: SPELLS, spellLists: { [warlock.id]: SPELLS.map(entry => entry.id) } });
+  const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>,
+    { sheet, run: (_command, current) => ({ kind: "ok", sheet: current }) });
+  await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+  const stop = within(await screen.findByRole("form", { name: "Level 2" }));
+  await user.click(await stop.findByRole("button", { name: "Invocations" }));
+  await user.click(await stop.findByRole("checkbox", { name: "Eldritch Spear" }));
+  await user.click(stop.getByRole("checkbox", { name: "Pact Tome" }));
+
+  const pickCantrip = async (name: string) => {
+    await user.click(stop.getByRole("button", { name: "Spells" }));
+    await user.click(within(stop.getByRole("group", { name: "Cantrips" })).getByRole("checkbox", { name }));
+  };
+  const offered = async (label: string) => {
+    await user.click(await stop.findByRole("button", { name: label }));
+    const panel = within(stop.getByRole("region", { name: label }));
+    return panel.queryAllByRole("checkbox").map(box => box.getAttribute("aria-label") ?? box.closest("label")?.textContent ?? "");
+  };
+  const names = (rows: string[]) => SPELLS.filter(spell => rows.some(row => row.includes(spell.name))).map(spell => spell.name);
+
+  await pickCantrip("Friends");
+  expect(names(await offered("Spear target"))).toEqual(["Mage Hand", "Friends"]);
+  await pickCantrip("Friends");
+  await pickCantrip("Eldritch Blast");
+  expect(names(await offered("Spear target"))).toEqual(["Mage Hand", "Eldritch Blast"]);
+  await user.click(within(stop.getByRole("region", { name: "Spear target" })).getByRole("checkbox", { name: /Eldritch Blast/ }));
+  expect(names(await offered("Tome cantrip"))).toEqual(["Chill Touch", "Friends"]);
+  await user.click(within(stop.getByRole("region", { name: "Tome cantrip" })).getByRole("checkbox", { name: /Chill Touch/ }));
+  await user.click(stop.getByRole("button", { name: "Confirm Level 2" }));
+
+  await waitFor(() => expect(recorder.saves).toHaveLength(1));
+  const [save] = recorder.saves;
+  const saved = acquireAsServer(save.build, sheet.entity, save.acquire ?? [], new Map(options.map(option => [option.id, option])));
+  expect(saved.spellSources.flatMap(source => source.spells).filter(spell => spell.spellId === 702)).toHaveLength(1);
+  expect(save.acquire?.find(request => request.optionId === spear.id)?.selections)
+    .toEqual([{ key: "cantrip", selections: [expect.objectContaining({ spellId: 702 })] }]);
+});

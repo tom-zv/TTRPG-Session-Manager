@@ -263,6 +263,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const spellPicks = (spellAsk && state.spells?.[spellAsk.classId]) ?? NO_CLASS_SPELLS;
   const spellData = useClassSpellData(spellAsk, spellPicks);
   const spellsTaken = spellData.picks;
+  // The class spells this stop adds: its other choices take them as held (a `known` target may be one of them).
+  const addedSpellIds = spellAsk ? classSpellAdditions(spellsTaken).flatMap(pick => pick.spellId !== undefined && pick.spell ? [pick.spellId] : []) : [];
   // A typed class without a chosen die has none: no number is shown until it is chosen (X22).
   const faces = state.newClass && state.newClass.hitDie === undefined ? undefined : nextEntry?.hitDie;
   const conBefore = modifier(sheet.entity.abilityScores.con);
@@ -317,11 +319,10 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     ];
     // The level as it was taken (design §3.1). Without hit points while an encounter controls them.
     // The class spells picked here are the level's own, so its finished stop can list them (10-r7).
-    const spellIds = spellAsk ? classSpellAdditions(spellsTaken).flatMap(pick => pick.spellId !== undefined && pick.spell ? [pick.spellId] : []) : [];
     const record: PcLevelRecord | undefined = nextEntry && {
       level: newLevel, classId: nextEntry.id,
       ...(!bound && validRoll && hpMethod && rolled !== undefined ? { hp: { method: hpMethod, value: rolled } } : {}),
-      spells: spellIds,
+      spells: addedSpellIds,
     };
     // Custom answers of this stop are part of its one save (design §5): a note is written here and
     // removed in the save that takes the standard answer.
@@ -522,7 +523,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const packaged = (rows: StopDecision[]) => withPackageChoices(rows, { preview, answers: state.answers, onAnswers: answers => set({ answers }), disabled: command.locked });
   const rowsFor = (nodes: AcquireNode[]) => !ready || nodes.length === 0 ? [] : [
     ...withOutside(packaged(choiceDecisions({
-      preview: { ...preview, nodes }, answers: state.answers, onAnswers: answers => set({ answers }), scores, disabled: command.locked,
+      preview: { ...preview, nodes }, answers: state.answers, onAnswers: answers => set({ answers }), scores, heldSpells: addedSpellIds,
+      disabled: command.locked,
     }))),
     ...twinRows(twins.filter(twin => nodes.includes(twin.node)), state.answers, answers => set({ answers }), command.locked),
   ];
@@ -534,7 +536,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const originFeatureNodes = new Set(previous.features.flatMap(feature => feature.source.catalogId !== undefined && isOriginFeature(previous, feature, heldOptions)
     ? [acquireItemId({ optionId: feature.source.catalogId, featureId: feature.id })] : []));
   const earlierRows: StopDecision[] = !ready ? [] : packaged(choiceDecisions({
-    preview, answers: state.answers, onAnswers: answers => set({ answers }), scores, disabled: command.locked,
+    preview, answers: state.answers, onAnswers: answers => set({ answers }), scores, heldSpells: addedSpellIds, disabled: command.locked,
     keep: (choice, node, earlier) => earlier && (!isPcOriginKind(node.option.kind) || answered(node.drafts[choice.key]) || !answeredOrigin(node.option, choice)),
   })).map(row => {
     const found = choiceAt.get(row.key);

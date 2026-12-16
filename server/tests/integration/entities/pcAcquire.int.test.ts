@@ -5061,4 +5061,44 @@ describe('catalog spell filters and slot-level grants', () => {
     await save({ expectedRevision: held.revisions.build, build: held.build }).expect(200);
     expect((await read()).build.features[0].choices).toEqual(held.build.features[0].choices);
   });
+
+  test('a new known target must survive the save: a copy the same save removes is refused, an independent one is not', async () => {
+    const made = await scene();
+    const { spell, level, create, detail, save, read } = made;
+    const cantrip = (name: string) => spell({ name, level: 0, classes: ['Warlock'], damageTypes: ['force'] });
+    const blast = await cantrip('Eldritch Blast');
+    const touch = await cantrip('Chill Touch');
+    const feat = await detail((await create({
+      kind: 'feat', name: 'Initiate', description: 'Initiate.', choices: [{ kind: 'spell', key: 'taught', label: 'Cantrip', count: 1, filter: { levels: [0] } }],
+    })).id);
+    const invocation = await detail((await create({
+      kind: 'optionalFeature', name: 'Agonizing Blast', description: 'An invocation.', families: ['EI'],
+      choices: [{ kind: 'spell', key: 'cantrip', label: 'Target', count: 1, filter: { levels: [0], known: true } }],
+    })).id);
+    await level(2);
+    const bare = await read();
+    await save({ expectedRevision: bare.revisions.build, build: { ...bare.build, spellSources: [{
+      id: 'own', origin: { name: 'Typed' }, spells: [{ id: 'touch', name: 'Chill Touch', level: 0, availability: 'learned', spellId: touch }],
+    }] } }).expect(200);
+    await save(take(await read(), feat, [answer('taught', blast)])).expect(200);
+    await save(take(await read(), invocation, [answer('cantrip', touch)])).expect(200);
+    const held = await read();
+
+    // The feat's answer is cleared with its copy still sent, and the invocation retargeted to that copy.
+    const features = (build: PcBuild, target: boolean) => build.features.map(feature => feature.source.catalogId === feat.id
+      ? { ...feature, choices: [] } : target ? { ...feature, choices: [answer('cantrip', blast)] } : feature);
+    const direct = (sheet: PcSheet) => ({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: features(sheet.build, true) } });
+    const acquired = (sheet: PcSheet) => ({ ...take(sheet, invocation, [answer('cantrip', blast)]), build: { ...sheet.build, features: features(sheet.build, false) } });
+    await refused(made, direct(held));
+    await refused(made, acquired(held));
+
+    await save({ expectedRevision: held.revisions.build, build: { ...held.build, spellSources: [...held.build.spellSources, {
+      id: 'kept', origin: { name: 'Typed' }, spells: [{ id: 'blast', name: 'Eldritch Blast', level: 0, availability: 'learned', spellId: blast }],
+    }] } }).expect(200);
+    await save(direct(await read())).expect(200);
+    const after = await read();
+    expect(spellIds(after)).toEqual([blast, touch].sort());
+    expect(after.build.features.find(feature => feature.source.catalogId === invocation.id)?.choices)
+      .toMatchObject([{ selections: [{ spellId: blast }] }]);
+  });
 });
