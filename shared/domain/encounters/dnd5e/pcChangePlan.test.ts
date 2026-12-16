@@ -2138,6 +2138,41 @@ describe("Undo with the Fighter pools and feature dice (catalog-effects-gaps 04)
     expect(two.build.pools.map(pool => pool.resourceKey)).toEqual(["action-surge"]);
   });
 
+  // catalog-resource-costs 02 (design §3): confirmed maneuvers borrow the Combat Superiority pool on the Fighter. Level
+  // changes keep the same pool ID and spend; Undo of the granting level retires the pool, its spend and every link.
+  test("Brakka's maneuvers borrow the dice through Undo: 7 to 6 keeps the pool and spend at 4, Undo 3 retires pool, picks and links", () => {
+    const maneuver = (id: number, name: string) => option(id, "optionalFeature", name, { families: ["MV:B"], metadata: { consumes: [{ resourceKey: "superiority-dice", amount: 1 }] } });
+    const [ambush, trip] = [maneuver(951, "Ambush"), maneuver(952, "Trip Attack")];
+    const key = "optionalfeatureProgression-1-3";
+    const picking = { ...master, choices: [{ kind: "optionalFeature" as const, key, label: "Maneuvers", count: 3, filter: { families: ["MV:B"] }, level: 3 }] };
+    const withPicks = new Map([...catalog, [picking.id, picking], [ambush.id, ambush], [trip.id, trip]]);
+    let state: State = { build: withClasses([{ id: FIGHTER, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(picking), level: 7, hitDie: 10 }]), entity: ENTITY, play: initialPcPlayState() };
+    state = acquire(fighter, state, { classId: FIGHTER }, withPicks);
+    state = acquire(picking, state, { classId: FIGHTER, selections: [{ key, selections: [ambush, trip].map(row => ({ key: `new-${row.id}`, label: row.name, catalogId: row.id })) }] }, withPicks);
+    state = acquire(heading, state, { classId: FIGHTER, featureId: featureOf(state, "Battle Master").id }, withPicks);
+    state = acquire(superiority, state, { classId: FIGHTER, featureId: featureOf(state, "Combat Superiority").id }, withPicks);
+    const pool = state.build.pools.find(row => row.resourceKey === "superiority-dice")!;
+    expect(["Combat Superiority", "Ambush", "Trip Attack"].map(name => featureOf(state, name).poolIds)).toEqual([[pool.id], [pool.id], [pool.id]]);
+    state = { ...state, play: { ...state.play, spent: { [pool.id]: 1 } } };
+    const dice = (next: State) => calculatePcSheet(next.entity, next.build, next.play).pools.find(row => row.id === pool.id);
+    expect(dice(state)).toMatchObject({ capacity: 5, current: 4 });
+
+    const six = plan(state, { kind: "removeLevels", fromLevel: 7 }, withPicks);
+    expect(six.drops.spentPoolIds).toEqual([]);
+    const after6 = { ...applyPlan(state, six), play: state.play };
+    expect(after6.build.pools.find(row => row.resourceKey === "superiority-dice")?.id).toBe(pool.id);
+    expect(["Ambush", "Trip Attack"].map(name => featureOf(after6, name).poolIds)).toEqual([[pool.id], [pool.id]]);
+    expect(dice(after6)).toMatchObject({ capacity: 4, current: 3 });
+
+    const two = plan(state, { kind: "removeLevels", fromLevel: 3 }, withPicks);
+    expect(labels(two.removes, "pool")).toEqual(["Superiority Dice"]);
+    expect(two.drops.spentPoolIds).toEqual([pool.id]);
+    expect(two.build.pools).toEqual([]);
+    expect(two.build.features.filter(row => ["Ambush", "Trip Attack", "Combat Superiority"].includes(row.name))).toEqual([]);
+    expect(two.build.features.flatMap(row => row.poolIds ?? []).filter(id => id === pool.id)).toEqual([]);
+    expect(validatePcBuild(two.build)).toEqual([]);
+  });
+
   test("Nyx: Undo Rogue 5 to 4 reads 2d6 again; Undo a Fighter level above Rogue 6 keeps 3d6", () => {
     const start: State = { build: withClasses([{ id: ROGUE, origin: pcBuildOrigin(rogue), level: 5, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState() };
     const state = acquire(rogue, start, { classId: ROGUE }, catalog);

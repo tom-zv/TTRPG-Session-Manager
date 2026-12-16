@@ -212,12 +212,14 @@ const ANY_ENTITY: Parameters<typeof calculatePcSheet>[0] = { ac: 10, abilityScor
 // so a pool confirmed after the feature can still be linked, without matching display names.
 const CONSUMES = "consumes.";
 const UNLINKED = "unlinked.";
-/**
- * The reviewed shared dice (catalog-resource-costs D1, D2): a cost links them only at one die, and a holder whose option
- * belongs to a subclass (`PC_SUBCLASS_MARK`) pays or provides them only on a class of that subclass.
- */
+/** The reviewed shared dice (catalog-resource-costs D1, D2): a cost links them only at one die. */
 const SHARED_DICE: ReadonlySet<string> = new Set(["superiority-dice", "psionic-energy-dice"]);
-/** Server-owned on a feature whose option is a subclass's and pays or provides shared dice: `subclass.<catalogId>`. */
+/**
+ * The dice a subclass keeps to itself (D2): a holder whose option belongs to a subclass (`PC_SUBCLASS_MARK`) pays or
+ * provides them only on a class of exactly that subclass. Superiority Dice follow the class across copies (D1).
+ */
+const SUBCLASS_DICE: ReadonlySet<string> = new Set(["psionic-energy-dice"]);
+/** Server-owned on a feature whose option is a subclass's and pays or provides its subclass's dice: `subclass.<catalogId>`. */
 export const PC_SUBCLASS_MARK = "subclass.";
 
 export function pcWithFeatureMarks(origin: PcOrigin, detail: PcCatalogOptionDetail): PcOrigin {
@@ -226,23 +228,23 @@ export function pcWithFeatureMarks(origin: PcOrigin, detail: PcCatalogOptionDeta
   const kept = before.filter(mark => !mark.startsWith(CONSUMES) && !mark.startsWith(PC_SUBCLASS_MARK));
   // A larger or variable payment of shared dice is never recorded, so it cannot link a one-die spend.
   const costs = (detail.metadata.consumes ?? []).filter(cost => !SHARED_DICE.has(cost.resourceKey) || cost.amount === 1);
-  const shared = costs.some(cost => SHARED_DICE.has(cost.resourceKey)) || (detail.metadata.resources ?? []).some(resource => SHARED_DICE.has(resource.key));
+  const shared = costs.some(cost => SUBCLASS_DICE.has(cost.resourceKey)) || (detail.metadata.resources ?? []).some(resource => SUBCLASS_DICE.has(resource.key));
   const parent = detail.parent?.kind === "subclass" && shared ? [PC_SUBCLASS_MARK + detail.parent.id] : [];
   const applied = [...kept, ...costs.map(cost => CONSUMES + cost.resourceKey), ...parent];
   if (applied.length === before.length && applied.every((mark, index) => mark === before[index])) return source;
   return { ...source, applied };
 }
 
-/** The subclass a feature's option belongs to, when it pays or provides shared dice. */
+/** The subclass a feature's option belongs to, when it pays or provides its subclass's dice. */
 function boundSubclass(feature: PcFeature): number | undefined {
   const mark = feature.source.applied?.find(entry => entry.startsWith(PC_SUBCLASS_MARK));
   const id = mark === undefined ? NaN : Number(mark.slice(PC_SUBCLASS_MARK.length));
   return Number.isInteger(id) && id > 0 ? id : undefined;
 }
 
-/** A feature bound to a subclass is held on a class of that subclass. Shared dice only. */
+/** A feature bound to a subclass is held on a class of that subclass. Its subclass's dice only. */
 const fitsSubclass = (feature: PcFeature, entry: PcClass, key: string | undefined) => {
-  const bound = key !== undefined && SHARED_DICE.has(key) ? boundSubclass(feature) : undefined;
+  const bound = key !== undefined && SUBCLASS_DICE.has(key) ? boundSubclass(feature) : undefined;
   return bound === undefined || entry.subclass?.catalogId === bound;
 };
 

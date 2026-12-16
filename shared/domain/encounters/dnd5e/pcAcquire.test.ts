@@ -3044,8 +3044,10 @@ describe("shared dice owned by a granting feature (catalog-resource-costs 02)", 
     expect(marks(option(1, "optionalFeature", "Flurry", { metadata: cost("focus", 2) }))).toEqual(["consumes.focus"]);
     expect(marks(field)).toEqual(["consumes.psionic-energy-dice", `subclass.${psiWarrior.id}`]);
     expect(marks(psiPower)).toEqual([`subclass.${psiWarrior.id}`]);
-    // Only the subclass's own shared dice are bound: a maneuver and a parented feature of another key are not.
+    // Only Psionic Energy Dice are bound to their subclass: a maneuver, Combat Superiority (a copied Battle Master holds it
+    // too) and a parented feature of another key are not.
     expect(marks(ambush)).toEqual(["consumes.superiority-dice"]);
+    expect(marks(superiority)).toEqual([]);
     expect(marks(option(1, "subclassFeature", "Rune", { parent: psiWarrior, metadata: cost("runes") }))).toEqual(["consumes.runes"]);
     expect(marks(ambush, ["consumes.focus", "subclass.999", "unlinked.focus"])).toEqual(["unlinked.focus", "consumes.superiority-dice"]);
   });
@@ -3160,7 +3162,7 @@ describe("shared dice owned by a granting feature (catalog-resource-costs 02)", 
     const stored: PcBuild = { ...provider, features: [...provider.features, { id: "feature-old" as PcFeatureId, name: "Ambush", category: "class", classId: FIGHTER,
       source: pcWithFeatureMarks(pcCatalogOrigin(ambush), ambush), choices: [], paragraphs: [], poolIds: [] }] };
     const pool = poolOf(stored, FIGHTER);
-    expect(named(refreshPcOrigin(stored, "feature:feature-old", ambush)!, "Ambush")[0]).toMatchObject({ poolIds: [pool.id], source: { applied: ["consumes.superiority-dice"] } });
+    expect(named(refreshPcOrigin(stored, "feature:feature-old" as PcOriginRef, ambush)!, "Ambush")[0]).toMatchObject({ poolIds: [pool.id], source: { applied: ["consumes.superiority-dice"] } });
     expect(named(detachRemovedClasses(stored, stored, entity), "Ambush")[0]).toMatchObject({ poolIds: [pool.id], source: { applied: ["consumes.superiority-dice"] } });
   });
 });

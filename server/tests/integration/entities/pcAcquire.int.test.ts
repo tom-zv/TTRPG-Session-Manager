@@ -4223,6 +4223,7 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
             'Indomitable|Fighter|XPHB|9', 'Indomitable|Fighter|XPHB|13', 'Action Surge|Fighter|XPHB|17', 'Indomitable|Fighter|XPHB|17',
           ] }],
         subclass: [{ name: 'Battle Master', shortName: 'Battle Master', source: 'XPHB', className: 'Fighter', classSource: 'XPHB', edition: 'one',
+          optionalfeatureProgression: [{ name: 'Maneuvers', featureType: ['MV:B'], progression: { 3: 3, 7: 5, 10: 7, 15: 9 } }],
           subclassFeatures: ['Battle Master|Fighter|XPHB|Battle Master|XPHB|3'] }],
         classFeature: [
           fighterFeature('Second Wind', 1),
@@ -4242,7 +4243,8 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
           classTableGroups: [{ colLabels: ['Sneak Attack'], rows: Array.from({ length: 20 }, (_, i) => [{ type: 'dice', toRoll: [{ number: Math.ceil((i + 1) / 2), faces: 6 }] }]) }] }],
         classFeature: [{ name: 'Sneak Attack', source: 'XPHB', className: 'Rogue', classSource: 'XPHB', level: 1, entries: ['Extra damage.'] }],
       } }],
-      optionalFeatures: { optionalfeature: [{ name: 'Trip Attack', source: 'XPHB', featureType: ['MV:B'], consumes: { name: 'Superiority Die' }, entries: ['Trip.'] }] },
+      optionalFeatures: { optionalfeature: [{ name: 'Trip Attack', source: 'XPHB', featureType: ['MV:B'], consumes: { name: 'Superiority Die' }, entries: ['Trip.'] },
+        { name: 'Ambush', source: 'XPHB', featureType: ['MV:B'], consumes: { name: 'Superiority Die' }, entries: ['Ambush.'] }] },
       feats: { feat: [] }, backgrounds: { background: [] }, races: { race: [] },
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
     expect(plan.invalid).toEqual([]);
@@ -4254,7 +4256,7 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
   }
 
   /** The GM's save of a Fighter (or Warrior) of the Battle Master at `level`, confirming every line and pool, as Build's preview does. */
-  async function fighterAt(made: Awaited<ReturnType<typeof catalog>>, copy: 'xphb' | 'wow', level: number) {
+  async function fighterAt(made: Awaited<ReturnType<typeof catalog>>, copy: 'xphb' | 'wow', level: number, picks: PcCatalogOptionDetail[] = []) {
     const [fighter, master] = await Promise.all(copy === 'wow'
       ? [made.byKey('class:warrior|wow'), made.byKey('subclass:battle master|warrior|wow|wow')]
       : [made.byKey('class:fighter|xphb'), made.byKey('subclass:battle master|fighter|xphb|xphb')]);
@@ -4263,10 +4265,13 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
       'classFeature:action surge|fighter|xphb|2|xphb', 'classFeature:indomitable|fighter|xphb|9|xphb'].map(made.byKey));
     const body = made.levelTo(await made.read(), fighter, level);
     body.build.classes[0].subclass = pcBuildOrigin(master);
-    const request = (option: PcCatalogOptionDetail): PcAcquireRequest => ({ optionId: option.id, classId: ID, keys: resolveAcquirePlan(option,
-      { build: body.build, entity: (body as { entity?: DnD5eEntityDetails }).entity, classId: ID, characterLevel: level }).lines
-      .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key) });
-    await made.save({ ...body, acquire: [...body.acquire, request(master), ...children.map(request)] }).expect(200);
+    const request = (option: PcCatalogOptionDetail, selections?: PcFeatureChoice[]): PcAcquireRequest => ({ optionId: option.id, classId: ID, ...selections ? { selections } : {},
+      keys: resolveAcquirePlan(option, { build: body.build, entity: (body as { entity?: DnD5eEntityDetails }).entity, classId: ID, characterLevel: level, ...selections ? { selections } : {} }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key) });
+    // The subclass's maneuver picks come before Combat Superiority: the picks are confirmed before their pool exists.
+    const maneuvers = master.choices.find(choice => choice.kind === 'optionalFeature')!;
+    const selections = picks.length ? [{ key: maneuvers.key, selections: picks.map(pick => ({ key: `new-${pick.id}`, label: pick.name, catalogId: pick.id })) }] : undefined;
+    await made.save({ ...body, acquire: [...body.acquire, request(master, selections), ...children.map(option => request(option))] }).expect(200);
     return { sheet: await made.read(), fighter, master, children };
   }
   const counts = (sheet: PcSheet) => [...sheet.build.pools].sort((a, b) => String(a.resourceKey).localeCompare(String(b.resourceKey))).map(pool => {
@@ -4299,7 +4304,11 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
     await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: [...sheet.build.features, maneuver] } }, made.owner.token).expect(200);
     const withManeuver = await made.read();
     expect(withManeuver.build.features.at(-1)).toMatchObject({ id: maneuver.id, source: { catalogId: trip.id } });
-    expect(withManeuver.build.features.at(-1)?.poolIds ?? []).toEqual([]);
+    // catalog-resource-costs 02 (01-G1): the direct save borrows exactly the existing Combat Superiority pool, which stays single.
+    const superiorityPool = sheet.build.pools.find(pool => pool.resourceKey === 'superiority-dice')!;
+    expect(withManeuver.build.features.at(-1)?.poolIds).toEqual([superiorityPool.id]);
+    expect(withManeuver.build.features.find(feature => feature.id === dice.id)?.poolIds).toEqual([superiorityPool.id]);
+    expect(withManeuver.build.pools).toEqual(sheet.build.pools);
     expect(withManeuver.build.features.at(-1)?.source.applied).toEqual(['consumes.superiority-dice']);
 
     for (const pool of withManeuver.build.pools) {
@@ -4322,6 +4331,120 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
     expect(counts(short).map(row => row[3])).toEqual([1, 1, 1, 5]);
     await made.command({ kind: 'rest', expected: expected(short), rest: { kind: 'long', completed: true } }).expect(200);
     expect(counts(await made.read()).map(row => row[3])).toEqual([1, 2, 4, 5]);
+  });
+
+  // catalog-resource-costs 02 (design §3, §4 cases 1–2): confirmed maneuvers are real features on the Fighter that borrow the one
+  // Combat Superiority pool. Server-owned marks and links survive unchanged, hidden and forged saves; an explicit unlink survives
+  // provider replacement; a stale write changes nothing.
+  test.each(['xphb', 'wow'] as const)('Brakka confirms Ambush and Trip Attack: one pool through spend, reload, stale and forged saves, unlink and provider replacement (%s)', async copy => {
+    const made = await catalog();
+    const [ambush, trip] = await Promise.all(['optionalFeature:ambush|xphb', 'optionalFeature:trip attack|xphb'].map(made.byKey));
+    const { sheet, master, children: [, superiority] } = await fighterAt(made, copy, 3, [ambush, trip]);
+    const pool = sheet.build.pools.find(entry => entry.resourceKey === 'superiority-dice')!;
+    const byOption = (read: PcSheet, option: PcCatalogOptionDetail) => read.build.features.filter(feature => feature.source.catalogId === option.id);
+    const current = (read: PcSheet, id = pool.id) => read.calculated.pools.find(entry => entry.id === id)?.current;
+    const maneuverKey = master.choices.find(choice => choice.kind === 'optionalFeature')!.key;
+    expect(sheet.build.pools.filter(entry => entry.resourceKey === 'superiority-dice')).toHaveLength(1);
+    expect(byOption(sheet, superiority)).toEqual([expect.objectContaining({ classId: ID, poolIds: [pool.id] })]);
+    for (const option of [ambush, trip]) {
+      expect(byOption(sheet, option)).toEqual([expect.objectContaining({ classId: ID, from: { ref: `subclass:${ID}`, choice: maneuverKey },
+        poolIds: [pool.id], source: expect.objectContaining({ applied: ['consumes.superiority-dice'] }) })]);
+    }
+    expect(sheet.calculated.pools.find(entry => entry.id === pool.id)).toMatchObject({ capacity: 4, current: 4 });
+
+    // One spend through a borrower's counter: the single pool, and so every counter showing it, reads 3/4 after reload.
+    const before = await made.read();
+    await made.command({ kind: 'spendPool', expected: expected(before), poolId: pool.id, amount: 1 }).expect(200);
+    const spent = await made.read();
+    expect(current(spent)).toBe(3);
+    // A repeat with the old revisions conflicts and changes nothing.
+    await made.command({ kind: 'spendPool', expected: expected(before), poolId: pool.id, amount: 1 }).expect(409);
+    const unchanged = await made.read();
+    expect(unchanged.revisions).toEqual(spent.revisions);
+    expect(current(unchanged)).toBe(3);
+
+    // An unchanged save keeps every mark, link and the spend; a stale one is refused.
+    await made.save({ expectedRevision: spent.revisions.build, build: spent.build }, made.owner.token).expect(200);
+    const saved = await made.read();
+    expect(saved.build.features).toEqual(spent.build.features);
+    expect(saved.build.pools).toEqual(spent.build.pools);
+    expect(saved.play.spent).toEqual(spent.play.spent);
+
+    // Forged marks on a held maneuver and a typed namesake: the stored marks stay, the namesake gets none and links nothing.
+    const [heldAmbush] = byOption(saved, ambush);
+    const namesake: PcFeature = { id: 'feature-namesake' as PcFeatureId, name: 'Ambush', category: 'class', classId: ID, choices: [], paragraphs: ['Typed.'],
+      source: { name: 'Ambush', applied: ['consumes.superiority-dice', 'subclass.1'] } };
+    const forged = saved.build.features.map(feature => feature.id === heldAmbush.id
+      ? { ...feature, source: { ...feature.source, applied: ['unlinked.superiority-dice', 'consumes.focus', 'subclass.999'] } } : feature);
+    await made.save({ expectedRevision: saved.revisions.build, build: { ...saved.build, features: [...forged, namesake] } }, made.owner.token).expect(200);
+    const afterForged = await made.read();
+    // A save from the revision before that change is stale: refused, nothing written.
+    await made.save({ expectedRevision: saved.revisions.build, build: { ...saved.build, features: saved.build.features.filter(feature => feature.id !== heldAmbush.id) } }, made.owner.token).expect(409);
+    expect(await made.read()).toEqual(afterForged);
+    expect(byOption(afterForged, ambush)).toEqual([heldAmbush]);
+    expect(afterForged.build.features.find(feature => feature.id === namesake.id)).toMatchObject({ source: { name: 'Ambush' } });
+    expect(afterForged.build.features.find(feature => feature.id === namesake.id)?.source.applied).toBeUndefined();
+    expect(afterForged.build.features.find(feature => feature.id === namesake.id)?.poolIds ?? []).toEqual([]);
+
+    // A hidden pick read and saved back by the player keeps its link, marks and the spend.
+    await made.hide(ambush.id);
+    const hiddenRead = await made.read();
+    await made.save({ expectedRevision: hiddenRead.revisions.build, build: hiddenRead.build }, made.owner.token).expect(200);
+    await made.hide(ambush.id, false);
+    const afterHidden = await made.read();
+    expect(byOption(afterHidden, ambush)).toEqual([heldAmbush]);
+    expect(current(afterHidden)).toBe(3);
+
+    // The player stops tracking the cost on Ambush: the unlink is remembered and survives an unchanged save.
+    const untrack = afterHidden.build.features.filter(feature => feature.id !== namesake.id)
+      .map(feature => feature.id === heldAmbush.id ? { ...feature, poolIds: [] } : feature);
+    await made.save({ expectedRevision: afterHidden.revisions.build, build: { ...afterHidden.build, features: untrack } }, made.owner.token).expect(200);
+    const unlinked = await made.read();
+    expect(byOption(unlinked, ambush)).toEqual([expect.objectContaining({ poolIds: [], source: expect.objectContaining({ applied: ['consumes.superiority-dice', 'unlinked.superiority-dice'] }) })]);
+    expect(byOption(unlinked, trip)[0].poolIds).toEqual([pool.id]);
+    await made.save({ expectedRevision: unlinked.revisions.build, build: unlinked.build }, made.owner.token).expect(200);
+    expect((await made.read()).build.features).toEqual(unlinked.build.features);
+
+    // Removing the provider (the pool left in the request) retires the pool and every link; acquiring it again makes a new
+    // pool that Trip Attack borrows while Ambush stays unlinked.
+    const [provider] = byOption(unlinked, superiority);
+    const reread = await made.read();
+    await made.save({ expectedRevision: reread.revisions.build, build: { ...reread.build, features: reread.build.features.filter(feature => feature.id !== provider.id) } }).expect(200);
+    const without = await made.read();
+    expect(without.build.pools.filter(entry => entry.resourceKey === 'superiority-dice')).toEqual([]);
+    expect(without.build.features.flatMap(feature => feature.poolIds ?? []).filter(id => id === pool.id)).toEqual([]);
+    const keys = resolveAcquirePlan(superiority, { build: without.build, entity: without.entity, classId: ID, characterLevel: 3 }).lines
+      .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+    await made.save({ expectedRevision: without.revisions.build, build: without.build, acquire: [{ optionId: superiority.id, classId: ID, keys }] }).expect(200);
+    const replaced = await made.read();
+    const [fresh] = replaced.build.pools.filter(entry => entry.resourceKey === 'superiority-dice');
+    expect(fresh.id).not.toBe(pool.id);
+    expect(byOption(replaced, trip)[0].poolIds).toEqual([fresh.id]);
+    expect(byOption(replaced, ambush)[0].poolIds).toEqual([]);
+    expect(current(replaced, fresh.id)).toBe(4);
+  });
+
+  test('a maneuver added directly without a class, or before any provider, links nothing; one added with the Fighter after its provider borrows it', async () => {
+    const made = await catalog();
+    const trip = await made.byKey('optionalFeature:trip attack|xphb');
+    const add = async (patch: Partial<PcFeature>) => {
+      const before = await made.read();
+      const feature: PcFeature = { id: `feature-trip-${before.build.features.length}` as PcFeatureId, name: trip.name, category: 'class', choices: [], paragraphs: [],
+        source: { name: trip.name, catalogId: trip.id }, ...patch };
+      await made.save({ expectedRevision: before.revisions.build, build: { ...before.build, features: [...before.build.features, feature] } }, made.owner.token).expect(200);
+      return (await made.read()).build.features.find(entry => entry.id === feature.id)!;
+    };
+    const fighter = await made.byKey('class:fighter|xphb');
+    await made.save(made.levelTo(await made.read(), fighter, 3)).expect(200);
+    // No provider yet, with the Fighter named.
+    expect((await add({ classId: ID })).poolIds ?? []).toEqual([]);
+    const { sheet } = await fighterAt(made, 'xphb', 3);
+    const pool = sheet.build.pools.find(entry => entry.resourceKey === 'superiority-dice')!;
+    // The earlier one now borrows; one without a class does not.
+    expect(sheet.build.features.find(entry => entry.id.startsWith('feature-trip'))?.poolIds).toEqual([pool.id]);
+    const loose = await add({});
+    expect(loose.classId).toBeUndefined();
+    expect(loose.poolIds ?? []).toEqual([]);
   });
 
   // 04-R1: Features → Add with the default "Its own class" sends the feature without a class, as the form does. The server
@@ -4402,5 +4525,80 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
     expect(left.build.classes).toEqual([]);
     expect(left.build.features.filter(feature => feature.classId !== undefined)).toEqual([]);
     expect(left.build.features.flatMap(feature => pcFeatureDice(feature, left.build.classes) ?? [])).toEqual([]);
+  });
+});
+
+// catalog-resource-costs 02 (design §3, §4 case 4): a Psi Warrior 5 / Soulknife 9 each pay from their own subclass's Psionic
+// Power. A power of the other subclass, or a three-die cost, never links. GM-authored homebrew in the shape of the D2 rows.
+describe('Psionic Energy Dice per subclass instance (catalog-resource-costs 02)', () => {
+  const ROGUE = 'rogue' as PcClassId;
+  const table = [0, 0, 4, 4, 6, 6, 6, 6, 8, 8, 8, 8, 10, 10, 10, 10, 12, 12, 12, 12];
+  const dice = { resources: [{ key: 'psionic-energy-dice', label: 'Psionic Energy Dice', capacity: { kind: 'table' as const, by: 'classLevel' as const, table },
+    recovery: [{ on: 'short' as const, kind: 'fixed' as const, amount: 1 }, { on: 'long' as const, kind: 'all' as const }] }] };
+  const pay = (amount: number) => ({ consumes: [{ resourceKey: 'psionic-energy-dice', amount }] });
+
+  test('Protective Field pays the Fighter, Psychic Teleportation the Rogue; the wrong parent and a three-die cost stay manual; rests refill each', async () => {
+    const made = await setup();
+    const { create, detail, save, read, command } = made;
+    const option = async (input: PcCatalogCreateInput) => detail((await create(input)).id);
+    const fighter = await option({ kind: 'class', name: 'Fighter', description: 'Fights.' });
+    const rogue = await option({ kind: 'class', name: 'Rogue', description: 'Sneaks.' });
+    const psi = await option({ kind: 'subclass', name: 'Psi Warrior', description: 'Mind.', parentId: fighter.id });
+    const knife = await option({ kind: 'subclass', name: 'Soulknife', description: 'Blades.', parentId: rogue.id });
+    const power = (parent: PcCatalogOptionDetail) => option({ kind: 'subclassFeature', name: 'Psionic Power', description: 'Dice.', level: 3, parentId: parent.id, metadata: dice });
+    const [psiPower, knifePower] = [await power(psi), await power(knife)];
+    const field = await option({ kind: 'subclassFeature', name: 'Protective Field', description: 'Shield.', level: 3, parentId: psi.id, metadata: pay(1) });
+    const teleport = await option({ kind: 'subclassFeature', name: 'Psychic Teleportation', description: 'Blink.', level: 3, parentId: knife.id, metadata: pay(1) });
+    const bastion = await option({ kind: 'subclassFeature', name: 'Bulwark', description: 'Three dice.', level: 3, parentId: psi.id, metadata: pay(3) });
+
+    const start = await read();
+    const classes: PcClass[] = [
+      { id: ID, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(psi), level: 5, hitDie: 10 },
+      { id: ROGUE, origin: pcBuildOrigin(rogue), subclass: pcBuildOrigin(knife), level: 9, hitDie: 8 },
+    ];
+    const build: PcBuild = { ...start.build, startingClassId: ID, classes,
+      levels: Array.from({ length: 14 }, (_, i) => ({ level: i + 1, classId: i < 5 ? ID : ROGUE, spells: [] })) };
+    const request = (target: PcCatalogOptionDetail, classId: PcClassId): PcAcquireRequest => ({ optionId: target.id, classId, keys: resolveAcquirePlan(target,
+      { build, entity: start.entity, classId, characterLevel: 14 }).lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key) });
+    await save({ expectedRevision: start.revisions.build, build, acquire: [
+      request(field, ID), request(psiPower, ID), request(knifePower, ROGUE), request(teleport, ROGUE), request(field, ROGUE), request(bastion, ID),
+    ] }).expect(200);
+    const sheet = await read();
+    const poolOn = (classId: PcClassId) => sheet.build.pools.find(pool => pool.resourceKey === 'psionic-energy-dice' && pool.scaling?.classId === classId)!;
+    const [psiPool, knifePool] = [poolOn(ID), poolOn(ROGUE)];
+    const linked = (target: PcCatalogOptionDetail) => sheet.build.features.filter(feature => feature.source.catalogId === target.id)
+      .map(feature => [feature.classId, feature.poolIds ?? []]);
+    expect(linked(field)).toEqual([[ID, [psiPool.id]], [ROGUE, []]]);
+    expect(linked(teleport)).toEqual([[ROGUE, [knifePool.id]]]);
+    expect(linked(bastion)).toEqual([[ID, []]]);
+    expect(sheet.build.features.find(feature => feature.source.catalogId === bastion.id)?.source.applied).toBeUndefined();
+    expect(sheet.build.features.find(feature => feature.source.catalogId === field.id)?.source.applied).toEqual(['consumes.psionic-energy-dice', `subclass.${psi.id}`]);
+
+    const now = async () => {
+      const read2 = await read();
+      return { read: read2, counts: [psiPool.id, knifePool.id].map(id => read2.calculated.pools.find(pool => pool.id === id)?.current) };
+    };
+    expect((await now()).counts).toEqual([6, 8]);
+    const spend = async (poolId: string) => {
+      const { read: before } = await now();
+      await command({ kind: 'spendPool', expected: { build: before.revisions.build, play: before.revisions.play }, poolId, amount: 1 }).expect(200);
+    };
+    await spend(psiPool.id);
+    await spend(psiPool.id);
+    await spend(knifePool.id);
+    expect((await now()).counts).toEqual([4, 7]);
+    const rest = async (kind: 'short' | 'long') => {
+      const { read: before } = await now();
+      await command({ kind: 'rest', expected: { build: before.revisions.build, play: before.revisions.play }, rest: { kind, completed: true } }).expect(200);
+    };
+    await rest('short');
+    expect((await now()).counts).toEqual([5, 8]);
+    await rest('long');
+    expect((await now()).counts).toEqual([6, 8]);
+
+    // An unchanged save keeps every link and mark.
+    const { read: last } = await now();
+    await save({ expectedRevision: last.revisions.build, build: last.build }, made.owner.token).expect(200);
+    expect((await read()).build.features).toEqual(last.build.features);
   });
 });
