@@ -414,14 +414,16 @@ export async function replaceSpellCampaigns(
 
 // ─── Spell lists ──────────────────────────────────────────────────────────────
 
-type ExpansionOption = Pick<PcCatalogOptionDetail, "id" | "kind" | "origin" | "metadata">;
+type ExpansionOption = Pick<PcCatalogOptionDetail, "id" | "kind" | "origin" | "metadata"> & { parentId: number | null };
 
 /** Read just the rules of the visible owners and casting list, in the caller's transaction. */
 export async function fetchExpansionOptions(db: Queryable, viewer: SpellViewer, ids: number[]): Promise<ExpansionOption[]> {
   const visible = pcCatalogOptionVisibility("o", { campaignId: viewer.campaignId, includeHidden: viewer.isGm });
   const [rows] = await db.query<(RowDataPacket & ExpansionOption)[]>(
-    `SELECT o.id, o.kind, ${pcCatalogOriginSql("o")} AS origin, o.content->'$.metadata' AS metadata
-     FROM dnd5e.pc_catalog_options o WHERE o.id IN (?) AND ${visible.sql}`, [ids, ...visible.params],
+    `SELECT o.id, o.kind, ${pcCatalogOriginSql("o")} AS origin, o.content->'$.metadata' AS metadata, r.target_id AS parentId
+     FROM dnd5e.pc_catalog_options o
+     LEFT JOIN dnd5e.pc_catalog_relations r ON r.option_id = o.id AND r.relation = 'parent'
+     WHERE o.id IN (?) AND ${visible.sql}`, [ids, ...visible.params],
   );
   return rows;
 }

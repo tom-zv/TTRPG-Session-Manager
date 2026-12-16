@@ -54,11 +54,15 @@ export async function expandedSpellIds(
     .map(option => [option.id, option]));
   const base = options.get(listOptionId);
   if (base?.kind !== "class" && base?.kind !== "subclass") return [];
+  const classId = base.kind === "class" ? base.id : base.parentId;
+  if (base.kind === "subclass" && classId && !owners.some(owner => owner.kind === "class" && owner.optionId === classId)) return [];
   const lists: PcCatalogSpellList[] = [];
   const named: { ref: PcCatalogSuggestion; imported: boolean }[] = [];
   for (const { optionId, kind, classLevel, branches } of owners) {
     const option = options.get(optionId);
     if (!option || option.kind !== kind) continue;
+    if (kind === "class" && optionId !== classId) continue;
+    if (kind === "subclass" && (base.kind === "subclass" ? optionId !== base.id : option.parentId !== classId)) continue;
     const { spellGroups, spellLists, spellSuggestions } = option.metadata;
     const active = new Set(spellGroups?.filter(({ branch }) => !branch ||
       branches?.find(pick => pick.groupId === branch.groupId)?.alternativeId === branch.alternativeId).map(group => group.id));
