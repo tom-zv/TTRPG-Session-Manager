@@ -1,0 +1,31 @@
+import type { PcBuild, PcInventoryRow, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "./entity.js";
+import { poolCapacity } from "./pcClassRules.js";
+import { projectItemEffects } from "./pcItemEffects.js";
+import { pcActiveRecovery, pcCapacityContext, pcPoolUsed } from "./pcSheet.js";
+
+/** Apply the strongest eligible recovery to each starting balance. An unchanged play needs no write. */
+export function recoverPcInitiative(
+  build: Pick<PcBuild, "classes" | "pools" | "proficiencyOverride">, play: PcPlayState, scores: DnD5eEntityDetails["abilityScores"], items: readonly PcInventoryRow[] = [],
+): PcPlayState {
+  const context = pcCapacityContext(build, scores, projectItemEffects(items).modifiers);
+  let spent = play.spent;
+  for (const pool of build.pools) {
+    const rules = pcActiveRecovery(pool, build.classes).filter(rule => rule.on === "initiative");
+    if (!rules.length) continue;
+    const capacity = poolCapacity(pool, context);
+    const used = pcPoolUsed(play.spent, { ...pool, capacity });
+    const current = Math.max(0, capacity - used);
+    let target = current;
+    for (const rule of rules) {
+      if (rule.kind === "fixed" && rule.whenEmpty && current > 0) continue;
+      target = Math.max(target, rule.kind === "floor" ? rule.amount : current + rule.amount);
+    }
+    const remaining = Math.min(capacity, target);
+    if (remaining <= current) continue;
+    if (spent === play.spent) spent = { ...spent };
+    if (remaining === capacity) delete spent[pool.id];
+    else spent[pool.id] = capacity - remaining;
+  }
+  return spent === play.spent ? play : { ...play, spent };
+}

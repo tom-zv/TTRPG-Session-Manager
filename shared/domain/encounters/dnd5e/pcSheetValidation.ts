@@ -201,11 +201,15 @@ const spellSource = object<PcSpellSource>({
   attackOverride: optional(combatBonus), dcOverride: optional(combatTotal), preparedLimit: optional(amount),
   ritualFromSpellbook: optional(flag), spells: list(pcSpell),
 });
+const fromLevel = optional(integer(1, PC_LIMITS.level));
+const restFixed = object({ kind: choices("fixed"), on: restKind, amount: positive, condition: optional(label), fromLevel });
+const initiativeFixed = object({ kind: choices("fixed"), on: choices("initiative"), amount: positive, whenEmpty: optional(confirmed), fromLevel });
 const recovery = taggedVariant<PcRecoveryRule["kind"]>("kind", {
-  all: object({ kind: choices("all"), on: restKind }),
-  fixed: object({ kind: choices("fixed"), on: restKind, amount: positive, condition: optional(label) }),
-  choice: object({ kind: choices("choice"), on: restKind, amount: positive, condition: optional(label) }),
-  manual: object({ kind: choices("manual"), on: choices("dawn", "manual"), description: optional(longText) }),
+  all: object({ kind: choices("all"), on: restKind, fromLevel }),
+  fixed: (value, path) => isInput(value) && value.on === "initiative" ? initiativeFixed(value, path) : restFixed(value, path),
+  floor: object({ kind: choices("floor"), on: choices("initiative"), amount: positive, fromLevel }),
+  choice: object({ kind: choices("choice"), on: restKind, amount: positive, condition: optional(label), fromLevel }),
+  manual: object({ kind: choices("manual"), on: choices("dawn", "manual"), description: optional(longText), fromLevel }),
 });
 /** One limited-use resource of a catalog option. */
 export const checkPcCatalogResource = object<PcCatalogResource>({ key: id, label, capacity: capacityRule(), recovery: list(recovery) });

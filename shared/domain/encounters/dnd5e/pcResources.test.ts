@@ -114,6 +114,34 @@ describe("PC sheet commands", () => {
       .toMatchObject({ ok: false, issue: { reason: "eligibility" } });
   });
 
+  test("a rest uses the owning class level for automatic, chosen and dawn recovery and never grants combat benefits", () => {
+    const atLevel = (level: number) => projection(["rest"], {
+      play: { ...initialPcPlayState(), spent: { [ward]: 4, [focus]: 3 } },
+      build: { ...build, classes: [{ ...wizard, level }, warlock], pools: [
+        { ...build.pools[0], scaling: { kind: "fixed", amount: 4, classId: wizard.id }, recovery: [
+          { on: "short", kind: "fixed", amount: 1, fromLevel: 5 }, { on: "long", kind: "all", fromLevel: 5 },
+          { on: "initiative", kind: "floor", amount: 4 },
+        ] },
+        { ...build.pools[1], scaling: { kind: "fixed", amount: 3, classId: wizard.id }, recovery: [
+          { on: "short", kind: "choice", amount: 2, fromLevel: 5 }, { on: "dawn", kind: "manual", fromLevel: 5 },
+        ] },
+      ] },
+    });
+    const rest = (sheet: PcSheet, kind: "short" | "long", choose = false) => applyPcSheetCommand(sheet, {
+      kind: "rest", expected: { build: 0, play: 0 },
+      rest: kind === "long" ? { kind, completed: true, dawn: true } :
+        { kind, completed: true, recoveries: choose ? [{ poolId: focus, amount: 1 }] : [] },
+    });
+    const before = atLevel(4);
+    const after = atLevel(5);
+    expect(rest(before, "short", true)).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    for (const kind of ["short", "long"] as const) {
+      expect(commit(before, rest(before, kind)).play.spent).toEqual(before.play.spent);
+    }
+    expect(commit(after, rest(after, "short", true)).play.spent).toEqual({ [ward]: 3, [focus]: 2 });
+    expect(commit(after, rest(after, "long")).play.spent).toEqual({});
+  });
+
   test("short rest spends mixed Hit Dice, applies recovery choices and consumes Arcane Recovery once", () => {
     const sheet = projection(["rest"], { currentHp: 6, play: {
       ...initialPcPlayState(), spent: { [ward]: 3, [focus]: 2, "slot:2": 1, [`pact:${warlock.id}`]: 2 },

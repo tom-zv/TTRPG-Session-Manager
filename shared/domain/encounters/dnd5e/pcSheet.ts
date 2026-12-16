@@ -126,11 +126,17 @@ export function calculatePcModifier(
   };
 }
 
+/** Keep the saved rules intact. Rest previews, commands and combat start see only unlocked rules. */
+export function pcActiveRecovery(pool: PcPoolDefinition, classes: PcBuild["classes"]) {
+  const level = classes.find(entry => entry.id === pool.scaling?.classId)?.level ?? 0;
+  return pool.recovery.filter(rule => rule.fromLevel === undefined || level >= rule.fromLevel);
+}
+
 function buildPools(
   build: PcBuild, manualCapacity: (pool: PcPoolDefinition) => number = pool => pool.capacity,
 ): { pools: Omit<PcPoolView, "spent" | "current">[]; effectiveCasterLevel: number } {
   const pools: Omit<PcPoolView, "spent" | "current">[] = build.pools
-    .map(pool => ({ ...pool, capacity: manualCapacity(pool), kind: "manual" }));
+    .map(pool => ({ ...pool, recovery: pcActiveRecovery(pool, build.classes), capacity: manualCapacity(pool), kind: "manual" }));
   const long = [{ on: "long", kind: "all" }] as const;
   for (const entry of build.classes) {
     pools.push({
@@ -248,16 +254,22 @@ function splitLegacyTotals(legacy: Record<string, string> | undefined, keys: rea
   return { standard, custom: Object.fromEntries(custom) as Record<string, string> };
 }
 
-export function calculatePcSheet(
-  entity: LegacyEntity, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[] = [],
-): PcCalculatedSheet {
+export function pcCapacityContext(build: Pick<PcBuild, "classes" | "proficiencyOverride">, abilityScores: LegacyEntity["abilityScores"], itemModifiers: PcItemModifier[]) {
   const level = build.classes.reduce((sum, entry) => sum + entry.level, 0);
   const derivedProficiency = 2 + Math.floor((Math.max(level, 1) - 1) / 4);
   const proficiency = build.proficiencyOverride ?? derivedProficiency;
-  const { modifiers: itemModifiers, spells: itemSpells } = projectItemEffects(items);
   const scores = Object.fromEntries(ABILITY_KEYS.map(key =>
-    [key, itemAbilityScore(itemModifiers, key, entity.abilityScores[key])])) as Record<PcAbility, number>;
+    [key, itemAbilityScore(itemModifiers, key, abilityScores[key])])) as Record<PcAbility, number>;
   const modifiers = Object.fromEntries(ABILITY_KEYS.map(key => [key, modifier(scores[key])])) as Record<PcAbility, number>;
+  return { classes: build.classes, characterLevel: level, derivedProficiency, proficiency, scores, modifiers };
+}
+
+export function calculatePcSheet(
+  entity: LegacyEntity, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[] = [],
+): PcCalculatedSheet {
+  const { modifiers: itemModifiers, spells: itemSpells } = projectItemEffects(items);
+  const context = pcCapacityContext(build, entity.abilityScores, itemModifiers);
+  const { characterLevel: level, derivedProficiency, proficiency, scores, modifiers } = context;
   const checkBonuses = itemBonuses(itemModifiers, "abilityChecks");
   const saveBonuses = itemBonuses(itemModifiers, "saves");
   const abilities = Object.fromEntries(ABILITY_KEYS.map(key => [
@@ -322,7 +334,7 @@ export function calculatePcSheet(
       ...(casting?.knowsSpells ? { known: true as const } : {}),
     };
   });
-  const { pools, effectiveCasterLevel } = buildPools(build, pool => poolCapacity(pool, { classes: build.classes, characterLevel: level, proficiency, modifiers }));
+  const { pools, effectiveCasterLevel } = buildPools(build, pool => poolCapacity(pool, context));
   const limit = pcAttunementLimit(build);
   const used = items.filter(item => item.copy?.attuned).length;
   return {
@@ -584,8 +596,11 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
     if (scaling && (scaling.classId === undefined ? "by" in scaling && scaling.by === "classLevel" : !classes.has(scaling.classId))) {
       issue("pools.scaling.classId", "Uses that scale with a class level need one of the character's classes.");
     }
-    if (pool.recovery.some(rule => (rule.kind === "fixed" || rule.kind === "choice") && !isPcInteger(rule.amount, 1))) {
+    if (pool.recovery.some(rule => "amount" in rule && !isPcInteger(rule.amount, 1))) {
       issue("pools.recovery", "Recovery amounts must be positive bounded integers.");
+    }
+    if (pool.recovery.some(rule => rule.fromLevel !== undefined && !isPcInteger(rule.fromLevel, 1, PC_LIMITS.level))) {
+      issue("pools.recovery", "Recovery requires a class level from 1 to 20.");
     }
   }
   const poolIds = new Set(buildPools(build).pools.map(pool => pool.id));
