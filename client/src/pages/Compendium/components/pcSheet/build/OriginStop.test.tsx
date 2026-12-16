@@ -234,6 +234,36 @@ test.each([false, true])("failed species details block score editing only with a
   expect(recorder.saves[0].entity?.abilityScores).toEqual({ ...sheet.entity.abilityScores, con: 14 });
 });
 
+test("an Origin draft moves only the foot's count; Clear answers restores it, and Confirm saves it (catalog-effects-gaps D2)", async () => {
+  const user = userEvent.setup();
+  const base = fresh();
+  const sheet = own(reprojectSheet(base, {
+    entity: { ...base.entity, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } },
+    build: { ...base.build, classes: [], levels: [], startingClassId: undefined, features: [], pools: [], spellSources: [] },
+  }));
+  const catalog = { options: new Map<number, PcCatalogOptionDetail>(), failed: new Set<number>() };
+  const saved = (held: PcSheet) => openDecisions(held.build, held.entity, catalog).decisions.length;
+  const { stop, recorder } = renderOrigin({ sheet });
+  const foot = () => stop.getByText(/choices left blank/);
+  const languages = async () => {
+    await focusOn(user, stop, "Languages");
+    for (const name of [/^Dwarvish/, /^Elvish/]) await user.click(decision(stop, "Languages").getByRole("button", { name }));
+  };
+  expect(saved(sheet)).toBe(4);
+  expect(foot()).toHaveTextContent("4 choices left blank");
+  await languages();
+  expect(foot()).toHaveTextContent("3 choices left blank");
+  expect(recorder.saves).toHaveLength(0);
+  await user.click(stop.getByRole("button", { name: "Clear answers" }));
+  expect(foot()).toHaveTextContent("4 choices left blank");
+
+  await languages();
+  await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+  await waitFor(() => expect(recorder.saves).toHaveLength(1));
+  await waitFor(() => expect(foot()).toHaveTextContent("3 choices left blank"));
+  expect(saved({ ...sheet, build: recorder.saves[0]!.build })).toBe(3);
+});
+
 describe("hit points follow Constitution", () => {
   test("raising Constitution's modifier on a level-3 character raises its maximum by 3", async () => {
     const user = userEvent.setup();
