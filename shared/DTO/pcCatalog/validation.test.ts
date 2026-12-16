@@ -132,6 +132,40 @@ describe("catalog effect limits and packages", () => {
   const unlock = { level: 11, spellLevel: 6, count: 1 };
   const alternative = { id: "a", label: "A" };
 
+  test("casting terms close off extra payments and require a bounded price or allowance", () => {
+    const resource = { kind: "resource", resourceKey: "sorcery-points", amount: 3 };
+    const limited = { kind: "limited", recovery: "long", per: "spell", capacity: { kind: "ability", ability: "int" } };
+    const valid = (terms: unknown, fields = {}, mode = "innate") => validatePcCatalogOption(option({
+      spellGroups: [group], spellSuggestions: [{ ...spell, mode, spellGrant: { groupId: group.id, terms, withSlot: false, ...fields } }],
+    })).ok;
+    for (const terms of [resource, limited, { kind: "ritual" }, { kind: "chain" }]) expect(valid(terms)).toBe(true);
+    expect(valid({ ...limited, capacity: { kind: "proficiency" } }, { withSlot: true }, "prepared")).toBe(true);
+    for (const terms of [
+      { ...resource, amount: 0 }, { ...resource, amount: 1.5 }, { ...resource, resourceKey: "ki" },
+      { ...resource, poolId: "my-points" }, { ...limited, capacity: { kind: "fixed", uses: 101 } },
+      { ...limited, per: "group" }, { ...limited, bucketId: "shared" }, { kind: "chain", amount: 1 },
+    ]) expect(valid(terms)).toBe(false);
+    expect(valid(limited, { daily })).toBe(false);
+    expect(valid(limited, { withSlot: undefined })).toBe(false);
+    expect(valid(limited, {}, "expanded")).toBe(false);
+    expect(valid(resource, { withSlot: true })).toBe(false);
+    expect(valid({ kind: "ritual" }, {}, "prepared")).toBe(false);
+  });
+
+  test("fixed spells and picks sharing a bucket agree on capacity and recovery", () => {
+    const terms = { kind: "limited", recovery: "short", per: "group", bucketId: "spirits", capacity: { kind: "fixed", uses: 1 } };
+    const spellGrant = { groupId: group.id, terms, withSlot: false };
+    const valid = (payment: unknown) => validatePcCatalogOption({
+      ...option({ spellGroups: [group], spellSuggestions: [{ ...spell, spellGrant }] }),
+      choices: [{ kind: "spell", key: "pick", label: "Choose", count: 1, filter: { levels: [1] }, mode: "innate",
+        spellGrant: { ...spellGrant, terms: payment } }],
+    }).ok;
+    expect(valid(terms)).toBe(true);
+    expect(valid({ ...terms, recovery: "long" })).toBe(false);
+    expect(valid({ ...terms, capacity: { kind: "proficiency" } })).toBe(false);
+    expect(valid({ kind: "limited", per: "spell", recovery: "short", capacity: terms.capacity })).toBe(false);
+  });
+
   test("list expansions need a real group and a list, while slot gates require a spell rank", () => {
     const list = { groupId: group.id, sources: ["EGW"] };
     const grant = { ...spell, level: 9, spellGrant: { ...spell.spellGrant, levelBasis: "slotLevel" } };
