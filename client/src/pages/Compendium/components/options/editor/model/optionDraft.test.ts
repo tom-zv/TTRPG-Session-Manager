@@ -22,6 +22,24 @@ describe("option draft", () => {
     expect(draftToInput(inputToDraft(runeWarden()))).toStrictEqual(runeWarden());
   });
 
+  test("a title edit keeps feature dice, weapon mastery and school book awards in the validated body", () => {
+    const inputs: PcCatalogOptionAuthoring[] = [
+      { ...runeWarden(), kind: "classFeature", metadata: { featureDice: [{ count: 1, faces: 6 }, { count: 2, faces: 6 }] }, choices: [] },
+      { ...runeWarden(), kind: "subclass", metadata: {}, choices: [
+        { kind: "proficiency", key: "mastery", label: "Mastery", mastery: true, level: 3, count: 1,
+          values: [{ value: "weapon:hand-crossbow", label: "Hand Crossbow" }] },
+        { kind: "spell", key: "savant", label: "Savant", destination: "book", level: 3, count: 2,
+          filter: { classes: ["Wizard"], schools: ["divination"], levels: [1, 2] } },
+      ] },
+    ];
+    for (const input of inputs) {
+      const state = reduce(createSheetDraftState(draftOf(input)), { type: "commit", patch: { name: "Renamed" } });
+      const edited = { ...input, name: "Renamed" };
+      expect(validatePcCatalogOption(knownInput(state.draft))).toEqual({ ok: true, value: edited });
+      expect(draftToInput(state.draft)).toStrictEqual(edited);
+    }
+  });
+
   test("a prose edit keeps the same validated grants, package picks, guarded links and payment rules", () => {
     const original = runeWarden();
     const branch = { groupId: "rites", alternativeId: "book" };

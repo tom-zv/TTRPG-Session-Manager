@@ -8,7 +8,7 @@ const METADATA_KEYS = [
   "subclassEntryLevel", "sizes", "speeds", "senses", "spellSuggestions", "equipmentSuggestions", "spellcastingAbility",
   "spellcasting", "resources", "primaryAbilities", "groups", "replacesParentGrants", "defenses", "senseEffects",
   "walkingSpeeds", "unarmoredMovementByLevel", "initiative", "jackOfAllTrades", "attunementLimit", "arcaneRecovery",
-  "consumes", "spellGroups", "hitPointBonus", "armorFormulas", "armorBonus", "sizeByLevel",
+  "consumes", "spellGroups", "hitPointBonus", "armorFormulas", "armorBonus", "sizeByLevel", "featureDice",
 ] as const satisfies readonly (keyof PcCatalogMetadata)[];
 // Fails to compile when the contract gains a metadata field this editor does not carry.
 type MissingMetadataKey = Exclude<keyof PcCatalogMetadata, typeof METADATA_KEYS[number]>;
