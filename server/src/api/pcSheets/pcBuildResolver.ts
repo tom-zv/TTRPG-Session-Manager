@@ -146,7 +146,7 @@ function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
   const owned = new Set(stored && pcTrainingOwners(stored).flatMap(owner => pcSpellMarks(owner.origin).map(mark => mark.id)));
   const granted = new Map(stored?.spellSources.flatMap(source => source.spells.filter(spell => owned.has(spell.id))
     .map(spell => [spell.id, { source, spell }] as const)));
-  const pools = stored?.pools.filter(pool => pool.id.startsWith(PC_SPELL_POOL)) ?? [];
+  const allowances = new Map(stored?.pools.filter(pool => pool.id.startsWith(PC_SPELL_POOL)).map(pool => [pool.id, pool]));
   const spellSources = build.spellSources.map((source, index) => {
     const path = `build.spellSources.${index}`;
     const spells = source.spells.map((spell, at) => {
@@ -169,10 +169,16 @@ function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
     if (!held || !held.spells.some(spell => owned.has(spell.id))) return { ...source, spells };
     return { ...source, spells, ability: held.ability, ritualFromSpellbook: held.ritualFromSpellbook };
   });
-  for (const pool of build.pools) {
-    if (pool.id.startsWith(PC_SPELL_POOL) && !pools.some(row => row.id === pool.id)) throw buildIssue("build.pools", "This use is assigned by a spell grant.");
-  }
-  return { ...build, spellSources, pools: [...build.pools.filter(pool => !pool.id.startsWith(PC_SPELL_POOL)), ...pools] };
+  // Substitute in place so an unchanged save never moves an allowance past a later counter.
+  const pools = build.pools.map(pool => {
+    if (!pool.id.startsWith(PC_SPELL_POOL)) return pool;
+    const held = allowances.get(pool.id);
+    if (!held) throw buildIssue("build.pools", "This use is assigned by a spell grant.");
+    allowances.delete(pool.id);
+    return held;
+  });
+  // The final reconciliation retires omitted allowances only after their last grant goes.
+  return { ...build, spellSources, pools: [...pools, ...allowances.values()] };
 }
 
 /** Linked picks get server-owned keys (`pick-<n>`), so a redacted pick never shows its target's ID. */

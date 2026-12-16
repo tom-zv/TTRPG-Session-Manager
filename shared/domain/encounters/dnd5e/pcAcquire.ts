@@ -1628,7 +1628,8 @@ export function pcTrainingOwners(build: PcBuild): PcTrainingOwner[] {
 export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): PcBuild {
   const previous = before ? pcTrainingOwners(before) : [];
   const owners = pcTrainingOwners(next);
-  const removed = new Set(previous.flatMap(({ origin }) => pcSpellMarks(origin).map(mark => mark.id)));
+  const prior = new Map(previous.flatMap(owner => pcSpellMarks(owner.origin).map(mark => [mark.id, owner] as const)));
+  const removed = new Set(prior.keys());
   const spells = new Map(next.spellSources.flatMap(source => source.spells.map(spell => [spell.id, spell] as const)));
   const total = Math.max(1, next.classes.reduce((sum, entry) => sum + entry.level, 0));
   let build = next;
@@ -1640,7 +1641,11 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
       const record = grant.line === "fixed" || grant.line === "level";
       const reached = grant.line === "level"
         || grant.level <= (grant.slotLevel ? pcSlotRank(next.classes) : grant.classLevel ? entry?.level ?? 0 : total);
-      const fits = spell && reached
+      // A moved feature or a different class reusing the local class ID cannot inherit the old payment.
+      const was = prior.get(grant.id);
+      const moved = spell?.binding && was?.classId !== undefined && (was.classId !== classId
+        || before?.classes.find(old => old.id === classId)?.origin.catalogId !== entry?.origin.catalogId);
+      const fits = spell && reached && !moved
         && (grant.line !== "book" || !before?.classes.some(old => old.id === classId && old.origin.catalogId !== entry?.origin.catalogId
           && pcSpellMarks(old.subclass).some(mark => mark.id === grant.id)))
         && (!record || next.levels?.some(row => row.classId === classId && row.spells.includes(spell.spellId!)))
@@ -3101,7 +3106,9 @@ export function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
   const feature = build.features.find(entry => entry.id === id);
   if (!feature) return build;
   const features = build.features.filter(entry => entry.id !== id);
-  const gone = new Set(build.spellSources.filter(source => source.featureId === id).map(source => source.id));
+  // Let reconciliation detach manual additions on a marked list instead of deleting the whole list.
+  const marked = pcSpellMarks(feature.source).length > 0;
+  const gone = new Set(build.spellSources.filter(source => !marked && source.featureId === id).map(source => source.id));
   const spellSources = build.spellSources.filter(source => !gone.has(source.id));
   const attacks = build.attacks
     .filter(attack => attack.roll.kind !== "spell" || !gone.has(attack.roll.sourceId))

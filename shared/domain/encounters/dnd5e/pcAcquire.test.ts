@@ -3439,6 +3439,8 @@ describe("payments on acquired spells", () => {
     expect(linked.spellSources[0].classId).toBeUndefined();
     expect(view(linked)).toMatchObject([{ eligible: true, ability: "wis", binding: { ...terms, classId: ID }, rights: { poolId: pool.id } }]);
     expect(view(linked)[0].freeUsePoolId).toBeUndefined();
+    const changed = { ...linked.classes[0], origin: pcBuildOrigin(option(77, "class", "Fighter")) };
+    expect(view(pcReconcileSpellGrants(linked, { ...linked, classes: [changed] }))).toEqual([]);
     const manual = { ...pool, scaling: undefined };
     expect(view({ ...linked, pools: [manual] })[0].rights?.poolId).toBeUndefined();
     const lower = { ...linked.classes[0], level: 2 };
@@ -3446,6 +3448,22 @@ describe("payments on acquired spells", () => {
     expect(view(undo)).toEqual([]);
     expect(reconcilePcPlayState(undo, { ...initialPcPlayState(), spent: { [pool.id]: 2 } }).spent).toEqual({ [pool.id]: 2 });
     expect(fresh(shadow, undo, { classId: ID }).some(line => line.kind === "spell")).toBe(false);
+  });
+
+  test("Wild Heart grants rituals at its own levels and a separate manual copy survives removal", () => {
+    const wild = option(63, "subclassFeature", "Animal Speaker", { parent: runeguard, metadata: {
+      spellGroups: [group], spellSuggestions: [
+        { name: "Beast Sense", level: 3 }, { name: "Commune with Nature", level: 10 },
+      ].map(spell => ({ ...spell, source: "XPHB", mode: "innate", spellGrant: { ...grant, terms: { kind: "ritual" } } })),
+    } });
+    const linked = acquire(wild, withClass()).build;
+    expect(linked.features[0].classId).toBe(ID);
+    expect(view(linked)).toMatchObject([{ name: "Beast Sense", ability: "wis", eligible: true, rights: { ritual: true, atWill: false, withSlot: false } }]);
+    const manual = { id: "mine" as PcSpellId, name: "Beast Sense", level: 2, availability: "preparable" as const };
+    linked.spellSources[0].spells.push(manual);
+    const removed = withoutFeature(linked, linked.features[0].id);
+    expect(removed.spellSources[0].featureId).toBeUndefined();
+    expect(removed.spellSources[0].spells).toEqual([manual]);
   });
 
   test("Consult the Spirits shares one use per owner through sibling withdrawal and removal", () => {

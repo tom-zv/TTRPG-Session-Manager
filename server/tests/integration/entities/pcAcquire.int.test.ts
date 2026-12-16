@@ -3498,10 +3498,13 @@ describe('catalog spell grants', () => {
     const cast = { kind: 'cast', spellId: row.id, sourceId: source.id };
     const used = (await command({ ...cast, expected: expected(acquired), payment: { kind: 'freeUse', poolId } }).expect(200)).body as PcSheet;
     const forged = structuredClone(used.build);
+    forged.pools.push({ id: 'manual' as PcManualPoolId, label: 'Other', source: { name: 'Other' }, capacity: 2, recovery: [] });
     forged.pools[0].scaling = { kind: 'fixed', amount: 99 };
     Object.assign(forged.spellSources[0].spells[0], { binding: { kind: 'chain' }, atWill: true, freeUsePoolId: 'slot:1', note: 'Blink', attackOverride: 7, dcOverride: 16 });
     const restored = (await save({ build: forged, expectedRevision: used.revisions.build }, owner.token).expect(200)).body as PcSheet;
-    expect(restored.build.pools).toEqual([pool]);
+    expect(restored.build.pools).toEqual([pool, forged.pools[1]]);
+    const replay = (await save({ build: restored.build, expectedRevision: restored.revisions.build }, owner.token).expect(200)).body as PcSheet;
+    expect(replay.revisions).toEqual(restored.revisions);
     expect(restored.build.spellSources[0].spells).toEqual([{ ...used.build.spellSources[0].spells[0], note: 'Blink', attackOverride: 7, dcOverride: 16 }]);
     await edit(fey.id, { metadata: { ...fey.metadata, spellSuggestions: [{ ...step, spellGrant: { ...grant, terms } }] }, description: 'Updated.' });
     const kept = await refresh(restored);
@@ -3514,7 +3517,7 @@ describe('catalog spell grants', () => {
     await save({ build: undo.build, entity: undo.entity, expectedRevision: paid.revisions.build }, owner.token).expect(200);
     const after = await read();
     expect(after.calculated.spells).toEqual([]);
-    expect(after.build.pools).toEqual([]);
+    expect(after.build.pools).toEqual([forged.pools[1]]);
     expect(after.play.spent[poolId]).toBeUndefined();
   });
 
@@ -5084,6 +5087,7 @@ describe('catalog spell filters and slot-level grants', () => {
       const hidden = await read();
       const saved = (await save({ expectedRevision: hidden.revisions.build, build: hidden.build }, owner.token).expect(200)).body as PcSheet;
       const reread = await read();
+      expect(saved.revisions).toEqual(hidden.revisions);
       const used = await cast(reread);
       for (const sheet of [hidden, saved, reread, used]) {
         const [feature] = sheet.build.features;
@@ -5103,8 +5107,8 @@ describe('catalog spell filters and slot-level grants', () => {
       expect((await stored())?.build).toEqual(granted.build);
       await command({ kind: 'rest', rest: { kind: 'long', completed: true }, expected: { build: used.revisions.build, play: used.revisions.play } }).expect(200);
     }
-    const visible = await read();
-    const removed = (await save({ expectedRevision: visible.revisions.build, build: { ...visible.build, features: [] } }, owner.token).expect(200)).body as PcSheet;
+    const current = await read();
+    const removed = (await save({ expectedRevision: current.revisions.build, build: { ...current.build, features: [] } }, owner.token).expect(200)).body as PcSheet;
     expect(removed.build.spellSources).toEqual([]);
     expect(removed.build.pools).toEqual([]);
     const retry = { ...request, expectedRevision: removed.revisions.build, build: removed.build };
