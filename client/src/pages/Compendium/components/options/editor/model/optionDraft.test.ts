@@ -63,11 +63,17 @@ describe("option draft", () => {
           { kind: "text", label: "Gold", rollLabel: "2d6 GP", group: "A", pack: 1 },
         ],
         spellGroups: [{ id: "magic", label: "Book magic", abilityChoiceKey: "casting", branch }],
-        spellSuggestions: [{ name: "Light", source: "TST", mode: "known", spellGrant: { groupId: "magic" } }],
+        spellSuggestions: [
+          { name: "Light", source: "TST", mode: "known", spellGrant: { groupId: "magic" } },
+          { name: "Augury", source: "TST", mode: "innate", spellGrant: { groupId: "magic", withSlot: false,
+            terms: { kind: "limited", capacity: { kind: "fixed", uses: 1 }, per: "group", bucketId: "spirits", recovery: "short" } } },
+        ],
       },
       choices: [
         ...original.choices,
         { kind: "ability", key: "casting", label: "Casting", context: "spellcasting", count: 1, values: [{ value: "int", label: "Intelligence" }], branch },
+        { kind: "spell", key: "mark", label: "Mark", mode: "prepared", count: 1, filter: { levels: [1] }, branch,
+          spellGrant: { groupId: "magic", withSlot: true, terms: { kind: "limited", capacity: { kind: "fixed", uses: 1 }, per: "spell", recovery: "short" } } },
         { kind: "spell", key: "gift", label: "Gift", mode: "prepared", count: 1, filter: { levels: [1] }, level: 3,
           spellGrant: { groupId: "magic", levelBasis: "characterLevel", withSlot: true, daily: { uses: 1, per: "spell", recovery: "long" } } },
         { kind: "ability", key: "save", label: "Resolve", linkedSave: "untrained", count: 1, ceiling: 20, values: [{ value: "wis", label: "Wisdom" }] },
