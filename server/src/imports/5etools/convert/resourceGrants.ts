@@ -102,8 +102,37 @@ const SUPERIORITY_DICE: PcCatalogDice[] = SUPERIORITY_FACES.map((faces, index) =
   count: SUPERIORITY_COUNTS[Math.min(index, SUPERIORITY_COUNTS.length - 1)], faces: faces as PcCatalogDice["faces"],
 }));
 
+const PSI_WARRIOR = "subclassFeature:psionic power|fighter|xphb|psi warrior|xphb|3|xphb";
+const SOULKNIFE = "subclassFeature:psionic power|rogue|xphb|soulknife|xphb|3|xphb";
+const PSI_COSTS = new Map([
+  ["subclassFeature:protective field|fighter|xphb|psi warrior|xphb|3|xphb", PSI_WARRIOR],
+  ["subclassFeature:psionic strike|fighter|xphb|psi warrior|xphb|3|xphb", PSI_WARRIOR],
+  ["subclassFeature:psychic teleportation|rogue|xphb|soulknife|xphb|9|xphb", SOULKNIFE],
+]);
+
+// Both XPHB tables change die size alone at 11. Only the Number column supplies capacity.
+const PSI_ROWS = [
+  ["3", "{@dice D6}", "4"], ["5", "{@dice D8}", "6"], ["9", "{@dice D8}", "8"],
+  ["11", "{@dice D10}", "8"], ["13", "{@dice D10}", "10"], ["17", "{@dice D12}", "12"],
+];
+
+function psionicDice(key: string, entries: unknown): PcCatalogResource | undefined {
+  const tables = Array.isArray(entries) ? entries.filter(isRecord).filter(entry => entry.type === "table") : [];
+  const [table] = tables;
+  const fighter = key === PSI_WARRIOR;
+  if (tables.length !== 1 || table.caption !== (fighter ? "Psi Warrior Energy Dice" : "Soulknife Energy Dice")
+    || JSON.stringify(table.colLabels) !== JSON.stringify([fighter ? "Fighter Level" : "Rogue Level", "Die Size", "Number"])
+    || JSON.stringify(table.rows) !== JSON.stringify(PSI_ROWS)) return undefined;
+  const counts = steps(...PSI_ROWS.map(([level, , count]): [number, number] => [Number(level), Number(count)]));
+  while (counts.length < 20) counts.push(counts[counts.length - 1]);
+  return {
+    ...counter("psionic-energy-dice", "Psionic Energy Dice", { kind: "table", by: "classLevel", table: counts }),
+    recovery: oneOnShort,
+  };
+}
+
 /** Only the reviewed printing owns a counter. Repeated lineage text and later upgrades grant nothing. */
-export function resourceGrants(key: string, metadata: PcCatalogMetadata): void {
+export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries: unknown, unsupported: (message: string) => void): void {
   switch (key) {
     case "class:wizard|phb":
     case "class:wizard|xphb":
@@ -132,6 +161,13 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata): void {
     case "classFeature:indomitable|fighter|xphb|9|xphb":
       metadata.resources = [counter("indomitable", "Indomitable", { kind: "table", by: "classLevel", table: steps([9, 1], [13, 2], [17, 3]) })];
       break;
+    case PSI_WARRIOR:
+    case SOULKNIFE: {
+      const dice = psionicDice(key, entries);
+      if (dice) metadata.resources = [dice];
+      else unsupported("Unrecognized Psionic Energy Dice table stays manual.");
+      break;
+    }
     case "subclassFeature:combat superiority|fighter|xphb|battle master|xphb|3|xphb":
       metadata.resources = [{
         ...counter("superiority-dice", "Superiority Dice", { kind: "table", by: "classLevel", table: steps([3, 4], [7, 5], [15, 6]) }),
@@ -292,8 +328,20 @@ const aliases = new Map([
   ["psionic energy die", "psionic energy dice"], ["soul fragment", "soul fragments"], ["arcane shot", "arcane shots"],
 ]);
 
+// These prices vary even where the upstream cost gives just one endpoint.
+const VARIABLE_COSTS = new Set([
+  "subclassFeature:bastion of law|sorcerer|phb|clockwork soul|tce|6|tce",
+  "subclassFeature:bastion of law|sorcerer|xphb|clockwork|xphb|6|xphb",
+  "subclassFeature:touch of the long death|monk|phb|long death|scag|17|scag",
+  "subclassFeature:sharpen the blade|monk|phb|kensei|xge|11|xge",
+  "subclassFeature:searing arc strike|monk|phb|sun soul|xge|6|xge",
+]);
+
 /** An optional feature can have several possible classes. Only a common, unique key is portable between them. */
-export function consumption(raw: unknown, resources: PcCatalogResource[], unsupported: (message: string) => void): PcCatalogMetadata["consumes"] {
+export function consumption(
+  key: string, featureType: unknown, raw: unknown, resources: PcCatalogResource[],
+  granted: (provider: string) => PcCatalogMetadata["resources"], unsupported: (message: string) => void,
+): PcCatalogMetadata["consumes"] {
   if (!isRecord(raw) || typeof raw.name !== "string" || !raw.name.trim()) {
     unsupported("Unnamed resource consumption stays manual.");
     return undefined;
@@ -304,6 +352,19 @@ export function consumption(raw: unknown, resources: PcCatalogResource[], unsupp
     unsupported(`Variable or unsupported cost for "${raw.name}" stays manual.`);
     return undefined;
   }
+  const maneuver = Array.isArray(featureType) && featureType.includes("MV:B");
+  const psi = PSI_COSTS.get(key);
+  if (maneuver || psi || ["superiority die", "superiority dice", "psionic energy die", "psionic energy dice"].includes(name)) {
+    const single = amount === 1 && Object.keys(raw).every(field => field === "name" || field === "amount");
+    if (single && key.startsWith("optionalFeature:") && maneuver && featureType.length === 1 && raw.name === "Superiority Die") {
+      return [{ resourceKey: "superiority-dice", amount: 1 }];
+    }
+    if (single && psi && raw.name === "Psionic Energy Die" && granted(psi)?.some(pool => pool.key === "psionic-energy-dice")) {
+      return [{ resourceKey: "psionic-energy-dice", amount: 1 }];
+    }
+    unsupported(`Unresolved resource "${raw.name}" stays manual.`);
+    return undefined;
+  }
   const matches = resources.filter(resource => {
     const label = resource.label.toLowerCase();
     return label === name || aliases.get(name) === label || aliases.get(label) === name;
@@ -311,6 +372,10 @@ export function consumption(raw: unknown, resources: PcCatalogResource[], unsupp
   const keys = new Set(matches.map(resource => resource.key));
   if (keys.size !== 1) {
     unsupported(`${keys.size ? "Ambiguous" : "Unresolved"} resource "${raw.name}" stays manual.`);
+    return undefined;
+  }
+  if (VARIABLE_COSTS.has(key)) {
+    unsupported(`Variable or unsupported cost for "${raw.name}" stays manual.`);
     return undefined;
   }
   return [{ resourceKey: matches[0].key, amount }];

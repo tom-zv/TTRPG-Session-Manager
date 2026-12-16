@@ -2087,7 +2087,7 @@ function normalizeRow(
   if (row.kind === "classFeature" || row.kind === "subclassFeature") featureSkillChoices(raw, context);
   CURATED_TRAINING[row.key]?.(context);
   featureBenefits(context);
-  resourceGrants(row.key, metadata);
+  resourceGrants(row.key, metadata, raw.entries, context.unsupported);
   const diceSource = FEATURE_DICE_COLUMNS[row.key];
   const diceConflict = awards.diceConflicts.get(row.key);
   if (diceSource && diceConflict) {
@@ -2550,7 +2550,8 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     if (!raw?.consumes) continue;
     const owner = parentOf("classFeature", raw);
     const resources = owner ? planned.get(owner.key)?.content.metadata.resources : row.kind === "optionalFeature" ? classResources : undefined;
-    const links = consumption(raw.consumes, resources ?? [], message => plan.unsupported.push({ label: row.key, message }));
+    const links = consumption(row.key, raw.featureType, raw.consumes, resources ?? [],
+      provider => planned.get(provider)?.content.metadata.resources, message => plan.unsupported.push({ label: row.key, message }));
     if (links) row.content.metadata.consumes = links;
   }
   const visiting = new Set<string>();
