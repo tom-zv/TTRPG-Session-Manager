@@ -787,6 +787,10 @@ describe("casting a granted spell", () => {
 
   test("the last Focus Point pays for Darkness once and returns on a short rest", () => {
     const sheet = pcCastingFixture("monk");
+    // A noncaster acquires its own feature list instead of sharing a class spell list.
+    const [source] = sheet.build.spellSources;
+    delete source.classId;
+    source.featureId = sheet.build.features[0].id;
     const poolId = sheet.build.pools[0].id;
     sheet.play.spent[poolId] = 2;
     const payment = { kind: "resource", poolId } as const;
@@ -805,6 +809,17 @@ describe("casting a granted spell", () => {
     for (const kind of ["short", "long"] as const) expect(cast(rest(empty, kind), payment).ok).toBe(true);
   });
 
+  test("slot permission still requires sufficient rank and a missing allowance cannot use a substitute pool", () => {
+    const sheet = pcCastingFixture("archfey");
+    sheet.build.classes.push(wizard);
+    const [allowance] = sheet.build.pools;
+    sheet.build.pools = [{ ...allowance, id: ward }];
+    sheet.build.spellSources[0].spells[0].freeUsePoolId = ward;
+    expect(cast(sheet, { kind: "freeUse", poolId: ward }).ok).toBe(false);
+    expect(cast(sheet, { kind: "slot", poolId: "slot:1" }).ok).toBe(false);
+    expect(commit(sheet, cast(sheet, { kind: "slot", poolId: "slot:2" })).play.spent).toEqual({ "slot:2": 1 });
+  });
+
   test("Wild Heart grants only rituals and Chain also grants a repeatable Magic action", () => {
     for (const key of ["wild", "chain"] as const) {
       const sheet = pcCastingFixture(key);
@@ -813,6 +828,10 @@ describe("casting a granted spell", () => {
       expect(cast(sheet, { kind: "ritual" })).toMatchObject(unchanged);
       expect(cast(sheet, { kind: "atWill" })).toMatchObject(key === "chain" ? unchanged : { ok: false });
       expect(cast(sheet, { kind: "slot", poolId: "slot:2" }).ok).toBe(false);
+      if (key === "wild") {
+        sheet.build.spellSources[0].spells[0].level = 0;
+        expect(cast(sheet, { kind: "atWill" }).ok).toBe(false);
+      }
     }
   });
 
