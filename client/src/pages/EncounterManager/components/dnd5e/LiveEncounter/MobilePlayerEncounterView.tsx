@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { Button } from "src/components/Button/Button.js";
@@ -31,7 +31,7 @@ const nameOf = (entity: DnD5eEntity) => entity.displayName ?? entity.name;
 
 function TurnStrip({ controller }: ViewProps) {
   const {
-    encounter, isRunning, activeEntityName, headingRef, quickSheet, openQuickSheetPanel,
+    encounter, encounterEnded, hasDataError, isRunning, activeEntityName, headingRef, quickSheet, openQuickSheetPanel,
     isWritable, sourceCombatants, sourceScope, actingAs, sourceOptions, sourceKey, setSourceOverride,
   } = controller;
   const pc = openQuickSheetPanel?.entity
@@ -56,7 +56,10 @@ function TurnStrip({ controller }: ViewProps) {
         />
       )}
       <div className={styles.identity}>
-        <h1 ref={headingRef} tabIndex={-1}>{encounter?.name ?? "Connecting to encounter…"}</h1>
+        <h1 ref={headingRef} tabIndex={-1}>
+          {encounter?.name
+            || (encounterEnded ? "Encounter Deleted" : hasDataError ? "Error Loading Encounter" : "Loading Encounter...")}
+        </h1>
         {pc && (
           <div className={styles.badge}>
             <strong>{nameOf(pc)}</strong>
@@ -70,16 +73,18 @@ function TurnStrip({ controller }: ViewProps) {
 
 function MobileBoard({ controller }: ViewProps) {
   const {
-    encounter, encounterId, actions, isRunning, isHistory, phase, isBootstrapping, hasDataError, sheetRoute,
+    encounter, encounterId, actions, isRunning, isHistory, phase, isBootstrapping, hasDataError, encounterEnded, sheetRoute,
     visibleEntities, graveEntities, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions, actionSource,
-    selectedEntityId, selectedEntity, selectedEntityIsRedacted, effectiveIsPinned, handleSelectEntity, handleTogglePin,
+    selectedEntityId, effectiveIsPinned, handleSelectEntity, handleTogglePin,
   } = controller;
   const rows = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const [detailId, setDetailId] = useState<number>();
-  // A turn change or a lost selection must never replace the inspected card with another combatant.
-  const showDetail = detailId !== undefined && sheetRoute.boardActive && !controller.quickSheetShown && detailId === selectedEntityId;
+  // The drawer follows the tapped combatant, not the board's selection, which moves with the turn.
+  const detail = visibleEntities.find(entity => entity.instanceId === detailId);
+  const showDetail = detail !== undefined && sheetRoute.boardActive && !controller.quickSheetShown;
   if (detailId !== undefined && (!showDetail || isBootstrapping || hasDataError)) setDetailId(undefined);
+  if (encounterEnded) return null;
   if (isHistory && phase !== undefined && phase !== "ended") return <p role="status">The GM reopened this encounter, so it is no longer a past fight.</p>;
   if (hasDataError) return <p role="alert">Failed to load encounter data.</p>;
   if (isBootstrapping || !encounter || !actions) return <p role="status">Connecting to encounter…</p>;
@@ -117,15 +122,15 @@ function MobileBoard({ controller }: ViewProps) {
           />
         }
       />
-      {showDetail && selectedEntity && (
+      {showDetail && (
         <Dialog
           isOpen
-          title={nameOf(selectedEntity)}
+          title={nameOf(detail)}
           className={styles.drawer}
           returnFocusRef={trigger}
           onClose={() => setDetailId(undefined)}
         >
-          <DnD5eEntityCard entity={selectedEntity} redactedName={selectedEntityIsRedacted ? nameOf(selectedEntity) : undefined} />
+          <DnD5eEntityCard entity={detail} redactedName={hpDisplayForEntity(detail) !== "exact" ? nameOf(detail) : undefined} />
         </Dialog>
       )}
     </div>
@@ -135,11 +140,13 @@ function MobileBoard({ controller }: ViewProps) {
 type SheetProps = ViewProps & {
   viewer: ItemViewer;
   panel: NonNullable<LiveEncounterController["openQuickSheetPanel"]>;
+  wasOpen: RefObject<boolean>;
 };
 
-function CombatSheet({ controller, viewer, panel: { entity, openable } }: SheetProps) {
+function CombatSheet({ controller, viewer, wasOpen, panel: { entity, openable } }: SheetProps) {
   const { campaignId, encounterId, sheetRoute } = controller;
   const root = useRef<HTMLElement>(null);
+  const select = useRef<HTMLSelectElement>(null);
   const [tab, setTab] = useState<PcSheetTab>("play");
   const [focus, setFocus] = useState<PcSheetFocus>();
   const scope = useMountedViewerScope(viewer);
@@ -148,8 +155,12 @@ function CombatSheet({ controller, viewer, panel: { entity, openable } }: SheetP
     userId: viewer.userId, isGm: false, campaignId, templateId: entity.templateId, boardEncounterId: encounterId,
   });
   useEscapeWithin(root, sheetRoute.close);
-  // Back from Compendium mounts this sheet before the shell clears the page's inert state.
-  useEffect(() => { queueMicrotask(() => root.current?.focus()); }, []);
+  useEffect(() => {
+    // Back from Compendium mounts this sheet before the shell clears the page's inert state.
+    if (!wasOpen.current) queueMicrotask(() => root.current?.focus());
+    // A character switch remounts the sheet, dropping focus along with the old select.
+    else if (document.activeElement === document.body) (select.current ?? root.current)?.focus();
+  }, [wasOpen]);
 
   const unavailable = <p role="status">This character&apos;s sheet is not available to you.</p>;
   const notice = binding.error ? (
@@ -163,7 +174,7 @@ function CombatSheet({ controller, viewer, panel: { entity, openable } }: SheetP
       {binding.status === "ready" && notice && <div className={styles.notice}>{notice}</div>}
       <div className={styles.toolbar}>
         {openable.length > 1 && (
-          <select aria-label="Character" value={entity.instanceId} onChange={event => sheetRoute.switchTo(Number(event.target.value))}>
+          <select ref={select} aria-label="Character" value={entity.instanceId} onChange={event => sheetRoute.switchTo(Number(event.target.value))}>
             {openable.map((candidate, index) => (
               <option key={candidate.instanceId} value={candidate.instanceId}>{index + 1}. {nameOf(candidate)}</option>
             ))}
@@ -213,6 +224,9 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
   // The controller holds the open instance while the board reloads, even with no openable rows.
   const panel = quickSheetShown && currentUser && viewer?.userId === currentUser.id && viewer.campaignId === campaignId
     ? openQuickSheetPanel : undefined;
+  // Read by a mounting sheet before this effect runs: true means it replaces an open one.
+  const sheetWasOpen = useRef(false);
+  useEffect(() => { sheetWasOpen.current = !!panel; });
 
   return (
     <EncounterCampaignId.Provider value={campaignId}>
@@ -231,7 +245,7 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
         <div ref={setBoardAreaElement} className={styles.board} hidden={!!panel}>
           <MobileBoard controller={controller} />
         </div>
-        {panel && viewer && <CombatSheet key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} />}
+        {panel && viewer && <CombatSheet key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} wasOpen={sheetWasOpen} />}
         {(quickSheet.openable.length > 0 || panel) && (
           <nav className={styles.navigation} aria-label="Encounter views">
             <button type="button" aria-pressed={!panel} onClick={() => { if (panel) sheetRoute.close(); }}>Board</button>

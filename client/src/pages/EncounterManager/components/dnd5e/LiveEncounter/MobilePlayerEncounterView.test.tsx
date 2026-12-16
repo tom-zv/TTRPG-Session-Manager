@@ -92,6 +92,39 @@ test("a phone player inspects the redacted row and returns focus without putting
   expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(0);
 });
 
+test("the drawer stays on the inspected combatant through a turn advance and closes once it is hidden", async () => {
+  const user = userEvent.setup();
+  renderPlayer();
+  await sheetButton();
+  await user.click(goblinRow());
+  const drawer = screen.getByRole("dialog", { name: "Goblin" });
+  const operate = (version: number, event: object) => act(() => socket().serverEmit("encounter:operation", {
+    encounterId: encounter.id, operationId: `op-${version}`, version, createdAt: encounter.createdAt, appliedEvents: [event],
+  }));
+  operate(42, { type: "nextTurn", values: {} });
+  await waitFor(() => expect(screen.queryByText("Current turn: Hidden combatant")).toBeNull());
+  expect(drawer).toBeInTheDocument();
+  operate(43, { type: "setHidden", values: { targetId: 4, hidden: true } });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("a failed load names the failure instead of still loading", async () => {
+  socket().autoAck("encounter:join", () => ({ success: false, error: "Not found" }));
+  renderPlayer();
+  expect(await screen.findByRole("heading", { name: "Error Loading Encounter" })).toBeVisible();
+  expect(screen.queryByText(/Connecting to encounter/)).toBeNull();
+});
+
+test("a deleted encounter is not shown as still connecting", async () => {
+  const { queryClient } = renderPlayer();
+  await sheetButton();
+  act(() => socket().serverEmit("encounter:end", { encounterId: encounter.id }));
+  await act(async () => { await queryClient.resetQueries({ queryKey: ENCOUNTER_KEYS.state(encounter.id) }); });
+  expect(await screen.findByRole("heading", { name: "Encounter Deleted" })).toBeVisible();
+  expect(screen.getByText("This encounter was deleted.")).toBeVisible();
+  expect(screen.queryByText(/Connecting to encounter/)).toBeNull();
+});
+
 test("the combat sheet has four usable tabs, no build or inventory editing, and Back restores the board and the opener", async () => {
   const user = userEvent.setup();
   renderPlayer();
@@ -138,7 +171,7 @@ test("on a drop and empty board, Spells stays mounted and paused until the watch
   sheet.scrollTop = 120;
   act(() => socket().serverDisconnect());
   await act(async () => { await queryClient.resetQueries({ queryKey: ENCOUNTER_KEYS.state(encounter.id) }); });
-  await screen.findByRole("heading", { name: /Connecting to encounter/ });
+  await screen.findByRole("heading", { name: "Loading Encounter..." });
   expect(screen.getByText(/changes are paused/)).toBeVisible();
   expect(spells).toBeVisible();
   expect(spend()).toBeDisabled();
@@ -189,6 +222,27 @@ test("switching between copies uses their live HP and replaces the sheet history
   await go(-1);
   expect(currentUrl()).toBe(route);
   expect(await sheetButton()).toHaveFocus();
+});
+
+test("changing to another character leaves focus on the Character select", async () => {
+  const user = userEvent.setup();
+  const other = { ...pc, templateId: 103, name: "Talia" };
+  const board = fight();
+  board.entityStates.push(entity({ instanceId: 6, templateId: other.templateId }));
+  board.initiativeOrder.push(6);
+  board.nextInstanceId = 7;
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+  server.use(
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblin, hidden, other] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [pc, other] })),
+    http.get(`/api/dnd5e/entities/${other.templateId}/pc-sheet`, () => json({ ...boundNeris, entity: other })),
+  );
+  renderPlayer();
+  await user.click(await sheetButton());
+  await screen.findByRole("tab", { name: "Play" });
+  await user.selectOptions(screen.getByRole("combobox", { name: "Character" }), "6");
+  expect(currentUrl()).toBe(`${route}?sheet=6`);
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Character" })).toHaveFocus());
 });
 
 test("an ended fight offers the summary and history but never opens a private sheet from its link", async () => {
