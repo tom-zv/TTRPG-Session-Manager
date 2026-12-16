@@ -1,13 +1,15 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
-import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcOrigin, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { PcCatalogCreateInput, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
+import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcOrigin, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import { pcAcquireChoices, pcBackgroundGrantCounts, pcBranchChoices, pcBuildOrigin, pcBuildOrigins, pcFeatureChoiceAnswered, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
+import { masteryAwards, masteryKinds } from 'src/imports/5etools/convert/catalogAwards.js';
 import { createSourceFilter, type SourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { pcBuilderRealInputs } from '../../fixtures/5eToolsPcBuilder.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
@@ -1472,5 +1474,195 @@ describe('a held feature\'s typed training answer after a reload (09-R6)', () =>
     expect((await stored()).training.tools).toEqual(['Lute', 'Drum', 'Horn']);
     expect(await answered()).toBe(true);
     expect((await stored()).training.tools).not.toContain('Done');
+  });
+});
+
+// catalog-effects-gaps 06: a weapon mastery pick is a saved answer on its class, subclass or feat, never training. The
+// classes and the XPHB feat carry the importer's own awards (`masteryAwards` over `masteryKinds`); Field Master is the
+// GM's editor-authored feat, whose typed kinds are stored as the same `weapon:` values.
+describe('weapon mastery answers (catalog-effects-gaps 06)', () => {
+  const weaponNames = ['Battleaxe', 'Glaive', 'Greataxe', 'Greatsword', 'Handaxe', 'Javelin', 'Longbow', 'Longsword', 'Maul', 'Musket'];
+  const kinds = masteryKinds({ baseitem: weaponNames.map(name => ({ name, source: 'XPHB', weaponCategory: 'martial', mastery: ['Topple|XPHB'] })) });
+  const FIGHTER = 'fighter' as PcClassId;
+  const BARBARIAN = 'barbarian' as PcClassId;
+  const PALADIN = 'paladin' as PcClassId;
+  const pick = (key: string, ...labels: string[]): PcFeatureChoice =>
+    ({ key, selections: labels.map(label => ({ key: `weapon:${pcTrainingKey(label)}`, label })) });
+
+  async function masterySetup() {
+    const http = createHttpAgent();
+    const [gm, player] = await Promise.all([createGm(), createPlayer()]);
+    const campaign = await createCampaign(gm.user, { members: [player.user] });
+    const { templateId: id } = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+      name: 'Brakka', size: 'medium', ac: 12, hp: 12, speed: 30, imageUrl: null, abilityScores: { str: 15, dex: 12, con: 14, int: 8, wis: 10, cha: 12 },
+    }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+    const url = (path = '') => `/api/dnd5e/entities/${id}/pc-sheet${path}?campaignId=${campaign.id}`;
+    const read = async () => (await asToken(http.get(url()), gm.token).expect(200)).body as PcSheet;
+    // The GM saves: these cases level the character beyond what a player may take without a grant.
+    const put = (body: object) => asToken(http.put(url('/build')), gm.token).send(body);
+    const stored = async () => {
+      const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT build, build_revision FROM dnd5e.pc_sheets WHERE entity_id = ?', [id]);
+      return rows[0] as { build: PcBuild; build_revision: number } | undefined;
+    };
+    const create = async (input: PcCatalogCreateInput) => {
+      const { id: optionId } = (await asToken(http.post('/api/dnd5e/pc-options'), gm.token).send({ placement: 'global', ...input }).expect(201)).body as PcCatalogOptionDetail;
+      return (await asToken(http.get(`/api/dnd5e/pc-options/${optionId}?campaignId=${campaign.id}`), gm.token).expect(200)).body as PcCatalogOptionDetail;
+    };
+    const awards = (key: string, totals?: Record<number, number>) => {
+      const { choices, diagnostic } = masteryAwards(key, totals ? { itemMasteriesProgression: totals } : {}, kinds);
+      expect(diagnostic).toBeUndefined();
+      return choices;
+    };
+    const fighter = await create({ kind: 'class', name: 'Fighter', description: 'Fights.', choices: awards('class:fighter|xphb', { 1: 3, 4: 4, 10: 5, 16: 6 }) });
+    const barbarian = await create({ kind: 'class', name: 'Barbarian', description: 'Rages.', choices: awards('class:barbarian|xphb', { 1: 2, 4: 3, 10: 4 }) });
+    const paladin = await create({ kind: 'class', name: 'Paladin', description: 'Swears.', choices: awards('class:paladin|xphb', { 1: 2 }) });
+    const weaponMaster = await create({ kind: 'feat', name: 'Weapon Master', description: 'Masters a weapon.', choices: [
+      { kind: 'ability', key: 'ability-1', label: 'Ability increase', count: 1, amount: 1, values: [{ value: 'str', label: 'Strength' }, { value: 'dex', label: 'Dexterity' }] },
+      ...awards('feat:weapon master|xphb'),
+    ] });
+    // As the option editor stores a typed kind: `weapon:` + its training key, no category (D7, step 10).
+    const fieldMaster = await create({ kind: 'feat', name: 'Field Master', description: 'Masters the field.', choices: [
+      { kind: 'proficiency', mastery: true, key: 'mastery-1', label: 'Weapon mastery', count: 1, values: ['Longsword', 'Javelin', 'Maul'].map(label => ({ label, value: `weapon:${pcTrainingKey(label)}` })) },
+    ] });
+    const catalog = new Map([fighter, barbarian, paladin, weaponMaster, fieldMaster].map(option => [option.id, option]));
+    /** A character of these classes (level records in order) with Longsword held as weapon training by hand. */
+    const start = async (classes: [PcClassId, PcCatalogOptionDetail, number][]) => {
+      const first = await read();
+      const build: PcBuild = {
+        ...first.build, startingClassId: classes[0][0], training: { ...first.build.training, weapons: ['Longsword'] },
+        classes: classes.map(([classId, option, level]) => ({ id: classId, origin: pcBuildOrigin(option), hitDie: 10, level })),
+        levels: classes.flatMap(([classId, , level]) => Array.from({ length: level }, () => classId)).map((classId, i) => ({ level: i + 1, classId, spells: [] })),
+      };
+      const response = await put({ expectedRevision: first.revisions.build, build });
+      expect(response.body.details ?? []).toEqual([]);
+      return response.body as PcSheet;
+    };
+    const classAnswer = (option: PcCatalogOptionDetail, classId: PcClassId, selections: PcFeatureChoice[]): PcAcquireRequest =>
+      ({ optionId: option.id, classId, selections, keys: [] });
+    /** A save that must be refused at `path`, writing nothing: the stored build and its revision stay. */
+    const refused = async (body: object, path: string, message?: string) => {
+      const before = await stored();
+      const response = await put(body);
+      expect(response.status).toBe(400);
+      expect(response.body.details).toEqual([{ path, message: message ?? expect.any(String) }]);
+      expect(await stored()).toEqual(before);
+    };
+    return { read, put, stored, create, fighter, barbarian, paladin, weaponMaster, fieldMaster, catalog, start, classAnswer, refused };
+  }
+
+  test('Brakka saves partial, then whole, Fighter picks on the class by award key; training never changes; unchanged GET → PUT keeps them', async () => {
+    const { read, put, stored, fighter, start, classAnswer, refused } = await masterySetup();
+    const sheet = await start([[FIGHTER, fighter, 1]]);
+    const partial = (await put({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [classAnswer(fighter, FIGHTER, [pick('weapon-mastery-1', 'Longsword', 'Javelin')])] }).expect(200)).body as PcSheet;
+    expect(partial.build.classes[0].origin.choices).toEqual([pick('weapon-mastery-1', 'Longsword', 'Javelin')]);
+    expect(partial.build.training).toEqual(sheet.build.training);
+    // The award stays one open row with its stable key while it holds two of three.
+    const openRows = (from: PcSheet) => resolveAcquirePlan(fighter, { build: from.build, characterLevel: 1, classId: FIGHTER, selections: from.build.classes[0].origin.choices })
+      .lines.filter(line => line.unticked === 'choice');
+    const open = openRows(partial);
+    expect(open.map(line => line.key)).toEqual([`${fighter.id}:training:choice.weapon-mastery-1`]);
+
+    // A repeat in one answer, an unknown kind and a premature award are refused and write nothing.
+    await refused({ expectedRevision: partial.revisions.build, build: partial.build,
+      acquire: [classAnswer(fighter, FIGHTER, [pick('weapon-mastery-1', 'Longsword', 'Javelin', 'Javelin')])] }, 'acquire.0.selections.0.selections');
+    await refused({ expectedRevision: partial.revisions.build, build: partial.build,
+      acquire: [classAnswer(fighter, FIGHTER, [{ key: 'weapon-mastery-1', selections: [{ key: 'weapon:spoon', label: 'Spoon' }] }])] }, 'acquire.0.selections.0.selections.0.key');
+    await refused({ expectedRevision: partial.revisions.build, build: partial.build,
+      acquire: [classAnswer(fighter, FIGHTER, [pick('weapon-mastery-4', 'Longbow')])] }, 'acquire.0.selections.0.selections.0.key', 'The character has not reached this award.');
+
+    const whole = (await put({ expectedRevision: partial.revisions.build, build: partial.build,
+      acquire: [classAnswer(fighter, FIGHTER, [pick('weapon-mastery-1', 'Longsword', 'Javelin', 'Greatsword')])] }).expect(200)).body as PcSheet;
+    expect((await stored())!.build.classes[0].origin.choices).toEqual([pick('weapon-mastery-1', 'Longsword', 'Javelin', 'Greatsword')]);
+    expect(whole.build.training).toEqual(sheet.build.training);
+    expect(openRows(whole)).toEqual([]);
+
+    const reread = await read();
+    await put({ expectedRevision: reread.revisions.build, build: reread.build }).expect(200);
+    expect((await read()).build).toEqual(reread.build);
+  });
+
+  test('a kind once across awards and classes: Fighter 1 + Barbarian 1 cannot repeat Longsword, in one save or two; Longbow is fine; Barbarian 4 is gated by its own level', async () => {
+    const { put, stored, fighter, barbarian, start, classAnswer, refused } = await masterySetup();
+    const sheet = await start([[FIGHTER, fighter, 3], [BARBARIAN, barbarian, 1]]);
+    const fighterPicks = classAnswer(fighter, FIGHTER, [pick('weapon-mastery-1', 'Longsword', 'Javelin', 'Greatsword')]);
+    // Simultaneous: the second request of one save takes the kind the first took.
+    await refused({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [fighterPicks, classAnswer(barbarian, BARBARIAN, [pick('weapon-mastery-1', 'Greataxe', 'Longsword')])] }, 'acquire.1.selections.0.selections.1.key');
+    // Character level 4, Barbarian 1: the Barbarian's level 4 award is not reached.
+    await refused({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [classAnswer(barbarian, BARBARIAN, [pick('weapon-mastery-4', 'Battleaxe')])] }, 'acquire.0.selections.0.selections.0.key', 'The character has not reached this award.');
+
+    const first = (await put({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [fighterPicks] }).expect(200)).body as PcSheet;
+    await refused({ expectedRevision: first.revisions.build, build: first.build,
+      acquire: [classAnswer(barbarian, BARBARIAN, [pick('weapon-mastery-1', 'Longsword', 'Greataxe')])] }, 'acquire.0.selections.0.selections.0.key');
+    // The printed melee limit is not checked: a Barbarian may master the Longbow.
+    const both = (await put({ expectedRevision: first.revisions.build, build: first.build,
+      acquire: [classAnswer(barbarian, BARBARIAN, [pick('weapon-mastery-1', 'Longbow', 'Greataxe')])] }).expect(200)).body as PcSheet;
+    expect((await stored())!.build.classes.map(entry => entry.origin.choices)).toEqual([[fighterPicks.selections![0]], [pick('weapon-mastery-1', 'Longbow', 'Greataxe')]]);
+    expect(both.build.training).toEqual(sheet.build.training);
+  });
+
+  test('Undo Fighter 4 loses only Longbow, and a later Undo below 1 of nothing else; training stays', async () => {
+    const { put, read, fighter, catalog, start, classAnswer } = await masterySetup();
+    const sheet = await start([[FIGHTER, fighter, 4]]);
+    const answers = [pick('weapon-mastery-1', 'Longsword', 'Javelin', 'Greatsword'), pick('weapon-mastery-4', 'Longbow')];
+    const four = (await put({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [classAnswer(fighter, FIGHTER, answers)] }).expect(200)).body as PcSheet;
+    expect(four.build.classes[0].origin.choices).toEqual(answers);
+    const undo = resolveChangePlan(four, { kind: 'removeLevels', fromLevel: 4 }, catalog);
+    expect(undo.build.classes[0].origin.choices).toEqual(answers.slice(0, 1));
+    await put({ expectedRevision: four.revisions.build, build: undo.build, entity: undo.entity }).expect(200);
+    const after = await read();
+    expect(after.build.classes[0]).toMatchObject({ level: 3, origin: { choices: answers.slice(0, 1) } });
+    expect(after.build.training).toEqual(sheet.build.training);
+  });
+
+  test('the Weapon Master feat on a Paladin 4 with Longsword and Javelin: neither repeats, Glaive saves on the feat, and losing the feat takes Glaive and STR +1 only', async () => {
+    const { put, read, stored, paladin, weaponMaster, start, classAnswer, refused } = await masterySetup();
+    const sheet = await start([[PALADIN, paladin, 4]]);
+    const held = (await put({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [classAnswer(paladin, PALADIN, [pick('weapon-mastery-1', 'Longsword', 'Javelin')])] }).expect(200)).body as PcSheet;
+    const feat = (mastery: string): PcAcquireRequest => {
+      const selections = [{ key: 'ability-1', selections: [{ key: 'str', label: 'Strength' }] }, pick('weapon-mastery', mastery)];
+      const keys = resolveAcquirePlan(weaponMaster, { build: held.build, entity: held.entity, characterLevel: 4, selections }).lines
+        .filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+      return { optionId: weaponMaster.id, selections, keys };
+    };
+    expect(feat('Glaive').keys).toEqual([`${weaponMaster.id}:feature:${weaponMaster.id}`, `${weaponMaster.id}:abilityIncrease:choice.ability-1.str`]);
+    await refused({ expectedRevision: held.revisions.build, build: held.build, acquire: [feat('Longsword')] }, 'acquire.0.selections.1.selections.0.key');
+    await refused({ expectedRevision: held.revisions.build, build: held.build, acquire: [feat('Javelin')] }, 'acquire.0.selections.1.selections.0.key');
+    const taken = (await put({ expectedRevision: held.revisions.build, build: held.build, acquire: [feat('Glaive')] }).expect(200)).body as PcSheet;
+    const owned = taken.build.features.find(feature => feature.source.catalogId === weaponMaster.id)!;
+    expect(owned.choices).toEqual([{ key: 'ability-1', selections: [{ key: 'str', label: 'Strength' }] }, pick('weapon-mastery', 'Glaive')]);
+    expect(taken.entity.abilityScores.str).toBe(16);
+    expect(taken.build.training).toEqual(sheet.build.training);
+
+    // A direct change of the feat's answer to a held kind is judged as well, and writes nothing.
+    const at = taken.build.features.indexOf(owned);
+    const direct = { ...taken.build, features: taken.build.features.map(feature => feature === owned ? { ...feature, choices: [owned.choices[0], pick('weapon-mastery', 'Javelin')] } : feature) };
+    await refused({ expectedRevision: taken.revisions.build, build: direct }, `build.features.${at}.choices.1.selections.0.key`);
+    // The same feat answered Maul directly is a new pick of a free kind: it saves without an acquisition.
+    const maul = { ...taken.build, features: taken.build.features.map(feature => feature === owned ? { ...feature, choices: [owned.choices[0], pick('weapon-mastery', 'Maul')] } : feature) };
+    const swapped = (await put({ expectedRevision: taken.revisions.build, build: maul }).expect(200)).body as PcSheet;
+    expect(swapped.build.features[at].choices[1]).toEqual(pick('weapon-mastery', 'Maul'));
+
+    // Removing the feat (Features tab) takes its pick and its increase; the class's picks and the training stay.
+    const removed = (await put({ expectedRevision: swapped.revisions.build, build: { ...swapped.build, features: swapped.build.features.filter(feature => feature.id !== owned.id) } })
+      .expect(200)).body as PcSheet;
+    expect(removed.entity.abilityScores.str).toBe(15);
+    expect((await stored())!.build.classes[0].origin.choices).toEqual([pick('weapon-mastery-1', 'Longsword', 'Javelin')]);
+    expect((await read()).build.training).toEqual(sheet.build.training);
+  });
+
+  test('the GM\'s typed Longsword and the imported Longsword are one kind: Field Master cannot repeat it; Maul saves and adds no training', async () => {
+    const { put, paladin, fieldMaster, start, classAnswer, refused } = await masterySetup();
+    const sheet = await start([[PALADIN, paladin, 4]]);
+    const held = (await put({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [classAnswer(paladin, PALADIN, [pick('weapon-mastery-1', 'Longsword', 'Javelin')])] }).expect(200)).body as PcSheet;
+    const feat = (mastery: string): PcAcquireRequest => ({ optionId: fieldMaster.id, selections: [pick('mastery-1', mastery)], keys: [`${fieldMaster.id}:feature:${fieldMaster.id}`] });
+    await refused({ expectedRevision: held.revisions.build, build: held.build, acquire: [feat('Longsword')] }, 'acquire.0.selections.0.selections.0.key');
+    const taken = (await put({ expectedRevision: held.revisions.build, build: held.build, acquire: [feat('Maul')] }).expect(200)).body as PcSheet;
+    expect(taken.build.features.find(feature => feature.source.catalogId === fieldMaster.id)?.choices).toEqual([pick('mastery-1', 'Maul')]);
+    expect(taken.build.training).toEqual(sheet.build.training);
   });
 });
