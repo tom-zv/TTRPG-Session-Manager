@@ -1,0 +1,176 @@
+import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { EffectChoice } from "shared/DTO/effects/library.js";
+import type { EffectPreset } from "shared/DTO/effects/types.js";
+import type { CompendiumViewer } from "../compendiumScope.js";
+
+export interface EffectViewer extends CompendiumViewer {
+  userId: number;
+}
+
+export interface EffectRow extends RowDataPacket {
+  id: number;
+  revision: number;
+  owner_id: number | null;
+  preset: EffectPreset;
+  official: EffectPreset | null;
+  import_revision: string | null;
+  metadata: Record<string, unknown>;
+  locally_edited: number;
+  availability: "all" | "listed";
+  is_hidden: number;
+  campaign_hidden: number | null;
+  campaign_ids: number[] | null;
+}
+
+export async function hasCampaignAccess(db: PoolConnection, viewer: EffectViewer, lock: boolean) {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT c.id FROM core.campaigns c
+     LEFT JOIN core.campaign_members m ON m.campaign_id = c.id AND m.user_id = ?
+     WHERE c.id = ? AND c.archived_at IS NULL AND (? OR m.user_id IS NOT NULL)
+     ${lock ? "FOR SHARE" : ""}`,
+    [viewer.userId, viewer.campaignId, viewer.isGm],
+  );
+  return rows.length > 0;
+}
+
+/** The personal library works without campaign context. Sharing requires both
+ * parties to still have access. Even a GM cannot browse unshared personal rows. */
+export async function fetchEffects(db: PoolConnection, viewer: EffectViewer, id?: number) {
+  const [rows] = await db.execute<EffectRow[]>(
+    `SELECT e.*, ec.is_hidden AS campaign_hidden,
+       IF(e.availability = 'listed' AND e.owner_id IS NULL,
+         (SELECT JSON_ARRAYAGG(c.campaign_id) FROM dnd5e.effect_campaigns c WHERE c.effect_id = e.id),
+         NULL) AS campaign_ids
+     FROM dnd5e.effects e
+     LEFT JOIN dnd5e.effect_campaigns ec ON ec.effect_id = e.id AND ec.campaign_id = ?
+     LEFT JOIN core.users u ON u.id = e.owner_id
+     WHERE e.deleted_at IS NULL AND (
+       e.owner_id = ?
+       OR (e.owner_id IS NOT NULL AND ec.is_hidden = 0 AND
+         (u.is_gm OR EXISTS (SELECT 1 FROM core.campaign_members m
+           WHERE m.user_id = e.owner_id AND m.campaign_id = ec.campaign_id)))
+       OR (e.owner_id IS NULL AND ? AND (e.availability = 'all' OR ec.effect_id IS NOT NULL)
+         AND (? OR COALESCE(ec.is_hidden, e.is_hidden) = 0))
+     ) ${id === undefined ? "" : "AND e.id = ?"} ORDER BY e.id`,
+    [viewer.campaignId, viewer.userId, viewer.isGm || viewer.campaignId !== null, viewer.isGm,
+      ...(id === undefined ? [] : [id])],
+  );
+  return rows;
+}
+
+export async function lockEffect(db: PoolConnection, id: number) {
+  await db.execute("SELECT id FROM dnd5e.effects WHERE id = ? FOR UPDATE", [id]);
+}
+
+export async function insertPersonal(db: PoolConnection, ownerId: number, preset: EffectPreset) {
+  const [result] = await db.execute<ResultSetHeader>(
+    `INSERT INTO dnd5e.effects (owner_id, preset, availability, metadata)
+     VALUES (?, ?, 'listed', JSON_OBJECT())`,
+    [ownerId, JSON.stringify(preset)],
+  );
+  return result.insertId;
+}
+
+export async function savePreset(db: PoolConnection, id: number, preset: EffectPreset, edited: boolean) {
+  await db.execute(
+    "UPDATE dnd5e.effects SET preset = ?, locally_edited = ?, revision = revision + 1 WHERE id = ?",
+    [JSON.stringify(preset), edited, id],
+  );
+}
+
+export interface CatalogEffect {
+  importKey: string;
+  importRevision: string;
+  preset: EffectPreset;
+  metadata?: Record<string, unknown>;
+}
+
+/** Claim the key even on concurrent first installs. Re-import does not resurrect a deletion. */
+export async function claimCatalogEffect(db: PoolConnection, entry: CatalogEffect) {
+  const json = JSON.stringify(entry.preset);
+  const [result] = await db.execute<ResultSetHeader>(
+    `INSERT INTO dnd5e.effects (import_key, import_revision, preset, official, metadata)
+     VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
+    [entry.importKey, entry.importRevision, json, json, JSON.stringify(entry.metadata ?? {})],
+  );
+  const [rows] = await db.execute<EffectRow[]>(
+    "SELECT * FROM dnd5e.effects WHERE id = ? FOR UPDATE", [result.insertId],
+  );
+  return rows[0];
+}
+
+export async function refreshCatalogEffect(db: PoolConnection, id: number, entry: CatalogEffect) {
+  const json = JSON.stringify(entry.preset);
+  await db.execute(
+    `UPDATE dnd5e.effects SET official = ?, import_revision = ?, metadata = ?,
+       preset = IF(locally_edited, preset, CAST(? AS JSON)), revision = revision + 1
+     WHERE id = ?`,
+    [json, entry.importRevision, JSON.stringify(entry.metadata), json, id],
+  );
+}
+
+export async function setCampaignFlag(db: PoolConnection, id: number, campaignId: number, hidden: boolean | null) {
+  if (hidden === null) {
+    await db.execute("DELETE FROM dnd5e.effect_campaigns WHERE effect_id = ? AND campaign_id = ?", [id, campaignId]);
+  } else {
+    await db.execute(
+      `INSERT INTO dnd5e.effect_campaigns (effect_id, campaign_id, is_hidden)
+       VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE is_hidden = ?`,
+      [id, campaignId, hidden, hidden],
+    );
+  }
+  await db.execute("UPDATE dnd5e.effects SET revision = revision + 1 WHERE id = ?", [id]);
+}
+
+export async function setLibraryHidden(db: PoolConnection, id: number, hidden: boolean) {
+  await db.execute("UPDATE dnd5e.effects SET is_hidden = ?, revision = revision + 1 WHERE id = ?", [hidden, id]);
+}
+
+export async function replaceCampaigns(db: PoolConnection, row: EffectRow, campaignIds: number[] | null) {
+  if (campaignIds !== null) {
+    const params = campaignIds.map(() => "?").join(", ");
+    await db.execute(
+      `DELETE FROM dnd5e.effect_campaigns WHERE effect_id = ? AND campaign_id NOT IN (${params})`,
+      [row.id, ...campaignIds],
+    );
+    // Keep existing flags when switching from every campaign to a list.
+    await db.execute(
+      `INSERT INTO dnd5e.effect_campaigns (effect_id, campaign_id, is_hidden)
+       SELECT ?, id, ? FROM core.campaigns WHERE id IN (${params})
+       ON DUPLICATE KEY UPDATE is_hidden = is_hidden`,
+      [row.id, row.is_hidden, ...campaignIds],
+    );
+  }
+  await db.execute("UPDATE dnd5e.effects SET availability = ?, revision = revision + 1 WHERE id = ?",
+    [campaignIds === null ? "all" : "listed", row.id]);
+}
+
+export interface ChoiceKey {
+  userId: number;
+  campaignId: number;
+  entityId: number;
+  effectId: number;
+}
+
+const choiceWhere = "user_id = ? AND campaign_id = ? AND entity_id = ? AND effect_id = ?";
+const choiceValues = (key: ChoiceKey) => [key.userId, key.campaignId, key.entityId, key.effectId];
+
+export async function readChoice(db: PoolConnection, key: ChoiceKey): Promise<EffectChoice | null> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT settings FROM dnd5e.effect_choices WHERE ${choiceWhere}`, choiceValues(key),
+  );
+  return rows[0]?.settings as EffectChoice | undefined ?? null;
+}
+
+export async function writeChoice(db: PoolConnection, key: ChoiceKey, settings: EffectChoice | null) {
+  if (settings === null) {
+    await db.execute(`DELETE FROM dnd5e.effect_choices WHERE ${choiceWhere}`, choiceValues(key));
+  } else {
+    const json = JSON.stringify(settings);
+    await db.execute(
+      `INSERT INTO dnd5e.effect_choices (user_id, campaign_id, entity_id, effect_id, settings)
+       VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE settings = ?`,
+      [...choiceValues(key), json, json],
+    );
+  }
+}

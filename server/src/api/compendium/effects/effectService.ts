@@ -1,0 +1,204 @@
+import { isDeepStrictEqual } from "node:util";
+import type { PoolConnection } from "mysql2/promise";
+import type { EffectChoice, EffectPatch } from "shared/DTO/effects/library.js";
+import type { EffectPreset, EffectSource } from "shared/DTO/effects/types.js";
+import { validateCampaignsInput, type CompendiumCampaignsInput, type CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
+import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
+import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
+import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
+import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
+import entityModel from "../entities/dnd5e/dnd5eEntityModel.js";
+import { checkCampaigns } from "../compendiumScope.js";
+import * as model from "./effectModel.js";
+import { projectPreset, toLibraryEffect } from "./effectTransformer.js";
+
+/** Construct from the authenticated user. Unresolved sources stay private until
+ * the caller supplies an access check against the current installation. */
+export interface EffectAccess extends model.EffectViewer {
+  canReadSource?: (db: PoolConnection, viewer: model.EffectViewer, source: EffectSource) => Promise<boolean>;
+}
+
+const missing = () => new NotFoundError("Effect not found.");
+
+async function checkAccess(db: PoolConnection, viewer: EffectAccess, lock: boolean) {
+  if (viewer.campaignId !== null && !await model.hasCampaignAccess(db, viewer, lock)) throw missing();
+}
+
+async function visiblePreset(db: PoolConnection, viewer: EffectAccess, preset: EffectPreset) {
+  const visible: EffectSource[] = [];
+  for (const source of preset.sources ?? []) {
+    if (await viewer.canReadSource?.(db, viewer, source)) visible.push(source);
+  }
+  return projectPreset(preset, visible);
+}
+
+async function present(db: PoolConnection, viewer: EffectAccess, row: model.EffectRow) {
+  return toLibraryEffect(row, viewer, await visiblePreset(db, viewer, row.preset));
+}
+
+async function requireEffect(db: PoolConnection, viewer: EffectAccess, id: number) {
+  const [row] = await model.fetchEffects(db, viewer, id);
+  if (!row) throw missing();
+  return row;
+}
+
+export function listEffects(viewer: EffectAccess) {
+  return withReadSnapshot(dnd5ePool, async db => {
+    await checkAccess(db, viewer, false);
+    const rows = await model.fetchEffects(db, viewer);
+    return Promise.all(rows.map(row => present(db, viewer, row)));
+  });
+}
+
+export function getEffect(viewer: EffectAccess, id: number) {
+  return withReadSnapshot(dnd5ePool, async db => {
+    await checkAccess(db, viewer, false);
+    return present(db, viewer, await requireEffect(db, viewer, id));
+  });
+}
+
+function validated(input: unknown) {
+  const result = validateEffectPreset(input);
+  if (!result.ok) throw new ValidationError("Invalid effect preset.", result.issues);
+  return result.value;
+}
+
+async function checkSources(db: PoolConnection, viewer: EffectAccess, preset: EffectPreset) {
+  const shown = await visiblePreset(db, viewer, preset);
+  if (shown.sources?.length !== preset.sources?.length) throw new ValidationError("Unavailable effect source.");
+}
+
+export function createPersonalEffect(viewer: EffectAccess, input: EffectPreset) {
+  const preset = validated(input);
+  return withTransaction(dnd5ePool, async db => {
+    await checkAccess(db, viewer, true);
+    await checkSources(db, viewer, preset);
+    const id = await model.insertPersonal(db, viewer.userId, preset);
+    return present(db, viewer, await requireEffect(db, viewer, id));
+  });
+}
+
+type EffectChange =
+  | { kind: "edit"; patch: EffectPatch }
+  | { kind: "share"; shared: boolean }
+  | { kind: "visibility"; change: CompendiumVisibilityInput }
+  | { kind: "reset" };
+
+async function edit(db: PoolConnection, viewer: EffectAccess, row: model.EffectRow, patch: EffectPatch) {
+  const shown = await visiblePreset(db, viewer, row.preset);
+  const redacted = shown.sources?.length !== row.preset.sources?.length;
+  let next = { ...row.preset };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    if (redacted && ["sources", "description", "reference", "variants"].includes(key)) {
+      if (isDeepStrictEqual(value, shown[key as keyof EffectPreset])) continue;
+      throw new ValidationError("Cannot replace protected effect fields.");
+    }
+    if (value === null) delete next[key as keyof EffectPreset];
+    else next = { ...next, [key]: value };
+  }
+  const preset = validated(next);
+  if (patch.sources !== undefined && !redacted) await checkSources(db, viewer, preset);
+  if (!isDeepStrictEqual(preset, row.preset)) await model.savePreset(db, row.id, preset, true);
+}
+
+async function lockForEdit(db: PoolConnection, viewer: EffectAccess, id: number, revision: number) {
+  await checkAccess(db, viewer, true);
+  await model.lockEffect(db, id);
+  const row = await requireEffect(db, viewer, id);
+  if (row.owner_id === null ? !viewer.isGm : row.owner_id !== viewer.userId) throw missing();
+  if (row.revision !== revision) throw new ConflictError("Effect changed.", { revision: row.revision });
+  return row;
+}
+
+export function setEffectCampaigns(viewer: EffectAccess, id: number, revision: number, input: CompendiumCampaignsInput) {
+  return withTransaction(dnd5ePool, async db => {
+    const row = await lockForEdit(db, viewer, id, revision);
+    if (row.owner_id !== null) throw missing();
+    const result = validateCampaignsInput(input);
+    if (!result.ok) throw new ValidationError(result.error);
+    const { campaignIds } = result.value;
+    if (campaignIds) await checkCampaigns(db, campaignIds);
+    await model.replaceCampaigns(db, row, campaignIds);
+    const [updated] = await model.fetchEffects(db, viewer, id);
+    return updated ? present(db, viewer, updated) : null;
+  }, "READ COMMITTED");
+}
+
+export function changeEffect(viewer: EffectAccess, id: number, revision: number, change: EffectChange) {
+  return withTransaction(dnd5ePool, async db => {
+    const row = await lockForEdit(db, viewer, id, revision);
+    const personal = row.owner_id !== null;
+
+    switch (change.kind) {
+      case "edit":
+        await edit(db, viewer, row, change.patch);
+        break;
+      case "share":
+        if (!personal || viewer.campaignId === null) throw missing();
+        await model.setCampaignFlag(db, id, viewer.campaignId, change.shared ? false : null);
+        break;
+      case "visibility": {
+        if (personal) throw missing();
+        const { scope, hidden } = change.change;
+        if (row.availability === "listed" && (scope === "library" || hidden === null)) {
+          throw new ValidationError("Listed effects require campaign visibility.");
+        }
+        if (scope === "library") await model.setLibraryHidden(db, id, hidden);
+        else if (viewer.campaignId !== null) await model.setCampaignFlag(db, id, viewer.campaignId, hidden);
+        else throw new ValidationError("A campaign is required.");
+        break;
+      }
+      case "reset":
+        if (personal || !row.official) throw missing();
+        await model.savePreset(db, id, row.official, false);
+        break;
+    }
+    return present(db, viewer, await requireEffect(db, viewer, id));
+  }, "READ COMMITTED");
+}
+
+/** Trusted pack input only. The caller can install an entire pack in one transaction. */
+export async function upsertCatalogEffect(db: PoolConnection, entry: model.CatalogEffect) {
+  // Compare the JSON representation because undefined fields inherit and are absent on reload.
+  const preset: unknown = JSON.parse(JSON.stringify(validated(entry.preset)));
+  const row = await model.claimCatalogEffect(db, entry);
+  const metadata = { ...row.metadata, ...entry.metadata };
+  if (row.import_revision !== entry.importRevision || !isDeepStrictEqual(row.official, preset)
+    || !isDeepStrictEqual(row.metadata, metadata)) {
+    await model.refreshCatalogEffect(db, row.id, { ...entry, metadata });
+  }
+  return row.id;
+}
+
+async function choiceKey(db: PoolConnection, viewer: EffectAccess, entityId: number, effectId: number) {
+  const { userId, campaignId, isGm } = viewer;
+  if (campaignId === null) throw missing();
+  const allowed = isGm
+    ? await entityModel.getEntitySummaryById(viewer, entityId, db)
+    : await canRead(db, entityId, { userId, campaignId, isGm });
+  if (!allowed) throw missing();
+  return { userId, campaignId, entityId, effectId };
+}
+
+export function getEffectChoice(viewer: EffectAccess, entityId: number, id: number) {
+  return withReadSnapshot(dnd5ePool, async db => {
+    await checkAccess(db, viewer, false);
+    await requireEffect(db, viewer, id);
+    return model.readChoice(db, await choiceKey(db, viewer, entityId, id));
+  });
+}
+
+export function setEffectChoice(viewer: EffectAccess, entityId: number, id: number, choice: EffectChoice | null) {
+  return withTransaction(dnd5ePool, async db => {
+    await checkAccess(db, viewer, true);
+    await model.lockEffect(db, id);
+    const row = await requireEffect(db, viewer, id);
+    const key = await choiceKey(db, viewer, entityId, id);
+    if (choice) {
+      const result = resolveEffectSnapshot(row.preset, { variantKey: choice.variantKey, overrides: choice.overrides });
+      if (!result.ok) throw new ValidationError("Invalid effect defaults.", result.issues);
+    }
+    await model.writeChoice(db, key, choice);
+  }, "READ COMMITTED");
+}
