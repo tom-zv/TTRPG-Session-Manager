@@ -85,6 +85,22 @@ test("GM and controller racing after a hit spend one occurrence, and rewind cann
   expect(await stored()).toEqual(restored);
 });
 
+test.each(["gm", "member"] as const)("Restoring the Scout's controller cannot revive an old %s turn grant", async role => {
+  const table = await sharedTurn();
+  const { changeControl, grant, history, player, stored, submit } = table;
+  const stale = grant();
+  const before = await stored();
+  const journal = await history();
+  await changeControl([]);
+  await changeControl([player.user.id]);
+
+  await expect(submit(table[role], stale)).resolves.toMatchObject({ success: false });
+  expect(await stored()).toEqual(before);
+  expect(await history()).toEqual(journal);
+  await table[role].send(grant());
+  expect(await stored()).toMatchObject({ currentRound: 2, version: 4 });
+});
+
 test("A non-leading controller change invalidates both grants and player undo, while GM correction survives", async () => {
   const { gm, member, player, other, changeControl, submit, grant, history, stored, run } = await sharedTurn();
   const before = await stored();
