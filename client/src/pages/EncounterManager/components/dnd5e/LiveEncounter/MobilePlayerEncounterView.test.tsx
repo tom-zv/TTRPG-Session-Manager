@@ -267,8 +267,12 @@ test("only player boards switch away from the split through 820px", async () => 
 });
 
 test("the GM still has the desktop split and turn controls on a phone", async () => {
+  const { version, phase } = fight();
   server.use(
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
+    http.get(`/api/dnd5e/encounters/${encounter.id}/history`, () => json({
+      encounterId: encounter.id, version, phase, runId: null, entries: [], nextCursor: null,
+    })),
     http.get("/api/users", () => json({ users: [] })),
   );
   renderWithProviders(<LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm />, {
