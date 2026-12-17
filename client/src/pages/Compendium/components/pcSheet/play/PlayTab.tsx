@@ -16,6 +16,7 @@ import {
 import { acquiredFeatures } from "./AcquiredNames.js";
 import { ActionList, ChooseActions } from "./ActionList.js";
 import { ConditionsModule } from "./Conditions.js";
+import { RecoveryOffers } from "./RecoveryOffers.js";
 import { PlayChooser } from "./PlayChooser.js";
 import { actionEntries, limitedEntries, poolsInActions, withModuleChoices, type LimitedEntry } from "./playEntries.js";
 import { ChooseFeatures, PlayFeatureChips, usePlayFeatures } from "./PlayFeatures.js";
@@ -304,6 +305,7 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   if (compact) {
     return (
       <div className={styles.compact}>
+        <RecoveryOffers />
         {variant === "full" && <PlayVitals />}
         {actionsModule()}
         {limitedModule()}
@@ -368,6 +370,7 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   // Who the character is: the same column at both widths.
   const character = (
     <div className={`${styles.column} ${styles.characterColumn}`}>
+      <RecoveryOffers />
       <PlayVitals />
       {abilities}
       {skills}
