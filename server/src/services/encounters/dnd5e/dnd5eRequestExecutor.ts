@@ -2,6 +2,7 @@ import type { SqlExecutor } from "src/db.js";
 import type actionModel from "src/api/encounters/history/actionModel.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
+import { prepareReversal } from "./history/commitReversal.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEncounterEvent, isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
@@ -41,6 +42,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     private isGm = false;
     preparePcAuthority?: (ids: ReadonlySet<number>, mayStart: boolean) => Promise<PcEncounterAuthority>;
     pcAuthority?: PcEncounterAuthority;
+    reversal?: Extract<Awaited<ReturnType<typeof prepareReversal>>, { ok: true }>;
     transaction?: SqlExecutor;
     actionStore?: Pick<typeof actionModel, "ensureRun" | "currentRun" | "resetRun" | "append">;
 
@@ -55,6 +57,16 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** Load the template facts this request depends on: rules for HP changes, ownership for players. */
     protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB): Promise<void> {
         this.isGm = Boolean(user.is_gm);
+        const history = events.find(event => event.type === "history");
+        if (history) {
+            if (events.length !== 1 || !this.transaction) throw new Error("History requires a separate request");
+            const result = await prepareReversal(this.transaction, this.state, user, history.values);
+            // Even a private refusal must not identify a hidden blocker.
+            if (!result.ok) throw new Error("This correction is unavailable. Refresh activity and try again.");
+            this.reversal = result;
+            this.pcAuthority = result.pcAuthority;
+            return;
+        }
         const instanceIds = new Set<number>();
         this.partyIds = this.isGm && events.some(event => event.type === "addParty") ? await getEncounterPartyIds(this.state.id, this.transaction) : [];
         const templateIds = new Set(this.partyIds);
@@ -104,6 +116,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
 
     protected applyValidatedEvent(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
         this.assertAllowedInPhase(requested);
+        if (requested.type === "history") {
+            if (!this.reversal) throw new Error("Missing history preview");
+            const event: DnD5eEncounterEvent = { type: "restoreCombat", values: this.reversal.restore };
+            this.applyEvent(event);
+            return [event];
+        }
         if (requested.type === "addParty") return this.addParty();
         const event = this.resolveFromTemplate(requested);
         const entity = isEntityEvent(event) ? this.findEntity(event.values.targetId) : undefined;

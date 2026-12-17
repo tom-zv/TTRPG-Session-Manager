@@ -54,6 +54,8 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
     protected override prepareLinkedWrites(
         previous: DnD5eEncounterState, operation: EncounterOperation, user: UserDB, executor: DnD5eRequestExecutor,
     ): ((transaction: SqlExecutor) => Promise<void>) | undefined {
+        const reversal = executor.reversal;
+        if (reversal) return () => reversal.append(operation);
         const events = operation.appliedEvents;
         const reset = events.map(event => event.type).lastIndexOf("resetEncounter");
         const retained = events.slice(reset + 1);

@@ -1,4 +1,6 @@
-import { GlobalHandlerMap} from "../types.js";
+import type { GlobalEvent, GlobalHandlerMap } from "../types.js";
+import type { DnD5eEncounterState } from "../../encounter.js";
+import { restoreCombat } from "../../combat/restore.js";
 import { DnD5eEntityState, } from "../../entity.js";
 import { rebuildInitiativeOrder, setInitiativeOrder, sortedInitiativeOrder } from "../../initiative.js";
 import { mergeSettings } from "../../../settings.js";
@@ -27,7 +29,18 @@ function labelNumber(displayName: string | undefined, name: string): number {
   return Number.isInteger(number) && number > 0 ? number : 0;
 }
 
+/** Clients can supply a plain snapshot when the destination is an Immer draft. */
+export function applyCombatRestore(
+  state: DnD5eEncounterState, event: Extract<GlobalEvent, { type: "restoreCombat" }>, snapshot = state,
+) {
+  const restored = restoreCombat(snapshot, event.values);
+  if (!restored) throw new Error("Combat state changed. Refresh the encounter and try again.");
+  if (!("secondaryPcIds" in restored)) delete state.secondaryPcIds;
+  Object.assign(state, restored);
+}
+
 export const globalHandler = {
+    restoreCombat: applyCombatRestore,
     addEntity(state, event){
       const { templateId, name, hp, currentHp, hidden } = event.values;
       const instanceId = state.nextInstanceId;

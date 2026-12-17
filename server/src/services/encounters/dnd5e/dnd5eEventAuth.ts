@@ -91,6 +91,9 @@ const DND5E_EVENT_AUTH_RULES = {
   setConditions: gmOnly,
   seedPcVitals: () => false,
   markSecondaryPc: () => false,
+  restoreCombat: () => false,
+  // The locked planner also checks the actor and every original action.
+  history: (context, event) => context.state.phase === "running" && (context.isGm || event.values.kind !== "rewind"),
   nextTurn: gmOnly,
 
   damage: adjustsHp,
