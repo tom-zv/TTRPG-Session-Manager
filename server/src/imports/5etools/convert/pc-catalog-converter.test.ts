@@ -3544,17 +3544,50 @@ describe("features learned together and Custom Lineage's single feat", () => {
     expect(convert(lists[0], "count").row.content.choices).toEqual([expect.objectContaining({ kind: "catalog", count: 1 })]);
   });
 
-  test("both expansions inherit one unrestricted species pick while Human stays manual", () => {
+  const dark = { name: "Custom Lineage; Darkvision", source: "TCE", skillProficiencies: null };
+  const skill = { name: "Custom Lineage; Skill Proficiency", source: "TCE", darkvision: null };
+  const custom = {
+    name: "Custom Lineage", source: "TCE", feats: [{ any: 1 }], darkvision: 60, skillProficiencies: [{ any: 1 }],
+    _versions: [dark, skill],
+  };
+
+  test("each TCE version owns just its variable trait, the species owns the feat and Human stays manual", () => {
     const { rows, unsupported } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), races: { race: [
-      { name: "Custom Lineage", source: "TCE", feats: [{ any: 1 }],
-        _versions: ["Darkvision", "Skill Proficiency"].map(trait => ({ name: "Custom Lineage; " + trait, source: "TCE" })) },
+      { ...custom, languageProficiencies: [{ common: true }], _versions: [{ ...dark, speed: 35 }, skill] },
       { name: "Human", source: "PHB", feats: [{ any: 1 }] },
     ] } }, all);
-    expect(byName(rows, "Custom Lineage").content.choices.filter(choice => choice.kind !== "lineage"))
-      .toEqual([{ key: "custom-lineage-feat", kind: "feat", label: "Choose a feat", count: 1, filter: { families: [] } }]);
-    expect(rows.filter(row => row.kind === "lineage").map(row => row.content.choices)).toEqual([[], []]);
+    const parent = byName(rows, "Custom Lineage");
+    const [night, trained] = rows.filter(row => row.kind === "lineage");
+    expect(parent.content.choices).toMatchObject([
+      { key: "lineage", count: 1, positions: [0, 1] },
+      { key: "custom-lineage-feat", kind: "feat", label: "Choose a feat", count: 1, filter: { families: [] } },
+    ]);
+    expect(parent.references.map(ref => ref.target.key)).toEqual([night.key, trained.key]);
+    expect(parent.content.metadata.senses).toBeUndefined();
+    expect(parent.content.metadata.proficiencies).toMatchObject([{ kind: "language", value: "common" }]);
+    expect(night.content.metadata).toMatchObject({ senses: { darkvision: 60 }, speeds: { walk: 35 } });
+    expect(night.content.choices).toEqual([]);
+    expect(trained.content.metadata.senses).toBeUndefined();
+    expect(trained.content.choices).toMatchObject([{ key: "skill-1", kind: "skill", count: 1 }]);
     expect(byName(rows, "Human").content.choices).toMatchObject([{ kind: "manual", key: "feats-1-any" }]);
     expect(unsupported.filter(issue => issue.message.includes("unsupported feat")).map(issue => issue.label)).toEqual(["species:human|phb"]);
+  });
+
+  test("partial, divergent or unrelated versions do not take grants from their parent", () => {
+    for (const race of [
+      { ...custom, _versions: [dark] },
+      { ...custom, _versions: [dark, { name: skill.name, source: skill.source }] },
+      { ...custom, _versions: [{ ...dark, name: "Another version" }, skill] },
+      { ...custom, _versions: [dark, { ...skill, skillProficiencies: [{ any: 2 }] }] },
+      { ...custom, skillProficiencies: [{ any: 2 }] },
+      { ...custom, darkvision: 90 },
+      { ...custom, source: "PHB" },
+    ]) {
+      const { rows } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), races: { race: [race] } }, all);
+      const parent = byName(rows, "Custom Lineage");
+      expect(parent.content.metadata.senses).toEqual({ darkvision: race.darkvision });
+      expect(parent.content.choices.find(choice => choice.key === "skill-1")).toMatchObject({ count: race.skillProficiencies[0].any });
+    }
   });
 
   test("a variant without a matching parent entitlement stays manual", () => {

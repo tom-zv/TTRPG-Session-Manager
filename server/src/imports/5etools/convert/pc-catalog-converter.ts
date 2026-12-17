@@ -1484,14 +1484,29 @@ function normalizeEquipment(raw: UpstreamRecord): PcCatalogEquipmentSuggestion[]
 }
 
 const CUSTOM_LINEAGE = "species:custom lineage|tce";
-const CUSTOM_LINEAGE_VARIANTS = new Set([
-  "lineage:custom lineage; darkvision|custom lineage|tce|tce",
-  "lineage:custom lineage; skill proficiency|custom lineage|tce|tce",
-]);
+const CUSTOM_DARKVISION = "lineage:custom lineage; darkvision|custom lineage|tce|tce";
+const CUSTOM_SKILL = "lineage:custom lineage; skill proficiency|custom lineage|tce|tce";
+const CUSTOM_LINEAGE_VARIANTS = new Set([CUSTOM_DARKVISION, CUSTOM_SKILL]);
 
-function singleUnrestrictedFeat(feats: unknown): boolean {
-  return Array.isArray(feats) && feats.length === 1 && isRecord(feats[0])
-    && Object.keys(feats[0]).length === 1 && feats[0].any === 1;
+function singleAnyGrant(value: unknown): boolean {
+  return Array.isArray(value) && value.length === 1 && isRecord(value[0])
+    && Object.keys(value[0]).length === 1 && value[0].any === 1;
+}
+
+// TCE lists both alternatives on the species. Each version explicitly clears the other one.
+// Omit them from the parent only after expansion so inheritance stripping keeps each child's grant.
+function hasCustomLineageTraits(input: InputRow, variants: InputRow[]): boolean {
+  const raw = input.normalized;
+  if (input.identity.key !== CUSTOM_LINEAGE || raw.darkvision !== 60 || !singleAnyGrant(raw.skillProficiencies)
+    || !singleAnyGrant(raw.feats) || !Array.isArray(raw._versions) || raw._versions.length !== 2 || variants.length !== 2) return false;
+  return variants.every(({ base, identity, raw: { version }, normalized }) => {
+    if (base !== input || !isRecord(version) || version.source !== "TCE" || !singleAnyGrant(normalized.feats)) return false;
+    if (identity.key === CUSTOM_DARKVISION) {
+      return version.skillProficiencies === null && normalized.skillProficiencies == null && normalized.darkvision === 60;
+    }
+    return identity.key === CUSTOM_SKILL && version.darkvision === null && normalized.darkvision == null
+      && singleAnyGrant(normalized.skillProficiencies);
+  });
 }
 
 function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext, parent?: InputRow): void {
@@ -1518,8 +1533,8 @@ function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext, parent?
     });
   }
   // Normalize identical inherited picks alike so stripLineageSpeciesGrants removes only the duplicate.
-  if (singleUnrestrictedFeat(raw.feats) && (row.key === CUSTOM_LINEAGE ||
-    (CUSTOM_LINEAGE_VARIANTS.has(row.key) && parent?.identity.key === CUSTOM_LINEAGE && singleUnrestrictedFeat(parent.normalized.feats)))) {
+  if (singleAnyGrant(raw.feats) && (row.key === CUSTOM_LINEAGE ||
+    (CUSTOM_LINEAGE_VARIANTS.has(row.key) && parent?.identity.key === CUSTOM_LINEAGE && singleAnyGrant(parent.normalized.feats)))) {
     row.content.choices.push({ kind: "feat", key: "custom-lineage-feat", label: "Choose a feat", count: 1, filter: { families: [] } });
     return;
   }
@@ -2152,7 +2167,8 @@ function normalizeRow(
       metadata.subclassEntryLevel = row.level;
     }
   }
-  const proficiencies = normalizeProficiencies(raw, context);
+  const grants = hasCustomLineageTraits(input, variants) ? { ...raw, darkvision: undefined, skillProficiencies: undefined } : raw;
+  const proficiencies = normalizeProficiencies(grants, context);
   if (proficiencies.length) metadata.proficiencies = proficiencies;
   normalizeExpertise(raw, context);
   if (row.kind === "classFeature" || row.kind === "subclassFeature") featureSkillChoices(raw, context);
@@ -2170,7 +2186,7 @@ function normalizeRow(
   vitalGrants(row.key, metadata);
   const equipment = normalizeEquipment(raw);
   if (equipment.length) metadata.equipmentSuggestions = equipment;
-  normalizeMovement(raw, row);
+  normalizeMovement(grants, row);
   calculatedEffects(context, raw);
   abilityChoices(raw, context);
   const mastery = masteryAwards(row.key, raw, awards.masteryKinds);
