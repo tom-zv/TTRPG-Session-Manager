@@ -18,10 +18,20 @@ const gm = encounterUser();
 let manager: EncounterEngineManager;
 
 function modelStorage() {
+  const runId = "manager-test-run";
+  let latestVersion = 0;
   const connection = {
     query: async () => {},
     beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release: () => {},
-    execute: async (sql: string) => {
+    execute: async (sql: string, params: unknown[] = []) => {
+      if (sql.startsWith("SELECT run_id FROM dnd5e.encounter_action_runs")) return [[{ run_id: runId }]];
+      if (sql.startsWith("UPDATE dnd5e.encounter_action_runs SET latest_version")) {
+        const [version, id, run, upperBound] = params;
+        if (id !== encounterId || run !== runId || typeof version !== "number" ||
+            upperBound !== version || version <= latestVersion) return [{ affectedRows: 0 }];
+        latestVersion = version;
+        return [{ affectedRows: 1 }];
+      }
       if (sql.startsWith("SELECT archived_at")) return [[{ archived_at: null }]];
       if (sql.includes("FROM core.campaign_current_encounters")) return [[{ encounter_id: encounterId }]];
       if (sql.startsWith("SELECT entity_id FROM dnd5e.pc_sheets")) return [[]];
