@@ -878,3 +878,226 @@
 .hpFeedback:empty {
   display: none;
 }
+
+.affiliation,
+.hpBar {
+  display: none;
+}
+
+.saves {
+  display: contents;
+}
+
+@media (min-width: 901px) {
+  .gmRow {
+    display: grid;
+    grid-template-columns: 36px minmax(100px, 1fr) 206px minmax(24px, 0.5fr) auto auto;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 5px 4px 31px;
+    min-height: 42px;
+    min-width: 550px;
+    max-width: none;
+    flex: none;
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+  }
+
+  .gmRow:hover {
+    transform: none;
+    box-shadow: none;
+  }
+
+  .gmRow.selected::before,
+  .gmRow.selected::after {
+    content: none;
+  }
+
+  .gmRow.active.selected {
+    border-left: 1px solid var(--entity-row-edge-color);
+  }
+
+  .gmRow.selected {
+    border-color: var(--entity-row-edge-color);
+  }
+
+  .gmRow .entityRowTop,
+  .gmRow .entityRowContent {
+    display: contents;
+  }
+
+  .gmRow .initiativeTab {
+    position: static;
+    transform: none;
+    clip-path: none;
+    width: 100%;
+    height: 30px;
+    padding: 0;
+    justify-content: center;
+    border-radius: var(--radius-sm);
+  }
+
+  .gmRow .entityIdentity {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .gmRow .affiliation {
+    display: inline-block;
+    flex: 0 0 28px;
+    text-align: center;
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
+    text-transform: uppercase;
+  }
+
+  .gmRow .entityName {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-sm);
+  }
+
+  .gmRow .hiddenBadge,
+  .gmRow .vitalBadge {
+    padding: 2px;
+    flex: none;
+    letter-spacing: normal;
+  }
+
+  .gmRow .entityStatsCompact {
+    display: grid;
+    grid-template-columns: 42px 100px 58px;
+    gap: 3px;
+  }
+
+  .gmRow .statItem {
+    min-width: 0;
+    width: 100%;
+    padding: 0;
+    flex-direction: row;
+    justify-content: center;
+    border: none;
+    height: 30px;
+  }
+
+  .gmRow .statItemAc {
+    grid-area: 1 / 1;
+  }
+
+  .gmRow .statItemHp {
+    position: relative;
+    grid-area: 1 / 2;
+  }
+
+  .gmRow .statItemHp .statLabel {
+    display: none;
+  }
+
+  .gmRow .statItemTempHp {
+    grid-area: 1 / 3;
+  }
+
+  .gmRow .statLabel {
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  .gmRow .statValue,
+  .gmRow .inlineNumberDisplay,
+  .gmRow .inlineNumberInput {
+    font-size: var(--fs-sm);
+    padding-inline: 1px;
+    margin: 0;
+  }
+
+  .gmRow .hpBar {
+    display: block;
+    position: absolute;
+    inset: auto 0 0;
+    height: 3px;
+    background: var(--border-color);
+  }
+
+  .gmRow .hpBar span {
+    display: block;
+    height: 100%;
+    background: var(--success);
+  }
+
+  .gmRow .entityConditions {
+    grid-area: 1 / 4;
+    padding: 2px;
+    font-size: var(--fs-xs);
+  }
+
+  .gmRow .entityConditions strong {
+    display: none;
+  }
+
+  .gmRow .entityActionsPrimary {
+    grid-area: 1 / 5;
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+
+  .gmRow .topControls {
+    grid-area: 1 / 6;
+    gap: 2px;
+  }
+
+  .gmRow .secondaryToggleButton {
+    padding: 0;
+  }
+
+  .gmRow .saves {
+    display: flex;
+    grid-column: 2 / -1;
+  }
+}
+
+/* Leave the full tracker on its own line when the pane is narrow or conditions need the slot. */
+@media (min-width: 901px) {
+  @container (min-width: 800px) {
+    .gmRow {
+      grid-template-columns: 36px minmax(0, 1fr) 206px 194px auto auto;
+    }
+
+    .gmRow:not(:has(.entityConditions)) .saves {
+      grid-area: 1 / 4;
+      justify-content: center;
+    }
+
+    .gmRow .saves > div {
+      padding: 2px;
+      gap: 6px;
+    }
+
+    /* The two groups already announce the entity, death save type and count. */
+    .gmRow .saves > div > span:first-child {
+      display: none;
+    }
+  }
+
+  .gmRow .buryButton {
+    min-width: 30px;
+    padding: 0;
+    font-size: 0;
+    gap: 0;
+  }
+
+  .gmRow .hiddenBadge {
+    font-size: 0;
+    gap: 0;
+  }
+
+  .gmRow .hiddenBadge svg {
+    font-size: var(--fs-base);
+  }
+
+  .gmRow .statItemTempHp:focus-within {
+    z-index: 1;
+    width: max-content;
+    justify-self: end;
+  }
+}

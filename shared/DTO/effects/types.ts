@@ -1,0 +1,80 @@
+import type { PcAbility } from "../pcSheets/types.js";
+import type { StandardCondition } from "../../domain/dnd5e/effects/conditionRules.js";
+
+/** Opaque inventory identity, including parent and authored section for nested abilities. */
+export interface EffectSource {
+  candidateId: string;
+  disambiguator?: string;
+  reference?: string;
+}
+
+export type EffectAnchor = "source" | "target" | { instanceId: number };
+export type EffectTiming = { anchor: EffectAnchor; boundary: "start" | "end" };
+export type EffectDuration =
+  | { kind: "manual" }
+  | (EffectTiming & ({ kind: "nextTurn" } | { kind: "rounds" | "minutes"; count: number }));
+
+export type EffectValue =
+  | { kind: "fixed"; value: number }
+  | { kind: "manual" }
+  | { kind: "sourceDC" | "proficiency"; fallback?: number }
+  | { kind: "feature"; key: string; fallback?: number };
+
+export interface EffectSave<DC = EffectValue> extends EffectTiming {
+  ability: PcAbility;
+  dc: DC;
+  onSuccess: "endRecipient" | "endApplication" | "manual";
+  onFailure: "continue" | "manual";
+}
+
+export interface EffectCondition {
+  name: StandardCondition;
+  dependsOn?: StandardCondition;
+}
+
+export interface EffectRules<DC = EffectValue> {
+  duration?: EffectDuration;
+  concentration?: boolean;
+  saves?: EffectSave<DC>[];
+  conditions?: EffectCondition[];
+  reminders?: { context: "apply" | "start" | "end" | "damage" | "active"; text: string }[];
+  reference?: string;
+}
+
+interface EffectDisplay {
+  name: string;
+  category?: string;
+  glyph?: string;
+  tint?: string;
+  description?: string;
+}
+
+export interface EffectPreset extends EffectDisplay, EffectRules {
+  sources?: EffectSource[];
+  variants?: { key: string; name: string; rules: EffectRules }[];
+}
+
+/** Omitted fields inherit. Empty lists replace, and null clears the reference. */
+export interface EffectOverrides extends Omit<EffectRules, "reference"> {
+  reference?: string | null;
+  suppress?: StandardCondition[];
+}
+
+/** Only authorized, unambiguous values supplied by the caller may be used. */
+export interface EffectContext {
+  sourceDC?: number;
+  proficiency?: number;
+  features?: ReadonlyMap<string, number>;
+}
+
+export interface EffectSnapshot extends EffectDisplay, EffectRules<number | null> {
+  sources: EffectSource[];
+  variant?: { key: string; name: string };
+  duration: EffectDuration;
+  concentration: boolean;
+  /** Null DC requires manual entry. No initial save is inferred. */
+  saves: EffectSave<number | null>[];
+  conditions: EffectCondition[];
+  suppress: StandardCondition[];
+  implications: { parent: StandardCondition; child: StandardCondition }[];
+}

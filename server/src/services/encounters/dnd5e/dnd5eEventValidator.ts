@@ -39,12 +39,29 @@ function validConditions(value: unknown): boolean {
   return validPcConditions(carry);
 }
 
+const historyId = (value: unknown) =>
+  typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+
+function validPreview(values: Record<string, unknown>): boolean {
+  const { encounterId, runId, version, kind, anchorOperationId, targets } = values;
+  if (Object.keys(values).length !== 6 || !id(encounterId) || !historyId(runId) || !id(version) ||
+      !historyId(anchorOperationId) || (kind !== "undo" && kind !== "redo" && kind !== "rewind") ||
+      !Array.isArray(targets) || !targets.length || targets.length > version) return false;
+  for (const target of targets as unknown[]) {
+    if (!target || typeof target !== "object" || Object.keys(target).length !== 2) return false;
+    const { operationId, expectedLastReversalId } = target as Record<string, unknown>;
+    if (!historyId(operationId) || !(expectedLastReversalId === null || historyId(expectedLastReversalId))) return false;
+  }
+  return true;
+}
+
 function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
   if (!event || typeof event !== "object") return false;
   const e = event as Record<string, unknown>;
   if (!e.values || typeof e.values !== "object" || Array.isArray(e.values)) return false;
   const values = e.values as Record<string, unknown>;
   switch (e.type) {
+    case "history": return Object.keys(e).length === 2 && validPreview(values);
     case "addEntity":
       return id(values.templateId) && typeof values.name === "string" && values.name.trim().length > 0 &&
         nonNegative(values.hp) && values.hp > 0 && (values.hidden === undefined || typeof values.hidden === "boolean") &&

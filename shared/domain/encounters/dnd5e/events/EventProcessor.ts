@@ -6,6 +6,7 @@ import { EntityHandlers, GlobalHandlers } from "./modules/index.js";
 export class DnD5eEventProcessor {
   static applyEvent(encounter: DnD5eEncounterState, event: DnD5eEncounterEvent): void {
     if (event.type === "addParty") throw new Error("Add party must be expanded by the server");
+    if (event.type === "history") throw new Error("History must be expanded by the server");
     if (isEntityEvent(event)) {
       const entity = DnD5eEventProcessor.findEntity(encounter, event.values.targetId);
       

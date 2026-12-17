@@ -1,6 +1,7 @@
 import express from "express";
 import encounterController from "./encounterController.js";
 import combatStatsController from "./stats/combatStatsController.js";
+import historyController from "./history/historyController.js";
 import { userAuth, requireGm } from "src/middleware/userAuth.js";
 
 const router = express.Router({ mergeParams: true });
@@ -20,6 +21,10 @@ router.get("/summaries", requireGm, encounterController.getAllEncounterSummaries
 
 // GET /encounters/:id/details?campaignId= - One encounter of that campaign (GM)
 router.get("/:id/details", requireGm, encounterController.getEncounterDetails);
+
+// Activity follows board access, including the selected running fight for players.
+router.get("/:encounterId/history", historyController.getHistory);
+router.get("/:encounterId/history/:operationId/rewind-preview", requireGm, historyController.previewRewind);
 
 // GET /encounters/:encounterId/stats - EncounterCombatStats. A GM in any phase (voided events
 // included); a player of the campaign only once combat has ended (403 before).

@@ -123,6 +123,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
   const rowClassName = [
     styles.entityRow,
+    canMutate && styles.gmRow,
     isActive && styles.active,
     isSelected && styles.selected,
     vitalStatus && styles.down,
@@ -134,8 +135,12 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
       ref={rowRef}
       className={rowClassName}
       data-entity-instance-id={entity.instanceId}
+      data-compact-row={canMutate || undefined}
       onClick={(e) => {
-        if (!isFromNestedControl(e)) handleSelectRow();
+        if (isFromNestedControl(e)) return;
+        // EditableField displays a focusable role="button" until editing starts.
+        if (e.target instanceof Element && e.target.closest('[role="button"]') !== e.currentTarget) return;
+        handleSelectRow();
       }}
       role="button"
       tabIndex={0}
@@ -171,7 +176,12 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
       <div className={styles.entityRowTop}>
         <div className={styles.entityIdentity}>
-          <h3 className={styles.entityName}>{entityName}</h3>
+          {canMutate && (
+            <span className={styles.affiliation} title={entity.role} aria-hidden="true">
+              {entity.role === "creature" ? "C" : entity.role}
+            </span>
+          )}
+          <h3 className={styles.entityName} title={entityName}>{entityName}</h3>
           {vitalStatus && <EntityVitalBadge status={vitalStatus} />}
           {entity.hidden && (
             <span className={styles.hiddenBadge} title="Players do not see this entity">
@@ -231,7 +241,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
         />
 
         {hasConditions && (
-          <div className={styles.entityConditions}>
+          <div className={styles.entityConditions} title={conditionNames}>
             <strong>Conditions:</strong> {conditionNames}
           </div>
         )}
@@ -251,12 +261,14 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
       </div>
 
       {showDeathSaves && (
-        <DeathSaveTracker
-          entityName={entityName}
-          successes={entity.deathSaveSuccesses}
-          failures={entity.deathSaveFailures}
-          onChange={canControl ? handleDeathSavesChange : undefined}
-        />
+        <div className={styles.saves}>
+          <DeathSaveTracker
+            entityName={entityName}
+            successes={entity.deathSaveSuccesses}
+            failures={entity.deathSaveFailures}
+            onChange={canControl ? handleDeathSavesChange : undefined}
+          />
+        </div>
       )}
 
       {canMutate && showSecondaryActions && (

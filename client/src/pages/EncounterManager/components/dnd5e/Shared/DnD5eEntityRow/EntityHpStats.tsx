@@ -110,6 +110,11 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
             <span className={`${styles.statValue} ${styles.hpMax}`}>{entity.maxHp}</span>
           </div>
         )}
+        {canMutate && (
+          <span className={styles.hpBar} aria-hidden="true">
+            <span style={{ width: `${Math.min(100, 100 * entity.currentHp / Math.max(1, entity.maxHp))}%` }} />
+          </span>
+        )}
       </div>
 
       {mode === "live" && (editTempHp || entity.tempHp > 0) && (

@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { DnD5eLocalStateManager } from "./DnD5eLocalStateManager.js";
 import { DnD5eHpActions } from "./Actions/HpActions.js";
+import { DnD5eHistoryActions } from "./Actions/HistoryActions.js";
 import { EncounterActions } from "../EncounterActions.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -16,6 +17,7 @@ export class DnD5eEncounterActions extends EncounterActions<
   DnD5eEncounterEvent
 > {
   public readonly hp: DnD5eHpActions;
+  public readonly history: DnD5eHistoryActions;
   public readonly stats: DnD5eStatActions;
   public readonly global: DnD5eGlobalActions;
   public readonly combat: DnD5eCombatActions;
@@ -39,6 +41,7 @@ export class DnD5eEncounterActions extends EncounterActions<
     };
 
     this.hp = new DnD5eHpActions(sendEvent);
+    this.history = new DnD5eHistoryActions(sendEvent);
     this.stats = new DnD5eStatActions(emitEvent);
     this.global = new DnD5eGlobalActions(sendEvent);
     this.combat = new DnD5eCombatActions(emitEvent);

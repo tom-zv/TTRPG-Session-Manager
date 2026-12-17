@@ -1,4 +1,6 @@
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
+import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
+import type { CombatRestore } from "../combat/restore.js";
 import { DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterState } from "../encounter.js";
 import type { EncounterSettingsPatch } from "../settings.js";
@@ -15,9 +17,12 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'updateEncounterSettings', { patch: EncounterSettingsPatch }>
   | TargetedEventBase<'setDeathSaves', { successes: number; failures: number }>
   | GlobalEventBase<'addEntity', { templateId: number, name: string, hp: number, currentHp?: number, hidden?: boolean }>
-  // Request only. The server expands it into ordinary addEntity events for replay.
   | GlobalEventBase<'markSecondaryPc', { templateId: number }>
+  // Request only. The server expands these before replay.
   | GlobalEventBase<'addParty', Record<string, never>>
+  | GlobalEventBase<'history', HistoryPreview>
+  // Replay only. The server derives the changes from locked history.
+  | GlobalEventBase<'restoreCombat', CombatRestore>
   | TargetedEventBase<'setConditions', { conditions: DnD5eCombatCondition[]; exhaustion?: number }>
   // Replay only. The server derives this from locked carry.
   | TargetedEventBase<'seedPcVitals', {
@@ -38,7 +43,7 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
 export type EntityEvent = Extract<DnD5eEncounterEvent, { values: { targetId: number } }>;
-export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'addParty' }>;
+export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'addParty' | 'history' }>;
 
 export function isEntityEvent(e: DnD5eEncounterEvent): e is EntityEvent {
   return 'targetId' in e.values;

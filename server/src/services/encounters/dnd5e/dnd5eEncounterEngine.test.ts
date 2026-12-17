@@ -5,12 +5,73 @@ import {
   addEntity, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser,
 } from "../../../../tests/fixtures/encounters.js";
 import { RecordingEncounterEngine } from "../../../../tests/support/encounterEngine.js";
+import type { SqlExecutor } from "src/db.js";
+import type { DnD5eRequestExecutor } from "./dnd5eRequestExecutor.js";
+import type { NewAction } from "./history/actionRecord.js";
 
 const gm = encounterUser();
 const endCombat = { type: "endCombat", values: {} } satisfies DnD5eEncounterEvent;
 const reset = { type: "resetEncounter", values: {} } satisfies DnD5eEncounterEvent;
 const loadProfiles = async (ids: number[]) => ids.map((id) =>
   combatProfile(id, { role: id === 100 ? "pc" : id === 101 ? "creature" : "npc" }));
+
+class HistoryEngine extends RecordingEncounterEngine {
+  readonly actions: NewAction[] = [];
+  failAppend = false;
+
+  protected override async beforeRequest(transaction?: SqlExecutor, executor?: DnD5eRequestExecutor) {
+    if (!executor) throw new Error("Missing request executor");
+    executor.actionStore = {
+      ensureRun: async encounterId => ({ encounterId, runId: "fight" }),
+      resetRun: async encounterId => ({ encounterId, runId: "next" }),
+      currentRun: async () => null,
+      append: async (action, db) => {
+        if (!transaction || db !== transaction) throw new Error("History needs the snapshot transaction");
+        if (this.failAppend) throw new Error("History unavailable");
+        this.actions.push(action);
+      },
+    };
+  }
+}
+
+test("A rejected batch and failed append leave the hit retryable with its generated burial", async () => {
+  const settings = resolveEncounterSettings({ automation: { zeroHpTransfer: "auto" } });
+  const engine = new HistoryEngine(encounterState([encounterEntity(0, { tempHp: 2 }), encounterEntity(1)], { settings }));
+  const before = engine.snapshot();
+  const hit = damage(0, 14);
+  const request = encounterRequest([hit]);
+  await expect(engine.dispatch(encounterRequest([hit, damage(99, 2)]), gm)).rejects.toThrow("not found");
+  engine.failAppend = true;
+  await expect(engine.dispatch(request, gm)).rejects.toThrow("History unavailable");
+  expect(engine.snapshot()).toEqual(before);
+  expect(engine.snapshots).toEqual([]);
+  expect(engine.combatEvents).toEqual([]);
+  expect(engine.actions).toEqual([]);
+
+  engine.failAppend = false;
+  const operation = await engine.dispatch(request, gm);
+  expect(await engine.dispatch(request, gm)).toEqual(operation);
+  expect(engine.actions).toMatchObject([{
+    ...operation, kind: "damage", version: 1, appliedEvents: [hit, { type: "moveToGrave", values: { targetId: 0 } }],
+    writeKeys: expect.arrayContaining(["vitals:0", "grave:0", "initiativeOrder"]),
+  }]);
+  expect(engine.combatEvents).toMatchObject([{ operation_version: 1, temp_hp_absorbed: 2, effective_amount: 10 }]);
+});
+
+test("A reused request ID after FIFO eviction records a new operation even after a recent retry", async () => {
+  const engine = new HistoryEngine();
+  const request = encounterRequest([damage(0, 1)]);
+  const first = await engine.dispatch(request, gm);
+  const turn = () => engine.dispatch(encounterRequest([{ type: "nextTurn", values: {} }]), gm);
+  for (let i = 1; i < 500; i++) await turn();
+  expect(await engine.dispatch(request, gm)).toEqual(first);
+  await turn();
+  const second = await engine.dispatch(request, gm);
+  expect(second.operationId).not.toBe(first.operationId);
+  expect(engine.actions.filter(action => action.causedByRequestId === request.requestId)).toMatchObject([
+    { ...first, version: 1 }, { ...second, version: 502 },
+  ]);
+});
 
 test("Adding a PC uses its saved HP and starts with fresh encounter flags.", async () => {
   const engine = new RecordingEncounterEngine(

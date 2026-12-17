@@ -1,3 +1,4 @@
+import type { Affiliation } from "./combat/rosterTypes.js";
 import type { PcCondition } from "shared/DTO/pcSheets/types.js";
 import type { CompendiumGmState } from "../../compendiumScope.js";
 import { CoreEntity } from "../coreEntity.js";
@@ -184,6 +185,12 @@ export interface DnD5eCombatCondition {
 }
 
 export interface DnD5eEntityState {
+  privateLabel?: string;
+  copyNumber?: number;
+  affiliation?: Affiliation;
+  /** Missing on legacy saves, where even a zero was an entered initiative. */
+  initiativeEntered?: boolean;
+  inReserve?: boolean;
   /** Carry revision used to stage this PC. Reset discards the baseline. */
   pcCarryRevision?: number;
   exhaustion?: number;

@@ -1,0 +1,107 @@
+import { screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { beforeEach, expect, test } from "vitest";
+import type { LibraryEffect } from "shared/DTO/effects/library.js";
+import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
+import { Compendium } from "../Compendium.js";
+
+const base = "/api/dnd5e/effects";
+const effect: LibraryEffect = {
+  id: 7, revision: 1, origin: "personal",
+  preset: {
+    name: "Frost", concentration: true, reference: "Private source",
+    variants: [{ key: "ice", name: "Ice", rules: { conditions: [{ name: "restrained" }], concentration: false } }],
+  },
+};
+
+beforeEach(() => {
+  installLayoutApis();
+  installMatchMedia(390);
+});
+
+test("a player without a campaign finds a variant by condition and reads its overrides with the keyboard", async () => {
+  const user = userEvent.setup();
+  server.use(
+    http.get(base, ({ request }) => json(new URL(request.url).search ? [] : [effect])),
+    http.get(`${base}/7`, ({ request }) => new URL(request.url).search ? json({}, 404) : json(effect)),
+  );
+  renderWithProviders(<Compendium />, {
+    route: "/compendium?section=effects", user: testUser({ isGm: false }), campaigns: [],
+  });
+  await screen.findByRole("listbox");
+  await user.type(screen.getByRole("searchbox"), "Restrained");
+  await user.selectOptions(screen.getByLabelText("Tracking"), "Conditions");
+  await user.selectOptions(screen.getByLabelText("Origin"), "Shared");
+  expect(screen.getByText("No matching effects.")).toBeVisible();
+  await user.selectOptions(screen.getByLabelText("Origin"), "Personal");
+  screen.getByRole("listbox").focus();
+  await user.keyboard("{ArrowDown}{Enter}");
+  const dialog = await screen.findByRole("dialog", { name: "Frost" });
+  await user.selectOptions(within(dialog).getByLabelText("Variant"), "Ice");
+  expect(within(dialog).getByText("restrained")).toBeVisible();
+  expect(within(dialog).queryByText(/Concentration/)).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(screen.getByRole("searchbox")).toHaveValue("Restrained");
+});
+
+function SwitchCampaign() {
+  const { select } = useCampaignSelection();
+  return <>{[1, 2].map(id => <button key={id} onClick={() => select(id)}>Campaign {id}</button>)}</>;
+}
+
+test.each([true, false])("a returning viewer cannot read a revoked source or a revoked effect (GM %s)", async isGm => {
+  installMatchMedia(1280);
+  server.use(http.get("/api/dnd5e/spells", () => json({ spells: [] })));
+  const user = userEvent.setup();
+  let revoked = false;
+  const visible = (request: Request) => !revoked && new URL(request.url).searchParams.get("campaignId") === "1";
+  const redacted = { ...effect, preset: { name: "Frost", reference: "Public reminder" } };
+  server.use(
+    http.get(base, ({ request }) => json(revoked ? [] : [visible(request) ? effect : redacted])),
+    http.get(`${base}/7`, ({ request }) => revoked ? json({}, 404) : json(visible(request) ? effect : redacted)),
+  );
+  renderWithProviders(<><SwitchCampaign /><Compendium /><RouterProbe /></>, {
+    route: "/compendium?effect=7", user: testUser({ isGm }), campaigns: [testCampaign({ id: 1 }), testCampaign({ id: 2 })],
+  });
+  await screen.findByRole("searchbox");
+  await user.click(screen.getByText("Campaign 1"));
+  await screen.findByText("Private source");
+  await user.click(screen.getByText("Campaign 2"));
+  expect(screen.queryByText("Private source")).toBeNull();
+  await screen.findByText("Public reminder");
+  revoked = true;
+  await user.click(screen.getByText("Campaign 1"));
+  expect(screen.queryByText("Private source")).toBeNull();
+  await screen.findByText("This effect is unavailable.");
+  expect(screen.queryByText("Frost")).toBeNull();
+  await user.click(screen.getByText("Back to effects"));
+  expect(currentUrl()).toBe("/compendium?section=effects");
+});
+
+test("a revoked mobile deep link can be dismissed after returning to a previously cached scope", async () => {
+  const user = userEvent.setup();
+  let revoked = false;
+  server.use(
+    http.get(base, () => json(revoked ? [] : [effect])),
+    http.get(`${base}/7`, () => revoked ? json({}, 404) : json(effect)),
+    http.get("/api/dnd5e/pc-options", () => json({ rows: [], total: 0, offset: 0, limit: 25 })),
+  );
+  renderWithProviders(<><Compendium /><RouterProbe /></>, {
+    route: "/compendium?effect=7", user: testUser({ isGm: false }), campaigns: [testCampaign()],
+  });
+  await screen.findByText("Private source");
+  await go("/compendium?section=options");
+  revoked = true;
+  await go(-1);
+  expect(screen.queryByText("Private source")).toBeNull();
+  const dialog = await screen.findByRole("dialog");
+  await user.click(await within(dialog).findByText("Back to effects"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(currentUrl()).toBe("/compendium?section=effects");
+});

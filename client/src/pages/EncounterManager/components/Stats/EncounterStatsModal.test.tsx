@@ -65,6 +65,9 @@ beforeEach(() => {
   server.use(
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [aria, goblin] })),
+    http.get("/api/dnd5e/encounters/:id/history", () => json({
+      encounterId: encounter.id, version: snapshot.version, phase: snapshot.phase, runId: null, entries: [], nextCursor: null,
+    })),
     http.get(statsUrl, () => json(stats())),
     http.patch(`/api/dnd5e/encounters/${encounter.id}/combat-events/${hit.id}`, async ({ request }) => {
       const patch = await request.json() as UpdateCombatEventRequest;
