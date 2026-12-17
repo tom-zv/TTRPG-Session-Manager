@@ -169,3 +169,26 @@ test("character defaults validate flags, variants and explicit overrides and rec
   expect((await read().expect(200)).body).toBeNull();
   expect((await send("get", `/effects/${mine.id}`, undefined, player.token).expect(200)).body).toEqual(mine);
 });
+
+test("sharing the same GM preset in two campaigns never shares private spell access", async () => {
+  const { send, gm, player, campaign } = await createCompendium();
+  const other = await createCampaign(gm.user, { members: [player.user] });
+  const scope = `?campaignId=${campaign.id}`;
+  const elsewhere = `?campaignId=${other.id}`;
+  const created = await send("post", "/spells" + scope, {
+    name: "Rune Ward", source: "homebrew", level: 2, school: "abjuration", ritual: false, concentration: true,
+    castingTime: "1 action", castingUnit: "action", range: "Self", components: { v: true, s: true, m: false },
+    materialConsumed: false, duration: "1 minute", description: "A bright mark.", classes: ["Wizard"],
+    damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: [campaign.id], hidden: false },
+  }).expect(201);
+  const spell = created.body.spell as { id: number };
+  const preset = { name: "Ward", description: "Rune details", sources: [{ candidateId: localEffectCandidate("spell", spell.id) }] };
+  const mine = (await send("post", "/effects" + scope, preset).expect(201)).body as LibraryEffect;
+  const path = `/effects/${mine.id}`;
+  await send("put", path + "/share" + scope, { revision: 1, shared: true }).expect(200);
+  await send("put", path + "/share" + elsewhere, { revision: 2, shared: true }).expect(200);
+  expect((await send("get", path + scope, undefined, player.token).expect(200)).body.preset).toEqual(preset);
+  expect((await send("get", path + elsewhere, undefined, player.token).expect(200)).body.preset).toEqual({ name: "Ward", sources: [] });
+  await send("put", path + elsewhere, { revision: 3, patch: { sources: null } }).expect(400);
+  expect((await send("get", path + scope).expect(200)).body).toEqual({ ...mine, sharedHere: true, revision: 3 });
+});
