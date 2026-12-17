@@ -120,22 +120,26 @@ test("editing linked defaults preserves distinct sources and explicit empty and 
   } });
 });
 
-test.each([true, false])("only a GM can restore an edited built-in (GM %s)", async isGm => {
-  let current: LibraryEffect = { ...ward, origin: "builtIn", ...(isGm && { gm: { hidden: false, locallyEdited: true } }) };
+test("a player cannot edit or restore a built-in", async () => {
+  open(() => ({ ...ward, origin: "builtIn" }));
+  await button("Make private copy");
+  expect(screen.queryByText("Edit effect")).toBeNull();
+  expect(screen.queryByText("Restore built-in")).toBeNull();
+});
+
+test("a GM can restore an edited built-in", async () => {
+  let current: LibraryEffect = { ...ward, origin: "builtIn", gm: { hidden: false, locallyEdited: true } };
   let body: unknown;
   server.use(http.post(`${base}/7/reset`, async ({ request }) => {
     body = await request.json();
     current = { ...current, revision: 2, preset: { name: "Official ward" }, gm: { hidden: false, locallyEdited: false } };
     return json(current);
   }));
-  const user = open(() => current, isGm);
-  await button("Make private copy");
-  if (isGm) {
-    await user.click(await button("Restore built-in"));
-    await user.click(await button("Restore"));
-    await screen.findByRole("heading", { name: "Official ward" });
-    expect(body).toEqual({ revision: 1 });
-  } else expect(screen.queryByText("Edit effect")).toBeNull();
+  const user = open(() => current, true);
+  await user.click(await button("Restore built-in"));
+  await user.click(await button("Restore"));
+  await screen.findByRole("heading", { name: "Official ward" });
+  expect(body).toEqual({ revision: 1 });
   expect(screen.queryByText("Restore built-in")).toBeNull();
 });
 
