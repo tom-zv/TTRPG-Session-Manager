@@ -92,6 +92,179 @@ async function setup() {
   return { id, http, gm, owner, campaign, elsewhere, read, save, command, stored, create, detail, edit, hide, remove, createSpell, onList, runeguard, levelTo, acquired, replaceInventory };
 }
 
+describe('Custom Lineage through Build', () => {
+  const key = 'custom-lineage-feat';
+  const pick = (choice: string, ...ids: number[]): PcFeatureChoice =>
+    ({ key: choice, selections: ids.map(id => ({ key: `new-${id}`, label: 'Draft', catalogId: id })) });
+
+  async function lineage() {
+    const made = await setup();
+    const plan = buildPcCatalogImportPlan({
+      classFiles: [], backgrounds: { background: [] }, optionalFeatures: { optionalfeature: [] },
+      races: { race: [{
+        name: 'Custom Lineage', source: 'TCE', feats: [{ any: 1 }], darkvision: 60, skillProficiencies: [{ any: 1 }],
+        _versions: [
+          { name: 'Custom Lineage; Darkvision', source: 'TCE', skillProficiencies: null },
+          { name: 'Custom Lineage; Skill Proficiency', source: 'TCE', darkvision: null },
+        ],
+      }] },
+      feats: { feat: [
+        { name: 'Tough', source: 'PHB', entries: ['Extra health.'] },
+        { name: 'Alert', source: 'PHB', entries: ['Quicker reactions.'], prerequisite: [{ level: 4 }] },
+      ] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(plan.invalid).toEqual([]);
+    expect((await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, import_key FROM pc_catalog_options');
+    const byKey = (key: string) => made.detail(rows.find(row => row.import_key === key)!.id as number, made.owner.token);
+    const [species, dark, skill, tough, alert] = await Promise.all([
+      'species:custom lineage|tce', 'lineage:custom lineage; darkvision|custom lineage|tce|tce',
+      'lineage:custom lineage; skill proficiency|custom lineage|tce|tce', 'feat:tough|phb', 'feat:alert|phb',
+    ].map(byKey));
+    const options = new Map([species, dark, skill, tough, alert].map(target => [target.id, target]));
+    const take = (build: PcBuild, ...selections: PcFeatureChoice[]): PcAcquireRequest => ({
+      optionId: species.id, selections,
+      keys: resolveAcquirePlan(species, { build, selections, options, characterLevel: 1 }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
+    });
+    const confirm = async (sheet: PcSheet, build: PcBuild, ...acquire: PcAcquireRequest[]) => {
+      await made.save({ expectedRevision: sheet.revisions.build, build, acquire }, made.owner.token).expect(200);
+      return made.read();
+    };
+    const start = await made.read();
+    const build = { ...start.build, species: { ...pcBuildOrigin(species), applied: ['choice.feats-1-any.Tough'] } };
+    return { ...made, species, dark, skill, tough, alert, options, take, confirm, start, build };
+  }
+
+  test('the same feat chosen independently and through the species keeps separate ownership through switch, override and removal', async () => {
+    const { build, start, take, confirm, dark, skill, tough, alert, options, save, read, owner, http, campaign, species } = await lineage();
+    const manual = await confirm(start, build, { optionId: tough.id, keys: [`${tough.id}:feature:${tough.id}`] });
+    const [own] = manual.build.features;
+    expect(own.from).toBeUndefined();
+    expect(own.source.applied).toContain('effect.hp=level:2');
+    expect(manual.build.species?.choices).toEqual([]);
+    expect(manual.build.species?.applied).toContain('choice.feats-1-any.Tough');
+    const first = await confirm(manual, manual.build, take(manual.build, pick('lineage', dark.id), pick(key, tough.id)));
+    const linked = first.build.features.find(feature => feature.from?.choice === key);
+    expect(linked).toMatchObject({ from: { ref: 'species', choice: key }, source: { catalogId: tough.id, applied: ['effect.hp=level:2'] } });
+    expect(first.entity.senses).toContain('darkvision 60 ft.');
+    const next = await confirm(first, first.build, take(first.build, pick('lineage', skill.id),
+      { key: 'skill-1', selections: [{ key: 'arcana', label: 'Arcana' }] }));
+    expect(next.build.features.filter(feature => feature.category === 'feat')).toEqual([own, linked]);
+    expect(next.build.features.filter(feature => feature.from?.choice === 'lineage')).toMatchObject([{ source: { catalogId: skill.id } }]);
+    expect(next.build.species?.choices?.filter(answer => answer.key === key)).toMatchObject([{ selections: [{ catalogId: tough.id }] }]);
+    expect(next.build.skills.arcana?.rank).toBe('proficient');
+
+    // The player deliberately chooses the level-four feat at Origin.
+    const search = await asToken(http.post(`/api/dnd5e/pc-options/eligible?campaignId=${campaign.id}`), owner.token).send({
+      classes: [], choice: { owner: 'species', optionId: species.id, key }, kind: 'feat', families: [], sources: [], q: 'Alert', includeUnmet: true,
+    }).expect(200);
+    expect(search.body).toMatchObject({ rows: [{ id: alert.id }], unmetIds: [alert.id] });
+    const replaced = await confirm(next, next.build, take(next.build, pick(key, alert.id)));
+    expect(replaced.build.features.filter(feature => feature.category === 'feat')).toMatchObject([
+      own, { from: { ref: 'species', choice: key }, source: { catalogId: alert.id, applied: ['effect.initiative=plusFive'] } },
+    ]);
+    expect(replaced.build.species?.choices?.filter(answer => answer.key === key)).toMatchObject([{ selections: [{ catalogId: alert.id }] }]);
+    const clear = resolveChangePlan(replaced, { kind: 'species' }, options);
+    await save({ expectedRevision: replaced.revisions.build, build: clear.build, entity: clear.entity }, owner.token).expect(200);
+    const after = await read();
+    expect(after.build.species).toBeUndefined();
+    expect(after.build.features).toEqual([own]);
+    expect(after.calculated.skills.arcana.rank).toBe(start.calculated.skills.arcana.rank);
+  });
+
+  test.todo('02-R1: selecting Darkvision suppresses the skill and switching to Skill Proficiency releases darkvision');
+
+  test('Undo takes back both Tipsy Sway abilities while leaving an edited species feat with the player', async () => {
+    const { build, start, take, confirm, dark, tough, alert, options, levelTo, detail, save, read, owner } = await lineage();
+    const held = await confirm(start, build, take(build, pick('lineage', dark.id), pick(key, tough.id)));
+    const features = held.build.features.map(feature => feature.from?.choice === key
+      ? { ...feature, sourceParagraphs: feature.paragraphs, paragraphs: ['My extra health.'] } : feature);
+    const changed = await confirm(held, { ...held.build, features }, take(held.build, pick(key, alert.id)));
+    const edited = changed.build.features.find(feature => feature.source.catalogId === tough.id)!;
+    expect(edited.paragraphs).toEqual(['My extra health.']);
+    expect(edited.from).toBeUndefined();
+    expect(edited.source.applied).toContain('effect.hp=level:2');
+
+    const parent = { className: 'Monk', classSource: 'XPHB', source: 'WoW' };
+    const printing = { ...parent, subclassShortName: 'Mystic Brews', subclassSource: 'WoW', level: 6 };
+    const names = ['Leap to Your Feet', 'Redirect Attack'];
+    const uid = (name: string) => `${name}|Monk|XPHB|Mystic Brews|WoW|6`;
+    const plan = buildPcCatalogImportPlan({
+      classFiles: [{ file: 'class/class-monk.json', data: {
+        class: [{ name: 'Monk', source: 'XPHB', edition: 'one', hd: { number: 1, faces: 8 }, classFeatures: [] }],
+        subclass: [{ ...parent, name: 'Mystic Brews', shortName: 'Mystic Brews', subclassFeatures: [uid('Tipsy Sway')] }],
+        subclassFeature: [
+          { ...printing, name: 'Tipsy Sway', entries: ['At sixth level.', { type: 'options', entries:
+            names.map(name => ({ type: 'refSubclassFeature', subclassFeature: uid(name) })) }] },
+          ...names.map(name => ({ ...printing, name, entries: ['An ability.'] })),
+        ],
+      } }],
+      races: { race: [] }, backgrounds: { background: [] }, optionalFeatures: { optionalfeature: [] }, feats: { feat: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(plan.invalid).toEqual([]);
+    expect((await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>("SELECT id FROM pc_catalog_options WHERE kind IN ('class','subclass','subclassFeature')");
+    const catalog = await Promise.all(rows.map(row => detail(row.id as number, owner.token)));
+    catalog.forEach(option => options.set(option.id, option));
+    const monk = catalog.find(option => option.kind === 'class')!;
+    const brews = catalog.find(option => option.kind === 'subclass')!;
+    const sway = catalog.find(option => option.name === 'Tipsy Sway')!;
+    const body = levelTo(changed, monk, 6);
+    body.build.classes[0].subclass = pcBuildOrigin(brews);
+    const request = (option: PcCatalogOptionDetail) => ({ optionId: option.id, classId: ID,
+      keys: resolveAcquirePlan(option, { build: body.build, classId: ID, characterLevel: 6 }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key) });
+    await save({ ...body, acquire: [...body.acquire, request(brews), request(sway)] }).expect(200);
+    const six = await read();
+    const awards = six.build.features.filter(feature => feature.classId === ID);
+    expect(awards.map(feature => feature.name)).toEqual(['Tipsy Sway', ...names]);
+    expect(awards[0].source.applied).toContain(`award.subclass:${ID}`);
+    for (const child of awards.slice(1)) expect(child.source.applied).toContain(`award.feature:${awards[0].id}`);
+    const undo = resolveChangePlan(six, { kind: 'removeLevels', fromLevel: 6 }, options);
+    await save({ expectedRevision: six.revisions.build, build: undo.build, entity: undo.entity }, owner.token).expect(200);
+    const five = await read();
+    expect(five.build.classes[0].level).toBe(5);
+    expect(five.build.features).toEqual(changed.build.features);
+    expect(five.build.species).toEqual(changed.build.species);
+  });
+
+  test('refused or stale replacements leave the linked feat, marks and both revisions intact', async () => {
+    const { build, start, take, confirm, dark, skill, tough, alert, hide, save, read, stored, owner } = await lineage();
+    const held = await confirm(start, build, take(build, pick('lineage', dark.id), pick(key, tough.id)));
+    const replacement = take(held.build, pick(key, alert.id));
+    await hide(alert.id);
+    const before = await read();
+    const row = await stored();
+    const unchanged = async () => {
+      expect(await read()).toEqual(before);
+      expect(await stored()).toEqual(row);
+    };
+    for (const id of [skill.id, 2_147_483_647, alert.id]) {
+      const result = await save({ expectedRevision: held.revisions.build, build: held.build,
+        acquire: [id === alert.id ? replacement : take(held.build, pick(key, id))] }, owner.token).expect(400);
+      expect(result.body.details).toMatchObject([{ path: 'acquire.0.selections.0.selections.0.catalogId' }]);
+      await unchanged();
+    }
+    await hide(alert.id, false);
+    const extra = take(held.build, pick(key, tough.id, alert.id));
+    const refused = await save({ expectedRevision: held.revisions.build, build: held.build, acquire: [extra] }, owner.token).expect(400);
+    expect(refused.body.details).toMatchObject([{ path: 'acquire.0.selections.0.selections' }]);
+    await unchanged();
+    const conflict = await save({ expectedRevision: start.revisions.build, build: held.build, acquire: [replacement] }, owner.token).expect(409);
+    expect(conflict.body).toMatchObject({ reason: 'stale', domain: 'build', sheet: before });
+    await unchanged();
+    const retried = await confirm(held, held.build, replacement);
+    expect(retried.build.features.filter(feature => feature.category === 'feat')).toMatchObject([{ source: { catalogId: alert.id } }]);
+    await hide(alert.id);
+    const redacted = await read();
+    expect(catalogIds(redacted.build)).not.toContain(alert.id);
+    const previous = await stored();
+    await confirm(redacted, redacted.build);
+    expect(await stored()).toEqual(previous);
+  });
+});
+
 describe('acquiring catalog options with a build save', () => {
   test('Undo Warlock 5 keeps the Ascendant Step and Levitate picked on reopening Warlock 2', async () => {
     const { save, read, create, createSpell, detail, levelTo, owner } = await setup();

@@ -75,6 +75,27 @@ test("only a campaign viewer can preview a bounded draft with reconciled history
   }
 });
 
+test("Custom Lineage offers feats with or without families and reveals unmet feats only on deliberate search", async () => {
+  const { preview, post } = await setup();
+  const key = "custom-lineage-feat";
+  const optionId = await option("Custom Lineage", { kind: "species", source: "TCE", choices: [
+    { kind: "feat", key, label: "Choose a feat", count: 1, filter: { families: [] } },
+  ] });
+  const plain = await option("First Gift");
+  const origin = await option("Origin Gift", { families: ["O"] });
+  const later = await option("Later Gift", { families: ["G"], rules: minimum(4) });
+  await option("Hidden Gift", { hidden: true });
+  await option("Other Gift", { kind: "optionalFeature" });
+  const request = { classes: [{ id: "c", level: 1 }], choice: { owner: "species", optionId, key }, kind: "feat", families: [], sources: [] };
+  const page = await preview(request);
+  expect(ids(page)).toEqual([plain, origin]);
+  expect(page).toMatchObject({ total: 2, unmetHidden: true, unmetIds: [] });
+  const searched = await preview({ ...request, q: "gift", includeUnmet: true, excludeIds: [origin] });
+  expect(ids(searched)).toEqual([plain, later]);
+  expect(searched).toMatchObject({ total: 2, unmetHidden: false, unmetIds: [later] });
+  await post({ ...request, choice: { ...request.choice, key: "feats-1-any" } }).expect(404);
+});
+
 test("both roles page after family, source, chip, exclusion and prerequisite checks across more than 100 earlier misses", async () => {
   const { gm, player, preview, list } = await setup();
   const owner = await option("Renamed", { kind: "class", key: "class:warlock|xphb",
