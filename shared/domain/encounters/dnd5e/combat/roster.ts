@@ -1,8 +1,13 @@
 import type { DnD5eEncounterState } from "../encounter.js";
+import type { DnD5eEntityState } from "../entity.js";
 import type { Roster, RosterChange, RosterMember, RosterState, TurnGroup } from "./rosterTypes.js";
 import { expandedOrder, normalizeTurns, reconcileTurns, turnSlots } from "./turnSlots.js";
 
-type StoredState = DnD5eEncounterState & { roster?: Roster; turnGeneration?: number };
+interface StoredState extends DnD5eEncounterState {
+  entityStates: (DnD5eEntityState & Partial<RosterMember>)[];
+  roster?: Roster;
+  turnGeneration?: number;
+}
 
 function groupOf(state: RosterState, id: number) {
   return state.roster.groups.find(group => group.memberIds.includes(id));
@@ -38,7 +43,7 @@ export function normalizeRoster(snapshot: StoredState, party: ReadonlySet<number
   const roster: Roster = saved ?? {
     version: 1, groups: [], nextGroupId: 1, lastCopyNumber: {}, schedule: { actNext: [], remaining: [] },
   };
-  const entityStates = state.entityStates.map((member: typeof state.entityStates[number] & Partial<RosterMember>) => {
+  const entityStates = state.entityStates.map(member => {
     const { templateId, instanceId } = member;
     state.nextInstanceId = Math.max(state.nextInstanceId, instanceId + 1);
     const highest = roster.lastCopyNumber[templateId] ?? 0;
@@ -54,6 +59,19 @@ export function normalizeRoster(snapshot: StoredState, party: ReadonlySet<number
   const result = { ...state, entityStates, roster, turnGeneration: state.turnGeneration ?? 0 };
   synchronizeGroups(result);
   return normalizeTurns(result, saved?.schedule);
+}
+
+/** After replaying a correction, restore membership and scheduling but never reuse allocated IDs.
+ * restoreCombat owns turnGeneration, including its single guard increment. */
+export function retainRosterAllocations(restored: RosterState, live: RosterState): RosterState {
+  const lastCopyNumber = { ...restored.roster.lastCopyNumber };
+  for (const [id, highest] of Object.entries(live.roster.lastCopyNumber)) {
+    lastCopyNumber[Number(id)] = Math.max(lastCopyNumber[Number(id)] ?? 0, highest);
+  }
+  return {
+    ...restored, nextInstanceId: Math.max(restored.nextInstanceId, live.nextInstanceId),
+    roster: { ...restored.roster, lastCopyNumber, nextGroupId: Math.max(restored.roster.nextGroupId, live.roster.nextGroupId) },
+  };
 }
 
 function addMember(state: RosterState, change: Extract<RosterChange, { type: "add" }>) {
