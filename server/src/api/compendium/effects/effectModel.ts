@@ -1,11 +1,21 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import type { EffectChoice } from "shared/DTO/effects/library.js";
+import type { EffectChoice, EffectSourceKind } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import type { CompendiumViewer } from "../compendiumScope.js";
 
 export interface EffectViewer extends CompendiumViewer {
   userId: number;
 }
+
+/** Verified by the installer. Nested candidates bind to their owning catalog record. */
+export interface SourceBinding {
+  candidateId: string;
+  disambiguator?: string;
+  kind: EffectSourceKind;
+  id: number;
+}
+
+type EffectMetadata = Record<string, unknown> & { sourceBindings?: SourceBinding[] };
 
 export interface EffectRow extends RowDataPacket {
   id: number;
@@ -14,7 +24,7 @@ export interface EffectRow extends RowDataPacket {
   preset: EffectPreset;
   official: EffectPreset | null;
   import_revision: string | null;
-  metadata: Record<string, unknown>;
+  metadata: EffectMetadata;
   locally_edited: number;
   availability: "all" | "listed";
   is_hidden: number;
@@ -62,13 +72,21 @@ export async function lockEffect(db: PoolConnection, id: number) {
   await db.execute("SELECT id FROM dnd5e.effects WHERE id = ? FOR UPDATE", [id]);
 }
 
-export async function insertPersonal(db: PoolConnection, ownerId: number, preset: EffectPreset) {
+export async function insertPersonal(
+  db: PoolConnection, ownerId: number, preset: EffectPreset,
+  fork?: { id: number; sourceBindings: SourceBinding[] },
+) {
   const [result] = await db.execute<ResultSetHeader>(
-    `INSERT INTO dnd5e.effects (owner_id, preset, availability, metadata)
-     VALUES (?, ?, 'listed', JSON_OBJECT())`,
-    [ownerId, JSON.stringify(preset)],
+    `INSERT INTO dnd5e.effects (owner_id, preset, availability, derived_from_id, metadata)
+     VALUES (?, ?, 'listed', ?, ?)`,
+    [ownerId, JSON.stringify(preset), fork?.id ?? null,
+      JSON.stringify(fork ? { sourceBindings: fork.sourceBindings } : {})],
   );
   return result.insertId;
+}
+
+export async function softDeleteEffect(db: PoolConnection, id: number) {
+  await db.execute("UPDATE dnd5e.effects SET deleted_at = NOW(), revision = revision + 1 WHERE id = ?", [id]);
 }
 
 export async function savePreset(db: PoolConnection, id: number, preset: EffectPreset, edited: boolean) {
@@ -82,7 +100,7 @@ export interface CatalogEffect {
   importKey: string;
   importRevision: string;
   preset: EffectPreset;
-  metadata?: Record<string, unknown>;
+  metadata?: EffectMetadata;
 }
 
 /** Claim the key even on concurrent first installs. Re-import does not resurrect a deletion. */
