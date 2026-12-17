@@ -2032,6 +2032,8 @@ describe("restricted training by catalog key (02-R10)", () => {
     }
     const protector = row(rows, "classFeature:protector|cleric|xphb|1|xphb");
     expect(protector.content.metadata.proficiencies).toEqual([{ kind: "weapon", value: "martial", label: "Martial" }, { kind: "armor", value: "heavy", label: "Heavy" }]);
+    expect(row(rows, "classFeature:divine order|cleric|xphb|1|xphb").content.choices)
+      .toMatchObject([{ kind: "catalog", count: 1 }]);
     // Protector is one of Divine Order's roles, not a feature every cleric gets.
     const cleric = rows.find(candidate => candidate.kind === "class" && candidate.name === "Cleric" && candidate.source === "XPHB")!;
     expect(cleric.references.filter(ref => ref.target.key === protector.key)).toEqual([]);
@@ -3479,5 +3481,99 @@ describe("printed class counter recovery", () => {
       expect(monk).toBeDefined();
       for (const pool of monk?.content.metadata.resources ?? []) expect(pool.recovery).toEqual([long]);
     }
+  });
+});
+
+describe("features learned together and Custom Lineage's single feat", () => {
+  const all = createSourceFilter({ exclude: [], includeReprinted: true });
+  const lists: [string, string, number, string[]][] = [
+    ["Blade Flourish", "Bard|PHB|Swords|XGE|3", 3, ["Defensive Flourish", "Slashing Flourish", "Mobile Flourish"]],
+    ["Genie's Vessel", "Warlock|PHB|Genie|TCE|1", 5, ["Bottled Respite", "Genie's Wrath"]],
+    ["Illidari Knowledge", "Demon Hunter|WoW|Demon Hunter|WoW|11", 2, ["Disrupt", "Warglaive Mastery"]],
+    ["Path of the Kensei", "Monk|PHB|Kensei|XGE|3", 3, ["Agile Parry", "Kensei's Shot"]],
+    ["Psionic Power", "Fighter|PHB|Psi Warrior|TCE|3", 6, ["Protective Field", "Psionic Strike", "Telekinetic Movement"]],
+    ["Psionic Power", "Rogue|PHB|Soulknife|TCE|3", 6, ["Psi-Bolstered Knack", "Psychic Whispers"]],
+    ["Soul Blades", "Rogue|PHB|Soulknife|TCE|9", 3, ["Homing Strikes", "Psychic Teleportation"]],
+    ["Soul Fragments", "Demon Hunter|WoW|Demon Hunter|WoW|3", 4, ["Double Jump", "Soul Cleave"]],
+    ["Telekinetic Adept", "Fighter|PHB|Psi Warrior|TCE|7", 3, ["Psi-Powered Leap", "Telekinetic Thrust"]],
+    ["Tipsy Sway", "Monk|PHB|Drunken Master|XGE|6", 2, ["Leap to Your Feet", "Redirect Attack"]],
+    ["Tipsy Sway", "Monk|XPHB|Mystic Brews|WoW|6", 2, ["Leap to Your Feet", "Redirect Attack"]],
+  ];
+
+  function convert([name, uid, path, children]: typeof lists[number], change = "") {
+    const [className, classSource, subclassShortName, subclassSource, level] = uid.split("|");
+    const printing = { className, classSource, subclassShortName, subclassSource, source: subclassSource, level: Number(level) };
+    const refs = children.map(child => ({ type: "refSubclassFeature", subclassFeature: child + "|" + uid }));
+    if (change === "reverse") refs.reverse();
+    if (change === "short") refs.pop();
+    const list = { type: "options", entries: refs, ...(change === "count" ? { count: 1 } : {}) };
+    const entries = [
+      ...Array.from({ length: change === "shift" ? path : path - 1 }, () => "Timing."),
+      name === "Soul Fragments" ? { type: "entries", entries: ["When activated.", list] } : list,
+      ...(change === "sibling" ? [{ ...list, name: "Drill" }] : []),
+    ];
+    const subclassFeature = [
+      { ...printing, name, entries, source: change === "printing" ? "HB" : subclassSource },
+      ...children.slice(change === "missing" ? 1 : 0).map(child => ({ ...printing, name: child, entries: ["Effect."] })),
+    ];
+    const plan = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), classFiles: [{ file: "class/test.json", data: { subclassFeature } }],
+    }, all);
+    const row = byName(plan.rows, name);
+    return { row, warnings: plan.unsupported.filter(issue => issue.label === row.key && issue.message.includes("entry options")) };
+  }
+
+  for (const example of lists) {
+    const [name, uid, , children] = example;
+    test(`${name} (${uid}) retains every ability in order without a reminder`, () => {
+      const { row, warnings } = convert(example);
+      expect(warnings).toEqual([]);
+      expect(row.content.choices).toEqual([]);
+      expect(row.references.filter(ref => ref.relation === "feature").map(ref => ref.target.key))
+        .toEqual(children.map(child => "subclassFeature:" + [child, uid, row.source].join("|").toLowerCase()));
+    });
+  }
+
+  test.each(["printing", "short", "reverse", "missing", "sibling", "shift"])("%s retains the unverified reminder", change => {
+    const { row, warnings } = convert(lists[0], change);
+    expect(row.content.choices).toEqual([expect.objectContaining({ kind: "manual", key: change === "sibling" || change === "shift" ? "options-4" : "options-3" })]);
+    expect(warnings).toHaveLength(1);
+  });
+
+  test("an explicit count still asks for a saved pick", () => {
+    expect(convert(lists[0], "count").row.content.choices).toEqual([expect.objectContaining({ kind: "catalog", count: 1 })]);
+  });
+
+  test("both expansions inherit one unrestricted species pick while Human stays manual", () => {
+    const { rows, unsupported } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), races: { race: [
+      { name: "Custom Lineage", source: "TCE", feats: [{ any: 1 }],
+        _versions: ["Darkvision", "Skill Proficiency"].map(trait => ({ name: "Custom Lineage; " + trait, source: "TCE" })) },
+      { name: "Human", source: "PHB", feats: [{ any: 1 }] },
+    ] } }, all);
+    expect(byName(rows, "Custom Lineage").content.choices.filter(choice => choice.kind !== "lineage"))
+      .toEqual([{ key: "custom-lineage-feat", kind: "feat", label: "Choose a feat", count: 1, filter: { families: [] } }]);
+    expect(rows.filter(row => row.kind === "lineage").map(row => row.content.choices)).toEqual([[], []]);
+    expect(byName(rows, "Human").content.choices).toMatchObject([{ kind: "manual", key: "feats-1-any" }]);
+    expect(unsupported.filter(issue => issue.message.includes("unsupported feat")).map(issue => issue.label)).toEqual(["species:human|phb"]);
+  });
+
+  test("a variant without a matching parent entitlement stays manual", () => {
+    const { rows, unsupported } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), races: { race: [
+      { name: "Custom Lineage", source: "TCE",
+        _versions: [{ name: "Custom Lineage; Darkvision", source: "TCE", feats: [{ any: 1 }] }] },
+    ] } }, all);
+    const variant = rows.find(row => row.kind === "lineage")!;
+    expect(variant.content.choices).toMatchObject([{ kind: "manual", key: "feats-1-any" }]);
+    expect(unsupported.some(issue => issue.label === variant.key && issue.message.includes("unsupported feat"))).toBe(true);
+  });
+
+  test("extra grants keep the manual fallback and the fixed reference", () => {
+    const { rows, unsupported } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), races: { race: [
+      { name: "Custom Lineage", source: "TCE", feats: [{ any: 1, "lucky|phb": true }] },
+    ] } }, all);
+    const row = byName(rows, "Custom Lineage");
+    expect(row.content.choices).toMatchObject([{ kind: "manual", key: "feats-1-any" }]);
+    expect(row.references).toMatchObject([{ relation: "grant", target: { key: "feat:lucky|phb" } }]);
+    expect(unsupported.some(issue => issue.label === row.key && issue.message.includes("unsupported feat"))).toBe(true);
   });
 });
