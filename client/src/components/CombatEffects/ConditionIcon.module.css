@@ -1,0 +1,11 @@
+.icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  border-radius: var(--radius-sm);
+  background: #171929;
+}
+
+.icon[aria-hidden] {
+  margin-inline-end: var(--spacing-xs);
+}
