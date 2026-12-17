@@ -50,7 +50,10 @@ export interface LiveEncounterConfig<
    * refresh what the request wrote outside the board, judged from the state it was sent against.
    */
   afterDetachedRequest?: (queryClient: QueryClient, before: TState | undefined, event: TEvent) => Promise<void> | undefined;
-  queryKeys: QueryKeyProvider & { stats?: (encounterId: number) => readonly unknown[] };
+  queryKeys: QueryKeyProvider & {
+    stats?: (encounterId: number) => readonly unknown[];
+    history?: (userId: number, campaignId: number, encounterId: number) => readonly unknown[];
+  };
   /**
    * `details`: the encounter's metadata when the caller already has it (the player board gets it
    * with the current encounter); otherwise it is read from the campaign's encounter list.
@@ -101,7 +104,9 @@ export function useGenericLiveEncounter<
   details?: EncounterDetailsbySystem<T>
 ) {
   const queryClient = useQueryClient();
-  const isGm = useAuth().currentUser?.isGm ?? false;
+  const { currentUser } = useAuth();
+  const isGm = currentUser?.isGm ?? false;
+  const userId = currentUser?.id;
   const {
     createActions,
     queryKeys,
@@ -203,6 +208,12 @@ export function useGenericLiveEncounter<
     const stateKey = queryKeys.state(encounterId);
     const getState = () => queryClient.getQueryData<{ encounterState: TState }>(stateKey)?.encounterState;
     const statsKey = queryKeys.stats?.(encounterId);
+    const activityKey = userId === undefined ? undefined : queryKeys.history?.(userId, campaignId, encounterId);
+    const refreshActivity = () => {
+      if (!activityKey) return;
+      void queryClient.cancelQueries({ queryKey: activityKey });
+      void queryClient.invalidateQueries({ queryKey: activityKey });
+    };
     const invalidateStats = (phase: TState["phase"], runningOnly?: true) => {
       if (!statsKey) return;
       if (phase === "setup") {
@@ -212,6 +223,7 @@ export function useGenericLiveEncounter<
         // Cancel an in-flight read too, including a first load with no cached answer yet.
         void queryClient.cancelQueries({ queryKey: statsKey });
         void queryClient.invalidateQueries({ queryKey: statsKey, refetchType: phase === "ended" || isGm ? "active" : "none" });
+        if (phase === "running" && !isGm) refreshActivity();
       }
       const campaignFilter = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
         isCampaignStatsKey(queryKey, campaignId, runningOnly) };
@@ -288,7 +300,10 @@ export function useGenericLiveEncounter<
 
     const syncFromServer = async (): Promise<void> => {
       const encounterState = await joinEncounter();
-      if (encounterState) commitServerState(encounterState);
+      if (encounterState) {
+        setLifecycleError(null);
+        commitServerState(encounterState);
+      }
     };
 
     const operationQueue = new LiveOperationQueue<TEvent>({
@@ -386,6 +401,8 @@ export function useGenericLiveEncounter<
       onTemplateUpdated: ({ templateId }) => {
         const encounterState = getState();
         if (!encounterState) return;
+        // Controller and visibility changes can alter eligibility without a new board version.
+        if (encounterState.phase !== "setup") refreshActivity();
         void refreshTemplates?.(queryClient, encounterState, templateId).catch((error) => {
           if (isCurrentSession()) setLifecycleError(error instanceof Error ? error.message : "Failed to refresh NPC settings");
         });
@@ -425,7 +442,7 @@ export function useGenericLiveEncounter<
       // Without a session nothing keeps the cached state current, so it must not be shown again.
       queryClient.removeQueries({ queryKey: stateKey, exact: true });
     };
-  }, [encounterId, campaignId, isGm, queryClient, queryKeys, refreshTemplates, afterStateChange, afterDetachedRequest]);
+  }, [encounterId, campaignId, isGm, userId, queryClient, queryKeys, refreshTemplates, afterStateChange, afterDetachedRequest]);
 
   return {
     encounter,

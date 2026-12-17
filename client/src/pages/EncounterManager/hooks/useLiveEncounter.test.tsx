@@ -15,6 +15,7 @@ import { useDnD5eEntity, useDnD5eEntitySummaries } from "../api/dnd5e/entities/q
 import { useDnD5eEncounterSummaries } from "../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { ENCOUNTER_KEYS } from "../api/dnd5e/encounters/query/keys.js";
 import { useLiveEncounter } from "./useLiveEncounter.js";
+import { useHistory } from "../api/dnd5e/encounters/query/useHistory.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -390,4 +391,49 @@ describe("releases this session did not apply", () => {
     expect([encounterReads, templateReads]).toEqual([reads.encounters, reads.templates]);
     expect([views.list, views.listed, views.detail]).toEqual([2, 30, 30]);
   });
+});
+
+test("running player activity follows commits, control changes and missed versions without reading statistics", async () => {
+  const player = testUser({ id: 7, isGm: false });
+  let summary = "Damage";
+  server.use(http.get("/api/dnd5e/encounters/301/history", () => json({
+    encounterId: board.id, runId: "run", version: joined.version, phase: "running", nextCursor: null,
+    entries: [{ summary }],
+  })));
+  const { result } = renderHookWithProviders(() => ({
+    live: useLiveEncounter("dnd5e", CAMPAIGN_ID, board.id, board),
+    history: useHistory({ userId: player.id, campaignId: CAMPAIGN_ID, encounterId: board.id }),
+  }), { user: player, sessionToken: "player-token" });
+  const activity = () => result.current.history.entries?.[0]?.summary;
+  await waitFor(() => expect(result.current.live.isLifecycleReady && activity()).toBe("Damage"));
+  summary = "Healing";
+  await operate({ type: "nextTurn", values: {} });
+  await waitFor(() => expect(activity()).toBe("Healing"));
+  summary = "Control changed";
+  act(() => fakeSocket("/encounter").serverEmit("encounter:templateUpdated", { templateId: BRAM }));
+  await waitFor(() => expect(activity()).toBe("Control changed"));
+  summary = "After gap";
+  joined = { ...joined, version: 6 };
+  act(() => fakeSocket("/encounter").serverEmit("encounter:operation", operationAt(6, [])));
+  await waitFor(() => expect(activity()).toBe("After gap"));
+});
+
+test("a restore that cannot replay leaves the drifted board intact until a fresh join", async () => {
+  const { result } = await readyBoard();
+  const socket = fakeSocket("/encounter");
+  socket.autoAck("encounter:join", () => ({ success: false, error: "Resync refused" }));
+  await operate({ type: "restoreCombat", values: {
+    direction: "before", advanceTurn: false,
+    steps: [[{ scope: "entity", instanceId: 0, before: { currentHp: 40 }, after: { currentHp: 20 } }]],
+  } });
+  await waitFor(() => expect(result.current.live.lifecycleError).toBe("Resync refused"));
+  expect(result.current.live.encounter?.version).toBe(3);
+  expect(result.current.live.encounter?.entities[0].currentHp).toBe(25);
+  joined = { ...fight(), version: 5 };
+  joined.entityStates[0].currentHp = 40;
+  socket.autoAck("encounter:join", () => ({ success: true, encounterState: joined }));
+  await operate({ type: "nextTurn", values: {} });
+  await waitFor(() => expect(result.current.live.encounter?.version).toBe(5));
+  expect(result.current.live.encounter?.entities[0].currentHp).toBe(40);
+  expect(result.current.live.lifecycleError).toBeNull();
 });

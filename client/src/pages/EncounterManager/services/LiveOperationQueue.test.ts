@@ -5,7 +5,8 @@ import { LiveOperationQueue } from "./LiveOperationQueue.js";
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
-function client() {
+function client(rejectVersion?: number) {
+  const onError = vi.fn();
   let version = 0;
   const applied: number[] = [];
   const resync = vi.fn(async () => {});
@@ -13,15 +14,16 @@ function client() {
     getVersion: () => version,
     isReady: () => true,
     apply: operation => {
+      if (operation.version === rejectVersion) throw new Error("Replay mismatch");
       applied.push(...operation.appliedEvents);
       version = operation.version;
     },
     resync,
-    onError: error => { throw error; },
+    onError,
   });
 
   return {
-    applied, resync,
+    applied, resync, onError,
     version: () => version,
     receive: (v: number) => queue.receive({
       encounterId: 12, operationId: String(v), version: v, createdAt: "", appliedEvents: [v],
@@ -99,4 +101,39 @@ test("leaving with a gap cancels the rejoin and ignores late deliveries", () => 
   expect(board.resync).not.toHaveBeenCalled();
   expect(board.applied).toEqual([]);
   expect(board.version()).toBe(0);
+});
+
+test("a failed replay waits for the snapshot and resumes with the buffered suffix", async () => {
+  const board = client(2);
+  const joined = Promise.withResolvers<void>();
+  board.resync.mockImplementation(() => joined.promise);
+  [1, 3, 2, 2].forEach(board.receive);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(board.version()).toBe(1);
+  expect(board.applied).toEqual([1]);
+  expect(board.snapshot(2)).toEqual([2]);
+  joined.resolve();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(board.applied).toEqual([1, 3]);
+  expect(board.resync).toHaveBeenCalledTimes(1);
+  expect(board.onError).not.toHaveBeenCalled();
+});
+
+test("a refused replay resync reports once and only new traffic can prompt recovery", async () => {
+  const board = client(1);
+  const refusal = new Error("Join failed");
+  board.resync.mockRejectedValueOnce(refusal);
+  board.receive(1);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(board.onError).toHaveBeenCalledWith(refusal);
+  expect(board.resync).toHaveBeenCalledTimes(1);
+  expect(board.version()).toBe(0);
+  board.receive(2);
+  // Even a resolved join with no new state must not start a retry loop.
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(board.version()).toBe(0);
+  expect(board.resync).toHaveBeenCalledTimes(2);
+  expect(board.snapshot(2)).toEqual([1, 2]);
+  board.receive(3);
+  expect(board.applied).toEqual([3]);
 });
