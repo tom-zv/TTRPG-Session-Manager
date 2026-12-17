@@ -90,6 +90,16 @@ export function advanceTurn(state: RosterState, runId: string, expected: TurnTok
   const outgoing = currentSlot(state);
   if (!outgoing || !expected || runId !== expected.runId || state.turnGeneration !== expected.turnGeneration ||
       outgoing.id !== expected.slotId) return null;
+  return finishTurn(state, outgoing);
+}
+
+/** Replay an already accepted nextTurn, including the original empty event shape. */
+export function replayTurn(state: RosterState) {
+  const outgoing = currentSlot(state);
+  return outgoing ? finishTurn(state, outgoing) : null;
+}
+
+function finishTurn(state: RosterState, outgoing: TurnSlot) {
   const next = successor(turnSlots(state), state.roster.schedule, outgoing);
   const after: RosterState = {
     ...state, roster: { ...state.roster, schedule: next.schedule },

@@ -1,13 +1,5 @@
 import { PartialEntityHandlerMap } from "../types.js";
-import { DnD5eEncounterState } from "../../encounter.js";
-import { rebuildInitiativeOrder } from "../../initiative.js";
-
-/**
- * Recalculate the initiative order based on current entity initiatives
- */
-function updateInitiativeOrder(state: DnD5eEncounterState): void {
-  rebuildInitiativeOrder(state);
-}
+import { replayRosterChange } from "../../combat/rosterReplay.js";
 
 export const statHandlers = {
   setConditions(state, entity, event): void {
@@ -24,11 +16,10 @@ export const statHandlers = {
     entity.deathSaveFailures = 0;
     if (vitals) Object.assign(entity, vitals);
   },
-  setHidden(_state, entity, event): void {
-    entity.hidden = event.values.hidden;
+  setHidden(state, entity, event): void {
+    replayRosterChange(state, { type: "edit", instanceId: entity.instanceId, hidden: event.values.hidden });
   },
   setInitiative(state, entity, event): void {
-    entity.initiative = event.values.initiative;
-    updateInitiativeOrder(state);
+    replayRosterChange(state, { type: "initiative", instanceId: entity.instanceId, initiative: event.values.initiative });
   },
 } satisfies PartialEntityHandlerMap;

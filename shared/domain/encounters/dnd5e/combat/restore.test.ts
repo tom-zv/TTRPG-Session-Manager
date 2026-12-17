@@ -1,3 +1,5 @@
+import { normalizeDnD5eEncounterState as normalize } from "../normalizeEncounterState.js";
+import { replayRosterChange } from "./rosterReplay.js";
 import fc from "fast-check";
 import { expect, test } from "vitest";
 import { state } from "../testSupport.js";
@@ -52,4 +54,23 @@ test("Removing and restoring a copy keeps the high-water mark and invalidates bo
   const restored = restoreCombat(board, undo);
   expect(restored).toMatchObject({ initiativeOrder: [0], nextInstanceId: 7, turnGeneration: 13 });
   expect(restored && restoreCombat(restored, { ...undo, direction: "after" })).toEqual({ ...board, turnGeneration: 14 });
+});
+
+test("Undoing and redoing a shared turn checks the group while keeping allocated group and copy numbers spent", () => {
+  const before = normalize(state(2));
+  const live = structuredClone(before);
+  replayRosterChange(live, { type: "group", memberIds: [0, 1], rollerId: 0, name: "Guards" });
+  const undo: CombatRestore = {
+    direction: "before", advanceTurn: true, steps: [[
+      { scope: "board", before: { roster: before.roster }, after: { roster: structuredClone(live.roster) } },
+      { scope: "entity", instanceId: 1, before: { initiative: 19 }, after: { initiative: 20 } },
+    ]],
+  };
+  live.roster.lastCopyNumber[100] = 9;
+  const restored = restoreCombat(live, undo)!;
+  expect(restored.roster).toEqual({ ...live.roster, groups: [], schedule: before.roster.schedule });
+  expect(restored.turnGeneration).toBe(live.turnGeneration + 1);
+  expect(restoreCombat(restored, { ...undo, direction: "after" })).toEqual({ ...live, turnGeneration: live.turnGeneration + 2 });
+  live.roster.groups[0].rollerId = 1;
+  expect(restoreCombat(live, undo)).toBeNull();
 });

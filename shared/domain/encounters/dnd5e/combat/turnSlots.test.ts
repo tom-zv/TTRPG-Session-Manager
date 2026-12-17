@@ -1,3 +1,4 @@
+import { DnD5eEventProcessor } from "../events/EventProcessor.js";
 import { expect, test } from "vitest";
 import { entity, state } from "../testSupport.js";
 import { applyRosterChange, normalizeRoster } from "./roster.js";
@@ -134,4 +135,19 @@ test("Removing the current actor follows the previous saved successor even when 
   expect(renamed.initiativeOrder).toEqual(saved.initiativeOrder);
   const removed = applyRosterChange(renamed, { type: "remove", instanceId: 0 })!;
   expect([currentSlot(removed)?.memberIds, removed.currentRound]).toEqual([[2], 1]);
+});
+
+test("An accepted advance replays as an empty nextTurn, but missing or spent grants cannot advance again", () => {
+  const board = encounter(20, 10, 7);
+  const grouped = applyRosterChange(board, { type: "group", memberIds: [0, 1], rollerId: 0, name: "Pair" })!;
+  const token = turnToken(grouped, "run")!;
+  const accepted = advanceTurn(grouped, "run", token)!;
+  expect(advanceTurn(grouped, "run", undefined)).toBeNull();
+  expect(advanceTurn(grouped, "run", { ...token, slotId: "actor:0" })).toBeNull();
+  DnD5eEventProcessor.applyEvent(grouped, { type: "nextTurn", values: {} });
+  expect(grouped).toEqual(accepted.state);
+  expect(grouped.currentTurn).toBe(2);
+  DnD5eEventProcessor.applyEvent(grouped, { type: "nextTurn", values: {} });
+  expect(currentSlot(grouped)?.id).toBe(token.slotId);
+  expect(advanceTurn(grouped, "run", token)).toBeNull();
 });

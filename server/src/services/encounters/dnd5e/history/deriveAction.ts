@@ -30,7 +30,7 @@ function changedFields<T extends object>(previous: T, next: T, skip: (keyof T)[]
 
 function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState): ActionChange[] {
   const changes: ActionChange[] = [];
-  const board = changedFields(previous, next, ["id", "system", "version", "entityStates"]);
+  const board = changedFields(previous, next, ["id", "system", "version", "entityStates", "turnGeneration"]);
   if (board) changes.push({ scope: "board", ...board });
   const remaining = new Map(next.entityStates.map(entity => [entity.instanceId, entity]));
   for (const [index, before] of previous.entityStates.entries()) {
@@ -168,7 +168,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       ...context, operationVersion: operation.version,
     }));
     if (event.type === "addEntity") observe(state.entityStates.at(-1));
-    if (event.type === "setHidden") observe(target);
+    if (event.type === "setHidden") observe(find(event.values.targetId));
     if (event.type === "nextTurn" || event.type === "startCombat") observe(currentActor());
     // A single projection must be safe even if the GM changed visibility mid-batch.
     const policy = state.settings.visibility;
@@ -176,6 +176,8 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   }
 
   const changes = changedSlices(previous, state);
+  // Restoring a grant-sensitive change (including visibility) needs a fresh generation.
+  if (previous.turnGeneration !== state.turnGeneration) write.add("turn");
   for (const change of changes) {
     if (change.scope === "board") {
       if ("currentRound" in change.after || "currentTurn" in change.after) write.add("turn");

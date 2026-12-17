@@ -1,3 +1,8 @@
+import { normalizeDnD5eEncounterState as normalize } from "../normalizeEncounterState.js";
+import { nextActorId } from "../initiative.js";
+import { replayRosterChange } from "../combat/rosterReplay.js";
+import { advanceTurn, currentSlot, turnToken } from "../combat/turnSlots.js";
+import { hasControlledCombatant, isVisibleTo, mayAdjustHp, mayRunEntity } from "../view.js";
 import { expect, test } from 'vitest';
 import fc from 'fast-check';
 import type { PcConditionId } from "shared/DTO/pcSheets/types.js";
@@ -7,9 +12,13 @@ import { state, entity, damage, bury, add } from '../testSupport.js';
 
 const apply = DnD5eEventProcessor.applyEvent;
 const assertFreshId = (history: Set<number>, id: number) => expect(history.has(id)).toBe(false);
-const assertSorted = (s: ReturnType<typeof state>) => {
-  const expected = s.entityStates.filter(e => !e.inGrave).sort((a, b) => b.initiative - a.initiative || a.instanceId - b.instanceId).map(e => e.instanceId);
-  expect(s.initiativeOrder).toEqual(expected);
+const assertSorted = (s: ReturnType<typeof state>, previous: number[]) => {
+  const rank = new Map(previous.map((id, index) => [id, index]));
+  const expected = s.entityStates.filter(e => !e.inGrave).sort((a, b) =>
+    b.initiative - a.initiative ||
+    (rank.get(a.instanceId) ?? previous.length) - (rank.get(b.instanceId) ?? previous.length) ||
+    a.instanceId - b.instanceId);
+  expect(s.initiativeOrder).toEqual(expected.map(e => e.instanceId));
 };
 const actor = (s: ReturnType<typeof state>) => s.initiativeOrder[s.currentTurn];
 
@@ -66,7 +75,7 @@ test("Setting temporary HP replaces the previous value, even with a smaller valu
 });
 
 test("Burial preserves identity and combat data, removes initiative membership, and does nothing when repeated.", () => {
-  const s = state();
+  const s = normalize(state());
   Object.assign(s.entityStates[0], { displayName: 'Goblin 1', hidden: true, currentHp: 0, tempHp: 4,
     deathSaveFailures: 3, reactionUsed: true, isConcentrating: true,
     conditions: [{ name: 'poisoned', duration: null, startedOnRound: 1 }] });
@@ -131,14 +140,15 @@ test("A second copy labels both copies, while removal and later additions never 
   apply(s, { type: 'removeEntity', values: { instanceId: 0 } }); apply(s, add());
   expect(s.entityStates.map(e => e.displayName)).toEqual(['Goblin 2', undefined, 'Goblin 3']);
   apply(s, { type: 'removeEntity', values: { instanceId: 3 } }); apply(s, add());
-  expect(s.entityStates.map(e => [e.instanceId, e.displayName])).toEqual([[1, 'Goblin 2'], [2, undefined], [4, 'Goblin 3']]);
+  expect(s.entityStates.map(e => [e.instanceId, e.displayName])).toEqual([[1, 'Goblin 2'], [2, undefined], [4, 'Goblin 4']]);
 });
 
 test("A new copy starts with clean combat fields and the applied event's HP and visibility, which later visibility edits can change.", () => {
   for (const [currentHp, expectedHp] of [[undefined, 10], [0, 0], [-5, 0], [4, 4], [15, 10]] as const) {
     for (const hidden of [undefined, true]) {
       const s = state(0); apply(s, add({ currentHp, hidden }));
-      expect(s.entityStates).toEqual([entity({ instanceId: 0, templateId: 7, initiative: 0, currentHp: expectedHp, hidden: hidden === true })]);
+      expect(s.entityStates).toEqual([entity({ instanceId: 0, templateId: 7, initiative: 0, initiativeEntered: false,
+        affiliation: "enemy", copyNumber: 1, inReserve: false, currentHp: expectedHp, hidden: hidden === true })]);
       for (const value of [true, false]) {
         apply(s, { type: 'setHidden', values: { targetId: 0, hidden: value } });
         expect(s.entityStates[0].hidden).toBe(value);
@@ -149,14 +159,14 @@ test("A new copy starts with clean combat fields and the applied event's HP and 
 
 test("Removing an active or buried copy deletes only that member and retains the instance ID watermark.", () => {
   for (const inGrave of [true, false]) {
-    const s = state(); if (inGrave) apply(s, bury(1));
+    const s = normalize(state()); if (inGrave) apply(s, bury(1));
     const survivors = structuredClone(s.entityStates.filter(e => e.instanceId !== 1));
     apply(s, { type: 'removeEntity', values: { instanceId: 1 } });
     expect(s.entityStates).toEqual(survivors); expect(s.initiativeOrder).toEqual([0, 2]); expect(s.nextInstanceId).toBe(3);
   }
 });
 
-test("Rebuilding initiative sorts descending by initiative and ascending by instance ID, including unburied zero-HP entities and excluding buried ones.", () => {
+test("Rebuilding initiative sorts descending and preserves tie order, including unburied zero-HP entities and excluding buried ones.", () => {
   const s = state(4); s.entityStates[2].currentHp = 0; apply(s, bury(1));
   apply(s, { type: 'setInitiative', values: { targetId: 3, initiative: 20 } });
   expect(s.initiativeOrder).toEqual([0, 3, 2]);
@@ -184,7 +194,9 @@ test("Removing or burying the current actor selects the next survivor in the pre
   }
   const s = state(4, { currentTurn: 1 });
   apply(s, { type: 'setInitiative', values: { targetId: 3, initiative: 99 } });
-  apply(s, bury(1)); expect(actor(s)).toBe(2); expect(s.currentRound).toBe(1);
+  // Moving a pending combatant above the cursor does not spend its turn.
+  apply(s, bury(1)); expect(actor(s)).toBe(3); expect(s.currentRound).toBe(1);
+  apply(s, { type: 'nextTurn', values: {} }); expect(actor(s)).toBe(2);
 });
 
 test("Emptying initiative resets the turn without advancing the round, and rebuilding outside running keeps turn zero.", () => {
@@ -237,7 +249,8 @@ test("Reset from every phase returns everyone at full HP to setup and clears com
     apply(s, bury(0)); const before = structuredClone(s);
     apply(s, { type: 'resetEncounter', values: {} });
     expect(s).toEqual({ ...before, phase: 'setup', currentRound: 0, currentTurn: 0, initiativeOrder: [0, 1],
-      entityStates: before.entityStates.map(e => ({ ...e, inGrave: false, initiative: 0, currentHp: 10, tempHp: 0,
+      roster: { ...before.roster, schedule: { actNext: [], remaining: [] } },
+      entityStates: before.entityStates.map(e => ({ ...e, inGrave: false, initiative: 0, initiativeEntered: false, currentHp: 10, tempHp: 0,
         deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false, conditions: [] })) });
   }
 });
@@ -324,6 +337,7 @@ test("Valid event sequences preserve HP bounds, initiative membership, unique in
         }
       }
       const wasBuried = s.entityStates.find(e => e.instanceId === id)?.inGrave;
+      const previous = [...s.initiativeOrder];
       apply(s, event);
       expect(new Set(s.entityStates.map(e => e.instanceId))).toEqual(new Set(members.keys()));
       expect(s.entityStates.map(e => e.instanceId).length).toBe(members.size);
@@ -338,7 +352,7 @@ test("Valid event sequences preserve HP bounds, initiative membership, unique in
       expect(s.currentTurn).toBeGreaterThanOrEqual(0);
       expect(s.currentTurn).toBeLessThanOrEqual(Math.max(0, active.length - 1));
       if (['addEntity', 'setInitiative', 'startCombat', 'resetEncounter'].includes(event.type) || (event.type === 'restoreFromGrave' && wasBuried)) {
-        assertSorted(s);
+        assertSorted(s, event.type === 'resetEncounter' ? [] : previous);
       }
     }
   }), { numRuns: 100 });
@@ -358,4 +372,61 @@ test('01-F001: Adding an entity during combat inserts it by initiative without c
   s.entityStates.forEach((e, i) => { e.initiative = [10, -1, 0][i]; });
   apply(s, add());
   expect(s.initiativeOrder).toEqual([0, 2, 3, 1]); expect(actor(s)).toBe(1);
+});
+
+const nextTurn = { type: "nextTurn", values: {} } satisfies DnD5eEncounterEvent;
+
+test("Old tied singles take separate turns in saved order through replay and reload", () => {
+  const snapshot = state(3, { initiativeOrder: [2, 0, 1], entityStates: [0, 1, 2].map(instanceId =>
+    entity({ instanceId, group: 5, initiative: 0 })) });
+  for (const board of [structuredClone(snapshot), normalize(snapshot)]) {
+    for (const expected of [0, 1, 2]) {
+      expect(nextActorId(board)).toBe(expected);
+      apply(board, nextTurn);
+      expect(actor(board)).toBe(expected);
+      expect(normalize(board)).toEqual(board);
+    }
+    expect(board.currentRound).toBe(2);
+  }
+});
+
+test("Defeating the leader keeps the shared turn. Removing its survivor gives the queued slot one turn before rollover", () => {
+  const saved = normalize(state(4, { currentTurn: 2 }));
+  replayRosterChange(saved, { type: "group", memberIds: [2, 3], rollerId: 2, name: "Scouts" });
+  replayRosterChange(saved, { type: "park", memberIds: [1] });
+  replayRosterChange(saved, { type: "deploy", memberIds: [1], hidden: false, timing: "actNext" });
+  for (const board of [structuredClone(saved), normalize(JSON.parse(JSON.stringify(saved)))]) {
+    const token = turnToken(board, "run")!;
+    apply(board, damage(2));
+    apply(board, bury(2));
+    expect(currentSlot(board)).toMatchObject({ id: token.slotId, memberIds: [3] });
+    expect(advanceTurn(board, "run", token)).toBeNull();
+    expect(nextActorId(board)).toBe(1);
+    apply(board, { type: "removeEntity", values: { instanceId: 3 } });
+    expect([board.currentRound, actor(board)]).toEqual([1, 1]);
+    expect(nextActorId(board)).toBe(0);
+    apply(board, nextTurn);
+    expect([board.currentRound, actor(board)]).toEqual([2, 0]);
+  }
+});
+
+test("A reserve cannot grant player actions, be targeted or enter initiative on reset and start", () => {
+  const board = normalize(state(4));
+  replayRosterChange(board, { type: "park", memberIds: [1] });
+  replayRosterChange(board, { type: "group", memberIds: [0, 2], rollerId: 0, name: "Pair" });
+  apply(board, { type: "resetEncounter", values: {} });
+  const reserve = board.entityStates[1];
+  const player = { isGm: false, running: true, controls: () => true, hpDisplay: () => "exact" as const };
+  expect(isVisibleTo({ userId: 7, isGm: false }, reserve)).toBe(false);
+  expect(hasControlledCombatant(player, [reserve])).toBe(false);
+  expect(mayAdjustHp(player, board.entityStates, reserve)).toBe(false);
+  expect(mayRunEntity(player, reserve)).toBe(false);
+  expect(board.roster.groups[0]).toMatchObject({ initiative: 0, initiativeEntered: false });
+  apply(board, { type: "setInitiative", values: { targetId: 2, initiative: 0 } });
+  expect(board.entityStates.map(member => member.initiativeEntered)).toEqual([true, false, true, false]);
+  apply(board, { type: "startCombat", values: {} });
+  expect(board.initiativeOrder).toEqual([0, 2, 3]);
+  expect(nextActorId(board)).toBe(3);
+  apply(board, nextTurn);
+  expect(actor(board)).toBe(3);
 });

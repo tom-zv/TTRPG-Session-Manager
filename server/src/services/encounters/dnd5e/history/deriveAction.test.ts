@@ -1,10 +1,11 @@
+import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { expect, test } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { combatProfile, damage, encounterEntity, encounterState, removeEntity } from "../../../../../tests/fixtures/encounters.js";
 import { deriveAction } from "./deriveAction.js";
 
 function record(events: DnD5eEncounterEvent[], isGm = true) {
-  const state = encounterState([encounterEntity(0), encounterEntity(1, { displayName: "Private label" })]);
+  const state = normalize(encounterState([encounterEntity(0), encounterEntity(1, { displayName: "Private label" })]));
   return deriveAction(state, {
     encounterId: state.id, version: 1, operationId: crypto.randomUUID(), createdAt: new Date().toISOString(),
     appliedEvents: events,
@@ -45,7 +46,7 @@ test("A hidden source remains protected after reveal and removal in the same bat
   expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Scout", role: "pc", hidden: true });
   expect(action.visibility.monsterHp).toBe("hidden");
   expect(action.changes).toContainEqual({
-    scope: "entity", instanceId: 1, before: encounterEntity(1, { displayName: "Private label" }), after: null, index: 1,
+    scope: "entity", instanceId: 1, before: expect.objectContaining(encounterEntity(1, { displayName: "Private label" })), after: null, index: 1,
   });
 });
 
@@ -60,4 +61,13 @@ test("A turn and a timed condition depend on the correct clock even across a rou
     { scope: "board", before: { currentRound: 1 }, after: { currentRound: 2 } },
     { scope: "entity", instanceId: 0, after: { conditions: [{ startedOnRound: 2 }] } },
   ]);
+});
+
+test("A turn journals the unplayed slots but leaves the generation to the guard", () => {
+  const { action } = record([{ type: "nextTurn", values: {} }]);
+  const board = action.changes.find(change => change.scope === "board")!;
+  expect(board.before).toMatchObject({ roster: { schedule: { remaining: ["actor:1"] } } });
+  expect(board.after).toMatchObject({ roster: { schedule: { remaining: [] } } });
+  expect(board.before).not.toHaveProperty("turnGeneration");
+  expect(board.after).not.toHaveProperty("turnGeneration");
 });

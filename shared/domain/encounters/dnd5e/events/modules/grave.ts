@@ -1,22 +1,21 @@
 import type { PartialEntityHandlerMap } from "../types.js";
-import { rebuildInitiativeOrder, setInitiativeOrder } from "../../initiative.js";
+import { replayRosterChange } from "../../combat/rosterReplay.js";
 
 export const graveHandlers = {
   moveToGrave(state, entity) {
-    if (entity.inGrave) return;
-    entity.inGrave = true;
-    setInitiativeOrder(state, state.initiativeOrder.filter((id) => id !== entity.instanceId));
+    if (entity.inGrave || entity.inReserve) return;
+    replayRosterChange(state, { type: "bury", instanceId: entity.instanceId });
   },
   restoreFromGrave(state, entity, event) {
     if (!entity.inGrave) return;
-    entity.inGrave = false;
-    entity.currentHp = event.values.hp;
-    entity.maxHp = Math.max(entity.maxHp, entity.currentHp);
-    if (entity.currentHp > 0) {
-      entity.deathSaveSuccesses = 0;
-      entity.deathSaveFailures = 0;
+    replayRosterChange(state, { type: "restore", instanceId: entity.instanceId });
+    const restored = state.entityStates.find(member => member.instanceId === entity.instanceId)!;
+    restored.currentHp = event.values.hp;
+    restored.maxHp = Math.max(restored.maxHp, restored.currentHp);
+    if (restored.currentHp > 0) {
+      restored.deathSaveSuccesses = 0;
+      restored.deathSaveFailures = 0;
     }
-    rebuildInitiativeOrder(state);
   },
   setDeathSaves(_state, entity, event) {
     entity.deathSaveSuccesses = event.values.successes;

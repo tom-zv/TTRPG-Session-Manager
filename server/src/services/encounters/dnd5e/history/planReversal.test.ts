@@ -1,3 +1,6 @@
+import { replayRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { advanceTurn, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { expect, test } from "vitest";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
@@ -19,7 +22,7 @@ function table() {
     [100, combatProfile(100, { role: "pc", controllerUserIds: [7] })], [101, combatProfile(101)],
   ]);
   const context: ReversalContext = {
-    runId: "run", encounterId: 12, state: encounterState(), history, bindings: [binding],
+    runId: "run", encounterId: 12, state: normalize(encounterState()), history, bindings: [binding],
     viewer: { userId: 1, isGm: true, isCurrentMember: true }, profilesByTemplateId,
   };
   function record(...appliedEvents: DnD5eEncounterEvent[]) {
@@ -110,11 +113,11 @@ test("A rewind binds every live target in order and invalidates old turns, stale
   expect(planReversal(context, { ...rewind, targets: rewind.targets.slice(1) }).ok).toBe(false);
   expect(planReversal(context, { ...rewind, runId: "old" }).ok).toBe(false);
   commit(rewind);
-  expect(context.state).toMatchObject({ currentTurn: 0, turnGeneration: 1 });
+  expect(context.state).toMatchObject({ currentTurn: 0, turnGeneration: 2 });
   expect(context.state.entityStates[0].currentHp).toBe(10);
   const redo = preview("redo", hit);
   expect(commit(redo).map(row => row.operationVersion)).toEqual([1, 2, 3]);
-  expect(context.state).toMatchObject({ currentTurn: 1, turnGeneration: 2 });
+  expect(context.state).toMatchObject({ currentTurn: 1, turnGeneration: 3 });
   expect(context.state.entityStates[0].currentHp).toBe(9);
 });
 
@@ -191,7 +194,7 @@ test("A lifecycle event anywhere in a batch is a barrier even when combat return
 
 test("Restoring a removed member preserves unsorted roster order and does not allocate another ID", () => {
   const { context, record, preview, commit } = table();
-  context.state = encounterState([encounterEntity(5), encounterEntity(2), encounterEntity(3)]);
+  context.state = normalize(encounterState([encounterEntity(5), encounterEntity(2), encounterEntity(3)]));
   const before = structuredClone(context.state);
   const remove = record(removeEntity(2), removeEntity(5));
   commit(preview("undo", remove));
@@ -256,4 +259,38 @@ test("A player can correct a batch that reaches zero before setting death saves"
   const batch = record(damage(0, 10), { type: "setDeathSaves", values: { targetId: 0, successes: 1, failures: 0 } });
   commit(preview("undo", batch));
   expect(context.state.entityStates[0]).toMatchObject({ currentHp: 10, deathSaveSuccesses: 0 });
+});
+
+test("Undo and redo restore the interrupted schedule and invalidate each previous grant exactly once", () => {
+  const { context, record, preview, commit } = table();
+  replayRosterChange(context.state, { type: "park", memberIds: [1] });
+  replayRosterChange(context.state, { type: "deploy", memberIds: [1], hidden: false, timing: "actNext" });
+  const original = normalize(context.state);
+  const token = turnToken(original, context.runId)!;
+  const turn = record(next);
+  const advanced = structuredClone(context.state);
+  expect(advanced.turnGeneration).toBe(token.turnGeneration + 1);
+  commit(preview("undo", turn));
+  expect(context.state.roster).toEqual(original.roster);
+  expect(context.state.turnGeneration).toBe(token.turnGeneration + 2);
+  expect(advanceTurn(normalize(context.state), context.runId, token)).toBeNull();
+  commit(preview("redo", turn));
+  expect(context.state.roster).toEqual(advanced.roster);
+  expect(context.state.turnGeneration).toBe(token.turnGeneration + 3);
+});
+
+test("A visibility correction on a shared turn cannot revive a prior grant, and a group roll restores all members", () => {
+  const { context, record, preview, commit } = table();
+  replayRosterChange(context.state, { type: "group", memberIds: [0, 1], name: "Pair", rollerId: 0 });
+  const before = normalize(context.state);
+  const hidden = record({ type: "setHidden", values: { targetId: 1, hidden: true } });
+  expect(context.state.turnGeneration).toBe(before.turnGeneration + 1);
+  commit(preview("undo", hidden));
+  expect(context.state.turnGeneration).toBe(before.turnGeneration + 2);
+  expect(context.state.entityStates[1].hidden).toBe(false);
+  const roll = record({ type: "setInitiative", values: { targetId: 1, initiative: 27 } });
+  expect(context.state.entityStates.map(m => m.initiative)).toEqual([27, 27]);
+  commit(preview("undo", roll));
+  expect(context.state.roster).toEqual(before.roster);
+  expect(context.state.entityStates).toEqual(before.entityStates);
 });

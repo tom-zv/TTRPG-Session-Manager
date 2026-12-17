@@ -1,8 +1,10 @@
 import type { DnD5eEncounterState } from "../encounter.js";
 import type { DnD5eEntityState } from "../entity.js";
+import { retainRosterAllocations } from "./roster.js";
+import { hasRoster } from "./rosterReplay.js";
 
 type BoardFields = Pick<DnD5eEncounterState,
-  "phase" | "settings" | "currentRound" | "currentTurn" | "initiativeOrder" | "nextInstanceId" | "secondaryPcIds">;
+  "phase" | "settings" | "currentRound" | "currentTurn" | "initiativeOrder" | "nextInstanceId" | "secondaryPcIds" | "roster">;
 type MemberFields = Omit<DnD5eEntityState, "instanceId" | "templateId">;
 
 // An unrecognized delta needs its own dependency and replay rules before it is safe.
@@ -10,7 +12,7 @@ const boardKeys = new Set<keyof BoardFields>(["settings", "currentRound", "curre
 const memberKeys = new Set<keyof MemberFields>([
   "pcCarryRevision", "exhaustion", "inGrave", "hidden", "displayName", "group", "initiative",
   "maxHp", "currentHp", "tempHp", "isConcentrating", "deathSaveSuccesses", "deathSaveFailures",
-  "reactionUsed", "conditions",
+  "reactionUsed", "conditions", "initiativeEntered",
 ]);
 
 export type CombatChange =
@@ -28,7 +30,7 @@ export interface CombatRestore {
   advanceTurn: boolean;
 }
 
-export type RestoredState = DnD5eEncounterState & { turnGeneration?: number };
+export type RestoredState = DnD5eEncounterState;
 
 // SQL JSON can reorder object keys and omit optional properties with undefined values.
 function sameValue(left: unknown, right: unknown): boolean {
@@ -60,9 +62,17 @@ export function restoreCombat(state: RestoredState, restore: CombatRestore): Res
   for (const changes of restore.steps) {
     for (const change of changes) {
       if (change.scope === "board") {
-        const { nextInstanceId: before, ...previous } = change.before;
-        const { nextInstanceId: after, ...next } = change.after;
+        const { nextInstanceId: before, roster: oldRoster, ...previous } = change.before;
+        const { nextInstanceId: after, roster: newRoster, ...next } = change.after;
         draft.nextInstanceId = Math.max(draft.nextInstanceId, before ?? 0, after ?? 0);
+        if ("roster" in change.before || "roster" in change.after) {
+          if (oldRoster?.version !== 1 || newRoster?.version !== 1 || !hasRoster(draft)) return null;
+          // A redo sees the allocation watermarks retained by undo. All other fields must match.
+          const expected = retainRosterAllocations({ ...draft, roster: undo ? newRoster : oldRoster }, draft);
+          if (!sameValue(draft.roster, expected.roster)) return null;
+          const restored = retainRosterAllocations({ ...draft, roster: undo ? oldRoster : newRoster }, draft);
+          draft.roster = structuredClone(restored.roster);
+        }
         if (!patch<BoardFields>(draft, undo ? next : previous, undo ? previous : next, boardKeys)) return null;
         continue;
       }
