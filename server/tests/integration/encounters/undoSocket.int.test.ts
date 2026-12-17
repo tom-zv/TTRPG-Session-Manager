@@ -1,0 +1,226 @@
+import { afterEach, expect, test, vi } from "vitest";
+import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
+import type { EncounterHistory, HistoryPreview, RewindPreview } from "shared/DTO/encounterHistory.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
+import campaignService from "src/api/campaigns/campaignService.js";
+import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import { dnd5ePool } from "src/db.js";
+import { addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
+import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
+import { asToken, createHttpAgent } from "../../support/http.js";
+import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
+import { closeSocketServers, emitWithAck, startSocketServer, waitForEvent } from "../../support/socket.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+type Client = Awaited<ReturnType<typeof scriptedEncounterClient>>;
+const confirm = (values: HistoryPreview): DnD5eEncounterEvent => ({ type: "history", values });
+const request = (client: Client, ...events: DnD5eEncounterEvent[]) =>
+  encounterRequest(events, { encounterId: client.state.id, baseVersion: client.state.version });
+const submit = (client: Client, payload: unknown) => emitWithAck(client.socket, "encounter:request", payload);
+const refused = { success: false };
+
+async function runningTable() {
+  const http = createHttpAgent();
+  const host = await createGm();
+  const member = await createPlayer();
+  const campaign = await createCampaign(host.user, { members: [member.user] });
+  const id = await encounterService.insertEncounter("dnd5e", {
+    system_id: await encounterService.getSystemId("dnd5e"), campaign_id: campaign.id, name: "Bridge", gm_notes: [],
+  }, host.user);
+  async function combatant(name: string, role: "pc" | "creature") {
+    const response = await asToken(http.post("/api/dnd5e/entities"), host.token)
+      .send({ data: { name, role, hp: 10 }, placement: { campaignIds: null, hidden: false } }).expect(201);
+    return (response.body as { entity: DnD5eEntityDetails }).entity.templateId;
+  }
+  const pc = await combatant("Aria", "pc");
+  await campaignService.addPartyMember(campaign.id, pc);
+  const guard = await combatant("Guard", "creature");
+  const control = (userIds: number[]) => asToken(http.put(`/api/dnd5e/entities/${pc}/controllers`), host.token)
+    .send({ userIds }).expect(200);
+  await control([member.user.id]);
+
+  async function connect() {
+    const server = await startSocketServer();
+    return async (account: typeof host) =>
+      scriptedEncounterClient(await server.connect("/encounter", account.token), id, account.user.username);
+  }
+  const join = await connect();
+  const gm = await join(host);
+  await gm.send([addEntity(pc), addEntity(guard),
+    { type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } },
+    { type: "setTempHp", values: { targetId: 1, tempHp: 2 } }, { type: "startCombat", values: {} }]);
+  const player = await join(member);
+  const path = `/api/dnd5e/encounters/${id}`;
+  const stored = () => snapshots.getSnapshot(id);
+  const journal = async () => actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool);
+  const stats = async () => (await asToken(http.get(path + "/stats"), host.token).expect(200)).body as EncounterCombatStats;
+  const history = async (account = host) =>
+    (await asToken(http.get(path + "/history"), account.token).expect(200)).body as EncounterHistory;
+  async function correction(account = host, version = 2) {
+    const entry = (await history(account)).entries.find(row => row.version === version);
+    if (!entry?.correction?.ok) throw new Error(`No correction for version ${version}`);
+    return entry.correction.preview;
+  }
+  async function converged(version: number) {
+    await Promise.all([gm.waitForVersion(version), player.waitForVersion(version)]);
+    expect(gm.state).toEqual(player.state);
+    expect(await stored()).toEqual(gm.state);
+  }
+  return { http, host, member, campaign, pc, gm, player, path, connect, combatant, control,
+    stored, journal, stats, history, correction, converged };
+}
+
+test("A lethal hit reverses once on both boards, survives a retry and redoes the same kill after restart", async () => {
+  const { gm, player, member, converged, stats, journal, correction, stored, connect } = await runningTable();
+  await player.send(damage(1, 14));
+  await converged(2);
+  const dead = player.state;
+  expect(dead.entityStates[1]).toMatchObject({ currentHp: 0, tempHp: 0, inGrave: true });
+  const hit = await stats();
+  expect(hit.events).toMatchObject([{ tempHpAbsorbed: 2, effectiveAmount: 10, overkillAmount: 2, causedKill: true }]);
+  const preview = await correction(member);
+  const undo = request(player, confirm(preview));
+  const before = await journal();
+  const append = actionModel.append;
+  vi.spyOn(actionModel, "append").mockImplementationOnce(async (...args) => {
+    await append(...args);
+    throw new Error("Failed after writing reversal links");
+  });
+  const broadcasts: EncounterOperation[] = [];
+  gm.socket.on("encounter:operation", op => broadcasts.push(op));
+  expect(await submit(player, undo)).toMatchObject({ success: false, error: "Failed after writing reversal links" });
+  expect(await stored()).toEqual(dead);
+  expect(await journal()).toEqual(before);
+  expect(await stats()).toEqual(hit);
+
+  expect(await submit(player, undo)).toEqual({ success: true });
+  await converged(3);
+  expect(broadcasts).toMatchObject([{ version: 3, appliedEvents: [{ type: "restoreCombat" }] }]);
+  expect(JSON.stringify(broadcasts)).not.toContain(preview.anchorOperationId);
+  expect(player.state.entityStates[1]).toMatchObject({ currentHp: 10, tempHp: 2, inGrave: false });
+  expect(player.state.initiativeOrder).toEqual([0, 1]);
+  expect((await stats()).events).toEqual([]);
+  const rows = await journal();
+  expect(rows[1]).toMatchObject({ isEffective: false, lastReversalId: broadcasts[0].operationId });
+  expect(rows[2]).toMatchObject({ actorUserId: member.user.id, reversal: { kind: "undo", targets: preview.targets } });
+  player.socket.disconnect();
+  await player.reconnect();
+  expect(player.state).toEqual(gm.state);
+  expect(await submit(player, undo)).toEqual({ success: true });
+  expect(await submit(player, request(player, confirm(preview)))).toMatchObject(refused);
+  expect(player.applied).toEqual([2, 3]);
+  expect(gm.applied).toEqual([1, 2, 3]);
+
+  await closeSocketServers();
+  const fresh = await (await connect())(member);
+  expect(fresh.state).toEqual(gm.state);
+  expect(await submit(fresh, undo)).toMatchObject(refused);
+  const redo = await correction(member);
+  expect(redo.kind).toBe("redo");
+  await fresh.send(confirm(redo));
+  await fresh.waitForVersion(4);
+  expect(fresh.state.entityStates).toEqual(dead.entityStates);
+  expect(fresh.state.initiativeOrder).toEqual(dead.initiativeOrder);
+  expect(await stored()).toEqual(fresh.state);
+  expect((await journal()).map(row => row.version)).toEqual([1, 2, 3, 4]);
+  expect(await stats()).toEqual(hit);
+});
+
+test("Only a complete GM rewind applies, with no client patches or accompanying commands", async () => {
+  const { gm, player, path, http, host, pc, campaign, correction, stored, journal, converged } = await runningTable();
+  await gm.send(damage(0, 3));
+  const first = await correction();
+  expect(await submit(player, request(player, confirm(first)))).toMatchObject(refused);
+  await gm.send({ type: "nextTurn", values: {} });
+  await converged(3);
+  const response = await asToken(http.get(`${path}/history/${first.anchorOperationId}/rewind-preview`), host.token).expect(200);
+  const result = response.body as RewindPreview;
+  if (!result.ok) throw new Error(result.reason);
+  const { preview } = result;
+  expect(preview.targets).toHaveLength(2);
+  const original = await journal();
+  expect(await submit(player, request(player, confirm(preview)))).toMatchObject(refused);
+  const forged = { type: "restoreCombat", values: { direction: "before", advanceTurn: true, steps: [] } } as const;
+  for (const requestedEvents of [
+    [forged], [{ type: "history", values: { ...preview, restore: forged.values } }],
+    [damage(0, 1), confirm(preview)], [confirm(preview), confirm(preview)],
+    [confirm({ ...preview, targets: preview.targets.slice(0, 1) })],
+    [confirm({ ...preview, targets: [...preview.targets].reverse() })],
+  ]) {
+    expect(await submit(gm, { ...request(gm), requestedEvents })).toMatchObject(refused);
+  }
+  expect(await stored()).toEqual(gm.state);
+  expect(await journal()).toEqual(original);
+  expect(await emitWithAck(player.socket, PcSheetSocketEvents.WATCH, {
+    watchId: "aria", campaignId: campaign.id, entityId: pc,
+  })).toEqual({ success: true });
+  const changed = waitForEvent(player.socket, PcSheetSocketEvents.CHANGED);
+  await gm.send(confirm(preview));
+  expect(await changed).toEqual([{ reason: "live-vitals" }]);
+  await converged(4);
+  expect(gm.state.currentTurn).toBe(0);
+  expect(gm.state.entityStates[0].currentHp).toBe(10);
+  const redo = await correction();
+  expect(await submit(gm, request(gm, confirm({ ...redo, targets: preview.targets })))).toMatchObject(refused);
+  await gm.send(confirm(redo));
+  await converged(5);
+  expect(gm.state.currentTurn).toBe(1);
+  expect(gm.state.entityStates[0].currentHp).toBe(7);
+});
+
+test("Lost control and a hidden blocker refuse a player's real preview without disclosing the blocker", async () => {
+  const { gm, player, member, control, combatant, correction, history, converged, journal } = await runningTable();
+  await player.send(damage(1, 4));
+  const preview = await correction(member);
+  await control([]);
+  expect(await submit(player, request(player, confirm(preview)))).toMatchObject(refused);
+  await control([member.user.id]);
+  await gm.send([addEntity(await combatant("Mimic", "creature")), { type: "setHidden", values: { targetId: 2, hidden: true } }]);
+  await gm.send({ type: "damage", values: { targetId: 1, amount: 2, source: { kind: "combatant", instanceId: 2 } } });
+  await converged(4);
+  const secret = (await history()).entries[0];
+  const page = await history(member);
+  expect(page.entries[0].correction).toEqual({ ok: false, reason: "unavailable" });
+  const error = waitForEvent(player.socket, "error");
+  const ack = await submit(player, request(player, confirm({ ...preview, version: page.version })));
+  expect(ack).toMatchObject(refused);
+  const received = JSON.stringify([page, ack, await error]);
+  expect(received).not.toContain(secret.operationId);
+  expect(received).not.toContain("Mimic");
+  expect(await journal()).toHaveLength(4);
+});
+
+test("A queued heal wins over a stale undo and a released PC keeps their independent sheet edit", async () => {
+  const { gm, player, host, http, pc, campaign, converged, correction, stored } = await runningTable();
+  await gm.send(damage(0, 5));
+  const preview = await correction();
+  // Send both without waiting for an acknowledgement. Socket order puts the heal first.
+  const [, ack] = await Promise.all([
+    gm.send({ type: "heal", values: { targetId: 0, amount: 2 } }),
+    submit(gm, request(gm, confirm(preview))),
+  ]);
+  expect(ack).toMatchObject(refused);
+  await converged(3);
+  expect(player.state.entityStates[0].currentHp).toBe(7);
+  const undoHeal = await correction(host, 3);
+  await gm.send(removeEntity(0));
+  const sheet = `/api/dnd5e/entities/${pc}/pc-sheet`;
+  const query = `?campaignId=${campaign.id}`;
+  const read = async () => (await asToken(http.get(sheet + query), host.token).expect(200)).body as PcSheet;
+  const released = await read();
+  expect(released.vitals.currentHp).toBe(7);
+  await asToken(http.post(sheet + "/commands" + query), host.token)
+    .send({ kind: "setHp", hp: 4, expected: released.revisions }).expect(200);
+  await gm.send(addEntity(pc));
+  await converged(5);
+  expect(await submit(gm, request(gm, confirm({ ...undoHeal, version: 5 })))).toMatchObject(refused);
+  expect((await stored())?.entityStates.at(-1)).toMatchObject({ instanceId: 2, currentHp: 4 });
+  expect((await read()).vitals.currentHp).toBe(4);
+});
