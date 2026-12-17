@@ -839,6 +839,20 @@ test("a feature a class lists at several levels is listed at each, each its own 
   errors.mockRestore();
 });
 
+test("Custom Lineage shows just the feat prompt while restricted feats still list their family", () => {
+  const detail: PcCatalogOptionDetail = {
+    id: 90, name: "Custom Lineage", kind: "species", origin: "imported", source: "TCE",
+    metadata: {}, sections: [], references: [],
+    choices: [
+      { kind: "feat", key: "custom-lineage-feat", label: "Choose a feat", count: 1, filter: { families: [] } },
+      { kind: "feat", key: "origin-feat", label: "Choose a feat", count: 1, filter: { families: ["O"] } },
+    ],
+  };
+  renderWithProviders(<OptionPreview detail={detail} />);
+  const rows = within(screen.getByRole("region", { name: "Choices" })).getAllByRole("listitem");
+  expect(rows.map(row => row.textContent)).toEqual(["Choose a feat", "Choose a feat: Choose 1 from Origin feat"]);
+});
+
 describe("exclusive packages in the option preview", () => {
   const patron = (hidden: string[] = []): PcCatalogOptionDetail => ({
     id: 90, name: "Patron", kind: "background", origin: "homebrew", source: "IRONVALE", sections: [], references: [],
