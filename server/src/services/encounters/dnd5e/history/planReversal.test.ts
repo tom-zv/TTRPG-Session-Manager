@@ -1,0 +1,259 @@
+import { expect, test } from "vitest";
+import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
+import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { addEntity, combatProfile, damage, encounterEntity, encounterState, removeEntity } from "../../../../../tests/fixtures/encounters.js";
+import type { ActionRecord, ActionReversal, PcAuthorityFact } from "./actionRecord.js";
+import { deriveAction } from "./deriveAction.js";
+import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
+
+const next = { type: "nextTurn", values: {} } satisfies DnD5eEncounterEvent;
+const player = { isGm: false, userId: 7, isCurrentMember: true };
+const binding: PcAuthorityFact = {
+  kind: "bound", entityId: 100, encounterId: 12, instanceId: 0, bindingGeneration: "run:12:0",
+};
+
+function table() {
+  const history: ActionRecord[] = [];
+  const profilesByTemplateId = new Map([
+    [100, combatProfile(100, { role: "pc", controllerUserIds: [7] })], [101, combatProfile(101)],
+  ]);
+  const context: ReversalContext = {
+    runId: "run", encounterId: 12, state: encounterState(), history, bindings: [binding],
+    viewer: { userId: 1, isGm: true, isCurrentMember: true }, profilesByTemplateId,
+  };
+  function record(...appliedEvents: DnD5eEncounterEvent[]) {
+    const { state, runId, encounterId, viewer } = context;
+    const { action } = deriveAction(state, {
+      appliedEvents, version: state.version + 1, operationId: crypto.randomUUID(), encounterId, createdAt: new Date().toISOString(),
+    }, { recordedBy: viewer, profilesByTemplateId, campaignId: 1 });
+    for (const event of appliedEvents) DnD5eEventProcessor.applyEvent(state, event);
+    state.version++;
+    const row: ActionRecord = { ...action, runId, pcAuthority: [], isEffective: true, lastReversalId: null };
+    history.push(row);
+    return row;
+  }
+  function preview(kind: ActionReversal["kind"], action: ActionRecord) {
+    const result = previewReversal(context, kind, action.operationId);
+    if (!result.ok) throw new Error(result.reason);
+    return result.preview;
+  }
+  // Model the storage contract only after the planner and shared replay both succeed.
+  function commit(expected: ReturnType<typeof preview>) {
+    const plan = planReversal(context, expected);
+    if (!plan.ok) throw new Error(plan.reason);
+    const restored = restoreCombat(context.state, plan.restore);
+    if (!restored) throw new Error("Replay failed");
+    context.state = restored;
+    const { kind, targets } = plan.preview;
+    const operationId = crypto.randomUUID();
+    for (const row of history) {
+      if (!targets.some(target => target.operationId === row.operationId)) continue;
+      row.lastReversalId = operationId;
+      row.isEffective = kind === "redo";
+    }
+    history.push({
+      ...history[0], version: ++restored.version, operationId, kind, appliedEvents: [], changes: [],
+      isEffective: true, lastReversalId: null, reversal: { kind, targets },
+    });
+    return plan.statistics;
+  }
+  return { context, record, preview, commit, profilesByTemplateId };
+}
+
+test("A lethal hit and its burial undo together under an unrelated Bless and redo exactly once", () => {
+  const { context, record, preview, commit } = table();
+  context.state.entityStates[1].tempHp = 2;
+  const hit = record(damage(1, 14), { type: "moveToGrave", values: { targetId: 1 } });
+  const conditions = [{ name: "Bless", startedOnRound: null, duration: null }];
+  record({ type: "setConditions", values: { targetId: 0, conditions } });
+  const board = structuredClone(context.state);
+  const undo = preview("undo", hit);
+  expect(context.state).toEqual(board);
+  expect(commit(undo)).toEqual([{ encounterId: 12, operationVersion: 1, isEffective: false }]);
+  expect(context.state.initiativeOrder).toEqual([0, 1]);
+  expect(context.state.entityStates[1]).toMatchObject({ tempHp: 2, currentHp: 10, inGrave: false });
+  expect(context.state.entityStates[0].conditions).toEqual(conditions);
+  const redo = preview("redo", hit);
+  expect(commit(redo)).toEqual([{ encounterId: 12, operationVersion: 1, isEffective: true }]);
+  expect(context.state.entityStates).toEqual(board.entityStates);
+  expect(context.state.initiativeOrder).toEqual([0]);
+  expect(planReversal(context, redo)).toMatchObject({ ok: false, reason: "stale" });
+  expect(planReversal(context, { ...undo, version: context.state.version })).toMatchObject({ ok: false, reason: "stale" });
+});
+
+test("The first dependent heal blocks even after HP cycles back, and a capped heal blocks with no delta", () => {
+  const { context, record } = table();
+  const hit = record(damage(0, 2));
+  record(damage(1, 3));
+  const heal = record({ type: "heal", values: { targetId: 0, amount: 2 } });
+  const capped = record({ type: "heal", values: { targetId: 0, amount: 1 } });
+  expect(capped.changes).toEqual([]);
+  record(damage(0, 2));
+  for (const [action, blocker] of [[hit, heal], [heal, capped]]) {
+    expect(previewReversal(context, "undo", action.operationId)).toEqual({
+      ok: false, reason: "dependency", blockerId: blocker.operationId,
+    });
+  }
+});
+
+test("A rewind binds every live target in order and invalidates old turns, stale or partial previews cannot apply", () => {
+  const { context, record, preview, commit } = table();
+  const hit = record(damage(0, 2));
+  const turn = record(next);
+  const old = preview("rewind", hit);
+  const heal = record({ type: "heal", values: { targetId: 0, amount: 1 } });
+  expect(planReversal(context, old).ok).toBe(false);
+  const rewind = preview("rewind", hit);
+  expect(rewind.targets.map(t => t.operationId)).toEqual([hit.operationId, turn.operationId, heal.operationId]);
+  expect(planReversal(context, { ...rewind, targets: rewind.targets.slice(0, 2) }).ok).toBe(false);
+  expect(planReversal(context, { ...rewind, targets: rewind.targets.slice(1) }).ok).toBe(false);
+  expect(planReversal(context, { ...rewind, runId: "old" }).ok).toBe(false);
+  commit(rewind);
+  expect(context.state).toMatchObject({ currentTurn: 0, turnGeneration: 1 });
+  expect(context.state.entityStates[0].currentHp).toBe(10);
+  const redo = preview("redo", hit);
+  expect(commit(redo).map(row => row.operationVersion)).toEqual([1, 2, 3]);
+  expect(context.state).toMatchObject({ currentTurn: 1, turnGeneration: 2 });
+  expect(context.state.entityStates[0].currentHp).toBe(9);
+});
+
+test("A saved capped heal cannot come back while its earlier writer is undone", () => {
+  const { context, record, preview, commit } = table();
+  const hit = record(damage(0, 1));
+  const heal = record({ type: "heal", values: { targetId: 0, amount: 2 } });
+  const capped = record({ type: "heal", values: { targetId: 0, amount: 1 } });
+  commit(preview("undo", capped));
+  commit(preview("undo", heal));
+  commit(preview("undo", hit));
+  expect(previewReversal(context, "redo", capped.operationId)).toMatchObject({ ok: false, reason: "dependency" });
+  commit(preview("redo", hit));
+  commit(preview("redo", heal));
+  commit(preview("redo", capped));
+  expect(context.state.entityStates[0].currentHp).toBe(10);
+});
+
+test("Replacement elsewhere invalidates an unchanged preview, and release blocks rewind even after re-add", () => {
+  const { context, record, preview } = table();
+  const unrelated = record(damage(1, 1));
+  const hit = record(damage(0, 1));
+  hit.pcAuthority = [binding];
+  const undo = preview("undo", hit);
+  context.bindings = [{ ...binding, encounterId: 20 }];
+  expect(planReversal(context, undo)).toMatchObject({ ok: false, reason: "handoff" });
+  const release = record(removeEntity(0));
+  release.pcAuthority = [{ ...binding, kind: "release" }];
+  const claim = record(addEntity(100));
+  const newBinding = { ...binding, instanceId: 2, bindingGeneration: "run:12:2" };
+  claim.pcAuthority = [{ ...newBinding, kind: "claim" }];
+  context.bindings = [newBinding];
+  expect(previewReversal(context, "undo", hit.operationId)).toMatchObject({ ok: false, reason: "handoff" });
+  expect(previewReversal(context, "rewind", release.operationId)).toMatchObject({ ok: false, reason: "handoff" });
+  expect(previewReversal(context, "undo", unrelated.operationId).ok).toBe(true);
+});
+
+test("Only the original player with live membership and control can correct their own command", () => {
+  const { context, record, preview, profilesByTemplateId } = table();
+  context.viewer = player;
+  const hit = record(damage(1, 2));
+  const undo = preview("undo", hit);
+  expect(previewReversal(context, "rewind", hit.operationId).ok).toBe(false);
+  context.viewer = { ...player, userId: 8 };
+  expect(planReversal(context, undo).ok).toBe(false);
+  context.viewer = { ...player, isCurrentMember: false };
+  expect(planReversal(context, undo).ok).toBe(false);
+  context.viewer = player;
+  profilesByTemplateId.set(100, combatProfile(100));
+  expect(planReversal(context, undo)).toMatchObject({ ok: false, reason: "forbidden" });
+});
+
+test("A player needs the original turn actor and cannot reverse an older turn", () => {
+  const { context, record, preview, profilesByTemplateId } = table();
+  context.viewer = player;
+  const turn = record(next);
+  const undo = preview("undo", turn);
+  profilesByTemplateId.set(100, combatProfile(100));
+  expect(planReversal(context, undo).ok).toBe(false);
+  profilesByTemplateId.set(100, combatProfile(100, { controllerUserIds: [7] }));
+  record(next);
+  expect(previewReversal(context, "undo", turn.operationId)).toMatchObject({ ok: false, reason: "dependency" });
+});
+
+test("A lifecycle event anywhere in a batch is a barrier even when combat returns to running", () => {
+  const { context, record } = table();
+  const hit = record(damage(1, 1));
+  const reset = record(damage(1, 1), { type: "resetEncounter", values: {} }, { type: "startCombat", values: {} });
+  for (const row of [hit, reset]) expect(previewReversal(context, "undo", row.operationId).ok).toBe(false);
+  const last = record(damage(0, 1));
+  record({ type: "endCombat", values: {} });
+  expect(previewReversal(context, "undo", last.operationId)).toMatchObject({ ok: false, reason: "boundary" });
+});
+
+test("Restoring a removed member preserves unsorted roster order and does not allocate another ID", () => {
+  const { context, record, preview, commit } = table();
+  context.state = encounterState([encounterEntity(5), encounterEntity(2), encounterEntity(3)]);
+  const before = structuredClone(context.state);
+  const remove = record(removeEntity(2), removeEntity(5));
+  commit(preview("undo", remove));
+  expect(context.state.entityStates).toEqual(before.entityStates);
+  expect(context.state.nextInstanceId).toBe(6);
+});
+
+test("A timed condition reads the turn and cannot be redone after the clock moves on", () => {
+  const { context, record, preview, commit } = table();
+  const turn = record(next);
+  const effect = record({
+    type: "setConditions", values: { targetId: 0, conditions: [{ name: "Bless", duration: 2, startedOnRound: null }] },
+  });
+  expect(previewReversal(context, "undo", turn.operationId)).toMatchObject({
+    ok: false, reason: "dependency", blockerId: effect.operationId,
+  });
+  commit(preview("undo", effect));
+  const advanced = record(next);
+  expect(previewReversal(context, "redo", effect.operationId)).toMatchObject({
+    ok: false, reason: "dependency", blockerId: advanced.operationId,
+  });
+});
+
+test("An undo keeps allocated IDs spent and redo restores the original numbered copy", () => {
+  const { context, record, preview, commit } = table();
+  delete context.state.entityStates[1].displayName;
+  const add = record(addEntity(101));
+  const members = structuredClone(context.state.entityStates);
+  commit(preview("undo", add));
+  expect(context.state.entityStates[1]).not.toHaveProperty("displayName");
+  expect(context.state.nextInstanceId).toBe(3);
+  commit(preview("redo", add));
+  expect(context.state.entityStates).toEqual(members);
+  expect(context.state.nextInstanceId).toBe(3);
+});
+
+test("A broken reversal link or mismatched current value cannot authorize a correction", () => {
+  const { context, record, preview, commit } = table();
+  const hit = record(damage(0, 1));
+  const undo = preview("undo", hit);
+  context.state.entityStates[0].currentHp = 6;
+  expect(planReversal(context, undo)).toMatchObject({ ok: false, reason: "mismatch" });
+  context.state.entityStates[0].currentHp = 9;
+  commit(undo);
+  hit.lastReversalId = null;
+  expect(previewReversal(context, "redo", hit.operationId)).toMatchObject({ ok: false, reason: "stale" });
+});
+
+test("Control of an actor buried by the first hit cannot authorize a later hit after another grant is revoked", () => {
+  const { context, record, preview, profilesByTemplateId } = table();
+  context.viewer = player;
+  profilesByTemplateId.set(101, combatProfile(101, { controllerUserIds: [7] }));
+  const batch = record(damage(1, 10), { type: "moveToGrave", values: { targetId: 1 } }, damage(0, 1));
+  const undo = preview("undo", batch);
+  profilesByTemplateId.set(100, combatProfile(100, { role: "pc" }));
+  expect(planReversal(context, undo)).toMatchObject({ ok: false, reason: "forbidden" });
+});
+
+test("A player can correct a batch that reaches zero before setting death saves", () => {
+  const { context, record, preview, commit } = table();
+  context.viewer = player;
+  const batch = record(damage(0, 10), { type: "setDeathSaves", values: { targetId: 0, successes: 1, failures: 0 } });
+  commit(preview("undo", batch));
+  expect(context.state.entityStates[0]).toMatchObject({ currentHp: 10, deathSaveSuccesses: 0 });
+});

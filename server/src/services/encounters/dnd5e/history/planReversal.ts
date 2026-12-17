@@ -1,0 +1,165 @@
+import { isDeepStrictEqual } from "node:util";
+import { restoreCombat, type CombatRestore, type RestoredState } from "shared/domain/encounters/dnd5e/combat/restore.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
+import { controlsEntity, hpDisplayFor, isInPlay } from "shared/domain/encounters/dnd5e/view.js";
+import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
+import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.js";
+import { authorizeDnD5eEvent } from "../dnd5eEventAuth.js";
+import type { ActionRecord, ActionReversal, ActionRun, PcAuthorityFact } from "./actionRecord.js";
+import { firstBlocker, indexHistory } from "./dependencyGraph.js";
+
+export interface ReversalContext extends ActionRun {
+  state: RestoredState;
+  /** Complete run in ascending order, including reversal rows. */
+  history: readonly ActionRecord[];
+  viewer: { userId: number; isGm: boolean; isCurrentMember: boolean };
+  profilesByTemplateId: ReadonlyMap<number, EntityCombatProfile>;
+  /** Current binding facts from the sheet, never inferred from the action log. */
+  bindings: readonly PcAuthorityFact[];
+}
+
+export interface ReversalPreview extends ActionRun, ActionReversal {
+  version: number;
+  /** Keep the selected action separate so dropping the first suffix entry is detectable. */
+  anchorOperationId: string;
+}
+
+type Refusal = {
+  ok: false;
+  reason: "stale" | "forbidden" | "boundary" | "handoff" | "dependency" | "mismatch";
+  /** Server only. Project through the viewer's history filter before explaining. */
+  blockerId?: string;
+};
+
+function refuse(reason: Refusal["reason"], action?: ActionRecord): Refusal {
+  return action ? { ok: false, reason, blockerId: action.operationId } : { ok: false, reason };
+}
+
+const reversible = new Set<DnD5eEncounterEvent["type"]>([
+  "damage", "heal", "setCurrentHp", "setHp", "setTempHp", "setDeathSaves", "setConditions",
+  "moveToGrave", "restoreFromGrave", "setInitiative", "nextTurn", "setHidden", "updateEncounterSettings",
+  "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc",
+]);
+
+function boundary(action: ActionRecord) {
+  return !action.appliedEvents.length || !action.writeKeys.length ||
+    action.appliedEvents.some(event => !reversible.has(event.type)) ||
+    action.changes.some(change => change.scope === "board" && ("phase" in change.before || "phase" in change.after));
+}
+
+function bindingUnchanged(action: ActionRecord, bindings: readonly PcAuthorityFact[]) {
+  // Undoing a claim would itself release a linked copy. Never replay that claim.
+  return action.pcAuthority.every(fact => fact.kind === "bound" && fact.encounterId === action.encounterId &&
+    !fact.bindingGeneration.startsWith("legacy:") &&
+    bindings.some(current => current.kind === "bound" && current.entityId === fact.entityId &&
+      current.encounterId === fact.encounterId && current.instanceId === fact.instanceId &&
+      current.bindingGeneration === fact.bindingGeneration));
+}
+
+function playerAllowed(context: ReversalContext, action: ActionRecord, before: RestoredState) {
+  const { viewer, profilesByTemplateId } = context;
+  if (action.source !== "player" || action.actorUserId !== viewer.userId) return false;
+  let board = before;
+  const entity = (id: number) => board.entityStates.find(row => row.instanceId === id);
+  const profile = (id: number) => {
+    const row = entity(id);
+    return row && profilesByTemplateId.get(row.templateId);
+  };
+  const controls = (id: number) => {
+    const current = profile(id);
+    return !!current && controlsEntity(viewer, current);
+  };
+  const hpDisplay = (id: number) => {
+    const current = profile(id);
+    return current ? hpDisplayFor(viewer, current, before.settings) : "hidden";
+  };
+
+  // Check intentions against the would-be pre-action board with today's grants.
+  // A generated burial belongs to its hit, never to a separate player command.
+  for (const [index, event] of action.appliedEvents.entries()) {
+    const preceding = action.appliedEvents[index - 1];
+    if (event.type === "moveToGrave" && (preceding?.type === "damage" || preceding?.type === "setCurrentHp") &&
+        preceding.values.targetId === event.values.targetId) {
+      // Later commands need a controller who is still in play at that step.
+      board = { ...board, entityStates: board.entityStates.map(row =>
+        row.instanceId === event.values.targetId ? { ...row, inGrave: true } : row) };
+      continue;
+    }
+    if (event.type === "nextTurn") {
+      const actor = entity(before.initiativeOrder[before.currentTurn]);
+      if (action.appliedEvents.length !== 1 || !actor || !isInPlay(actor) || !controls(actor.instanceId)) return false;
+      continue;
+    }
+    if (event.type === "setDeathSaves") {
+      const target = profile(event.values.targetId);
+      // The executor verified zero HP at this step, which can follow damage in
+      // the same batch. Vitals dependencies protect it. Recheck today's role.
+      if (!target || !usesDeathSaves(target)) return false;
+    }
+    try {
+      authorizeDnD5eEvent({ state: board, isGm: false, controls, hpDisplay }, event);
+    } catch (error) {
+      if (error instanceof EncounterAuthorizationError) return false;
+      throw error;
+    }
+  }
+  return true;
+}
+
+function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operationId: string) {
+  const { state, history, viewer, encounterId, runId } = context;
+  if (state.phase !== "running" || !["undo", "redo", "rewind"].includes(kind)) return refuse("boundary");
+  if (!viewer.isGm && (!viewer.isCurrentMember || kind === "rewind")) return refuse("forbidden");
+  const index = indexHistory(context, state.version, history);
+  const first = index?.get(operationId);
+  const redo = kind === "redo";
+  if (state.id !== encounterId || !index || !first || first.reversal || first.isEffective === redo) return refuse("stale");
+
+  const suffix = history.filter(action => action.version >= first.version && !action.reversal && action.isEffective);
+  let targets = kind === "rewind" ? suffix : [first];
+  if (redo) {
+    const reversal = first.lastReversalId && index.get(first.lastReversalId)?.reversal;
+    if (!reversal) return refuse("stale");
+    // A rewound suffix is redone as one unit, in original chronological order.
+    targets = history.filter(action => action.lastReversalId === first.lastReversalId);
+    if (targets.length !== reversal.targets.length) return refuse("stale");
+    if (targets.length > 1 && !viewer.isGm) return refuse("forbidden");
+  }
+  const barrier = targets.find(boundary) ?? suffix.find(boundary);
+  if (barrier) return refuse("boundary", barrier);
+  const handoff = targets.find(action => !bindingUnchanged(action, context.bindings));
+  if (handoff) return refuse("handoff", handoff);
+  const blocker = firstBlocker(history, targets, redo);
+  if (blocker) return refuse("dependency", blocker);
+
+  const restore: CombatRestore = {
+    direction: redo ? "after" : "before",
+    steps: (redo ? targets : [...targets].reverse()).map(action => action.changes),
+    advanceTurn: targets.some(action => action.writeKeys.includes("turn") || action.writeKeys.includes("initiativeOrder")),
+  };
+  const restored = restoreCombat(state, restore);
+  if (!restored) return refuse("mismatch");
+  if (!viewer.isGm && !playerAllowed(context, first, redo ? state : restored)) return refuse("forbidden");
+  const preview: ReversalPreview = {
+    encounterId, runId, version: state.version, kind, anchorOperationId: operationId,
+    targets: targets.map(action => ({ operationId: action.operationId, expectedLastReversalId: action.lastReversalId })),
+  };
+  const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
+  return { ok: true as const, preview, restore, statistics };
+}
+
+/** Read-only eligibility and suffix preview. Never return restore slices to a history reader. */
+export function previewReversal(context: ReversalContext, kind: ActionReversal["kind"], operationId: string) {
+  const result = evaluate(context, kind, operationId);
+  return result.ok ? { ok: true as const, preview: result.preview } : result;
+}
+
+/** Recompute under the write locks. Never accept a patch or a partial suffix from the requester. */
+export function planReversal(context: ReversalContext, expected: ReversalPreview) {
+  if (!expected.targets.length || expected.runId !== context.runId || expected.version !== context.state.version ||
+      expected.encounterId !== context.encounterId) return refuse("stale");
+  const result = evaluate(context, expected.kind, expected.anchorOperationId);
+  if (!result.ok) return result;
+  return isDeepStrictEqual(result.preview, expected) ? result : refuse("stale");
+}

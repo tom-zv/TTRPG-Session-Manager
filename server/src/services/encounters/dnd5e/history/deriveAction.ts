@@ -33,11 +33,15 @@ function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState)
   const board = changedFields(previous, next, ["id", "system", "version", "entityStates"]);
   if (board) changes.push({ scope: "board", ...board });
   const remaining = new Map(next.entityStates.map(entity => [entity.instanceId, entity]));
-  for (const before of previous.entityStates) {
+  for (const [index, before] of previous.entityStates.entries()) {
     const { instanceId } = before;
     const after = remaining.get(instanceId);
     remaining.delete(instanceId);
-    const fields = after ? changedFields(before, after) : { before, after: null };
+    if (!after) {
+      changes.push({ scope: "entity", instanceId, before, after: null, index });
+      continue;
+    }
+    const fields = changedFields(before, after);
     if (fields) changes.push({ scope: "entity", instanceId, ...fields });
   }
   for (const [instanceId, after] of remaining) changes.push({ scope: "entity", instanceId, before: null, after });

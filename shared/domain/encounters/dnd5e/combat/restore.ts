@@ -1,0 +1,91 @@
+import type { DnD5eEncounterState } from "../encounter.js";
+import type { DnD5eEntityState } from "../entity.js";
+
+type BoardFields = Pick<DnD5eEncounterState,
+  "phase" | "settings" | "currentRound" | "currentTurn" | "initiativeOrder" | "nextInstanceId" | "secondaryPcIds">;
+type MemberFields = Omit<DnD5eEntityState, "instanceId" | "templateId">;
+
+// An unrecognized delta needs its own dependency and replay rules before it is safe.
+const boardKeys = new Set<keyof BoardFields>(["settings", "currentRound", "currentTurn", "initiativeOrder", "secondaryPcIds"]);
+const memberKeys = new Set<keyof MemberFields>([
+  "pcCarryRevision", "exhaustion", "inGrave", "hidden", "displayName", "group", "initiative",
+  "maxHp", "currentHp", "tempHp", "isConcentrating", "deathSaveSuccesses", "deathSaveFailures",
+  "reactionUsed", "conditions",
+]);
+
+export type CombatChange =
+  | { scope: "board"; before: Partial<BoardFields>; after: Partial<BoardFields> }
+  | { scope: "entity"; instanceId: number } & (
+      | { before: Partial<MemberFields>; after: Partial<MemberFields> }
+      | { before: DnD5eEntityState; after: null; index: number }
+      | { before: null; after: DnD5eEntityState }
+    );
+
+export interface CombatRestore {
+  direction: "before" | "after";
+  /** Ordered for application, newest first for undo and oldest first for redo. */
+  steps: CombatChange[][];
+  advanceTurn: boolean;
+}
+
+export type RestoredState = DnD5eEncounterState & { turnGeneration?: number };
+
+// SQL JSON can reorder object keys and omit optional properties with undefined values.
+function sameValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object" ||
+      Array.isArray(left) !== Array.isArray(right)) return false;
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  for (const key of keys) {
+    if (!sameValue(Reflect.get(left, key), Reflect.get(right, key))) return false;
+  }
+  return true;
+}
+
+function patch<T extends object>(current: T, from: Partial<T>, to: Partial<T>, allowed: ReadonlySet<keyof T>) {
+  const keys = new Set([...Object.keys(from), ...Object.keys(to)] as (keyof T)[]);
+  for (const key of keys) {
+    if (!allowed.has(key) || !sameValue(current[key], from[key])) return false;
+    if (to[key] === undefined) delete current[key];
+    else current[key] = structuredClone(to[key]);
+  }
+  return true;
+}
+
+/** Apply only server-approved slices, without running the original event handlers.
+ * A stale field anywhere rejects the entire restore and leaves the input untouched. */
+export function restoreCombat(state: RestoredState, restore: CombatRestore): RestoredState | null {
+  const draft = structuredClone(state);
+  const undo = restore.direction === "before";
+  for (const changes of restore.steps) {
+    for (const change of changes) {
+      if (change.scope === "board") {
+        const { nextInstanceId: before, ...previous } = change.before;
+        const { nextInstanceId: after, ...next } = change.after;
+        draft.nextInstanceId = Math.max(draft.nextInstanceId, before ?? 0, after ?? 0);
+        if (!patch<BoardFields>(draft, undo ? next : previous, undo ? previous : next, boardKeys)) return null;
+        continue;
+      }
+      const index = draft.entityStates.findIndex(entity => entity.instanceId === change.instanceId);
+      const entity = draft.entityStates[index];
+      if (change.before && change.after) {
+        if (!entity || !patch<MemberFields>(entity, undo ? change.after : change.before,
+          undo ? change.before : change.after, memberKeys)) return null;
+        continue;
+      }
+      const member = change.before ?? change.after;
+      if (!member || member.instanceId !== change.instanceId) return null;
+      if (undo ? change.before : change.after) {
+        const position = change.after === null ? change.index : draft.entityStates.length;
+        if (entity || !Number.isInteger(position) || position < 0 || position > draft.entityStates.length) return null;
+        draft.entityStates.splice(position, 0, structuredClone(member));
+        draft.nextInstanceId = Math.max(draft.nextInstanceId, member.instanceId + 1);
+      } else {
+        if (!sameValue(entity, member)) return null;
+        draft.entityStates.splice(index, 1);
+      }
+    }
+  }
+  if (restore.advanceTurn) draft.turnGeneration = (draft.turnGeneration ?? 0) + 1;
+  return draft;
+}

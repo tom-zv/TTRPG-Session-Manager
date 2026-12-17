@@ -1,5 +1,6 @@
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { CombatChange } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 
 export interface ActionRun {
@@ -16,12 +17,8 @@ export interface ActionParticipant {
   hidden: boolean;
 }
 
-type BoardFields = Omit<DnD5eEncounterState, "id" | "system" | "version" | "entityStates">;
-
 /** Only touched fields. A missing instance on one side denotes addition or removal. */
-export type ActionChange =
-  | { scope: "board"; before: Partial<BoardFields>; after: Partial<BoardFields> }
-  | { scope: "entity"; instanceId: number; before: Partial<DnD5eEntityState> | null; after: Partial<DnD5eEntityState> | null };
+export type ActionChange = CombatChange;
 
 /** Release and replacement end this binding even when no vitals changed. */
 export interface PcAuthorityFact {

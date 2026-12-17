@@ -45,7 +45,7 @@ test("A hidden source remains protected after reveal and removal in the same bat
   expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Scout", role: "pc", hidden: true });
   expect(action.visibility.monsterHp).toBe("hidden");
   expect(action.changes).toContainEqual({
-    scope: "entity", instanceId: 1, before: encounterEntity(1, { displayName: "Private label" }), after: null,
+    scope: "entity", instanceId: 1, before: encounterEntity(1, { displayName: "Private label" }), after: null, index: 1,
   });
 });
 
