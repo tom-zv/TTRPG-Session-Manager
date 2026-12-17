@@ -7,11 +7,12 @@ import { ENCOUNTER_KEYS } from "./keys.js";
 
 export type HistoryScope = { userId: number; campaignId: number; encounterId: number };
 
-export function useHistory({ userId, campaignId, encounterId }: HistoryScope) {
+export function useHistory({ userId, campaignId, encounterId }: HistoryScope, enabled = true) {
   const client = useQueryClient();
   const queryKey = ENCOUNTER_KEYS.history(userId, campaignId, encounterId);
   const history = useInfiniteQuery({
     queryKey,
+    enabled,
     initialPageParam: null as HistoryCursor | null,
     queryFn: ({ pageParam, signal }) => getHistory(encounterId, pageParam, signal),
     getNextPageParam: page => page.nextCursor,
@@ -38,6 +39,9 @@ export function useHistory({ userId, campaignId, encounterId }: HistoryScope) {
   }, [changed, denied, hasPages, client, userId, campaignId, encounterId]);
 
   return {
+    first,
+    refreshing: history.isRefetching,
+    refresh: history.refetch,
     entries: changed || history.isError ? undefined : pages?.flatMap(page => page.entries),
     failed: (history.isError || pages?.length === 0) && !changed,
     retry: () => void client.resetQueries({ queryKey }),

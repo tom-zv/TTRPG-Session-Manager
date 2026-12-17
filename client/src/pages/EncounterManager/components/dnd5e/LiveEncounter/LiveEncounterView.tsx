@@ -1,4 +1,5 @@
 import type React from "react";
+import { useState } from "react";
 import { GiWarlockEye } from "react-icons/gi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { ToggleSwitch } from "../Shared/ToggleSwitch/ToggleSwitch.js";
@@ -56,6 +57,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
   const sideCardSheetable = selectedEntity !== undefined && controller.sideCardSheetable;
 
   const gmBoard = isGm && !isPlayerBoard;
+  const [turnSlot, setTurnSlot] = useState<HTMLSpanElement | null>(null);
   const order = encounter?.initiativeOrder;
   const nextId = gmBoard && isRunning && encounter && order?.length
     ? order[(encounter.currentTurn + 1) % order.length]
@@ -69,7 +71,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
       currentRound={encounter.currentRound}
       activeEntityName={activeEntityName}
       nextEntityName={nextEntity?.displayName ?? nextEntity?.name}
-      correction={gmBoard ? statsButton : undefined}
+      correction={gmBoard ? <><span ref={setTurnSlot} style={{ display: "contents" }} />{statsButton}</> : undefined}
       onNextTurn={isPlayerBoard ? undefined : handleNextTurn}
       disabled={nextTurnDisabled}
       canMutate={canEndTurn}
@@ -280,8 +282,11 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                         />
                       }
                     />
-                    {gmBoard && currentUser && !encounterEnded && (isRunning || phase === "ended") && (
-                      <Console key={currentUser.id} userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} />
+                    {currentUser && !encounterEnded && (isRunning || phase === "ended") && (
+                      <Console key={`${currentUser.id}/${campaignId}/${encounterId}`} userId={currentUser.id}
+                        campaignId={campaignId} encounterId={encounterId} isGm={gmBoard} turnSlot={turnSlot}
+                        version={encounter?.version} confirm={isRunning && isWritable && actions
+                          ? preview => actions.history.confirm(preview) : undefined} />
                     )}
                   </div>
                 </Panel>
