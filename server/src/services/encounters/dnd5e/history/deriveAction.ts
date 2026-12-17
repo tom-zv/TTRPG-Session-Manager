@@ -249,7 +249,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   for (const change of changes) {
     if (change.scope === "board") {
       if ("currentRound" in change.after || "currentTurn" in change.after) write.add("turn");
-    } else if (change.after && "displayName" in change.after) {
+    } else if (change.after && ("displayName" in change.after || "displayNameSource" in change.after)) {
       // Adding a second copy can also assign a display label to the first.
       observe(find(change.instanceId));
       write.add(`entity:${change.instanceId}`);

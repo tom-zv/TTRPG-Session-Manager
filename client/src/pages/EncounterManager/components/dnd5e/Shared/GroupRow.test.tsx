@@ -60,3 +60,20 @@ test("moving a group past an equal initiative sends the complete instance order 
     expectedVersion: 12, command: { type: "order", initiativeOrder: [9, 4, 7] },
   } });
 });
+
+test.each(["Enter", "blur", "untouched blur"])("a newer group roll cancels the old draft on %s", async finish => {
+  const { user, transmit, props, rerender } = board();
+  await user.dblClick(screen.getAllByRole("button", { name: "20" })[0]);
+  if (finish !== "untouched blur") await user.keyboard("{Control>}a{/Control}15");
+  const entities = props.entities.map(m => m.instanceId === 4 || m.instanceId === 7 ? { ...m, initiative: 18 } : m);
+  rerender(<DnD5eEntityList {...props} entities={entities} rosterVersion={13}
+    groups={[{ ...props.groups[0], initiative: 18 }]} />);
+  if (finish === "Enter") await user.keyboard("{Enter}");
+  else await user.tab();
+  expect(transmit).not.toHaveBeenCalled();
+  await user.dblClick(screen.getByRole("button", { name: "18" }));
+  await user.keyboard("{Control>}a{/Control}16{Enter}");
+  expect(transmit).toHaveBeenCalledWith({ type: "roster", values: {
+    expectedVersion: 13, command: { type: "initiative", instanceId: 4, initiative: 16 },
+  } });
+});

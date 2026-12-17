@@ -81,12 +81,15 @@ function addMember(state: RosterState, change: Extract<RosterChange, { type: "ad
   state.roster.lastCopyNumber[templateId] = copyNumber;
   if (copyNumber > 1) {
     for (const existing of state.entityStates) {
-      if (existing.templateId === templateId) existing.displayName ??= `${name} ${existing.copyNumber}`;
+      if (existing.templateId !== templateId || existing.displayName !== undefined) continue;
+      existing.displayName = `${name} ${existing.copyNumber}`;
+      existing.displayNameSource = "automatic";
     }
   }
   state.entityStates.push({
     ...structuredClone(member), instanceId: state.nextInstanceId++, copyNumber,
     displayName: member.displayName ?? (copyNumber === 1 ? undefined : `${name} ${copyNumber}`),
+    displayNameSource: member.displayName !== undefined ? "explicit" : copyNumber > 1 ? "automatic" : undefined,
     affiliation: change.partyMember ? "party" : "enemy", initiativeEntered: change.initiativeEntered ?? false,
     inGrave: false, inReserve: change.inReserve ?? false,
   });
@@ -208,7 +211,10 @@ function edit(state: RosterState, change: RosterChange): boolean {
     }
     case "edit":
       if (change.displayName?.trim() === "") return false;
-      if (change.displayName !== undefined) member.displayName = change.displayName.trim();
+      if (change.displayName !== undefined) {
+        member.displayName = change.displayName.trim();
+        member.displayNameSource = "explicit";
+      }
       if (change.privateLabel !== undefined) {
         if (change.privateLabel?.trim()) member.privateLabel = change.privateLabel.trim();
         else delete member.privateLabel;

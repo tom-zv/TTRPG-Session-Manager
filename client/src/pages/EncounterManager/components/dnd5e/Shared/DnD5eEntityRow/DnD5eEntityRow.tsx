@@ -167,6 +167,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
       <div className={styles.initiativeTab} aria-label="Initiative value">
         {canControl && actions ? (
           <EditableField
+            key={roster?.version}
             type="number"
             value={entity.initiative}
             onChange={handleInitiativeChange}

@@ -89,7 +89,10 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       const copies = new Map<number, DnD5eEntity[]>();
       for (const entity of entities) {
         delete entity.privateLabel;
-        if (entity.hidden || entity.inReserve || entity.displayName !== `${entity.name} ${entity.copyNumber}`) continue;
+        // Legacy saves can only identify an exact match to the current template.
+        const automatic = entity.displayNameSource === "automatic" ||
+          (entity.displayNameSource === undefined && entity.displayName === `${entity.name} ${entity.copyNumber}`);
+        if (entity.hidden || entity.inReserve || !automatic) continue;
         const visible = copies.get(entity.templateId) ?? [];
         visible.push(entity);
         copies.set(entity.templateId, visible);

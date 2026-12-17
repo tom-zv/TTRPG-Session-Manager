@@ -1,3 +1,4 @@
+import { replayRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
@@ -319,4 +320,23 @@ test("the player board numbers visible copies without disclosing hidden or reser
   expect(screen.getByRole("heading", { name: "Goblin 1" })).toBeInTheDocument();
   expect(document.body).not.toHaveTextContent(/Secret scout|Goblin [34]/);
   expect(screen.queryByLabelText(/More actions for/)).toBeNull();
+});
+
+test("after a template rename only automatic player names are renumbered on reload", async () => {
+  server.use(http.get("/api/campaigns/:id/encounter-history", () => json({ encounters: [] })));
+  server.use(http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: ambush })));
+  const board = state(0, { id: ambush.id });
+  for (let id = 0; id < 5; id++) {
+    replayRosterChange(board, { type: "add", name: "Scout", partyMember: false, inReserve: id === 2,
+      member: entity({ templateId: goblin.templateId, hidden: id === 1, initiative: id }) });
+  }
+  replayRosterChange(board, { type: "edit", instanceId: 4, displayName: "Goblin 5" });
+  replayRosterChange(board, { type: "edit", instanceId: 3, privateLabel: "Secret scout" });
+  expect(board.initiativeOrder).toEqual([4, 3, 1, 0]);
+  fakeSocket("/encounter").autoAck("encounter:join", () => ({ success: true, encounterState: JSON.parse(JSON.stringify(board)) }));
+  renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11", user: testUser({ id: 2, isGm: false }), sessionToken: "player-token" });
+  await screen.findAllByRole("heading", { name: /^(Scout|Goblin) \d+$/ });
+  expect(screen.getAllByRole("heading", { name: /^(Scout|Goblin) \d+$/ }).map(h => h.textContent))
+    .toEqual(["Goblin 5", "Goblin 2", "Goblin 1"]);
+  expect(document.body).not.toHaveTextContent(/Secret scout|Scout [1-5]/);
 });

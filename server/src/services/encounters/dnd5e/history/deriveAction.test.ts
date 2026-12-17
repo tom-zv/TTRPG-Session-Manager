@@ -1,3 +1,4 @@
+import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { replayRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { expect, test } from "vitest";
@@ -93,4 +94,19 @@ test("A parked attacker earns no GM damage credit but the history retains the pl
   expect(combatEvents).toMatchObject([{ effectiveAmount: 2, sourceKind: "unknown", sourceInstanceId: null }]);
   expect(action.readKeys).toContain("reserve:1");
   expect(action.participants).toContainEqual(expect.objectContaining({ instanceId: 1, hidden: true }));
+});
+
+test("undo restores automatic numbering even when the explicit name had identical text", () => {
+  const board = normalize(encounterState([encounterEntity(0, { displayName: undefined, privateLabel: "Lookout" })]));
+  replayRosterChange(board, { type: "add", member: encounterEntity(1, { templateId: 100, displayName: undefined }), name: "Scout", partyMember: false });
+  const edit = { type: "edit", instanceId: 0, displayName: "Scout 1" } as const;
+  const { action } = record([{ type: "rosterChange", values: edit }], true, board);
+  replayRosterChange(board, edit);
+  expect(board.entityStates[0].displayNameSource).toBe("explicit");
+  expect(action.writeKeys).toContain("entity:0");
+  const restored = restoreCombat(board, { direction: "before", advanceTurn: false, steps: [action.changes] });
+  expect(restored?.entityStates[0]).toMatchObject({
+    displayName: "Scout 1", displayNameSource: "automatic", copyNumber: 1, privateLabel: "Lookout",
+  });
+  expect(restored?.entityStates[1]).toMatchObject({ displayNameSource: "automatic", copyNumber: 2 });
 });

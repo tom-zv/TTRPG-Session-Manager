@@ -10,7 +10,7 @@ type MemberFields = Omit<DnD5eEntityState, "instanceId" | "templateId">;
 // An unrecognized delta needs its own dependency and replay rules before it is safe.
 const boardKeys = new Set<keyof BoardFields>(["settings", "currentRound", "currentTurn", "initiativeOrder", "secondaryPcIds"]);
 const memberKeys = new Set<keyof MemberFields>([
-  "pcCarryRevision", "exhaustion", "inGrave", "hidden", "displayName", "group", "initiative",
+  "pcCarryRevision", "exhaustion", "inGrave", "hidden", "displayName", "displayNameSource", "group", "initiative",
   "maxHp", "currentHp", "tempHp", "isConcentrating", "deathSaveSuccesses", "deathSaveFailures",
   "reactionUsed", "conditions", "initiativeEntered", "privateLabel", "affiliation", "inReserve",
 ]);

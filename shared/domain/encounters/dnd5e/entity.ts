@@ -187,6 +187,8 @@ export interface DnD5eCombatCondition {
 export interface DnD5eEntityState {
   privateLabel?: string;
   copyNumber?: number;
+  /** Missing on legacy labels whose origin was not recorded. */
+  displayNameSource?: "automatic" | "explicit";
   affiliation?: Affiliation;
   /** Missing on legacy saves, where even a zero was an entered initiative. */
   initiativeEntered?: boolean;
