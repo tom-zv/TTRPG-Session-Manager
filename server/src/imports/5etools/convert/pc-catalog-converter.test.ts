@@ -2645,6 +2645,46 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
   };
   const progression = (found: PcCatalogImportRow) => found.references.filter(ref => ref.relation === "progression").map(ref => ref.target.key);
 
+  test("Bardic Inspiration and Battle Master dice recover according to their printing", () => {
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      ...inputs(),
+      classFiles: [{ file: "class/class-bard.json", data: {
+        classFeature: ["PHB", "XPHB"].map(source => ({
+          name: "Bardic Inspiration", className: "Bard", classSource: source, source, level: 1, entries: ["Inspire an ally."],
+        })),
+      } }, { file: "class/class-fighter.json", data: {
+        subclassFeature: ["PHB", "XPHB"].map(source => ({
+          ...bm, name: "Combat Superiority", classSource: source, subclassSource: source, source, level: 3, entries: ["Superiority Dice."],
+        })),
+      } }],
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(invalid).toEqual([]);
+    for (const source of ["phb", "xphb"]) {
+      const bard = row(rows, `classFeature:bardic inspiration|bard|${source}|1|${source}`).content.metadata;
+      expect(bard.resources).toEqual([{
+        key: "bardic-inspiration", label: "Bardic Inspiration",
+        capacity: { kind: "formula", by: "classLevel", factor: 0, ability: "cha", minimum: 1 },
+        recovery: [
+          { on: "long", kind: "all" }, { on: "short", kind: "all", fromLevel: 5 },
+          source === "phb" ? { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 20 }
+            : { on: "initiative", kind: "floor", amount: 2, fromLevel: 18 },
+        ],
+      }]);
+      expect(bard.consumes).toBeUndefined();
+    }
+    const master = row(rows, "subclassFeature:combat superiority|fighter|phb|battle master|phb|3|phb").content.metadata;
+    expect(master.resources).toEqual([{
+      key: "superiority-dice", label: "Superiority Dice",
+      capacity: { kind: "table", by: "classLevel", table: [0, 0, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6] },
+      recovery: [
+        { on: "short", kind: "all" }, { on: "long", kind: "all" },
+        { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 15 },
+      ],
+    }]);
+    expect(master.featureDice).toEqual(row(rows, CS).content.metadata.featureDice);
+    expect(master.consumes).toBeUndefined();
+  });
+
   test("the three pools carry their fixed keys, labels and recoveries, and Brakka's numbers at each threshold", () => {
     const { rows, invalid } = planOf();
     expect(invalid).toEqual([]);

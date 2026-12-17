@@ -92,7 +92,7 @@ export function applyClassRecovery(
 }
 
 /**
- * class/class-fighter.json subclassFeature Combat Superiority|Fighter|XPHB|Battle Master|XPHB|3: four d8 Superiority Dice, a
+ * class/class-fighter.json Combat Superiority, both Battle Master printings: four d8 Superiority Dice, a
  * fifth at Fighter 7 and a sixth at 15; Improved Combat Superiority (10) makes them d10, Ultimate Combat Superiority (18)
  * d12. The table starts at class level one, so levels 1 and 2 repeat the level-3 dice as filler the reader never shows.
  */
@@ -168,10 +168,25 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
       else unsupported("Unrecognized Psionic Energy Dice table stays manual.");
       break;
     }
+    case "classFeature:bardic inspiration|bard|phb|1|phb":
+    case "classFeature:bardic inspiration|bard|xphb|1|xphb":
+      metadata.resources = [{
+        ...counter("bardic-inspiration", "Bardic Inspiration", { kind: "formula", by: "classLevel", factor: 0, ability: "cha", minimum: 1 }),
+        recovery: [
+          { on: "long", kind: "all" }, { on: "short", kind: "all", fromLevel: 5 },
+          key.endsWith("|phb") ? { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 20 }
+            : { on: "initiative", kind: "floor", amount: 2, fromLevel: 18 },
+        ],
+      }];
+      break;
+    case "subclassFeature:combat superiority|fighter|phb|battle master|phb|3|phb":
     case "subclassFeature:combat superiority|fighter|xphb|battle master|xphb|3|xphb":
       metadata.resources = [{
         ...counter("superiority-dice", "Superiority Dice", { kind: "table", by: "classLevel", table: steps([3, 4], [7, 5], [15, 6]) }),
-        recovery: shortOrLong,
+        // Only the 2014 Relentless restores a die on initiative.
+        recovery: key.endsWith("|phb")
+          ? [...shortOrLong, { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 15 }]
+          : shortOrLong,
       }];
       metadata.featureDice = SUPERIORITY_DICE.map(entry => ({ ...entry }));
       break;
