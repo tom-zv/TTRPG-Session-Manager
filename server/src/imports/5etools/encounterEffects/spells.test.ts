@@ -89,7 +89,7 @@ test("Sending tracks only an elected block against the sender", () => {
 test.each(["Augury", "Divination"])("%s counts repeat casts separately until a long rest", name => {
   const effect = apply(name);
   expect(effect).toMatchObject({ duration: { kind: "manual" }, concentration: false });
-  expect(effect.reminders[0].text).toMatch(/count.*this spell.*25%.*reset.*long rest/i);
+  expect(effect.reminders?.[0].text).toMatch(/count.*this spell.*25%.*reset.*long rest/i);
 });
 
 test("resisting Imprisonment grants a day's immunity without a prison", () => {
@@ -127,7 +127,7 @@ test("Dream separates the messenger trance from a failed nightmare save and waki
   });
   const nightmare = apply("Dream", "nightmare");
   expect(nightmare).toMatchObject({ duration: { kind: "manual" }, conditions: [], saves: [] });
-  expect(nightmare.reminders[0].text).toMatch(/save after.*message.*fail.*rest.*psychic.*wak/i);
+  expect(nightmare.reminders?.[0].text).toMatch(/save after.*message.*fail.*rest.*psychic.*wak/i);
 });
 
 test("Color Spray has only failed-save blindness through the caster's next turn", () => {
