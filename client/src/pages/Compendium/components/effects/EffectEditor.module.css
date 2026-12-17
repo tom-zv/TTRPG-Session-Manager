@@ -1,0 +1,118 @@
+.editor,
+.editor fieldset,
+.group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-md);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.editor fieldset {
+  padding: var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.editor .body {
+  padding: 0;
+  border: 0;
+}
+
+.editor legend,
+.editor summary {
+  font-weight: var(--fw-semibold);
+}
+
+.editor summary {
+  cursor: pointer;
+  padding-block: var(--spacing-sm);
+}
+
+.group {
+  padding-block: var(--spacing-sm);
+  border-top: 1px solid var(--border-color);
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm);
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.bar strong {
+  margin-inline-end: auto;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  align-items: center;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: end;
+  gap: var(--spacing-sm);
+}
+
+.editor label {
+  display: grid;
+  gap: var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  min-width: 0;
+}
+
+.editor .inline {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-h-lg);
+}
+
+.editor :is(input:not([type="checkbox"]), textarea, select) {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--control-h-lg);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  padding: var(--spacing-sm);
+  background: var(--input-bg);
+  font-size: var(--fs-md);
+  color: var(--text-primary);
+}
+
+.editor button,
+.actions button,
+.create {
+  min-height: var(--control-h-lg);
+  white-space: normal;
+  height: auto;
+}
+
+.create {
+  grid-column: 1 / -1;
+}
+
+.editor [aria-pressed="true"] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+}
+
+.icon {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--bg-tertiary);
+  width: 1.5em;
+  height: 1.5em;
+  vertical-align: middle;
+}

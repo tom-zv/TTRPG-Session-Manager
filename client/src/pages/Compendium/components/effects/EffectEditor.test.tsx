@@ -1,0 +1,177 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { beforeEach, expect, test } from "vitest";
+import type { LibraryEffect } from "shared/DTO/effects/library.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { RouterProbe, currentUrl } from "src/test/routerProbe.js";
+import { Compendium } from "../Compendium.js";
+import { spellSummary } from "../pcSheet/testSupport/catalogFixtures.js";
+
+const base = "/api/dnd5e/effects";
+const ward: LibraryEffect = { id: 7, revision: 1, origin: "personal", preset: { name: "Ward" } };
+const button = (name: string) => screen.findByRole("button", { name });
+
+beforeEach(() => {
+  installLayoutApis();
+  installMatchMedia(1280);
+  server.use(http.get("/api/dnd5e/spells", () => json({ spells: [] })));
+});
+
+function open(read: () => LibraryEffect | null, isGm = false, campaign = false) {
+  server.use(
+    http.get(base, () => json(read() ? [read()] : [])),
+    http.get(`${base}/7`, () => json(read(), read() ? 200 : 404)),
+  );
+  renderWithProviders(<><Compendium /><RouterProbe /></>, {
+    route: read() ? "/compendium?effect=7" : "/compendium?section=effects",
+    user: testUser({ isGm }), campaigns: campaign ? [testCampaign()] : [],
+  });
+  return userEvent.setup();
+}
+
+test("a phone user creates a private effect with only a name and keeps it after a failed save", async () => {
+  installMatchMedia(390, { pointer: "coarse" });
+  let saved: LibraryEffect | null = null;
+  const inputs: unknown[] = [];
+  server.use(http.post(base, async ({ request }) => {
+    inputs.push(await request.json());
+    if (inputs.length === 1) return json({ message: "Save interrupted" }, 503);
+    saved = ward;
+    return json(saved, 201);
+  }));
+  const user = open(() => saved);
+  await user.click(await button("New effect"));
+  await user.type(await screen.findByLabelText("Name"), "Ward");
+  await user.click(await button("Save effect"));
+  await screen.findByText("Save interrupted");
+  expect(screen.getByLabelText("Name")).toHaveValue("Ward");
+  await user.keyboard("{Escape}");
+  await user.click(within(await screen.findByRole("dialog", { name: "Discard changes?" })).getByText("Cancel"));
+  await user.click(await button("Save effect"));
+  await screen.findByRole("dialog", { name: "Ward" });
+  expect(inputs).toEqual([{ name: "Ward" }, { name: "Ward" }]);
+  expect(currentUrl()).toBe("/compendium?effect=7");
+});
+
+test("a second writer can explicitly reapply a stale edit without replacing protected fields or the first writer's category", async () => {
+  let current: LibraryEffect = { ...ward, preset: {
+    name: "Ward", sources: [], variants: [{ key: "v", name: "Bright", rules: { concentration: false } }],
+  } };
+  const writes: unknown[] = [];
+  server.use(http.put(`${base}/7`, async ({ request }) => {
+    writes.push(await request.json());
+    if (writes.length === 1) {
+      current = { ...current, revision: 3, preset: { ...current.preset, category: "Protection" } };
+      return json({ message: "Effect changed.", revision: 2 }, 409);
+    }
+    current = { ...current, revision: 4, preset: { ...current.preset, name: "Ward II" } };
+    return json(current);
+  }));
+  const user = open(() => current);
+  await user.click(await button("Edit effect"));
+  screen.getByLabelText("Name").focus();
+  await user.keyboard("{End} II");
+  await user.click(await button("Save effect"));
+  await screen.findByText(/revision 2/);
+  expect(screen.getByLabelText("Name")).toHaveValue("Ward II");
+  expect(await button("Save effect")).toBeDisabled();
+  await user.click(await button("Reapply my changes"));
+  expect(screen.getByLabelText("Category")).toHaveValue("Protection");
+  await user.click(await button("Save effect"));
+  await screen.findByRole("heading", { name: "Ward II" });
+  expect(writes).toEqual([1, 3].map(revision => ({ revision, patch: { name: "Ward II" } })));
+});
+
+test("editing linked defaults preserves distinct sources and explicit empty and false variant overrides", async () => {
+  const current: LibraryEffect = { ...ward, preset: {
+    name: "Ward", category: "Old", conditions: [{ name: "prone" }],
+    sources: [{ candidateId: "import:ward", disambiguator: "staff", reference: "Staff" }],
+    variants: [{ key: "stable", name: "Brief", rules: {} }],
+  } };
+  let body: unknown;
+  server.use(
+    http.get("/api/dnd5e/spells", ({ request }) => json({ spells: new URL(request.url).searchParams.get("campaignId") === "1"
+      ? [spellSummary(11, "Ward", 1, [], { source: "Book", concentration: true })] : [] })),
+    http.put(`${base}/7`, async ({ request }) => {
+      body = await request.json();
+      return json(current);
+    }),
+  );
+  const user = open(() => current, false, true);
+  await user.click(await button("Edit effect"));
+  await user.clear(screen.getByLabelText("Category"));
+  screen.getByLabelText("Find source").focus();
+  await user.keyboard("Ward");
+  await user.click(await button("Link and set concentration on"));
+  const variant = within(screen.getByRole("group", { name: "Variant 1" }));
+  await user.selectOptions(variant.getByLabelText("Concentration"), "Off");
+  await user.click(variant.getByLabelText(/Override conditions/));
+  await user.click(variant.getByText("Remove prone"));
+  await user.click(await button("Save effect"));
+  await button("Edit effect");
+  expect(body).toEqual({ revision: 1, patch: {
+    category: null, concentration: true,
+    sources: [...current.preset.sources!, { candidateId: "local:spell:11", reference: "Ward (Book)" }],
+    variants: [{ key: "stable", name: "Brief", rules: { conditions: [], concentration: false } }],
+  } });
+});
+
+test.each([true, false])("only a GM can restore an edited built-in (GM %s)", async isGm => {
+  let current: LibraryEffect = { ...ward, origin: "builtIn", ...(isGm && { gm: { hidden: false, locallyEdited: true } }) };
+  let body: unknown;
+  server.use(http.post(`${base}/7/reset`, async ({ request }) => {
+    body = await request.json();
+    current = { ...current, revision: 2, preset: { name: "Official ward" }, gm: { hidden: false, locallyEdited: false } };
+    return json(current);
+  }));
+  const user = open(() => current, isGm);
+  await button("Make private copy");
+  if (isGm) {
+    await user.click(await button("Restore built-in"));
+    await user.click(await button("Restore"));
+    await screen.findByRole("heading", { name: "Official ward" });
+    expect(body).toEqual({ revision: 1 });
+  } else expect(screen.queryByText("Edit effect")).toBeNull();
+  expect(screen.queryByText("Restore built-in")).toBeNull();
+});
+
+test("a GM losing the current campaign through availability clears the selected effect", async () => {
+  let current: LibraryEffect | null = { ...ward, origin: "catalog", gm: { hidden: false, locallyEdited: false } };
+  let body: unknown;
+  server.use(http.put(`${base}/7/campaigns`, async ({ request }) => {
+    body = await request.json();
+    current = null;
+    return json(null);
+  }));
+  const user = open(() => current, true, true);
+  await user.click(await button("Effect visibility"));
+  await user.click(await screen.findByText("Available in…"));
+  await user.click(await button("Save campaigns"));
+  await screen.findByText("No effects yet.");
+  await waitFor(() => expect(currentUrl()).toBe("/compendium?section=effects"));
+  expect(body).toEqual({ revision: 1, campaignIds: null });
+});
+
+test("a revoked source disappears from a failed edit without losing unrelated changes", async () => {
+  let current: LibraryEffect = { ...ward, preset: {
+    name: "Ward", sources: [{ candidateId: "local:item:4", reference: "Private item" }], description: "Secret",
+  } };
+  server.use(http.put(`${base}/7`, () => {
+    current = { ...ward, preset: { name: "Ward", sources: [] } };
+    return json({ message: "Cannot replace protected effect fields." }, 400);
+  }));
+  const user = open(() => current, false, true);
+  await user.click(await button("Edit effect"));
+  await user.clear(screen.getByLabelText("Source reference"));
+  screen.getByLabelText("Category").focus();
+  await user.keyboard("Defense");
+  await user.click(await button("Save effect"));
+  await user.click(await button("Keep other changes and reload"));
+  expect(screen.queryByDisplayValue("Secret")).toBeNull();
+  expect(screen.queryByLabelText("Source reference")).toBeNull();
+  expect(screen.getByLabelText("Category")).toHaveValue("Defense");
+});
