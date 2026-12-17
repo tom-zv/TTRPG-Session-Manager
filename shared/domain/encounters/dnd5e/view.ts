@@ -6,6 +6,8 @@
  * are applied by the client only: every client receives the full encounter state, and these
  * functions decide what to draw. They are a table convenience, not a secrecy boundary.
  */
+import { currentSlot } from "./combat/turnSlots.js";
+import type { RosterState } from "./combat/rosterTypes.js";
 import type { EncounterSettings } from "./settings.js";
 
 /** The person looking at or acting on an encounter. */
@@ -18,6 +20,27 @@ export type EncounterViewer = {
 export function controlsEntity(viewer: EncounterViewer, entity: { controllerUserIds?: number[] }): boolean {
   if (viewer.isGm) return true;
   return viewer.userId !== undefined && (entity.controllerUserIds ?? []).includes(viewer.userId);
+}
+
+/** A running legacy save has no journal UUID until its first committed action. */
+export function turnRunId(encounterId: number, runId: string | null): string {
+  return runId ?? `legacy:${encounterId}`;
+}
+
+/** Consult all active members, including those omitted from the player's visible rows. */
+export function turnAccess(
+  state: RosterState,
+  viewer: EncounterViewer,
+  controllersOf: (templateId: number) => readonly number[] | undefined,
+) {
+  const slot = currentSlot(state);
+  if (!slot) return null;
+  const byId = new Map(state.entityStates.map(member => [member.instanceId, member]));
+  const members = slot.memberIds.map(id => byId.get(id)!);
+  const controllers = members.map(member => [...(controllersOf(member.templateId) ?? [])].sort((a, b) => a - b));
+  const eligible = viewer.isGm || members.every((member, index) =>
+    isInPlay(member) && controllers[index].length === 1 && controlsEntity(viewer, { controllerUserIds: controllers[index] }));
+  return { eligible, controllers };
 }
 
 /** Only the GM sees hidden or reserve members. */
@@ -36,7 +59,7 @@ export function isVisibleTo(viewer: EncounterViewer, entity: { hidden: boolean; 
  * - Current HP, temporary HP and death saves: their own entities in play whose HP they see exactly
  *   (every PC). An NPC whose HP is concealed (`visibility.monsterHp` status or hidden) takes values
  *   from the GM only; its player may still damage or heal it by an amount.
- * - Maximum HP, turns and everything else stay with the GM. A player's current HP never exceeds
+ * - Maximum HP and other administrative edits stay with the GM. A player's current HP never exceeds
  *   the maximum (`dnd5eEventAuth.ts`), since raising current HP above it would raise the maximum.
  */
 export type ActingContext<TEntity extends PolicyEntity> = {

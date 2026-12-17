@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
+import { advanceTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { SqlExecutor } from "src/db.js";
 import type actionModel from "src/api/encounters/history/actionModel.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
@@ -10,7 +13,7 @@ import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/module
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { validateDnD5eEvent } from "./dnd5eEventValidator.js";
 import { authorizeDnD5eEvent } from "./dnd5eEventAuth.js";
-import { controlsEntity, hpDisplayFor } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, hpDisplayFor, turnAccess, turnRunId } from "shared/domain/encounters/dnd5e/view.js";
 import { UserDB } from "src/api/users/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { EntityCombatProfile, getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -42,6 +45,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     private profiles = new Map<number, EntityCombatProfile>();
     private partyIds: number[] = [];
     private isGm = false;
+    private turn?: { runId: string; eligible: boolean; controllers: number[][] };
     canUseTemplates?: (ids: ReadonlySet<number>) => Promise<boolean>;
     preparePcAuthority?: (ids: ReadonlySet<number>, mayStart: boolean) => Promise<PcEncounterAuthority>;
     pcAuthority?: PcEncounterAuthority;
@@ -60,6 +64,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** Load the template facts this request depends on: rules for HP changes, ownership for players. */
     protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB): Promise<void> {
         this.isGm = Boolean(user.is_gm);
+        const advancing = events.some(event => event.type === "advanceTurn");
+        if (advancing && events.length !== 1) throw new Error("Advance the turn in a separate request");
         const history = events.find(event => event.type === "history");
         if (history) {
             if (events.length !== 1 || !this.transaction) throw new Error("History requires a separate request");
@@ -107,7 +113,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         // Player control and turn participants can depend on the evolving roster.
         const needsRoster = !this.isGm || roster.length > 0 || events.some(event =>
-            event.type === "startCombat" || event.type === "endCombat" || event.type === "nextTurn" ||
+            event.type === "startCombat" || event.type === "endCombat" || event.type === "advanceTurn" ||
             (!!this.state.roster?.groups.length && (event.type === "setInitiative" || event.type === "removeEntity" ||
                 event.type === "moveToGrave" || event.type === "restoreFromGrave" || hpEvents.has(event.type))));
         for (const entity of this.state.entityStates) {
@@ -118,6 +124,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (references.size && !await this.canUseTemplates?.(references)) throw new Error("Unavailable roster template");
         const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
+        if (advancing) {
+            const access = turnAccess(rosterState(this.state), { isGm: this.isGm, userId: user.id },
+                id => this.profiles.get(id)?.controllerUserIds);
+            if (!access) throw new Error("No active turn");
+            const run = this.transaction && await this.actionStore?.currentRun(this.state.id, this.transaction);
+            this.turn = { ...access, runId: turnRunId(this.state.id, run?.runId ?? null) };
+        }
     }
 
     protected authorizeEvent(event: DnD5eEncounterEvent, user: UserDB): void {
@@ -125,6 +138,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         authorizeDnD5eEvent({
             state: this.state,
             isGm: viewer.isGm,
+            mayEndTurn: this.turn?.eligible,
             controls: (instanceId) => {
                 if (viewer.isGm) return true;
                 const profile = this.profileOf(instanceId);
@@ -146,6 +160,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
 
     protected applyValidatedEvent(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
         this.assertAllowedInPhase(requested);
+        if (requested.type === "advanceTurn") {
+            const { token, controllers, pendingIds, defer } = requested.values;
+            // No recurring save occurrences exist yet. Never accept invented or unseen deferrals.
+            const next = this.turn && isDeepStrictEqual(controllers, this.turn.controllers) && !pendingIds.length && !defer
+                && advanceTurn(rosterState(this.state), this.turn.runId, token);
+            if (!next) throw new Error("Turn changed. Refresh the encounter and try again.");
+            Object.assign(this.state, next.state);
+            return [{ type: "nextTurn", values: {} }];
+        }
         if (requested.type === "history") {
             if (!this.reversal) throw new Error("Missing history preview");
             const event: DnD5eEncounterEvent = { type: "restoreCombat", values: this.reversal.restore };
@@ -229,7 +252,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (this.state.initiativeOrder.length === 0) throw new Error("Add at least one entity before starting combat");
         }
         if (event.type === "endCombat" && phase !== "running") throw new Error("Combat is not running");
-        if (event.type === "nextTurn" && phase !== "running") throw new Error("Combat is not running");
+        if (event.type === "advanceTurn" && phase !== "running") throw new Error("Combat is not running");
         if (event.type === "addParty" && phase !== "setup") throw new Error("Add party is only available during setup");
     }
 

@@ -72,9 +72,10 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
       activeEntityName={activeEntityName}
       nextEntityName={nextEntity?.displayName ?? nextEntity?.name}
       correction={gmBoard ? <><span ref={setTurnSlot} style={{ display: "contents" }} />{statsButton}</> : undefined}
-      onNextTurn={isPlayerBoard ? undefined : handleNextTurn}
+      onNextTurn={canEndTurn ? handleNextTurn : undefined}
+      retry={controller.retryTurn}
       disabled={nextTurnDisabled}
-      canMutate={canEndTurn}
+      canMutate={canMutate}
       sourceSelector={canMutate || (isWritable && sourceCombatants.length > 1)
         ? {
           scope: sourceScope,

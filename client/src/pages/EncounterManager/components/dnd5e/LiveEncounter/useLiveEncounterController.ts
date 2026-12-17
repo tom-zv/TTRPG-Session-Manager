@@ -12,7 +12,12 @@ import {
   isVisibleTo,
   mayAdjustHp,
   mayRunEntity,
+  turnAccess,
+  turnRunId,
 } from "shared/domain/encounters/dnd5e/view.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
 import { useLiveEncounter } from "src/pages/EncounterManager/hooks/useLiveEncounter.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -36,7 +41,7 @@ export type LiveEncounterProps = {
   onExit?: () => void;
   /**
    * The player board: the encounter's metadata comes with the campaign's current encounter or its
-   * history, so the campaign's encounter list is not read. No prep, turn, reset or exit controls.
+   * history, so the campaign's encounter list is not read. No prep, reset or exit controls.
    * On the current board a player acts by the table policy (`mayAdjustHp`, `mayRunEntity`); a
    * `history` board is read-only.
    */
@@ -60,6 +65,7 @@ export function useLiveEncounterController({
     commandError,
     encounterEnded,
     lastOperation,
+    rejoin,
     actions,
   } = useLiveEncounter(system, campaignId, encounterId, playerBoard?.details);
   const isPlayerBoard = playerBoard !== undefined;
@@ -316,8 +322,21 @@ export function useLiveEncounterController({
       setIsPinned(false);
     }
   }, [effectiveIsPinned, selectedEntityId]);
-  const canEndTurn = canMutate;
-  const nextTurnDisabled = !canEndTurn || !encounter || encounter.initiativeOrder.length === 0;
+  const turn = useMemo(() => {
+    if (!isWritable || !encounter || encounter.phase !== "running") return null;
+    const state = rosterState({ ...encounter, entityStates: encounter.entities });
+    const profiles = new Map(encounter.entities.map(entity => [entity.templateId, entity.controllerUserIds]));
+    const access = turnAccess(state, viewer, id => profiles.get(id));
+    return access?.eligible ? { state, controllers: access.controllers } : null;
+  }, [encounter, isWritable, viewer]);
+  const canEndTurn = canMutate || !!turn;
+  const history = useHistory({ userId: viewer.userId ?? 0, campaignId, encounterId }, !!turn && viewer.userId !== undefined);
+  const run = history.first;
+  const token = turn && run?.encounterId === encounterId && run.phase === "running"
+    ? turnToken(turn.state, turnRunId(encounterId, run.runId)) : null;
+  const [advancing, setAdvancing] = useState(false);
+  const sendingTurn = useRef(false);
+  const nextTurnDisabled = !token || advancing || history.failed;
   const deathAnnouncement = lastOperation?.appliedEvents.flatMap((event) => {
     if (event.type !== "moveToGrave" && event.type !== "restoreFromGrave") return [];
     const entity = visibleEntities.find((candidate) => candidate.instanceId === event.values.targetId);
@@ -326,9 +345,17 @@ export function useLiveEncounterController({
     return [`${name} ${event.type === "moveToGrave" ? "moved to the grave" : "returned to initiative"}.`];
   }).join(" ");
 
-  const handleNextTurn = () => {
-    if (!canEndTurn || !encounter || !actions) return;
-    actions.global.nextTurn();
+  const handleNextTurn = async () => {
+    if (!turn || !token || nextTurnDisabled || !actions || sendingTurn.current) return;
+    sendingTurn.current = true;
+    setAdvancing(true);
+    try {
+      const accepted = await actions.global.nextTurn({ token, controllers: turn.controllers, pendingIds: [], defer: false });
+      if (!accepted) await rejoin();
+    } finally {
+      sendingTurn.current = false;
+      setAdvancing(false);
+    }
   };
 
   const handleAddEntity = (templateId: number, name: string, hp: number) => {
@@ -412,7 +439,7 @@ export function useLiveEncounterController({
     priority: 10,
     enabled: sheetRoute.boardActive && !isBootstrapping && !hasDataError,
     shortcuts: [
-      ...(canEndTurn && isRunning && !nextTurnDisabled
+      ...(canMutate && isRunning && !nextTurnDisabled
         ? [
             {
               id: "enc-next-turn",
@@ -420,7 +447,7 @@ export function useLiveEncounterController({
               label: "Next turn",
               section: "view" as const,
               action: () => {
-                handleNextTurn();
+                void handleNextTurn();
               },
             },
           ]
@@ -529,6 +556,7 @@ export function useLiveEncounterController({
     visibleEntities, orderedEntities, graveEntities, activeEntity, activeEntityName, deathAnnouncement,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
     handleSelectEntity, handleTogglePin, canEndTurn, nextTurnDisabled, handleNextTurn,
+    retryTurn: history.failed && turn ? history.retry : undefined,
     actionSource, autoCombatant, sourceCombatants, sourceScope, sourceOptions, sourceKey, actingAs, setSourceOverride,
     quickSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,

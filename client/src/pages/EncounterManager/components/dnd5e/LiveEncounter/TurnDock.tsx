@@ -12,6 +12,7 @@ type TurnDockProps = {
   correction?: React.ReactNode;
   /** Absent on a read-only board: no turn control is shown. */
   onNextTurn?: () => void;
+  retry?: () => void;
   disabled: boolean;
   canMutate: boolean;
   sourceSelector?: SourceSelectorProps & { scope: string };
@@ -23,6 +24,7 @@ export const TurnDock: React.FC<TurnDockProps> = ({
   nextEntityName,
   correction,
   onNextTurn,
+  retry,
   disabled,
   canMutate,
   sourceSelector,
@@ -39,12 +41,12 @@ export const TurnDock: React.FC<TurnDockProps> = ({
       {onNextTurn && (
         <button
           className={styles.nextTurnButton}
-          onClick={onNextTurn}
-          disabled={disabled}
+          onClick={retry ?? onNextTurn}
+          disabled={disabled && !retry}
           aria-keyshortcuts={canMutate ? "t" : undefined}
-          title={canMutate ? "Advance to the next turn (t)" : "Only the GM or the player whose turn it is can end the turn"}
+          title={retry ? "Reload turn information" : canMutate ? "Advance to the next turn (t)" : "End your turn"}
         >
-          <span>Next Turn</span>
+          <span>{retry ? "Retry loading turn" : canMutate ? "Next Turn" : "End My Turn"}</span>
           {canMutate && !disabled && <KeyHint keys={["T"]} variant="button" />}
         </button>
       )}

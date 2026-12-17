@@ -4,7 +4,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { turnGrantChanged } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
-import { controlsEntity, hpDisplayFor, isInPlay } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, hpDisplayFor, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.js";
 import { authorizeDnD5eEvent } from "../dnd5eEventAuth.js";
@@ -89,8 +89,8 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
       continue;
     }
     if (event.type === "nextTurn") {
-      const actor = entity(before.initiativeOrder[before.currentTurn]);
-      if (action.appliedEvents.length !== 1 || !actor || !isInPlay(actor) || !controls(actor.instanceId)) return false;
+      if (action.appliedEvents.length !== 1 || !turnAccess(rosterState(before), viewer,
+        id => profilesByTemplateId.get(id)?.controllerUserIds)?.eligible) return false;
       continue;
     }
     if (event.type === "setDeathSaves") {

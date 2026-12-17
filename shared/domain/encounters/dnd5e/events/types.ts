@@ -1,10 +1,19 @@
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
 import type { RosterRequest, ResolvedRosterChange } from "../combat/rosterRequest.js";
+import type { TurnToken } from "../combat/rosterTypes.js";
 import type { CombatRestore } from "../combat/restore.js";
 import { DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterState } from "../encounter.js";
 import type { EncounterSettingsPatch } from "../settings.js";
+
+export interface TurnAdvance {
+  token: TurnToken;
+  /** Sorted controller IDs per active member, in slot order. Never replayed. */
+  controllers: number[][];
+  pendingIds: string[];
+  defer: boolean;
+}
 
 type GlobalEventBase<T extends string, V extends object> = { type: T; values: V };
 type TargetedEventBase<T extends string, V extends object = object> = { 
@@ -37,6 +46,8 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'removeEntity', { instanceId: number }>
   | GlobalEventBase<'startCombat', Record<string, never>>
   | GlobalEventBase<'endCombat', Record<string, never>>
+  | GlobalEventBase<'advanceTurn', TurnAdvance>
+  // Replay only, including operations recorded before turn guards.
   | GlobalEventBase<'nextTurn', Record<string, never>>
   | GlobalEventBase<'resetEncounter', Record<string, never>>
   | TargetedEventBase<'damage', { source?: CombatEventSource; amount: number }>

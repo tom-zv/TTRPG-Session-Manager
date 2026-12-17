@@ -12,6 +12,8 @@ import { EncounterAuthorizationError } from "../EncounterAuthorizationError.js";
 export type DnD5eAuthContext = {
   state: DnD5eEncounterState;
   isGm: boolean;
+  /** Evaluated from the locked active slot and profiles for a standalone advance. */
+  mayEndTurn?: boolean;
   /** Whether the user controls this entity instance. Always true for a GM. */
   controls: (instanceId: number) => boolean;
   /** How much of this entity instance's HP the user is shown. Always exact for a GM. */
@@ -39,7 +41,7 @@ const actingContext = (context: DnD5eAuthContext): ActingContext<DnD5eEntityStat
 const findTarget = (context: DnD5eAuthContext, event: TargetedEvent): DnD5eEntityState | undefined =>
   context.state.entityStates.find((entity) => entity.instanceId === event.values.targetId);
 
-/** Shaping the encounter: membership, phases, turns, settings, the grave, maximum HP. */
+/** Shaping the encounter: membership, phases, settings, the grave, maximum HP. */
 const gmOnly = (context: DnD5eAuthContext): boolean => context.isGm;
 
 /** Damage and healing: any target in play, for a player with a combatant of their own in play. */
@@ -103,7 +105,8 @@ const DND5E_EVENT_AUTH_RULES = {
   restoreCombat: () => false,
   // The locked planner also checks the actor and every original action.
   history: (context, event) => context.state.phase === "running" && (context.isGm || event.values.kind !== "rewind"),
-  nextTurn: gmOnly,
+  nextTurn: () => false,
+  advanceTurn: context => context.isGm || context.mayEndTurn === true,
 
   damage: adjustsHp,
   heal: adjustsHp,

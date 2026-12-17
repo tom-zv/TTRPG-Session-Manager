@@ -107,6 +107,18 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
   switch (e.type) {
     case "roster": return Object.keys(e).length === 2 && Object.keys(values).length === 2 &&
       rosterId(values.expectedVersion) && validRosterCommand(values.command);
+    case "advanceTurn": {
+      const { token, controllers, pendingIds, defer } = values;
+      if (!token || typeof token !== "object" || Array.isArray(token)) return false;
+      const { runId, turnGeneration, slotId } = token as Record<string, unknown>;
+      return Object.keys(e).length === 2 && Object.keys(values).length === 4 && Object.keys(token).length === 3 &&
+        typeof runId === "string" && (historyId(runId) || /^legacy:\d+$/.test(runId)) &&
+        rosterId(turnGeneration) && typeof slotId === "string" && /^(actor|group):\d+$/.test(slotId) &&
+        Array.isArray(controllers) && controllers.length > 0 &&
+        controllers.every((ids: unknown) => Array.isArray(ids) && ids.every(rosterId)) &&
+        Array.isArray(pendingIds) && pendingIds.every((key: unknown) => typeof key === "string") &&
+        typeof defer === "boolean";
+    }
     case "history": return Object.keys(e).length === 2 && validPreview(values);
     case "addEntity":
       return id(values.templateId) && typeof values.name === "string" && values.name.trim().length > 0 &&
@@ -120,7 +132,6 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "addParty": return Object.keys(values).length === 0;
     case "startCombat":
     case "endCombat":
-    case "nextTurn":
     case "resetEncounter": return true;
     case "moveToGrave": return id(values.targetId);
     case "restoreFromGrave": return id(values.targetId) && hpAmount(values.hp);

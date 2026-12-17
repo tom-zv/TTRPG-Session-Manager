@@ -132,6 +132,9 @@ export function useGenericLiveEncounter<
   const isLifecycleReadyRef = useRef(false);
   const requestLedgerRef = useRef<RequestLedger<TState, TEvent> | null>(null);
 
+  const rejoinRef = useRef<(() => Promise<void>) | null>(null);
+  const rejoin = useCallback(() => rejoinRef.current?.(), []);
+
   const transmitEvent = useCallback(
     async (event: TEvent): Promise<void> => {
       const socketService = socketServiceRef.current;
@@ -355,6 +358,19 @@ export function useGenericLiveEncounter<
       }
     };
 
+    // A refused control can reveal a missed operation or a changed template without a version gap.
+    rejoinRef.current = async () => {
+      if (!isCurrentSession() || !isLifecycleReadyRef.current) return;
+      try {
+        await syncFromServer();
+        operationQueue.flush();
+        const state = getState();
+        if (isCurrentSession() && state) await refreshTemplates?.(queryClient, state);
+      } catch (error) {
+        if (isCurrentSession()) setLifecycleError(error instanceof Error ? error.message : "Failed to synchronize encounter");
+      }
+    };
+
     const markDisconnected = () => {
       if (isCurrentSession()) {
         isLifecycleReadyRef.current = false;
@@ -426,6 +442,7 @@ export function useGenericLiveEncounter<
       operationQueue.dispose();
       if (isCurrentSession()) {
         lifecycleSessionRef.current = null;
+        rejoinRef.current = null;
       }
       if (requestLedgerRef.current === ledger) requestLedgerRef.current = null;
       // Accepted, but their operations were never applied here.
@@ -453,5 +470,6 @@ export function useGenericLiveEncounter<
     encounterEnded,
     lastOperation,
     actions: currentActions,
+    rejoin,
   };
 }
