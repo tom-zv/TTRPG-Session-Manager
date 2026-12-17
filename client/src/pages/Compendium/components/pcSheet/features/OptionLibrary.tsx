@@ -193,7 +193,7 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
               </li>
             ))}
             {choices.map(choice => {
-              if (detail.origin === "imported" && choice.kind === "feat" && choice.key === "custom-lineage-feat"
+              if (detail.kind === "species" && choice.kind === "feat" && choice.key === "custom-lineage-feat"
                 && choice.count === 1 && !choice.filter.families.length && !choice.filter.sources?.length) {
                 return <li key={choice.key}><strong>{choice.label}</strong></li>;
               }

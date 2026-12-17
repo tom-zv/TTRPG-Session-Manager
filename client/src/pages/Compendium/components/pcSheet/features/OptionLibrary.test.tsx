@@ -839,18 +839,22 @@ test("a feature a class lists at several levels is listed at each, each its own 
   errors.mockRestore();
 });
 
-test("Custom Lineage shows just the feat prompt while restricted feats still list their family", () => {
+test.each([
+  ["imported", "Custom Lineage", "Choose a feat"],
+  ["edited", "Custom Lineage", "Choose a feat"],
+  ["homebrew", "Custom Lineage (copy)", "Pick your feat"],
+] as const)("%s Custom Lineage keeps the feat label alone and lists restricted feat families", (origin, name, label) => {
   const detail: PcCatalogOptionDetail = {
-    id: 90, name: "Custom Lineage", kind: "species", origin: "imported", source: "TCE",
+    id: 90, name, kind: "species", origin, source: "TCE",
     metadata: {}, sections: [], references: [],
     choices: [
-      { kind: "feat", key: "custom-lineage-feat", label: "Choose a feat", count: 1, filter: { families: [] } },
+      { kind: "feat", key: "custom-lineage-feat", label, count: 1, filter: { families: [] } },
       { kind: "feat", key: "origin-feat", label: "Choose a feat", count: 1, filter: { families: ["O"] } },
     ],
   };
   renderWithProviders(<OptionPreview detail={detail} />);
   const rows = within(screen.getByRole("region", { name: "Choices" })).getAllByRole("listitem");
-  expect(rows.map(row => row.textContent)).toEqual(["Choose a feat", "Choose a feat: Choose 1 from Origin feat"]);
+  expect(rows.map(row => row.textContent)).toEqual([label, "Choose a feat: Choose 1 from Origin feat"]);
 });
 
 describe("exclusive packages in the option preview", () => {
