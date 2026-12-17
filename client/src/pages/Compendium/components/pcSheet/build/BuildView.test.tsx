@@ -1288,6 +1288,86 @@ describe("changing saved Custom Lineage answers", () => {
     expect(save.build.skills.history?.rank).toBe("proficient");
   });
 
+  function hiddenTough(kind: "single" | "edited" | "repeated"): PcSheet {
+    const feat: PcFeature = {
+      ...award, id: "feature-tough" as PcFeature["id"], name: tough.name,
+      source: { name: tough.name, book: tough.source, applied: ["effect.hp=level:2", ...(kind === "repeated" ? ["effect.vitalGroup=0"] : [])] },
+      ...(kind === "edited" && { paragraphs: ["My version"], sourceParagraphs: ["Original"] }),
+    };
+    const held = saved(dark, feat);
+    const hidden = { key: featKey, selections: [{ key: "saved", label: tough.name }] };
+    const features = [...held.build.features];
+    const catalogStates: PcSheet["catalogStates"] = { [`feature:${feat.id}`]: "current" };
+    if (kind === "repeated") {
+      const id = "feature-independent" as PcFeature["id"];
+      features.push({ ...feat, id, from: undefined });
+      catalogStates[`feature:${id}`] = "current";
+    }
+    const sheet = reprojectSheet(held, {
+      entity: { ...held.entity, hp: 30 },
+      build: { ...held.build, species: { ...held.build.species!, choices: [answer("lineage", dark), hidden] }, features, hpCredit: 6 },
+    });
+    return { ...sheet, catalogStates };
+  }
+
+  test("replacing hidden Tough at level 3 confirms the lower maximum and zero credit with the saved redacted build", async () => {
+    const user = userEvent.setup();
+    const sheet = hiddenTough("single");
+    const { recorder, catalog } = renderBuild({ sheet }, options.filter(option => option !== tough));
+    await open(user);
+    await user.click(button("Change feat…"));
+    await user.click(screen.getByRole("checkbox", { name: "Lucky" }));
+    expect(screen.getByText("Max HP 30 → 24 (Tough -6)")).toBeVisible();
+    expect(recorder.saves).toEqual([]);
+    await user.click(button("Confirm change"));
+    expect(recorder.saves).toEqual([{
+      expectedRevision: sheet.revisions.build, build: sheet.build, confirmedMaximum: { maximum: 24, credit: 0 },
+      acquire: [{ optionId: custom.id, selections: [answer(featKey, lucky)], keys: [`800:feature:choice.${featKey}.${lucky.id}`] }],
+    }]);
+    expect(catalog.calls.details).not.toContain(tough.id);
+  });
+
+  test.each(["edited", "repeated"] as const)("replacing hidden Tough keeps its HP when %s", async kind => {
+    const user = userEvent.setup();
+    const sheet = hiddenTough(kind);
+    const { recorder } = renderBuild({ sheet }, options.filter(option => option !== tough));
+    await open(user);
+    await user.click(button("Change feat…"));
+    await user.click(screen.getByRole("checkbox", { name: "Lucky" }));
+    if (kind === "edited") expect(group("Keeps")).toHaveTextContent("Tough");
+    expect(screen.queryByText(/^Max HP /)).toBeNull();
+    await user.click(button("Confirm change"));
+    expect(recorder.saves[0].confirmedMaximum).toEqual({ maximum: 30, credit: 6 });
+    expect(recorder.saves[0].build).toEqual(sheet.build);
+  });
+
+  test.each(["hidden", "edited", "typed"])("replacing Skill Proficiency (%s) only flags uncertain training for a displaced link", async kind => {
+    const user = userEvent.setup();
+    const held = saved(trained);
+    const hidden = { key: "lineage", selections: [{ key: "saved", label: trained.name }] };
+    const sheet = reprojectSheet(held, { build: {
+      ...held.build, species: { ...held.build.species!, choices: [hidden, answer(featKey, alert)] },
+      features: held.build.features.map(feature => feature.from?.choice !== "lineage" ? feature : {
+        ...feature, source: { name: trained.name }, ...(kind === "edited" && { paragraphs: ["My version"], sourceParagraphs: ["Original"] }),
+      }),
+    } });
+    if (kind !== "typed") sheet.catalogStates = { [`feature:feature-${trained.id}`]: "current" };
+    const visible = { ...custom, choices: custom.choices.map(choice => choice.kind === "lineage" ? { ...choice, options: [dark] } : choice) };
+    renderBuild({ sheet }, options.filter(option => option !== trained).map(option => option === custom ? visible : option));
+    await open(user);
+    await user.click(button("Change trait…"));
+    await user.click(button("Darkvision"));
+    if (kind === "hidden") {
+      expect(group("Checked on save")).toHaveTextContent("Arcana");
+      expect(group("Checked on save")).not.toHaveTextContent("History");
+    } else {
+      expect(group("Keeps")).toHaveTextContent("Skill Proficiency");
+      expect(screen.queryByRole("region", { name: "Checked on save" })).toBeNull();
+    }
+    expect(group("Removes")).not.toHaveTextContent("Arcana");
+    expect(group("Keeps")).toHaveTextContent("Alert");
+  });
+
   test("a conflict refreshes the trait picker and never reconstructs a redacted feat link", async () => {
     const user = userEvent.setup();
     const held = saved(trained, { ...award, source: { name: award.name } });
