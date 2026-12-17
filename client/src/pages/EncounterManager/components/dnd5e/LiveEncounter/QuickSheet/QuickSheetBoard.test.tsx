@@ -108,6 +108,9 @@ beforeEach(() => {
     http.get("/api/dnd5e/entities/mine", () => json({ entities: myCharacters.map(summary) })),
     http.get("/api/dnd5e/spells", () => json({ spells: [] })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [ambushSummary] })),
+    http.get("/api/dnd5e/encounters/:id/history", () => json({
+      encounterId: AMBUSH, version: joinState.version, phase: joinState.phase, runId: null, entries: [], nextCursor: null,
+    })),
     http.get("/api/dnd5e/encounters/:id/details", () => json({ encounterDetails: ambushSummary })),
     http.get("/api/users", () => json({ users: [] })),
     http.get("/api/dnd5e/entities/:id/pc-sheet", ({ request, params }) => {

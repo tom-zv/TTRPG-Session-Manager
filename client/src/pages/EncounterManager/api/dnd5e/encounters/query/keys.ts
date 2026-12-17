@@ -13,5 +13,8 @@ export const ENCOUNTER_KEYS = {
   state: (id: number) => [...ENCOUNTER_KEYS.all, 'state', id] as const,
   entityTemplates: (encounterId: number) => [...ENCOUNTER_KEYS.all, 'entityTemplates', encounterId] as const,
   stats: (encounterId: number, system: SystemType = 'dnd5e') => [ENCOUNTER_KEYS.all[0], system, 'stats', encounterId] as const,
+  // Live commits, resyncs and GM log edits all cancel and invalidate the stats prefix.
+  history: (userId: number, campaignId: number, encounterId: number) =>
+    [...ENCOUNTER_KEYS.stats(encounterId), "activity", userId, campaignId] as const,
   statsForUser: (encounterId: number, userId: number, system?: SystemType) => [...ENCOUNTER_KEYS.stats(encounterId, system), userId] as const,
 };

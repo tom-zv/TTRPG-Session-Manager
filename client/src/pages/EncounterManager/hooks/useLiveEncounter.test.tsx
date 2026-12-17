@@ -13,6 +13,7 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { ENTITY_KEYS } from "../api/dnd5e/entities/query/keys.js";
 import { useDnD5eEntity, useDnD5eEntitySummaries } from "../api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { useDnD5eEncounterSummaries } from "../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
+import { ENCOUNTER_KEYS } from "../api/dnd5e/encounters/query/keys.js";
 import { useLiveEncounter } from "./useLiveEncounter.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -280,6 +281,8 @@ describe("releases this session did not apply", () => {
     const socket = fakeSocket("/encounter");
     const joins = socket.emitsOf("encounter:join").length;
     const reads = templateReads;
+    const activity = ENCOUNTER_KEYS.history(gm.id, CAMPAIGN_ID, board.id);
+    queryClient.setQueryData(activity, { pages: [], pageParams: [] });
     const damaged = fight();
     joined = { ...damaged, version: 5, entityStates: damaged.entityStates.map(item => (item.instanceId === 0 ? { ...item, currentHp: 15 } : item)) };
 
@@ -289,6 +292,7 @@ describe("releases this session did not apply", () => {
     await waitFor(() => expect(socket.emitsOf("encounter:join").length).toBeGreaterThan(joins));
     await waitFor(() => expect(result.current.live.encounter?.entities.find(item => item.templateId === BRAM)?.currentHp).toBe(15));
 
+    expect(queryClient.getQueryState(activity)?.isInvalidated).toBe(true);
     expect([
       queryClient.getQueryState(ENTITY_KEYS.template(BRAM))?.isInvalidated,
       queryClient.getQueryState(ENTITY_KEYS.summaries({ userId: gm.id, isGm: true, campaignId: CAMPAIGN_ID }))?.isInvalidated,
