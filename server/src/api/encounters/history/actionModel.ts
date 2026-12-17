@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import type { SqlExecutor } from "src/db.js";
+import { ENTITY_SCOPE_JOIN, entityVisibleTo } from "src/api/compendium/entities/entityScopeModel.js";
 import type {
   ActionRecord, ActionRun, NewAction,
 } from "src/services/encounters/dnd5e/history/actionRecord.js";
@@ -115,4 +116,18 @@ async function listAfter(run: ActionRun, version: number, db: SqlExecutor): Prom
   return rows.map(toRecord);
 }
 
-export default { currentRun, ensureRun, resetRun, append, findAction, listPage, listAfter };
+/** Removed templates may have been deleted or taken out of this campaign since the action.
+ * The caller already holds the template locks. Hidden templates are valid board members. */
+async function canRestoreTemplates(campaignId: number, ids: ReadonlySet<number>, db: SqlExecutor) {
+  if (!ids.size) return true;
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT c.id FROM core.entities c JOIN dnd5e.entities e ON e.id = c.id
+     ${ENTITY_SCOPE_JOIN}
+     WHERE c.id IN (${[...ids].map(() => "?").join(", ")}) AND e.deleted_at IS NULL
+       AND ${entityVisibleTo({ campaignId, isGm: true })}`,
+    [campaignId, ...ids],
+  );
+  return rows.length === ids.size;
+}
+
+export default { currentRun, ensureRun, resetRun, append, findAction, listPage, listAfter, canRestoreTemplates };

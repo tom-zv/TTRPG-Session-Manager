@@ -1,0 +1,163 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "vitest";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import campaignService from "src/api/campaigns/campaignService.js";
+import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterModel from "src/api/encounters/encounterModel.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import { readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
+import { corePool, dnd5ePool, withTransaction } from "src/db.js";
+import { prepareReversal } from "src/services/encounters/dnd5e/history/commitReversal.js";
+import type { ReversalPreview } from "src/services/encounters/dnd5e/history/planReversal.js";
+import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
+import { addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
+import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
+import { asToken, createHttpAgent } from "../../support/http.js";
+
+const start: DnD5eEncounterEvent = { type: "startCombat", values: {} };
+
+async function setup() {
+  const http = createHttpAgent();
+  const gm = await createGm();
+  const player = await createPlayer();
+  const campaign = await createCampaign(gm.user, { members: [player.user] });
+  const systemId = await encounterService.getSystemId("dnd5e");
+  const board = (name: string) => encounterService.insertEncounter("dnd5e", {
+    system_id: systemId, campaign_id: campaign.id, name, gm_notes: [],
+  }, gm.user);
+  const id = await board("Ambush");
+  async function combatant(role: "pc" | "creature") {
+    const response = await asToken(http.post("/api/dnd5e/entities"), gm.token)
+      .send({ data: { name: role === "pc" ? "Aria" : "Wolf", role, hp: 10 }, placement: { campaignIds: null, hidden: false } })
+      .expect(201);
+    return (response.body as { entity: DnD5eEntityDetails }).entity.templateId;
+  }
+  const apply = async (...events: DnD5eEncounterEvent[]) =>
+    (await loadEncounterEngine(id)).dispatch(encounterRequest(events, { encounterId: id }), gm.user);
+  const stored = async () => (await snapshots.getSnapshot(id))!;
+  const history = async () => actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool);
+
+  async function preview(kind: ReversalPreview["kind"], ...operations: EncounterOperation[]): Promise<ReversalPreview> {
+    const rows = await history();
+    return {
+      encounterId: id, runId: rows[0].runId, version: (await stored()).version, kind,
+      anchorOperationId: operations[0].operationId,
+      targets: operations.map(({ operationId }) => ({
+        operationId, expectedLastReversalId: rows.find(row => row.operationId === operationId)!.lastReversalId,
+      })),
+    };
+  }
+
+  // Exercise the transaction hooks before a socket intention exists. Only the engine will
+  // supply the canonical replay event. Reload between operations to check durable outcomes.
+  function reverse(expected: ReversalPreview, user = gm.user, failAfterAppend = false) {
+    return withTransaction(corePool, async db => {
+      const state = (await snapshots.getSnapshot(id, db))!;
+      const result = await prepareReversal(db, state, user, expected);
+      if (!result.ok) throw new Error(result.reason);
+      const next = restoreCombat(state, result.restore)!;
+      next.version++;
+      await snapshots.saveSnapshot(id, next, db);
+      const copies = new Map<number, number>();
+      for (const { templateId } of next.entityStates) copies.set(templateId, (copies.get(templateId) ?? 0) + 1);
+      await encounterModel.replaceEncounterEntities(id, copies, db);
+      const operationId = randomUUID();
+      await result.append({
+        encounterId: id, operationId, version: next.version, createdAt: new Date().toISOString(), appliedEvents: [],
+      });
+      await result.pcAuthority.persist(db, next);
+      if (failAfterAppend) throw new Error("late failure");
+      return operationId;
+    }, "READ COMMITTED");
+  }
+  return { http, gm, player, campaign, board, id, combatant, apply, stored, history, preview, reverse };
+}
+
+test("Rewind and redo use the complete ordered suffix and roll back membership and history together", async () => {
+  const f = await setup();
+  const wolf = await f.combatant("creature");
+  await f.apply(addEntity(wolf), start);
+  const hit = await f.apply(damage(0, 4));
+  const removal = await f.apply(removeEntity(0));
+  const expected = await f.preview("rewind", hit, removal);
+  const before = await f.stored();
+  const original = await f.history();
+  await expect(f.reverse(await f.preview("rewind", hit))).rejects.toThrow("stale");
+  await expect(f.reverse(expected, f.gm.user, true)).rejects.toThrow("late failure");
+  expect(await f.history()).toEqual(original);
+  expect(await f.stored()).toEqual(before);
+  expect(await encounterModel.getEncounterIdsUsingEntity(wolf)).toEqual([]);
+
+  const undo = await f.reverse(expected);
+  expect((await f.stored()).entityStates).toMatchObject([{ currentHp: 10 }]);
+  expect(await encounterModel.getEncounterIdsUsingEntity(wolf)).toEqual([f.id]);
+  expect((await f.history()).at(-1)).toMatchObject({ operationId: undo, reversal: { kind: "rewind", targets: expected.targets } });
+  await expect(f.reverse(expected)).rejects.toThrow("stale");
+  const redo = await f.preview("redo", hit, removal);
+  await expect(f.reverse({ ...redo, targets: expected.targets })).rejects.toThrow("stale");
+  await f.reverse(redo);
+  expect((await f.stored()).entityStates).toEqual([]);
+  await asToken(f.http.delete(`/api/dnd5e/entities/${wolf}`), f.gm.token).expect(200);
+  await expect(f.reverse(await f.preview("undo", removal))).rejects.toThrow("mismatch");
+  expect((await f.stored()).entityStates).toEqual([]);
+});
+
+test("Release ends undo before and after a sheet edit and re-adding reads the current sheet", async () => {
+  const f = await setup();
+  const pc = await f.combatant("pc");
+  await f.apply(addEntity(pc), start);
+  const hit = await f.apply(damage(0, 3));
+  const removal = await f.apply(removeEntity(0));
+  const undo = await f.preview("undo", removal);
+  const rewind = await f.preview("rewind", hit, removal);
+  await expect(f.reverse(undo)).rejects.toThrow("handoff");
+  await expect(f.reverse(rewind)).rejects.toThrow("handoff");
+  const path = `/api/dnd5e/entities/${pc}/pc-sheet`;
+  const query = `?campaignId=${f.campaign.id}`;
+  const sheet = (await asToken(f.http.get(path + query), f.gm.token).expect(200)).body as PcSheet;
+  expect(sheet.vitals.currentHp).toBe(7);
+  await asToken(f.http.post(path + "/commands" + query), f.gm.token)
+    .send({ kind: "setHp", hp: 4, expected: sheet.revisions }).expect(200);
+  await expect(f.reverse(undo)).rejects.toThrow("handoff");
+  await expect(f.reverse(rewind)).rejects.toThrow("handoff");
+  await f.apply(addEntity(pc));
+  expect((await f.stored()).entityStates).toMatchObject([{ instanceId: 1, currentHp: 4 }]);
+  await expect(f.reverse(await f.preview("undo", hit))).rejects.toThrow("handoff");
+});
+
+test("A replacement on another board blocks undo even with the same instance ID and snapshot version", async () => {
+  const f = await setup();
+  const pc = await f.combatant("pc");
+  await f.apply(addEntity(pc), start);
+  const hit = await f.apply(damage(0, 2));
+  const undo = await f.preview("undo", hit);
+  const other = await f.board("Replacement");
+  await (await loadEncounterEngine(other)).dispatch(encounterRequest([addEntity(pc), start], { encounterId: other }), f.gm.user);
+  await expect(f.reverse(undo)).rejects.toThrow("handoff");
+  expect(await f.stored()).toMatchObject({ version: hit.version, entityStates: [{ currentHp: 8 }] });
+  expect((await readPcSheetRow(dnd5ePool, pc)).binding).toEqual({ encounterId: other, instanceId: 0 });
+});
+
+test("A player needs current membership and control even with a matching preview", async () => {
+  const f = await setup();
+  const pc = await f.combatant("pc");
+  const control = (userIds: number[]) => asToken(f.http.put(`/api/dnd5e/entities/${pc}/controllers`), f.gm.token)
+    .send({ userIds }).expect(200);
+  await control([f.player.user.id]);
+  await f.apply(addEntity(pc), start);
+  const hit = await (await loadEncounterEngine(f.id)).dispatch(encounterRequest([damage(0, 2)], { encounterId: f.id }), f.player.user);
+  const undo = await f.preview("undo", hit);
+  await control([]);
+  await expect(f.reverse(undo, f.player.user)).rejects.toThrow("forbidden");
+  await control([f.player.user.id]);
+  await f.reverse(undo, f.player.user);
+  const redo = await f.preview("redo", hit);
+  await campaignService.removeMember(f.campaign.id, f.player.user.id);
+  await expect(f.reverse(redo, f.player.user)).rejects.toThrow("forbidden");
+  expect((await f.stored()).entityStates).toMatchObject([{ currentHp: 10 }]);
+});
