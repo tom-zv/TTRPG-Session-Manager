@@ -1,0 +1,151 @@
+import { expect, test } from "vitest";
+import type { RowDataPacket } from "mysql2";
+import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
+import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import { dnd5ePool } from "src/db.js";
+import { addEntity, damage } from "../../fixtures/encounters.js";
+import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
+import { asToken, createHttpAgent } from "../../support/http.js";
+import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
+import { emitWithAck, startSocketServer } from "../../support/socket.js";
+
+async function table() {
+  const http = createHttpAgent();
+  const host = await createGm();
+  const player = await createPlayer();
+  const campaign = await createCampaign(host.user, { members: [player.user] });
+  const id = await encounterService.insertEncounter("dnd5e", {
+    system_id: await encounterService.getSystemId("dnd5e"), campaign_id: campaign.id, name: "Pass", gm_notes: [],
+  }, host.user);
+  async function creature(name: string, campaignId = campaign.id) {
+    const response = await asToken(http.post(`/api/dnd5e/entities?campaignId=${campaignId}`), host.token)
+      .send({ data: { name, role: "creature", hp: 10 }, placement: { campaignIds: [campaignId], hidden: false } }).expect(201);
+    return (response.body as { entity: DnD5eEntityDetails }).entity.templateId;
+  }
+  const scout = await creature("Scout");
+  const archer = await creature("Archer");
+  await asToken(http.put(`/api/dnd5e/entities/${scout}/controllers?campaignId=${campaign.id}`), host.token)
+    .send({ userIds: [player.user.id] }).expect(200);
+  const server = await startSocketServer();
+  const gm = await scriptedEncounterClient(await server.connect("/encounter", host.token), id, "GM");
+  await gm.send([addEntity(scout), { type: "setInitiative", values: { targetId: 0, initiative: 10 } },
+    { type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } },
+    { type: "startCombat", values: {} }]);
+  const member = await scriptedEncounterClient(await server.connect("/encounter", player.token), id, "Player");
+  const stored = async () => (await snapshots.getSnapshot(id))!;
+  const journal = async () => actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool);
+  const membership = async () => (await dnd5ePool.execute<RowDataPacket[]>(
+    "SELECT entity_id, copies FROM core.encounter_entities WHERE encounter_id = ? ORDER BY entity_id", [id],
+  ))[0];
+  const roster = (command: RosterRequest): DnD5eEncounterEvent =>
+    ({ type: "roster", values: { expectedVersion: gm.state.version, command } });
+  const refuse = async (client: typeof gm, ...requestedEvents: unknown[]) => {
+    const ack = await emitWithAck(client.socket, "encounter:request", { encounterId: id, requestId: crypto.randomUUID(), requestedEvents });
+    expect(ack, JSON.stringify(requestedEvents)).toMatchObject({ success: false });
+  };
+  const path = `/api/dnd5e/encounters/${id}`;
+  const stats = async () => (await asToken(http.get(path + "/stats"), host.token).expect(200)).body as EncounterCombatStats;
+  async function correct(version: number) {
+    const history = (await asToken(http.get(path + "/history"), host.token).expect(200)).body as EncounterHistory;
+    const correction = history.entries.find(entry => entry.version === version)?.correction;
+    if (!correction?.ok) throw new Error(`Correction refused: ${correction?.reason}`);
+    await gm.send({ type: "history", values: correction.preview });
+  }
+  return { gm, member, archer, scout, roster, refuse, stored, journal, membership, correct, stats, host, creature };
+}
+
+test("Twelve reserves deploy as one inserted turn, survive two automatic burials and reconnect in the same order", async () => {
+  const { gm, member, archer, scout, roster, stored, journal, membership, correct } = await table();
+  const ids = Array.from({ length: 12 }, (_, i) => i + 1);
+  await gm.send([
+    ...ids.map(() => roster({ type: "add", templateId: archer, inReserve: true })),
+    roster({ type: "group", name: "Archers", memberIds: ids, rollerId: 1 }),
+    roster({ type: "initiative", instanceId: 1, initiative: 18 }),
+  ]);
+  const staged = await stored();
+  expect(staged.initiativeOrder).toEqual([0]);
+  expect(staged.entityStates.slice(1).map(row => row.copyNumber)).toEqual(ids);
+  expect(staged.entityStates[1]).toMatchObject({ affiliation: "enemy", maxHp: 10, inReserve: true, initiative: 18 });
+  const copies = [{ entity_id: scout, copies: 1 }, { entity_id: archer, copies: 12 }];
+  expect(await membership()).toEqual(copies);
+  expect(await journal()).toHaveLength(2);
+  await gm.send(roster({ type: "deploy", memberIds: ids, hidden: false, timing: "actNext" }));
+  const deployed = await stored();
+  expect(deployed.initiativeOrder[deployed.currentTurn]).toBe(0);
+  expect(deployed.roster?.schedule).toEqual({ remaining: [], actNext: ["group:1"] });
+  await correct(deployed.version);
+  expect((await stored()).roster).toEqual(staged.roster);
+  expect((await stored()).entityStates).toEqual(staged.entityStates);
+  await correct(deployed.version);
+  expect((await stored()).roster).toEqual(deployed.roster);
+  await gm.send([damage(1, 10), damage(2, 10)]);
+  expect((await journal()).at(-1)?.appliedEvents.map(event => event.type))
+    .toEqual(["damage", "moveToGrave", "damage", "moveToGrave"]);
+  await gm.send({ type: "nextTurn", values: {} });
+  const saved = await stored();
+  expect(saved.initiativeOrder).toEqual([...ids.slice(2), 0]);
+  expect(saved.initiativeOrder[saved.currentTurn]).toBe(3);
+  expect(saved.currentRound).toBe(1);
+  expect(await membership()).toEqual(copies);
+  await member.waitForVersion(saved.version);
+  expect(member.state).toEqual(saved);
+  member.socket.disconnect();
+  await member.reconnect();
+  expect(member.state).toEqual(saved);
+  expect(gm.state).toEqual(saved);
+});
+
+test("A roller cannot write another member's initiative or act with only a reserve or hidden controller", async () => {
+  const { gm, member, archer, roster, refuse, stored, stats } = await table();
+  await gm.send([roster({ type: "add", templateId: archer }),
+    roster({ type: "edit", instanceId: 1, affiliation: "party" }),
+    roster({ type: "group", name: "Pair", memberIds: [0, 1], rollerId: 0 })]);
+  const roll = { type: "setInitiative", values: { targetId: 0, initiative: 22 } };
+  const before = await stored();
+  await refuse(member, roll);
+  await refuse(member, roster({ type: "split", memberIds: [0] }));
+  await refuse(member, { type: "nextTurn", values: {} });
+  expect(await stored()).toEqual(before);
+  await gm.send(roster({ type: "park", memberIds: [0] }));
+  const parked = await stored();
+  await refuse(member, damage(1, 1));
+  await refuse(member, roll);
+  await refuse(gm, damage(0, 10));
+  await refuse(gm, { type: "moveToGrave", values: { targetId: 0 } });
+  expect(await stored()).toEqual(parked);
+  await gm.send({ type: "damage", values: { targetId: 1, source: { kind: "combatant", instanceId: 0 }, amount: 2 } });
+  expect((await stats()).events).toMatchObject([{ sourceKind: "unknown" }]);
+  await gm.send(roster({ type: "deploy", memberIds: [0], timing: "normal", hidden: true }));
+  await refuse(member, damage(1, 1));
+  await gm.send(roster({ type: "edit", instanceId: 0, hidden: false }));
+  await member.send(damage(1, 1));
+  expect((await stored()).entityStates[1].currentHp).toBe(7);
+});
+
+test("Out-of-scope templates, stale edits, malformed groups and forged replay leave the entire board and journal unchanged", async () => {
+  const { gm, host, creature, archer, roster, refuse, stored, journal, membership } = await table();
+  const other = await createCampaign(host.user);
+  const foreign = await creature("Other", other.id);
+  const before = await Promise.all([stored(), journal(), membership()]);
+  const add = roster({ type: "add", templateId: archer });
+  const group = { type: "group", name: "Pair", memberIds: [0, 1], rollerId: 0 } as const;
+  const invalid = (command: unknown) => ({ type: "roster", values: { expectedVersion: gm.state.version, command } });
+  await refuse(gm, add, roster({ type: "add", templateId: foreign }));
+  await refuse(gm, add, invalid({ ...group, memberIds: [] }));
+  await refuse(gm, add, invalid({ ...group, memberIds: [0, 0] }));
+  await refuse(gm, add, invalid({ ...group, rollerId: 9 }));
+  await refuse(gm, add, invalid({ type: "add", templateId: archer, partyMember: true }));
+  await refuse(gm, add, invalid({ type: "futureCommand" }));
+  await refuse(gm, add, { type: "endCombat", values: {} });
+  await refuse(gm, { type: "roster", values: { command: { type: "park", memberIds: [0] }, expectedVersion: 0 } });
+  await refuse(gm, { type: "rosterChange", values: { type: "park", memberIds: [0] } });
+  await refuse(gm, ...Array.from({ length: 101 }, () => add));
+  expect(await Promise.all([stored(), journal(), membership()])).toEqual(before);
+  expect(gm.state).toEqual(before[0]);
+});
