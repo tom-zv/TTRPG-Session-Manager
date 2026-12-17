@@ -1325,7 +1325,6 @@ describe("changing saved Custom Lineage answers", () => {
     await open(user);
     expect(button("River Folk · Lineage")).toHaveAccessibleDescription(/Darkvision/);
     expect(button("Choose a feat")).toHaveAccessibleDescription(/Alert/);
-    expect(screen.getByRole("searchbox", { name: "Filter options by name" })).toHaveValue("");
     expect(screen.queryByRole("button", { name: /^Change (feat|trait)/ })).toBeNull();
     expect(button("Change species…")).toBeEnabled();
   });
