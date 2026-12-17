@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
-import type { PcClass, PcClassId } from "shared/DTO/pcSheets/types.js";
-import { PC_HIT_DICE, spellcastingSlots } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import type { PcClass, PcClassId, PcFeature, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import { PC_HIT_DICE, poolCapacity, spellcastingSlots } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { pcCostPools, pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
+import { initialPcBuild, initialPcPlayState, pcActiveRecovery, pcCapacityContext } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcCatalogFixtureInputs } from "../../../../tests/fixtures/5eToolsPcCatalog.js";
 import { pcBuilderGhostwiseInputs, pcBuilderRealInputs } from "../../../../tests/fixtures/5eToolsPcBuilder.js";
 import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
@@ -2645,9 +2648,12 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
   };
   const progression = (found: PcCatalogImportRow) => found.references.filter(ref => ref.relation === "progression").map(ref => ref.target.key);
 
-  test("Bardic Inspiration and Battle Master dice recover according to their printing", () => {
+  const recoveryRows = () => {
     const { rows, invalid } = buildPcCatalogImportPlan({
       ...inputs(),
+      optionalFeatures: { optionalfeature: [{
+        name: "Trip Attack", source: "PHB", featureType: ["MV:B"], consumes: { name: "Superiority Die" }, entries: ["Trip a foe."],
+      }] },
       classFiles: [{ file: "class/class-bard.json", data: {
         classFeature: ["PHB", "XPHB"].map(source => ({
           name: "Bardic Inspiration", className: "Bard", classSource: source, source, level: 1, entries: ["Inspire an ally."],
@@ -2659,8 +2665,15 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
       } }],
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
     expect(invalid).toEqual([]);
+    return rows;
+  };
+  const phbMaster = "subclassFeature:combat superiority|fighter|phb|battle master|phb|3|phb";
+  const inspiration = (source: string) => `classFeature:bardic inspiration|bard|${source}|1|${source}`;
+
+  test("Bardic Inspiration and Battle Master dice recover according to their printing", () => {
+    const rows = recoveryRows();
     for (const source of ["phb", "xphb"]) {
-      const bard = row(rows, `classFeature:bardic inspiration|bard|${source}|1|${source}`).content.metadata;
+      const bard = row(rows, inspiration(source)).content.metadata;
       expect(bard.resources).toEqual([{
         key: "bardic-inspiration", label: "Bardic Inspiration",
         capacity: { kind: "formula", by: "classLevel", factor: 0, ability: "cha", minimum: 1 },
@@ -2672,7 +2685,7 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
       }]);
       expect(bard.consumes).toBeUndefined();
     }
-    const master = row(rows, "subclassFeature:combat superiority|fighter|phb|battle master|phb|3|phb").content.metadata;
+    const master = row(rows, phbMaster).content.metadata;
     expect(master.resources).toEqual([{
       key: "superiority-dice", label: "Superiority Dice",
       capacity: { kind: "table", by: "classLevel", table: [0, 0, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6] },
@@ -2683,6 +2696,90 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
     }]);
     expect(master.featureDice).toEqual(row(rows, CS).content.metadata.featureDice);
     expect(master.consumes).toBeUndefined();
+  });
+
+  const grantedPool = (option: PcCatalogImportRow, classId: PcClassId): PcPoolDefinition => {
+    const grant = option.content.metadata.resources![0];
+    return {
+      id: "counter" as PcPoolDefinition["id"], label: grant.label, resourceKey: grant.key,
+      source: { name: option.name, catalogId: 1 }, capacity: 0,
+      scaling: { ...grant.capacity, classId }, recovery: grant.recovery,
+    };
+  };
+  const fighter: PcClass = { id: "fighter" as PcClassId, origin: { name: "Fighter" }, level: 3, hitDie: 10, spellcasting: "none" };
+  const bard: PcClass = { id: "bard" as PcClassId, origin: { name: "Bard" }, level: 1, hitDie: 8, spellcasting: "full" };
+  const scores = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 18 };
+
+  function recovery(option: PcCatalogImportRow, owner: PcClass, level: number, cha = 18) {
+    const pool = grantedPool(option, owner.id);
+    const classes = [{ ...owner, level }];
+    if (level < 20) classes.push({ ...(owner === bard ? fighter : bard), level: 1 });
+    const build = { classes, pools: [pool] };
+    const abilities = { ...scores, cha };
+    const max = poolCapacity(pool, pcCapacityContext(build, abilities, []));
+    const start = (left: number) => {
+      const play = { ...initialPcPlayState(), spent: { [pool.id]: max - left } };
+      return max - (recoverPcInitiative(build, play, abilities).spent[pool.id] ?? 0);
+    };
+    return { max, start, short: pcActiveRecovery(pool, classes).filter(rule => rule.on === "short") };
+  }
+
+  test.each(["phb", "xphb"])("%s Font of Inspiration unlocks at Bard 5 even with another class", source => {
+    const option = row(recoveryRows(), inspiration(source));
+    expect(recovery(option, bard, 4)).toMatchObject({ max: 4, short: [] });
+    expect(recovery(option, bard, 5)).toMatchObject({ max: 4, short: [{ on: "short", kind: "all" }] });
+  });
+
+  test("Superior Inspiration respects Charisma capacity and each printing's starting balance", () => {
+    const rows = recoveryRows();
+    const modern = row(rows, inspiration("xphb"));
+    const floor = recovery(modern, bard, 18, 20);
+    expect(floor.max).toBe(5);
+    expect([0, 1, 3].map(floor.start)).toEqual([2, 2, 3]);
+    const limited = recovery(modern, bard, 18, 10);
+    expect([limited.start(0), limited.max]).toEqual([1, 1]);
+    const classic = recovery(row(rows, inspiration("phb")), bard, 20);
+    expect([0, 1].map(classic.start)).toEqual([1, 1]);
+  });
+
+  test("only PHB Relentless restores an empty die pool at Fighter 15", () => {
+    const rows = recoveryRows();
+    const classic = row(rows, phbMaster);
+    const early = recovery(classic, fighter, 14);
+    expect([early.start(0), early.max]).toEqual([0, 5]);
+    const eligible = recovery(classic, fighter, 15);
+    expect([eligible.start(0), eligible.start(1), eligible.max]).toEqual([1, 1, 6]);
+    const modern = recovery(row(rows, CS), fighter, 15);
+    expect([modern.start(0), modern.max]).toEqual([0, 6]);
+  });
+
+  test("PHB Trip Attack links only to its Fighter's still-held Combat Superiority dice", () => {
+    const rows = recoveryRows();
+    const pool = grantedPool(row(rows, phbMaster), fighter.id);
+    const trip = row(rows, "optionalFeature:trip attack|phb");
+    const provider: PcFeature = {
+      id: "provider" as PcFeature["id"], name: pool.source.name, source: pool.source, category: "subclass",
+      classId: fighter.id, poolIds: [pool.id], choices: [], paragraphs: [],
+    };
+    const maneuver: PcFeature = {
+      id: "trip" as PcFeature["id"], name: trip.name, category: "class", classId: fighter.id, choices: [], paragraphs: [],
+      source: pcWithFeatureMarks({ name: trip.name, catalogId: 2 }, {
+        id: 2, kind: trip.kind, name: trip.name, source: trip.source, origin: "imported", revision: 1,
+        metadata: trip.content.metadata, sections: [], choices: [], references: [],
+      }),
+    };
+    const second = { ...fighter, id: "second" as PcClassId };
+    const build = {
+      ...initialPcBuild({
+        templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
+        abilityScores: scores, speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
+      }),
+      classes: [fighter, second], pools: [pool], features: [provider, maneuver],
+    };
+    expect([...pcCostPools(build, maneuver)]).toEqual([[pool.id, "superiority-dice"]]);
+    expect(pcCostPools(build, { ...maneuver, classId: second.id }).size).toBe(0);
+    expect(pcCostPools({ ...build, features: [maneuver] }, maneuver).size).toBe(0);
+    expect(pcCostPools({ ...build, pools: [{ ...pool, scaling: undefined, capacity: 4 }] }, maneuver).size).toBe(0);
   });
 
   test("the three pools carry their fixed keys, labels and recoveries, and Brakka's numbers at each threshold", () => {
