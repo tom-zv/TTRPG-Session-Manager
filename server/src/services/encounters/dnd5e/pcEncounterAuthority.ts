@@ -2,6 +2,7 @@ import { ConflictError } from "src/api/HttpErrors.js";
 import type { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
+import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { readRowsWithRules } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import {
@@ -131,6 +132,10 @@ function advance(value: number): number {
 
 function setBinding(pc: LockedPc, binding: PcSheetRow["binding"]) {
   pc.row.binding = binding;
+  if (!binding && pc.row.play?.offers?.length) {
+    pc.row.play = { ...pc.row.play, offers: [] };
+    pc.playChanged = true;
+  }
   pc.row.authorityInitializedAt ??= new Date();
   // A change of authority is a play change. Actual live hits use the board version.
   pc.row.playRevision = advance(pc.row.playRevision);
@@ -194,9 +199,13 @@ export class PcEncounterAuthority {
     // Materialize the same legacy pair a consistent sheet read already projects. The old
     // persisted snapshot, rather than this request's draft, established that pair.
     for (const pc of pcs.values()) {
-      // Only ability-based formulas need the campaign-visible equipment modifiers.
-      if (mayStart && pc.row.build?.pools.some(pool => pool.scaling?.kind === "formula" && pool.scaling.ability &&
-          pool.recovery.some(rule => rule.on === "initiative"))) {
+      // An allowance can depend on equipment even though it only recharges on a long rest.
+      const pools = pc.row.build?.pools;
+      if (mayStart && pools?.some(pool => pool.scaling?.kind === "formula" && pool.scaling.ability && (
+        pool.recovery.some(rule => rule.on === "initiative") ||
+        pools.some(target => target.recovery.some(rule =>
+          rule.on === "initiative" && rule.kind === "optional" && rule.allowance === pool.resourceKey))
+      ))) {
         pc.items = await readRowsWithRules(db, pc.entityId, { isGm: true, campaignId });
       }
       if (pc.row.binding && !pc.live) setBinding(pc, null);
@@ -262,17 +271,21 @@ export class PcEncounterAuthority {
       return [{ type: "markSecondaryPc", values: { templateId: pc.entityId } }];
     }
     setBinding(pc, { encounterId: state.id, instanceId: instance.instanceId });
-    if (!added && pc.row.build && pc.row.play) {
-      const play = recoverPcInitiative(pc.row.build, pc.row.play, pc.scores, pc.items);
-      if (play !== pc.row.play) {
-        pc.row.play = play;
+    const seed = this.seed(pc, instance, added || instance.pcCarryRevision !== pc.row.carryRevision);
+    if (!added && pc.row.build) {
+      const before = pc.row.play ?? initialPcPlayState();
+      const play = recoverPcInitiative(pc.row.build, before, pc.scores, pc.items);
+      // No vitals in the seed means the board keeps the GM's setup edits.
+      const offers = recoveryOffers(pc.row.build, play, pc.scores, seed.values.vitals ?? instance, pc.items);
+      if (play !== before || offers.length || before.offers?.length) {
+        pc.row.play = { ...play, offers };
         pc.playChanged = true;
       }
     }
-    return [this.seed(pc, instance, added || instance.pcCarryRevision !== pc.row.carryRevision)];
+    return [seed];
   }
 
-  private seed(pc: LockedPc, instance: DnD5eEntityState, refresh: boolean): DnD5eEncounterEvent {
+  private seed(pc: LockedPc, instance: DnD5eEntityState, refresh: boolean): Extract<DnD5eEncounterEvent, { type: "seedPcVitals" }> {
     const play = pc.row.play ?? initialPcPlayState();
     const now = Date.now();
     return {
