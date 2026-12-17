@@ -67,7 +67,10 @@ export const decisions: Decision[] = [
       { section: "entries", name: "Sympathy", rules: { ...impose("charmed") } },
     ],
   },
-  { name: "Arcane Eye", rules: { duration: minutes(60), concentration: true } },
+  {
+    name: "Arcane Eye",
+    rules: { duration: minutes(60), concentration: true, ...remind("Move the invisible sensor separately. Its caster remains visible.") },
+  },
   { name: "Arcane Gate", rules: { duration: minutes(10), concentration: true } },
   { name: "Arcane Lock", rules: { duration: manual, ...remind("Record access exceptions until dispelled.") } },
   { name: "Arcane Vigor", scaling: "slot", excluded: "Resolve damage, healing, movement or vitals immediately." },
@@ -84,7 +87,10 @@ export const decisions: Decision[] = [
   },
   {
     name: "Astral Projection",
-    rules: { duration: manual, ...impose("unconscious"), ...remind("Track body and tether until return or separation.") },
+    rules: { duration: manual, ...remind("Maintain the tether and track each sleeping body separately from its projection.") },
+    modes: [
+      { name: "Resting body", rules: { ...impose("unconscious"), ...remind("Clear when the projection returns.") } },
+    ],
   },
   { name: "Augury", excluded: "Information or communication only." },
   {
@@ -138,7 +144,7 @@ export const decisions: Decision[] = [
       { name: "Slot 4", rules: { duration: minutes(10), ...remind("Record the chosen curse separately. Check forced Dodge at turn start if selected.") } },
       { name: "Slot 5-6", rules: { duration: minutes(480), concentration: false, ...remind("Record the chosen curse separately. Check forced Dodge at turn start if selected.") } },
       { name: "Slot 7-8", rules: { duration: minutes(1440), concentration: false, ...remind("Record the chosen curse separately. Check forced Dodge at turn start if selected.") } },
-      { name: "Slot 9", rules: { duration: manual, concentration: false, ...remind("Record the chosen curse separately. Check forced Dodge at turn start if selected.") } },
+      { name: "Slot 9", rules: { duration: manual, concentration: false, ...remind("Record the curse until dispelled. Check forced Dodge at turn start if selected.") } },
     ],
   },
   {
@@ -280,7 +286,7 @@ export const decisions: Decision[] = [
       { name: "Earth", rules: { ...remind("Track thunder damage.") } },
       { name: "Fire", rules: { ...remind("Track fire damage.") } },
       { name: "Water", rules: { ...remind("Track cold damage.") } },
-      { name: "Captured", rules: { ...impose("restrained"), ...repeat("dex", "start") } },
+      { name: "Captured", rules: { duration: manual, concentration: false, ...impose("restrained"), ...repeat("dex", "start"), ...remind("End with the spirit or on escape. Deal damage on failed repeats.") } },
     ],
   },
   {
@@ -320,10 +326,7 @@ export const decisions: Decision[] = [
     name: "Contingency",
     rules: { duration: manual, ...remind("Record the stored effect and trigger. Release once within ten days.") },
   },
-  {
-    name: "Continual Flame",
-    rules: { duration: manual, ...remind("Record object and ending or activation criteria. Clear when discharged or dispelled.") },
-  },
+  { name: "Continual Flame", rules: { duration: manual, ...remind("Record light source until dispelled.") } },
   {
     name: "Control Water",
     rules: { duration: minutes(10), concentration: true },
@@ -388,7 +391,7 @@ export const decisions: Decision[] = [
   { name: "Detect Poison and Disease", rules: { duration: minutes(10), concentration: true } },
   {
     name: "Detect Thoughts",
-    rules: { duration: minutes(1), concentration: true },
+    rules: { duration: minutes(1), concentration: true, ...remind("Switch detection mode on the caster turn and check for resistance when probing.") },
     modes: [
       { section: "entries", name: "Read Thoughts", rules: { ...remind("Resolve probe saves and active resistance manually.") } },
       { section: "entries", name: "Sense Thoughts", rules: { ...remind("Check range and intervening material.") } },
@@ -421,7 +424,7 @@ export const decisions: Decision[] = [
   {
     name: "Dominate Beast",
     scaling: "slot",
-    rules: { duration: minutes(1), concentration: true, ...impose("charmed"), ...remind("Repeat Wisdom save on damage. Track orders and direct control.", "damage") },
+    rules: { duration: minutes(1), concentration: true, ...impose("charmed"), ...remind("Repeat Wisdom on damage and check caster reaction use.", "damage") },
     modes: [
       { name: "Slot 5", rules: { duration: minutes(10) } },
       { name: "Slot 6", rules: { duration: minutes(60) } },
@@ -431,7 +434,7 @@ export const decisions: Decision[] = [
   {
     name: "Dominate Monster",
     scaling: "slot",
-    rules: { duration: minutes(60), concentration: true, ...impose("charmed"), ...remind("Repeat Wisdom save on damage. Track orders and direct control.", "damage") },
+    rules: { duration: minutes(60), concentration: true, ...impose("charmed"), ...remind("Repeat Wisdom on damage and check caster reaction use.", "damage") },
     modes: [
       { name: "Slot 9", rules: { duration: minutes(480) } },
     ],
@@ -439,7 +442,7 @@ export const decisions: Decision[] = [
   {
     name: "Dominate Person",
     scaling: "slot",
-    rules: { duration: minutes(1), concentration: true, ...impose("charmed"), ...remind("Repeat Wisdom save on damage. Track orders and direct control.", "damage") },
+    rules: { duration: minutes(1), concentration: true, ...impose("charmed"), ...remind("Repeat Wisdom on damage and check caster reaction use.", "damage") },
     modes: [
       { name: "Slot 6", rules: { duration: minutes(10) } },
       { name: "Slot 7", rules: { duration: minutes(60) } },
@@ -460,7 +463,7 @@ export const decisions: Decision[] = [
   },
   {
     name: "Drawmij's Instant Summons",
-    rules: { duration: manual, ...remind("Record object and ending or activation criteria. Clear when discharged or dispelled.") },
+    rules: { duration: manual, ...remind("Record sapphire and object. End on activation or dispelling.") },
   },
   {
     name: "Dream",
@@ -532,7 +535,7 @@ export const decisions: Decision[] = [
   {
     name: "Ensnaring Strike",
     scaling: "slot",
-    rules: { duration: minutes(1), concentration: true, ...impose("restrained"), ...remind("Apply start damage and resolve escape checks manually.", "start") },
+    rules: { duration: minutes(1), concentration: true, ...impose("restrained"), ...remind("Check escape actions and apply piercing damage at turn start.", "start") },
   },
   {
     name: "Entangle",
@@ -567,7 +570,7 @@ export const decisions: Decision[] = [
   { name: "Fabricate", excluded: "Immediate change to objects or materials." },
   {
     name: "Faerie Fire",
-    rules: { duration: minutes(1), concentration: true, ...remind("Mark visible outlines and suppress invisibility benefits after failed saves.") },
+    rules: { duration: minutes(1), concentration: true, ...remind("Choose outline color. Mark failed targets and suppress invisibility benefits.") },
   },
   {
     name: "False Life",
@@ -720,7 +723,7 @@ export const decisions: Decision[] = [
     scaling: "slot",
     rules: { duration: minutes(1), concentration: true, ...remind("Track one grapple plus one per slot level above four. Check escape against caster DC.") },
     modes: [
-      { name: "Held", rules: { ...impose("grappled") } },
+      { name: "Held", rules: { duration: manual, concentration: false, ...impose("grappled"), ...remind("Release on escape, dismissal or loss of the vine.") } },
     ],
   },
   {
@@ -747,7 +750,7 @@ export const decisions: Decision[] = [
   {
     name: "Guiding Bolt",
     scaling: "slot",
-    rules: { duration: next("source", "end"), ...remind("Consume on the next incoming attack roll.") },
+    rules: { duration: next("source", "end"), ...remind("Spend advantage on the next attack against this target.") },
   },
   { name: "Gust of Wind", rules: { duration: minutes(1), concentration: true } },
   { name: "Hail of Thorns", scaling: "slot", excluded: "Resolve the hit, damage or destruction immediately." },
@@ -932,12 +935,16 @@ export const decisions: Decision[] = [
   },
   {
     name: "Magic Jar",
-    rules: { duration: manual, ...remind("Track vessel and host. Check distance and survival on return or destruction.") },
+    rules: { duration: manual, ...remind("Track vessel and host. Check distance and survival on return or destruction. Apply incapacitation only to a trapped soul.") },
+    modes: [
+      { name: "Trapped soul", rules: { ...impose("incapacitated"), ...remind("Track the soul in the vessel until released. The host body can still act.") } },
+      { name: "Resisted possession", rules: { duration: minutes(1440), ...remind("Block another attempt against this target.") } },
+    ],
   },
   { name: "Magic Missile", scaling: "slot", excluded: "Resolve the hit, damage or destruction immediately." },
   {
     name: "Magic Mouth",
-    rules: { duration: manual, ...remind("Record object and ending or activation criteria. Clear when discharged or dispelled.") },
+    rules: { duration: manual, ...remind("Record message, trigger and whether it resets after playback.") },
   },
   {
     name: "Magic Weapon",
@@ -1098,7 +1105,7 @@ export const decisions: Decision[] = [
   { name: "Power Word Kill", excluded: "Resolve the hit, damage or destruction immediately." },
   {
     name: "Power Word Stun",
-    rules: { duration: manual, ...impose("stunned"), ...repeat("con"), ...remind("Choose the high HP variant above 150. Otherwise repeat saves until released.") },
+    rules: { duration: manual, ...impose("stunned"), ...repeat("con"), ...remind("Choose the brief speed loss above 150 HP. Otherwise repeat until released.") },
     modes: [
       { name: "Above 150 HP", rules: { duration: next("source", "start"), saves: [], conditions: [], ...remind("Speed zero.") } },
     ],
@@ -1165,7 +1172,7 @@ export const decisions: Decision[] = [
   },
   {
     name: "Protection from Poison",
-    rules: { duration: minutes(60), ...remind("Clear existing poison immediately. Track resistance and prevention only.") },
+    rules: { duration: minutes(60), ...remind("Clear existing poison. Grant poison damage resistance and advantage against poisoning.") },
     instant: ["Cure poison"],
   },
   { name: "Purify Food and Drink", excluded: "Immediate change to objects or materials." },
@@ -1175,7 +1182,7 @@ export const decisions: Decision[] = [
     name: "Ray of Enfeeblement",
     rules: { duration: minutes(1), concentration: true, ...repeat("con"), ...remind("Choose the brief attack penalty on success instead of ongoing weakness.") },
     modes: [
-      { name: "Initial success", rules: { duration: next("source", "start"), saves: [], ...remind("Spend on the next attack.") } },
+      { name: "Initial success", rules: { duration: next("source", "start"), saves: [], ...remind("Spend disadvantage on the next attack.") } },
     ],
   },
   {
@@ -1230,7 +1237,10 @@ export const decisions: Decision[] = [
     rules: { duration: minutes(60), concentration: true, ...remind("Track forms and remaining temporary HP.") },
   },
   { name: "Shatter", scaling: "slot", excluded: "Resolve the hit, damage or destruction immediately." },
-  { name: "Shield", rules: { duration: next("source", "start"), ...remind("Increase AC through the triggering attack.") } },
+  {
+    name: "Shield",
+    rules: { duration: next("source", "start"), ...remind("Raise AC by five including the triggering attack. Block Magic Missile.") },
+  },
   { name: "Shield of Faith", rules: { duration: minutes(10), concentration: true } },
   { name: "Shillelagh", scaling: "cantrip", rules: { duration: minutes(1) } },
   {
@@ -1274,7 +1284,10 @@ export const decisions: Decision[] = [
   { name: "Spare the Dying", scaling: "cantrip", excluded: "Resolve damage, healing, movement or vitals immediately." },
   { name: "Speak with Animals", rules: { duration: minutes(10) } },
   { name: "Speak with Dead", rules: { duration: minutes(10) } },
-  { name: "Speak with Plants", rules: { duration: minutes(10) } },
+  {
+    name: "Speak with Plants",
+    rules: { duration: minutes(10), ...remind("Choose terrain change and track plant assistance.") },
+  },
   {
     name: "Spider Climb",
     scaling: "slot",
@@ -1316,7 +1329,7 @@ export const decisions: Decision[] = [
       { section: "entries", name: "Turn 3", rules: { ...remind("Choose six lightning targets and resolve saves.") } },
       { section: "entries", name: "Turn 4", rules: { ...remind("Resolve hail under the cloud.") } },
       { section: "entries", name: "Turns 5-10", rules: { ...remind("Check cold, visibility, terrain and missile restrictions.") } },
-      { name: "Initial failure", rules: { ...impose("deafened") } },
+      { name: "Initial failure", rules: { duration: manual, concentration: false, ...impose("deafened"), ...remind("End with the storm.") } },
     ],
   },
   {
@@ -1548,7 +1561,7 @@ export const decisions: Decision[] = [
   { name: "Water Walk", rules: { duration: minutes(60) } },
   {
     name: "Web",
-    rules: { duration: minutes(60), concentration: true, ...remind("Check entry and start saves. Allow escape and mark burning sections separately.") },
+    rules: { duration: minutes(60), concentration: true, ...remind("Check entry and turn starts. Permit escape and remove burning webs after a round.") },
     modes: [
       { name: "Trapped", rules: { duration: manual, concentration: false, ...impose("restrained"), ...remind("Check escape and area expiry.") } },
       { name: "Burning", rules: { duration: next("source", "start"), concentration: false, ...remind("Apply fire at turn start and remove burned web.") } },

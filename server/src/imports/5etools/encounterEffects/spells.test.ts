@@ -64,3 +64,11 @@ test("long slots change timing and concentration while indefinite curses require
   expect(apply("Sleep").saves).toMatchObject([{ onFailure: "manual" }]);
   expect(apply("Sleep", "second-failure")).toMatchObject({ conditions: [{ name: "unconscious" }], saves: [] });
 });
+
+test("Magic Jar distinguishes the active host from a trapped soul and a resisted attempt", () => {
+  expect(apply("Magic Jar").conditions).toEqual([]);
+  expect(apply("Magic Jar", "trapped-soul").conditions).toEqual([{ name: "incapacitated" }]);
+  expect(apply("Magic Jar", "resisted-possession")).toMatchObject({
+    conditions: [], duration: { kind: "rounds", count: 14400 },
+  });
+});
