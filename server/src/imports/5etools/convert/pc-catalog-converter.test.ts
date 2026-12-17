@@ -1,9 +1,12 @@
 import { describe, expect, test } from "vitest";
-import type { PcClass, PcClassId } from "shared/DTO/pcSheets/types.js";
-import { PC_HIT_DICE, spellcastingSlots } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import type { PcClass, PcClassId, PcFeature, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import { PC_HIT_DICE, poolCapacity, spellcastingSlots } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { applyAcquireLines, pcCostPools, pcWithFeatureMarks, refreshPcOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
+import { initialPcBuild, initialPcPlayState, pcActiveRecovery, pcCapacityContext, reconcilePcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcCatalogFixtureInputs } from "../../../../tests/fixtures/5eToolsPcCatalog.js";
 import { pcBuilderGhostwiseInputs, pcBuilderRealInputs } from "../../../../tests/fixtures/5eToolsPcBuilder.js";
-import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
@@ -2032,6 +2035,8 @@ describe("restricted training by catalog key (02-R10)", () => {
     }
     const protector = row(rows, "classFeature:protector|cleric|xphb|1|xphb");
     expect(protector.content.metadata.proficiencies).toEqual([{ kind: "weapon", value: "martial", label: "Martial" }, { kind: "armor", value: "heavy", label: "Heavy" }]);
+    expect(row(rows, "classFeature:divine order|cleric|xphb|1|xphb").content.choices)
+      .toMatchObject([{ kind: "catalog", count: 1 }]);
     // Protector is one of Divine Order's roles, not a feature every cleric gets.
     const cleric = rows.find(candidate => candidate.kind === "class" && candidate.name === "Cleric" && candidate.source === "XPHB")!;
     expect(cleric.references.filter(ref => ref.target.key === protector.key)).toEqual([]);
@@ -2642,6 +2647,140 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
     return scale?.kind === "table" ? at(scale.table, level) : undefined;
   };
   const progression = (found: PcCatalogImportRow) => found.references.filter(ref => ref.relation === "progression").map(ref => ref.target.key);
+
+  const recoveryRows = () => {
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      ...inputs(),
+      optionalFeatures: { optionalfeature: [{
+        name: "Trip Attack", source: "PHB", featureType: ["MV:B"], consumes: { name: "Superiority Die" }, entries: ["Trip a foe."],
+      }] },
+      classFiles: [{ file: "class/class-bard.json", data: {
+        classFeature: ["PHB", "XPHB"].map(source => ({
+          name: "Bardic Inspiration", className: "Bard", classSource: source, source, level: 1, entries: ["Inspire an ally."],
+        })),
+      } }, { file: "class/class-fighter.json", data: {
+        subclassFeature: ["PHB", "XPHB"].map(source => ({
+          ...bm, name: "Combat Superiority", classSource: source, subclassSource: source, source, level: 3, entries: ["Superiority Dice."],
+        })),
+      } }],
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(invalid).toEqual([]);
+    return rows;
+  };
+  const phbMaster = "subclassFeature:combat superiority|fighter|phb|battle master|phb|3|phb";
+  const inspiration = (source: string) => `classFeature:bardic inspiration|bard|${source}|1|${source}`;
+
+  test("Bardic Inspiration and Battle Master dice recover according to their printing", () => {
+    const rows = recoveryRows();
+    for (const source of ["phb", "xphb"]) {
+      const bard = row(rows, inspiration(source)).content.metadata;
+      expect(bard.resources).toEqual([{
+        key: "bardic-inspiration", label: "Bardic Inspiration",
+        capacity: { kind: "formula", by: "classLevel", factor: 0, ability: "cha", minimum: 1 },
+        recovery: [
+          { on: "long", kind: "all" }, { on: "short", kind: "all", fromLevel: 5 },
+          source === "phb" ? { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 20 }
+            : { on: "initiative", kind: "floor", amount: 2, fromLevel: 18 },
+        ],
+      }]);
+      expect(bard.consumes).toBeUndefined();
+    }
+    const master = row(rows, phbMaster).content.metadata;
+    expect(master.resources).toEqual([{
+      key: "superiority-dice", label: "Superiority Dice",
+      capacity: { kind: "table", by: "classLevel", table: [0, 0, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6] },
+      recovery: [
+        { on: "short", kind: "all" }, { on: "long", kind: "all" },
+        { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 15 },
+      ],
+    }]);
+    expect(master.featureDice).toEqual(row(rows, CS).content.metadata.featureDice);
+    expect(master.consumes).toBeUndefined();
+  });
+
+  const grantedPool = (option: PcCatalogImportRow, classId: PcClassId): PcPoolDefinition => {
+    const grant = option.content.metadata.resources![0];
+    return {
+      id: "counter" as PcPoolDefinition["id"], label: grant.label, resourceKey: grant.key,
+      source: { name: option.name, catalogId: 1 }, capacity: 0,
+      scaling: { ...grant.capacity, classId }, recovery: grant.recovery,
+    };
+  };
+  const fighter: PcClass = { id: "fighter" as PcClassId, origin: { name: "Fighter" }, level: 3, hitDie: 10, spellcasting: "none" };
+  const bard: PcClass = { id: "bard" as PcClassId, origin: { name: "Bard" }, level: 1, hitDie: 8, spellcasting: "full" };
+  const scores = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 18 };
+
+  function recovery(option: PcCatalogImportRow, owner: PcClass, level: number, cha = 18) {
+    const pool = grantedPool(option, owner.id);
+    const classes = [{ ...owner, level }];
+    if (level < 20) classes.push({ ...(owner === bard ? fighter : bard), level: 1 });
+    const build = { classes, pools: [pool] };
+    const abilities = { ...scores, cha };
+    const max = poolCapacity(pool, pcCapacityContext(build, abilities, []));
+    const start = (left: number) => {
+      const play = { ...initialPcPlayState(), spent: { [pool.id]: max - left } };
+      return max - (recoverPcInitiative(build, play, abilities).spent[pool.id] ?? 0);
+    };
+    return { max, start, short: pcActiveRecovery(pool, classes).filter(rule => rule.on === "short") };
+  }
+
+  test.each(["phb", "xphb"])("%s Font of Inspiration unlocks at Bard 5 even with another class", source => {
+    const option = row(recoveryRows(), inspiration(source));
+    expect(recovery(option, bard, 4)).toMatchObject({ max: 4, short: [] });
+    expect(recovery(option, bard, 5)).toMatchObject({ max: 4, short: [{ on: "short", kind: "all" }] });
+  });
+
+  test("Superior Inspiration respects Charisma capacity and each printing's starting balance", () => {
+    const rows = recoveryRows();
+    const modern = row(rows, inspiration("xphb"));
+    const floor = recovery(modern, bard, 18, 20);
+    expect(floor.max).toBe(5);
+    expect([0, 1, 3].map(floor.start)).toEqual([2, 2, 3]);
+    const limited = recovery(modern, bard, 18, 10);
+    expect([limited.start(0), limited.max]).toEqual([1, 1]);
+    const classic = recovery(row(rows, inspiration("phb")), bard, 20);
+    expect([0, 1].map(classic.start)).toEqual([1, 1]);
+  });
+
+  test("only PHB Relentless restores an empty die pool at Fighter 15", () => {
+    const rows = recoveryRows();
+    const classic = row(rows, phbMaster);
+    const early = recovery(classic, fighter, 14);
+    expect([early.start(0), early.max]).toEqual([0, 5]);
+    const eligible = recovery(classic, fighter, 15);
+    expect([eligible.start(0), eligible.start(1), eligible.max]).toEqual([1, 1, 6]);
+    const modern = recovery(row(rows, CS), fighter, 15);
+    expect([modern.start(0), modern.max]).toEqual([0, 6]);
+  });
+
+  test("PHB Trip Attack links only to its Fighter's still-held Combat Superiority dice", () => {
+    const rows = recoveryRows();
+    const pool = grantedPool(row(rows, phbMaster), fighter.id);
+    const trip = row(rows, "optionalFeature:trip attack|phb");
+    const provider: PcFeature = {
+      id: "provider" as PcFeature["id"], name: pool.source.name, source: pool.source, category: "subclass",
+      classId: fighter.id, poolIds: [pool.id], choices: [], paragraphs: [],
+    };
+    const maneuver: PcFeature = {
+      id: "trip" as PcFeature["id"], name: trip.name, category: "class", classId: fighter.id, choices: [], paragraphs: [],
+      source: pcWithFeatureMarks({ name: trip.name, catalogId: 2 }, {
+        id: 2, kind: trip.kind, name: trip.name, source: trip.source, origin: "imported", revision: 1,
+        metadata: trip.content.metadata, sections: [], choices: [], references: [],
+      }),
+    };
+    const second = { ...fighter, id: "second" as PcClassId };
+    const build = {
+      ...initialPcBuild({
+        templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
+        abilityScores: scores, speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
+      }),
+      classes: [fighter, second], pools: [pool], features: [provider, maneuver],
+    };
+    expect([...pcCostPools(build, maneuver)]).toEqual([[pool.id, "superiority-dice"]]);
+    expect(pcCostPools(build, { ...maneuver, classId: second.id }).size).toBe(0);
+    expect(pcCostPools({ ...build, features: [maneuver] }, maneuver).size).toBe(0);
+    expect(pcCostPools({ ...build, pools: [{ ...pool, scaling: undefined, capacity: 4 }] }, maneuver).size).toBe(0);
+  });
 
   test("the three pools carry their fixed keys, labels and recoveries, and Brakka's numbers at each threshold", () => {
     const { rows, invalid } = planOf();
@@ -3422,24 +3561,31 @@ describe("printed class counter recovery", () => {
   const empty = { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 20 };
   const points = Array.from({ length: 20 }, (_, i) => i ? i + 1 : 0);
   const cases = [
-    ["Barbarian", "XPHB", ["Shaman"], "Rages", [2,2,3,3,3,4,4,4,4,4,4,5,5,5,5,5,6,6,6,6], [["Rage", 1]], [one, long]],
+    ["Barbarian", "XPHB", ["Shaman"], "Rages", [2,2,3,3,3,4,4,4,4,4,4,5,5,5,5,5,6,6,6,6], [["Rage", 1], ["Persistent Rage", 15]],
+      [one, long, { on: "initiative", kind: "optional", allowance: "persistent-rage", fromLevel: 15 }]],
     ["Cleric", "XPHB", ["Priest"], "Channel Divinity", [0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3,3,4,4,4], [["Channel Divinity", 2]], [one, long]],
     ["Paladin", "XPHB", ["Paladin", "Death Knight"], "Channel Divinity", [0,0,2,2,2,2,2,2,2,2,3,3,3,3,3,3,3,3,3,3], [["Channel Divinity", 3]], [one, long]],
     ["Fighter", "XPHB", ["Warrior"], "Second Wind", [2,2,2,3,3,3,3,3,3,4,4,4,4,4,4,4,4,4,4,4], [["Second Wind", 1]], [one, long]],
     ["Druid", "XPHB", ["Druid"], "Wild Shape", [0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3,4,4,4,4],
       [["Wild Shape", 2], ["Archdruid", 20]], [one, long, empty]],
-    ["Monk", "XPHB", ["Monk"], "Focus Points", points, [["Monk's Focus", 2], ["Perfect Focus", 15]],
-      [all, long, { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }]],
+    ["Monk", "XPHB", ["Monk"], "Focus Points", points, [["Monk's Focus", 2], ["Uncanny Metabolism", 2], ["Perfect Focus", 15]],
+      [all, long, { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 },
+        { on: "initiative", kind: "optional", allowance: "uncanny-metabolism", fromLevel: 2, healsLevelPlusDie: true }]],
     ["Monk", "PHB", [], "Ki Points", points, [["Ki", 2], ["Perfect Self", 20]], [all, long, { ...empty, amount: 4 }]],
     ["Sorcerer", "PHB", [], "Sorcery Points", points, [["Font of Magic", 2], ["Sorcerous Restoration", 20]],
       [{ ...one, amount: 4, fromLevel: 20 }, long]],
-    ["Sorcerer", "XPHB", ["Evoker"], "Sorcery Points", points, [["Font of Magic", 2], ["Sorcerous Restoration", 5]], [long]],
+    ["Sorcerer", "XPHB", ["Evoker"], "Sorcery Points", points, [["Font of Magic", 2], ["Sorcerous Restoration", 5]],
+      [long, { on: "short", kind: "optional", allowance: "sorcerous-restoration", fromLevel: 5, levelFactor: 0.5 }]],
   ] as const;
 
   const convert = ([name, source, copies, label, counts, features]: typeof cases[number], patch = {}) => {
     const owner = {
       name, source, hd: { number: 1, faces: 8 }, ...(source === "XPHB" ? { edition: "one" } : {}),
-      classTableGroups: [{ colLabels: [label, "Other Uses"], rows: counts.map(count => [count, 1]) }],
+      classTableGroups: [
+        { colLabels: [label, "Other Uses"], rows: counts.map(count => [count, 1]) },
+        ...(label === "Focus Points" ? [{ colLabels: ["Martial Arts"], rows: counts.map((_, i) =>
+          [{ type: "dice", toRoll: [{ number: 1, faces: i < 4 ? 6 : 8 }] }]) }] : []),
+      ],
       classFeatures: features.map(([feature, level]) => `${feature}|${name}|${source === "PHB" ? "" : source}|${level}`),
     };
     return buildPcCatalogImportPlan({
@@ -3467,6 +3613,63 @@ describe("printed class counter recovery", () => {
     });
   }
 
+  test.each([
+    { row: cases[0], label: "Persistent Rage", key: "persistent-rage" },
+    { row: cases[5], label: "Uncanny Metabolism", key: "uncanny-metabolism" },
+    { row: cases[8], label: "Sorcerous Restoration", key: "sorcerous-restoration" },
+  ])("$label owns one long-rest use", ({ row, label, key }) => {
+    const { metadata } = byName(convert(row).rows, label).content;
+    expect(metadata.resources).toEqual([{ key, label, capacity: { kind: "fixed", amount: 1 }, recovery: [long] }]);
+  });
+
+  test("Uncanny Metabolism carries the Martial Arts die increase at Monk level five", () => {
+    const { metadata } = byName(convert(cases[5]).rows, "Uncanny Metabolism").content;
+    expect(metadata.featureDice?.slice(3, 5)).toEqual([{ count: 1, faces: 6 }, { count: 1, faces: 8 }]);
+  });
+
+  test("a copy without Uncanny Metabolism keeps short rests and Perfect Focus", () => {
+    const plan = convert(cases[5], { classFeatures: ["Monk's Focus|Monk|XPHB|2", "Perfect Focus|Monk|XPHB|15"] });
+    const monk = plan.rows.find(entry => entry.key === "class:monk|wow")!;
+    expect(monk.content.metadata.resources?.[0].recovery).toEqual([all, long, { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }]);
+    expect(plan.unsupported).toContainEqual({ label: monk.key, message: expect.stringMatching(/uncanny metabolism.*focus-points/) });
+  });
+
+  test("refreshing Focus and taking Uncanny Metabolism preserves the spent pool and adds its allowance", () => {
+    const { rows } = convert(cases[5]);
+    const detail = (id: number, name: string, kind: PcCatalogKind): PcCatalogOptionDetail => ({
+      id, name, kind, source: "XPHB", origin: "imported", revision: 2, sections: [], choices: [], references: [],
+      metadata: byName(rows, name, kind).content.metadata,
+    });
+    const monk = detail(1, "Monk", "class");
+    const metabolism = detail(2, "Uncanny Metabolism", "classFeature");
+    const classId = "monk" as PcClassId;
+    const entity = {
+      templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
+      abilityScores: { str: 10, dex: 14, con: 12, int: 10, wis: 16, cha: 10 }, speeds: { walk: 30 },
+      source: "homebrew", imported: false, locallyEdited: false,
+    } as const;
+    const focus = monk.metadata.resources![0];
+    const pool: PcPoolDefinition = {
+      id: "old-focus" as PcPoolDefinition["id"], label: focus.label, resourceKey: "focus-points", capacity: 0,
+      source: { name: "Monk", catalogId: 1, catalogRevision: 1 }, scaling: { ...focus.capacity, classId },
+      recovery: focus.recovery.filter(rule => rule.kind !== "optional"),
+    };
+    const owner: PcClass = { id: classId, level: 5, hitDie: 8, origin: { name: "Monk", catalogId: 1, catalogRevision: 1, choices: [] } };
+    const old = { ...initialPcBuild(entity), classes: [owner], pools: [pool] };
+    const play = { ...initialPcPlayState(), spent: { [pool.id]: 3 } };
+    const refreshed = refreshPcOrigin(old, `class:${classId}`, monk)!;
+    const context = { build: refreshed, entity, classId, characterLevel: 5 };
+    const { lines } = resolveAcquirePlan(metabolism, context);
+    const { build } = applyAcquireLines(metabolism, context, lines, {
+      options: new Map([[2, metabolism]]), spells: new Map(), newId: prefix => `${prefix}-new`,
+    });
+    expect(build.pools).toMatchObject([
+      { id: pool.id, recovery: cases[5][6] },
+      { resourceKey: "uncanny-metabolism", scaling: { classId, amount: 1 } },
+    ]);
+    expect(reconcilePcPlayState(build, play).spent).toEqual(play.spent);
+  });
+
   test("a copy that loses its upgrade or changes or drops its column keeps the default and a diagnostic", () => {
     for (const patch of [
       { classFeatures: ["Monk's Focus|Monk|XPHB|2"] },
@@ -3479,5 +3682,132 @@ describe("printed class counter recovery", () => {
       expect(monk).toBeDefined();
       for (const pool of monk?.content.metadata.resources ?? []) expect(pool.recovery).toEqual([long]);
     }
+  });
+});
+
+describe("features learned together and Custom Lineage's single feat", () => {
+  const all = createSourceFilter({ exclude: [], includeReprinted: true });
+  const lists: [string, string, number, string[]][] = [
+    ["Blade Flourish", "Bard|PHB|Swords|XGE|3", 3, ["Defensive Flourish", "Slashing Flourish", "Mobile Flourish"]],
+    ["Genie's Vessel", "Warlock|PHB|Genie|TCE|1", 5, ["Bottled Respite", "Genie's Wrath"]],
+    ["Illidari Knowledge", "Demon Hunter|WoW|Demon Hunter|WoW|11", 2, ["Disrupt", "Warglaive Mastery"]],
+    ["Path of the Kensei", "Monk|PHB|Kensei|XGE|3", 3, ["Agile Parry", "Kensei's Shot"]],
+    ["Psionic Power", "Fighter|PHB|Psi Warrior|TCE|3", 6, ["Protective Field", "Psionic Strike", "Telekinetic Movement"]],
+    ["Psionic Power", "Rogue|PHB|Soulknife|TCE|3", 6, ["Psi-Bolstered Knack", "Psychic Whispers"]],
+    ["Soul Blades", "Rogue|PHB|Soulknife|TCE|9", 3, ["Homing Strikes", "Psychic Teleportation"]],
+    ["Soul Fragments", "Demon Hunter|WoW|Demon Hunter|WoW|3", 4, ["Double Jump", "Soul Cleave"]],
+    ["Telekinetic Adept", "Fighter|PHB|Psi Warrior|TCE|7", 3, ["Psi-Powered Leap", "Telekinetic Thrust"]],
+    ["Tipsy Sway", "Monk|PHB|Drunken Master|XGE|6", 2, ["Leap to Your Feet", "Redirect Attack"]],
+    ["Tipsy Sway", "Monk|XPHB|Mystic Brews|WoW|6", 2, ["Leap to Your Feet", "Redirect Attack"]],
+  ];
+
+  function convert([name, uid, path, children]: typeof lists[number], change = "") {
+    const [className, classSource, subclassShortName, subclassSource, level] = uid.split("|");
+    const printing = { className, classSource, subclassShortName, subclassSource, source: subclassSource, level: Number(level) };
+    const refs = children.map(child => ({ type: "refSubclassFeature", subclassFeature: child + "|" + uid }));
+    if (change === "reverse") refs.reverse();
+    if (change === "short") refs.pop();
+    const list = { type: "options", entries: refs, ...(change === "count" ? { count: 1 } : {}) };
+    const entries = [
+      ...Array.from({ length: change === "shift" ? path : path - 1 }, () => "Timing."),
+      name === "Soul Fragments" ? { type: "entries", entries: ["When activated.", list] } : list,
+      ...(change === "sibling" ? [{ ...list, name: "Drill" }] : []),
+    ];
+    const subclassFeature = [
+      { ...printing, name, entries, source: change === "printing" ? "HB" : subclassSource },
+      ...children.slice(change === "missing" ? 1 : 0).map(child => ({ ...printing, name: child, entries: ["Effect."] })),
+    ];
+    const plan = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), classFiles: [{ file: "class/test.json", data: { subclassFeature } }],
+    }, all);
+    const row = byName(plan.rows, name);
+    return { row, warnings: plan.unsupported.filter(issue => issue.label === row.key && issue.message.includes("entry options")) };
+  }
+
+  for (const example of lists) {
+    const [name, uid, , children] = example;
+    test(`${name} (${uid}) retains every ability in order without a reminder`, () => {
+      const { row, warnings } = convert(example);
+      expect(warnings).toEqual([]);
+      expect(row.content.choices).toEqual([]);
+      expect(row.references.filter(ref => ref.relation === "feature").map(ref => ref.target.key))
+        .toEqual(children.map(child => "subclassFeature:" + [child, uid, row.source].join("|").toLowerCase()));
+    });
+  }
+
+  test.each(["printing", "short", "reverse", "missing", "sibling", "shift"])("%s retains the unverified reminder", change => {
+    const { row, warnings } = convert(lists[0], change);
+    expect(row.content.choices).toEqual([expect.objectContaining({ kind: "manual", key: change === "sibling" || change === "shift" ? "options-4" : "options-3" })]);
+    expect(warnings).toHaveLength(1);
+  });
+
+  test("an explicit count still asks for a saved pick", () => {
+    expect(convert(lists[0], "count").row.content.choices).toEqual([expect.objectContaining({ kind: "catalog", count: 1 })]);
+  });
+
+  const dark = { name: "Custom Lineage; Darkvision", source: "TCE", skillProficiencies: null };
+  const skill = { name: "Custom Lineage; Skill Proficiency", source: "TCE", darkvision: null };
+  const custom = {
+    name: "Custom Lineage", source: "TCE", feats: [{ any: 1 }], darkvision: 60, skillProficiencies: [{ any: 1 }],
+    _versions: [dark, skill],
+  };
+
+  test("each TCE version owns just its variable trait, the species owns the feat and Human stays manual", () => {
+    const { rows, unsupported } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), races: { race: [
+      { ...custom, languageProficiencies: [{ common: true }], _versions: [{ ...dark, speed: 35 }, skill] },
+      { name: "Human", source: "PHB", feats: [{ any: 1 }] },
+    ] } }, all);
+    const parent = byName(rows, "Custom Lineage");
+    const [night, trained] = rows.filter(row => row.kind === "lineage");
+    expect(parent.content.choices).toMatchObject([
+      { key: "lineage", count: 1, positions: [0, 1] },
+      { key: "custom-lineage-feat", kind: "feat", label: "Choose a feat", count: 1, filter: { families: [] } },
+    ]);
+    expect(parent.references.map(ref => ref.target.key)).toEqual([night.key, trained.key]);
+    expect(parent.content.metadata.senses).toBeUndefined();
+    expect(parent.content.metadata.proficiencies).toMatchObject([{ kind: "language", value: "common" }]);
+    expect(night.content.metadata).toMatchObject({ senses: { darkvision: 60 }, speeds: { walk: 35 } });
+    expect(night.content.choices).toEqual([]);
+    expect(trained.content.metadata.senses).toBeUndefined();
+    expect(trained.content.choices).toMatchObject([{ key: "skill-1", kind: "skill", count: 1 }]);
+    expect(byName(rows, "Human").content.choices).toMatchObject([{ kind: "manual", key: "feats-1-any" }]);
+    expect(unsupported.filter(issue => issue.message.includes("unsupported feat")).map(issue => issue.label)).toEqual(["species:human|phb"]);
+  });
+
+  test("partial, divergent or unrelated versions do not take grants from their parent", () => {
+    for (const race of [
+      { ...custom, _versions: [dark] },
+      { ...custom, _versions: [dark, { name: skill.name, source: skill.source }] },
+      { ...custom, _versions: [{ ...dark, name: "Another version" }, skill] },
+      { ...custom, _versions: [dark, { ...skill, skillProficiencies: [{ any: 2 }] }] },
+      { ...custom, skillProficiencies: [{ any: 2 }] },
+      { ...custom, darkvision: 90 },
+      { ...custom, source: "PHB" },
+    ]) {
+      const { rows } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), races: { race: [race] } }, all);
+      const parent = byName(rows, "Custom Lineage");
+      expect(parent.content.metadata.senses).toEqual({ darkvision: race.darkvision });
+      expect(parent.content.choices.find(choice => choice.key === "skill-1")).toMatchObject({ count: race.skillProficiencies[0].any });
+    }
+  });
+
+  test("a variant without a matching parent entitlement stays manual", () => {
+    const { rows, unsupported } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), races: { race: [
+      { name: "Custom Lineage", source: "TCE",
+        _versions: [{ name: "Custom Lineage; Darkvision", source: "TCE", feats: [{ any: 1 }] }] },
+    ] } }, all);
+    const variant = rows.find(row => row.kind === "lineage")!;
+    expect(variant.content.choices).toMatchObject([{ kind: "manual", key: "feats-1-any" }]);
+    expect(unsupported.some(issue => issue.label === variant.key && issue.message.includes("unsupported feat"))).toBe(true);
+  });
+
+  test("extra grants keep the manual fallback and the fixed reference", () => {
+    const { rows, unsupported } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), races: { race: [
+      { name: "Custom Lineage", source: "TCE", feats: [{ any: 1, "lucky|phb": true }] },
+    ] } }, all);
+    const row = byName(rows, "Custom Lineage");
+    expect(row.content.choices).toMatchObject([{ kind: "manual", key: "feats-1-any" }]);
+    expect(row.references).toMatchObject([{ relation: "grant", target: { key: "feat:lucky|phb" } }]);
+    expect(unsupported.some(issue => issue.label === row.key && issue.message.includes("unsupported feat"))).toBe(true);
   });
 });

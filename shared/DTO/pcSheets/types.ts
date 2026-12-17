@@ -4,7 +4,7 @@ import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventor
 import type { PLAYER_CHARACTER_SIZES } from "../../domain/encounters/dnd5e/playerCharacter.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost } from "../../domain/dnd5e/item.js";
 import type {
-  PcCatalogBranch, PcCatalogDefense, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable, PcSpellTerms,
+  PcCatalogBranch, PcCatalogDefense, PcCatalogDice, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable, PcSpellTerms,
 } from "../pcCatalog/types.js";
 
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
@@ -30,6 +30,9 @@ export type PcSkill =
   | "performance" | "persuasion" | "religion" | "sleight of hand" | "stealth" | "survival";
 export type PcRank = "none" | "half" | "proficient" | "expertise";
 export type PcTiming = "action" | "bonus action" | "reaction" | "other";
+
+/** Prefix of the server-owned effect marks in PcOrigin.applied. */
+export const PC_EFFECT_MARK = "effect.";
 
 export interface PcOrigin {
   name: string;
@@ -365,6 +368,8 @@ export type PcRecoveryRule = { fromLevel?: number } & (
   | { on: PcRestKind; kind: "fixed" | "choice"; amount: number; condition?: string }
   | { on: "initiative"; kind: "fixed"; amount: number; whenEmpty?: true }
   | { on: "initiative"; kind: "floor"; amount: number }
+  /** The allowance is a resource key on the same class, resolved to a pool ID at play time. */
+  | (({ on: "initiative" } | { on: "short" }) & { kind: "optional"; allowance: string; levelFactor?: number; healsLevelPlusDie?: true })
   | { on: "dawn" | "manual"; kind: "manual"; description?: string }
 );
 
@@ -482,6 +487,25 @@ export interface PcCondition {
 export type PcCoin = "cp" | "sp" | "ep" | "gp" | "pp";
 export type PcPurse = Record<PcCoin, number>;
 
+export interface PcRecoveryOffer {
+  poolId: PcPoolId;
+  allowanceId: PcPoolId;
+  /** For a combat offer this is fixed at Start, before any further spending. */
+  restores: number;
+}
+
+export interface PcRecoveryOfferView extends PcRecoveryOffer {
+  poolLabel: string;
+  allowanceLabel: string;
+  healing?: { level: number; die?: PcCatalogDice };
+}
+
+export interface PcOptionalRecovery extends PcRecoveryOffer {
+  poolLabel: string;
+  allowanceLabel: string;
+  unavailable?: string;
+}
+
 export interface PcPlayState {
   version: 1;
   xp: number;
@@ -492,6 +516,8 @@ export interface PcPlayState {
   preparedSpellIds: PcSpellId[];
   /** Expended counts by stable ID, including counts above a reduced capacity. */
   spent: Partial<Record<PcPoolId, number>>;
+  /** Only combat start creates offers. */
+  offers?: PcRecoveryOffer[];
   coins: PcPurse;
   /** The highest character level the GM has granted. Not validated on storage. */
   grantedLevel?: number;
@@ -573,6 +599,8 @@ export interface PcCalculatedSheet {
   }[];
   effectiveCasterLevel: number;
   pools: PcPoolView[];
+  offers: PcRecoveryOfferView[];
+  optionalRecoveries: PcOptionalRecovery[];
   copperValue: number;
   attunement: { limit: number; used: number; available: number };
 }
@@ -763,6 +791,8 @@ export interface PcBuildSave {
 }
 
 interface PcRestSelection {
+  /** Allowance IDs selected for this short rest. */
+  optional?: PcPoolId[];
   hitDice?: { poolId: PcPoolId; roll: number }[];
   recoveries?: { poolId: PcPoolId; amount: number; conditionMet?: true }[];
   arcaneRecovery?: { classId: PcClassId; slots: { poolId: PcPoolId; amount: number }[] };
@@ -797,6 +827,7 @@ export type PcSheetCommand =
     | { kind: "spendPool" | "restorePool" | "correctPool"; poolId: PcPoolId; amount: number }
     | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment }
     | { kind: "rest"; rest: PcRest }
+    | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean }
   ))
   | PcSettleMaxHpCommand
   | (PcExpected<"play"> & (

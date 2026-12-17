@@ -232,6 +232,12 @@ const recovery = taggedVariant<PcRecoveryRule["kind"]>("kind", {
   all: object({ kind: choices("all"), on: restKind, fromLevel }),
   fixed: (value, path) => isInput(value) && value.on === "initiative" ? initiativeFixed(value, path) : restFixed(value, path),
   floor: object({ kind: choices("floor"), on: choices("initiative"), amount: positive, fromLevel }),
+  optional: object({
+    kind: choices("optional"), on: choices("initiative", "short"), allowance: id, fromLevel,
+    levelFactor: optional(matches(value => typeof value === "number" && value > 0 && value <= PC_LIMITS.combatBonus,
+      `Expected a positive factor up to ${PC_LIMITS.combatBonus}.`)),
+    healsLevelPlusDie: optional(confirmed),
+  }),
   choice: object({ kind: choices("choice"), on: restKind, amount: positive, condition: optional(label), fromLevel }),
   manual: object({ kind: choices("manual"), on: choices("dawn", "manual"), description: optional(longText), fromLevel }),
 });
@@ -399,6 +405,7 @@ const payment = taggedVariant<PcCastingPayment["kind"]>("kind", {
 });
 const recoveries = optional(list(object({ poolId, amount: positive, conditionMet: optional(confirmed) })));
 const shortRestSelection = {
+  optional: optional(list(manualPoolId)),
   hitDice: optional(list(object({ poolId, roll: integer(1, Math.max(...PC_HIT_DICE)) }), PC_LIMITS.level)),
   recoveries,
   arcaneRecovery: optional(object({ classId: id, slots: list(object({ poolId, amount: positive }), 5) })),
@@ -436,6 +443,7 @@ const commandFields = {
   setHp: { hp: amount }, damage: { amount }, setTempHp: { hp: amount }, setConditions: { conditions: list(condition) },
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
   setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment }, rest: { rest },
+  answerRecovery: { allowanceId: manualPoolId, accept: flag },
   spendPool: { poolId, amount: positive }, restorePool: { poolId, amount: positive }, correctPool: { poolId, amount },
   addCoin: { coin, amount: positive }, spendCoin: { coin, amount: positive },
   consumeItem: { rowId, amount: positive },

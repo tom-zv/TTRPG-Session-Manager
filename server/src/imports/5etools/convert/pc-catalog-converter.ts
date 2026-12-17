@@ -23,6 +23,7 @@ import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weapo
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
 import { applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, vitalGrants } from "./resourceGrants.js";
+import { grantsAllFeatures } from "./reviewedFeatureLists.js";
 import { reviewedPayments } from "./spellPayments.js";
 import { initiateWithSlot, invocationCondition, SCHOOL_CODES, spellEntries } from "./spellGrants.js";
 import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
@@ -432,6 +433,8 @@ interface TrainingPools {
   weapons: WeaponPools;
 }
 
+type FeatureList = OptionList & { grantsAll: boolean };
+
 type NormalizeContext = {
   row: PcCatalogImportRow;
   pools: ToolPools;
@@ -448,7 +451,7 @@ type NormalizeContext = {
   /** `level`: the level a grant is given at, when its target names none. */
   reference: (relation: PcCatalogRelationKind, kind: PcCatalogKind, uid: unknown, options?: { progression?: boolean; grantsSubclass?: boolean; level?: number }) => number | undefined;
   /** The feature's `options` entries made only of linked options, for the progression check. */
-  optionLists: OptionList[];
+  optionLists: FeatureList[];
   /** The rules-text spell prompt a reviewed school award replaces (catalogAwards.schoolAwards), with its warning. */
   supersededChoice?: string;
 };
@@ -1480,7 +1483,33 @@ function normalizeEquipment(raw: UpstreamRecord): PcCatalogEquipmentSuggestion[]
   return suggestions;
 }
 
-function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext): void {
+const CUSTOM_LINEAGE = "species:custom lineage|tce";
+const CUSTOM_DARKVISION = "lineage:custom lineage; darkvision|custom lineage|tce|tce";
+const CUSTOM_SKILL = "lineage:custom lineage; skill proficiency|custom lineage|tce|tce";
+const CUSTOM_LINEAGE_VARIANTS = new Set([CUSTOM_DARKVISION, CUSTOM_SKILL]);
+
+function singleAnyGrant(value: unknown): boolean {
+  return Array.isArray(value) && value.length === 1 && isRecord(value[0])
+    && Object.keys(value[0]).length === 1 && value[0].any === 1;
+}
+
+// TCE lists both alternatives on the species. Each version explicitly clears the other one.
+// Omit them from the parent only after expansion so inheritance stripping keeps each child's grant.
+function hasCustomLineageTraits(input: InputRow, variants: InputRow[]): boolean {
+  const raw = input.normalized;
+  if (input.identity.key !== CUSTOM_LINEAGE || raw.darkvision !== 60 || !singleAnyGrant(raw.skillProficiencies)
+    || !singleAnyGrant(raw.feats) || !Array.isArray(raw._versions) || raw._versions.length !== 2 || variants.length !== 2) return false;
+  return variants.every(({ base, identity, raw: { version }, normalized }) => {
+    if (base !== input || !isRecord(version) || version.source !== "TCE" || !singleAnyGrant(normalized.feats)) return false;
+    if (identity.key === CUSTOM_DARKVISION) {
+      return version.skillProficiencies === null && normalized.skillProficiencies == null && normalized.darkvision === 60;
+    }
+    return identity.key === CUSTOM_SKILL && version.darkvision === null && normalized.darkvision == null
+      && singleAnyGrant(normalized.skillProficiencies);
+  });
+}
+
+function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext, parent?: InputRow): void {
   const { row } = context;
   for (const [kind, field, familyField] of [
     ["feat", "featProgression", "category"], ["optionalFeature", "optionalfeatureProgression", "featureType"],
@@ -1502,6 +1531,12 @@ function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext): void {
         if (gained > 0) row.content.choices.push({ kind, key: `${field}-${index + 1}-${atLevel}`, label, count: gained, filter: { families }, level });
       }
     });
+  }
+  // Normalize identical inherited picks alike so stripLineageSpeciesGrants removes only the duplicate.
+  if (singleAnyGrant(raw.feats) && (row.key === CUSTOM_LINEAGE ||
+    (CUSTOM_LINEAGE_VARIANTS.has(row.key) && parent?.identity.key === CUSTOM_LINEAGE && singleAnyGrant(parent.normalized.feats)))) {
+    row.content.choices.push({ kind: "feat", key: "custom-lineage-feat", label: "Choose a feat", count: 1, filter: { families: [] } });
+    return;
   }
   if (records(raw.feats).length > 1) {
     featPackages(records(raw.feats), context);
@@ -1642,7 +1677,9 @@ function normalizeSections(entries: unknown, context: NormalizeContext): PcCatal
       const count = integer(entry.count);
       const positions = context.row.references.slice(start).flatMap((ref, offset) => ref.relation === "feature" ? [start + offset] : []);
       const label = text(entry.name) ?? "Choose features";
-      if (positions.length && positions.length === asArray(entry.entries).length) context.optionLists.push({ key: `options-${key}`, name: text(entry.name), count, positions });
+      if (positions.length && positions.length === asArray(entry.entries).length) {
+        context.optionLists.push({ key: `options-${key}`, name: text(entry.name), count, positions, grantsAll: grantsAllFeatures(context.row.key, key, entry) });
+      }
       if (count && positions.length && positions.length === asArray(entry.entries).length) {
         context.row.content.choices.push({ kind: "catalog", key: `options-${key}`, label, count, positions });
       } else {
@@ -2024,7 +2061,7 @@ function repeatedGrants(ownerKey: string, entries: unknown[], index: Map<string,
 
 function normalizeRow(
   input: InputRow, index: Map<string, InputRow>, variants: InputRow[], plan: PcCatalogImportPlan, pools: TrainingPools,
-  optionLists?: Map<string, OptionList[]>, awards: CatalogAwards = NO_AWARDS,
+  optionLists?: Map<string, FeatureList[]>, awards: CatalogAwards = NO_AWARDS,
 ): PcCatalogImportRow {
   const { identity } = input;
   const school = awards.schools.get(identity.key);
@@ -2130,7 +2167,8 @@ function normalizeRow(
       metadata.subclassEntryLevel = row.level;
     }
   }
-  const proficiencies = normalizeProficiencies(raw, context);
+  const grants = hasCustomLineageTraits(input, variants) ? { ...raw, darkvision: undefined, skillProficiencies: undefined } : raw;
+  const proficiencies = normalizeProficiencies(grants, context);
   if (proficiencies.length) metadata.proficiencies = proficiencies;
   normalizeExpertise(raw, context);
   if (row.kind === "classFeature" || row.kind === "subclassFeature") featureSkillChoices(raw, context);
@@ -2148,13 +2186,13 @@ function normalizeRow(
   vitalGrants(row.key, metadata);
   const equipment = normalizeEquipment(raw);
   if (equipment.length) metadata.equipmentSuggestions = equipment;
-  normalizeMovement(raw, row);
+  normalizeMovement(grants, row);
   calculatedEffects(context, raw);
   abilityChoices(raw, context);
   const mastery = masteryAwards(row.key, raw, awards.masteryKinds);
   row.content.choices.push(...mastery.choices);
   if (mastery.diagnostic) context.unsupported(mastery.diagnostic);
-  normalizeGroups(raw, context);
+  normalizeGroups(raw, context, input.parent && index.get(input.parent.key));
   const entries = [
     ...asArray(raw.entries),
     ...(isRecord(raw.startingEquipment) && raw.startingEquipment.entries
@@ -2517,7 +2555,7 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     index.set(key, mergeSharedFeature(printings, owner => !index.has(owner.key) || kept.has(owner.key)));
   }
 
-  const optionLists = new Map<string, OptionList[]>();
+  const optionLists = new Map<string, FeatureList[]>();
   const awards = catalogAwards(inputs, index, kept);
   for (const key of kept) {
     const input = index.get(key);
@@ -2574,6 +2612,16 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   stripLineageSpeciesGrants(plan.rows, resolveAncestor);
   applyLineageReplacements(plan.rows, replacements);
 
+  // Keep the fallback if a reviewed target failed validation or was filtered out.
+  const planned = new Map(plan.rows.map(row => [row.key, row]));
+  for (const row of plan.rows) {
+    for (const list of optionLists.get(row.key) ?? []) {
+      if (list.grantsAll && list.positions.every(position => planned.has(row.references[position].target.key))) {
+        row.content.choices = row.content.choices.filter(choice => choice.key !== list.key);
+      }
+    }
+  }
+
   consolidateOptionalProgressions({
     rows: plan.rows,
     groupsOf: (row: PcCatalogImportRow) => records(index.get(row.key)?.normalized.optionalfeatureProgression),
@@ -2592,7 +2640,6 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   const mixed = new Set(plan.rows.filter(row => row.content.choices.some(choice => choice.kind === "manual" && choice.key.startsWith("options-"))).map(row => row.key));
   plan.unsupported = plan.unsupported.filter(issue => issue.message !== MIXED_OPTIONS || mixed.has(issue.label) || !optionLists.has(issue.label));
 
-  const planned = new Map(plan.rows.map(row => [row.key, row]));
   const classResources = plan.rows.flatMap(row => row.kind === "class" ? row.content.metadata.resources ?? [] : []);
   for (const row of plan.rows) {
     const raw = index.get(row.key)?.normalized;

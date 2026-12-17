@@ -7,14 +7,14 @@ import {
   applyAcquireLines, applyPcBackgroundCustom, detachRemovedClasses, pcBuildOrigin, pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkills, pcOtherGrants, pcPicksNowGranted, pcProgressionGrantIds, pcSiblingNamedSpells, pcWithOriginAnswers, refreshPcOrigin,
   pcReconcileSpellGrants, pcUnownedLines, pcWithReleasedLines, resolveAcquirePlan, withoutPcBackgroundCustom, type PcAcquireContext,
   pcBranchChoices, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, pcSelectedBranches, pcWithLineageReplacement, pcWithoutDisplacedBranches,
-  pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
+  pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcLineageChain, pcSpeciesLineageIds, pcDisplacedFeatures, pcCustomPartIssue, pcOpenSubstitutes,
   pcFeatureChoiceAnswered, pcObsoleteGrantMarks, pcPriorRanks, pcSubstitutesForReview, pcTrainingClaims, pcWithCarriedRanks, pcWithShareMarks,
   pcCatalogOrigin, pcOwningClassId, pcWithFeatureMarks, pcWithOptionMarks, pcWithoutLostArmorFormula, withoutFeature,
 } from "./pcAcquire.js";
 import { pcLegacyChoiceCategory, pcSaveOf, pcTrainingKey, pcTypedFallback } from "./pcTraining.js";
 import { pcMasteryIssue, pcMasteryMark, pcMasteryPicks, pcMasteryTaken, pcWithMasteryMarks } from "./pcMastery.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, reconcilePcPlayState, validatePcBuild } from "./pcSheet.js";
-import { pcWithoutReleasedTraining } from "./pcChangePlan.js";
+import { pcWithoutReleasedTraining, resolveChangePlan } from "./pcChangePlan.js";
 import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects } from "./pcVitals.js";
 import { pcFeatureDice, pcFeatureDiceMark, pcFeatureDiceTable } from "./pcFeatureDice.js";
 
@@ -344,6 +344,46 @@ describe("other options", () => {
     });
     expect(fresh(style, withClass(), { classId: ID }).filter(line => line.kind === "feature").map(line => line.key))
       .toEqual(["50:feature:50", "50:feature:12", "50:feature:choice.style"]);
+  });
+});
+
+describe("feature lists at acquisition and replay", () => {
+  test("Divine Order records one role on the feature without granting either role outright", () => {
+    const roles = ["Protector", "Thaumaturge"].map((name, i) => option(51 + i, "classFeature", name, { level: 1 }));
+    const key = "options-2-entries-1";
+    const order = option(50, "classFeature", "Divine Order", {
+      level: 1, references: roles.map(target => ({ relation: "feature", option: target })),
+      choices: [{ key, label: "Choose features", kind: "catalog", count: 1, options: roles }],
+    });
+    const start = withClass(classOf({ level: 1 }));
+    expect(fresh(order, start).filter(line => line.unticked === "choice")).toMatchObject([{ key: `50:feature:choice.${key}` }]);
+    const selections = [{ key, selections: [{ key: "pick-1", label: roles[0].name, catalogId: roles[0].id }] }];
+    const { build } = acquire(order, start, { selections });
+    expect(build.features).toMatchObject([{ name: "Divine Order", choices: selections }]);
+    expect(fresh(order, build)).toEqual([]);
+  });
+
+  test.each([
+    ["Swords", "Blade Flourish", 3, ["Defensive Flourish", "Slashing Flourish", "Mobile Flourish"]],
+    ["Psi Warrior", "Psionic Power", 3, ["Protective Field", "Psionic Strike", "Telekinetic Movement"]],
+    ["Psi Warrior", "Telekinetic Adept", 7, ["Psi-Powered Leap", "Telekinetic Thrust"]],
+    ["Soulknife", "Psionic Power", 3, ["Psi-Bolstered Knack", "Psychic Whispers"]],
+    ["Soulknife", "Soul Blades", 9, ["Homing Strikes", "Psychic Teleportation"]],
+    ["Mystic Brews", "Tipsy Sway", 6, ["Leap to Your Feet", "Redirect Attack"]],
+  ] as const)("%s learns every %s ability once, without a choice on replay", (subclass, name, level, names) => {
+    const children = names.map((label, i) => option(61 + i, "subclassFeature", label, { level }));
+    const parent = option(60, "subclassFeature", name, { level, references: children.map(target => ({ relation: "feature", option: target })) });
+    const options = new Map([parent, ...children].map(target => [target.id, target]));
+    const context = { entity, classId: ID, characterLevel: level };
+    const build = withClass(classOf({ level, subclass: pcBuildOrigin(option(59, "subclass", subclass)) }));
+    const plan = resolveAcquirePlan(parent, { ...context, build });
+    expect(pcAcquireChoices(parent, { ...context, build })).toEqual([]);
+    let id = 0;
+    const taken = applyAcquireLines(parent, { ...context, build }, plan.lines, {
+      options, spells: new Map(), newId: prefix => `${prefix}-${++id}`,
+    });
+    expect(taken.build.features.map(feature => feature.name)).toEqual([name, ...names]);
+    expect(fresh(parent, taken.build, context)).toEqual([]);
   });
 });
 
@@ -1646,6 +1686,43 @@ describe("lineage replacement (14b)", () => {
   const species = (detail: PcCatalogOptionDetail, patch: Partial<PcBuild["species"] & object> = {}): PcBuild =>
     ({ ...initialPcBuild(entity), originScores: { method: "manual", base: { str: 10, dex: 14, con: 12, int: 10, wis: 16, cha: 10 } }, species: { name: detail.name, catalogId: detail.id, choices: [], ...patch } });
   const lineageOf = (target: PcCatalogOptionDetail): PcFeatureChoice => ({ key: "lineage", selections: [{ key: "lineage", label: target.name, catalogId: target.id }] });
+
+  test("Custom Lineage keeps one linked feat across variants and lists the same unlinked feat as kept on removal", () => {
+    const dark = option(261, "lineage", "Darkvision");
+    const skill = option(262, "lineage", "Skill Proficiency");
+    const feat = option(263, "feat", "Tough");
+    const key = "custom-lineage-feat";
+    const custom = option(260, "species", "Custom Lineage", { choices: [
+      { kind: "feat", key, label: "Choose a feat", count: 1, filter: { families: [] } }, lineageChoice([dark, skill]),
+    ] });
+    const catalog = new Map([custom, dark, skill, feat].map(entry => [entry.id, entry]));
+    const manual: PcFeature = { id: "old" as PcFeatureId, name: feat.name, category: "feat", source: pcCatalogOrigin(feat), paragraphs: [], choices: [] };
+    const start = { ...species(custom, { applied: ["choice.feats-1-any.Tough"] }), features: [manual] };
+    expect(fresh(custom, start).map(line => line.key)).toContain(`260:feature:choice.${key}`);
+    let id = 0;
+    const take = (before: PcBuild, selections: PcFeatureChoice[]) => {
+      const context = { build: before, entity, characterLevel: 1, selections, options: catalog };
+      const plan = resolveAcquirePlan(custom, context);
+      const state = pcWithoutDisplacedBranches({ build: pcWithOriginAnswers(before, "species", selections), entity },
+        "species", custom, new Map(), { answers: selections, options: catalog });
+      return applyAcquireLines(custom, { ...context, ...state }, plan.lines, {
+        options: catalog, spells: new Map(), newId: prefix => `${prefix}-${++id}`,
+      }).build;
+    };
+    const answer = { key, selections: [{ key: "pick-1", label: feat.name, catalogId: feat.id }] };
+    const first = take(start, [answer, lineageOf(dark)]);
+    const linked = first.features.find(feature => feature.from?.choice === key);
+    expect(linked).toMatchObject({ from: { ref: "species", choice: key }, source: { catalogId: feat.id } });
+    const ids = pcSpeciesLineageIds(custom, first, [lineageOf(skill)]);
+    expect(pcLineageChain(custom, ids, catalog).details).toEqual([skill]);
+    expect(pcLineageChain(custom, [...ids, dark.id], catalog).details).toEqual([skill]);
+    const switched = take(first, [lineageOf(skill)]);
+    expect(switched.species?.choices).toEqual([answer, lineageOf(skill)]);
+    expect(switched.features).toEqual([manual, linked, expect.objectContaining({ name: skill.name })]);
+    const cleared = resolveChangePlan({ build: switched, entity, play: initialPcPlayState() }, { kind: "species" }, catalog);
+    expect(cleared.build.features).toEqual([manual]);
+    expect(cleared.keeps).toContainEqual({ what: "feature", id: manual.id, label: feat.name, kept: "unattributed" });
+  });
   const increases = (detail: PcCatalogOptionDetail, build: PcBuild, context: Partial<PcAcquireContext> = {}) =>
     resolveAcquirePlan(detail, { build, entity, characterLevel: 1, ...context }).lines.flatMap(line => line.apply?.kind === "abilityIncrease" ? [line.label] : []);
 

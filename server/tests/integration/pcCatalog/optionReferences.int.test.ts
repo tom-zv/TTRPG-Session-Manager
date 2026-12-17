@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import type { PcCatalogOptionDetail, PcCatalogWriteResult } from 'shared/DTO/pcCatalog/types.js';
+import type { PcCatalogOptionDetail, PcCatalogPage, PcCatalogWriteResult } from 'shared/DTO/pcCatalog/types.js';
 import type { PcClassId, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import type { OptionResolveResult, RecordUsage } from 'shared/domain/dnd5e/references.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
@@ -7,6 +7,10 @@ import { addEntity, encounterRequest } from '../../fixtures/encounters.js';
 import { emitWithAck, startSocketServer } from '../../support/socket.js';
 import { createCampaign } from '../../support/factories.js';
 import { createCompendium } from '../../support/compendium.js';
+import { pcCatalogFixtureInputs } from '../../fixtures/5eToolsPcCatalog.js';
+import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
+import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
+import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 
 const runeguard = { kind: 'class', source: 'HB', description: 'A class.' } as const;
 
@@ -117,4 +121,48 @@ test('a board sees each repaired creature once alongside a directly renamed crea
   expect(notices).toEqual(expect.arrayContaining([{ templateId: keeper.templateId }, { templateId: wolf.templateId }]));
   const after = (await send('get', `/entities/${keeper.templateId}`).expect(200)).body as { entity: DnD5eEntityDetails };
   expect(after.entity.traits?.[0].description).toBe('A {@option Glyphguard|HB|class} with an {@creature Cinder Wolf|HB}.');
+});
+
+test('an unchanged GM edit keeps pending prose searchable and hidden mentions private', async () => {
+  const { send, gm, player, campaign } = await createCompendium();
+  const plan = buildPcCatalogImportPlan({
+    ...pcCatalogFixtureInputs(),
+    feats: { feat: [
+      { name: 'Beacon', source: 'XPHB', entries: ['A signal.'] },
+      { name: 'Watch', source: 'XPHB', page: 17, entries: [
+        'Use {@feat Beacon|XPHB} near {@hazard Extreme Cold|DMG|frostbound shores}.',
+        'Await {@feat Envoy|XPHB} at the {@object Gate||moonlit arch}.',
+      ] },
+    ] },
+  }, createSourceFilter({ only: ['XPHB'] }));
+  const result = await import5eToolsPcCatalog(plan, { revision: 'watch', mode: 'upsert', continueOnError: false });
+  expect(result.failed).toEqual([]);
+  const search = async (q: string, token = player.token) =>
+    ((await send('get', `/pc-options?campaignId=${campaign.id}&q=${q}`, undefined, token).expect(200)).body as PcCatalogPage).rows;
+  const [watch] = await search('frostbound');
+  expect(watch.name).toBe('Watch');
+  const path = `/pc-options/${watch.id}`;
+  const detail = async (token: string) =>
+    (await send('get', `${path}?campaignId=${campaign.id}`, undefined, token).expect(200)).body as PcCatalogOptionDetail;
+  const visible = await detail(player.token);
+  expect(visible.references).toMatchObject([{ relation: 'mention', option: { name: 'Beacon' } }]);
+  const beacon = visible.references[0].option.id;
+  await send('put', `/pc-options/${beacon}/visibility`, { hidden: true }).expect(200);
+  const before = await detail(gm.token);
+  expect(before.authoring?.sections).toMatchObject([
+    { requiresOptionIds: [beacon] }, { requiresPendingKeys: ['feat:envoy|xphb'] },
+  ]);
+  await send('put', path, before.authoring).expect(200);
+  const saved = await detail(gm.token);
+  expect(saved.authoring).toEqual(before.authoring);
+  expect(saved.page).toBe(17);
+  expect(saved.references).toMatchObject([{ relation: 'mention', option: { id: beacon, hidden: true } }]);
+  expect(await search('frostbound', gm.token)).toMatchObject([{ id: watch.id }]);
+  expect(await search('frostbound')).toEqual([]);
+  expect(await search('Beacon')).toEqual([]);
+  expect(await search('moonlit')).toMatchObject([{ id: watch.id }]);
+  const scoped = await detail(player.token);
+  expect(scoped.sections).toEqual([{ text: 'Await Envoy at the moonlit arch.' }]);
+  expect(scoped.references).toEqual([]);
+  expect(JSON.stringify(scoped)).not.toMatch(/Beacon|frostbound|authoring|requires|pendingKey/i);
 });

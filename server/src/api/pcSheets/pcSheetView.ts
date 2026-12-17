@@ -10,6 +10,7 @@ import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, projectPcSheet } from "shared/domai
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { pcAsideOf, pcBuildOrigins, pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcSpellMarks, pcSpellRights } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { recoveryOfferViews } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
@@ -243,6 +244,10 @@ export async function project(
     context,
     asOf: Date.now(),
   });
+  // Redaction can make a borrower and the granting feature look like the same source.
+  if (row.build && sheet.play.offers?.length) {
+    sheet.calculated.offers = recoveryOfferViews(row.build, sheet.play, sheet.calculated.pools);
+  }
   // Package marks, class links and chosen IDs may all be private. Resolve permissions against
   // the same saved copies as a command, carrying only their mechanical rights into the view.
   if (row.build && sheet.calculated.spells.some(spell => spell.binding)) {

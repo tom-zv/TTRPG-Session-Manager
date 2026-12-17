@@ -30,6 +30,7 @@ async function setup() {
   const below = await create(feat("Veiled Path", { parentId: veil.id }));
   const moved = await create(feat("Far Path"));
   const paths = await create(feat("Twin Paths", {
+    sections: [{ text: "Veiled Path reveals the lantern.", requiresOptionIds: [below.id] }],
     choices: [
       { kind: "catalog", key: "path", label: "Path", count: 1, optionIds: [open.id, sealed.id, below.id, moved.id] },
       { kind: "catalog", key: "both", label: "Both paths", count: 2, optionIds: [open.id, sealed.id] },
@@ -49,7 +50,7 @@ const offered = (option: PcCatalogOptionDetail, key: string) => {
 
 describe("choice targets players cannot see", () => {
   test("a GM's read marks them by the campaign's own visibility and keeps them; a player's read leaves them and the choice they empty out", async () => {
-    const { gm, member, other, home, away, detail, hide, ids } = await setup();
+    const { http, gm, member, other, home, away, detail, hide, ids } = await setup();
 
     const gmHome = await detail(gm, ids.paths, home.id);
     expect(offered(gmHome, "path")).toEqual([{ id: ids.open }, { id: ids.sealed, hidden: true }, { id: ids.below, hidden: true }]);
@@ -64,6 +65,11 @@ describe("choice targets players cannot see", () => {
     expect(offered(gmAway, "path")).toEqual([{ id: ids.open }, { id: ids.sealed }, { id: ids.below, hidden: true }, { id: ids.moved }]);
 
     const player = await detail(member, ids.paths, home.id);
+    expect(gmHome.sections).toContainEqual({ text: "Veiled Path reveals the lantern." });
+    expect(JSON.stringify(player)).not.toMatch(/Veiled Path|lantern/);
+    const search = (token: string) => asToken(http.get(mount).query({ campaignId: home.id, q: "lantern" }), token).expect(200);
+    expect((await search(gm.token)).body.rows).toMatchObject([{ id: ids.paths }]);
+    expect((await search(member.token)).body.rows).toEqual([]);
     expect(offered(player, "path")).toEqual([{ id: ids.open }]);
     expect(offered(player, "both")).toBeUndefined();
     expect(player.references.map(({ relation, option }) => ({ relation, id: option.id }))).toEqual([{ relation: "grant", id: ids.open }]);

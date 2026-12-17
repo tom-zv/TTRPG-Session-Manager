@@ -130,6 +130,8 @@ const RECOVERIES: ReadonlyArray<{ value: string; label: string; rule: PcRecovery
   { value: "long-choice", label: "up to some, player's choice, on a long rest", rule: { on: "long", kind: "choice", amount: 1 } },
   { value: "initiative-fixed", label: "regain some at combat start", rule: { on: "initiative", kind: "fixed", amount: 1 } },
   { value: "initiative-floor", label: "refill to a minimum at combat start", rule: { on: "initiative", kind: "floor", amount: 1 } },
+  { value: "initiative-optional", label: "optional at combat start", rule: { on: "initiative", kind: "optional", allowance: "" } },
+  { value: "short-optional", label: "optional on a short rest", rule: { on: "short", kind: "optional", allowance: "" } },
   { value: "dawn-manual", label: "at dawn", rule: { on: "dawn", kind: "manual" } },
   { value: "manual-manual", label: "another way", rule: { on: "manual", kind: "manual" } },
 ];
@@ -168,6 +170,23 @@ function RecoveryFields({ resource }: { resource: PcCatalogResource }) {
                   <LiveToggle id={`${id}.${index}.whenEmpty`} label={`${place} only when empty`} text="only when empty" pressed={rule.whenEmpty === true}
                     onToggle={on => change(recovery.map((entry, at) => at === index ? withField(rule, "whenEmpty", on || undefined) : entry))} />
                 )}
+              </>
+            )}
+            {rule.kind === "optional" && (
+              <>
+                <span className={styles.pair}>allowance key <LiveSpecField spec={textField(ruleLens(index, rule), "allowance",
+                  { id: `${id}.${index}.allowance`, label: `${place} allowance key`, placeholder: "resource key" }, { required: true, max: PC_LIMITS.localId })} /></span>
+                <span className={styles.pair}>share of level <LiveSpecField spec={lensField(ruleLens(index, rule),
+                  { id: `${id}.${index}.levelFactor`, label: `${place} share of level`, placeholder: "full refill", suggestions: FACTOR_SUGGESTIONS },
+                  value => value.levelFactor === undefined ? "" : formatFactor(value.levelFactor), (text, value) => {
+                    if (!text) return withField(value, "levelFactor", undefined);
+                    const factor = parseFactor(text);
+                    return factor === undefined || !(factor > 0 && factor <= PC_LIMITS.combatBonus)
+                      ? { error: `Enter a positive factor up to ${PC_LIMITS.combatBonus}, such as ½.` }
+                      : { ...value, levelFactor: factor };
+                  })} /></span>
+                <LiveToggle id={`${id}.${index}.healsLevelPlusDie`} label={`${place} heals`} text="heals level + die" pressed={rule.healsLevelPlusDie === true}
+                  onToggle={on => change(recovery.map((entry, at) => at === index ? withField(rule, "healsLevelPlusDie", on || undefined) : entry))} />
               </>
             )}
             {rule.kind === "manual" && (

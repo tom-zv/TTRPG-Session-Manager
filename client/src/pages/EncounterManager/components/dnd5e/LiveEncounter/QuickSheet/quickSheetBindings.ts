@@ -11,11 +11,11 @@ import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services
 
 /**
  * The sheet commands the quick panel offers: limited uses, item charges, spell slots and casting,
- * and Heroic Inspiration. HP, temporary HP, conditions, exhaustion, death saves and rests stay with
+ * recovery offers and Heroic Inspiration. HP, temporary HP, conditions, exhaustion, death saves and rests stay with
  * the board while it holds live authority (storage S4); preparation, gear and XP stay in the full sheet.
  */
 const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
-  "spendPool", "restorePool", "cast", "spendCharge", "setCharges", "setInspiration",
+  "spendPool", "restorePool", "cast", "spendCharge", "setCharges", "setInspiration", "answerRecovery",
 ];
 
 type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";

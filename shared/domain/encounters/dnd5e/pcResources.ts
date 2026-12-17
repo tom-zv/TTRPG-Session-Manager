@@ -1,7 +1,7 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcBuild, PcCastingPayment, PcCoin, PcCommandIssue, PcConflictReason, PcFeatureChoice, PcInventoryRow, PcInventoryRowId,
-  PcItemCopyState, PcItemRules, PcPlayState, PcPoolId, PcPoolView, PcRecoveryRule, PcRest, PcRestKind,
+  PcItemCopyState, PcItemRules, PcPlayState, PcPoolId, PcPoolView, PcRest, PcRestKind,
   PcRevisions, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import { applyDamage } from "./entity.js";
@@ -9,6 +9,7 @@ import { INVENTORY_LIMITS } from "./inventory.js";
 import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire.js";
 import { pcAdjustedMaximum } from "./pcVitals.js";
+import { restRecovery } from "./pcRecoveryOffers.js";
 import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, pcPoolUsed, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 
 type Domain = keyof PcRevisions;
@@ -17,6 +18,7 @@ type ExpectedDomains = readonly Domain[];
 const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = {
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
+  answerRecovery: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
   setXp: ["play"], grantLevel: ["play"], addCoin: ["play"], spendCoin: ["play"],
   consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], endAttunement: ["inventory"],
@@ -262,7 +264,7 @@ function rechargeItems(
 }
 
 export function pcRestRecovery(pool: PcPoolView, kind: PcRestKind) {
-  return pool.recovery.filter((rule): rule is Extract<PcRecoveryRule, { on: PcRestKind }> => rule.on === kind);
+  return restRecovery(pool, kind).rules;
 }
 
 function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan {
@@ -299,12 +301,10 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   }
   const dawn = benefits.kind === "long" && benefits.dawn === true;
   for (const pool of pools) {
-    const rules = pcRestRecovery(pool, benefits.kind);
     const choice = choices.get(pool.id);
     const count = pcPoolUsed(spent, pool);
-    const full = rules.some(rule => rule.kind === "all");
-    const fixed = rules.find(rule => rule.kind === "fixed" && !rule.condition);
-    let regain = fixed?.kind === "fixed" ? Math.min(fixed.amount, count) : 0;
+    const { rules, full, regain: automatic } = restRecovery(pool, benefits.kind, count);
+    let regain = automatic;
     if (choice) {
       const eligible = !full && rules.some(rule => {
         if (rule.kind !== "choice" && !(rule.kind === "fixed" && rule.condition)) return false;
@@ -321,6 +321,21 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
     else if (regain > 0) spendPool(spent, pool, count - regain);
   }
   if (choices.size > 0) return conflict("resource", "A recovery refers to an unavailable pool.", "play");
+
+  if (benefits.kind === "short" && benefits.optional) {
+    const selected = new Set(benefits.optional);
+    if (selected.size !== benefits.optional.length) return invalid("rest.optional", "Choose each allowance only once.");
+    for (const allowanceId of selected) {
+      const option = sheet.calculated.optionalRecoveries.find(entry => entry.allowanceId === allowanceId);
+      if (!option || option.unavailable) return conflict("resource", "The optional recovery is unavailable.", "play");
+      // A conditional choice or an earlier allowance may already have restored some of this pool.
+      const pool = pools.find(entry => entry.id === option.poolId)!;
+      const used = pcPoolUsed(spent, pool);
+      if (!used) return conflict("resource", "Nothing remains to recover.", "play");
+      spendPool(spent, pool, Math.max(0, used - option.restores));
+      spend(spent, allowanceId, 1);
+    }
+  }
 
   if (benefits.kind === "short" && benefits.arcaneRecovery) {
     const error = applyArcaneRecovery(pools, spent, benefits.arcaneRecovery);
@@ -515,6 +530,18 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "restorePool":
     case "correctPool":
       return planPool(sheet, command);
+    case "answerRecovery": {
+      const { allowanceId, accept } = command;
+      const offer = sheet.calculated.offers.find(entry => entry.allowanceId === allowanceId);
+      if (!offer) return conflict("resource", "This recovery is no longer available.", "play");
+      const offers = play.offers?.filter(entry => entry?.allowanceId !== allowanceId);
+      if (!accept) return { change: { play: { ...play, offers } } };
+      const pool = sheet.calculated.pools.find(entry => entry.id === offer.poolId)!;
+      const spent = { ...play.spent };
+      spendPool(spent, pool, Math.max(0, pool.spent - offer.restores));
+      spend(spent, allowanceId, 1);
+      return { change: { play: { ...play, offers, spent } } };
+    }
     case "setPrepared":
     case "cast":
       return planSpell(sheet, command);

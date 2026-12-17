@@ -3,7 +3,7 @@ import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { PcCatalogOptionAuthoring, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -192,6 +192,49 @@ describe("Option editor", () => {
         resources: [{ key: "rune-power", label: "Rune Power", capacity: { kind: "formula", by: "classLevel", factor: 1 / 3, minimum: 1 }, recovery: [{ on: "long", kind: "all" }] }],
       },
     }]);
+  });
+
+  test("a GM can author optional recoveries at combat start and on a short rest", async () => {
+    const { catalog, user } = await open("/compendium?option=new");
+    await user.type(field("Name"), "Tactics");
+    await user.type(field("Section 1 text"), "Gain dice.");
+    await user.selectOptions(pick("Resource preset"), "Superiority Dice");
+    await user.selectOptions(pick("Add Superiority Dice recovery"), "initiative-optional");
+    await retype(user, field("Superiority Dice recovery 2 allowance key"), "resolve");
+    await user.click(screen.getByRole("button", { name: "Superiority Dice recovery 2 heals" }));
+    await user.selectOptions(pick("Add Superiority Dice recovery"), "short-optional");
+    await retype(user, field("Superiority Dice recovery 3 allowance key"), "restoration");
+    await retype(user, pick("Superiority Dice recovery 3 share of level"), "1/2");
+    await retype(user, field("Superiority Dice recovery 3 from class level"), "5");
+    await save(user);
+    expect(catalog.calls.creates[0]?.metadata?.resources).toEqual([{
+      key: "superiority-dice", label: "Superiority Dice", capacity: { kind: "fixed", amount: 1 },
+      recovery: [
+        { on: "long", kind: "all" },
+        { on: "initiative", kind: "optional", allowance: "resolve", healsLevelPlusDie: true },
+        { on: "short", kind: "optional", allowance: "restoration", levelFactor: 0.5, fromLevel: 5 },
+      ],
+    }]);
+  });
+
+  test.each([false, true])("stored optional rules and the one-die price survive saving (change capacity %s)", async changeCapacity => {
+    const resource: PcCatalogResource = {
+      key: "superiority-dice", label: "Dice", capacity: { kind: "fixed", amount: 4 },
+      recovery: [
+        { on: "initiative", kind: "optional", allowance: "resolve", healsLevelPlusDie: true },
+        { on: "short", kind: "optional", allowance: "restoration", levelFactor: 0.5, fromLevel: 5 },
+      ],
+    };
+    const authoring = maneuver([cost]);
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, {
+      ...authoring, metadata: { ...authoring.metadata, resources: [resource] },
+    });
+    expect(pick("Dice recovery 2 share of level")).toHaveValue("½");
+    await retype(user, changeCapacity ? field("Dice uses") : field("Name"), changeCapacity ? "6" : "Feint");
+    await save(user);
+    expect(catalog.calls.updates[0]?.input.metadata).toEqual({
+      consumes: [cost], resources: [{ ...resource, capacity: { kind: "fixed", amount: changeCapacity ? 6 : 4 } }],
+    });
   });
 
   test("a stored combat floor survives editing another rule and a GM can add empty-only combat recovery", async () => {

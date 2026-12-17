@@ -2,11 +2,13 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcBuild, PcCastingPayment, PcClass, PcConditionId, PcFeature, PcInventoryRow, PcItemRules, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
-  PcSpellId, PcSpellSourceId,
+  PcRecoveryRule, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { applyAcquireLines, resolveAcquirePlan } from "./pcAcquire.js";
 import { pcCastingFixture } from "./pcCastingFixtures.testSupport.js";
+import { recoverPcInitiative } from "./pcInitiativeRecovery.js";
+import { recoveryOffers } from "./pcRecoveryOffers.js";
 import { applyPcSheetCommand, previewPcSheetCommand, type PcCommandResult } from "./pcResources.js";
 import { initialPcBuild, initialPcPlayState, projectPcSheet, type PcSheetInput } from "./pcSheet.js";
 
@@ -1065,5 +1067,161 @@ describe("spending a shared one-die pool", () => {
     expect(left(restored)).toBe(1);
     const rested = commit(restored, applyPcSheetCommand(restored, { kind: "rest", expected: { build: restored.revisions.build, play: restored.revisions.play }, rest: { kind: "short", completed: true } }));
     expect(left(rested)).toBe(4);
+  });
+});
+
+describe("optional combat recovery", () => {
+  const allowanceId = "use" as PcManualPoolId;
+  function start(used: number, hp = 20, paid = false, rage = false) {
+    const owner: PcClass = { ...wizard, level: 15, origin: { name: rage ? "Barbarian" : "Monk" }, spellcasting: "none" };
+    const source = { name: rage ? "Persistent Rage" : "Uncanny Metabolism", applied: rage ? [] : ["effect.dice=1d6,1d10"] };
+    const key = rage ? "persistent-rage" : "uncanny-metabolism";
+    const character: PcBuild = {
+      ...initialPcBuild(entity), classes: [owner],
+      features: [{ id: "feature" as PcFeature["id"], name: source.name, source, classId: owner.id,
+        category: "class", choices: [], paragraphs: [], poolIds: [allowanceId] }],
+      pools: [
+        { id: focus, label: rage ? "Rages" : "Focus Points", source: owner.origin, capacity: 0,
+          scaling: { classId: owner.id, kind: "fixed", amount: rage ? 5 : 15 },
+          recovery: rage ? [{ on: "initiative", kind: "optional", allowance: key, fromLevel: 15 }] : [
+            { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 },
+            { on: "initiative", kind: "optional", allowance: key, fromLevel: 2, healsLevelPlusDie: true },
+          ] },
+        { id: allowanceId, resourceKey: key, source, label: source.name, capacity: 0,
+          scaling: { classId: owner.id, kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }] },
+      ],
+    };
+    const spent = { ...(used && { [focus]: used }), ...(paid && { [allowanceId]: 1 }) };
+    const play = recoverPcInitiative(character, { ...initialPcPlayState(), spent }, entity.abilityScores);
+    const offers = recoveryOffers(character, play, entity.abilityScores, { currentHp: hp, maxHp: 20 });
+    return projection(["answerRecovery", "spendPool", "rest"], { build: character, play: { ...play, offers }, currentHp: hp });
+  }
+  const answer = (sheet: PcSheet, accept: boolean, expected = sheet.revisions) =>
+    applyPcSheetCommand(sheet, { kind: "answerRecovery", allowanceId, accept, expected });
+
+  test("Perfect Focus applies first and accepting later leaves new spending intact", () => {
+    const sheet = start(13);
+    expect(sheet.play.spent).toEqual({ [focus]: 11 });
+    expect(sheet.play.offers).toEqual([{ poolId: focus, allowanceId, restores: 11 }]);
+    expect(sheet.calculated.offers).toEqual([{
+      poolId: focus, allowanceId, restores: 11, poolLabel: "Focus Points", allowanceLabel: "Uncanny Metabolism",
+      healing: { level: 15, die: { count: 1, faces: 10 } },
+    }]);
+    const declined = commit(sheet, answer(sheet, false));
+    expect(declined.play.spent).toEqual({ [focus]: 11 });
+    expect(declined.calculated.offers).toEqual([]);
+    expect(answer(declined, true)).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    const accepted = commit(sheet, answer(sheet, true));
+    expect(accepted.play.spent).toEqual({ [allowanceId]: 1 });
+    expect(accepted.play.offers).toEqual([]);
+    expect(answer(accepted, true, sheet.revisions)).toMatchObject({ ok: false, issue: { reason: "stale" } });
+    const later = commit(sheet, applyPcSheetCommand(sheet, {
+      kind: "spendPool", expected: sheet.revisions, poolId: focus, amount: 1,
+    }));
+    expect(commit(later, answer(later, true)).play.spent).toEqual({ [focus]: 1, [allowanceId]: 1 });
+    expect(sheet.play.spent).toEqual({ [focus]: 11 });
+  });
+
+  test("healing alone can justify an offer but spending the allowance never writes HP", () => {
+    expect(start(0).play.offers).toEqual([]);
+    expect(start(10, 3, true).play.offers).toEqual([]);
+    const wounded = start(0, 3);
+    expect(wounded.calculated.offers).toMatchObject([{ restores: 0, healing: { level: 15, die: { count: 1, faces: 10 } } }]);
+    const result = answer(wounded, true);
+    const accepted = commit(wounded, result);
+    expect(accepted.play.spent).toEqual({ [allowanceId]: 1 });
+    expect(accepted.vitals).toEqual(wounded.vitals);
+    expect(result.ok && result.change.currentHp).toBeUndefined();
+    const rested = commit(accepted, applyPcSheetCommand(accepted, {
+      kind: "rest", expected: accepted.revisions, rest: { kind: "long", completed: true },
+    }));
+    expect(rested.play.spent).toEqual({});
+  });
+
+  test("Persistent Rage is optional and a previously spent allowance or missing offer refuses the answer", () => {
+    const sheet = start(4, 20, false, true);
+    expect(sheet.calculated.offers).toEqual([{
+      poolId: focus, allowanceId, restores: 4, poolLabel: "Rages", allowanceLabel: "Persistent Rage",
+    }]);
+    expect(commit(sheet, answer(sheet, false)).play.spent).toEqual({ [focus]: 4 });
+    expect(commit(sheet, answer(sheet, true)).play.spent).toEqual({ [allowanceId]: 1 });
+    const paid = commit(sheet, applyPcSheetCommand(sheet, { kind: "spendPool", expected: sheet.revisions, poolId: allowanceId, amount: 1 }));
+    expect(paid.calculated.offers).toEqual([]);
+    expect(answer(paid, true)).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    expect(paid.play.spent).toEqual({ [focus]: 4, [allowanceId]: 1 });
+    expect(answer({ ...sheet, play: initialPcPlayState() }, true)).toMatchObject({ ok: false, issue: { reason: "resource" } });
+  });
+});
+
+describe("optional short-rest recovery", () => {
+  const points = "points" as PcManualPoolId, use = "restoration" as PcManualPoolId;
+  function sorcerer(level: number, used: number, extra: PcRecoveryRule[] = []) {
+    const owner = { ...wizard, origin: { name: "Sorcerer" }, level };
+    return projection(["rest"], {
+      currentHp: 10, play: { ...initialPcPlayState(), spent: { [points]: used } },
+      build: { ...initialPcBuild(entity), classes: [owner, warlock], pools: [
+        { id: points, source: owner.origin, label: "Sorcery Points", capacity: 0,
+          scaling: { kind: "formula", by: "classLevel", classId: owner.id, factor: 1 },
+          recovery: [...extra, { on: "short", kind: "optional", allowance: "restore", fromLevel: 5, levelFactor: 0.5 }] },
+        { id: use, source: owner.origin, label: "Sorcerous Restoration", capacity: 0, resourceKey: "restore",
+          scaling: { kind: "fixed", amount: 1, classId: owner.id }, recovery: [{ on: "long", kind: "all" }] },
+      ] },
+    });
+  }
+  const rest = (sheet: PcSheet, optional?: PcManualPoolId[]): PcSheetCommand => ({
+    kind: "rest", expected: sheet.revisions, rest: { kind: "short", completed: true, optional },
+  });
+
+  test("Sorcerous Restoration is opt-in, uses only Sorcerer levels, and returns after a long rest", () => {
+    const sheet = sorcerer(5, 5);
+    expect(sheet.calculated.optionalRecoveries).toEqual([{
+      poolId: points, allowanceId: use, poolLabel: "Sorcery Points", allowanceLabel: "Sorcerous Restoration", restores: 2,
+    }]);
+    expect(commit(sheet, applyPcSheetCommand(sheet, rest(sheet))).play.spent).toEqual({ [points]: 5 });
+    const accepted = applyPcSheetCommand(sheet, rest(sheet, [use]));
+    expect(previewPcSheetCommand(sheet, rest(sheet, [use]))).toEqual(accepted);
+    const after = commit(sheet, accepted);
+    expect(after.play.spent).toEqual({ [points]: 3, [use]: 1 });
+    expect(after.play.offers).toBeUndefined();
+    expect(after.calculated.optionalRecoveries[0].unavailable).toBeTruthy();
+    expect(applyPcSheetCommand(after, rest(after, [use]))).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    const rested = commit(after, applyPcSheetCommand(after, {
+      kind: "rest", expected: after.revisions, rest: { kind: "long", completed: true },
+    }));
+    expect(rested.play.spent).toEqual({ [points]: 3 });
+    expect(rested.calculated.optionalRecoveries[0].unavailable).toBeUndefined();
+  });
+
+  test("an interrupted long rest can complete a short rest and restore just the one expended point", () => {
+    const sheet = sorcerer(11, 1);
+    expect(sheet.calculated.optionalRecoveries[0].restores).toBe(1);
+    const result = applyPcSheetCommand(sheet, {
+      kind: "rest", expected: sheet.revisions, rest: { kind: "long", completed: false, completedShortRest: { optional: [use] } },
+    });
+    expect(result).toMatchObject({ ok: true, rest: { completed: "short", healed: 0 } });
+    expect(commit(sheet, result).play.spent).toEqual({ [use]: 1 });
+  });
+
+  test("normal recovery comes first and a rejected selection also cancels healing and other debits", () => {
+    const fixed: PcRecoveryRule = { kind: "fixed", on: "short", amount: 1 };
+    const sheet = sorcerer(5, 2, [fixed]);
+    expect(sheet.calculated.optionalRecoveries[0].restores).toBe(1);
+    expect(commit(sheet, applyPcSheetCommand(sheet, rest(sheet, [use]))).play.spent).toEqual({ [use]: 1 });
+    const below = sorcerer(4, 4);
+    expect(below.calculated.optionalRecoveries).toEqual([]);
+    const full = sorcerer(5, 1, [fixed]);
+    expect(full.calculated.optionalRecoveries[0].unavailable).toBeTruthy();
+    for (const [before, optional] of [[below, [use]], [full, [use]], [sheet, [use, use]], [sheet, [use, ward]]] as const) {
+      const copy = structuredClone(before);
+      const result = applyPcSheetCommand(before, { kind: "rest", expected: before.revisions, rest: {
+        kind: "short", completed: true, optional: [...optional], hitDice: [{ poolId: `hd:${wizard.id}`, roll: 5 }],
+      } });
+      expect(result.ok).toBe(false);
+      expect(before).toEqual(copy);
+    }
+    const chosen = sorcerer(5, 2, [{ on: "short", kind: "choice", amount: 2 }]);
+    expect(applyPcSheetCommand(chosen, { kind: "rest", expected: chosen.revisions, rest: {
+      kind: "short", completed: true, optional: [use], recoveries: [{ poolId: points, amount: 2 }],
+    } })).toMatchObject({ ok: false, issue: { reason: "resource" } });
   });
 });

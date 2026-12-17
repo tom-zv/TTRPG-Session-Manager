@@ -23,6 +23,7 @@ interface ClassRecovery {
   key: string;
   counts: number[];
   features: string[];
+  optional?: { feature: string; rule: Extract<PcCatalogResource["recovery"][number], { kind: "optional" }> };
   recovery: PcCatalogResource["recovery"];
 }
 
@@ -30,11 +31,15 @@ const oneOnShort: PcCatalogResource["recovery"] = [{ on: "short", kind: "fixed",
 const points = Array.from({ length: 20 }, (_, i) => i === 0 ? 0 : i + 1);
 
 // Exact class keys, including copies, and the feature rows in their resolved progressions.
-// Optional benefits (Persistent Rage, Uncanny Metabolism and XPHB Sorcerous Restoration) stay manual.
+// Missing optional features leave the verified base recovery intact.
 const CLASS_RECOVERY: ClassRecovery[] = [
   {
     owners: ["class:barbarian|xphb", "class:shaman|wow"], key: "rages", counts: steps([1, 2], [3, 3], [6, 4], [12, 5], [17, 6]),
     features: ["classFeature:rage|barbarian|xphb|1|xphb"], recovery: oneOnShort,
+    optional: {
+      feature: "classFeature:persistent rage|barbarian|xphb|15|xphb",
+      rule: { on: "initiative", kind: "optional", allowance: "persistent-rage", fromLevel: 15 },
+    },
   },
   {
     owners: ["class:cleric|xphb", "class:priest|wow"], key: "channel-divinity", counts: steps([2, 2], [6, 3], [18, 4]),
@@ -57,6 +62,10 @@ const CLASS_RECOVERY: ClassRecovery[] = [
     owners: ["class:monk|xphb", "class:monk|wow"], key: "focus-points", counts: points,
     features: ["classFeature:monk's focus|monk|xphb|2|xphb", "classFeature:perfect focus|monk|xphb|15|xphb"],
     recovery: [...shortOrLong, { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }],
+    optional: {
+      feature: "classFeature:uncanny metabolism|monk|xphb|2|xphb",
+      rule: { on: "initiative", kind: "optional", allowance: "uncanny-metabolism", fromLevel: 2, healsLevelPlusDie: true },
+    },
   },
   {
     owners: ["class:monk|phb"], key: "ki-points", counts: points,
@@ -70,8 +79,12 @@ const CLASS_RECOVERY: ClassRecovery[] = [
   },
   {
     owners: ["class:sorcerer|xphb", "class:evoker|wow"], key: "sorcery-points", counts: points,
-    features: ["classFeature:font of magic|sorcerer|xphb|2|xphb", "classFeature:sorcerous restoration|sorcerer|xphb|5|xphb"],
+    features: ["classFeature:font of magic|sorcerer|xphb|2|xphb"],
     recovery: [{ on: "long", kind: "all" }],
+    optional: {
+      feature: "classFeature:sorcerous restoration|sorcerer|xphb|5|xphb",
+      rule: { on: "short", kind: "optional", allowance: "sorcerous-restoration", fromLevel: 5, levelFactor: 0.5 },
+    },
   },
 ];
 
@@ -89,10 +102,15 @@ export function applyClassRecovery(
     return;
   }
   resource.recovery = recovery.map(rule => ({ ...rule }));
+  if (match.optional) {
+    const { feature, rule } = match.optional;
+    if (progression.has(feature)) resource.recovery.push({ ...rule });
+    else unsupported(`Missing ${feature} in progression. Skipping optional ${key} recovery.`);
+  }
 }
 
 /**
- * class/class-fighter.json subclassFeature Combat Superiority|Fighter|XPHB|Battle Master|XPHB|3: four d8 Superiority Dice, a
+ * class/class-fighter.json Combat Superiority, both Battle Master printings: four d8 Superiority Dice, a
  * fifth at Fighter 7 and a sixth at 15; Improved Combat Superiority (10) makes them d10, Ultimate Combat Superiority (18)
  * d12. The table starts at class level one, so levels 1 and 2 repeat the level-3 dice as filler the reader never shows.
  */
@@ -146,6 +164,12 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
     case "feat:lucky|xphb":
       metadata.resources = [counter("luck-points", "Luck Points", key === "feat:lucky|phb" ? { kind: "fixed", amount: 3 } : proficiency)];
       break;
+    case "classFeature:persistent rage|barbarian|xphb|15|xphb":
+      metadata.resources = [counter("persistent-rage", "Persistent Rage", once)];
+      break;
+    case "classFeature:sorcerous restoration|sorcerer|xphb|5|xphb":
+      metadata.resources = [counter("sorcerous-restoration", "Sorcerous Restoration", once)];
+      break;
     case "classFeature:uncanny metabolism|monk|xphb|2|xphb":
       metadata.resources = [counter("uncanny-metabolism", "Uncanny Metabolism", once)];
       break;
@@ -168,10 +192,25 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
       else unsupported("Unrecognized Psionic Energy Dice table stays manual.");
       break;
     }
+    case "classFeature:bardic inspiration|bard|phb|1|phb":
+    case "classFeature:bardic inspiration|bard|xphb|1|xphb":
+      metadata.resources = [{
+        ...counter("bardic-inspiration", "Bardic Inspiration", { kind: "formula", by: "classLevel", factor: 0, ability: "cha", minimum: 1 }),
+        recovery: [
+          { on: "long", kind: "all" }, { on: "short", kind: "all", fromLevel: 5 },
+          key.endsWith("|phb") ? { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 20 }
+            : { on: "initiative", kind: "floor", amount: 2, fromLevel: 18 },
+        ],
+      }];
+      break;
+    case "subclassFeature:combat superiority|fighter|phb|battle master|phb|3|phb":
     case "subclassFeature:combat superiority|fighter|xphb|battle master|xphb|3|xphb":
       metadata.resources = [{
         ...counter("superiority-dice", "Superiority Dice", { kind: "table", by: "classLevel", table: steps([3, 4], [7, 5], [15, 6]) }),
-        recovery: shortOrLong,
+        // Only the 2014 Relentless restores a die on initiative.
+        recovery: key.endsWith("|phb")
+          ? [...shortOrLong, { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 15 }]
+          : shortOrLong,
       }];
       metadata.featureDice = SUPERIORITY_DICE.map(entry => ({ ...entry }));
       break;
@@ -209,6 +248,7 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
  * and reaches the same feature row, so it reads the same column.
  */
 export const FEATURE_DICE_COLUMNS: Readonly<Record<string, { owner: string; column: string }>> = {
+  "classFeature:uncanny metabolism|monk|xphb|2|xphb": { owner: "class:monk|xphb", column: "Martial Arts" },
   // class/class-rogue.json Rogue|XPHB, column Sneak Attack: 1d6 at 1, one more d6 every odd level to 10d6 at 19.
   "classFeature:sneak attack|rogue|xphb|1|xphb": { owner: "class:rogue|xphb", column: "Sneak Attack" },
 };

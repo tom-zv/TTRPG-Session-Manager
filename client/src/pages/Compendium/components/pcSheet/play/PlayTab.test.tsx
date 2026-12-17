@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcCommandOutcome } from "../adapter.js";
-import { emptyCaster, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
+import { boundNeris, emptyCaster, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { applyLocally, deferred, renderSheet } from "../testSupport/renderSheet.js";
 import { http } from "msw";
 import type { PcAttackId, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -888,4 +888,71 @@ test("Archfey spends the last free use once, then leaves Pact Magic for an expli
   expect(recorder.runs).toEqual([expect.objectContaining({ payment: { kind: "freeUse", poolId } })]);
   await tap(castChoices(reopened)[0]);
   expect(recorder.runs[1]).toMatchObject({ payment: { kind: "slot", poolId: "pact:caster" } });
+});
+
+describe("Combat recovery", () => {
+  const allowanceId = "metabolism" as PcManualPoolId;
+  const poolId = "focus" as PcManualPoolId;
+  const classId = NERIS_IDS.wizard;
+  const source = { name: "Uncanny Metabolism", applied: ["effect.dice=1d6"] };
+  const sheet = reprojectSheet(boundNeris, {
+    context: { ...boundNeris.context, capabilities: { editBuild: false, liveActions: false, commands: ["answerRecovery"] } },
+    build: {
+      ...boundNeris.build,
+      features: [...boundNeris.build.features, {
+        id: "metabolism" as PcFeatureId, name: source.name, source, classId, category: "class",
+        choices: [], paragraphs: [], poolIds: [allowanceId],
+      }],
+      pools: [...boundNeris.build.pools,
+        { id: poolId, source, label: "Focus Points", capacity: 4, scaling: { kind: "fixed", amount: 4, classId },
+          recovery: [{ on: "initiative", kind: "optional", allowance: "use", healsLevelPlusDie: true }] },
+        { id: allowanceId, source, label: source.name, capacity: 1, resourceKey: "use",
+          scaling: { kind: "fixed", amount: 1, classId }, recovery: [{ on: "long", kind: "all" }] },
+      ],
+    },
+    play: { ...boundNeris.play, spent: { [poolId]: 3 }, offers: [{ poolId, allowanceId, restores: 2 }] },
+  });
+
+  test.each(["Use", "Skip"])("%s answers only the displayed offer once on the quick sheet", async action => {
+    const user = userEvent.setup();
+    const pending = deferred<PcCommandOutcome>();
+    const { recorder } = renderSheet(<PlayTab layout="compact" variant="quick" />, { sheet, run: () => pending.promise });
+    const banner = region(source.name);
+    expect(banner).toHaveTextContent("2 Focus Points");
+    expect(banner).toHaveTextContent(/1d6 \+ 4 Hit Points.*Heal on the combat board/);
+    await user.click(within(banner).getByRole("button", { name: action }));
+    expect(within(banner).getByRole("button", { name: "Use" })).toBeDisabled();
+    expect(within(banner).getByRole("button", { name: "Skip" })).toBeDisabled();
+    expect(recorder.runs).toEqual([{ kind: "answerRecovery", allowanceId, accept: action === "Use", expected: { build: 3, play: 12 } }]);
+    await act(async () => pending.resolve(applyLocally(sheet, recorder.runs[0])));
+    expect(banner).not.toBeInTheDocument();
+  });
+
+  test("healing alone gives board instructions without inventing a missing die", () => {
+    renderSheet(<PlayTab layout="medium" />, { sheet: reprojectSheet(sheet, {
+      build: { ...sheet.build, features: boundNeris.build.features },
+      play: { ...sheet.play, spent: {}, offers: [{ poolId, allowanceId, restores: 0 }] },
+    }) });
+    const banner = region(source.name);
+    expect(banner).toHaveTextContent(/Martial Arts die \+ 4.*Heal on the combat board/);
+    expect(banner).not.toHaveTextContent(/0 Focus Points|1d\d/);
+  });
+
+  test("a stale answer displays the conflict even after the current sheet removes the offer", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, {
+      sheet, run: () => ({ kind: "conflict", sheet: boundNeris, reason: "Offer expired." }),
+    });
+    await user.click(within(region(source.name)).getByRole("button", { name: "Use" }));
+    expect(screen.queryByRole("region", { name: source.name })).not.toBeInTheDocument();
+    expect(screen.getByText(/Changed elsewhere.*Offer expired/)).toBeInTheDocument();
+    expect(recorder.runs).toHaveLength(1);
+  });
+
+  test("a viewer without permission sees no banner", () => {
+    renderSheet(<PlayTab layout="medium" />, { sheet: reprojectSheet(sheet, {
+      context: { ...sheet.context, capabilities: readOnlyContext().capabilities },
+    }) });
+    expect(screen.queryByRole("region", { name: source.name })).not.toBeInTheDocument();
+  });
 });
