@@ -19,7 +19,7 @@ import { BUILT_IN_VOCABULARY } from "shared/DTO/dnd5eLibrary/types.js";
  * GM names it (a new code registers a homebrew source), and a create without one stores 'homebrew'.
  */
 export type EntityProvenanceField = "source" | "page" | "imported" | "locallyEdited" | "origin" | "derivedFromId" | "importRevision";
-export type DnD5eEntityWrite = Omit<DnD5eEntityDetails, "templateId" | "createdAt" | "controllerUserIds" | EntityProvenanceField>
+export type DnD5eEntityWrite = Omit<DnD5eEntityDetails, "templateId" | "createdAt" | "controllerUserIds" | "controllerRevision" | EntityProvenanceField>
   & { source?: string };
 export type CreateEntityRequest = DnD5eEntityWrite;
 

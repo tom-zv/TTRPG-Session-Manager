@@ -1,3 +1,4 @@
+import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import {
   DnD5eEntitySummaryDB,
@@ -70,7 +71,7 @@ const ENTITY_SELECT = `
     e.passive_perception, e.languages,
     e.legendary_action_count, e.legendary_header,
     ${PROVENANCE_SELECT},
-    ${CONTROLLER_IDS_SELECT} AS controller_user_ids
+    c.controller_revision, ${CONTROLLER_IDS_SELECT} AS controller_user_ids
   FROM core.entities c
   JOIN dnd5e.entities e ON c.id = e.id`;
 
@@ -702,7 +703,7 @@ export default {
 };
 
 /** The template facts the encounter engine needs; the full template stays out of encounter state. */
-export type EntityCombatProfile = {
+export type EntityCombatProfile = EntityControllers & {
   id: number;
   name: string;
   hp: number;
@@ -710,13 +711,12 @@ export type EntityCombatProfile = {
   currentHp: number | null;
   role: DnD5eEntityDB["role"];
   settings: EntitySettings;
-  controllerUserIds: number[];
 };
 
 export async function getCombatProfiles(ids: number[], db: SqlExecutor = dnd5ePool): Promise<EntityCombatProfile[]> {
   if (!ids.length) return [];
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT e.id, c.name, e.hp, e.current_hp, e.role, e.settings, ${CONTROLLER_IDS_SELECT} AS controller_user_ids
+    `SELECT e.id, c.name, e.hp, e.current_hp, e.role, e.settings, c.controller_revision, ${CONTROLLER_IDS_SELECT} AS controller_user_ids
      FROM dnd5e.entities e
      JOIN core.entities c ON c.id = e.id
      WHERE e.id IN (${ids.map(() => "?").join(",")})`, ids,
@@ -728,6 +728,7 @@ export async function getCombatProfiles(ids: number[], db: SqlExecutor = dnd5ePo
     currentHp: row.current_hp ?? null,
     role: row.role,
     settings: readJsonObjectColumn(row.settings),
+    controllerRevision: row.controller_revision,
     controllerUserIds: readJsonNumberArrayColumn(row.controller_user_ids),
   }));
 }

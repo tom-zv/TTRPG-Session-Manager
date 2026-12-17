@@ -6,6 +6,7 @@ export interface CoreEntityDB {
   created_at: string;
   /** Read-only: users assigned to this entity in core.user_entities (a JSON array, or NULL for none). */
   controller_user_ids?: unknown;
+  controller_revision?: number;
 }
 
 // Summary types for lightweight list display

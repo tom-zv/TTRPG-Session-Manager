@@ -36,7 +36,7 @@ afterEach(() => vi.restoreAllMocks());
 const gm: UserDB = { id: 1, username: "DM", password_hash: "", email: "", is_gm: true, last_login: "", created_at: "" };
 const player: UserDB = { ...gm, id: 2, is_gm: false };
 const profile = (id: number, role: EntityCombatProfile["role"] = "creature", settings: EntityCombatProfile["settings"] = {}): EntityCombatProfile =>
-  ({ id, name: `Template ${id}`, hp: 10, currentHp: null, role, settings, controllerUserIds: [] });
+  ({ id, name: `Template ${id}`, hp: 10, currentHp: null, role, settings, controllerUserIds: [], controllerRevision: 0 });
 const defaultProfiles: CombatProfileLoader = async (ids) => ids.map((id) => profile(id));
 
 function state(count = 3, auto = false): DnD5eEncounterState {
@@ -201,12 +201,12 @@ test("snapshot persistence round-trips grave state and normalizes older JSON str
 
 test("assigning a character checks that the users and the entity exist", async () => {
   vi.spyOn(userModel, "getUserById").mockImplementation(async (id: number) => (id === 2 ? player : null));
-  const store = vi.spyOn(entityModel, "setEntityControllers").mockImplementation(async (entityId: number) => entityId === 100);
-  assert.deepEqual(await entityService.setEntityControllers(100, [2, 2]), [2]);
+  const store = vi.spyOn(entityModel, "setEntityControllers").mockImplementation(async (entityId: number) => entityId === 100 ? 1 : null);
+  assert.deepEqual(await entityService.setEntityControllers(100, [2, 2]), { controllerUserIds: [2], controllerRevision: 1 });
   assert.deepEqual(store.mock.calls[0], [100, [2]]);
   await assert.rejects(entityService.setEntityControllers(100, [2, 9]), (error: { statusCode?: number }) => error.statusCode === 400);
   await assert.rejects(entityService.setEntityControllers(404, [2]), (error: { statusCode?: number }) => error.statusCode === 404);
-  assert.deepEqual(await entityService.setEntityControllers(100, []), []);
+  assert.deepEqual(await entityService.setEntityControllers(100, []), { controllerUserIds: [], controllerRevision: 1 });
 });
 
 test("joining loads the engine on demand and returns the current state; a missing encounter is refused", async () => {

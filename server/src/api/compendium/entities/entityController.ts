@@ -411,9 +411,9 @@ async function setEntityControllers(
       throw new ValidationError("userIds must be an array of user IDs");
     }
 
-    const controllerUserIds = await entityService.setEntityControllers(entityId, userIds as number[]);
+    const assignment = await entityService.setEntityControllers(entityId, userIds as number[]);
     notifyEntityTemplateUpdated(entityId);
-    res.status(200).json({ controllerUserIds });
+    res.status(200).json(assignment);
   } catch (error) {
     next(error);
   }

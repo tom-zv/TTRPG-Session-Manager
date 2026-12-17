@@ -106,7 +106,7 @@ type NullableWriteColumn =
   | "image_url" | "creature_type" | "type_tags" | "cr" | "hp_formula" | "speeds" | "saves" | "skills"
   | "passive_perception" | "languages" | "legendary_header";
 
-type WritableColumns = Omit<DnD5eEntityDB, "id" | "created_at" | "controller_user_ids" | ProvenanceColumn> & { source?: string };
+type WritableColumns = Omit<DnD5eEntityDB, "id" | "created_at" | "controller_user_ids" | "controller_revision" | ProvenanceColumn> & { source?: string };
 export type DnD5eEntityWriteDB = {
   [K in keyof WritableColumns]: WritableColumns[K] | (K extends NullableWriteColumn ? null : never);
 };

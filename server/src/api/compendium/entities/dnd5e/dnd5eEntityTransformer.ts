@@ -89,6 +89,7 @@ export function dnd5eEntityDbToDomain(db: DnD5eEntityDB): DnD5eEntityDetails {
     name: db.name,
     imageUrl: db.image_url,
     createdAt: db.created_at,
+    controllerRevision: db.controller_revision,
     controllerUserIds: readJsonNumberArrayColumn(db.controller_user_ids),
 
     role: db.role,
@@ -148,6 +149,7 @@ export function dnd5eEntitySummaryDbToDomain(db: DnD5eEntitySummaryDB, viewer?: 
 export function dnd5eEntityDbToReference(db: DnD5eEntityDB): DnD5eEntityDetails {
   const reference = dnd5eEntityDbToDomain(db);
   delete reference.controllerUserIds;
+  delete reference.controllerRevision;
   delete reference.settings;
   delete reference.derivedFromId;
   delete reference.importRevision;

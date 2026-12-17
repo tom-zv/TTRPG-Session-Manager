@@ -82,9 +82,11 @@ describe('entity campaign scope', () => {
     const reference = (await detail(ann.token, brine.id, wren.templateId).expect(200)).body as { entity: DnD5eEntityDetails };
     expect(reference.entity).toMatchObject({ templateId: wren.templateId, name: 'Wren', role: 'pc', hp: 30 });
     expect(reference.entity.controllerUserIds).toBeUndefined();
+    expect(reference.entity.controllerRevision).toBeUndefined();
     expect((await detail(ann.token, brine.id, mayor.templateId).expect(200)).body.entity.settings).toBeUndefined();
     const template = (await detail(gm.token, null, wren.templateId).expect(200)).body as { entity: DnD5eEntityDetails };
     expect(template.entity.controllerUserIds).toEqual([ann.user.id]);
+    expect(template.entity.controllerRevision).toBe(1);
   });
 
   test('a shared entity revealed in one campaign and hidden in another changes the list and sheet there only', async () => {

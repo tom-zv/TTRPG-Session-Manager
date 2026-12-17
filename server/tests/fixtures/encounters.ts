@@ -30,6 +30,7 @@ export function combatProfile(id: number, overrides: Partial<Omit<EntityCombatPr
     role: "creature",
     settings: {},
     controllerUserIds: [],
+    controllerRevision: 0,
     ...overrides,
   };
 }
