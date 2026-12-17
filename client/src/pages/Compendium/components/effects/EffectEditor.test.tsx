@@ -76,7 +76,7 @@ test("a second writer can explicitly reapply a stale edit without replacing prot
   screen.getByLabelText("Name").focus();
   await user.keyboard("{End} II");
   await user.click(await button("Save effect"));
-  await screen.findByText(/revision 2/);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/revision 2/);
   expect(screen.getByLabelText("Name")).toHaveValue("Ward II");
   expect(await button("Save effect")).toBeDisabled();
   await user.click(await button("Reapply my changes"));
@@ -212,4 +212,86 @@ test.each([1, 2])("restored links and variant references survive reconciliation 
   await button("Edit effect");
   expect(writes[0]).toMatchObject({ revision: 1, sourceProjection: '[["local:item:4",null]]' });
   expect(writes[1]).toEqual({ revision, patch: { category: "Defense" } });
+});
+
+test("declining discard after a conflict and failed refresh keeps the draft for retry", async () => {
+  let current = ward;
+  const user = open(() => current);
+  await user.click(await button("Edit effect"));
+  screen.getByLabelText("Name").focus();
+  await user.keyboard("{End} II");
+  server.use(
+    http.put(`${base}/7`, () => {
+      current = { ...ward, revision: 2 };
+      return json({ message: "Changed", currentRevision: 2 }, 409);
+    }),
+    http.get(`${base}/7`, () => json({}, 503), { once: true }),
+  );
+  await user.click(await button("Save effect"));
+  await user.click(await button("Back to effects"));
+  await user.click(within(await screen.findByRole("dialog", { name: "Discard changes?" })).getByText("Cancel"));
+  await user.click(await button("Try again"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/revision 2/);
+  expect(screen.getByLabelText("Name")).toHaveValue("Ward II");
+  expect(await button("Save effect")).toBeDisabled();
+  await user.click(await button("Reapply my changes"));
+  expect(screen.getByLabelText("Name")).toHaveValue("Ward II");
+  expect(await button("Save effect")).toBeEnabled();
+});
+
+test("a failed availability change keeps the checked campaigns through a delayed refresh and conflict", async () => {
+  let current: LibraryEffect = { ...ward, origin: "catalog", gm: { hidden: false, locallyEdited: false } };
+  const writes: unknown[] = [];
+  let release!: () => void;
+  const refresh = new Promise<void>(resolve => { release = resolve; });
+  const user = open(() => current, true, true);
+  await user.click(await button("Effect visibility"));
+  await user.click(await screen.findByText("Available in…"));
+  await user.click(screen.getByLabelText("Only some campaigns"));
+  server.use(
+    http.get(`${base}/7`, async () => { await refresh; return json(current); }),
+    http.put(`${base}/7/campaigns`, async ({ request }) => {
+      writes.push(await request.json());
+      if (writes.length === 1) return json({ message: "Interrupted" }, 503);
+      current = { ...current, revision: 2 };
+      return writes.length === 2 ? json({ message: "Changed", revision: 2 }, 409) : json(current);
+    }),
+  );
+  await user.click(await button("Save campaigns"));
+  try {
+    await screen.findByText("Loading effect…");
+  } finally {
+    release();
+  }
+  expect(await screen.findByRole("alert")).toHaveTextContent("Interrupted");
+  await user.click(await button("Save campaigns"));
+  expect(writes).toEqual([1, 1].map(revision => ({ revision, campaignIds: [1] })));
+  await user.click(await button("Reapply my selection"));
+  expect(screen.getByLabelText("Only some campaigns")).toBeChecked();
+  await user.click(await button("Save campaigns"));
+  await button("Effect visibility");
+  expect(screen.queryByText("Save campaigns")).toBeNull();
+  expect(writes[2]).toEqual({ revision: 2, campaignIds: [1] });
+});
+
+test("availability survives a failed refresh and canceled discard but closes on revocation", async () => {
+  const current: LibraryEffect = { ...ward, origin: "catalog", gm: { hidden: false, locallyEdited: false } };
+  const user = open(() => current, true, true);
+  await user.click(await button("Effect visibility"));
+  await user.click(await screen.findByText("Available in…"));
+  await user.click(screen.getByLabelText("Only some campaigns"));
+  server.use(
+    http.put(`${base}/7/campaigns`, () => json({ message: "Interrupted" }, 503)),
+    http.get(`${base}/7`, () => json({}, 503), { once: true }),
+  );
+  await user.click(await button("Save campaigns"));
+  await user.click(await button("Back to effects"));
+  await user.click(await button("Cancel"));
+  await user.click(await button("Try again"));
+  expect(await screen.findByLabelText("Only some campaigns")).toBeChecked();
+  server.use(http.get(`${base}/7`, () => json({}, 404), { once: true }));
+  await user.click(await button("Save campaigns"));
+  await user.click(await button("Try again"));
+  await button("Effect visibility");
+  expect(screen.queryByText("Save campaigns")).toBeNull();
 });

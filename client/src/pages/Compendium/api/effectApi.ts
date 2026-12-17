@@ -11,8 +11,14 @@ const base = "/api/dnd5e/effects";
 export const listEffects = (campaignId: number | null, signal: AbortSignal) =>
   requestJson<LibraryEffect[]>(inCampaign(base, campaignId), "Could not load effects.", { signal });
 
+export class EffectUnavailable extends Error {}
+
 export const readEffect = (campaignId: number | null, id: number, signal: AbortSignal) =>
-  requestJson<LibraryEffect>(inCampaign(`${base}/${id}`, campaignId), "Could not load effect.", { signal });
+  requestJson<LibraryEffect>(inCampaign(`${base}/${id}`, campaignId), "Could not load effect.", { signal },
+    async (response, fallback) => {
+      const { message } = await readFailure(response, fallback);
+      return response.status === 404 ? new EffectUnavailable(message) : new Error(message);
+    });
 
 export type EffectWrite =
   | { action: "create"; input: EffectPreset }

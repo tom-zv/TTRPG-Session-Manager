@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { isProtectedEffectField, sourceProjection, type LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectRules, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
+import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
-import type { EffectWrite } from "../../api/effectApi.js";
+import { EffectConflict, EffectUnavailable, type EffectWrite } from "../../api/effectApi.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { useEffectDetail, useEffects, useEffectWrite } from "../../api/query/useEffectQueries.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
@@ -39,6 +40,7 @@ const row = ({ preset, origin }: LibraryEffect) => (
   </>
 );
 
+type CampaignDraft = Extract<EffectWrite, { action: "campaigns" }>;
 type Props = { viewer: ItemViewer; selectedId: number | null; onSelect: (id: number | null) => void };
 
 export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
@@ -46,17 +48,24 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
   const [origin, setOrigin] = useState("");
   const [filter, setFilter] = useState("");
   const [draft, setDraft] = useState<EffectDraft>();
-  const [dialog, setDialog] = useState<"discard" | "delete" | "reset" | "campaigns">();
+  const [dialog, setDialog] = useState<"delete" | "reset" | CampaignDraft>();
+  const [discarding, setDiscarding] = useState<"cancel" | "leave">();
+  const campaignList = useCampaignList();
   const write = useEffectWrite(viewer);
   const detailState = useBrowserDetail({ selectedId, keepOpen: !!draft });
   const list = useEffects(viewer);
   const detailId = draft?.original?.id ?? selectedId;
   const detail = useEffectDetail(viewer, detailId);
   const loaded = list.isFetchedAfterMount && list.isSuccess && !list.isFetching;
-  const selected = loaded && detail.isFetchedAfterMount && detail.isSuccess && !detail.isFetching
-    && list.data.some(item => item.id === detailId) ? detail.data : undefined;
-  const unavailable = detailId !== null && (detail.isError || list.isError
-    || (loaded && !list.data.some(item => item.id === detailId)));
+  const listed = loaded && list.data.some(item => item.id === detailId);
+  const selected = listed && detail.isFetchedAfterMount && detail.isSuccess && !detail.isFetching ? detail.data : undefined;
+  const unavailable = detailId !== null && (detail.isError || list.isError || (loaded && !listed));
+  const campaigns = typeof dialog === "object" ? dialog : undefined;
+  // A transient refresh error offers retry. A different record or revoked access ends this selection.
+  if (campaigns && (campaigns.id !== selectedId || detail.error instanceof EffectUnavailable
+    || (loaded && !listed) || (selected && !selected.gm))) {
+    setDialog(undefined);
+  }
   const rows = useMemo(() => {
     const query = search.trim().toLowerCase();
     return list.data?.filter(({ id, preset, origin: source }) => {
@@ -72,10 +81,16 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
     setDraft(next);
     setDialog(undefined);
   };
-  const cancel = () => {
-    if (!draft || write.isPending) return;
-    if (Object.keys(changedFields(draft.original?.preset ?? { name: "" }, draft.preset)).length) setDialog("discard");
-    else edit();
+  const discard = (leave: boolean) => {
+    setDiscarding(undefined);
+    edit();
+    if (leave) onSelect(null);
+  };
+  const cancel = (leave = false) => {
+    if (write.isPending) return;
+    if (campaigns || (draft && Object.keys(changedFields(draft.original?.preset ?? { name: "" }, draft.preset)).length)) {
+      setDiscarding(leave ? "leave" : "cancel");
+    } else discard(leave);
   };
   const submit = (command: EffectWrite) => {
     write.mutate(command, {
@@ -108,14 +123,14 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
     <div role="alert" className={browser.status}>
       <p>{list.isError ? "Could not load effects." : "This effect is unavailable."}</p>
       <button type="button" className="btn" onClick={retry}>Try again</button>
-      {detailId !== null && <button type="button" className="btn" onClick={() => { edit(); onSelect(null); }}>Back to effects</button>}
+      {detailId !== null && <button type="button" className="btn" disabled={write.isPending} onClick={() => cancel(true)}>Back to effects</button>}
     </div>
   );
 
   return (
     <>
       <BrowserLayout
-        detailState={draft ? { ...detailState, close: cancel } : detailState}
+        detailState={draft ? { ...detailState, close: () => cancel() } : detailState}
         detailLabel="Effect details"
         dialogTitle={draft ? "Effect editor" : selected?.preset.name ?? "Effect details"}
         hasSelection={!!draft || selectedId !== null}
@@ -143,20 +158,27 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
                 onActivate={detailState.open} />}
         detail={draft && (!draft.original || !unavailable) ? (
           <EffectEditor viewer={viewer} draft={draft} latest={selected} pending={write.isPending} error={write.error}
-            update={setDraft} onCancel={cancel} onSave={() => save(draft)} onResolve={edit} />
+            update={setDraft} onCancel={() => cancel()} onSave={() => save(draft)} onResolve={edit} />
         ) : unavailable ? recovery
           : selectedId === null ? <p className={browser.status}>Select an effect to read its rules.</p>
           : selected ? <>
             <EffectActions effect={selected} viewer={viewer} pending={write.isPending} submit={submit}
               onEdit={() => edit({ original: selected, preset: selected.preset })}
-              open={action => { write.reset(); setDialog(action); }} />
-            {write.error && write.variables?.action !== "create" && write.variables?.id === selected.id
+              open={action => {
+                write.reset();
+                setDialog(action === "campaigns" ? {
+                  action, id: selected.id,
+                  input: { revision: selected.revision, campaignIds: selected.gm?.campaignIds ?? null },
+                } : action);
+              }} />
+            {write.error && !campaigns && write.variables?.action !== "create" && write.variables?.id === selected.id
               && <p role="alert">{write.error.message}</p>}
             <EffectReader key={selected.id} effect={selected} />
           </> : <p role="status">Loading effect…</p>}
       />
-      <ConfirmDialog isOpen={dialog === "discard"} title="Discard changes?" message="Your unsaved effect changes will be lost."
-        confirmLabel="Discard changes" danger onConfirm={() => edit()} onCancel={() => setDialog(undefined)} />
+      <ConfirmDialog isOpen={!!discarding} title="Discard changes?" message="Your unsaved effect changes will be lost."
+        confirmLabel="Discard changes" danger onConfirm={() => discard(discarding === "leave")}
+        onCancel={() => setDiscarding(undefined)} />
       {selected && (dialog === "delete" || dialog === "reset") && <ConfirmDialog isOpen danger
         title={dialog === "delete" ? "Delete effect?" : "Restore built-in?"}
         message={dialog === "delete" ? `Remove ${selected.preset.name} from your library and shares?`
@@ -166,10 +188,27 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
           setDialog(undefined);
           submit({ action: dialog, id: selected.id, input: { revision: selected.revision } });
         }} onCancel={() => setDialog(undefined)} />}
-      {selected?.gm && dialog === "campaigns" && <CampaignsDialog name={selected.preset.name}
-        initial={selected.gm.campaignIds ?? null} pending={write.isPending} error={write.error}
-        onSave={campaignIds => submit({ action: "campaigns", id: selected.id, input: { revision: selected.revision, campaignIds } })}
-        onClose={() => setDialog(undefined)} />}
+      {selected?.gm && campaigns && (
+        selected.revision !== campaigns.input.revision || write.error instanceof EffectConflict
+          ? <ConfirmDialog isOpen title="Campaign availability changed"
+              message={<>
+                Revision {selected.revision} is available in {selected.gm.campaignIds?.map(id =>
+                  campaignList.find(campaign => campaign.id === id)?.name ?? `#${id}`).join(", ") ?? "every campaign"}.
+                {" "}Reapply your selection for review before saving?
+              </>}
+              confirmLabel="Reapply my selection" cancelLabel="Discard selection"
+              onConfirm={() => {
+                write.reset();
+                setDialog({ ...campaigns, input: { ...campaigns.input, revision: selected.revision } });
+              }} onCancel={() => edit()} />
+          : <CampaignsDialog name={selected.preset.name} initial={campaigns.input.campaignIds}
+              pending={write.isPending} error={write.error}
+              onSave={campaignIds => {
+                const command = { ...campaigns, input: { ...campaigns.input, campaignIds } };
+                setDialog(command);
+                submit(command);
+              }} onClose={() => { if (!write.isPending) edit(); }} />
+      )}
     </>
   );
 }
