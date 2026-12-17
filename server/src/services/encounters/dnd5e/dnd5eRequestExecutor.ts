@@ -241,15 +241,6 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
      * character also brings the HP it left its last combat with.
      */
     private resolveFromTemplate(event: DnD5eEncounterEvent): DnD5eEncounterEvent {
-        if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
-            const source = event.values.source;
-            if (source?.kind === "combatant" && this.state.entityStates.some(member =>
-                member.instanceId === source.instanceId && member.inReserve)) {
-                const resolved = structuredClone(event);
-                resolved.values.source = { kind: "unknown" };
-                return resolved;
-            }
-        }
         if (event.type !== "addEntity") return event;
         const profile = this.profiles.get(event.values.templateId);
         if (!profile) throw new Error(`Entity template ${event.values.templateId} not found`);

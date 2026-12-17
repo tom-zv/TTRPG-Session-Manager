@@ -202,9 +202,18 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     observe(target);
     observeMembers(event);
     if (event.type === "nextTurn" || event.type === "endCombat") observeTurn();
+    let statsEvent = event;
     if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
       const { source } = event.values;
-      if (source?.kind === "combatant") observe(find(source.instanceId));
+      if (source?.kind === "combatant") {
+        const attacker = find(source.instanceId);
+        observe(attacker);
+        // Keep the causal reserve read even though a stale pick earns no credit.
+        if (attacker?.inReserve) {
+          statsEvent = structuredClone(event);
+          statsEvent.values.source = { kind: "unknown" };
+        }
+      }
       if (!recordedBy.isGm && event.type !== "setTempHp") {
         // The same in-play witness that authorized an unattributed player hit or heal.
         observe(state.entityStates.find(entity => {
@@ -217,10 +226,10 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       read.add("settings:visibility");
     }
     // A legacy snapshot can support a restore or temp HP edit even without a profile for stats.
-    const beforeStep = state.phase === "running" && isCombatRecordingEvent(event) && target &&
+    const beforeStep = state.phase === "running" && isCombatRecordingEvent(event) && target && !target.inReserve &&
       profilesByTemplateId.has(target.templateId) ? structuredClone(state) : undefined;
     DnD5eEventProcessor.applyEvent(state, event);
-    if (beforeStep) combatEvents.push(...deriveCombatEventsFromStep(beforeStep, state, event, {
+    if (beforeStep) combatEvents.push(...deriveCombatEventsFromStep(beforeStep, state, statsEvent, {
       ...context, operationVersion: operation.version,
     }));
     if (event.type === "addEntity" || (event.type === "rosterChange" && event.values.type === "add")) {

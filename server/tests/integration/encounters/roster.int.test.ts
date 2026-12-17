@@ -47,7 +47,7 @@ async function table() {
     ({ type: "roster", values: { expectedVersion: gm.state.version, command } });
   const refuse = async (client: typeof gm, ...requestedEvents: unknown[]) => {
     const ack = await emitWithAck(client.socket, "encounter:request", { encounterId: id, requestId: crypto.randomUUID(), requestedEvents });
-    expect(ack, JSON.stringify(requestedEvents)).toMatchObject({ success: false });
+    expect(ack).toMatchObject({ success: false });
   };
   const path = `/api/dnd5e/encounters/${id}`;
   const stats = async () => (await asToken(http.get(path + "/stats"), host.token).expect(200)).body as EncounterCombatStats;

@@ -84,3 +84,13 @@ test("Starting, leaving and ending a shared turn retain the hidden member alongs
     expect(action.readKeys).toEqual(expect.arrayContaining(["hidden:0", "hidden:1", "entity:1", "grave:1"]));
   }
 });
+
+test("A parked attacker earns no GM damage credit but the history retains the placement read", () => {
+  const board = normalize(encounterState([encounterEntity(0), encounterEntity(1, { inReserve: true })]));
+  const { action, combatEvents } = record([
+    { type: "damage", values: { targetId: 0, amount: 2, source: { kind: "combatant", instanceId: 1 } } },
+  ], true, board);
+  expect(combatEvents).toMatchObject([{ effectiveAmount: 2, sourceKind: "unknown", sourceInstanceId: null }]);
+  expect(action.readKeys).toContain("reserve:1");
+  expect(action.participants).toContainEqual(expect.objectContaining({ instanceId: 1, hidden: true }));
+});
