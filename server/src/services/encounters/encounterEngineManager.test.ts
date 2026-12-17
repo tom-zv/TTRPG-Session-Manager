@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import snapshotModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import { corePool } from "src/db.js";
@@ -139,7 +140,7 @@ test("A rejected initial load rejects its waiters but does not poison a later lo
   expect(manager.getEngine(encounterId)).toBeNull();
 
   const engine = await manager.getOrLoadEngine(encounterId);
-  expect(engine.snapshot()).toEqual(encounterState());
+  expect(engine.snapshot()).toEqual(normalizeDnD5eEncounterState(encounterState()));
   expect(manager.getEngine(encounterId)).toBe(engine);
 });
 
