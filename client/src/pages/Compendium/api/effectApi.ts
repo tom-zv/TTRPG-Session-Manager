@@ -3,7 +3,7 @@ import type {
   EffectShareInput, EffectVisibilityInput, LibraryEffect,
 } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
-import { inCampaign, requestJson } from "src/api/request.js";
+import { inCampaign, readFailure, requestJson } from "src/api/request.js";
 import { writeFailure } from "src/api/writeFailure.js";
 
 const base = "/api/dnd5e/effects";
@@ -30,5 +30,18 @@ export function writeEffect(campaignId: number | null, command: EffectWrite) {
   const method = action === "delete" ? "DELETE"
     : action === "create" || action === "duplicate" || action === "reset" ? "POST" : "PUT";
   return requestJson<LibraryEffect | null | undefined>(inCampaign(path, campaignId), "Could not save effect.",
-    { method, body: JSON.stringify(input) }, writeFailure);
+    { method, body: JSON.stringify(input) }, effectFailure);
+}
+
+export class EffectConflict extends Error {
+  constructor(message: string, readonly currentRevision?: number) {
+    super(message);
+  }
+}
+
+async function effectFailure(response: Response, fallback: string) {
+  if (response.status !== 409) return writeFailure(response, fallback);
+  const { message, body } = await readFailure(response, fallback);
+  const revision = body.currentRevision ?? body.revision;
+  return new EffectConflict(message, typeof revision === "number" ? revision : undefined);
 }
