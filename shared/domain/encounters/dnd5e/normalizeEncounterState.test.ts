@@ -65,3 +65,16 @@ test("Normalizing a supported legacy or current snapshot leaves its input unchan
   }), { numRuns: 100 });
 });
 
+test("Legacy zeroes count as entered and party defaults never overwrite saved affiliations or private labels.", () => {
+  const legacy = state(2, { turnGeneration: 12, initiativeOrder: [1, 0], entityStates: [
+    entity({ initiative: 0, group: 1 }),
+    entity({ instanceId: 1, templateId: 101, group: 1, initiative: 0, affiliation: 'neutral',
+      privateLabel: 'Scout', displayName: 'Raven', initiativeEntered: false }),
+  ] });
+  const result = normalize(legacy, new Set([100, 101]));
+  expect(result.entityStates[0]).toMatchObject({ affiliation: 'party', initiativeEntered: true });
+  expect(result.entityStates[1]).toMatchObject({ affiliation: 'neutral', initiativeEntered: false,
+    privateLabel: 'Scout', displayName: 'Raven' });
+  expect(result).toMatchObject({ turnGeneration: 12, initiativeOrder: [1, 0] });
+  expect(load(JSON.parse(JSON.stringify(result)))).toEqual(result);
+});

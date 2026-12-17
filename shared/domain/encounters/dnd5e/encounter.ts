@@ -1,3 +1,4 @@
+import type { Roster } from "./combat/rosterTypes.js";
 import { CoreEncounter } from "../coreEncounter.js";
 import type { EncounterSettings } from "./settings.js";
 import { BaseEncounterState } from "../coreEncounter.js";
@@ -26,6 +27,9 @@ export interface DnD5eEncounterState extends BaseEncounterState {
   system: "dnd5e";
   currentRound: number;
   currentTurn: number;
+  /** Absent on legacy snapshots. Restoring a turn advances its generation. */
+  turnGeneration?: number;
+  roster?: Roster;
   initiativeOrder: number[]; // Array of entity IDs in initiative order
   /** Instance ID for the next added entity. Only ever grows, so a removed entity's ID is never reused. */
   nextInstanceId: number;

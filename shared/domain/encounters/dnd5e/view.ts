@@ -20,15 +20,15 @@ export function controlsEntity(viewer: EncounterViewer, entity: { controllerUser
   return viewer.userId !== undefined && (entity.controllerUserIds ?? []).includes(viewer.userId);
 }
 
-/** A hidden entity is drawn for the GM only. */
-export function isVisibleTo(viewer: EncounterViewer, entity: { hidden: boolean }): boolean {
-  return viewer.isGm || !entity.hidden;
+/** Only the GM sees hidden or reserve members. */
+export function isVisibleTo(viewer: EncounterViewer, entity: { hidden: boolean; inReserve?: boolean }): boolean {
+  return viewer.isGm || (!entity.hidden && !entity.inReserve);
 }
 
 /**
  * The table policy for players. A GM may do anything; a player only acts on the current
  * encounter while its combat runs (the server checks "current"; `running` here is the phase), and
- * only on entities in play: neither hidden nor in the grave. A buried entity is out of the fight
+ * only on entities in play: visible, deployed and outside the grave. A buried entity is out of the fight
  * for players until the GM restores it.
  * - With at least one entity in play that they control, a player may damage or heal any entity in
  *   play. A player with none only watches.
@@ -48,11 +48,11 @@ export type ActingContext<TEntity extends PolicyEntity> = {
   hpDisplay: (entity: TEntity) => HpDisplay;
 };
 
-type PolicyEntity = { hidden: boolean; inGrave: boolean };
+type PolicyEntity = { hidden: boolean; inGrave: boolean; inReserve?: boolean };
 
-/** In the fight for players: drawn for them and not buried. */
+/** In the fight for players: visible, deployed and outside the grave. */
 export function isInPlay(entity: PolicyEntity): boolean {
-  return !entity.hidden && !entity.inGrave;
+  return !entity.hidden && !entity.inGrave && !entity.inReserve;
 }
 
 /** Whether a player has a combatant of their own in play, which lets them deal damage and heal. */
