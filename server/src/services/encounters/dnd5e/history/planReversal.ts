@@ -41,7 +41,7 @@ function refuse(reason: Refusal["reason"], action?: ActionRecord): Refusal {
 const reversible = new Set<DnD5eEncounterEvent["type"]>([
   "damage", "heal", "setCurrentHp", "setHp", "setTempHp", "setDeathSaves", "setConditions",
   "moveToGrave", "restoreFromGrave", "setInitiative", "nextTurn", "setHidden", "updateEncounterSettings",
-  "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc",
+  "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
 ]);
 
 function boundary(action: ActionRecord) {

@@ -53,7 +53,14 @@ const adjustsHp = (context: DnD5eAuthContext, event: TargetedEvent): boolean => 
 const runsTarget = (context: DnD5eAuthContext, event: TargetedEvent): boolean => {
   if (context.isGm) return true;
   const target = findTarget(context, event);
-  return target !== undefined && mayRunEntity(actingContext(context), target);
+  if (!target) return false;
+  const actor = actingContext(context);
+  const group = context.state.roster?.groups.find(item => item.memberIds.includes(target.instanceId));
+  // One roll edits every member, even when only the nominated roller was targeted.
+  return group ? group.memberIds.every(id => {
+    const member = context.state.entityStates.find(entity => entity.instanceId === id);
+    return member && mayRunEntity(actor, member);
+  }) : mayRunEntity(actor, target);
 };
 
 /** Temporary HP and death saves: their own entities in play, with exact HP. */
@@ -77,6 +84,8 @@ const setsCurrentHp = (
 };
 
 const DND5E_EVENT_AUTH_RULES = {
+  roster: gmOnly,
+  rosterChange: () => false,
   addEntity: gmOnly,
   addParty: gmOnly,
   removeEntity: gmOnly,

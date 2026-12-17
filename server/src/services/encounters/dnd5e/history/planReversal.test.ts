@@ -374,3 +374,54 @@ test("Restoring a buried member of the same active group replaces the grant even
   expect(context.state.turnGeneration).toBe(token.turnGeneration + 1);
   expect(advanceTurn(normalize(context.state), context.runId, token)).toBeNull();
 });
+
+test("Changing a shared grant, then undoing and redoing it, never reuses an active token", () => {
+  const { context, record, preview, commit } = table();
+  replayRosterChange(context.state, { type: "group", memberIds: [0, 1], name: "Pair", rollerId: 0 });
+  const board = () => normalize(context.state);
+  const token = () => turnToken(board(), context.runId)!;
+  function replaced(previous: ReturnType<typeof token>) {
+    expect(token().slotId).toBe(previous.slotId);
+    expect(token().turnGeneration).toBe(previous.turnGeneration + 1);
+    expect(advanceTurn(board(), context.runId, previous)).toBeNull();
+  }
+  for (const change of [
+    { type: "edit", instanceId: 1, hidden: true, privateLabel: "Decoy", affiliation: "ally" },
+    { type: "park", memberIds: [1] },
+  ] satisfies Extract<DnD5eEncounterEvent, { type: "rosterChange" }>["values"][]) {
+    const before = board();
+    const prior = token();
+    const action = record({ type: "rosterChange", values: change });
+    replaced(prior);
+    const after = board();
+    const applied = token();
+    commit(preview("undo", action));
+    replaced(applied);
+    expect(board().entityStates).toEqual(before.entityStates);
+    expect(board().roster.groups).toEqual(before.roster.groups);
+    expect(board().roster.nextGroupId).toBe(after.roster.nextGroupId);
+    const undone = token();
+    commit(preview("redo", action));
+    replaced(undone);
+    expect(board().roster).toEqual(after.roster);
+    expect(board().entityStates).toEqual(after.entityStates);
+  }
+});
+
+test("A reserve deployment used to authorize an unattributed hit cannot be undone beneath it", () => {
+  const { context, record, commit, preview } = table();
+  replayRosterChange(context.state, { type: "park", memberIds: [0] });
+  const deployment = record({ type: "rosterChange", values: {
+    type: "deploy", memberIds: [0], hidden: false, timing: "actNext",
+  } });
+  context.viewer = player;
+  const hit = record(damage(1, 1));
+  context.viewer = { userId: 1, isGm: true, isCurrentMember: true };
+  expect(previewReversal(context, "undo", deployment.operationId)).toEqual({
+    ok: false, reason: "dependency", blockerId: hit.operationId,
+  });
+  commit(preview("undo", hit));
+  commit(preview("undo", deployment));
+  expect(context.state.entityStates[0].inReserve).toBe(true);
+  expect(previewReversal(context, "redo", hit.operationId)).toMatchObject({ ok: false, reason: "dependency" });
+});

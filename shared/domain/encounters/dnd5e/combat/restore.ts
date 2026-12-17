@@ -12,7 +12,7 @@ const boardKeys = new Set<keyof BoardFields>(["settings", "currentRound", "curre
 const memberKeys = new Set<keyof MemberFields>([
   "pcCarryRevision", "exhaustion", "inGrave", "hidden", "displayName", "group", "initiative",
   "maxHp", "currentHp", "tempHp", "isConcentrating", "deathSaveSuccesses", "deathSaveFailures",
-  "reactionUsed", "conditions", "initiativeEntered",
+  "reactionUsed", "conditions", "initiativeEntered", "privateLabel", "affiliation", "inReserve",
 ]);
 
 export type CombatChange =

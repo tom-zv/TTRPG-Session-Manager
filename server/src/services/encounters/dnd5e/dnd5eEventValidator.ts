@@ -55,12 +55,58 @@ function validPreview(values: Record<string, unknown>): boolean {
   return true;
 }
 
+const rosterId = (value: unknown) => id(value) && Number.isSafeInteger(value);
+const rosterLabel = (value: unknown) => typeof value === "string" && !!value.trim() && value.length <= PC_LIMITS.label;
+const rosterIds = (value: unknown) => Array.isArray(value) && value.length > 0 && value.length <= PC_LIMITS.entries &&
+  value.every(rosterId) && new Set(value).size === value.length;
+
+function validRosterCommand(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const command = value as Record<string, unknown>;
+  const { templateId, instanceId, hidden, inReserve, initiative, displayName, affiliation, privateLabel,
+    memberIds, groupId, name, rollerId, timing } = command;
+  const keys = Object.keys(command);
+  const only = (...allowed: string[]) => keys.every(key => key === "type" || allowed.includes(key));
+  switch (command.type) {
+    case "add":
+      return only("templateId", "hidden", "inReserve") && rosterId(templateId) && templateId !== 0 &&
+        (hidden === undefined || typeof hidden === "boolean") && (inReserve === undefined || typeof inReserve === "boolean");
+    case "edit":
+      return only("instanceId", "displayName", "privateLabel", "affiliation", "hidden") && rosterId(instanceId) &&
+        [displayName, privateLabel, affiliation, hidden].some(field => field !== undefined) &&
+        (displayName === undefined || rosterLabel(displayName)) &&
+        (privateLabel == null || rosterLabel(privateLabel)) && (hidden === undefined || typeof hidden === "boolean") &&
+        (affiliation === undefined || affiliation === "party" || affiliation === "ally" || affiliation === "neutral" || affiliation === "enemy");
+    case "initiative":
+      return only("instanceId", "initiative") && rosterId(instanceId) && (initiative === null || finite(initiative));
+    case "group":
+      return only("memberIds", "name", "rollerId") && rosterIds(memberIds) && rosterLabel(name) && rosterId(rollerId);
+    case "join":
+      return only("memberIds", "groupId") && rosterIds(memberIds) && rosterId(groupId);
+    case "editGroup":
+      return only("groupId", "name", "rollerId", "memberIds") && rosterId(groupId) &&
+        (name !== undefined || rollerId !== undefined || memberIds !== undefined) &&
+        (name === undefined || rosterLabel(name)) && (rollerId === undefined || rosterId(rollerId)) &&
+        (memberIds === undefined || rosterIds(memberIds));
+    case "split": case "park":
+      return only("memberIds") && rosterIds(memberIds);
+    case "deploy":
+      return only("memberIds", "hidden", "timing") && rosterIds(memberIds) && typeof hidden === "boolean" &&
+        (timing === "normal" || timing === "actNext");
+    case "order":
+      return only("initiativeOrder") && rosterIds(command.initiativeOrder);
+    default: return false;
+  }
+}
+
 function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
   if (!event || typeof event !== "object") return false;
   const e = event as Record<string, unknown>;
   if (!e.values || typeof e.values !== "object" || Array.isArray(e.values)) return false;
   const values = e.values as Record<string, unknown>;
   switch (e.type) {
+    case "roster": return Object.keys(e).length === 2 && Object.keys(values).length === 2 &&
+      rosterId(values.expectedVersion) && validRosterCommand(values.command);
     case "history": return Object.keys(e).length === 2 && validPreview(values);
     case "addEntity":
       return id(values.templateId) && typeof values.name === "string" && values.name.trim().length > 0 &&

@@ -1,5 +1,6 @@
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
+import type { RosterRequest, ResolvedRosterChange } from "../combat/rosterRequest.js";
 import type { CombatRestore } from "../combat/restore.js";
 import { DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterState } from "../encounter.js";
@@ -21,6 +22,9 @@ export type DnD5eEncounterEvent =
   // Request only. The server expands these before replay.
   | GlobalEventBase<'addParty', Record<string, never>>
   | GlobalEventBase<'history', HistoryPreview>
+  | GlobalEventBase<'roster', { expectedVersion: number; command: RosterRequest }>
+  // Replay only. The processor passes resolved changes to the shared roster transition.
+  | GlobalEventBase<'rosterChange', ResolvedRosterChange>
   // Replay only. The server derives the changes from locked history.
   | GlobalEventBase<'restoreCombat', CombatRestore>
   | TargetedEventBase<'setConditions', { conditions: DnD5eCombatCondition[]; exhaustion?: number }>
@@ -43,7 +47,7 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
 export type EntityEvent = Extract<DnD5eEncounterEvent, { values: { targetId: number } }>;
-export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'addParty' | 'history' }>;
+export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'addParty' | 'history' | 'roster' | 'rosterChange' }>;
 
 export function isEntityEvent(e: DnD5eEncounterEvent): e is EntityEvent {
   return 'targetId' in e.values;

@@ -82,6 +82,32 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
     case "startCombat": case "endCombat": case "resetEncounter":
       write.add("phase");
       break;
+    case "rosterChange": {
+      const change = event.values;
+      if (change.type === "edit") {
+        const id = change.instanceId;
+        if (change.hidden !== undefined) write.add(`hidden:${id}`);
+        if (change.displayName !== undefined) write.add(`entity:${id}`);
+        if (change.affiliation !== undefined || change.privateLabel !== undefined) write.add(`metadata:${id}`);
+        break;
+      }
+      if (change.type === "add") {
+        write.add(`entity:${state.nextInstanceId}`);
+        write.add(`copies:${change.member.templateId}`);
+      }
+      if (change.type === "park" || change.type === "deploy") {
+        for (const id of change.memberIds) {
+          write.add(`reserve:${id}`);
+          if (change.type === "deploy") write.add(`hidden:${id}`);
+        }
+      }
+      // Groups and the schedule restore as one slice. Even a tied roll reads
+      // group membership and the pending occurrences before reconciling them.
+      read.add("turn");
+      read.add("initiativeOrder");
+      write.add("initiativeOrder");
+      break;
+    }
     case "addEntity":
       write.add(`entity:${state.nextInstanceId}`);
       write.add(`copies:${event.values.templateId}`);
@@ -92,6 +118,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       // Removal saves the whole instance and can carry its vitals back to a sheet.
       read.add(`vitals:${id}`);
       read.add(`conditions:${id}`);
+      read.add(`metadata:${id}`);
       write.add(`entity:${id}`);
       if (entity) write.add(`copies:${entity.templateId}`);
       break;
@@ -135,9 +162,10 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     read.add(`entity:${instanceId}`);
     read.add(`hidden:${instanceId}`);
     read.add(`grave:${instanceId}`);
+    read.add(`reserve:${instanceId}`);
     participants.set(instanceId, {
       instanceId, templateId, publicName: profile?.name ?? "Unknown", role: profile?.role ?? null,
-      hidden: entity.hidden || Boolean(participants.get(instanceId)?.hidden),
+      hidden: entity.hidden || !!entity.inReserve || Boolean(participants.get(instanceId)?.hidden),
     });
   }
   const find = (id: number) => state.entityStates.find(entity => entity.instanceId === id);
@@ -145,11 +173,34 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     const slot = currentSlot(rosterState(state));
     for (const id of slot?.memberIds ?? []) observe(find(id));
   }
+  // Include the old group, destination group and surviving members, even when
+  // changing the representative leaves their own fields untouched (PC handoff).
+  function observeMembers(event: DnD5eEncounterEvent) {
+    const ids = new Set<number>();
+    let groupId: number | undefined;
+    if (event.type === "rosterChange") {
+      const change = event.values;
+      if (change.type === "edit") return observe(find(change.instanceId));
+      if (change.type === "add") return;
+      if ("groupId" in change) groupId = change.groupId;
+      if ("instanceId" in change) ids.add(change.instanceId);
+      if ("memberIds" in change) for (const id of change.memberIds ?? []) ids.add(id);
+      if (change.type === "order") for (const id of change.initiativeOrder) ids.add(id);
+    } else if (event.type === "setInitiative" || event.type === "moveToGrave" || event.type === "restoreFromGrave") {
+      ids.add(event.values.targetId);
+    } else if (event.type === "removeEntity") ids.add(event.values.instanceId);
+    else return;
+    for (const group of state.roster?.groups ?? []) {
+      if (group.id !== groupId && !group.memberIds.some(id => ids.has(id))) continue;
+      for (const id of group.memberIds) ids.add(id);
+    }
+    for (const id of ids) observe(find(id));
+  }
   for (const event of operation.appliedEvents) {
     dependencies(event, state, read, write);
     const target = isEntityEvent(event) ? find(event.values.targetId) : undefined;
     observe(target);
-    if (event.type === "removeEntity") observe(find(event.values.instanceId));
+    observeMembers(event);
     if (event.type === "nextTurn" || event.type === "endCombat") observeTurn();
     if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
       const { source } = event.values;
@@ -172,7 +223,10 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     if (beforeStep) combatEvents.push(...deriveCombatEventsFromStep(beforeStep, state, event, {
       ...context, operationVersion: operation.version,
     }));
-    if (event.type === "addEntity") observe(state.entityStates.at(-1));
+    if (event.type === "addEntity" || (event.type === "rosterChange" && event.values.type === "add")) {
+      observe(state.entityStates.at(-1));
+    }
+    if (event.type === "rosterChange") observeMembers(event);
     if (event.type === "setHidden") observe(find(event.values.targetId));
     if (event.type === "nextTurn" || event.type === "startCombat") observeTurn();
     // A single projection must be safe even if the GM changed visibility mid-batch.

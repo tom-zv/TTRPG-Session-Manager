@@ -78,3 +78,21 @@ test("A player acts only during a running fight on entities in play (not hidden,
     }
   }
 });
+
+test("Affiliation and shared initiative give an observer no actions while their only PC is in reserve", () => {
+  const viewer = { userId: 2, isGm: false };
+  const reserve = { inReserve: true, hidden: false, inGrave: false, controllerUserIds: [2], affiliation: "party" };
+  const ally = { ...reserve, inReserve: false, controllerUserIds: [] };
+  const context = {
+    ...viewer, running: true, controls: (member: typeof reserve) => controlsEntity(viewer, member),
+    hpDisplay: () => "exact" as const,
+  };
+  expect(isVisibleTo(viewer, reserve)).toBe(false);
+  expect(hasControlledCombatant(context, [reserve, ally])).toBe(false);
+  expect(mayRunEntity(context, ally)).toBe(false);
+  expect(maySetHpValues(context, reserve)).toBe(false);
+  expect(mayAdjustHp(context, [reserve, ally], ally)).toBe(false);
+  const deployed = { ...reserve, inReserve: false, affiliation: "enemy" };
+  expect(mayAdjustHp(context, [deployed, ally], ally)).toBe(true);
+  expect(mayAdjustHp(context, [deployed, reserve], reserve)).toBe(false);
+});
