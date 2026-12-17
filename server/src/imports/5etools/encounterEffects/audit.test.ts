@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { loadPacks } from "./audit.js";
 import { compilePacks, indexInventory, sourceKey } from "./compile.js";
 import { enumerateInventory } from "./inventory.js";
-import { fixturePack } from "./packTypes.js";
+import { fixturePack, type EffectPack } from "./packTypes.js";
 
 test("a fully classified monster retains its missing legendary group and its action binds to the parent", () => {
   const { inventory, pack } = fixturePack();
@@ -19,11 +19,16 @@ test("a fully classified monster retains its missing legendary group and its act
   expect(compilePacks(inventory, [pack])).toEqual(result);
 });
 
-test("a selected module sees only its family while aggregate coverage still requires every input", async () => {
+function mixedFixture() {
   const { inventory, pack, monster } = fixturePack();
   const mixed = { ...inventory, ...enumerateInventory([{ path: "mixed", data: {
     monster: [monster], spell: [{ name: "Gaze", source: "XPHB" }],
   } }]) };
+  return { mixed, pack };
+}
+
+test("a selected module sees only its family while aggregate coverage still requires every input", async () => {
+  const { mixed, pack } = mixedFixture();
   const dir = await mkdtemp(join(tmpdir(), "effect-pack-"));
   try {
     const path = join(dir, "selected.mjs");
@@ -38,6 +43,52 @@ test("a selected module sees only its family while aggregate coverage still requ
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+for (const family of [undefined, "monsters"] as const) {
+  const mode = family ?? "aggregate";
+  test(`${mode} audit rejects wrong-family, excluded and stale sources alongside a valid link`, () => {
+    const { mixed, pack } = mixedFixture();
+    const spell = { candidateId: "2024|xphb|spell|gaze" };
+    const spells: EffectPack = {
+      family: "spells", inputDigest: mixed.inputDigest,
+      reviews: [{ ...spell, outcomes: [{ key: "sleep", effectKey: "sleep" }] }],
+      effects: [{ key: "sleep", preset: { name: "Sleep", description: "Check for waking.", sources: [spell] } }],
+    };
+    const audit = () => compilePacks(mixed, family ? [pack] : [pack, spells], family).report.errors;
+    expect(audit()).toEqual([]);
+
+    const preset = pack.effects[0].preset;
+    const valid = preset.sources![0];
+    const excluded = { candidateId: pack.reviews[0].candidateId };
+    const stale = { ...valid, disambiguator: "stale" };
+    const errors = [spell, excluded, stale].map(extra => {
+      preset.sources = [valid, extra];
+      return audit();
+    });
+    expect(errors).toEqual([
+      [expect.stringContaining(spell.candidateId)],
+      [expect.stringContaining(excluded.candidateId)],
+      [expect.stringContaining("stale")],
+    ]);
+  });
+
+  test(`${mode} audit requires a review per effect but allows several sources and outcomes to share links`, () => {
+    const { inventory, pack } = fixturePack();
+    const [body, gaze] = pack.reviews;
+    const source = { candidateId: body.candidateId };
+    body.outcomes = [{ key: "aura", effectKey: "aura" }];
+    pack.effects.push({ key: "aura", preset: { name: "Aura", description: "Stay in range.", sources: [source] } });
+    pack.effects[0].preset.sources!.push(source);
+    const audit = () => compilePacks(inventory, [pack], family).report.errors;
+    expect(audit()).toEqual([expect.stringMatching(/sleep.*glass%20viper/)]);
+
+    body.outcomes.push({ key: "sleep", effectKey: "sleep" });
+    gaze.outcomes.push({ key: "repeat", effectKey: "sleep", disambiguator: "sleep" });
+    expect(audit()).toEqual([]);
+    pack.effects[0].preset.sources = [source];
+    expect(audit()).toEqual([expect.stringContaining(gaze.candidateId), expect.stringContaining(gaze.candidateId)]);
+  });
+}
 
 test("strict coverage rejects duplicate reviews, stale actions, unclassified sources and unexplained exclusions", () => {
   const { inventory, pack } = fixturePack();

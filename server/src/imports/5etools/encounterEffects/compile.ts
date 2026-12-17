@@ -134,6 +134,7 @@ export function compilePacks(inventory: Inventory, packs: EffectPack[], family?:
     const reviews = [...pack.reviews].sort((a, b) => a.candidateId < b.candidateId ? -1 : a.candidateId > b.candidateId ? 1 : 0);
     const revision = createHash("sha256").update(JSON.stringify({ domain, inputDigest: pack.inputDigest, reviews, effects })).digest("hex");
     const presets = new Map<string, EffectPreset>();
+    const unreviewedLinks = new Map<string, Set<string>>();
     const unreviewed = new Set<string>();
     const unmapped = new Set<string>();
     for (const { key, preset } of effects) {
@@ -148,16 +149,20 @@ export function compilePacks(inventory: Inventory, packs: EffectPack[], family?:
       unmapped.add(key);
       if (!preset.sources?.length) errors.push(`${importKey}: missing source`);
       const links = new Set<string>();
+      unreviewedLinks.set(key, links);
       for (const source of preset.sources ?? []) {
         const id = source.candidateId;
         const link = linkKey(source);
         if (links.has(link)) errors.push(`${importKey}: duplicate source ${link}`);
-        links.add(link);
+        const root = roots.get(id);
         const owner = owners.get(id);
         const binding = owner && catalog.get(owner.id);
-        if (!binding) {
+        if (!root || familyOf(root) !== domain || !binding) {
           errors.push(`${importKey}: invalid source or edition ${id}`);
-        } else keys.set(id, binding);
+          continue;
+        }
+        links.add(link);
+        keys.set(id, binding);
       }
       if (needsGuidance(preset, preset)) errors.push(`${importKey}: missing manual guidance`);
       for (const variant of preset.variants ?? []) {
@@ -189,6 +194,8 @@ export function compilePacks(inventory: Inventory, packs: EffectPack[], family?:
         const preset = presets.get(effectKey);
         if (!preset?.sources?.some(s => s.candidateId === candidateId && s.disambiguator === disambiguator)) {
           errors.push(`${label}: missing effect or source link ${effectKey}`);
+        } else {
+          unreviewedLinks.get(effectKey)!.delete(linkKey({ candidateId, disambiguator }));
         }
         unmapped.delete(effectKey);
         if (variantKey !== undefined) {
@@ -197,6 +204,9 @@ export function compilePacks(inventory: Inventory, packs: EffectPack[], family?:
         }
         mapped++;
       }
+    }
+    for (const [key, links] of unreviewedLinks) {
+      for (const link of links) errors.push(`core/${domain}/${key}: unreviewed source ${link}`);
     }
     for (const key of unmapped) errors.push(`${domain}: unmapped effect ${key}`);
     for (const variant of unreviewed) errors.push(`${domain}: unreviewed variant ${variant}`);
