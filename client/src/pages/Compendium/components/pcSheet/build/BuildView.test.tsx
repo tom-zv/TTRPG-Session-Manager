@@ -4,6 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcFeature, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
@@ -1149,5 +1150,212 @@ describe("07: independent feat picks are judged on the pending build", () => {
     await user.click(await stop.findByRole("button", { name: "Class talent" }));
     await user.click(stop.getByRole("button", { name: "Reset to standard" }));
     expect(stop.queryByText(/Prerequisite not met/)).not.toBeInTheDocument();
+  });
+});
+
+describe("changing saved Custom Lineage answers", () => {
+  const species = { id: 800, kind: "species", name: "Custom Lineage", source: "TCE", origin: "imported", edition: "2014" } as const;
+  const featKey = "custom-lineage-feat";
+  const dark: PcCatalogOptionDetail = {
+    ...species, id: 801, kind: "lineage", name: "Darkvision", parent: species,
+    metadata: { senses: { darkvision: 60 } }, choices: [], references: [], sections: [],
+  };
+  const trained: PcCatalogOptionDetail = {
+    ...dark, id: 802, name: "Skill Proficiency", metadata: {},
+    choices: [{ key: "skill-1", kind: "skill", label: "Choose skill proficiencies", count: 1,
+      values: [{ value: "history", label: "History" }, { value: "arcana", label: "Arcana" }] }],
+  };
+  const custom: PcCatalogOptionDetail = {
+    ...species, metadata: {}, references: [], sections: [],
+    choices: [
+      { key: "lineage", kind: "lineage", label: "Choose a lineage", options: [dark, trained], count: 1 },
+      { key: featKey, kind: "feat", label: "Choose a feat", count: 1, filter: { families: [] } },
+    ],
+  };
+  const alert: PcCatalogOptionDetail = {
+    id: 803, name: "Alert", kind: "feat", source: "XPHB", origin: "imported", edition: "2024",
+    metadata: {}, choices: [], references: [], sections: [],
+  };
+  const lucky = { ...alert, id: 804, name: "Lucky" };
+  const tough = { ...alert, id: 805, name: "Tough" };
+  const human: PcCatalogOptionDetail = { ...alert, id: 806, name: "Human", kind: "species" };
+  const options = [...runeguardCatalog(), custom, dark, trained, alert, lucky, tough, human];
+  const answer = (key: string, option: PcCatalogOptionDetail) => ({
+    key, selections: [{ key: `new-${option.id}`, label: option.name, catalogId: option.id }],
+  });
+  const award: PcFeature = {
+    id: "feature-alert" as PcFeature["id"], name: alert.name, category: "feat", from: { ref: "species", choice: featKey },
+    source: { ...pcCatalogOrigin(alert), applied: ["effect.initiative=proficiency"] }, choices: [], paragraphs: [],
+  };
+  function saved(trait = dark, feat = award) {
+    const base = own(runeguardTamsin);
+    const feature: PcFeature = {
+      id: `feature-${trait.id}` as PcFeature["id"], name: trait.name, category: "species", from: { ref: "species", choice: "lineage" },
+      source: { ...pcCatalogOrigin(trait), applied: trait === dark ? ['trait.{"kind":"sense","sense":"darkvision","distance":60}'] : ["claim.skill:arcana"] },
+      choices: trait === dark ? [] : [{ key: "skill-1", selections: [{ key: "arcana", label: "Arcana" }] }], paragraphs: [],
+    };
+    return reprojectSheet(base, {
+      entity: { ...base.entity, senses: trait === dark ? ["darkvision 60 ft."] : [] },
+      build: {
+        ...base.build, species: { ...pcCatalogOrigin(custom), catalogId: custom.id, choices: [answer("lineage", trait), answer(featKey, alert)] },
+        features: [...base.build.features, feature, feat],
+        skills: { history: { rank: "proficient" }, ...(trait === trained ? { arcana: { rank: "proficient" as const } } : {}) },
+      },
+    });
+  }
+  const button = (name: string | RegExp) => screen.getByRole("button", { name });
+  const group = (name: string) => screen.getByRole("region", { name });
+  const open = async (user: User) => {
+    await user.click(button("Build"));
+    await user.click(button("Origin"));
+    await screen.findByRole("form", { name: "Origin" });
+  };
+
+  test("switching traits in either direction previews the skill and sight and sends only the new award and its answers", async () => {
+    const user = userEvent.setup();
+    const sheet = saved();
+    const { recorder } = renderBuild({ sheet, saveBuild: (_, current) => {
+      const next = saved(trained);
+      return { kind: "ok", sheet: reprojectSheet(next, {
+        entity: { ...next.entity, templateId: current.entity.templateId }, revisions: { ...current.revisions, build: current.revisions.build + 1 },
+      }) };
+    } }, options);
+    await open(user);
+    expect(button("Origin")).not.toHaveAccessibleDescription(/\d+ open/);
+    await user.click(button("Languages"));
+    await user.click(button("Giant"));
+    await user.click(button("Change trait…"));
+    await user.click(button("Skill Proficiency"));
+    expect(button("Confirm change")).toBeDisabled();
+    await user.click(await screen.findByRole("button", { name: /Skill Proficiency · Skill proficiency/ }));
+    expect(button(/^History/)).toBeDisabled();
+    await user.click(button(/^Arcana/));
+    expect(group("Removes")).toHaveTextContent(/darkvision 60 ft/i);
+    expect(group("Adds")).toHaveTextContent(/Skill Proficiency.*Arcana/);
+    expect(group("Keeps")).toHaveTextContent("Alert");
+    expect(recorder.saves).toEqual([]);
+    await user.click(button("Confirm change"));
+    expect(recorder.saves).toHaveLength(1);
+    const [first] = recorder.saves;
+    expect(first.build.features).toContainEqual(award);
+    expect(first.build.training.languages).not.toContain("Giant");
+    expect(first.acquire).toEqual([
+      { optionId: custom.id, selections: [answer("lineage", trained)], keys: ["800:feature:choice.lineage.802"] },
+      { optionId: trained.id, selections: [{ key: "skill-1", selections: [{ key: "arcana", label: "Arcana" }] }], keys: ["802:skill:choice.skill-1.arcana"] },
+    ]);
+    expect(await screen.findByRole("button", { name: "Languages" })).toHaveAccessibleDescription(/Giant/);
+    await user.click(button("Change trait…"));
+    await user.click(button("Darkvision"));
+    expect(group("Removes")).toHaveTextContent("Arcana");
+    expect(group("Removes")).not.toHaveTextContent("History");
+    expect(group("Adds")).toHaveTextContent("Darkvision 60 ft.");
+    expect(group("Keeps")).toHaveTextContent("Alert");
+    await user.click(button("Confirm change"));
+    expect(recorder.saves[1].build.features).toContainEqual(award);
+    expect(recorder.saves[1].expectedRevision).toBe(sheet.revisions.build + 1);
+    expect(recorder.saves[1].acquire).toEqual([
+      { optionId: custom.id, selections: [answer("lineage", dark)], keys: ["800:feature:choice.lineage.801"] },
+      { optionId: dark.id, keys: ["801:sense:darkvision.60"] },
+    ]);
+  });
+
+  test("both pickers cancel without writing, and leaving for Human releases the two awards but keeps independent History", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderBuild({ sheet: saved() }, options);
+    await open(user);
+    await user.click(button("Change trait…"));
+    await user.click(button("Skill Proficiency"));
+    await user.click(button("Cancel change"));
+    expect(button("Custom Lineage · Lineage")).toHaveAccessibleDescription("Done Darkvision");
+    await user.click(button("Change feat…"));
+    await user.click(screen.getByRole("checkbox", { name: "Tough" }));
+    expect(group("Removes")).toHaveTextContent("Alert");
+    expect(group("Keeps")).toHaveTextContent("Darkvision");
+    await user.click(button("Cancel change"));
+    expect(button("Choose a feat")).toHaveAccessibleDescription("Done Alert");
+    expect(screen.queryByRole("button", { name: /Remove species/ })).toBeNull();
+    await user.click(button("Change species…"));
+    expect(screen.queryByRole("button", { name: "Confirm change" })).toBeNull();
+    await user.click(await screen.findByRole("option", { name: /^Human\b/ }));
+    await user.click(await screen.findByRole("button", { name: "Select Human" }));
+    expect(await screen.findByRole("region", { name: "Removes" })).toHaveTextContent("Alert");
+    expect(group("Removes")).toHaveTextContent("Darkvision");
+    expect(recorder.saves).toEqual([]);
+    await user.click(button("Confirm change"));
+    const [save] = recorder.saves;
+    expect(save.build.species?.catalogId).toBe(human.id);
+    expect(save.build.features.some(feature => feature.from?.ref === "species")).toBe(false);
+    expect(save.build.skills.history?.rank).toBe("proficient");
+  });
+
+  test("the same choice keys on a different species do not enable these controls", async () => {
+    const user = userEvent.setup();
+    const other = { ...custom, name: "River Folk", source: "HB", origin: "homebrew" as const };
+    const sheet = saved();
+    renderBuild({ sheet: reprojectSheet(sheet, { build: {
+      ...sheet.build, species: { ...sheet.build.species!, name: other.name, book: other.source },
+    } }) }, options.map(option => option === custom ? other : option));
+    await open(user);
+    expect(button("River Folk · Lineage")).toHaveAccessibleDescription(/Darkvision/);
+    expect(button("Choose a feat")).toHaveAccessibleDescription(/Alert/);
+    expect(screen.queryByRole("button", { name: /^Change (feat|trait)/ })).toBeNull();
+    expect(button("Change species…")).toBeEnabled();
+  });
+
+  test("an edited award stays, and an option lost while drafting cannot replace it", async () => {
+    const user = userEvent.setup();
+    const sheet = saved(dark, { ...award, paragraphs: ["My version"], sourceParagraphs: ["Original"] });
+    const { recorder, catalog } = renderBuild({ sheet }, options);
+    await open(user);
+    await user.click(button("Change feat…"));
+    await user.click(screen.getByRole("checkbox", { name: "Lucky" }));
+    expect(group("Keeps")).toHaveTextContent("Alert");
+    expect(group("Removes")).not.toHaveTextContent("Alert");
+    act(() => catalog.update(rows => rows.filter(row => row.id !== lucky.id)));
+    expect(button("Confirm change")).toBeDisabled();
+    await user.click(button("Refresh choices"));
+    expect(screen.queryByRole("checkbox", { name: "Lucky" })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Tough" }));
+    expect(button("Confirm change")).toBeEnabled();
+    expect(recorder.saves).toEqual([]);
+  });
+
+  test("a refused feat refreshes eligibility and leaves the old answer until a visible replacement is confirmed", async () => {
+    const user = userEvent.setup();
+    const sheet = saved();
+    const catalog = createFakeCatalog({ options });
+    let refreshed = false;
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={{
+        ...catalog.adapter,
+        useDetails: ids => ({ ...catalog.adapter.useDetails(ids), refresh: () => { refreshed = true; } }),
+        useEligible: request => {
+          const rows = (refreshed ? [tough] : [lucky]).filter(row => !request.ids || request.ids.includes(row.id));
+          const unmetIds = request.choice?.owner === "species" && request.choice.key === featKey && request.includeUnmet ? [tough.id] : [];
+          return { status: "ready", retry: () => {}, data: { rows, offset: 0, limit: 25, total: rows.length, unmetHidden: false, unmetIds } };
+        },
+      }}><BuildHost /></PcCatalogAdapterContext.Provider>,
+      { sheet, saveBuild: (change, current) => refreshed ? saveLocally(current, change)
+        : { kind: "invalid", issues: [{ path: "acquire.0.selections.0.selections.0.catalogId", message: "No longer visible" }] } },
+    );
+    await open(user);
+    await user.click(button("Change feat…"));
+    await user.click(screen.getByRole("checkbox", { name: "Lucky" }));
+    await user.click(button("Confirm change"));
+    expect(await screen.findByText(/No longer visible/)).toBeVisible();
+    expect(button("Choose a feat")).toHaveAccessibleDescription(/Alert/);
+    expect(button("Confirm change")).toBeDisabled();
+    expect(screen.queryByRole("checkbox", { name: "Lucky" })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Tough" }));
+    expect(button("Choose a feat")).toHaveAccessibleDescription(/Prerequisite not met/);
+    expect(group("Adds")).toHaveTextContent("Tough");
+    await user.click(button("Confirm change"));
+    expect(recorder.saves).toHaveLength(2);
+    for (const [index, option] of [lucky, tough].entries()) {
+      const save = recorder.saves[index];
+      expect(save.build.features).toContainEqual(award);
+      expect(save.expectedRevision).toBe(sheet.revisions.build);
+      expect(save.acquire).toEqual([{ optionId: custom.id, selections: [answer(featKey, option)], keys: [`800:feature:choice.${featKey}.${option.id}`] }]);
+    }
   });
 });
