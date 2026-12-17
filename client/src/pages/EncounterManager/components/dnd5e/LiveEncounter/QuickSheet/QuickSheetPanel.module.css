@@ -1,7 +1,7 @@
 /*
  * Non-modal: no backdrop, no inert, no scroll lock. The bottom sheet sits in the board's own column,
  * so the board shrinks and keeps scrolling above it. On a wide board with a side panel of at least
- * 320px it docks over exactly that panel's measured box (surfaces U7, A11-3; useQuickSheetDock).
+ * 320px it shares the measured column on GM boards and overlays it on player boards (surfaces U7, A11-3; useQuickSheetDock).
  */
 .panel {
   display: flex;
@@ -152,4 +152,9 @@
 
 .fullLink:hover {
   text-decoration: underline;
+}
+
+[data-gm-board] .panel[data-placement="dock"] {
+  top: auto;
+  height: var(--sheet-height);
 }

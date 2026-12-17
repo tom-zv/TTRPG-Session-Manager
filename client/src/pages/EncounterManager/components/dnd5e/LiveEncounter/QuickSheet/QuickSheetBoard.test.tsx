@@ -342,6 +342,25 @@ describe("encounter quick sheet", () => {
     expect(page().getByRole("heading", { level: 1 })).toHaveFocus();
   });
 
+  test("the GM can pin the stat block with a sheet open and see who starts the next round", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<><AppRoutes /><RouterProbe /></>, { route: `/encounter-manager/${ashes.id}/${AMBUSH}`, user: gm, sessionToken: "gm-token" });
+    await screen.findByText("Next: Ember");
+    await user.click(row("Neris Voss"));
+    const inspector = within(page().getByRole("complementary", { name: "Stat block" }));
+    const trigger = inspector.getByRole("button", { name: /Open Neris Voss/ });
+    await user.click(trigger);
+    await within(panel()).findByRole("button", { name: "Fire Bolt" });
+    await user.click(inspector.getByRole("button", { name: /Pin entity:/ }));
+    deliver(operation(5, [{ type: "nextTurn", values: {} }]));
+    expect(await page().findByText("Current turn: Ember")).toBeInTheDocument();
+    expect(page().getByText("Next: Neris Voss")).toBeInTheDocument();
+    expect(inspector.getByRole("button", { name: /Unpin entity:/ })).toBeInTheDocument();
+    expect(trigger).toBeInTheDocument();
+    await user.click(within(panel()).getByRole("button", { name: /Close Neris Voss/ }));
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
   test("a GM opens a PC from its side card; the full sheet link is the GM reader, and the panel closes when the PC is removed", async () => {
     const user = userEvent.setup();
     renderWithProviders(<><AppRoutes /><RouterProbe /></>, { route: `/encounter-manager/${ashes.id}/${AMBUSH}`, user: gm, sessionToken: "gm-token" });

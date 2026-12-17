@@ -54,13 +54,43 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
   } = controller;
   const sideCardSheetable = selectedEntity !== undefined && controller.sideCardSheetable;
 
+  const gmBoard = isGm && !isPlayerBoard;
+  const order = encounter?.initiativeOrder;
+  const nextId = gmBoard && isRunning && encounter && order?.length
+    ? order[(encounter.currentTurn + 1) % order.length]
+    : undefined;
+  const nextEntity = visibleEntities.find(entity => entity.instanceId === nextId);
+  const statsButton = canViewStats && (
+    <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
+  );
+  const turnDock = isRunning && encounter && (
+    <TurnDock
+      currentRound={encounter.currentRound}
+      activeEntityName={activeEntityName}
+      nextEntityName={nextEntity?.displayName ?? nextEntity?.name}
+      correction={gmBoard ? statsButton : undefined}
+      onNextTurn={isPlayerBoard ? undefined : handleNextTurn}
+      disabled={nextTurnDisabled}
+      canMutate={canEndTurn}
+      sourceSelector={canMutate || (isWritable && sourceCombatants.length > 1)
+        ? {
+          scope: sourceScope,
+          label: actingAs ?? "Unattributed",
+          options: sourceOptions,
+          selectedKey: sourceKey,
+          onSelect: (key) => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
+        }
+        : undefined}
+    />
+  );
+
   return (
     <EncounterCampaignId.Provider value={campaignId}>
     <div className="page-container">
-      <div className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
+      <div data-gm-board={gmBoard || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>
           <div className={layoutStyles.encounterTitle}>
-            <h1 ref={headingRef} tabIndex={-1}>
+            <h1 title={encounter?.name} ref={headingRef} tabIndex={-1}>
               {encounter?.name ||
                 (hasDataError
                   ? "Error Loading Encounter"
@@ -84,9 +114,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                 My sheet
               </button>
             )}
-            {canViewStats && (
-              <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
-            )}
+            {(!gmBoard || !isRunning) && statsButton}
             {isGm && encounter && actions && (
               <EncounterSettingsPanel settings={encounter.settings} actions={actions} canMutate={canMutate} />
             )}
@@ -213,75 +241,60 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                 className={`${layoutStyles.encounterPanels} ${styles.panelsLocked}`}
               >
                 <Panel
-                  defaultSize={72}
-                  minSize={20}
+                  defaultSize={gmBoard ? "60%" : 72}
+                  minSize={gmBoard ? "570px" : 20}
                   className={`${layoutStyles.panelMinHeight} ${styles.entityListPanel}`}
                 >
-                  {/* <EncounterDetails encounter={encounter!} /> */}
-                  <DnD5eEntityList
-                    entities={visibleEntities}
-                    initiativeOrder={encounter!.initiativeOrder}
-                    currentTurn={isRunning ? encounter!.currentTurn : undefined}
-                    mode={phase === "setup" && !isPlayerBoard ? "edit" : "live"}
-                    actions={actions}
-                    canMutate={canMutate}
-                    canControlEntity={canControlEntity}
-                    canAdjustHpOf={canAdjustHpOf}
-                    hpDisplayFor={hpDisplayForEntity}
-                    readOnly={hideHpActions}
-                    actionSource={actionSource}
-                    guardedDamageTargetId={canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined}
-                    selectedEntityId={selectedEntityId}
-                    onSelectEntity={handleSelectEntity}
-                    isPinned={effectiveIsPinned}
-                    onTogglePin={handleTogglePin}
-                    topAdornment={isRunning &&
-                      <TurnDock
-                        currentRound={encounter!.currentRound}
-                        activeEntityName={activeEntityName}
-                        onNextTurn={isPlayerBoard ? undefined : handleNextTurn}
-                        disabled={nextTurnDisabled}
-                        canMutate={canEndTurn}
-                        sourceSelector={canMutate || (isWritable && sourceCombatants.length > 1)
-                          ? {
-                            scope: sourceScope,
-                            label: actingAs ?? "Unattributed",
-                            options: sourceOptions,
-                            selectedKey: sourceKey,
-                            onSelect: (key) => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
-                          }
-                          : undefined}
-                      />
-                    }
-                    bottomAdornment={
-                      <GraveSection
-                        encounterId={encounterId}
-                        entities={graveEntities}
-                        actions={actions}
-                        canMutate={canMutate}
-                        hpDisplayFor={hpDisplayForEntity}
-                        selectedEntityId={selectedEntityId}
-                        isPinned={effectiveIsPinned}
-                        onTogglePin={handleTogglePin}
-                        onSelectEntity={handleSelectEntity}
-                      />
-                    }
-                  />
+                  <div className={styles.initiative}>
+                    {gmBoard && turnDock}
+                    <DnD5eEntityList
+                      entities={visibleEntities}
+                      initiativeOrder={encounter!.initiativeOrder}
+                      currentTurn={isRunning ? encounter!.currentTurn : undefined}
+                      mode={phase === "setup" && !isPlayerBoard ? "edit" : "live"}
+                      actions={actions}
+                      canMutate={canMutate}
+                      canControlEntity={canControlEntity}
+                      canAdjustHpOf={canAdjustHpOf}
+                      hpDisplayFor={hpDisplayForEntity}
+                      readOnly={hideHpActions}
+                      actionSource={actionSource}
+                      guardedDamageTargetId={canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined}
+                      selectedEntityId={selectedEntityId}
+                      onSelectEntity={handleSelectEntity}
+                      isPinned={effectiveIsPinned}
+                      onTogglePin={handleTogglePin}
+                      topAdornment={!gmBoard && turnDock}
+                      bottomAdornment={
+                        <GraveSection
+                          encounterId={encounterId}
+                          entities={graveEntities}
+                          actions={actions}
+                          canMutate={canMutate}
+                          hpDisplayFor={hpDisplayForEntity}
+                          selectedEntityId={selectedEntityId}
+                          isPinned={effectiveIsPinned}
+                          onTogglePin={handleTogglePin}
+                          onSelectEntity={handleSelectEntity}
+                        />
+                      }
+                    />
+                  </div>
                 </Panel>
 
                 <Separator className={layoutStyles.panelResizeHandle} />
 
                 <Panel
                   elementRef={setSidePanelElement}
-                  defaultSize={28}
-                  minSize={28}
+                  defaultSize={gmBoard ? "40%" : 28}
+                  minSize={gmBoard ? "300px" : 28}
                   className={
                     selectedEntity
                       ? layoutStyles.sidePanel
                       : layoutStyles.panelMinHeight
                   }
                 >
-                  <aside className={layoutStyles.sidePanelContent}>
+                  <aside aria-label="Stat block" className={`${layoutStyles.sidePanelContent} ${styles.inspector}`}>
                     <div className={linkStyles.sidepanelSelectionAnchor}>
                       {selectedEntity && (
                         <div

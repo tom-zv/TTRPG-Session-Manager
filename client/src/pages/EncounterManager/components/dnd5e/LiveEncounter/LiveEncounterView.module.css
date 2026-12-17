@@ -118,7 +118,7 @@
   gap: 0.6rem 1rem;
 }
 
-/* Holds the panel group and the quick sheet, which docks over the side card or sits below the list. */
+/* Holds the panel group and the quick sheet, which shares the inspector column or sits below the list. */
 .boardArea {
   position: relative;
   display: flex;
@@ -146,4 +146,60 @@
 .sheetButton:hover {
   color: var(--text-primary);
   border-color: rgba(var(--encounter-selected-rgb), 0.35);
+}
+
+.initiative {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+[data-gm-board].liveEncounterShell {
+  padding: var(--spacing-sm);
+}
+
+[data-gm-board] .stickyEncounterHeader {
+  margin-bottom: var(--spacing-sm);
+  padding-bottom: var(--spacing-sm);
+  border-bottom-width: 1px;
+}
+
+[data-gm-board] .stickyEncounterHeader > div:first-child {
+  min-width: 0;
+}
+
+[data-gm-board] .stickyEncounterHeader h1 {
+  font-size: var(--fs-xl);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+[data-gm-board] .stickyEncounterHeader > div:last-child {
+  flex: none;
+}
+
+[data-gm-board] .panelsLocked > [data-separator] {
+  margin-inline: 4px;
+}
+
+[data-gm-board] .boardArea {
+  --sheet-height: 50%;
+}
+
+[data-gm-board] .boardArea .inspector {
+  width: 100%;
+  overscroll-behavior: contain;
+  justify-content: center;
+}
+
+[data-gm-board] .boardArea:has(> [data-placement="dock"]) .inspector {
+  height: calc(100% - var(--sheet-height) - var(--spacing-xs));
+}
+
+/* Keep long titles and token images below the pin, sheet trigger and selection marker. */
+[data-gm-board] .sidePanelCardContainer > div:last-child {
+  padding-top: 2.5rem;
+  overflow-wrap: anywhere;
 }

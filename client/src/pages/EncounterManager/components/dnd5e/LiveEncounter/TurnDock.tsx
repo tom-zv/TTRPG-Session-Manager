@@ -8,6 +8,8 @@ import styles from "./TurnDock.module.css";
 type TurnDockProps = {
   currentRound: number;
   activeEntityName: string;
+  nextEntityName?: string;
+  correction?: React.ReactNode;
   /** Absent on a read-only board: no turn control is shown. */
   onNextTurn?: () => void;
   disabled: boolean;
@@ -18,6 +20,8 @@ type TurnDockProps = {
 export const TurnDock: React.FC<TurnDockProps> = ({
   currentRound,
   activeEntityName,
+  nextEntityName,
+  correction,
   onNextTurn,
   disabled,
   canMutate,
@@ -27,9 +31,11 @@ export const TurnDock: React.FC<TurnDockProps> = ({
     <div className={styles.turnDock}>
       <div className={styles.turnInfoColumn}>
         <span className={styles.roundBadge}>Round {currentRound}</span>
-        <span className={styles.turnContext}>Current turn: {activeEntityName}</span>
+        <span className={styles.turnContext} title={activeEntityName}>Current turn: {activeEntityName}</span>
+        {nextEntityName && <span className={styles.turnContext} title={nextEntityName}>Next: {nextEntityName}</span>}
         {sourceSelector && <SourceSelector key={sourceSelector.scope} {...sourceSelector} />}
       </div>
+      {correction}
       {onNextTurn && (
         <button
           className={styles.nextTurnButton}
