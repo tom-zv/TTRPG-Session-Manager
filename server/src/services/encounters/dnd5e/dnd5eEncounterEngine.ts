@@ -109,7 +109,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
         executor.transaction = transaction;
         executor.actionStore = actionModel;
         const campaign = await lockCampaignAndCurrentEncounter(transaction, this.campaignId);
-        executor.canUseTemplates = ids => actionModel.canRestoreTemplates(this.campaignId, ids, transaction);
+        executor.canUseTemplates = ids => actionModel.canRestoreTemplates(this.campaignId, ids, transaction, { allowPartyPcs: true });
         executor.preparePcAuthority = (ids, mayStart) =>
             PcEncounterAuthority.open(transaction, this.campaignId, campaign, this.state, ids, mayStart);
     }

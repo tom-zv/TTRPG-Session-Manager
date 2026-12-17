@@ -23,13 +23,23 @@ async function table() {
   const id = await encounterService.insertEncounter("dnd5e", {
     system_id: await encounterService.getSystemId("dnd5e"), campaign_id: campaign.id, name: "Pass", gm_notes: [],
   }, host.user);
-  async function creature(name: string, campaignId = campaign.id) {
+  async function template(name: string, campaignId = campaign.id, role: "creature" | "pc" = "creature") {
     const response = await asToken(http.post(`/api/dnd5e/entities?campaignId=${campaignId}`), host.token)
-      .send({ data: { name, role: "creature", hp: 10 }, placement: { campaignIds: [campaignId], hidden: false } }).expect(201);
+      .send({ data: { name, role, hp: 10 }, placement: { campaignIds: [campaignId], hidden: false } }).expect(201);
     return (response.body as { entity: DnD5eEntityDetails }).entity.templateId;
   }
-  const scout = await creature("Scout");
-  const archer = await creature("Archer");
+  async function foreignPc() {
+    const other = await createCampaign(host.user);
+    const templateId = await template("Azra", other.id, "pc");
+    const path = `/api/campaigns/${campaign.id}/party/${templateId}`;
+    return {
+      templateId,
+      enroll: () => asToken(http.put(path), host.token).expect(200),
+      leave: () => asToken(http.delete(path), host.token).expect(204),
+    };
+  }
+  const scout = await template("Scout");
+  const archer = await template("Archer");
   await asToken(http.put(`/api/dnd5e/entities/${scout}/controllers?campaignId=${campaign.id}`), host.token)
     .send({ userIds: [player.user.id] }).expect(200);
   const server = await startSocketServer();
@@ -57,7 +67,7 @@ async function table() {
     if (!correction?.ok) throw new Error(`Correction refused: ${correction?.reason}`);
     await gm.send({ type: "history", values: correction.preview });
   }
-  return { gm, member, archer, scout, roster, refuse, stored, journal, membership, correct, stats, host, creature };
+  return { gm, member, archer, scout, roster, refuse, stored, journal, membership, correct, stats, host, template, foreignPc };
 }
 
 test("Twelve reserves deploy as one inserted turn, survive two automatic burials and reconnect in the same order", async () => {
@@ -128,10 +138,48 @@ test("A roller cannot write another member's initiative or act with only a reser
   expect((await stored()).entityStates[1].currentHp).toBe(7);
 });
 
+test("Roster add accepts a PC listed elsewhere only after enrollment in this campaign's party", async () => {
+  const { gm, foreignPc, roster, refuse, stored } = await table();
+  const { templateId, enroll } = await foreignPc();
+  const add = roster({ type: "add", templateId });
+  const before = await stored();
+  await refuse(gm, add);
+  expect(await stored()).toEqual(before);
+  await enroll();
+  await gm.send(add);
+  expect((await stored()).entityStates.at(-1)).toMatchObject({ templateId, affiliation: "party", inReserve: false });
+});
+
+test("A parked PC listed elsewhere can redeploy while enrolled and not deleted", async () => {
+  const { gm, foreignPc, roster, refuse, stored, journal, membership } = await table();
+  const { templateId, enroll, leave } = await foreignPc();
+  await enroll();
+  await gm.send(addEntity(templateId));
+  const park = () => roster({ type: "park", memberIds: [1] });
+  const deploy = () => roster({ type: "deploy", memberIds: [1], hidden: false, timing: "normal" });
+  await gm.send(park());
+  const parked = await stored();
+  expect(parked.entityStates[1]).toMatchObject({ templateId, inReserve: true });
+  await leave();
+  await refuse(gm, deploy());
+  expect(await stored()).toEqual(parked);
+  await enroll();
+  await gm.send(deploy());
+  expect((await stored()).entityStates[1]).toMatchObject({ templateId, inReserve: false });
+
+  await gm.send(park());
+  await dnd5ePool.execute("UPDATE dnd5e.entities SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", [templateId]);
+  const before = await Promise.all([stored(), journal(), membership()]);
+  await refuse(gm, deploy());
+  await refuse(gm, roster({ type: "add", templateId }));
+  await refuse(gm, addEntity(templateId));
+  expect(await Promise.all([stored(), journal(), membership()])).toEqual(before);
+});
+
 test("Out-of-scope templates, stale edits, malformed groups and forged replay leave the entire board and journal unchanged", async () => {
-  const { gm, host, creature, archer, roster, refuse, stored, journal, membership } = await table();
+  const { gm, host, template, archer, roster, refuse, stored, journal, membership } = await table();
   const other = await createCampaign(host.user);
-  const foreign = await creature("Other", other.id);
+  const foreign = await template("Other", other.id);
   const before = await Promise.all([stored(), journal(), membership()]);
   const add = roster({ type: "add", templateId: archer });
   const group = { type: "group", name: "Pair", memberIds: [0, 1], rollerId: 0 } as const;
