@@ -61,7 +61,7 @@ test("Socket batches record ordered running steps and attribute an actor added i
   const opening = request([
     goblin,
     { type: "setHp", values: { targetId: 0, hp: 9 } },
-    goblin,
+    await createCombatant("Guard", "creature"),
     start,
     { type: "setTempHp", values: { targetId: 0, tempHp: 2, source: { kind: "environment" } } },
   ]);
