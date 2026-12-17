@@ -16,13 +16,14 @@ type RecoveryChoice = { amount: number; conditionMet: boolean };
 
 type Draft = {
   rolls: HitDieRoll[];
+  optional: PcPoolId[];
   recoveries: Partial<Record<PcPoolId, RecoveryChoice>>;
   arcane: Partial<Record<PcPoolId, number>>;
   /** Long rest: the rest spans a dawn, so what recovers at dawn refills too (design §5 default). */
   dawn: boolean;
 };
 
-const EMPTY: Draft = { rolls: [], recoveries: {}, arcane: {}, dawn: true };
+const EMPTY: Draft = { rolls: [], optional: [], recoveries: {}, arcane: {}, dawn: true };
 
 /** The rest selection exactly as it will be sent. */
 function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
@@ -30,12 +31,16 @@ function restSelection(kind: PcRestKind, draft: Draft, sheet: PcSheet): PcRest {
     .filter((entry): entry is [PcPoolId, RecoveryChoice] => !!entry[1] && entry[1].amount > 0)
     .map(([poolId, choice]) => ({ poolId, amount: choice.amount, ...(choice.conditionMet ? { conditionMet: true as const } : {}) }));
   if (kind === "long") return { kind: "long", completed: true, ...(draft.dawn ? { dawn: true } : {}), ...(recoveries.length ? { recoveries } : {}) };
+  const optional = sheet.calculated.optionalRecoveries
+    .filter(choice => !choice.unavailable && draft.optional.includes(choice.allowanceId))
+    .map(choice => choice.allowanceId);
   const tracker = sheet.calculated.pools.find(pool => pool.kind === "arcaneRecovery" && pool.current > 0);
   const slots = Object.entries(draft.arcane)
     .filter((entry): entry is [PcPoolId, number] => (entry[1] ?? 0) > 0)
     .map(([poolId, amount]) => ({ poolId, amount }));
   return {
     kind: "short", completed: true,
+    ...(optional.length ? { optional } : {}),
     ...(draft.rolls.length ? { hitDice: draft.rolls } : {}),
     ...(recoveries.length ? { recoveries } : {}),
     ...(tracker?.classId && slots.length ? { arcaneRecovery: { classId: tracker.classId, slots } } : {}),
@@ -320,6 +325,22 @@ export function RestDialog({ kind, onClose, returnFocusRef }: RestDialogProps) {
             The rest lasts past dawn
           </label>
         )}
+        {kind === "short" && sheet.calculated.optionalRecoveries.map(({ allowanceId, allowanceLabel, restores, poolLabel, unavailable }) => (
+          <label key={allowanceId} className={styles.checkRow}>
+            <input
+              type="checkbox"
+              disabled={!!unavailable}
+              checked={!unavailable && draft.optional.includes(allowanceId)}
+              onChange={event => setDraft({
+                ...draft,
+                optional: event.target.checked
+                  ? [...draft.optional, allowanceId]
+                  : draft.optional.filter(id => id !== allowanceId),
+              })}
+            />
+            <span>Use {allowanceLabel} to regain {restores} {poolLabel}. {unavailable}</span>
+          </label>
+        ))}
         {kind === "short" && <ArcaneRecoveryChoice draft={draft} setDraft={setDraft} />}
         <section className={styles.preview} aria-labelledby={listId}>
           <h3 id={listId} className={styles.previewHeading}>Changes</h3>

@@ -167,3 +167,45 @@ describe("Rest conflicts (06-R2)", () => {
     expect(note).not.toHaveTextContent(/complete/i);
   });
 });
+
+describe("Optional short-rest recovery", () => {
+  const points = "points" as PcManualPoolId;
+  const use = "restore" as PcManualPoolId;
+  const source = { name: "Sorcerous Restoration" };
+  const classId = NERIS_IDS.wizard;
+  const character = (spent: number, paid = 0) => reprojectSheet(nerisVoss, {
+    build: { ...nerisVoss.build, pools: [...nerisVoss.build.pools,
+      { id: points, source, label: "Sorcery Points", capacity: 4, scaling: { kind: "fixed", amount: 4, classId },
+        recovery: [{ on: "short", kind: "optional", allowance: "restore", levelFactor: 0.5 }] },
+      { id: use, source, label: source.name, capacity: 1, resourceKey: "restore",
+        scaling: { kind: "fixed", amount: 1, classId }, recovery: [{ on: "long", kind: "all" }] },
+    ] },
+    play: { ...nerisVoss.play, spent: { [points]: spent, [use]: paid } },
+  });
+
+  test.each([false, true])("preview and submit agree when selected is %s", async selected => {
+    const user = userEvent.setup();
+    const { recorder } = renderRest(character(3));
+    await user.click(screen.getByRole("button", { name: "Short rest" }));
+    const dialog = screen.getByRole("dialog");
+    const choice = within(dialog).getByRole("checkbox", { name: /Sorcerous Restoration.*2 Sorcery Points/ });
+    expect(choice).not.toBeChecked();
+    expect(changeLines(dialog).join()).not.toMatch(/Sorcer/);
+    if (selected) await user.click(choice);
+    expect(changeLines(dialog).filter(line => line.startsWith("Sorcer"))).toEqual(selected
+      ? ["Sorcery Points 1 → 3 / 4", "Sorcerous Restoration 1 → 0 / 1"]
+      : []);
+    await user.click(within(dialog).getByRole("button", { name: "Finish short rest" }));
+    expect(recorder.runs).toEqual([{ kind: "rest", expected: { build: 3, play: 12 },
+      rest: { kind: "short", completed: true, ...(selected && { optional: [use] }) } }]);
+  });
+
+  test.each([[0, 0, /Nothing to recover/], [3, 1, /Already used/]] as const)(
+    "explains why recovery is disabled with %i points spent and %i uses spent", async (spent, paid, reason) => {
+      const user = userEvent.setup();
+      renderRest(character(spent, paid));
+      await user.click(screen.getByRole("button", { name: "Short rest" }));
+      expect(screen.getByRole("checkbox", { name: reason })).toBeDisabled();
+    },
+  );
+});
