@@ -97,15 +97,17 @@ describe('Custom Lineage through Build', () => {
   const pick = (choice: string, ...ids: number[]): PcFeatureChoice =>
     ({ key: choice, selections: ids.map(id => ({ key: `new-${id}`, label: 'Draft', catalogId: id })) });
 
-  async function lineage() {
-    const made = await setup();
+  const arcana = { key: 'skill-1', selections: [{ key: 'arcana', label: 'Arcana' }] };
+
+  async function importLineage(previous = false) {
+    // Without the two clears, inheritance stripping gives the former parent-owned grants.
     const plan = buildPcCatalogImportPlan({
       classFiles: [], backgrounds: { background: [] }, optionalFeatures: { optionalfeature: [] },
       races: { race: [{
         name: 'Custom Lineage', source: 'TCE', feats: [{ any: 1 }], darkvision: 60, skillProficiencies: [{ any: 1 }],
         _versions: [
-          { name: 'Custom Lineage; Darkvision', source: 'TCE', skillProficiencies: null },
-          { name: 'Custom Lineage; Skill Proficiency', source: 'TCE', darkvision: null },
+          { name: 'Custom Lineage; Darkvision', source: 'TCE', ...previous ? {} : { skillProficiencies: null } },
+          { name: 'Custom Lineage; Skill Proficiency', source: 'TCE', ...previous ? {} : { darkvision: null } },
         ],
       }] },
       feats: { feat: [
@@ -114,7 +116,12 @@ describe('Custom Lineage through Build', () => {
       ] },
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
     expect(plan.invalid).toEqual([]);
-    expect((await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
+    expect((await import5eToolsPcCatalog(plan, { revision: previous ? 'previous' : 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
+  }
+
+  async function lineage(previous = false) {
+    const made = await setup();
+    await importLineage(previous);
     const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, import_key FROM pc_catalog_options');
     const byKey = (key: string) => made.detail(rows.find(row => row.import_key === key)!.id as number, made.owner.token);
     const [species, dark, skill, tough, alert] = await Promise.all([
@@ -122,38 +129,42 @@ describe('Custom Lineage through Build', () => {
       'lineage:custom lineage; skill proficiency|custom lineage|tce|tce', 'feat:tough|phb', 'feat:alert|phb',
     ].map(byKey));
     const options = new Map([species, dark, skill, tough, alert].map(target => [target.id, target]));
-    const take = (build: PcBuild, ...selections: PcFeatureChoice[]): PcAcquireRequest => ({
-      optionId: species.id, selections,
-      keys: resolveAcquirePlan(species, { build, selections, options, characterLevel: 1 }).lines
-        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
+    const request = (option: PcCatalogOptionDetail, build: PcBuild, ...selections: PcFeatureChoice[]): PcAcquireRequest => ({
+      optionId: option.id, selections,
+      // The parent already requests the child feature. Confirm its benefits separately.
+      keys: resolveAcquirePlan(option, { build, selections, options, characterLevel: 1 }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked)
+        .filter(line => line.apply?.kind !== 'feature' || line.apply.optionId !== option.id)
+        .map(line => line.key),
     });
+    const take = (build: PcBuild, ...selections: PcFeatureChoice[]) => request(species, build, ...selections);
     const confirm = async (sheet: PcSheet, build: PcBuild, ...acquire: PcAcquireRequest[]) => {
       await made.save({ expectedRevision: sheet.revisions.build, build, acquire }, made.owner.token).expect(200);
       return made.read();
     };
     const start = await made.read();
     const build = { ...start.build, species: { ...pcBuildOrigin(species), applied: ['choice.feats-1-any.Tough'] } };
-    return { ...made, species, dark, skill, tough, alert, options, take, confirm, start, build };
+    return { ...made, species, dark, skill, tough, alert, options, take, request, confirm, start, build };
   }
 
   test('the same feat chosen independently and through the species keeps separate ownership through switch, override and removal', async () => {
-    const { build, start, take, confirm, dark, skill, tough, alert, options, save, read, owner, http, campaign, species } = await lineage();
+    const { build, start, take, request, confirm, dark, skill, tough, alert, options, save, read, owner, http, campaign, species } = await lineage();
     const manual = await confirm(start, build, { optionId: tough.id, keys: [`${tough.id}:feature:${tough.id}`] });
     const [own] = manual.build.features;
     expect(own.from).toBeUndefined();
     expect(own.source.applied).toContain('effect.hp=level:2');
     expect(manual.build.species?.choices).toEqual([]);
     expect(manual.build.species?.applied).toContain('choice.feats-1-any.Tough');
-    const first = await confirm(manual, manual.build, take(manual.build, pick('lineage', dark.id), pick(key, tough.id)));
+    const first = await confirm(manual, manual.build, take(manual.build, pick('lineage', dark.id), pick(key, tough.id)), request(dark, manual.build));
     const linked = first.build.features.find(feature => feature.from?.choice === key);
     expect(linked).toMatchObject({ from: { ref: 'species', choice: key }, source: { catalogId: tough.id, applied: ['effect.hp=level:2'] } });
     expect(first.entity.senses).toContain('darkvision 60 ft.');
-    const next = await confirm(first, first.build, take(first.build, pick('lineage', skill.id),
-      { key: 'skill-1', selections: [{ key: 'arcana', label: 'Arcana' }] }));
+    const next = await confirm(first, first.build, take(first.build, pick('lineage', skill.id)), request(skill, first.build, arcana));
     expect(next.build.features.filter(feature => feature.category === 'feat')).toEqual([own, linked]);
     expect(next.build.features.filter(feature => feature.from?.choice === 'lineage')).toMatchObject([{ source: { catalogId: skill.id } }]);
     expect(next.build.species?.choices?.filter(answer => answer.key === key)).toMatchObject([{ selections: [{ catalogId: tough.id }] }]);
     expect(next.build.skills.arcana?.rank).toBe('proficient');
+    expect(next.entity.senses ?? []).toEqual([]);
 
     // The player deliberately chooses the level-four feat at Origin.
     const search = await asToken(http.post(`/api/dnd5e/pc-options/eligible?campaignId=${campaign.id}`), owner.token).send({
@@ -173,7 +184,66 @@ describe('Custom Lineage through Build', () => {
     expect(after.calculated.skills.arcana.rank).toBe(start.calculated.skills.arcana.rank);
   });
 
-  test.todo('02-R1: selecting Darkvision suppresses the skill and switching to Skill Proficiency releases darkvision');
+  test('switching from Skill Proficiency to Darkvision releases only the chosen skill and clearing restores independent sight', async () => {
+    const { build, start, take, request, confirm, dark, skill, tough, options, save, read, owner, create } = await lineage();
+    const watch = await create({ kind: 'background', name: 'Watch', description: 'Watch.', metadata: {
+      senses: { darkvision: 30 }, proficiencies: [{ kind: 'skill', value: 'history', label: 'History' }],
+    } });
+    options.set(watch.id, watch);
+    const draft = { ...build, background: pcBuildOrigin(watch) };
+    const first = await confirm(start, draft, request(watch, draft), take(draft, pick('lineage', skill.id), pick(key, tough.id)),
+      request(skill, draft, arcana));
+    expect(first.entity.senses).toEqual(['darkvision 30 ft.']);
+    expect(first.build.skills.arcana?.rank).toBe('proficient');
+    const feat = first.build.features.find(feature => feature.from?.choice === key);
+    expect(feat?.source.catalogId).toBe(tough.id);
+    const next = await confirm(first, first.build, take(first.build, pick('lineage', dark.id)), request(dark, first.build));
+    expect(next.build.features.filter(feature => feature.category === 'feat')).toEqual([feat]);
+    expect(next.build.features.filter(feature => feature.from?.choice === 'lineage')).toMatchObject([{ source: { catalogId: dark.id } }]);
+    expect(next.calculated.skills.arcana.rank).toBe(start.calculated.skills.arcana.rank);
+    expect(next.build.skills.history?.rank).toBe('proficient');
+    expect(next.entity.senses).toEqual(['darkvision 60 ft.']);
+    const clear = resolveChangePlan(next, { kind: 'species' }, options);
+    await save({ expectedRevision: next.revisions.build, build: clear.build, entity: clear.entity }, owner.token).expect(200);
+    const after = await read();
+    expect(after.build.features).toEqual([]);
+    expect(after.build.skills.history?.rank).toBe('proficient');
+    expect(after.entity.senses).toEqual(['darkvision 30 ft.']);
+  });
+
+  test('a catalog update leaves previous species marks alone until explicit refresh and keeps the linked feat', async () => {
+    const { build, start, take, confirm, dark, tough, read, command, stored, detail, owner } = await lineage(true);
+    const held = await confirm(start, build, take(build, pick('lineage', dark.id), pick(key, tough.id), arcana));
+    expect(held.entity.senses).toEqual(['darkvision 60 ft.']);
+    expect(held.build.skills.arcana?.rank).toBe('proficient');
+    const before = await stored();
+    await importLineage();
+    const stale = await read();
+    expect(await stored()).toEqual(before);
+    expect(stale.entity.senses).toEqual(held.entity.senses);
+    expect(stale.build.skills.arcana?.rank).toBe('proficient');
+    const refresh = await command({ kind: 'refreshOrigin', originRef: 'species', expected: { build: stale.revisions.build } }).expect(200);
+    expect(refresh.body.refreshIssues).toContainEqual(expect.objectContaining({ field: 'choices.skill-1' }));
+    const updated = await read();
+    expect(updated.entity.senses ?? []).toEqual([]);
+    expect(updated.calculated.skills.arcana.rank).toBe(start.calculated.skills.arcana.rank);
+    const feat = held.build.features.find(feature => feature.from?.choice === key);
+    expect(updated.build.features.filter(feature => feature.from?.choice === key)).toEqual([feat]);
+    expect(updated.build.species?.choices).toMatchObject([
+      { key: 'lineage', selections: [{ catalogId: dark.id }] }, { key, selections: [{ catalogId: tough.id }] },
+    ]);
+
+    // Accept the newly offered sight on the retained child, independently of the species refresh.
+    const feature = updated.build.features.find(feature => feature.from?.choice === 'lineage')!;
+    const keys = resolveAcquirePlan(await detail(dark.id, owner.token), {
+      build: updated.build, entity: updated.entity, featureId: feature.id, characterLevel: 1,
+    }).lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+    await command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: updated.revisions.build }, keys }).expect(200);
+    const accepted = await read();
+    expect(accepted.entity.senses).toEqual(['darkvision 60 ft.']);
+    expect(accepted.calculated.skills.arcana.rank).toBe(start.calculated.skills.arcana.rank);
+    expect(accepted.build.features.filter(feature => feature.from?.choice === key)).toEqual([feat]);
+  });
 
   test('Undo takes back both Tipsy Sway abilities while leaving an edited species feat with the player', async () => {
     const { build, start, take, confirm, dark, tough, alert, options, levelTo, detail, save, read, owner } = await lineage();
