@@ -740,7 +740,7 @@ function holdFilteredPicks(draft: Draft, origin: PcOrigin, option: PcCatalogOpti
   const matches = (feature: PcFeature, catalogId: number) => {
     const known = draft.options.get(catalogId);
     return choices.some(({ kind, filter }) => known
-      ? known.kind === kind && (known.families ?? []).some(family => filter.families.some(wanted => same(family, wanted)))
+      ? known.kind === kind && (!filter.families.length || (known.families ?? []).some(family => filter.families.some(wanted => same(family, wanted))))
         && (!filter.sources?.length || filter.sources.some(source => same(source, known.source)))
       : kind === "feat" && feature.category === "feat");
   };
