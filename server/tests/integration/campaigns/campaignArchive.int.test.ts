@@ -65,6 +65,7 @@ test("an archived campaign is gone for its players on their next request or join
   const ended = await createEncounter(gm, ashes.id, "Ford");
   const current = await createEncounter(gm, ashes.id, "Town square");
   const prepped = await createEncounter(gm, ashes.id, "Later");
+  const eel = await createEntity(agent, gm, { name: `Reef eel ${randomUUID().slice(0, 6)}`, role: "creature" }, [brine.id]);
   const inBrine = await createEncounter(gm, brine.id, "Wreck");
   const server = await startSocketServer();
   const gmSocket = await server.connect("/encounter", gm.token);
@@ -74,7 +75,7 @@ test("an archived campaign is gone for its players on their next request or join
   await prepareAndStart(gmSocket, ended, kraken);
   expect(await send(gmSocket, ended, { type: "endCombat", values: {} })).toEqual({ success: true });
   await prepareAndStart(gmSocket, current, kraken);
-  await prepareAndStart(brineGm, inBrine, kraken);
+  await prepareAndStart(brineGm, inBrine, eel);
   // A GM board opened before the archive.
   expect(await join(prepSocket, prepped)).toMatchObject({ success: true });
   expect(await send(prepSocket, prepped, {
