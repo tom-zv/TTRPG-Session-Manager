@@ -92,7 +92,11 @@ export const decisions: Decision[] = [
       { name: "Resting body", rules: { ...impose("unconscious"), ...remind("Clear when the projection returns.") } },
     ],
   },
-  { name: "Augury", excluded: "Information or communication only." },
+  {
+    name: "Augury",
+    rules: { duration: manual, ...remind("Count this caster's uses of this spell. Each cast after the first adds 25% to the risk of no answer. Reset after a long rest.") },
+    instant: ["Omen"],
+  },
   {
     name: "Aura of Life",
     rules: { duration: minutes(10), concentration: true, ...remind("Check recovery at turn start for allies in range.") },
@@ -234,7 +238,6 @@ export const decisions: Decision[] = [
   {
     name: "Color Spray",
     rules: { duration: next("source", "end"), ...impose("blinded"), ...remind("Apply only after failed Constitution saves.") },
-    instant: ["Initial damage"],
   },
   {
     name: "Command",
@@ -407,7 +410,11 @@ export const decisions: Decision[] = [
   },
   { name: "Dispel Magic", scaling: "slot", excluded: "Interrupt or remove an existing effect directly." },
   { name: "Dissonant Whispers", scaling: "slot", excluded: "Resolve the hit, damage or destruction immediately." },
-  { name: "Divination", excluded: "Information or communication only." },
+  {
+    name: "Divination",
+    rules: { duration: manual, ...remind("Count this caster's uses of this spell. Each cast after the first adds 25% to the risk of no answer. Reset after a long rest.") },
+    instant: ["Answer"],
+  },
   { name: "Divine Favor", rules: { duration: minutes(1) } },
   { name: "Divine Smite", scaling: "slot", excluded: "Resolve the hit, damage or destruction immediately." },
   {
@@ -467,9 +474,9 @@ export const decisions: Decision[] = [
   },
   {
     name: "Dream",
-    rules: { duration: minutes(480), ...impose("incapacitated"), ...remind("Track the immobile messenger. Resolve nightmare effects on waking.") },
+    rules: { duration: minutes(480), ...impose("incapacitated"), ...remind("Track the immobile messenger until the trance ends. For a nightmare, resolve the Wisdom save after the message.") },
     modes: [
-      { name: "Nightmare", rules: { conditions: [], ...remind("Resolve the waking save and lost rest for the dreamer.") } },
+      { name: "Nightmare", rules: { duration: manual, conditions: [], ...remind("Wisdom save after the message. Only on failure, deny rest benefits and apply 3d6 psychic damage on waking, then clear.") } },
     ],
   },
   {
@@ -539,7 +546,10 @@ export const decisions: Decision[] = [
   },
   {
     name: "Entangle",
-    rules: { duration: minutes(1), concentration: true, ...remind("Mark restraint only for failed saves. Clear on escape or when the area ends.") },
+    rules: { duration: minutes(1), concentration: true, ...remind("Mark difficult terrain. Select initial failure for creatures other than the caster that fail the Strength save at casting.") },
+    modes: [
+      { name: "Initial failure", rules: { ...impose("restrained"), ...remind("Keep difficult terrain. On a successful Strength (Athletics) action check against the spell DC, release only that recipient.") } },
+    ],
   },
   {
     name: "Enthrall",
@@ -866,6 +876,7 @@ export const decisions: Decision[] = [
     name: "Imprisonment",
     rules: { duration: manual, ...remind("Record release terms and chosen prison until freed.") },
     modes: [
+      { name: "Successful save", rules: { duration: minutes(1440), ...remind("Target is immune to Imprisonment from any caster.") } },
       { section: "entries", name: "Burial", rules: { ...remind("Record burial location until release.") } },
       { section: "entries", name: "Chaining", rules: { ...impose("restrained") } },
       { section: "entries", name: "Ending the Spell", rules: { ...remind("Record release criteria and check dispelling.") } },
@@ -1216,7 +1227,13 @@ export const decisions: Decision[] = [
     rules: { duration: minutes(1), ...remind("End on hostile action. Check incoming attackers separately.") },
   },
   { name: "Scorching Ray", scaling: "slot", excluded: "Resolve the hit, damage or destruction immediately." },
-  { name: "Scrying", rules: { duration: minutes(10), concentration: true } },
+  {
+    name: "Scrying",
+    rules: { duration: minutes(10), concentration: true },
+    modes: [
+      { name: "Successful save", rules: { duration: minutes(1440), concentration: false, ...remind("Only this caster is barred from scrying on this target.") } },
+    ],
+  },
   {
     name: "Searing Smite",
     scaling: "slot",
@@ -1224,7 +1241,11 @@ export const decisions: Decision[] = [
   },
   { name: "See Invisibility", rules: { duration: minutes(60) } },
   { name: "Seeming", rules: { duration: minutes(480) } },
-  { name: "Sending", excluded: "Information or communication only." },
+  {
+    name: "Sending",
+    rules: { duration: minutes(480), ...remind("Apply only if the recipient blocks this sender. Further attempts by that sender fail.") },
+    instant: ["Message"],
+  },
   {
     name: "Sequester",
     rules: { duration: manual, ...impose("invisible"), ...remind("Record the trigger and end on damage or dispelling. Select Creature for suspended animation.") },
@@ -1329,7 +1350,7 @@ export const decisions: Decision[] = [
       { section: "entries", name: "Turn 3", rules: { ...remind("Choose six lightning targets and resolve saves.") } },
       { section: "entries", name: "Turn 4", rules: { ...remind("Resolve hail under the cloud.") } },
       { section: "entries", name: "Turns 5-10", rules: { ...remind("Check cold, visibility, terrain and missile restrictions.") } },
-      { name: "Initial failure", rules: { duration: manual, concentration: false, ...impose("deafened"), ...remind("End with the storm.") } },
+      { name: "Initial failure", rules: { ...impose("deafened") } },
     ],
   },
   {

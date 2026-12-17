@@ -72,3 +72,67 @@ test("Magic Jar distinguishes the active host from a trapped soul and a resisted
     conditions: [], duration: { kind: "rounds", count: 14400 },
   });
 });
+
+function outcomesFor(name: string) {
+  const id = pack.effects.find(entry => entry.preset.name === name)?.preset.sources?.[0].candidateId;
+  return pack.reviews.find(row => row.candidateId === id)?.outcomes;
+}
+
+test("Sending tracks only an elected block against the sender", () => {
+  expect(apply("Sending")).toMatchObject({
+    duration: { kind: "rounds", count: 4800 }, concentration: false, conditions: [],
+    reminders: [{ text: expect.stringMatching(/block.*sender/i) }],
+  });
+  expect(outcomesFor("Sending")).toContainEqual({ key: "message", excluded: expect.any(String) });
+});
+
+test.each(["Augury", "Divination"])("%s counts repeat casts separately until a long rest", name => {
+  const effect = apply(name);
+  expect(effect).toMatchObject({ duration: { kind: "manual" }, concentration: false });
+  expect(effect.reminders[0].text).toMatch(/count.*this spell.*25%.*reset.*long rest/i);
+});
+
+test("resisting Imprisonment grants a day's immunity without a prison", () => {
+  expect(apply("Imprisonment", "chaining")).toMatchObject({
+    duration: { kind: "manual" }, conditions: [{ name: "restrained" }],
+  });
+  expect(apply("Imprisonment", "successful-save")).toMatchObject({
+    duration: { kind: "rounds", count: 14400 }, concentration: false, conditions: [],
+    reminders: [{ text: expect.stringMatching(/immune.*any caster/i) }],
+  });
+});
+
+test("resisting Scrying blocks that caster for a day without sustaining the sensor", () => {
+  expect(apply("Scrying")).toMatchObject({ duration: { kind: "rounds", count: 100 }, concentration: true });
+  expect(apply("Scrying", "successful-save")).toMatchObject({
+    duration: { kind: "rounds", count: 14400 }, concentration: false, conditions: [],
+    reminders: [{ text: expect.stringMatching(/this caster.*this target/i) }],
+  });
+});
+
+test.each([["Entangle", "restrained"], ["Storm of Vengeance", "deafened"]])(
+  "%s links the condition only to initial failures for the area lifetime", (name, condition) => {
+    const area = apply(name);
+    expect(area).toMatchObject({ conditions: [], duration: { kind: "rounds", count: 10 }, concentration: true });
+    expect(apply(name, "initial-failure")).toMatchObject({
+      duration: area.duration, concentration: true, conditions: [{ name: condition }], saves: [],
+      reminders: [{ text: expect.stringMatching(name === "Entangle" ? /action check.*only that recipient/i : /stage.*turn start/i) }],
+    });
+  },
+);
+
+test("Dream separates the messenger trance from a failed nightmare save and waking damage", () => {
+  expect(apply("Dream")).toMatchObject({
+    duration: { kind: "rounds", count: 4800 }, conditions: [{ name: "incapacitated" }],
+  });
+  const nightmare = apply("Dream", "nightmare");
+  expect(nightmare).toMatchObject({ duration: { kind: "manual" }, conditions: [], saves: [] });
+  expect(nightmare.reminders[0].text).toMatch(/save after.*message.*fail.*rest.*psychic.*wak/i);
+});
+
+test("Color Spray has only failed-save blindness through the caster's next turn", () => {
+  expect(apply("Color Spray")).toMatchObject({
+    duration: { kind: "nextTurn", anchor: "source", boundary: "end" }, conditions: [{ name: "blinded" }],
+  });
+  expect(outcomesFor("Color Spray")).toHaveLength(1);
+});
