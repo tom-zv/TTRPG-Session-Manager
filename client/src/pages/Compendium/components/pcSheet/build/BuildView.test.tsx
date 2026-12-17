@@ -1214,8 +1214,8 @@ describe("changing saved Custom Lineage answers", () => {
   test("switching traits in either direction previews the skill and sight and sends only the new award and its answers", async () => {
     const user = userEvent.setup();
     const sheet = saved();
-    const { recorder } = renderBuild({ sheet, saveBuild: (_, current) => {
-      const next = saved(trained);
+    const { recorder } = renderBuild({ sheet, saveBuild: (change, current) => {
+      const next = saved(change.acquire?.[0].selections?.[0].selections[0].catalogId === trained.id ? trained : dark);
       return { kind: "ok", sheet: reprojectSheet(next, {
         entity: { ...next.entity, templateId: current.entity.templateId }, revisions: { ...current.revisions, build: current.revisions.build + 1 },
       }) };
@@ -1288,6 +1288,33 @@ describe("changing saved Custom Lineage answers", () => {
     expect(save.build.skills.history?.rank).toBe("proficient");
   });
 
+  test("a conflict refreshes the trait picker and never reconstructs a redacted feat link", async () => {
+    const user = userEvent.setup();
+    const held = saved(trained, { ...award, source: { name: award.name } });
+    const hidden = { key: featKey, selections: [{ key: "saved", label: award.name }] };
+    const sheet = reprojectSheet(held, { build: {
+      ...held.build, species: { ...pcCatalogOrigin(custom), catalogId: custom.id, choices: [answer("lineage", trained), hidden] },
+    } });
+    const { recorder, catalog } = renderBuild({ sheet, saveBuild: (change, current) => {
+      if (change.expectedRevision !== sheet.revisions.build) return saveLocally(current, change);
+      return { kind: "conflict", reason: "Updated elsewhere", sheet: reprojectSheet(current, {
+        revisions: { ...current.revisions, build: current.revisions.build + 1 },
+      }) };
+    } }, options.filter(option => option.id !== alert.id));
+    await open(user);
+    await user.click(button("Change trait…"));
+    await user.click(button("Darkvision"));
+    await user.click(button("Confirm change"));
+    expect(await screen.findByText(/Updated elsewhere/)).toBeVisible();
+    expect(button("Confirm change")).toBeDisabled();
+    expect(button("Custom Lineage · Lineage")).toHaveAccessibleDescription(/Skill Proficiency/);
+    await user.click(button("Darkvision"));
+    await user.click(button("Confirm change"));
+    expect(recorder.saves[1].expectedRevision).toBe(sheet.revisions.build + 1);
+    expect(recorder.saves[1].build.species?.choices).toContainEqual(hidden);
+    expect(catalog.calls.details).not.toContain(alert.id);
+  });
+
   test("the same choice keys on a different species do not enable these controls", async () => {
     const user = userEvent.setup();
     const other = { ...custom, name: "River Folk", source: "HB", origin: "homebrew" as const };
@@ -1298,6 +1325,7 @@ describe("changing saved Custom Lineage answers", () => {
     await open(user);
     expect(button("River Folk · Lineage")).toHaveAccessibleDescription(/Darkvision/);
     expect(button("Choose a feat")).toHaveAccessibleDescription(/Alert/);
+    expect(screen.getByRole("searchbox", { name: "Filter options by name" })).toHaveValue("");
     expect(screen.queryByRole("button", { name: /^Change (feat|trait)/ })).toBeNull();
     expect(button("Change species…")).toBeEnabled();
   });
@@ -1340,10 +1368,12 @@ describe("changing saved Custom Lineage answers", () => {
     );
     await open(user);
     await user.click(button("Change feat…"));
+    await user.type(screen.getByRole("searchbox", { name: "Filter options by name" }), "Lucky");
     await user.click(screen.getByRole("checkbox", { name: "Lucky" }));
     await user.click(button("Confirm change"));
     expect(await screen.findByText(/No longer visible/)).toBeVisible();
     expect(button("Choose a feat")).toHaveAccessibleDescription(/Alert/);
+    expect(screen.getByRole("searchbox", { name: "Filter options by name" })).toHaveValue("");
     expect(button("Confirm change")).toBeDisabled();
     expect(screen.queryByRole("checkbox", { name: "Lucky" })).toBeNull();
     await user.click(screen.getByRole("checkbox", { name: "Tough" }));

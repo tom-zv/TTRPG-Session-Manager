@@ -1,5 +1,5 @@
 import { VitalsPreview } from "./VitalsPreview.js";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { PcChange, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type { PcClassId, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -210,7 +210,8 @@ export function LineageChangePreview({ target, command, focus, blocked, onClose 
   const adapter = usePcSheetAdapter();
   const { sheet } = adapter;
   const [answers, setAnswers] = useState(NO_ANSWERS);
-  const { preview, refresh, vitals, save, error, removes, keeps, pending, loading, unavailable, stale } = useLineageChange(target, answers);
+  const [attempt, setAttempt] = useState(0);
+  const { preview, refresh, vitals, save, error, adds, removes, keeps, pending, loading, unavailable, stale } = useLineageChange(target, answers);
   const rows = choiceDecisions({
     preview, answers, onAnswers: next => {
       command.dismiss();
@@ -221,16 +222,20 @@ export function LineageChangePreview({ target, command, focus, blocked, onClose 
   });
   const [root, ...children] = rows;
   const decisions = root && !stale
-    ? [{ ...root, key: target.rowKey, answer: <>{target.current} → {root.answer}</> }, ...children] : [];
+    ? [{
+      ...root, key: target.rowKey, answer: <>{target.current} → {root.answer}</>,
+      workspace: <Fragment key={attempt}>{root.workspace}</Fragment>,
+    }, ...children] : [];
   const unfinished = children.find(row => row.state === "open");
   const reason = blocked ?? error ?? (unfinished && target.kind === "trait" ? `Complete ${unfinished.label}.` : undefined);
-  const adds = preview.nodes.flatMap(node => node.lines.filter(line => line.state === "add" && line.ticked));
   const close = () => {
     command.dismiss();
     onClose();
   };
   const retry = () => {
     refresh();
+    // Clear the rejected option's search too, so the refreshed alternatives are visible.
+    setAttempt(value => value + 1);
     setAnswers(NO_ANSWERS);
     focus.returnTo(target.rowKey);
   };
@@ -251,7 +256,7 @@ export function LineageChangePreview({ target, command, focus, blocked, onClose 
       after={(
         <>
           <CommandNote command={command} />
-          {!loading && unavailable && !stale && <Button size="sm" onClick={retry}>Refresh choices</Button>}
+          {!loading && unavailable && !stale && <Button size="sm" disabled={command.locked} onClick={retry}>Refresh choices</Button>}
           {save && (
             <div className={styles.preview}>
               <h4>Change preview</h4>

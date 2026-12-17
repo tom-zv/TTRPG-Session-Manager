@@ -125,7 +125,7 @@ export function useLineageChange(target: LineageTarget, answers: AcquireAnswers)
   const held = build.features.filter(feature => feature.from?.ref === "species");
   const old = held.find(feature => feature.from?.choice === key);
   const same = id !== undefined && old?.source.catalogId === id;
-  const offered = granted && (choice?.kind === "lineage"
+  const offered = granted && granted.name === pick?.label && (choice?.kind === "lineage"
     ? granted.kind === "lineage" && choice.options.some(option => option.id === id && !option.hidden)
     : choice?.kind === "feat" && fitsFamilyChoice(choice, granted));
   const unavailable = !choice || (id !== undefined && !same && !offered)
@@ -135,8 +135,10 @@ export function useLineageChange(target: LineageTarget, answers: AcquireAnswers)
 
   // The acquire preview releases displaced features and senses. The server settles their training
   // separately against the other owners, so only show a skill loss when those claims are known.
-  const details = (catalog?.useDetails ?? noDetails)(heldItems(build).map(item => item.optionId));
+  const lostAnswers = old && !preview.build.features.some(feature => feature.id === old.id) && old.choices.length > 0;
+  const details = (catalog?.useDetails ?? noDetails)(lostAnswers ? heldItems(build).map(item => item.optionId) : []);
   const loading = preview.loading || details.loading;
+  const adds = preview.nodes.flatMap(node => node.lines.filter(line => line.state === "add" && line.ticked));
   const removes: string[] = [];
   const keeps: string[] = [];
   const pending: string[] = [];
@@ -149,9 +151,9 @@ export function useLineageChange(target: LineageTarget, answers: AcquireAnswers)
     if (!preview.entity.senses?.includes(sense)) removes.push(sense);
   }
   for (const sense of preview.entity.senses ?? []) {
-    if (!entity.senses?.includes(sense) && !preview.nodes.some(node => node.lines.some(line => line.ticked && line.line.kind === "sense"))) keeps.push(sense);
+    if (!entity.senses?.includes(sense) && !adds.some(({ line }) => line.kind === "sense")) keeps.push(sense);
   }
-  if (old && !preview.build.features.some(feature => feature.id === old.id) && old.choices.length) {
+  if (lostAnswers) {
     const options = new Map(details.options);
     for (const node of preview.nodes) options.set(node.option.id, node.option);
     const was = pcTrainingClaims(build, options, owner => owner.featureId === old.id);
@@ -179,5 +181,5 @@ export function useLineageChange(target: LineageTarget, answers: AcquireAnswers)
     if (decoded.ok) save = vitals.confirm(decoded.value);
     else error = decoded.issues.map(issue => issue.message).join(" ");
   }
-  return { preview, refresh, vitals, save, error, removes, keeps, pending, unavailable, loading, stale };
+  return { preview, refresh, vitals, save, error, adds, removes, keeps, pending, unavailable, loading, stale };
 }
