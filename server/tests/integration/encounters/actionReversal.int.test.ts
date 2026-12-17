@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
+import type { EncounterCombatStats, CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -160,4 +161,69 @@ test("A player needs current membership and control even with a matching preview
   await campaignService.removeMember(f.campaign.id, f.player.user.id);
   await expect(f.reverse(redo, f.player.user)).rejects.toThrow("forbidden");
   expect((await f.stored()).entityStates).toMatchObject([{ currentHp: 10 }]);
+});
+
+test("An unchanged re-add cannot reopen the previous binding", async () => {
+  const f = await setup();
+  const pc = await f.combatant("pc");
+  await f.apply(addEntity(pc), start);
+  const hit = await f.apply(damage(0, 3));
+  const removal = await f.apply(removeEntity(0));
+  const released = await readPcSheetRow(dnd5ePool, pc);
+  const added = await f.apply(addEntity(pc));
+  expect((await readPcSheetRow(dnd5ePool, pc)).carryRevision).toBe(released.carryRevision);
+  await expect(f.reverse(await f.preview("rewind", hit, removal, added))).rejects.toThrow("handoff");
+  await expect(f.reverse(await f.preview("undo", added))).rejects.toThrow("handoff");
+  expect((await f.stored()).entityStates).toMatchObject([{ instanceId: 1, currentHp: 7 }]);
+});
+
+test("Undo suppresses all hit rows and stale edits, redo preserves each GM correction and manual void", async () => {
+  const f = await setup();
+  const path = `/api/dnd5e/encounters/${f.id}`;
+  const stats = async (account = f.gm) =>
+    (await asToken(f.http.get(path + "/stats"), account.token).expect(200)).body as EncounterCombatStats;
+  const campaign = async (account = f.gm) =>
+    (await asToken(f.http.get(`/api/campaigns/${f.campaign.id}/stats${account === f.gm ? "?includeRunning=true" : ""}`),
+      account.token).expect(200)).body as CampaignCombatStats;
+  const edit = (id: number, patch: object) =>
+    asToken(f.http.patch(`${path}/combat-events/${id}`), f.gm.token).send(patch);
+
+  const wolf = await f.combatant("creature");
+  await f.apply(addEntity(await f.combatant("pc")), addEntity(wolf), addEntity(wolf),
+    { type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } },
+    { type: "setTempHp", values: { targetId: 2, tempHp: 2 } }, start);
+  const source = { kind: "combatant", instanceId: 0 } as const;
+  await f.apply({ type: "damage", values: { source, targetId: 1, amount: 1 } });
+  const hits = await f.apply(damage(1, 3), damage(2, 14));
+  const [kept, typo, lethal] = (await stats()).events;
+  await edit(typo.id, { source, isVoided: true }).expect(200);
+  await edit(lethal.id, { source }).expect(200);
+  const credited = await stats();
+  expect(credited.partyTotals.damageDealt).toBe(11);
+  expect(credited.enemyTotals.deaths).toBe(1);
+
+  const undo = await f.preview("undo", hits);
+  await expect(f.reverse(undo, f.gm.user, true)).rejects.toThrow("late failure");
+  expect(await stats()).toEqual(credited);
+  await f.reverse(undo);
+  expect((await f.stored()).entityStates[2]).toMatchObject({ currentHp: 10, tempHp: 2, inGrave: false });
+  await edit(typo.id, { isVoided: false }).expect(404);
+  await edit(lethal.id, { source: { kind: "environment" } }).expect(404);
+  expect(await stats()).toMatchObject({ events: [kept], partyTotals: { damageDealt: 1 }, enemyTotals: { deaths: 0 } });
+  expect(await campaign()).toMatchObject({ partyStats: [{ damageDealt: 1 }], enemySummary: { totalKilled: 0 } });
+
+  await f.reverse(await f.preview("redo", hits));
+  expect(await stats()).toEqual(credited);
+  expect(await campaign()).toMatchObject({ partyStats: [{ damageDealt: 11 }], enemySummary: { totalKilled: 1 } });
+  await edit(typo.id, { isVoided: false }).expect(200);
+  expect((await stats()).partyTotals.damageDealt).toBe(14);
+  await f.reverse(await f.preview("undo", hits));
+  await f.apply({ type: "endCombat", values: {} });
+  for (const account of [f.gm, f.player]) {
+    expect(await stats(account)).toMatchObject({ events: [kept], partyTotals: { damageDealt: 1 } });
+    expect(await campaign(account)).toMatchObject({
+      partyStats: [{ damageDealt: 1 }], encounterTimeline: [{ partyDamageDealt: 1 }],
+      enemySummary: { totalDamageTaken: 1, totalKilled: 0 }, attribution: { totalDamageEvents: 1 },
+    });
+  }
 });

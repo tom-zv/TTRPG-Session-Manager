@@ -104,6 +104,14 @@ const PHASE_SQL = `CASE WHEN ${STORED_PHASE_SQL} IN ('setup', 'running', 'ended'
 const OWNED_BY_ENCOUNTER_CAMPAIGN =
   "EXISTS (SELECT 1 FROM core.encounters owner WHERE owner.id = ce.encounter_id AND owner.campaign_id = ce.campaign_id)";
 
+// A reversal suppresses every row of the original operation, including for GM edits.
+// Older events without an action still count. A manual void remains a separate choice.
+const EFFECTIVE_OPERATION = `NOT EXISTS (
+  SELECT 1 FROM dnd5e.encounter_action_runs r
+  JOIN dnd5e.encounter_actions a ON a.encounter_id = r.encounter_id AND a.run_id = r.run_id
+  WHERE r.encounter_id = ce.encounter_id AND a.operation_version = ce.operation_version AND a.is_effective = 0
+)`;
+
 const toDbValue = (value: InsertCombatEventRow[(typeof INSERT_COLUMNS)[number]]) =>
   typeof value === "boolean" ? (value ? 1 : 0) : value;
 
@@ -144,7 +152,8 @@ async function listByEncounterId(
   const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
     `SELECT ${SELECT_COLUMNS}
      FROM dnd5e.combat_events ce
-     WHERE ce.encounter_id = ? AND ${OWNED_BY_ENCOUNTER_CAMPAIGN}${options.includeVoided ? "" : " AND ce.is_voided = 0"}
+     WHERE ce.encounter_id = ? AND ${OWNED_BY_ENCOUNTER_CAMPAIGN}
+       AND ${EFFECTIVE_OPERATION}${options.includeVoided ? "" : " AND ce.is_voided = 0"}
      ORDER BY ce.id ASC`,
     [encounterId],
   );
@@ -172,6 +181,7 @@ async function listByCampaignId(
      JOIN core.encounters e ON e.id = ce.encounter_id AND e.campaign_id = ce.campaign_id
      JOIN dnd5e.encounter_snapshots es ON es.encounter_id = ce.encounter_id
      WHERE ce.campaign_id = ?
+       AND ${EFFECTIVE_OPERATION}
        AND ce.is_voided = 0
        AND ${PHASE_SQL} IN (${phases.map(() => "?").join(", ")})
      ORDER BY e.created_at ASC, ce.encounter_id ASC, ce.id ASC`,
@@ -287,7 +297,7 @@ async function findByIdInEncounter(
   const [rows] = await executor.execute<RowDataPacket[]>(
     `SELECT ${SELECT_COLUMNS}
      FROM dnd5e.combat_events ce
-     WHERE ce.id = ? AND ce.encounter_id = ? AND ${OWNED_BY_ENCOUNTER_CAMPAIGN}`,
+     WHERE ce.id = ? AND ce.encounter_id = ? AND ${OWNED_BY_ENCOUNTER_CAMPAIGN} AND ${EFFECTIVE_OPERATION}`,
     [eventId, encounterId],
   );
   return rows[0] ? toCombatEventRow(rows[0]) : null;
@@ -318,7 +328,7 @@ async function updateEvent(
   if (assignments.length > 0) {
     await executor.execute<ResultSetHeader>(
       `UPDATE dnd5e.combat_events ce SET ${assignments.join(", ")}
-       WHERE ce.id = ? AND ce.encounter_id = ? AND ${OWNED_BY_ENCOUNTER_CAMPAIGN}`,
+       WHERE ce.id = ? AND ce.encounter_id = ? AND ${OWNED_BY_ENCOUNTER_CAMPAIGN} AND ${EFFECTIVE_OPERATION}`,
       [...values, eventId, encounterId],
     );
   }
