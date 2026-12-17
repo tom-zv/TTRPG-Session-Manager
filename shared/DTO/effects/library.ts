@@ -30,7 +30,19 @@ export const localEffectCandidate = (kind: EffectSourceKind, id: number) => `loc
 
 /** Create takes an EffectPreset. Delete and reset take only the revision. */
 export interface EffectRevision { revision: number }
-export interface EffectEditInput extends EffectRevision { patch: EffectPatch }
+export interface EffectEditInput extends EffectRevision {
+  patch: EffectPatch;
+  /** Required for protected fields. Derived from the opened preset, before any edits. */
+  sourceProjection?: string;
+}
+
+export const isProtectedEffectField = (key: string) =>
+  ["sources", "description", "reference", "variants"].includes(key);
+
+// Access can change without advancing the revision. Compare only ordered, visible identities.
+export const sourceProjection = (preset: EffectPreset) =>
+  JSON.stringify((preset.sources ?? []).map(source => [source.candidateId, source.disambiguator]));
+
 export interface EffectDuplicateInput extends EffectRevision { name?: string }
 export interface EffectShareInput extends EffectRevision { shared: boolean }
 export type EffectVisibilityInput = EffectRevision & CompendiumVisibilityInput;

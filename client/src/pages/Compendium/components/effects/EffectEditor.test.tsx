@@ -113,7 +113,7 @@ test("editing linked defaults preserves distinct sources and explicit empty and 
   await user.click(variant.getByText("Remove prone"));
   await user.click(await button("Save effect"));
   await button("Edit effect");
-  expect(body).toEqual({ revision: 1, patch: {
+  expect(body).toEqual({ revision: 1, sourceProjection: '[["import:ward","staff"]]', patch: {
     category: null, concentration: true,
     sources: [...current.preset.sources!, { candidateId: "local:spell:11", reference: "Ward (Book)" }],
     variants: [{ key: "stable", name: "Brief", rules: { conditions: [], concentration: false } }],
@@ -178,4 +178,38 @@ test("a revoked source disappears from a failed edit without losing unrelated ch
   expect(screen.queryByDisplayValue("Secret")).toBeNull();
   expect(screen.queryByLabelText("Source reference")).toBeNull();
   expect(screen.getByLabelText("Category")).toHaveValue("Defense");
+});
+
+test.each([1, 2])("restored links and variant references survive reconciliation at revision %i", async revision => {
+  const visible = { candidateId: "local:item:4", reference: "Staff" };
+  let current: LibraryEffect = { ...ward, preset: {
+    name: "Ward", sources: [visible], variants: [{ key: "v", name: "Brief", rules: {} }],
+  } };
+  const writes: unknown[] = [];
+  server.use(http.put(`${base}/7`, async ({ request }) => {
+    writes.push(await request.json());
+    current = { ...ward, revision, preset: {
+      name: "Ward", sources: [visible, { candidateId: "local:spell:8", reference: "Spark" }],
+      variants: [{ key: "v", name: "Brief", rules: { reference: "Spell text" } }],
+    } };
+    return writes.length === 1 ? json({ message: "Effect changed.", revision }, 409) : json(current);
+  }));
+  const user = open(() => current, false, true);
+  await user.click(await button("Edit effect"));
+  screen.getByLabelText("Source reference").focus();
+  await user.keyboard("{End} II");
+  screen.getByLabelText("Variant name").focus();
+  await user.keyboard("{End} II");
+  screen.getByLabelText("Category").focus();
+  await user.keyboard("{End}Defense");
+  await user.click(await button("Save effect"));
+  await screen.findByRole("alert");
+  expect(screen.queryByText("Reapply my changes")).toBeNull();
+  await user.click(await button("Keep other changes and reload"));
+  expect(screen.getByDisplayValue("Spark")).toBeVisible();
+  expect(screen.getByDisplayValue("Spell text")).toBeVisible();
+  await user.click(await button("Save effect"));
+  await button("Edit effect");
+  expect(writes[0]).toMatchObject({ revision: 1, sourceProjection: '[["local:item:4",null]]' });
+  expect(writes[1]).toEqual({ revision, patch: { category: "Defense" } });
 });

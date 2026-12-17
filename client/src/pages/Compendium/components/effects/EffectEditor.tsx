@@ -9,7 +9,7 @@ import { validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { Button } from "src/components/Button/Button.js";
 import { EffectConflict } from "../../api/effectApi.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
-import { changedFields, lostSource, reapplyChanges, replaceAt, type EffectDraft } from "./effectDraft.js";
+import { changedFields, sourcesChanged, reapplyChanges, replaceAt, type EffectDraft } from "./effectDraft.js";
 import { SourcePicker } from "./SourcePicker.js";
 import { TrackingFields } from "./TrackingFields.js";
 import styles from "./EffectEditor.module.css";
@@ -52,9 +52,9 @@ export function EffectEditor({ viewer, draft, latest, pending, error, update, on
   const conflict = error instanceof EffectConflict;
   const revision = conflict ? error.currentRevision ?? latest?.revision : undefined;
   const matches = Object.keys(icons).filter(name => name.includes(search.trim().toLowerCase()));
-  if (original && latest && lostSource(original, latest)) {
+  if (original && latest && sourcesChanged(original, latest)) {
     return <div className={styles.group}>
-      <p role="alert">A linked source is no longer available. Reload revision {latest.revision} to continue.
+      <p role="alert">Linked sources changed. Reload revision {latest.revision} to continue.
         Changes to sources, description, references and variants will be discarded.</p>
       <Button onClick={() => onResolve(reapplyChanges(original, preset, latest))}>Keep other changes and reload</Button>
       <Button onClick={onCancel}>Cancel</Button>
@@ -80,7 +80,7 @@ export function EffectEditor({ viewer, draft, latest, pending, error, update, on
       {issue && <p role="alert">{issue}</p>}
       {conflict && original ? <>
         <p role="alert">The effect changed{revision !== undefined && ` (revision ${revision})`}. Your draft is still here.</p>
-        {latest && latest.revision > original.revision && <>
+        {latest && latest.revision >= (revision ?? original.revision) && <>
           <p>Reapplying replaces these fields in revision {latest.revision} for review before saving:{" "}
             {Object.keys(changedFields(original.preset, preset)).join(", ") || "none"}.</p>
           <div className={styles.actions}>

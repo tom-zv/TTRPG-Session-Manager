@@ -1,4 +1,4 @@
-import type { EffectPatch, LibraryEffect } from "shared/DTO/effects/library.js";
+import { isProtectedEffectField, sourceProjection, type EffectPatch, type LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 
 export type EffectDraft = { original?: LibraryEffect; preset: EffectPreset };
@@ -15,18 +15,16 @@ export function changedFields(before: EffectPreset, after: EffectPreset): Effect
   return patch;
 }
 
-// Losing one link can also hide every description and reference, including variant
-// references. Never carry these fields into the new projection from an older one.
-export function lostSource(original: LibraryEffect, latest: LibraryEffect) {
-  return original.preset.sources?.some(source => !latest.preset.sources?.some(next =>
-    next.candidateId === source.candidateId && next.disambiguator === source.disambiguator));
+// Access gains can restore hidden references that a stale replacement would erase.
+export function sourcesChanged(original: LibraryEffect, latest: LibraryEffect) {
+  return sourceProjection(original.preset) !== sourceProjection(latest.preset);
 }
 
 export function reapplyChanges(original: LibraryEffect, preset: EffectPreset, latest: LibraryEffect): EffectDraft {
   const merged = { ...latest.preset };
-  const restricted = lostSource(original, latest);
+  const restricted = sourcesChanged(original, latest);
   for (const key of Object.keys(changedFields(original.preset, preset)) as (keyof EffectPreset)[]) {
-    if (restricted && ["sources", "description", "reference", "variants"].includes(key)) continue;
+    if (restricted && isProtectedEffectField(key)) continue;
     Object.assign(merged, { [key]: preset[key] });
   }
   return { original: latest, preset: merged };

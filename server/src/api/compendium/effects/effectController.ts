@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import type { EffectChoice, EffectPatch } from "shared/DTO/effects/library.js";
+import { isProtectedEffectField, type EffectChoice, type EffectPatch } from "shared/DTO/effects/library.js";
 import { isCompendiumId, validateCampaignsInput, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
@@ -76,8 +76,13 @@ async function create(req: Request, res: Response, next: NextFunction) {
 
 async function edit(req: Request, res: Response, next: NextFunction) {
   try {
-    const { revision, input } = command(req, "patch");
-    res.json(await service.changeEffect(viewer(req), id(req.params.id), revision, { kind: "edit", patch: readPatch(input.patch) }));
+    const { revision, input } = command(req, "patch", "sourceProjection");
+    const patch = readPatch(input.patch);
+    const { sourceProjection } = input;
+    if ((sourceProjection !== undefined || Object.keys(patch).some(isProtectedEffectField)) && typeof sourceProjection !== "string") {
+      throw new ValidationError("Expected the original source projection.");
+    }
+    res.json(await service.changeEffect(viewer(req), id(req.params.id), revision, { kind: "edit", patch, sourceProjection }));
   } catch (error) { next(error); }
 }
 

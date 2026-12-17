@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { LibraryEffect } from "shared/DTO/effects/library.js";
+import { isProtectedEffectField, sourceProjection, type LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectRules, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -95,7 +95,10 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
     if (!original) return submit({ action: "create", input: preset });
     const patch = changedFields(original.preset, preset);
     if (!Object.keys(patch).length) return edit();
-    submit({ action: "edit", id: original.id, input: { revision: original.revision, patch } });
+    submit({ action: "edit", id: original.id, input: {
+      revision: original.revision, patch,
+      ...(Object.keys(patch).some(isProtectedEffectField) && { sourceProjection: sourceProjection(original.preset) }),
+    } });
   };
   const retry = () => {
     void list.refetch();
