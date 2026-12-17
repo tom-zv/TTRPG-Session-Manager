@@ -1,3 +1,4 @@
+import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import type { QueryClient, QueryFilters } from "@tanstack/react-query";
 import type { DnD5eEntityDetails, DnD5eEntityState, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -126,16 +127,21 @@ export function updateEntitySettingsCache(queryClient: QueryClient, templateId: 
   }
 }
 
-export function updateEntityControllersCache(queryClient: QueryClient, templateId: number, controllerUserIds: number[]): void {
+export function updateEntityControllersCache(queryClient: QueryClient, templateId: number, assignment: EntityControllers): void {
   const existing = cachedTemplate(queryClient, templateId);
-  if (existing) updateTemplateCache(queryClient, { ...existing, controllerUserIds });
+  if (existing) updateTemplateCache(queryClient, { ...existing, ...assignment });
   else {
     invalidatePcSheetsForEntity(queryClient, templateId);
     invalidateAssignedPcs(queryClient);
   }
 }
 
-export function updateTemplateCache(queryClient: QueryClient, template: DnD5eEntityDetails): void {
+export function updateTemplateCache(queryClient: QueryClient, incoming: DnD5eEntityDetails): void {
+  // A template edit or an earlier assignment may answer after a newer assignment.
+  const cached = cachedTemplate(queryClient, incoming.templateId);
+  const template = cached?.controllerRevision !== undefined && cached.controllerRevision > (incoming.controllerRevision ?? -1)
+    ? { ...incoming, controllerUserIds: cached.controllerUserIds, controllerRevision: cached.controllerRevision }
+    : incoming;
   invalidatePcSheetsForEntity(queryClient, template.templateId);
   // Cancellation takes effect synchronously, before any response can publish older data.
   void queryClient.cancelQueries({ queryKey: ENTITY_KEYS.template(template.templateId) });

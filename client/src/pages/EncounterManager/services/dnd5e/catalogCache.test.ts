@@ -64,7 +64,7 @@ test('visibility, campaign and uncached controller writes refresh the entity\'s 
   reconcileScopeWrite(qc, gm, 7, null, false);
   assert.equal(qc.getQueryState(sheet)?.isInvalidated, true);
   assert.equal(qc.getQueryState(other)?.isInvalidated, false);
-  updateEntityControllersCache(qc, 8, [2]);
+  updateEntityControllersCache(qc, 8, { controllerUserIds: [2], controllerRevision: 1 });
   assert.equal(qc.getQueryState(other)?.isInvalidated, true);
   qc.clear();
 });
@@ -101,6 +101,21 @@ test('a canceled initial catalog load restarts for active consumers', async () =
   assert.equal(calls, 2);
   assert.equal(observer.getCurrentResult().data?.length, 2);
   unsubscribe(); qc.clear();
+});
+
+test('late assignment and edit replies keep the latest controllers in retained maps and details', () => {
+  const qc = client();
+  const key = [...ENCOUNTER_KEYS.entityTemplates(1), [1]];
+  const older = { controllerUserIds: [2], controllerRevision: 1 };
+  const latest = { controllerUserIds: [], controllerRevision: 2 };
+  qc.setQueryData(key, { 1: { ...entity(1), ...older } });
+  updateEntityControllersCache(qc, 1, latest);
+  updateEntityControllersCache(qc, 1, older);
+  updateTemplateCache(qc, { ...entity(1, 'Edited'), ...older });
+  const expected = { ...entity(1, 'Edited'), ...latest };
+  assert.deepEqual(qc.getQueryData(ENTITY_KEYS.template(1)), expected);
+  assert.deepEqual(qc.getQueryData(key), { 1: expected });
+  qc.clear();
 });
 
 test('settings update retained encounter maps even after individual template eviction', () => {

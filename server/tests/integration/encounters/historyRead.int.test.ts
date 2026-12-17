@@ -195,7 +195,7 @@ test("The GM can confirm the precise chronological suffix across pages after an 
   });
   const latest = await page(gm.token, 2);
   expect(latest.entries.map(row => row.reversal)).toEqual(["redo", "undo"]);
-  const turn = await act(turnRequest((await snapshots.getSnapshot(id))!, latest.runId, [[player.user.id]]));
+  const turn = await act(turnRequest((await snapshots.getSnapshot(id))!, latest.runId, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
   const older = await page(gm.token, 1, latest.nextCursor!);
   expect(older.entries[0]).toMatchObject({ operationId: hit.operationId, isEffective: true });
   const rewind = (await preview(hit.operationId).expect(200)).body as RewindPreview;

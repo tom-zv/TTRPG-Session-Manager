@@ -1,3 +1,4 @@
+import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
 import type { RosterRequest, ResolvedRosterChange } from "../combat/rosterRequest.js";
@@ -9,8 +10,8 @@ import type { EncounterSettingsPatch } from "../settings.js";
 
 export interface TurnAdvance {
   token: TurnToken;
-  /** Sorted controller IDs per active member, in slot order. Never replayed. */
-  controllers: number[][];
+  /** Sorted IDs and assignment revision per active member, in slot order. Never replayed. */
+  controllers: EntityControllers[];
   pendingIds: string[];
   defer: boolean;
 }

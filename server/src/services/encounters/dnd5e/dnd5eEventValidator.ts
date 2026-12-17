@@ -115,7 +115,12 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
         typeof runId === "string" && (historyId(runId) || /^legacy:\d+$/.test(runId)) &&
         rosterId(turnGeneration) && typeof slotId === "string" && /^(actor|group):\d+$/.test(slotId) &&
         Array.isArray(controllers) && controllers.length > 0 &&
-        controllers.every((ids: unknown) => Array.isArray(ids) && ids.every(rosterId)) &&
+        controllers.every((entry: unknown) => {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+          const { controllerUserIds, controllerRevision } = entry as Record<string, unknown>;
+          return Object.keys(entry).length === 2 && rosterId(controllerRevision) &&
+            Array.isArray(controllerUserIds) && controllerUserIds.every(rosterId);
+        }) &&
         Array.isArray(pendingIds) && pendingIds.every((key: unknown) => typeof key === "string") &&
         typeof defer === "boolean";
     }

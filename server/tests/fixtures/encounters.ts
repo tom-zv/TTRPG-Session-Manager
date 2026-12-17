@@ -1,3 +1,4 @@
+import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -75,7 +76,11 @@ export function encounterState(
   };
 }
 
-export function turnRequest(state: DnD5eEncounterState, runId: string | null = null, controllers: number[][] = [[]]) {
+export function turnRequest(
+  state: DnD5eEncounterState,
+  runId: string | null = null,
+  controllers: EntityControllers[] = [{ controllerUserIds: [], controllerRevision: 0 }],
+) {
   const token = turnToken(rosterState(state), turnRunId(state.id, runId));
   if (!token) throw new Error("No active turn");
   return { type: "advanceTurn", values: { token, controllers, pendingIds: [], defer: false } } satisfies DnD5eEncounterEvent;

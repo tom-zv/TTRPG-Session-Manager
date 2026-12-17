@@ -325,7 +325,7 @@ export function useLiveEncounterController({
   const turn = useMemo(() => {
     if (!isWritable || !encounter || encounter.phase !== "running") return null;
     const state = rosterState({ ...encounter, entityStates: encounter.entities });
-    const profiles = new Map(encounter.entities.map(entity => [entity.templateId, entity.controllerUserIds]));
+    const profiles = new Map(encounter.entities.map(entity => [entity.templateId, entity]));
     const access = turnAccess(state, viewer, id => profiles.get(id));
     return access?.eligible ? { state, controllers: access.controllers } : null;
   }, [encounter, isWritable, viewer]);

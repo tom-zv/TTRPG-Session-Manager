@@ -97,7 +97,7 @@ test("Twelve reserves deploy as one inserted turn, survive two automatic burials
   await gm.send([damage(1, 10), damage(2, 10)]);
   expect((await journal()).at(-1)?.appliedEvents.map(event => event.type))
     .toEqual(["damage", "moveToGrave", "damage", "moveToGrave"]);
-  await gm.send(turnRequest(gm.state, (await journal())[0].runId, [[player.user.id]]));
+  await gm.send(turnRequest(gm.state, (await journal())[0].runId, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
   const saved = await stored();
   expect(saved.initiativeOrder).toEqual([...ids.slice(2), 0]);
   expect(saved.initiativeOrder[saved.currentTurn]).toBe(3);

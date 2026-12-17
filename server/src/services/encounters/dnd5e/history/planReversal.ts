@@ -90,7 +90,7 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
     }
     if (event.type === "nextTurn") {
       if (action.appliedEvents.length !== 1 || !turnAccess(rosterState(before), viewer,
-        id => profilesByTemplateId.get(id)?.controllerUserIds)?.eligible) return false;
+        id => profilesByTemplateId.get(id))?.eligible) return false;
       continue;
     }
     if (event.type === "setDeathSaves") {

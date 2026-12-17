@@ -7,7 +7,7 @@ import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
 import { prepareReversal } from "./history/commitReversal.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import { DnD5eEncounterEvent, isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { DnD5eEncounterEvent, isEntityEvent, type TurnAdvance } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { RosterRequest, ResolvedRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/modules/global.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
@@ -45,7 +45,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     private profiles = new Map<number, EntityCombatProfile>();
     private partyIds: number[] = [];
     private isGm = false;
-    private turn?: { runId: string; eligible: boolean; controllers: number[][] };
+    private turn?: { runId: string; eligible: boolean; controllers: TurnAdvance["controllers"] };
     canUseTemplates?: (ids: ReadonlySet<number>) => Promise<boolean>;
     preparePcAuthority?: (ids: ReadonlySet<number>, mayStart: boolean) => Promise<PcEncounterAuthority>;
     pcAuthority?: PcEncounterAuthority;
@@ -126,7 +126,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
         if (advancing) {
             const access = turnAccess(rosterState(this.state), { isGm: this.isGm, userId: user.id },
-                id => this.profiles.get(id)?.controllerUserIds);
+                id => this.profiles.get(id));
             if (!access) throw new Error("No active turn");
             const run = this.transaction && await this.actionStore?.currentRun(this.state.id, this.transaction);
             this.turn = { ...access, runId: turnRunId(this.state.id, run?.runId ?? null) };

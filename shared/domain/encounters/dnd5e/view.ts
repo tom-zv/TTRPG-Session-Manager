@@ -6,6 +6,7 @@
  * are applied by the client only: every client receives the full encounter state, and these
  * functions decide what to draw. They are a table convenience, not a secrecy boundary.
  */
+import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import { currentSlot } from "./combat/turnSlots.js";
 import type { RosterState } from "./combat/rosterTypes.js";
 import type { EncounterSettings } from "./settings.js";
@@ -31,15 +32,23 @@ export function turnRunId(encounterId: number, runId: string | null): string {
 export function turnAccess(
   state: RosterState,
   viewer: EncounterViewer,
-  controllersOf: (templateId: number) => readonly number[] | undefined,
+  controllersOf: (templateId: number) => Partial<EntityControllers> | undefined,
 ) {
   const slot = currentSlot(state);
   if (!slot) return null;
   const byId = new Map(state.entityStates.map(member => [member.instanceId, member]));
-  const members = slot.memberIds.map(id => byId.get(id)!);
-  const controllers = members.map(member => [...(controllersOf(member.templateId) ?? [])].sort((a, b) => a - b));
-  const eligible = viewer.isGm || members.every((member, index) =>
-    isInPlay(member) && controllers[index].length === 1 && controlsEntity(viewer, { controllerUserIds: controllers[index] }));
+  const controllers: EntityControllers[] = [];
+  let eligible = true;
+  for (const id of slot.memberIds) {
+    const member = byId.get(id)!;
+    const profile = controllersOf(member.templateId);
+    if (!profile?.controllerUserIds || profile.controllerRevision === undefined) return null;
+    const { controllerUserIds, controllerRevision } = profile;
+    controllers.push({ controllerUserIds: [...controllerUserIds].sort((a, b) => a - b), controllerRevision });
+    if (!viewer.isGm && (!isInPlay(member) || controllerUserIds.length !== 1 || !controlsEntity(viewer, profile))) {
+      eligible = false;
+    }
+  }
   return { eligible, controllers };
 }
 

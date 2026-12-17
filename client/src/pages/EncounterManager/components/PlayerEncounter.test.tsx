@@ -40,7 +40,7 @@ const bridge = details(102, ashes.id, "Bridge of bones");
 const wreck = details(201, brine.id, "Wreck of the Gull");
 
 const template = (templateId: number, name: string, role: DnD5eEntityDetails["role"], controllerUserIds: number[] = []): DnD5eEntityDetails => ({
-  templateId, name, role, controllerUserIds, createdAt: "2026-01-01T00:00:00.000Z", source: "homebrew", imported: false,
+  templateId, name, role, controllerUserIds, controllerRevision: 9, createdAt: "2026-01-01T00:00:00.000Z", source: "homebrew", imported: false,
   locallyEdited: false, ac: 15, hp: 40, speeds: { walk: 30 }, size: "medium", alignment: "neutral",
   abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
 });
@@ -415,7 +415,7 @@ describe("player actions and history", () => {
     expect(requests()).toMatchObject([{ encounterId: ambush.id, requestedEvents: [{
       type: "advanceTurn", values: {
         token: { runId: "fight", slotId: "actor:0", turnGeneration: 7 },
-        controllers: [[player.id]], pendingIds: [], defer: false,
+        controllers: [{ controllerUserIds: [player.id], controllerRevision: 9 }], pendingIds: [], defer: false,
       },
     }] }]);
     states[ambush.id] = fight(ambush.id, { version: 5, turnGeneration: 8 });

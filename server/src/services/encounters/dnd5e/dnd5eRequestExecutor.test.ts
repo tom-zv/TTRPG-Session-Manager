@@ -512,12 +512,13 @@ test("A sole controller advances once, with a guarded request distinct from the 
   const engine = new RecordingEncounterEngine(encounterState(), loadProfiles);
   const before = engine.snapshot();
 
-  const request = turnRequest(before, null, [[player.id]]);
+  const request = turnRequest(before, null, [{ controllerUserIds: [player.id], controllerRevision: 0 }]);
   for (const actor of [player, gm]) {
     await expect(engine.dispatch(encounterRequest([nextTurn]), actor)).rejects.toThrow();
     for (const values of [
       { ...request.values, token: { ...request.values.token, turnGeneration: 77 } },
-      { ...request.values, controllers: [[]] },
+      { ...request.values, controllers: [{ controllerUserIds: [], controllerRevision: 0 }] },
+      { ...request.values, controllers: [{ controllerUserIds: [player.id], controllerRevision: 1 }] },
       { ...request.values, pendingIds: ["forged"], defer: true },
       { ...request.values, defer: true },
     ]) {

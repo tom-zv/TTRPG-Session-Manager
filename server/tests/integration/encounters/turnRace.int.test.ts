@@ -52,7 +52,16 @@ async function sharedTurn() {
     .expect(200)).body as RewindPreview;
   const stored = async () => (await snapshots.getSnapshot(encounterId))!;
   const run = (await history(player)).runId!;
-  const grant = () => turnRequest(gm.state, run, [[player.user.id], [player.user.id]]);
+  async function grant() {
+    const response = await asToken(http.post("/api/dnd5e/entities/batch"), player.token)
+      .send({ entityIds: [lead, second] }).expect(200);
+    const { entities } = response.body as { entities: DnD5eEntityDetails[] };
+    const controllers = [lead, second].map(id => {
+      const template = entities.find(entity => entity.templateId === id)!;
+      return { controllerUserIds: template.controllerUserIds!.sort((a, b) => a - b), controllerRevision: template.controllerRevision! };
+    });
+    return turnRequest(gm.state, run, controllers);
+  }
   const submit = (client: typeof gm, ...events: DnD5eEncounterEvent[]) =>
     emitWithAck(client.socket, "encounter:request", encounterRequest(events, { encounterId, baseVersion: 3 }));
   return { gm, member, spectator, submit, grant, roster, history, stats, rewind, stored, player, other, run,
@@ -61,7 +70,7 @@ async function sharedTurn() {
 
 test("GM and controller racing after a hit spend one occurrence, and rewind cannot revive either grant", async () => {
   const { gm, member, spectator, submit, grant, history, stats, rewind, stored } = await sharedTurn();
-  const turn = grant();
+  const turn = await grant();
   await expect(submit(spectator, turn)).resolves.toMatchObject({ success: false });
   await gm.send(damage(0, 2));
   const results = await Promise.all([submit(gm, turn), submit(member, turn)]);
@@ -88,7 +97,7 @@ test("GM and controller racing after a hit spend one occurrence, and rewind cann
 test.each(["gm", "member"] as const)("Restoring the Scout's controller cannot revive an old %s turn grant", async role => {
   const table = await sharedTurn();
   const { changeControl, grant, history, player, stored, submit } = table;
-  const stale = grant();
+  const stale = await grant();
   const before = await stored();
   const journal = await history();
   await changeControl([]);
@@ -97,21 +106,21 @@ test.each(["gm", "member"] as const)("Restoring the Scout's controller cannot re
   await expect(submit(table[role], stale)).resolves.toMatchObject({ success: false });
   expect(await stored()).toEqual(before);
   expect(await history()).toEqual(journal);
-  await table[role].send(grant());
+  await table[role].send(await grant());
   expect(await stored()).toMatchObject({ currentRound: 2, version: 4 });
 });
 
 test("A non-leading controller change invalidates both grants and player undo, while GM correction survives", async () => {
-  const { gm, member, player, other, changeControl, submit, grant, history, stored, run } = await sharedTurn();
+  const { gm, member, player, other, changeControl, submit, grant, history, stored } = await sharedTurn();
   const before = await stored();
-  const stale = grant();
+  const stale = await grant();
   await changeControl([player.user.id, other.user.id]);
-  const mixed = turnRequest(before, run, [[player.user.id], [player.user.id, other.user.id].sort((a, b) => a - b)]);
+  const mixed = await grant();
   for (const client of [gm, member]) await expect(submit(client, stale)).resolves.toMatchObject({ success: false });
   await expect(submit(member, mixed)).resolves.toMatchObject({ success: false });
   expect(await stored()).toEqual(before);
   await changeControl([player.user.id]);
-  await member.send(grant());
+  await member.send(await grant());
   const undo = (await history(player)).entries[0].correction;
   if (!undo?.ok) throw new Error("Expected player undo");
   await changeControl([]);
@@ -125,25 +134,25 @@ test("A non-leading controller change invalidates both grants and player undo, w
 
 test("A hidden member, a park and a restart each protect the shared turn from old or mixed requests", async () => {
   const { gm, member, player, submit, grant, run, roster, stored, history } = await sharedTurn();
-  const stale = grant();
+  const stale = await grant();
   const hide = roster({ type: "edit", instanceId: 1, hidden: true });
   await expect(submit(gm, hide, stale)).resolves.toMatchObject({ success: false });
   await gm.send(hide);
-  await expect(submit(member, grant())).resolves.toMatchObject({ success: false });
+  await expect(submit(member, await grant())).resolves.toMatchObject({ success: false });
   await gm.send(roster({ type: "edit", instanceId: 1, hidden: false }));
-  const beforePark = grant();
+  const beforePark = await grant();
   await gm.send(roster({ type: "park", memberIds: [1] }));
   await expect(submit(gm, beforePark)).resolves.toMatchObject({ success: false });
   const parked = await stored();
-  await member.send(turnRequest(parked, run, [[player.user.id]]));
+  await member.send(turnRequest(parked, run, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
   await gm.send([{ type: "resetEncounter", values: {} }, { type: "startCombat", values: {} }]);
   const restarted = await stored();
   const current = (await history()).runId;
   expect(current).not.toEqual(run);
   for (const previous of [run, null]) {
-    await expect(submit(gm, turnRequest(restarted, previous, [[player.user.id]]))).resolves.toMatchObject({ success: false });
+    await expect(submit(gm, turnRequest(restarted, previous, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]))).resolves.toMatchObject({ success: false });
   }
   expect(await stored()).toEqual(restarted);
-  await gm.send(turnRequest(restarted, current, [[player.user.id]]));
+  await gm.send(turnRequest(restarted, current, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
   expect((await stored()).currentRound).toBe(2);
 });

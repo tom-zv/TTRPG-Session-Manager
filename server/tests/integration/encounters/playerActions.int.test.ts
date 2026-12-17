@@ -340,7 +340,7 @@ test("a controlled NPC with concealed HP takes values and death saves only from 
 test("a request sent from a board that another start has replaced changes nothing; after End the final board is read-only", async () => {
   const { agent, gm, player, campaign, ambush, goblin, server, playerSocket, ids } = await runningAmbush();
   const previous = await stored(ambush);
-  const turn = turnRequest(previous, (await actionModel.currentRun(ambush, dnd5ePool))!.runId, [[player.user.id]]);
+  const turn = turnRequest(previous, (await actionModel.currentRun(ambush, dnd5ePool))!.runId, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]);
   const bridge = await createEncounter(gm, campaign.id, "Bridge");
   const gmOnBridge = await server.connect("/encounter", gm.token);
   expect(await join(gmOnBridge, bridge)).toMatchObject({ success: true });

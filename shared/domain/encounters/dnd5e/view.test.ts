@@ -105,10 +105,11 @@ test("Only the sole controller of every visible active member may end a shared t
     type: "group", name: "Pair", rollerId: 0, memberIds: [0, 1],
   })!;
   const viewer = { userId: 2, isGm: false };
-  const mine = () => [2];
-  expect(turnAccess(grouped, viewer, id => id === 102 ? [] : mine())?.eligible).toBe(true);
+  const mine = () => ({ controllerUserIds: [2], controllerRevision: 3 });
+  expect(turnAccess(grouped, viewer, id => id === 102 ? undefined : mine())?.eligible).toBe(true);
+  expect(turnAccess(grouped, viewer, () => ({ controllerUserIds: [2] }))).toBeNull();
   for (const ids of [[], [3], [2, 3]]) {
-    const mixed = (id: number) => id === 101 ? ids : mine();
+    const mixed = (id: number) => id === 101 ? { controllerUserIds: ids, controllerRevision: 4 } : mine();
     expect(turnAccess(grouped, viewer, mixed)?.eligible).toBe(false);
     expect(turnAccess(grouped, { ...viewer, isGm: true }, mixed)?.eligible).toBe(true);
   }

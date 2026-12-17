@@ -25,7 +25,7 @@ const encounter: CurrentEncounterDTO = {
   id: 7, system: "dnd5e", campaignId: campaign.id, name: "Ford", description: "", location: "",
   difficulty: "", status: "active", createdAt: "2026-11-01T00:00:00.000Z",
 };
-const pc = { ...boundNeris.entity, controllerUserIds: [player.id] };
+const pc = { ...boundNeris.entity, controllerRevision: 0, controllerUserIds: [player.id] };
 const goblin = { ...pc, templateId: 202, role: "creature", name: "Goblin", ac: 19, controllerUserIds: [] };
 const hidden = { ...goblin, templateId: 203, name: "Invisible foe" };
 const socket = () => fakeSocket("/encounter");

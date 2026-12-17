@@ -138,7 +138,7 @@ test("Only a complete GM rewind applies, with no client patches or accompanying 
   await gm.send(damage(0, 3));
   const first = await correction();
   expect(await submit(player, request(player, confirm(first)))).toMatchObject(refused);
-  await gm.send(turnRequest(gm.state, first.runId, [[member.user.id]]));
+  await gm.send(turnRequest(gm.state, first.runId, [{ controllerUserIds: [member.user.id], controllerRevision: 1 }]));
   await converged(3);
   const response = await asToken(http.get(`${path}/history/${first.anchorOperationId}/rewind-preview`), host.token).expect(200);
   const result = response.body as RewindPreview;

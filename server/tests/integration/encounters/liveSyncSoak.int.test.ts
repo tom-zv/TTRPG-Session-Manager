@@ -71,7 +71,7 @@ async function runningTable() {
   const run = (await actionModel.currentRun(encounterId, dnd5ePool))!;
   function turn() {
     const actor = accounts[gm.state.initiativeOrder[gm.state.currentTurn]];
-    return turnRequest(gm.state, run.runId, [actor ? [actor.user.id] : []]);
+    return turnRequest(gm.state, run.runId, [{ controllerUserIds: actor ? [actor.user.id] : [], controllerRevision: actor ? 1 : 0 }]);
   }
   return { gm, players, guard, encounterId, converged, turn };
 }
