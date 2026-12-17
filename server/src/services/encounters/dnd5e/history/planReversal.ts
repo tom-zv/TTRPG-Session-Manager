@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { restoreCombat, type CombatRestore, type RestoredState } from "shared/domain/encounters/dnd5e/combat/restore.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { turnGrantChanged } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { controlsEntity, hpDisplayFor, isInPlay } from "shared/domain/encounters/dnd5e/view.js";
@@ -140,6 +142,8 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   };
   const restored = restoreCombat(state, restore);
   if (!restored) return refuse("mismatch");
+  // An inactive edit may now affect the acting slot. Older journals also lack some turn dependencies.
+  restore.advanceTurn ||= turnGrantChanged(rosterState(state), rosterState(restored));
   if (!viewer.isGm && !playerAllowed(context, first, redo ? state : restored)) return refuse("forbidden");
   const preview: ReversalPreview = {
     encounterId, runId, version: state.version, kind, anchorOperationId: operationId,

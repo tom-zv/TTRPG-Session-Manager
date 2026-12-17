@@ -47,6 +47,9 @@ function table() {
     if (!plan.ok) throw new Error(plan.reason);
     const restored = restoreCombat(context.state, plan.restore);
     if (!restored) throw new Error("Replay failed");
+    const replay = structuredClone(context.state);
+    DnD5eEventProcessor.applyEvent(replay, { type: "restoreCombat", values: JSON.parse(JSON.stringify(plan.restore)) });
+    expect(replay).toEqual(restored);
     context.state = restored;
     const { kind, targets } = plan.preview;
     const operationId = crypto.randomUUID();
@@ -293,4 +296,81 @@ test("A visibility correction on a shared turn cannot revive a prior grant, and 
   commit(preview("undo", roll));
   expect(context.state.roster).toEqual(before.roster);
   expect(context.state.entityStates).toEqual(before.entityStates);
+});
+
+function awaitingPair() {
+  const game = table();
+  game.context.state = normalize(encounterState([
+    encounterEntity(0), encounterEntity(1), encounterEntity(2), encounterEntity(3),
+  ]));
+  replayRosterChange(game.context.state, { type: "group", memberIds: [1, 2], name: "Pair", rollerId: 1 });
+  const hidden = game.record({ type: "setHidden", values: { targetId: 2, hidden: true } });
+  return { ...game, hidden };
+}
+
+test("Entering a shared turn blocks undo of a member's visibility but leaves an unrelated correction independent", () => {
+  const { context, record, preview, commit, hidden } = awaitingPair();
+  const other = record({ type: "setHidden", values: { targetId: 3, hidden: true } });
+  const turn = record(next);
+  expect(previewReversal(context, "undo", hidden.operationId)).toEqual({
+    ok: false, reason: "dependency", blockerId: turn.operationId,
+  });
+  expect(turn.participants).toContainEqual(expect.objectContaining({ instanceId: 2, hidden: true }));
+  const token = turnToken(normalize(context.state), context.runId);
+  commit(preview("undo", other));
+  expect(context.state.entityStates[3].hidden).toBe(false);
+  expect(turnToken(normalize(context.state), context.runId)).toEqual(token);
+});
+
+test.each(["legacy turn", "burial", "removal"])("Correcting inherited visibility after %s replaces each grant once", path => {
+  const { context, record, preview, commit, hidden } = awaitingPair();
+  if (path === "legacy turn") {
+    const turn = record(next);
+    // Older journals only observed the representative of each slot.
+    turn.participants = turn.participants.filter(member => member.instanceId !== 2);
+    turn.readKeys = turn.readKeys.filter(key => !key.endsWith(":2"));
+  } else if (path === "burial") {
+    record({ type: "moveToGrave", values: { targetId: 0 } });
+  } else {
+    record(removeEntity(0));
+  }
+  for (const direction of ["undo", "redo"] as const) {
+    const token = turnToken(normalize(context.state), context.runId)!;
+    expect(token.slotId).toBe("group:1");
+    const schedule = structuredClone(context.state.roster!.schedule);
+    commit(preview(direction, hidden));
+    expect(context.state.entityStates.find(member => member.instanceId === 2)?.hidden).toBe(direction === "redo");
+    expect(context.state.roster!.schedule).toEqual(schedule);
+    expect(advanceTurn(normalize(context.state), context.runId, token)).toBeNull();
+    expect(context.state.turnGeneration).toBe(token.turnGeneration + 1);
+  }
+});
+
+test("A later hit on the single actor inheriting a turn blocks the visibility correction until the hit is undone", () => {
+  const { context, record, preview, commit } = table();
+  const hidden = record({ type: "setHidden", values: { targetId: 1, hidden: true } });
+  record(damage(0, 10), { type: "moveToGrave", values: { targetId: 0 } });
+  const token = turnToken(normalize(context.state), context.runId)!;
+  expect(token.slotId).toBe("actor:1");
+  const hit = record(damage(1, 1));
+  expect(previewReversal(context, "undo", hidden.operationId)).toEqual({
+    ok: false, reason: "dependency", blockerId: hit.operationId,
+  });
+  commit(preview("undo", hit));
+  expect(context.state.turnGeneration).toBe(token.turnGeneration);
+  commit(preview("undo", hidden));
+  expect(context.state.turnGeneration).toBe(token.turnGeneration + 1);
+  expect(advanceTurn(normalize(context.state), context.runId, token)).toBeNull();
+});
+
+test("Restoring a buried member of the same active group replaces the grant even without turn keys", () => {
+  const { context, record, preview, commit } = awaitingPair();
+  record(next);
+  const burial = record({ type: "moveToGrave", values: { targetId: 2 } });
+  burial.writeKeys = ["vitals:2", "grave:2"];
+  const token = turnToken(normalize(context.state), context.runId)!;
+  commit(preview("undo", burial));
+  expect(context.state.initiativeOrder).toEqual([0, 1, 2, 3]);
+  expect(context.state.turnGeneration).toBe(token.turnGeneration + 1);
+  expect(advanceTurn(normalize(context.state), context.runId, token)).toBeNull();
 });

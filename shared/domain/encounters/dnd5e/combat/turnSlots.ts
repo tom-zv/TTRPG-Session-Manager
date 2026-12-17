@@ -34,6 +34,15 @@ export function turnToken(state: RosterState, runId: string): TurnToken | null {
   return slot ? { runId, turnGeneration: state.turnGeneration, slotId: slot.id } : null;
 }
 
+/** Roster edits and corrections must invalidate the same grants, even when the slot ID survives. */
+export function turnGrantChanged(before: RosterState, after: RosterState,
+  outgoing = currentSlot(before), incoming = currentSlot(after)): boolean {
+  if (!outgoing || !incoming) return outgoing !== incoming;
+  return incoming.id !== outgoing.id || incoming.memberIds.length !== outgoing.memberIds.length ||
+    incoming.memberIds.some((id, index) => id !== outgoing.memberIds[index] ||
+      before.entityStates.find(m => m.instanceId === id)?.hidden !== after.entityStates.find(m => m.instanceId === id)?.hidden);
+}
+
 function restOfRound(slots: TurnSlot[], current: TurnSlot): TurnSchedule {
   return { actNext: [], remaining: slots.slice(slots.indexOf(current) + 1).map(slot => slot.id) };
 }
@@ -162,9 +171,7 @@ export function reconcileTurns(before: RosterState, draft: RosterState, insert?:
     ?? outgoing.memberIds.map(id => slots.find(slot => slot.memberIds.includes(id))).find(slot => slot !== undefined);
   const schedule = reschedule(before.roster.schedule, previous, slots, current, outgoing, insert);
   const next = current ? { slot: current, wrap: false, schedule } : successor(slots, schedule, outgoing);
-  const changed = !current || current.id !== outgoing.id || current.memberIds.length !== outgoing.memberIds.length ||
-    current.memberIds.some((id, index) => id !== outgoing.memberIds[index] ||
-      before.entityStates.find(m => m.instanceId === id)?.hidden !== draft.entityStates.find(m => m.instanceId === id)?.hidden);
+  const changed = turnGrantChanged(before, draft, outgoing, next.slot);
   return { ...draft, initiativeOrder, currentTurn: initiativeOrder.indexOf(next.slot.memberIds[0]),
     currentRound: before.currentRound + Number(next.wrap), turnGeneration: before.turnGeneration + Number(changed),
     roster: { ...draft.roster, schedule: next.schedule } };

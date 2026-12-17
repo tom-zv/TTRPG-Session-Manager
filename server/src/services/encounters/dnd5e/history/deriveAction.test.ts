@@ -1,11 +1,12 @@
+import { replayRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { expect, test } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { combatProfile, damage, encounterEntity, encounterState, removeEntity } from "../../../../../tests/fixtures/encounters.js";
 import { deriveAction } from "./deriveAction.js";
 
-function record(events: DnD5eEncounterEvent[], isGm = true) {
-  const state = normalize(encounterState([encounterEntity(0), encounterEntity(1, { displayName: "Private label" })]));
+function record(events: DnD5eEncounterEvent[], isGm = true,
+  state = normalize(encounterState([encounterEntity(0), encounterEntity(1, { displayName: "Private label" })]))) {
   return deriveAction(state, {
     encounterId: state.id, version: 1, operationId: crypto.randomUUID(), createdAt: new Date().toISOString(),
     appliedEvents: events,
@@ -70,4 +71,16 @@ test("A turn journals the unplayed slots but leaves the generation to the guard"
   expect(board.after).toMatchObject({ roster: { schedule: { remaining: [] } } });
   expect(board.before).not.toHaveProperty("turnGeneration");
   expect(board.after).not.toHaveProperty("turnGeneration");
+});
+
+test("Starting, leaving and ending a shared turn retain the hidden member alongside the leader", () => {
+  for (const type of ["startCombat", "nextTurn", "endCombat"] as const) {
+    const state = normalize(encounterState([
+      encounterEntity(0), encounterEntity(1, { hidden: true }), encounterEntity(2),
+    ], { phase: type === "startCombat" ? "setup" : "running" }));
+    replayRosterChange(state, { type: "group", memberIds: [0, 1], name: "Pair", rollerId: 0 });
+    const { action } = record([{ type, values: {} }], true, state);
+    expect(action.participants).toContainEqual(expect.objectContaining({ instanceId: 1, hidden: true }));
+    expect(action.readKeys).toEqual(expect.arrayContaining(["hidden:0", "hidden:1", "entity:1", "grave:1"]));
+  }
 });

@@ -1,4 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { deriveCombatEventsFromStep, type DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
@@ -139,13 +141,16 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     });
   }
   const find = (id: number) => state.entityStates.find(entity => entity.instanceId === id);
-  const currentActor = () => find(state.initiativeOrder[state.currentTurn]);
+  function observeTurn() {
+    const slot = currentSlot(rosterState(state));
+    for (const id of slot?.memberIds ?? []) observe(find(id));
+  }
   for (const event of operation.appliedEvents) {
     dependencies(event, state, read, write);
     const target = isEntityEvent(event) ? find(event.values.targetId) : undefined;
     observe(target);
     if (event.type === "removeEntity") observe(find(event.values.instanceId));
-    if (event.type === "nextTurn" || event.type === "endCombat") observe(currentActor());
+    if (event.type === "nextTurn" || event.type === "endCombat") observeTurn();
     if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
       const { source } = event.values;
       if (source?.kind === "combatant") observe(find(source.instanceId));
@@ -169,7 +174,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     }));
     if (event.type === "addEntity") observe(state.entityStates.at(-1));
     if (event.type === "setHidden") observe(find(event.values.targetId));
-    if (event.type === "nextTurn" || event.type === "startCombat") observe(currentActor());
+    if (event.type === "nextTurn" || event.type === "startCombat") observeTurn();
     // A single projection must be safe even if the GM changed visibility mid-batch.
     const policy = state.settings.visibility;
     if (policy.monsterHp === "hidden" || visibility.monsterHp === "exact") visibility = policy;
