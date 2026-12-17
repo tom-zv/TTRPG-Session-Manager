@@ -1,3 +1,4 @@
+import { RosterActions } from "./Actions/RosterActions.js";
 import { QueryClient } from "@tanstack/react-query";
 import { DnD5eLocalStateManager } from "./DnD5eLocalStateManager.js";
 import { DnD5eHpActions } from "./Actions/HpActions.js";
@@ -17,6 +18,7 @@ export class DnD5eEncounterActions extends EncounterActions<
   DnD5eEncounterEvent
 > {
   public readonly hp: DnD5eHpActions;
+  public readonly roster: RosterActions;
   public readonly history: DnD5eHistoryActions;
   public readonly stats: DnD5eStatActions;
   public readonly global: DnD5eGlobalActions;
@@ -41,6 +43,7 @@ export class DnD5eEncounterActions extends EncounterActions<
     };
 
     this.hp = new DnD5eHpActions(sendEvent);
+    this.roster = new RosterActions(sendEvent);
     this.history = new DnD5eHistoryActions(sendEvent);
     this.stats = new DnD5eStatActions(emitEvent);
     this.global = new DnD5eGlobalActions(sendEvent);

@@ -251,6 +251,9 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                   <div className={styles.initiative}>
                     {gmBoard && turnDock}
                     <DnD5eEntityList
+                      key={encounterId}
+                      rosterVersion={gmBoard && canMutate ? encounter!.version : undefined}
+                      groups={gmBoard ? encounter!.roster?.groups : undefined}
                       entities={visibleEntities}
                       initiativeOrder={encounter!.initiativeOrder}
                       currentTurn={isRunning ? encounter!.currentTurn : undefined}
@@ -347,7 +350,9 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                           </button>
                         )}
                         <DnD5eEntityCard
-                          entity={selectedEntity}
+                          entity={gmBoard && selectedEntity && (selectedEntity.privateLabel || selectedEntity.displayName)
+                            ? { ...selectedEntity, name: selectedEntity.privateLabel || selectedEntity.displayName || selectedEntity.name }
+                            : selectedEntity}
                           redactedName={
                             selectedEntity && selectedEntityIsRedacted
                               ? selectedEntity.displayName ?? selectedEntity.name

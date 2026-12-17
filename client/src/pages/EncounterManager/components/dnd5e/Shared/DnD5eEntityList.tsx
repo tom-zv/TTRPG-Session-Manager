@@ -5,10 +5,14 @@ import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { DnD5eEntityRow } from "./DnD5eEntityRow/DnD5eEntityRow.js";
 import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
+import { GroupRow, rosterSlots, type RosterContext } from "./GroupRow.js";
+import type { TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import styles from "./DnD5eEntityList.module.css";
 
 type EntityListProps = {
   entities: DnD5eEntity[];
+  groups?: TurnGroup[];
+  rosterVersion?: number;
   initiativeOrder: number[];
   currentTurn?: number;
   mode: "edit" | "live";
@@ -35,6 +39,8 @@ type EntityListProps = {
 
 const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   entities,
+  groups,
+  rosterVersion,
   initiativeOrder,
   currentTurn,
   mode,
@@ -62,6 +68,9 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
 
   const orderedEntities = useOrderedEntities(entities, initiativeOrder);
 
+  const slots = React.useMemo(() => rosterSlots(orderedEntities, canMutate ? groups : undefined),
+    [orderedEntities, canMutate, groups]);
+
   return (
     <div className={styles.entityList}>
       {topAdornment && <div className={styles.entityListTopAdornment}>{topAdornment}</div>}
@@ -74,27 +83,38 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
               {entities.length ? "No entities remain in initiative." : "No entities in this encounter yet."}
             </p>
           )}
-          {orderedEntities.map((entity) => (
-            <DnD5eEntityRow
-              key={entity.instanceId}
-              entity={entity}
-              isActive={currentTurn !== undefined && entity.instanceId === initiativeOrder[currentTurn]}
-              isSelected={entity.instanceId === selectedEntityId}
-              mode={mode}
-              actions={actions}
-              onRemove={handleRemove}
-              canMutate={canMutate}
-              canControl={canControlEntity ? canControlEntity(entity) : canMutate}
-              canAdjustHp={canAdjustHpOf?.(entity)}
-              hpDisplay={hpDisplayFor?.(entity)}
-              readOnly={readOnly}
-              actionSource={actionSource}
-              guardSelfDamage={entity.instanceId === guardedDamageTargetId}
-              onSelect={onSelectEntity}
-              isPinned={entity.instanceId === selectedEntityId ? isPinned : undefined}
-              onTogglePin={entity.instanceId === selectedEntityId ? onTogglePin : undefined}
-            />
-          ))}
+          {slots.map((slot, index) => {
+            const active = currentTurn !== undefined && slot.members.some(member => member.instanceId === initiativeOrder[currentTurn]);
+            const roster: RosterContext | undefined = canMutate && rosterVersion !== undefined
+              ? { version: rosterVersion, slots, index } : undefined;
+            const renderRow = (entity: DnD5eEntity, select = onSelectEntity) => (
+              <DnD5eEntityRow
+                key={entity.instanceId}
+                entity={entity}
+                isActive={active}
+                roster={roster}
+                isSelected={entity.instanceId === selectedEntityId}
+                mode={mode}
+                actions={actions}
+                onRemove={handleRemove}
+                canMutate={canMutate}
+                canControl={canControlEntity ? canControlEntity(entity) : canMutate}
+                canAdjustHp={canAdjustHpOf?.(entity)}
+                hpDisplay={hpDisplayFor?.(entity)}
+                readOnly={readOnly}
+                actionSource={actionSource}
+                guardSelfDamage={entity.instanceId === guardedDamageTargetId}
+                onSelect={select}
+                isPinned={entity.instanceId === selectedEntityId ? isPinned : undefined}
+                onTogglePin={entity.instanceId === selectedEntityId ? onTogglePin : undefined}
+              />
+            );
+            return slot.group
+              ? <GroupRow key={`group:${slot.group.id}`} group={slot.group} members={slot.members}
+                  active={active} selectedId={selectedEntityId} pinned={isPinned}
+                  onSelect={onSelectEntity} renderRow={renderRow} />
+              : renderRow(slot.members[0]);
+          })}
           {bottomAdornment}
         </div>
       )}

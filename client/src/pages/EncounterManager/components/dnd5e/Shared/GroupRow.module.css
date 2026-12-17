@@ -1,0 +1,77 @@
+.group {
+  display: grid;
+  flex: none;
+  gap: 3px;
+  min-width: 550px;
+  border-block: 1px solid var(--border-color);
+  padding-block: 3px;
+}
+
+.header,
+.tiles {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.header strong,
+.tiles :is(strong, span) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.header strong {
+  flex: 1;
+  color: var(--text-primary);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(95px, 1fr));
+}
+
+.header button,
+.tiles button,
+.editor button {
+  padding: 3px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  font-size: var(--fs-xs);
+}
+
+.tiles button {
+  min-width: 0;
+  text-align: start;
+}
+
+.group button[aria-pressed="true"] {
+  border-color: var(--accent-primary);
+  color: var(--accent-text);
+}
+
+.editor {
+  display: grid;
+  gap: 5px;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 4px;
+  font-size: var(--fs-xs);
+}
+
+.editor label {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  align-items: center;
+}
+
+.editor :is(input, select) {
+  min-width: 0;
+  padding: 4px;
+  font-size: inherit;
+}

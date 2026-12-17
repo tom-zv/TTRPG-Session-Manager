@@ -14,10 +14,12 @@ import { InlineConfirm } from "./InlineConfirm.js";
 import { RowSelectionMarker } from "./RowSelectionMarker.js";
 import { getVitalStatus, isAwaitingBurial } from "./vitalStatus.js";
 import { isFromNestedControl } from "./rowEvents.js";
+import type { RosterContext } from "../GroupRow.js";
 import styles from "./DnD5eEntityRow.module.css";
 
 type DnD5eEntityRowProps = {
   entity: DnD5eEntity;
+  roster?: RosterContext;
   isActive: boolean;
   isSelected?: boolean;
   mode: "edit" | "live";
@@ -42,6 +44,7 @@ type DnD5eEntityRowProps = {
 
 const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   entity,
+  roster,
   isActive,
   isSelected = false,
   mode,
@@ -88,8 +91,12 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   }, []);
 
   const handleInitiativeChange = useCallback((init: number) => {
+    if (roster) {
+      void actions.roster.apply(roster.version, { type: "initiative", instanceId: entity.instanceId, initiative: init });
+      return;
+    }
     actions.stats.setInitiative(entity.instanceId, init);
-  }, [actions.stats, entity.instanceId]);
+  }, [actions, entity.instanceId, roster]);
 
   const handleMaxHpChange = useCallback((newMaxHp: number) => {
     actions.hp.setHp(entity.instanceId, newMaxHp);
@@ -112,7 +119,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   }, [onSelect, entity.instanceId]);
 
   const isLive = mode === "live";
-  const entityName = entity.displayName ?? entity.name;
+  const entityName = (canMutate && entity.privateLabel) || entity.displayName || entity.name;
+  const affiliation = entity.affiliation ?? entity.role;
   const vitalStatus = isLive && hpDisplay === "exact" ? getVitalStatus(entity) : null;
   const offerBurial = isAwaitingBurial(vitalStatus);
   const showDeathSaves = vitalStatus === "dying" || vitalStatus === "stable" || vitalStatus === "dead";
@@ -177,8 +185,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
       <div className={styles.entityRowTop}>
         <div className={styles.entityIdentity}>
           {canMutate && (
-            <span className={styles.affiliation} title={entity.role} aria-hidden="true">
-              {entity.role === "creature" ? "C" : entity.role}
+            <span className={styles.affiliation} title={affiliation} aria-hidden="true">
+              {affiliation[0].toUpperCase()}
             </span>
           )}
           <h3 className={styles.entityName} title={entityName}>{entityName}</h3>
@@ -204,8 +212,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
               type="button"
               className={styles.entityRemoveButton}
               onClick={handleRemoveClick}
-              title={`Remove ${entity.name}`}
-              aria-label={`Remove ${entity.name} from encounter`}
+              title={`Remove ${entityName}`}
+              aria-label={`Remove ${entityName} from encounter`}
             >
               ✕
             </button>
@@ -273,6 +281,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
       {canMutate && showSecondaryActions && (
         <EntityRowSecondaryActions
+          roster={roster}
           id={secondaryActionsId}
           entity={entity}
           actions={actions}
