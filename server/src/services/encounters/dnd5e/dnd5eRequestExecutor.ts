@@ -87,13 +87,20 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         const instanceIds = new Set<number>();
         const addParty = this.isGm && events.some(event => event.type === "addParty");
-        if (addParty || roster.some(event => event.values.command.type === "add")) {
+        const manualAdd = this.isGm && this.transaction && events.some(event => event.type === "addEntity");
+        if (addParty || manualAdd || roster.some(event => event.values.command.type === "add")) {
             if (!this.transaction && roster.length) throw new Error("Roster additions require locked templates");
             this.partyIds = await getEncounterPartyIds(this.state.id, this.transaction);
         }
         const templateIds = new Set(addParty ? this.partyIds : references);
         for (const event of events) {
-            if (event.type === "addEntity") templateIds.add(event.values.templateId);
+            if (event.type === "addEntity") {
+                const { templateId } = event.values;
+                templateIds.add(templateId);
+                // Existing party PCs can be shared between campaigns independently
+                // of their Compendium listing. Other manual adds need the GM scope.
+                if (manualAdd && !this.partyIds.includes(templateId)) references.add(templateId);
+            }
             if (isEntityEvent(event)) instanceIds.add(event.values.targetId);
             if (event.type === "removeEntity") instanceIds.add(event.values.instanceId);
             if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
@@ -104,8 +111,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         // Player control and turn participants can depend on the evolving roster.
         const needsRoster = !this.isGm || roster.length > 0 || events.some(event =>
             event.type === "startCombat" || event.type === "endCombat" || event.type === "nextTurn" ||
-            event.type === "setInitiative" || event.type === "removeEntity" || event.type === "moveToGrave" ||
-            event.type === "restoreFromGrave" || hpEvents.has(event.type) && !!this.state.roster?.groups.length);
+            (!!this.state.roster?.groups.length && (event.type === "setInitiative" || event.type === "removeEntity" ||
+                event.type === "moveToGrave" || event.type === "restoreFromGrave" || hpEvents.has(event.type))));
         for (const entity of this.state.entityStates) {
             if (needsRoster || instanceIds.has(entity.instanceId)) templateIds.add(entity.templateId);
         }

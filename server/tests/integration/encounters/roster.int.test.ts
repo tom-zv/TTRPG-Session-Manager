@@ -137,6 +137,7 @@ test("Out-of-scope templates, stale edits, malformed groups and forged replay le
   const group = { type: "group", name: "Pair", memberIds: [0, 1], rollerId: 0 } as const;
   const invalid = (command: unknown) => ({ type: "roster", values: { expectedVersion: gm.state.version, command } });
   await refuse(gm, add, roster({ type: "add", templateId: foreign }));
+  await refuse(gm, addEntity(foreign));
   await refuse(gm, add, invalid({ ...group, memberIds: [] }));
   await refuse(gm, add, invalid({ ...group, memberIds: [0, 0] }));
   await refuse(gm, add, invalid({ ...group, rollerId: 9 }));
@@ -148,4 +149,23 @@ test("Out-of-scope templates, stale edits, malformed groups and forged replay le
   await refuse(gm, ...Array.from({ length: 101 }, () => add));
   expect(await Promise.all([stored(), journal(), membership()])).toEqual(before);
   expect(gm.state).toEqual(before[0]);
+});
+
+test("Undoing a reserve group drops its membership without recycling the group, instances or copy labels", async () => {
+  const { gm, roster, archer, scout, correct, membership, stored } = await table();
+  const add = () => roster({ type: "add", templateId: archer, inReserve: true });
+  await gm.send([add(), add(), roster({ type: "group", memberIds: [1, 2], name: "Scouts", rollerId: 2 })]);
+  const original = await stored();
+  await correct(original.version);
+  expect(await membership()).toEqual([{ entity_id: scout, copies: 1 }]);
+  await correct(original.version);
+  expect((await stored()).entityStates).toEqual(original.entityStates);
+  expect((await stored()).roster).toEqual(original.roster);
+  await correct(original.version);
+  await gm.send([add(), add(), roster({ type: "group", memberIds: [3, 4], name: "Replacements", rollerId: 3 })]);
+  const replaced = await stored();
+  expect(replaced.roster?.groups).toMatchObject([{ id: 2, memberIds: [3, 4] }]);
+  expect(replaced.entityStates.slice(1)).toMatchObject([
+    { instanceId: 3, copyNumber: 3, displayName: "Archer 3" }, { instanceId: 4, copyNumber: 4, displayName: "Archer 4" },
+  ]);
 });

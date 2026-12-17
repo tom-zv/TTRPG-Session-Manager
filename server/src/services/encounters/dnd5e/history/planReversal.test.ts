@@ -425,3 +425,19 @@ test("A reserve deployment used to authorize an unattributed hit cannot be undon
   expect(context.state.entityStates[0].inReserve).toBe(true);
   expect(previewReversal(context, "redo", hit.operationId)).toMatchObject({ ok: false, reason: "dependency" });
 });
+
+test("Parking the previous actor makes a waiting member's visibility correction invalidate the inherited grant", () => {
+  const { context, record, commit, preview } = table();
+  context.state = normalize(encounterState([encounterEntity(0), encounterEntity(1), encounterEntity(2)]));
+  replayRosterChange(context.state, { type: "group", name: "Pair", memberIds: [1, 2], rollerId: 1 });
+  const hidden = record({ type: "rosterChange", values: { type: "edit", instanceId: 2, hidden: true } });
+  record({ type: "rosterChange", values: { type: "park", memberIds: [0] } });
+  for (const direction of ["undo", "redo"] as const) {
+    const token = turnToken(normalize(context.state), context.runId)!;
+    expect(token.slotId).toBe("group:1");
+    commit(preview(direction, hidden));
+    expect(context.state.entityStates[2].hidden).toBe(direction === "redo");
+    expect(context.state.turnGeneration).toBe(token.turnGeneration + 1);
+    expect(advanceTurn(normalize(context.state), context.runId, token)).toBeNull();
+  }
+});
