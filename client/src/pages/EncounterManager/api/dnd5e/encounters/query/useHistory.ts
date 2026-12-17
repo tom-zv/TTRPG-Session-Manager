@@ -25,13 +25,21 @@ export function useHistory({ userId, campaignId, encounterId }: HistoryScope) {
   const first = pages?.[0];
   const changed = pages?.some(page => page.runId !== first?.runId || page.version !== first?.version)
     || (history.error instanceof EncounterApiError && history.error.status === 409);
+  const denied = history.error instanceof EncounterApiError && [401, 403, 404].includes(history.error.status);
+  const hasPages = !!first;
   useEffect(() => {
-    if (changed) void client.resetQueries({ queryKey: ENCOUNTER_KEYS.history(userId, campaignId, encounterId) });
-  }, [changed, client, userId, campaignId, encounterId]);
+    const key = ENCOUNTER_KEYS.history(userId, campaignId, encounterId);
+    if (changed) void client.resetQueries({ queryKey: key });
+    else if (denied && hasPages) {
+      // Refetch errors normally retain every page. Drop the old viewer's rows and cursors
+      // without retrying a refused request. A successful read always has a first page.
+      client.setQueryData(key, { pages: [], pageParams: [] });
+    }
+  }, [changed, denied, hasPages, client, userId, campaignId, encounterId]);
 
   return {
     entries: changed || history.isError ? undefined : pages?.flatMap(page => page.entries),
-    failed: history.isError && !changed,
+    failed: (history.isError || pages?.length === 0) && !changed,
     retry: () => void client.resetQueries({ queryKey }),
     hasOlder: history.hasNextPage,
     busy: history.isFetching,

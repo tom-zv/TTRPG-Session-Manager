@@ -87,6 +87,11 @@ test("a GM correction cancels pagination and loss of access hides all previously
   expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
   expect(pending?.aborted).toBe(true);
   expect(screen.queryByText(/Earlier hit|Healing/)).toBeNull();
+  const cached = queryClient.getQueryData(ENCOUNTER_KEYS.history(scope.userId, scope.campaignId, scope.encounterId));
+  expect(JSON.stringify(cached) ?? "").not.toContain("Healing 4");
+  denied = false;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Healing 4")).toBeInTheDocument();
 });
 
 test("switching campaigns aborts the previous read even with the same encounter selected", async () => {
