@@ -3,6 +3,7 @@ import { GiWarlockEye } from "react-icons/gi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { ToggleSwitch } from "../Shared/ToggleSwitch/ToggleSwitch.js";
 import { TurnDock } from "./TurnDock.js";
+import { Console } from "./Console/Console.js";
 import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
 import { EncounterSettingsPanel } from "./EncounterSettingsPanel.js";
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
@@ -279,6 +280,9 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                         />
                       }
                     />
+                    {gmBoard && currentUser && !encounterEnded && (isRunning || phase === "ended") && (
+                      <Console key={currentUser.id} userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} />
+                    )}
                   </div>
                 </Panel>
 
