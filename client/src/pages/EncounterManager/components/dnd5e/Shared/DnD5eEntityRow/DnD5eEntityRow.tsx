@@ -256,7 +256,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
         {isLive && !readOnly && (
           <EntityRowLiveActions
-            entity={entity}
+            entity={canMutate && entity.privateLabel ? { ...entity, displayName: entity.privateLabel } : entity}
             canMutate={canMutate}
             canAdjustHp={canAdjustHp}
             hpDisplay={hpDisplay}

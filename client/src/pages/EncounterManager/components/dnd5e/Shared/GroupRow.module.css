@@ -31,7 +31,7 @@
 
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(95px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
 }
 
 .header button,
@@ -46,6 +46,7 @@
 }
 
 .tiles button {
+  display: block;
   min-width: 0;
   text-align: start;
 }

@@ -285,3 +285,38 @@ describe("encounter list counts after prep", () => {
     await waitFor(() => expect(entityCount()).toBe("3"));
   });
 });
+
+test("a rejected mixed group in prep leaves both members independent", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+  await user.click(await screen.findByLabelText("More actions for Goblin"));
+  await user.type(screen.getByLabelText("Group name"), "Vanguard");
+  await user.selectOptions(screen.getByLabelText("Group with"), "0");
+  await user.click(screen.getByRole("button", { name: "Create group" }));
+  expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "roster", values: {
+    expectedVersion: 3, command: { type: "group", name: "Vanguard", memberIds: [1, 0], rollerId: 1 },
+  } }]);
+  await act(async () => fakeSocket("/encounter").ack("encounter:request", { success: false, error: "Roster changed" }));
+  expect(screen.queryByRole("region", { name: "Vanguard" })).toBeNull();
+  expect(screen.getByLabelText("More actions for Bram")).toBeInTheDocument();
+  expect(screen.getByLabelText("More actions for Goblin")).toBeInTheDocument();
+});
+
+test("the player board numbers visible copies without disclosing hidden or reserved members", async () => {
+  const player = testUser({ id: 2, isGm: false });
+  server.use(http.get("/api/campaigns/:id/encounter-history", () => json({ encounters: [] })));
+  server.use(http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: ambush })));
+  const encounterState = state(4, {
+    id: ambush.id, initiativeOrder: [3, 1, 0],
+    entityStates: [0, 1, 2, 3].map(id => entity({
+      instanceId: id, templateId: goblin.templateId, hidden: id === 1, inReserve: id === 2,
+      copyNumber: id + 1, displayName: `Goblin ${id + 1}`, privateLabel: "Secret scout",
+    })),
+  });
+  fakeSocket("/encounter").autoAck("encounter:join", () => ({ success: true, encounterState }));
+  renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11", user: player, sessionToken: "player-token" });
+  expect(await screen.findByRole("heading", { name: "Goblin 2" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Goblin 1" })).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(/Secret scout|Goblin [34]/);
+  expect(screen.queryByLabelText(/More actions for/)).toBeNull();
+});
