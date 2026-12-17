@@ -192,9 +192,15 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
                 {group.kind === "proficiency" && group.values.length > 0 && `: ${group.values.map(value => value.label).join(" or ")}`}
               </li>
             ))}
-            {choices.map(choice => (
-              <li key={choice.key}><strong>{choice.label}:</strong> {choice.kind === "manual" ? <LinkedText text={choice.text} /> : choiceSummary(choice)}</li>
-            ))}
+            {choices.map(choice => {
+              if (detail.origin === "imported" && choice.kind === "feat" && choice.key === "custom-lineage-feat"
+                && choice.count === 1 && !choice.filter.families.length && !choice.filter.sources?.length) {
+                return <li key={choice.key}><strong>{choice.label}</strong></li>;
+              }
+              return (
+                <li key={choice.key}><strong>{choice.label}:</strong> {choice.kind === "manual" ? <LinkedText text={choice.text} /> : choiceSummary(choice)}</li>
+              );
+            })}
           </ul>
         </section>
       )}
