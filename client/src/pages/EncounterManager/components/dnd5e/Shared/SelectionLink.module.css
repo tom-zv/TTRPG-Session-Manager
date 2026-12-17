@@ -120,3 +120,12 @@
 .pinnedSelectionMarker:hover {
   background: color-mix(in srgb, var(--encounter-selected) 30%, transparent);
 }
+@media (min-width: 901px) {
+  [data-compact-row] > .rowSelectionMarker {
+    --selection-marker-size: 24px;
+    --selection-marker-font-size: 18px;
+    left: 4px;
+    right: auto;
+    min-height: 0;
+  }
+}

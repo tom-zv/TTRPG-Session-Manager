@@ -119,3 +119,21 @@
     transition: none;
   }
 }
+
+@media (min-width: 901px) {
+  [data-compact-row] .hpAmountHint {
+    display: none;
+  }
+
+  [data-compact-row] .hpActionButton {
+    padding: 0;
+    min-width: 30px;
+    min-height: 30px;
+  }
+
+  [data-compact-row] .hpAmountInput {
+    min-height: 30px;
+    height: 30px;
+    width: 46px;
+  }
+}

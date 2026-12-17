@@ -50,3 +50,21 @@
   max-width: 600px;
   color: var(--text-secondary);
 }
+
+@media (min-width: 901px) {
+  .entityList:has(.entityRows > [data-compact-row]) {
+    --row-indent: 3px;
+    --dock-inset: 0px;
+  }
+
+  .entityRows:has(> [data-compact-row]) {
+    container-type: inline-size;
+    gap: 3px;
+    padding-block: 3px;
+  }
+
+  /* The grave still uses an overhanging tombstone tab. */
+  .entityRows:has(> [data-compact-row]) > :not([data-compact-row]) {
+    margin-inline-start: 2rem;
+  }
+}
