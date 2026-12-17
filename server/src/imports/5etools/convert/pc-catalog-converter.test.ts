@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { PcClass, PcClassId, PcFeature, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE, poolCapacity, spellcastingSlots } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { pcCostPools, pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { applyAcquireLines, pcCostPools, pcWithFeatureMarks, refreshPcOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
-import { initialPcBuild, initialPcPlayState, pcActiveRecovery, pcCapacityContext } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { initialPcBuild, initialPcPlayState, pcActiveRecovery, pcCapacityContext, reconcilePcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcCatalogFixtureInputs } from "../../../../tests/fixtures/5eToolsPcCatalog.js";
 import { pcBuilderGhostwiseInputs, pcBuilderRealInputs } from "../../../../tests/fixtures/5eToolsPcBuilder.js";
-import type { PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
@@ -3561,24 +3561,31 @@ describe("printed class counter recovery", () => {
   const empty = { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 20 };
   const points = Array.from({ length: 20 }, (_, i) => i ? i + 1 : 0);
   const cases = [
-    ["Barbarian", "XPHB", ["Shaman"], "Rages", [2,2,3,3,3,4,4,4,4,4,4,5,5,5,5,5,6,6,6,6], [["Rage", 1]], [one, long]],
+    ["Barbarian", "XPHB", ["Shaman"], "Rages", [2,2,3,3,3,4,4,4,4,4,4,5,5,5,5,5,6,6,6,6], [["Rage", 1], ["Persistent Rage", 15]],
+      [one, long, { on: "initiative", kind: "optional", allowance: "persistent-rage", fromLevel: 15 }]],
     ["Cleric", "XPHB", ["Priest"], "Channel Divinity", [0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3,3,4,4,4], [["Channel Divinity", 2]], [one, long]],
     ["Paladin", "XPHB", ["Paladin", "Death Knight"], "Channel Divinity", [0,0,2,2,2,2,2,2,2,2,3,3,3,3,3,3,3,3,3,3], [["Channel Divinity", 3]], [one, long]],
     ["Fighter", "XPHB", ["Warrior"], "Second Wind", [2,2,2,3,3,3,3,3,3,4,4,4,4,4,4,4,4,4,4,4], [["Second Wind", 1]], [one, long]],
     ["Druid", "XPHB", ["Druid"], "Wild Shape", [0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3,4,4,4,4],
       [["Wild Shape", 2], ["Archdruid", 20]], [one, long, empty]],
-    ["Monk", "XPHB", ["Monk"], "Focus Points", points, [["Monk's Focus", 2], ["Perfect Focus", 15]],
-      [all, long, { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }]],
+    ["Monk", "XPHB", ["Monk"], "Focus Points", points, [["Monk's Focus", 2], ["Uncanny Metabolism", 2], ["Perfect Focus", 15]],
+      [all, long, { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 },
+        { on: "initiative", kind: "optional", allowance: "uncanny-metabolism", fromLevel: 2, healsLevelPlusDie: true }]],
     ["Monk", "PHB", [], "Ki Points", points, [["Ki", 2], ["Perfect Self", 20]], [all, long, { ...empty, amount: 4 }]],
     ["Sorcerer", "PHB", [], "Sorcery Points", points, [["Font of Magic", 2], ["Sorcerous Restoration", 20]],
       [{ ...one, amount: 4, fromLevel: 20 }, long]],
-    ["Sorcerer", "XPHB", ["Evoker"], "Sorcery Points", points, [["Font of Magic", 2], ["Sorcerous Restoration", 5]], [long]],
+    ["Sorcerer", "XPHB", ["Evoker"], "Sorcery Points", points, [["Font of Magic", 2], ["Sorcerous Restoration", 5]],
+      [long, { on: "short", kind: "optional", allowance: "sorcerous-restoration", fromLevel: 5, levelFactor: 0.5 }]],
   ] as const;
 
   const convert = ([name, source, copies, label, counts, features]: typeof cases[number], patch = {}) => {
     const owner = {
       name, source, hd: { number: 1, faces: 8 }, ...(source === "XPHB" ? { edition: "one" } : {}),
-      classTableGroups: [{ colLabels: [label, "Other Uses"], rows: counts.map(count => [count, 1]) }],
+      classTableGroups: [
+        { colLabels: [label, "Other Uses"], rows: counts.map(count => [count, 1]) },
+        ...(label === "Focus Points" ? [{ colLabels: ["Martial Arts"], rows: counts.map((_, i) =>
+          [{ type: "dice", toRoll: [{ number: 1, faces: i < 4 ? 6 : 8 }] }]) }] : []),
+      ],
       classFeatures: features.map(([feature, level]) => `${feature}|${name}|${source === "PHB" ? "" : source}|${level}`),
     };
     return buildPcCatalogImportPlan({
@@ -3605,6 +3612,63 @@ describe("printed class counter recovery", () => {
       }
     });
   }
+
+  test.each([
+    { row: cases[0], label: "Persistent Rage", key: "persistent-rage" },
+    { row: cases[5], label: "Uncanny Metabolism", key: "uncanny-metabolism" },
+    { row: cases[8], label: "Sorcerous Restoration", key: "sorcerous-restoration" },
+  ])("$label owns one long-rest use", ({ row, label, key }) => {
+    const { metadata } = byName(convert(row).rows, label).content;
+    expect(metadata.resources).toEqual([{ key, label, capacity: { kind: "fixed", amount: 1 }, recovery: [long] }]);
+  });
+
+  test("Uncanny Metabolism carries the Martial Arts die increase at Monk level five", () => {
+    const { metadata } = byName(convert(cases[5]).rows, "Uncanny Metabolism").content;
+    expect(metadata.featureDice?.slice(3, 5)).toEqual([{ count: 1, faces: 6 }, { count: 1, faces: 8 }]);
+  });
+
+  test("a copy without Uncanny Metabolism keeps short rests and Perfect Focus", () => {
+    const plan = convert(cases[5], { classFeatures: ["Monk's Focus|Monk|XPHB|2", "Perfect Focus|Monk|XPHB|15"] });
+    const monk = plan.rows.find(entry => entry.key === "class:monk|wow")!;
+    expect(monk.content.metadata.resources?.[0].recovery).toEqual([all, long, { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }]);
+    expect(plan.unsupported).toContainEqual({ label: monk.key, message: expect.stringMatching(/uncanny metabolism.*focus-points/) });
+  });
+
+  test("refreshing Focus and taking Uncanny Metabolism preserves the spent pool and adds its allowance", () => {
+    const { rows } = convert(cases[5]);
+    const detail = (id: number, name: string, kind: PcCatalogKind): PcCatalogOptionDetail => ({
+      id, name, kind, source: "XPHB", origin: "imported", revision: 2, sections: [], choices: [], references: [],
+      metadata: byName(rows, name, kind).content.metadata,
+    });
+    const monk = detail(1, "Monk", "class");
+    const metabolism = detail(2, "Uncanny Metabolism", "classFeature");
+    const classId = "monk" as PcClassId;
+    const entity = {
+      templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
+      abilityScores: { str: 10, dex: 14, con: 12, int: 10, wis: 16, cha: 10 }, speeds: { walk: 30 },
+      source: "homebrew", imported: false, locallyEdited: false,
+    } as const;
+    const focus = monk.metadata.resources![0];
+    const pool: PcPoolDefinition = {
+      id: "old-focus" as PcPoolDefinition["id"], label: focus.label, resourceKey: "focus-points", capacity: 0,
+      source: { name: "Monk", catalogId: 1, catalogRevision: 1 }, scaling: { ...focus.capacity, classId },
+      recovery: focus.recovery.filter(rule => rule.kind !== "optional"),
+    };
+    const owner: PcClass = { id: classId, level: 5, hitDie: 8, origin: { name: "Monk", catalogId: 1, catalogRevision: 1, choices: [] } };
+    const old = { ...initialPcBuild(entity), classes: [owner], pools: [pool] };
+    const play = { ...initialPcPlayState(), spent: { [pool.id]: 3 } };
+    const refreshed = refreshPcOrigin(old, `class:${classId}`, monk)!;
+    const context = { build: refreshed, entity, classId, characterLevel: 5 };
+    const { lines } = resolveAcquirePlan(metabolism, context);
+    const { build } = applyAcquireLines(metabolism, context, lines, {
+      options: new Map([[2, metabolism]]), spells: new Map(), newId: prefix => `${prefix}-new`,
+    });
+    expect(build.pools).toMatchObject([
+      { id: pool.id, recovery: cases[5][6] },
+      { resourceKey: "uncanny-metabolism", scaling: { classId, amount: 1 } },
+    ]);
+    expect(reconcilePcPlayState(build, play).spent).toEqual(play.spent);
+  });
 
   test("a copy that loses its upgrade or changes or drops its column keeps the default and a diagnostic", () => {
     for (const patch of [
