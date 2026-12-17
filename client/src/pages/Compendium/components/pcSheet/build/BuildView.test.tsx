@@ -1297,7 +1297,7 @@ describe("changing saved Custom Lineage answers", () => {
     const held = saved(dark, feat);
     const hidden = { key: featKey, selections: [{ key: "saved", label: tough.name }] };
     const features = [...held.build.features];
-    const catalogStates: PcSheet["catalogStates"] = { [`feature:${feat.id}`]: "current" };
+    const catalogStates: PcSheet["catalogStates"] = { [`feature:${feat.id}`]: "current" as const };
     if (kind === "repeated") {
       const id = "feature-independent" as PcFeature["id"];
       features.push({ ...feat, id, from: undefined });
@@ -1351,7 +1351,7 @@ describe("changing saved Custom Lineage answers", () => {
         ...feature, source: { name: trained.name }, ...(kind === "edited" && { paragraphs: ["My version"], sourceParagraphs: ["Original"] }),
       }),
     } });
-    if (kind !== "typed") sheet.catalogStates = { [`feature:feature-${trained.id}`]: "current" };
+    if (kind !== "typed") sheet.catalogStates = { [`feature:feature-${trained.id}`]: "current" as const };
     const visible = { ...custom, choices: custom.choices.map(choice => choice.kind === "lineage" ? { ...choice, options: [dark] } : choice) };
     renderBuild({ sheet }, options.filter(option => option !== trained).map(option => option === custom ? visible : option));
     await open(user);
@@ -1366,6 +1366,26 @@ describe("changing saved Custom Lineage answers", () => {
     }
     expect(group("Removes")).not.toHaveTextContent("Arcana");
     expect(group("Keeps")).toHaveTextContent("Alert");
+  });
+
+  test("a hidden Skill Expert award lists its prefixed Expertise answer for checking on save", async () => {
+    const user = userEvent.setup();
+    const name = "Skill Expert";
+    const held = saved(dark, {
+      ...award, name, source: { name }, choices: [{ key: "expertise-1", rank: "expertise", selections: [{ key: "skill:stealth", label: "Stealth" }] }],
+    });
+    const hidden = { key: featKey, selections: [{ key: "saved", label: name }] };
+    const sheet = reprojectSheet(held, { build: {
+      ...held.build, species: { ...held.build.species!, choices: [answer("lineage", dark), hidden] },
+      skills: { ...held.build.skills, stealth: { rank: "expertise" } },
+    } });
+    sheet.catalogStates = { [`feature:${award.id}`]: "current" as const };
+    renderBuild({ sheet }, options);
+    await open(user);
+    await user.click(button("Change feat…"));
+    await user.click(screen.getByRole("checkbox", { name: "Lucky" }));
+    expect(group("Checked on save")).toHaveTextContent("Stealth");
+    expect(group("Removes")).not.toHaveTextContent("Stealth");
   });
 
   test("a conflict refreshes the trait picker and never reconstructs a redacted feat link", async () => {

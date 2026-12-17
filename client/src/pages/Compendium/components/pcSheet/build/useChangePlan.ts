@@ -1,7 +1,7 @@
 import { previewVitals } from "./VitalsPreview.js";
 import { useMemo } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import { pcPriorRanks, pcTrainingClaims, pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcPriorRanks, pcTrainingClaims, pcTrainingOwners, pcWithoutLostArmorFormula, withoutFeature } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcSkillOf } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import type { PcChange, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
 import type { PcBuild, PcBuildSave, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -131,11 +131,18 @@ export function useLineageChange(target: LineageTarget, answers: AcquireAnswers)
   const unavailable = !choice || (id !== undefined && !same && !offered)
     || preview.nodes.some(node => node.lines.some(line => line.unavailable));
   const stale = build.species?.catalogId !== optionId || old?.id !== target.featureId;
-  const vitals = previewVitals(sheet, preview, answers);
+
+  // Displacement detaches both typed and redacted awards. Only a catalog state proves the
+  // locked sheet will restore a link and release the unedited copy. Keep the submitted build intact.
+  const displacedHidden = old && old.source.catalogId === undefined && !old.sourceParagraphs
+    && sheet.catalogStates?.[`feature:${old.id}`] !== undefined
+    && preview.build.features.some(feature => feature.id === old.id && !feature.from);
+  const projected = displacedHidden ? pcWithoutLostArmorFormula(build, withoutFeature(preview.build, old.id)) : preview.build;
+  const vitals = previewVitals(sheet, { build: projected, entity: preview.entity }, answers);
 
   // The acquire preview releases displaced features and senses. The server settles their training
   // separately against the other owners, so only show a skill loss when those claims are known.
-  const lostAnswers = old && !preview.build.features.some(feature => feature.id === old.id) && old.choices.length > 0;
+  const lostAnswers = old && !projected.features.some(feature => feature.id === old.id) && old.choices.length > 0;
   const details = (catalog?.useDetails ?? noDetails)(lostAnswers ? heldItems(build).map(item => item.optionId) : []);
   const loading = preview.loading || details.loading;
   const adds = preview.nodes.flatMap(node => node.lines.filter(line => line.state === "add" && line.ticked));
@@ -143,8 +150,8 @@ export function useLineageChange(target: LineageTarget, answers: AcquireAnswers)
   const keeps: string[] = [];
   const pending: string[] = [];
   for (const feature of held) {
-    if (feature.from?.choice === key && feature.source.catalogId === undefined) pending.push(feature.name);
-    else if (preview.build.features.some(next => next.id === feature.id)) keeps.push(feature.name);
+    if (displacedHidden && feature.id === old.id) pending.push(feature.name);
+    else if (projected.features.some(next => next.id === feature.id)) keeps.push(feature.name);
     else removes.push(feature.name);
   }
   for (const sense of entity.senses ?? []) {
@@ -157,13 +164,13 @@ export function useLineageChange(target: LineageTarget, answers: AcquireAnswers)
     const options = new Map(details.options);
     for (const node of preview.nodes) options.set(node.option.id, node.option);
     const was = pcTrainingClaims(build, options, owner => owner.featureId === old.id);
-    const claims = pcTrainingClaims(preview.build, options);
+    const claims = pcTrainingClaims(projected, options);
     const owners = pcTrainingOwners(build);
     const hidden = owners.some(owner => owner.origin.catalogId === undefined && sheet.catalogStates?.[owner.ref]);
     const ranks = pcPriorRanks(owners.map(owner => owner.origin));
-    const after = pcWithoutReleasedTraining(preview.build, was.identities, claims.identities, ranks);
+    const after = pcWithoutReleasedTraining(projected, was.identities, claims.identities, ranks);
     for (const selection of old.choices.flatMap(answer => answer.selections)) {
-      const skill = pcSkillOf(selection.key);
+      const skill = pcSkillOf(selection.key.replace(/^skill:/i, ""));
       if (!skill) continue;
       if (was.incomplete || claims.incomplete || hidden) pending.push(selection.label);
       else if (after.skills[skill]?.rank !== build.skills[skill]?.rank) removes.push(selection.label);
