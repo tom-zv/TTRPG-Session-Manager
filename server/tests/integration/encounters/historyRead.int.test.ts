@@ -119,6 +119,7 @@ test("A hidden source cannot leak through paging or the blocker of a player's ow
   const hit = await apply(id, player.user, damage(1, 2));
   const own = (await page(player.token)).entries[0];
   expect(own).toMatchObject({ actorUserId: player.user.id, correction: { ok: true, preview: { kind: "undo" } } });
+  expect(own.affected).toEqual([{ instanceId: 1, name: "Guard" }]);
   await controllers([]);
   expect((await page(player.token)).entries[0].correction).toEqual({ ok: false, reason: "unavailable" });
   await controllers([player.user.id]);
@@ -151,6 +152,9 @@ test("A mixed action keeps the strictest visibility after removal and never publ
   const secret = await act(damage(1, 1), hidden(1, true), hidden(1, false));
   const read = async () => (await page(player.token)).entries;
   expect((await read()).find(row => row.operationId === exact.operationId)?.summary).toContain("7");
+  await act(hidden(1, true));
+  expect((await read()).some(row => row.operationId === exact.operationId)).toBe(false);
+  await act(hidden(1, false));
   await act(visibility("hidden"));
   expect((await read()).find(row => row.operationId === exact.operationId)?.summary).not.toMatch(/\d/);
   await act(visibility("exact"));

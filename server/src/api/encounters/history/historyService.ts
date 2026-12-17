@@ -2,6 +2,7 @@ import type {
   EncounterHistory, HistoryCursor, HistoryEntry, HistorySummary, RewindPreview,
 } from "shared/DTO/encounterHistory.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
+import { isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { hpDisplayFor, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
 import { corePool, withTransaction } from "src/db.js";
 import { HttpError, NotFoundError } from "src/api/HttpErrors.js";
@@ -110,11 +111,21 @@ function summaries(context: ReversalContext) {
     });
     const summary = describe(action, viewer.isGm, exact);
     if (!summary) continue;
+    // A controller observed solely to authorize a hit is not a recipient.
+    const affected = new Set<number>();
+    for (const event of action.appliedEvents) {
+      if (isEntityEvent(event)) affected.add(event.values.targetId);
+      if (event.type === "removeEntity") affected.add(event.values.instanceId);
+    }
+    for (const change of action.changes) {
+      if (change.scope === "entity") affected.add(change.instanceId);
+    }
     const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
     visible.set(operationId, {
       operationId, version, round, createdAt, actorUserId, source, isEffective, summary,
       reversal: action.reversal?.kind ?? null,
-      affected: action.participants.map(({ instanceId, publicName }) => ({ instanceId, name: publicName })),
+      affected: action.participants.filter(row => affected.has(row.instanceId))
+        .map(({ instanceId, publicName }) => ({ instanceId, name: publicName })),
     });
   }
   return visible;
