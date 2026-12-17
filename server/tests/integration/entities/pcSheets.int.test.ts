@@ -8,12 +8,13 @@ import type { PcCatalogCreateInput, PcCatalogMetadata, PcCatalogOptionDetail, Pc
 import type { PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureId, PcPoolDefinition, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import campaignService from 'src/api/campaigns/campaignService.js';
 import { setPcAuthorityReader } from 'src/api/pcSheets/pcSheetAccess.js';
+import { storePcBuild, storePcPlay } from 'src/api/pcSheets/pcSheetModel.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { calculatePcSheet } from 'shared/domain/encounters/dnd5e/pcSheet.js';
 import { PC_ARMOR_FORMULAS } from 'shared/domain/encounters/dnd5e/pcVitals.js';
 import { pcBuildOrigin, resolveAcquirePlan, withoutPcBackgroundCustom } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { pcSpellMarks } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
-import { dnd5ePool } from 'src/db.js';
+import { dnd5ePool, withTransaction } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
@@ -503,6 +504,48 @@ describe('custom rules text on a catalog feature', () => {
 });
 
 describe('play commands', () => {
+  test('a hidden recovery keeps the granting die on reads and stale answers, and only a controller can spend it', async () => {
+    const { owner, other, read, command, id, elsewhere } = await setup();
+    const initial = await read();
+    const poolId = 'focus' as PcPoolDefinition['id'];
+    const allowanceId = 'use' as PcPoolDefinition['id'];
+    const grant = await catalogOption('classFeature', 'Recovery', { hidden: true });
+    const borrower = await catalogOption('classFeature', 'Other technique', { hidden: true });
+    const feature = (name: string, catalogId: number, die: string): PcFeature => ({
+      id: `feature-${catalogId}` as PcFeatureId, name, category: 'class', classId: WIZARD, poolIds: [allowanceId],
+      source: { name, catalogId, applied: [`effect.dice=${die}`] }, choices: [], paragraphs: [],
+    });
+    // Both links disappear for this viewer. Only the second feature grants the allowance.
+    const provider = feature('Recovery', grant, '1d10');
+    await withTransaction(dnd5ePool, async db => {
+      await storePcBuild(db, id, {
+        ...wizard(initial.build), features: [feature('Other technique', borrower, '1d4'), provider],
+        pools: [
+          { id: poolId, label: 'Focus', source: { name: 'Wizard' }, capacity: 0, scaling: { classId: WIZARD, kind: 'fixed', amount: 3 },
+            recovery: [{ kind: 'optional', on: 'initiative', allowance: 'recovery', healsLevelPlusDie: true }] },
+          { id: allowanceId, resourceKey: 'recovery', label: 'Recovery', source: provider.source, capacity: 0,
+            scaling: { classId: WIZARD, kind: 'fixed', amount: 1 }, recovery: [{ kind: 'all', on: 'long' }] },
+        ],
+      }, 1);
+      await storePcPlay(db, id, { ...initial.play, spent: { [poolId]: 2 }, offers: [{ poolId, allowanceId, restores: 2 }] },
+        { play: 1, carry: 0 });
+    });
+    const offered = await read();
+    expect(JSON.stringify(offered.build)).not.toContain('"catalogId"');
+    expect(offered.calculated.offers).toMatchObject([{ allowanceId, restores: 2, healing: { level: 3, die: { count: 1, faces: 10 } } }]);
+    const answer = { kind: 'answerRecovery', allowanceId, accept: true, expected: offered.revisions };
+    await command(other.token, answer).expect(404);
+    await command(owner.token, answer, elsewhere.id).expect(404);
+    const stale = await command(owner.token, { ...answer, expected: { ...offered.revisions, build: 0 } }).expect(409);
+    expect(stale.body).toMatchObject({ reason: 'stale', domain: 'build', sheet: offered });
+    expect(await read()).toEqual(offered);
+    await command(owner.token, answer).expect(200);
+    const accepted = await read();
+    expect(accepted.play.spent).toEqual({ [allowanceId]: 1 });
+    expect(accepted.calculated.offers).toEqual([]);
+    expect(accepted.revisions.play).toBe(offered.revisions.play + 1);
+  });
+
   test('pools spend to zero, refuse overuse and recover through short and long rests', async () => {
     const { owner, gm, read, saveBuild, command } = await setup();
     await saveBuild(gm.token, { expectedRevision: 0, build: wizard((await read()).build) }).expect(200);

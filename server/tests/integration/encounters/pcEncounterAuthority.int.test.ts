@@ -17,7 +17,7 @@ import encounterService from "src/api/encounters/encounterService.js";
 import { setPcAuthorityReader } from "src/api/pcSheets/pcSheetAccess.js";
 import { setPcSheetListeners, type PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import { projectPcAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
-import { readPcCurrentHp, readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
+import { readPcCurrentHp, readPcSheetRow, storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import combatEventsModel from "src/api/encounters/stats/combatEventsModel.js";
 import { corePool, dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
@@ -155,31 +155,45 @@ test("legacy authority reads and recovers the earliest current running copy and 
   expect((await f.read()).vitals.currentHp).toBe(10);
 });
 
-async function monkAtTwoFocus() {
+async function stagedMonk() {
   const f = await fixture();
   const initial = await f.read();
   const monk = "monk" as PcClassId;
   const focus = "focus" as PcManualPoolId;
   const uses = "uses" as PcManualPoolId;
+  const allowanceId = "metabolism" as PcManualPoolId;
   const source = { name: "Monk" };
-  await asToken(f.http.put(f.path(f.home.id, "/build")), f.gm.token).send({ expectedRevision: 0, build: {
+  // Seed the acquired build directly. Resource keys belong to the server.
+  await withTransaction(dnd5ePool, db => storePcBuild(db, f.entityId, {
     ...initial.build, startingClassId: monk,
     levels: Array.from({ length: 15 }, (_, i) => ({ level: i + 1, classId: monk, spells: [] })),
     classes: [{ id: monk, origin: source, level: 15, hitDie: 8 }],
     pools: [
       { id: focus, label: "Focus", source, capacity: 0, scaling: { kind: "formula", by: "classLevel", factor: 1, classId: monk },
-        recovery: [{ on: "initiative", kind: "floor", amount: 4, fromLevel: 15 }] },
+        recovery: [
+          { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 },
+          { on: "initiative", kind: "optional", allowance: "uncanny-metabolism", healsLevelPlusDie: true },
+        ] },
+      { id: allowanceId, label: "Uncanny Metabolism", source, capacity: 0, resourceKey: "uncanny-metabolism",
+        scaling: { kind: "fixed", amount: 1, classId: monk }, recovery: [{ on: "long", kind: "all" }] },
       { id: uses, label: "Uses", source, capacity: 0, scaling: { kind: "formula", by: "characterLevel", factor: 0, ability: "int" },
         recovery: [{ on: "initiative", kind: "fixed", amount: 1 }] },
     ],
-  } }).expect(200);
+  }, 1));
   const spend = async (poolId: PcManualPoolId, amount: number) =>
     f.command({ kind: "spendPool", poolId, amount, expected: (await f.read()).revisions }).expect(200);
-  await spend(focus, 13);
-  await spend(uses, 3);
+  const answer = (sheet: PcSheet, accept: boolean) =>
+    f.command({ kind: "answerRecovery", allowanceId, accept, expected: sheet.revisions });
   const board = await f.board("Crossing");
   await board.apply(addEntity(f.entityId));
-  return { ...f, board, spend, focus };
+  return { ...f, newBoard: f.board, board, spend, focus, uses, allowanceId, answer };
+}
+
+async function monkAtTwoFocus() {
+  const f = await stagedMonk();
+  await f.spend(f.focus, 13);
+  await f.spend(f.uses, 3);
+  return f;
 }
 
 test("GM start persists recovery once without changing carry, including after a reset but never on a running add", async () => {
@@ -199,18 +213,111 @@ test("GM start persists recovery once without changing carry, including after a 
   }
   const active = await f.read();
   expect(active.calculated.pools.find(pool => pool.id === f.focus)?.current).toBe(4);
+  expect(active.play.offers).toEqual([{ poolId: f.focus, allowanceId: f.allowanceId, restores: 11 }]);
   expect(active.vitals.currentHp).toBe(20);
   expect(await f.persistent()).toMatchObject({
     binding: { encounterId: board.id, instanceId: 0 }, playRevision: before.playRevision + 1,
     carryRevision: before.carryRevision, play: { spent: { focus: 11, uses: 2 } },
   });
   await f.spend(f.focus, 3);
-  await board.apply(removeEntity(0), addEntity(f.entityId));
-  expect((await f.read()).play.spent).toEqual({ focus: 14, uses: 2 });
+  await board.apply(removeEntity(0));
+  expect((await f.read()).play.offers).toEqual([]);
+  await board.apply(addEntity(f.entityId));
+  expect((await f.read()).play).toMatchObject({ spent: { focus: 14, uses: 2 }, offers: [] });
   await board.apply(reset);
   expect((await f.read()).play.spent).toEqual({ focus: 14, uses: 2 });
   await board.apply(start);
-  expect((await f.read()).play.spent).toEqual({ focus: 11, uses: 1 });
+  expect((await f.read()).play).toMatchObject({ spent: { focus: 11, uses: 1 }, offers: active.play.offers });
+});
+
+test("a full Focus offer follows retained setup HP and refreshed carry, even on the first play write", async () => {
+  const f = await stagedMonk();
+  expect((await f.persistent()).play).toBeNull();
+  await f.board.apply(hp(7), start);
+  const first = await f.read();
+  expect(first.vitals.currentHp).toBe(7);
+  expect(first.calculated.offers).toMatchObject([{ allowanceId: f.allowanceId, restores: 0, healing: { level: 15 } }]);
+  expect(await f.persistent()).toMatchObject({ playRevision: 1, carryRevision: 0, play: { spent: {}, offers: first.play.offers } });
+
+  await f.board.apply(reset);
+  const setup = await f.read();
+  expect(setup.vitals.currentHp).toBe(20);
+  expect(setup.play.offers).toEqual([]);
+  await f.command({ kind: "setHp", hp: 12, expected: setup.revisions }).expect(200);
+  await f.board.apply(start);
+  const refreshed = await f.read();
+  expect(refreshed.vitals.currentHp).toBe(12);
+  expect(refreshed.calculated.offers).toEqual(first.calculated.offers);
+  await f.answer(first, true).expect(409);
+  expect(await f.read()).toEqual(refreshed);
+  await f.answer(refreshed, true).expect(200);
+  expect(await f.read()).toMatchObject({ vitals: { currentHp: 12 }, play: { spent: { metabolism: 1 }, offers: [] } });
+  await f.board.apply(reset, start);
+  expect((await f.read()).calculated.offers).toEqual([]);
+});
+
+test("Start includes campaign equipment when only the long-rest allowance uses an ability score", async () => {
+  const f = await stagedMonk();
+  const { build } = await f.read();
+  build.pools = build.pools.filter(pool => pool.id !== f.uses);
+  const allowance = build.pools.find(pool => pool.id === f.allowanceId)!;
+  allowance.scaling = { classId: build.startingClassId, kind: "formula", by: "classLevel", factor: 0, ability: "wis" };
+  await withTransaction(dnd5ePool, db => storePcBuild(db, f.entityId, build, 2));
+  const { item } = (await asToken(f.http.post(`/api/dnd5e/items?campaignId=${f.home.id}`), f.gm.token).send({
+    placement: { campaignIds: [f.home.id], hidden: false }, name: "Charm", source: "HB", category: "wondrous item",
+    rarity: "uncommon", requiresAttunement: false, aliases: [],
+    details: { effects: [{ kind: "abilityScore", ability: "wis", mode: "set", value: 12 }] },
+  }).expect(201)).body as { item: { id: number } };
+  await asToken(f.http.put(`/api/dnd5e/entities/${f.entityId}/inventory?campaignId=${f.home.id}`), f.owner.token)
+    .send({ items: [{ name: "Charm", itemId: item.id, quantity: 1, equipped: true }] }).expect(200);
+  await f.board.apply(hp(7), start);
+  expect((await f.read()).calculated.offers).toMatchObject([{ allowanceId: f.allowanceId, restores: 0 }]);
+});
+
+test("declining keeps the allowance and a later acceptance recovers only the uses missing at Start", async () => {
+  const f = await monkAtTwoFocus();
+  await f.board.apply(start);
+  const offered = await f.read();
+  await asToken(f.http.post(f.path(f.home.id, "/commands")), f.gm.token)
+    .send({ kind: "answerRecovery", allowanceId: f.allowanceId, accept: false, expected: offered.revisions }).expect(200);
+  const declined = await f.read();
+  expect(declined.play.spent).toEqual(offered.play.spent);
+  expect(declined.play.offers).toEqual([]);
+  await f.board.apply(reset, start);
+  const fresh = await f.read();
+  expect(fresh.calculated.offers).toMatchObject([{ restores: 11 }]);
+  await f.spend(f.focus, 1);
+  const later = await f.read();
+  await f.answer(later, true).expect(200);
+  const accepted = await f.read();
+  expect(accepted.play.spent).toEqual({ focus: 1, uses: 1, metabolism: 1 });
+  expect(accepted.calculated.offers).toEqual([]);
+  await f.answer(later, true).expect(409);
+  await f.answer(accepted, true).expect(409);
+  expect(await f.read()).toEqual(accepted);
+});
+
+test("a secondary Start leaves the offer alone, replacement and End release it", async () => {
+  const f = await monkAtTwoFocus();
+  await f.board.apply(start);
+  const first = await f.read();
+  expect(first.calculated.offers).toHaveLength(1);
+  const secondary = await f.newBoard("Secondary", f.away.id);
+  await secondary.apply(addEntity(f.entityId), start);
+  expect(await f.read()).toEqual(first);
+  const next = await f.newBoard("Next");
+  const { entity } = (await asToken(f.http.post("/api/dnd5e/entities"), f.gm.token)
+    .send({ data: { name: "Azra", role: "pc", hp: 18 }, placement: { campaignIds: null, hidden: false } }).expect(201))
+    .body as { entity: DnD5eEntityDetails };
+  await next.apply(addEntity(entity.templateId), start);
+  expect((await f.read()).play.offers).toEqual([]);
+  await next.apply(reset, addEntity(f.entityId), start);
+  expect((await f.read()).calculated.offers).toHaveLength(1);
+  await next.apply(end);
+  const ended = await f.read();
+  expect(ended.play.offers).toEqual([]);
+  await f.answer(ended, true).expect(409);
+  expect(await f.read()).toEqual(ended);
 });
 
 test("a failed binding rolls back recovered uses and a retry claims the original balance", async () => {
