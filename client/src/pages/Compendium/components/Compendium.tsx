@@ -2,7 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { GiBookshelf, GiDragonHead, GiScrollUnfurled, GiSpellBook, GiSwapBag } from "react-icons/gi";
+import { GiSparkles, GiBookshelf, GiDragonHead, GiScrollUnfurled, GiSpellBook, GiSwapBag } from "react-icons/gi";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useMediaQuery } from "src/hooks/useMediaQuery.js";
@@ -14,6 +14,7 @@ import { forgetOtherPcCatalogScopes } from "../api/query/usePcCatalog.js";
 import { forgetOtherSpellScopes } from "../api/query/spellCache.js";
 import { forgetOtherEntityCatalogs } from "../api/query/useEntityCatalogQueries.js";
 import { ENTITY_KEYS } from "src/pages/EncounterManager/api/dnd5e/entities/query/keys.js";
+import { EFFECT_KEYS } from "../api/query/useEffectQueries.js";
 import { ITEM_KEYS, type ItemViewer } from "../api/query/itemKeys.js";
 import { ReferenceVisit, type ReferenceVisitKey } from "../hooks/ReferenceVisit.js";
 import { leaveThrough, useCompendiumUrl, type CompendiumSection, type LeaveGuard } from "../hooks/useCompendiumUrl.js";
@@ -22,6 +23,7 @@ import { BrowserActiveContext, BrowserDetailSlot, NARROW_BROWSER_QUERY } from ".
 import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitch.js";
 import { LibraryDialog } from "./library/LibraryDialog.js";
 import { EntityBrowser } from "./entities/EntityBrowser.js";
+import { EffectBrowser } from "./effects/EffectBrowser.js";
 import { ItemBrowser } from "./items/ItemBrowser.js";
 import { PlayerEntities } from "./entities/PlayerEntities.js";
 import { OptionsSection } from "./pcSheet/host/OptionsSection.js";
@@ -34,6 +36,7 @@ const MODES: readonly CompendiumMode[] = [
   { value: "entities", label: "Entities", hint: "Characters, NPCs and creatures", icon: GiDragonHead, panelId: "compendium-entities-panel" },
   { value: "items", label: "Items", hint: "Equipment, magic items and homebrew", icon: GiSwapBag, panelId: "compendium-items-panel" },
   { value: "options", label: "Options", hint: "Classes, origins and features", icon: GiScrollUnfurled, panelId: "compendium-options-panel" },
+  { value: "effects", label: "Effects", hint: "Ongoing effects and conditions", icon: GiSparkles, panelId: "compendium-effects-panel" },
 ];
 
 const COMPENDIUM_PATH = "/compendium";
@@ -72,6 +75,7 @@ export const Compendium: React.FC = () => {
     select("entities", null);
     select("items", null);
     select("options", null);
+    select("effects", null);
   });
   const entitiesActive = isActive && section === "entities";
   const visits = useSectionVisits(isActive ? section : null, viewer !== null && !viewer.isGm);
@@ -83,6 +87,7 @@ export const Compendium: React.FC = () => {
   const [spellsReader, setSpellsReader] = useState<HTMLDivElement | null>(null);
   const [entitiesReader, setEntitiesReader] = useState<HTMLDivElement | null>(null);
   const [itemsReader, setItemsReader] = useState<HTMLDivElement | null>(null);
+  const [effectsReader, setEffectsReader] = useState<HTMLDivElement | null>(null);
   const [optionsReader, setOptionsReader] = useState<HTMLDivElement | null>(null);
 
   const switchSection = (next: CompendiumSection) => {
@@ -122,6 +127,13 @@ export const Compendium: React.FC = () => {
         label: "Switch to Options",
         section: "view",
         action: () => { switchSection("options"); },
+      },
+      {
+        id: "compendium-effects",
+        bindings: [{ key: "5" }],
+        label: "Switch to Effects",
+        section: "view",
+        action: () => { switchSection("effects"); },
       },
       ...(viewer?.isGm
         ? [
@@ -292,6 +304,30 @@ export const Compendium: React.FC = () => {
                 </BrowserActiveContext.Provider>
               )}
             </section>
+            <section
+              id="compendium-effects-panel"
+              role="tabpanel"
+              aria-labelledby="compendium-effects-panel-label"
+              className={styles.panel}
+              hidden={section !== "effects"}
+            >
+              {isActive && section === "effects" && (
+                <BrowserActiveContext.Provider value={true}>
+                  <BrowserDetailSlot.Provider value={isNarrow ? null : effectsReader}>
+                    {authLoading || !viewer ? (
+                      <p className={browserStyles.status}>Loading…</p>
+                    ) : (
+                      <EffectBrowser
+                        key={ITEM_KEYS.scopeSegment(viewer)}
+                        viewer={viewer}
+                        selectedId={selection.effects}
+                        onSelect={id => select("effects", id)}
+                      />
+                    )}
+                  </BrowserDetailSlot.Provider>
+                </BrowserActiveContext.Provider>
+              )}
+            </section>
           </div>
         </Panel>
         {!isNarrow && (
@@ -301,6 +337,7 @@ export const Compendium: React.FC = () => {
               <div ref={setSpellsReader} className={styles.reader} hidden={section !== "spells"} />
               <div ref={setEntitiesReader} className={styles.reader} hidden={section !== "entities"} />
               <div ref={setItemsReader} className={styles.reader} hidden={section !== "items"} />
+              <div ref={setEffectsReader} className={styles.reader} hidden={section !== "effects"} />
               <div ref={setOptionsReader} className={styles.reader} hidden={section !== "options"} />
             </Panel>
           </>
@@ -310,7 +347,7 @@ export const Compendium: React.FC = () => {
   );
 };
 
-const initialVisits = { spells: 0, entities: 0, items: 0, options: 0 } as const;
+const initialVisits = { spells: 0, entities: 0, items: 0, options: 0, effects: 0 } as const;
 
 /** Give each player tab visit a fresh key in the render that shows it. Tabs share the spell index. */
 function useSectionVisits(shown: CompendiumSection | null, counts: boolean): Readonly<Record<CompendiumSection, ReferenceVisitKey>> {
@@ -327,7 +364,7 @@ function useSectionVisits(shown: CompendiumSection | null, counts: boolean): Rea
   if (!counts) return initialVisits;
   // The query client can outlive this Compendium when the player signs out and back in.
   const key = (tab: CompendiumSection): ReferenceVisitKey => visits[tab] ? `${instance}:${visits[tab]}` : 0;
-  return { spells: key("spells"), entities: key("entities"), items: key("items"), options: key("options") };
+  return { spells: key("spells"), entities: key("entities"), items: key("items"), options: key("options"), effects: key("effects") };
 }
 
 /**
@@ -362,6 +399,10 @@ function useViewerScope(viewer: ItemViewer | null, clearSelection: () => void) {
       queryKey: INVENTORY_KEYS.all,
       predicate: query => query.queryKey[INVENTORY_KEYS.all.length] !== segment
         || INVENTORY_KEYS.campaignOf(query.queryKey) !== campaignId,
+    });
+    queryClient.removeQueries({
+      queryKey: EFFECT_KEYS.all,
+      predicate: query => query.queryKey[EFFECT_KEYS.all.length] !== ITEM_KEYS.scopeSegment({ userId, isGm, campaignId }),
     });
     forgetOtherViewers(queryClient, { userId, isGm, campaignId });
     forgetOtherPcCatalogScopes(queryClient, { userId, isGm, campaignId });

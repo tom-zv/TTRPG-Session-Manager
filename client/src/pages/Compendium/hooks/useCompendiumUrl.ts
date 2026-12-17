@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useNavigationType, useSearchParams, type Navi
 import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { PC_SHEET_TABS, type PcSheetTab, type PcSheetTabChange } from "../components/pcSheet/adapter.js";
 
-export type CompendiumSection = "spells" | "entities" | "items" | "options";
+export type CompendiumSection = "spells" | "entities" | "items" | "options" | "effects";
 export type PlayerEntitiesView = "mine" | "browse";
 
 /**
@@ -32,16 +32,16 @@ const SECTION_PARAM = "section";
 const EDIT_PARAM = "edit";
 const FROM_PARAM = "from";
 const NEW_RECORD = "new";
-const ID_PARAMS: Record<CompendiumSection, string> = { spells: "spell", entities: "entity", items: "item", options: "option" };
+const ID_PARAMS: Record<CompendiumSection, string> = { spells: "spell", entities: "entity", items: "item", options: "option", effects: "effect" };
 const OWNED_PARAMS = [SECTION_PARAM, ...Object.values(ID_PARAMS), EDIT_PARAM, FROM_PARAM, "tab", "feature", "view"];
-const SECTIONS: readonly string[] = ["spells", "entities", "items", "options"];
+const SECTIONS: readonly string[] = ["spells", "entities", "items", "options", "effects"];
 
 const INITIAL_STATE: CompendiumState = {
   section: "spells",
   sheet: {},
   playerView: "mine",
-  selection: { spells: null, entities: null, items: null, options: null },
-  edits: { entities: null, items: null, spells: null, options: null },
+  selection: { spells: null, entities: null, items: null, options: null, effects: null },
+  edits: { entities: null, items: null, spells: null, options: null, effects: null },
   held: null,
 };
 
@@ -80,6 +80,8 @@ function readLocation(params: URLSearchParams): CompendiumLocation | null {
   if (item) return item;
   const option = readRecord(params, "options");
   if (option) return option;
+  const effect = parseId(params.get(ID_PARAMS.effects));
+  if (effect !== null) return { section: "effects", id: effect };
   const section = params.get(SECTION_PARAM);
   if (section !== null && SECTIONS.includes(section)) {
     return { section: section as CompendiumSection, id: null, view: section === "entities" ? view : undefined };

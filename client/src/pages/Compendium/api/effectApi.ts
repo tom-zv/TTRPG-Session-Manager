@@ -1,0 +1,34 @@
+import type {
+  EffectCampaignsInput, EffectDuplicateInput, EffectEditInput, EffectRevision,
+  EffectShareInput, EffectVisibilityInput, LibraryEffect,
+} from "shared/DTO/effects/library.js";
+import type { EffectPreset } from "shared/DTO/effects/types.js";
+import { inCampaign, requestJson } from "src/api/request.js";
+import { writeFailure } from "src/api/writeFailure.js";
+
+const base = "/api/dnd5e/effects";
+
+export const listEffects = (campaignId: number | null, signal: AbortSignal) =>
+  requestJson<LibraryEffect[]>(inCampaign(base, campaignId), "Could not load effects.", { signal });
+
+export const readEffect = (campaignId: number | null, id: number, signal: AbortSignal) =>
+  requestJson<LibraryEffect>(inCampaign(`${base}/${id}`, campaignId), "Could not load effect.", { signal });
+
+export type EffectWrite =
+  | { action: "create"; input: EffectPreset }
+  | { action: "edit"; id: number; input: EffectEditInput }
+  | { action: "duplicate"; id: number; input: EffectDuplicateInput }
+  | { action: "share"; id: number; input: EffectShareInput }
+  | { action: "visibility"; id: number; input: EffectVisibilityInput }
+  | { action: "campaigns"; id: number; input: EffectCampaignsInput }
+  | { action: "delete" | "reset"; id: number; input: EffectRevision };
+
+export function writeEffect(campaignId: number | null, command: EffectWrite) {
+  const { action, input } = command;
+  const path = action === "create" ? base
+    : action === "edit" || action === "delete" ? `${base}/${command.id}` : `${base}/${command.id}/${action}`;
+  const method = action === "delete" ? "DELETE"
+    : action === "create" || action === "duplicate" || action === "reset" ? "POST" : "PUT";
+  return requestJson<LibraryEffect | null | undefined>(inCampaign(path, campaignId), "Could not save effect.",
+    { method, body: JSON.stringify(input) }, writeFailure);
+}

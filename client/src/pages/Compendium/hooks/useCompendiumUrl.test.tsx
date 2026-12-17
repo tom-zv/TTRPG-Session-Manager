@@ -247,3 +247,14 @@ describe("E24: a declined leave puts the browser history back as it was", () => 
     await traverse(-1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(2));
   });
 });
+
+test("an installed effect link follows history and switching sections removes only owned parameters", async () => {
+  const { result } = renderGuarded(leave => leave());
+  await act(async () => result.current.navigate("/compendium?keep=1&effect=42"));
+  expect(result.current.url.selection.effects).toBe(42);
+  act(() => result.current.url.showSection("items"));
+  expect(result.current.address).toBe("/compendium?keep=1&section=items");
+  await act(async () => result.current.navigate(-1));
+  expect(result.current.url.section).toBe("effects");
+  expect(result.current.address).toBe("/compendium?keep=1&effect=42");
+});

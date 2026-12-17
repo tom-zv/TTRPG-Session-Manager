@@ -62,6 +62,7 @@ beforeEach(() => {
   installMatchMedia(1280);
   server.use(
     http.get("/api/dnd5e/spells", () => json({ spells: SPELLS })),
+    http.get("/api/dnd5e/effects", () => json([])),
     http.get("/api/dnd5e/pc-options", () => json({ rows: [], total: 0, offset: 0, limit: 25 })),
     http.get("/api/dnd5e/spells/:id", ({ params }) => {
       const spell = SPELLS.find(candidate => candidate.id === Number(params.id));
@@ -169,13 +170,17 @@ describe("Compendium mode switch", () => {
     expect(sectionTab("Options")).toHaveAttribute("aria-selected", "true");
     expect(currentUrl()).toBe("/compendium?section=options");
 
+    await user.keyboard("{ArrowRight}");
+    expect(sectionTab("Effects")).toHaveFocus();
+    expect(currentUrl()).toBe("/compendium?section=effects");
+
     // Wraps around, and Home/End jump to the ends.
     await user.keyboard("{ArrowRight}");
     expect(sectionTab("Spells")).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowLeft}");
-    expect(sectionTab("Options")).toHaveAttribute("aria-selected", "true");
+    expect(sectionTab("Effects")).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{End}");
-    expect(sectionTab("Options")).toHaveAttribute("aria-selected", "true");
+    expect(sectionTab("Effects")).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{Home}");
     expect(sectionTab("Spells")).toHaveFocus();
     await waitFor(() => expect(currentUrl()).toBe("/compendium?spell=7"));

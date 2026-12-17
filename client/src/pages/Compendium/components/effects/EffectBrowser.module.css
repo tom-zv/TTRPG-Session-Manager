@@ -1,0 +1,62 @@
+.modes {
+  container-type: inline-size;
+}
+
+@container (width < 35rem) {
+  .modes [role="tab"] {
+    padding-inline: 0;
+  }
+
+  .modes svg {
+    display: none;
+  }
+
+  .modes [role="tab"] span {
+    font-size: var(--fs-sm);
+  }
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  padding: 0.75rem;
+}
+
+.filters input {
+  grid-column: 1 / -1;
+}
+
+.filters input,
+.filters select,
+.reader select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-h-lg);
+  padding-inline: 0.5rem;
+  border: 1px solid var(--border-color);
+  border-radius: 0.4rem;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.35rem;
+  background: var(--bg-tertiary);
+  color: var(--accent-primary);
+  font-size: var(--fs-sm);
+}
+
+.reader {
+  display: grid;
+  gap: 0.75rem;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.reader h3 {
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-color);
+}

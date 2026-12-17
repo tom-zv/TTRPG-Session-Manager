@@ -1,6 +1,7 @@
 import React, { useRef } from "react";
 import type { IconType } from "react-icons";
 import type { CompendiumSection } from "../hooks/useCompendiumUrl.js";
+import effectStyles from "./effects/EffectBrowser.module.css";
 import styles from "./CompendiumModeSwitch.module.css";
 
 export type CompendiumMode = {
@@ -43,7 +44,7 @@ export const CompendiumModeSwitch: React.FC<CompendiumModeSwitchProps> = ({ mode
 
   return (
     <div
-      className={styles.switch}
+      className={`${styles.switch} ${effectStyles.modes}`}
       role="tablist"
       aria-label="Compendium sections"
       style={{ "--mode-count": modes.length, "--mode-index": activeIndex } as React.CSSProperties}
