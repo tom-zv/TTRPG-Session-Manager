@@ -54,7 +54,8 @@ test("Undo, removal and replacement of a recovery rule retire offers without era
     expect(calculatePcSheet(entity, changed, play).offers).toEqual([]);
     expect(reconcilePcPlayState(changed, play)).toEqual({ ...play, offers: [] });
   }
-  for (const offers of [[offer, offer], [{ ...offer, restores: -1 }], [{ ...offer, restores: 0.5 }], [{ ...offer, restores: 0 }]]) {
+  for (const offers of [[offer, offer], [{ ...offer, restores: -1 }], [{ ...offer, restores: 0.5 }], [{ ...offer, restores: 0 }],
+    [{ ...offer, accept: true }]]) {
     expect(calculatePcSheet(entity, build, { ...play, offers }).offers).toEqual([]);
   }
 });

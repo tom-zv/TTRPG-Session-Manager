@@ -43,12 +43,12 @@ function amount({ rule, level }: Recovery, used: number) {
 }
 
 /** The same automatic recovery precedes optional uses in the sheet preview and in a completed rest. */
-export function restRecovery(pool: PcPoolView, kind: PcRestKind) {
+export function restRecovery(pool: PcPoolView, kind: PcRestKind, used = pool.spent) {
   type RestRule = Extract<PcRecoveryRule, { on: PcRestKind; kind: "all" | "choice" | "fixed" }>;
   const rules = pool.recovery.filter((rule): rule is RestRule => rule.on === kind && rule.kind !== "optional");
   const full = rules.some(rule => rule.kind === "all");
   const fixed = rules.find(rule => rule.kind === "fixed" && !rule.condition);
-  const regain = full ? pool.spent : fixed?.kind === "fixed" ? Math.min(fixed.amount, pool.spent) : 0;
+  const regain = full ? used : fixed?.kind === "fixed" ? Math.min(fixed.amount, used) : 0;
   return { rules, full, regain };
 }
 
@@ -94,7 +94,7 @@ export function retainedOffers(build: RecoveryBuild, play: PcPlayState) {
   const offers = play.offers;
   return offers.flatMap(offer => {
     const recovery = rules.get(offer?.allowanceId);
-    return recovery && recovery.pool.id === offer.poolId && isPcInteger(offer.restores)
+    return recovery && recovery.pool.id === offer.poolId && Object.keys(offer).length === 3 && isPcInteger(offer.restores)
       && (offer.restores > 0 || recovery.rule.healsLevelPlusDie)
       && amount(recovery, offer.restores) === offer.restores
       && offers.filter(other => other?.allowanceId === offer.allowanceId).length === 1
@@ -108,7 +108,8 @@ export function recoveryOfferViews(build: PcBuild, play: PcPlayState, pools: PcP
     const { pool, allowance, rule, level } = recovery;
     const use = pools.find(entry => entry.id === allowanceId);
     if (use?.capacity !== 1 || !use.current) return [];
-    const feature = build.features.find(entry => entry.classId === allowance.scaling?.classId && entry.poolIds?.includes(allowanceId));
+    const feature = build.features.find(entry => entry.classId === allowance.scaling?.classId
+      && entry.source.catalogId === allowance.source.catalogId && entry.poolIds?.includes(allowanceId));
     const healing = rule.healsLevelPlusDie && { level, die: feature && pcFeatureDice(feature, build.classes) };
     return [{ poolId, allowanceId, restores, poolLabel: pool.label, allowanceLabel: allowance.label, ...(healing && { healing }) }];
   });

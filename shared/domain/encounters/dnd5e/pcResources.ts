@@ -301,9 +301,9 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   }
   const dawn = benefits.kind === "long" && benefits.dawn === true;
   for (const pool of pools) {
-    const { rules, full, regain: automatic } = restRecovery(pool, benefits.kind);
     const choice = choices.get(pool.id);
     const count = pcPoolUsed(spent, pool);
+    const { rules, full, regain: automatic } = restRecovery(pool, benefits.kind, count);
     let regain = automatic;
     if (choice) {
       const eligible = !full && rules.some(rule => {

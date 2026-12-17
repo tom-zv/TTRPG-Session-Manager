@@ -44,6 +44,20 @@ test("Perfect Focus tops up to four only from Monk 15 and preserves other spends
   expect(recoverPcInitiative({ classes, pools }, start, scores)).toBe(start);
 });
 
+test("an offer caps a saved overspend at the equipped capacity and uses only the granting class", () => {
+  const target = pool({ on: "initiative", kind: "optional", allowance: "restore" });
+  target.scaling = { kind: "formula", by: "classLevel", classId: monk.id, factor: 0, ability: "wis" };
+  const allowance: PcPoolDefinition = {
+    id: "use" as PcManualPoolId, resourceKey: "restore", label: "Restore", source: monk.origin,
+    capacity: 0, scaling: { classId: monk.id, kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
+  };
+  const offers = recoveryOffers({ classes: [monk], pools: [target, allowance] }, spent(9), scores, { currentHp: 20, maxHp: 20 }, [{
+    name: "Crown", rowId: "crown", quantity: 1, equipped: true,
+    rules: { effects: [{ kind: "abilityScore", ability: "wis", mode: "bonus", value: 2 }] },
+  }]);
+  expect(offers).toEqual([{ poolId: id, allowanceId: allowance.id, restores: 4 }]);
+});
+
 test("empty-only recovery leaves a single use alone, and fixed and floor recovery respect capacity", () => {
   const fixed = pool({ on: "initiative", kind: "fixed", amount: 4, whenEmpty: true });
   const classes = [monk];
