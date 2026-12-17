@@ -1,0 +1,171 @@
+import { expect, test } from "vitest";
+import { localEffectCandidate, type EffectChoice, type LibraryEffect } from "shared/DTO/effects/library.js";
+import type { EffectPreset } from "shared/DTO/effects/types.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
+import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
+import { createCompendium } from "../../support/compendium.js";
+import { createCampaign, createPlayer } from "../../support/factories.js";
+import { createHttpAgent } from "../../support/http.js";
+
+const ward: EffectPreset = {
+  name: "Ward", category: "Magic", glyph: "shield", tint: "blue", concentration: true,
+  duration: { kind: "minutes", count: 1, anchor: "source", boundary: "end" },
+  reminders: [{ context: "damage", text: "Check concentration" }],
+  conditions: [{ name: "prone" }],
+  saves: [{ anchor: "target", boundary: "end", ability: "wis", dc: { kind: "sourceDC", fallback: 12 },
+    onSuccess: "endRecipient", onFailure: "continue" }],
+  variants: [
+    { key: "brief", name: "Brief", rules: { concentration: false, saves: [], duration: { kind: "manual" } } },
+    { key: "long", name: "Long", rules: { conditions: [], duration: { kind: "rounds", count: 5, anchor: "target", boundary: "start" } } },
+  ],
+};
+
+test("only the owner can edit, share or delete a personal preset and a reader can keep a private fork", async () => {
+  const { send, gm, campaign, player } = await createCompendium();
+  const other = await createCampaign(gm.user, { members: [player.user] });
+  const scope = `?campaignId=${campaign.id}`;
+  await createHttpAgent().get("/api/dnd5e/effects").expect(401);
+  await send("get", "/effects?campaignId=0", undefined, player.token).expect(400);
+  await send("post", "/effects", { ...ward, ownerId: gm.user.id }, player.token).expect(400);
+  const mine = (await send("post", "/effects", { ...ward, name: " Ward " }, player.token).expect(201)).body as LibraryEffect;
+  const path = `/effects/${mine.id}`;
+  expect((await send("get", "/effects", undefined, player.token).expect(200)).body).toEqual([
+    { id: mine.id, revision: 1, origin: "personal", preset: ward, sharedHere: false },
+  ]);
+  await send("get", path + scope).expect(404);
+  await send("put", path + "/share" + scope, { revision: 1, shared: "false" }, player.token).expect(400);
+  await send("put", path + "/share" + scope, { revision: 1, shared: true }, player.token).expect(200);
+  expect((await send("get", "/effects" + scope).expect(200)).body).toEqual([
+    { id: mine.id, revision: 2, origin: "shared", preset: ward },
+  ]);
+  const elsewhere = path + `?campaignId=${other.id}`;
+  await send("get", elsewhere).expect(404);
+  await send("post", path + `/duplicate?campaignId=${other.id}`, { revision: 2 }).expect(404);
+  await send("put", path + scope, { revision: 2, patch: { name: "Stolen" } }).expect(404);
+  await send("delete", path + scope, { revision: 2 }).expect(404);
+  const fork = (await send("post", path + "/duplicate" + scope, { revision: 2, name: " My ward " }).expect(201)).body as LibraryEffect;
+  await send("get", `/effects/${fork.id}${scope}`, undefined, player.token).expect(404);
+  await send("put", path + "/share" + scope, { revision: 2, shared: false }, player.token).expect(200);
+  await send("get", path + scope).expect(404);
+  const stale = await send("delete", path, { revision: 2 }, player.token).expect(409);
+  expect(stale.body).toMatchObject({ revision: 3 });
+  expect((await send("get", path, undefined, player.token).expect(200)).body).toEqual({ ...mine, revision: 3 });
+  await send("delete", path, { revision: 3 }, player.token).expect(204);
+  await send("get", path, undefined, player.token).expect(404);
+  expect((await send("get", `/effects/${fork.id}`).expect(200)).body).toEqual({
+    id: fork.id, revision: 1, origin: "personal", sharedHere: false, preset: { ...ward, name: "My ward" },
+  });
+});
+
+test("a projected save after revocation preserves protected fields without leaking them to a reader or fork", async () => {
+  const { gm, player, send, createItem, createOption } = await createCompendium();
+  const reader = await createPlayer();
+  const table = await createCampaign(gm.user, { members: [player.user, reader.user] });
+  const scope = `?campaignId=${table.id}`;
+  const item = await createItem("Private wand");
+  const option = await createOption("Rune");
+  const visible = { candidateId: localEffectCandidate("option", option.id) };
+  const secret = { candidateId: localEffectCandidate("item", item.id), reference: "Secret item" };
+  const linked = {
+    name: "Ward", sources: [secret, visible], description: "Private text", reference: "See wand",
+    variants: [{ key: "wand", name: "Enhanced", rules: { reference: "Private variant", saves: [] } }],
+  };
+  const projected = {
+    name: "Ward", sources: [visible], variants: [{ key: "wand", name: "Enhanced", rules: { saves: [] } }],
+  };
+  const mine = (await send("post", "/effects" + scope, linked, player.token).expect(201)).body as LibraryEffect;
+  expect(mine.preset).toEqual(linked);
+  const path = `/effects/${mine.id}`;
+  await send("put", path + "/share" + scope, { revision: 1, shared: true }, player.token).expect(200);
+  const hide = (hidden: boolean) => send("put", `/items/${item.id}/visibility${scope}`, { scope: "campaign", hidden }).expect(200);
+  await hide(true);
+  await send("post", "/effects" + scope, linked, reader.token).expect(400);
+  const reduced = (await send("get", path + scope, undefined, player.token).expect(200)).body as LibraryEffect;
+  expect(reduced.preset).toEqual(projected);
+  expect((await send("get", path, undefined, player.token).expect(200)).body.preset.sources).toEqual([]);
+  const save = (patch: object) => send("put", path + scope, { revision: 2, patch }, player.token);
+  await save({ sources: [] }).expect(400);
+  await save({ description: "Forged" }).expect(400);
+  const saved = await save({ ...reduced.preset, name: " Revised " }).expect(200);
+  expect(saved.body.preset).toEqual({ ...projected, name: "Revised" });
+  expect((await save({ name: "Stale" }).expect(409)).body).toMatchObject({ revision: 3 });
+  expect((await send("get", "/effects" + scope, undefined, reader.token).expect(200)).body).toEqual([
+    { id: mine.id, revision: 3, origin: "shared", preset: { ...projected, name: "Revised" } },
+  ]);
+  const fork = (await send("post", path + "/duplicate" + scope, { revision: 3 }, reader.token).expect(201)).body as LibraryEffect;
+  await hide(false);
+  expect((await send("get", path + scope, undefined, player.token).expect(200)).body.preset).toEqual({ ...linked, name: "Revised" });
+  expect((await send("get", `/effects/${fork.id}${scope}`, undefined, reader.token).expect(200)).body.preset)
+    .toEqual({ ...projected, name: "Revised" });
+});
+
+test("catalog writes require GM authority, respect availability and restore the trusted baseline and source binding", async () => {
+  const { gm, campaign, player, send, createEntity } = await createCompendium();
+  const monster = await createEntity("Serpent");
+  const source = { candidateId: "2024|xmm|monster|serpent/action/gaze", disambiguator: "sleep" };
+  const preset = { ...ward, sources: [source], description: "Gaze details" };
+  const id = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey: "gaze", importRevision: "v1", preset,
+    metadata: { sourceBindings: [{ ...source, kind: "entity", id: monster.templateId }], secret: true },
+  }));
+  const path = `/effects/${id}`;
+  const scope = `?campaignId=${campaign.id}`;
+  const other = await createCampaign(gm.user, {});
+  const elsewhere = path + `?campaignId=${other.id}`;
+  await send("get", elsewhere, undefined, player.token).expect(404);
+  await send("post", "/effects" + scope, preset, player.token).expect(400);
+  const read = () => send("get", path + scope, undefined, player.token);
+  expect((await read().expect(200)).body).toEqual({ id, revision: 1, origin: "builtIn", preset });
+  await send("put", path + scope, { revision: 1, patch: { name: "Player edit" } }, player.token).expect(404);
+  await send("delete", path + scope, { revision: 1 }, player.token).expect(404);
+  await send("post", path + "/reset" + scope, { revision: 1 }, player.token).expect(403);
+  await send("put", path + "/campaigns" + scope, { revision: 1, campaignIds: null }, player.token).expect(403);
+  const hide = { revision: 1, scope: "campaign", hidden: true };
+  await send("put", path + "/visibility" + scope, hide, player.token).expect(403);
+  await send("put", path + "/visibility" + scope, { ...hide, hidden: 1 }).expect(400);
+  await send("put", path, { revision: 1, patch: { official: null } }).expect(400);
+  await send("put", path, { revision: 1, patch: { name: "Bad" }, metadata: {} }).expect(400);
+  await send("put", path + "/visibility" + scope, hide).expect(200);
+  await read().expect(404);
+  await send("put", path + "/visibility" + scope, { ...hide, revision: 2, hidden: null }).expect(200);
+  await send("put", path, { revision: 3, patch: { category: null, concentration: false, conditions: [] } }).expect(200);
+  const { category: _category, ...rest } = preset;
+  expect((await read().expect(200)).body.preset).toEqual({ ...rest, concentration: false, conditions: [] });
+  await send("post", path + "/reset", { revision: 4 }).expect(200);
+  expect((await read().expect(200)).body.preset).toEqual(preset);
+  await send("put", path + "/campaigns" + scope, { revision: 5, campaignIds: [campaign.id] }).expect(200);
+  await send("get", elsewhere).expect(404);
+  await send("put", elsewhere, { revision: 6, patch: { name: "Other" } }).expect(404);
+  await send("put", `/entities/${monster.templateId}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
+  expect((await read().expect(200)).body).toEqual({ id, revision: 6, origin: "builtIn", preset: { ...ward, sources: [] } });
+  expect((await send("get", path + scope).expect(200)).body.preset).toEqual(preset);
+});
+
+test("character defaults validate flags, variants and explicit overrides and recheck sheet access", async () => {
+  const { send, campaign, player, createEntity, joinParty } = await createCompendium();
+  const pc = (await createEntity("Eve", { role: "pc" })).templateId;
+  await joinParty(pc);
+  const controllers = (userIds: number[]) => send("put", `/entities/${pc}/controllers`, { userIds }).expect(200);
+  await controllers([player.user.id]);
+  const mine = (await send("post", "/effects", ward, player.token).expect(201)).body as LibraryEffect;
+  const path = `/effects/${mine.id}/preferences/${pc}?campaignId=${campaign.id}`;
+  const put = (choice: unknown) => send("put", path, { choice }, player.token);
+  const read = () => send("get", path, undefined, player.token);
+  const choice: EffectChoice = {
+    pinned: false, hidden: false, added: true, variantKey: "brief",
+    overrides: { concentration: false, saves: [], conditions: [], suppress: [], reference: null },
+  };
+  await put(choice).expect(204);
+  for (const bad of [false, [], { pinned: "no" }, { userId: 1 }, { variantKey: "missing" }, { overrides: { saves: null } }]) {
+    await put(bad).expect(400);
+  }
+  expect((await read().expect(200)).body).toEqual(choice);
+  await controllers([]);
+  await read().expect(404);
+  await put(null).expect(404);
+  await controllers([player.user.id]);
+  expect((await read().expect(200)).body).toEqual(choice);
+  await put(null).expect(204);
+  expect((await read().expect(200)).body).toBeNull();
+  expect((await send("get", `/effects/${mine.id}`, undefined, player.token).expect(200)).body).toEqual(mine);
+});
