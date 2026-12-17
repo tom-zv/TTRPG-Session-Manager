@@ -16,13 +16,18 @@ export function changedFields(before: EffectPreset, after: EffectPreset): Effect
 }
 
 // Access gains can restore hidden references that a stale replacement would erase.
-export function sourcesChanged(original: LibraryEffect, latest: LibraryEffect) {
-  return sourceProjection(original.preset) !== sourceProjection(latest.preset);
+export function protectedConflict(original: LibraryEffect, preset: EffectPreset, latest: LibraryEffect) {
+  if (sourceProjection(original.preset) !== sourceProjection(latest.preset)) return true;
+  if (original.revision === latest.revision) return false;
+  // Another writer can unlink a hidden source, restoring references without changing visible IDs.
+  const edits = changedFields(original.preset, preset);
+  return Object.keys(changedFields(original.preset, latest.preset))
+    .some(key => isProtectedEffectField(key) && Object.hasOwn(edits, key));
 }
 
 export function reapplyChanges(original: LibraryEffect, preset: EffectPreset, latest: LibraryEffect): EffectDraft {
   const merged = { ...latest.preset };
-  const restricted = sourcesChanged(original, latest);
+  const restricted = protectedConflict(original, preset, latest);
   for (const key of Object.keys(changedFields(original.preset, preset)) as (keyof EffectPreset)[]) {
     if (restricted && isProtectedEffectField(key)) continue;
     Object.assign(merged, { [key]: preset[key] });

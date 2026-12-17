@@ -180,7 +180,11 @@ test("a revoked source disappears from a failed edit without losing unrelated ch
   expect(screen.getByLabelText("Category")).toHaveValue("Defense");
 });
 
-test.each([1, 2])("restored links and variant references survive reconciliation at revision %i", async revision => {
+test.each([
+  { revision: 1, restored: true },
+  { revision: 2, restored: true },
+  { revision: 2, restored: false },
+])("reconciliation keeps revealed variant references (revision $revision, hidden link restored $restored)", async ({ revision, restored }) => {
   const visible = { candidateId: "local:item:4", reference: "Staff" };
   let current: LibraryEffect = { ...ward, preset: {
     name: "Ward", sources: [visible], variants: [{ key: "v", name: "Brief", rules: {} }],
@@ -189,7 +193,7 @@ test.each([1, 2])("restored links and variant references survive reconciliation 
   server.use(http.put(`${base}/7`, async ({ request }) => {
     writes.push(await request.json());
     current = { ...ward, revision, preset: {
-      name: "Ward", sources: [visible, { candidateId: "local:spell:8", reference: "Spark" }],
+      name: "Ward", sources: restored ? [visible, { candidateId: "local:spell:8", reference: "Spark" }] : [visible],
       variants: [{ key: "v", name: "Brief", rules: { reference: "Spell text" } }],
     } };
     return writes.length === 1 ? json({ message: "Effect changed.", revision }, 409) : json(current);
@@ -206,7 +210,8 @@ test.each([1, 2])("restored links and variant references survive reconciliation 
   await screen.findByRole("alert");
   expect(screen.queryByText("Reapply my changes")).toBeNull();
   await user.click(await button("Keep other changes and reload"));
-  expect(screen.getByDisplayValue("Spark")).toBeVisible();
+  expect(screen.getAllByLabelText("Source reference").map(input => input.getAttribute("value")))
+    .toEqual(restored ? ["Staff", "Spark"] : ["Staff"]);
   expect(screen.getByDisplayValue("Spell text")).toBeVisible();
   await user.click(await button("Save effect"));
   await button("Edit effect");
