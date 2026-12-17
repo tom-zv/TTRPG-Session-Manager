@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { initialPcBuild, PC_LIMITS, projectPcSheet, validatePcBuild } from "./pcSheet.js";
@@ -15,6 +16,22 @@ const save = { expectedRevision: 0, build };
 const expected = { build: 0, play: 0, inventory: 0 };
 
 describe("PC sheet write decoding", () => {
+  test("catalog resources and saved pools accept the same bounded optional rules", () => {
+    const short = { on: "short", kind: "optional", allowance: "restoration", levelFactor: 0.5, fromLevel: 5 };
+    const start = { on: "initiative", kind: "optional", allowance: "metabolism", healsLevelPlusDie: true };
+    const decode = (recovery: unknown[]) => {
+      const resource = { key: "points", label: "Points", capacity: { kind: "fixed", amount: 5 }, recovery };
+      const body = { kind: "class", name: "Mage", description: "Magic", metadata: { resources: [resource] } };
+      const pools = [{ id: "points", label: "Points", capacity: 5, source: { name: "Mage" }, recovery }];
+      return [validatePcCatalogOption(body).ok, validatePcBuildSave({ ...save, build: { ...build, pools } }).ok];
+    };
+    expect(decode([short, start])).toEqual([true, true]);
+    for (const fields of [
+      { allowance: "" }, { allowance: " key" }, { on: "long" }, { amount: 2 }, { fromLevel: 21 },
+      { levelFactor: 0 }, { levelFactor: -1 }, { levelFactor: Infinity }, { healsLevelPlusDie: false },
+    ]) expect(decode([{ ...short, ...fields }])).toEqual([false, false]);
+  });
+
   test("saved spell bindings require the class instance for a resource and a pool for a limited grant", () => {
     const decode = (binding: unknown) => validatePcBuildSave({ ...save, build: { ...build, spellSources: [{
       id: "book", origin: wizard.origin, spells: [{ id: "spell", name: "Summon Beast", level: 2, availability: "learned", binding }],

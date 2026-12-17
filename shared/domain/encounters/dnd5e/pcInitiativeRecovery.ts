@@ -11,7 +11,7 @@ export function recoverPcInitiative(
   const context = pcCapacityContext(build, scores, projectItemEffects(items).modifiers);
   let spent = play.spent;
   for (const pool of build.pools) {
-    const rules = pcActiveRecovery(pool, build.classes).filter(rule => rule.on === "initiative");
+    const rules = pcActiveRecovery(pool, build.classes).filter(rule => rule.on === "initiative" && rule.kind !== "optional");
     if (!rules.length) continue;
     const capacity = poolCapacity(pool, context);
     const used = pcPoolUsed(play.spent, { ...pool, capacity });

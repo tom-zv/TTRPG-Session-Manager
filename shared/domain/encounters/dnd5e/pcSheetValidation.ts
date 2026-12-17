@@ -232,6 +232,12 @@ const recovery = taggedVariant<PcRecoveryRule["kind"]>("kind", {
   all: object({ kind: choices("all"), on: restKind, fromLevel }),
   fixed: (value, path) => isInput(value) && value.on === "initiative" ? initiativeFixed(value, path) : restFixed(value, path),
   floor: object({ kind: choices("floor"), on: choices("initiative"), amount: positive, fromLevel }),
+  optional: object({
+    kind: choices("optional"), on: choices("initiative", "short"), allowance: id, fromLevel,
+    levelFactor: optional(matches(value => typeof value === "number" && value > 0 && value <= PC_LIMITS.combatBonus,
+      `Expected a positive factor up to ${PC_LIMITS.combatBonus}.`)),
+    healsLevelPlusDie: optional(confirmed),
+  }),
   choice: object({ kind: choices("choice"), on: restKind, amount: positive, condition: optional(label), fromLevel }),
   manual: object({ kind: choices("manual"), on: choices("dawn", "manual"), description: optional(longText), fromLevel }),
 });

@@ -262,7 +262,7 @@ function rechargeItems(
 }
 
 export function pcRestRecovery(pool: PcPoolView, kind: PcRestKind) {
-  return pool.recovery.filter((rule): rule is Extract<PcRecoveryRule, { on: PcRestKind }> => rule.on === kind);
+  return pool.recovery.filter((rule): rule is Extract<PcRecoveryRule, { on: PcRestKind }> => rule.on === kind && rule.kind !== "optional");
 }
 
 function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan {

@@ -365,6 +365,8 @@ export type PcRecoveryRule = { fromLevel?: number } & (
   | { on: PcRestKind; kind: "fixed" | "choice"; amount: number; condition?: string }
   | { on: "initiative"; kind: "fixed"; amount: number; whenEmpty?: true }
   | { on: "initiative"; kind: "floor"; amount: number }
+  /** The allowance is a resource key on the same class, resolved to a pool ID at play time. */
+  | { on: "initiative" | "short"; kind: "optional"; allowance: string; levelFactor?: number; healsLevelPlusDie?: true }
   | { on: "dawn" | "manual"; kind: "manual"; description?: string }
 );
 

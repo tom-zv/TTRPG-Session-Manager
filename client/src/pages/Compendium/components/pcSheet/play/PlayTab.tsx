@@ -42,6 +42,7 @@ export function recoveryLabel(rules: PcRecoveryRule[]): string {
   if (rules.length === 0) return "No recovery";
   const parts = rules.map(rule => {
     const level = rule.fromLevel ? ` from class level ${rule.fromLevel}` : "";
+    if (rule.kind === "optional") return `Optional ${rule.on === "initiative" ? "at combat start" : "on a short rest"}${level}`;
     if (rule.on === "initiative") {
       if (rule.kind === "floor") return `Refill to ${rule.amount} at combat start${level}`;
       return `Regain ${rule.amount} at combat start${rule.whenEmpty ? " if empty" : ""}${level}`;
