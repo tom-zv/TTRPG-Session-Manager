@@ -1,14 +1,18 @@
 import { previewVitals } from "./VitalsPreview.js";
 import { useMemo } from "react";
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import { pcPriorRanks, pcTrainingClaims, pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcSkillOf } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import type { PcChange, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
-import type { PcBuildSave, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import type { PcBuild, PcBuildSave, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { pcAcquiredTrim, pcPlanUnprepared, pcWithoutReleasedTraining, resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { changedAcquisitions, NO_ANSWERS, type AcquireAnswers, type AcquireItem } from "../features/acquireDraft.js";
+import { fitsFamilyChoice } from "../features/choosers/fits.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
-import { heldItems } from "./buildStatus.js";
+import { heldItems, type AnsweredChoice } from "./buildStatus.js";
 
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
@@ -79,4 +83,101 @@ export function useChangePlan(change: PcChange | undefined, answers: AcquireAnsw
     else error = decoded.issues.map(issue => issue.message).join(" ");
   }
   return { plan, preview, vitals, loading, save, error, refresh };
+}
+
+export type LineageTarget = {
+  optionId: number;
+  rowKey: string;
+  featureId: PcFeatureId;
+  key: string;
+  kind: "trait" | "feat";
+  current: string;
+};
+
+function lineageChoice(option: PcCatalogOptionDetail | undefined, choice: PcCatalogChoice | undefined) {
+  if (option?.kind !== "species" || option.origin === "homebrew" || option.source !== "TCE" || option.name !== "Custom Lineage") return;
+  if (choice?.kind === "lineage" && choice.key === "lineage" && choice.count === 1) return choice;
+  if (choice?.kind === "feat" && choice.key === "custom-lineage-feat" && choice.count === 1) return choice;
+}
+
+export function lineageTarget(build: PcBuild, option: PcCatalogOptionDetail | undefined, entry: AnsweredChoice): LineageTarget | undefined {
+  const choice = lineageChoice(option, entry.choice);
+  if (!option || !choice) return;
+  const award = build.features.find(feature => feature.from?.ref === "species" && feature.from.choice === choice.key);
+  if (!award) return;
+  return { optionId: option.id, featureId: award.id, rowKey: entry.key, key: choice.key, kind: choice.kind === "feat" ? "feat" : "trait", current: entry.values.join(", ") };
+}
+
+/** Re-answer one held species choice. Only its acquire requests travel with the unchanged saved build. */
+export function useLineageChange(target: LineageTarget, answers: AcquireAnswers) {
+  const { sheet } = usePcSheetAdapter();
+  const { build, entity } = sheet;
+  const catalog = usePcCatalogAdapter();
+  const { optionId, key } = target;
+  const pick = answers.choices[optionId]?.[key]?.picks[0];
+  const id = pick?.catalogId;
+  // Explicitly take this award even if the character has an unrelated typed feature with the same name.
+  const ticks = id === undefined ? {} : { [`${optionId}|${optionId}:feature:choice.${key}.${id}`]: true };
+  const { preview, refresh } = useAcquirePreview(catalog, { build, entity, previous: build }, [{ optionId }], { ...answers, ticks }, { takeIncreases: true });
+  const root = preview.nodes[0];
+  const choice = lineageChoice(root?.option, root?.reached.find(entry => entry.key === key));
+  const granted = preview.nodes.find(node => node.depth === 1 && node.option.id === id)?.option;
+  const held = build.features.filter(feature => feature.from?.ref === "species");
+  const old = held.find(feature => feature.from?.choice === key);
+  const same = id !== undefined && old?.source.catalogId === id;
+  const offered = granted && (choice?.kind === "lineage"
+    ? granted.kind === "lineage" && choice.options.some(option => option.id === id && !option.hidden)
+    : choice?.kind === "feat" && fitsFamilyChoice(choice, granted));
+  const unavailable = !choice || (id !== undefined && !same && !offered)
+    || preview.nodes.some(node => node.lines.some(line => line.unavailable));
+  const stale = build.species?.catalogId !== optionId || old?.id !== target.featureId;
+  const vitals = previewVitals(sheet, preview, answers);
+
+  // The acquire preview releases displaced features and senses. The server settles their training
+  // separately against the other owners, so only show a skill loss when those claims are known.
+  const details = (catalog?.useDetails ?? noDetails)(heldItems(build).map(item => item.optionId));
+  const loading = preview.loading || details.loading;
+  const removes: string[] = [];
+  const keeps: string[] = [];
+  const pending: string[] = [];
+  for (const feature of held) {
+    if (feature.from?.choice === key && feature.source.catalogId === undefined) pending.push(feature.name);
+    else if (preview.build.features.some(next => next.id === feature.id)) keeps.push(feature.name);
+    else removes.push(feature.name);
+  }
+  for (const sense of entity.senses ?? []) {
+    if (!preview.entity.senses?.includes(sense)) removes.push(sense);
+  }
+  for (const sense of preview.entity.senses ?? []) {
+    if (!entity.senses?.includes(sense) && !preview.nodes.some(node => node.lines.some(line => line.ticked && line.line.kind === "sense"))) keeps.push(sense);
+  }
+  if (old && !preview.build.features.some(feature => feature.id === old.id) && old.choices.length) {
+    const options = new Map(details.options);
+    for (const node of preview.nodes) options.set(node.option.id, node.option);
+    const was = pcTrainingClaims(build, options, owner => owner.featureId === old.id);
+    const claims = pcTrainingClaims(preview.build, options);
+    const owners = pcTrainingOwners(build);
+    const hidden = owners.some(owner => owner.origin.catalogId === undefined && sheet.catalogStates?.[owner.ref]);
+    const ranks = pcPriorRanks(owners.map(owner => owner.origin));
+    const after = pcWithoutReleasedTraining(preview.build, was.identities, claims.identities, ranks);
+    for (const selection of old.choices.flatMap(answer => answer.selections)) {
+      const skill = pcSkillOf(selection.key);
+      if (!skill) continue;
+      if (was.incomplete || claims.incomplete || hidden) pending.push(selection.label);
+      else if (after.skills[skill]?.rank !== build.skills[skill]?.rank) removes.push(selection.label);
+      else keeps.push(selection.label);
+    }
+  }
+  let save: PcBuildSave | undefined;
+  let error = stale ? "This answer has changed. Cancel and choose again."
+    : loading ? "Reading the Compendium…"
+    : unavailable ? "This option is no longer available. Choose another."
+    : !pick || same ? `Choose a different ${target.kind}.`
+    : preview.invalid ? "Check the new answers." : undefined;
+  if (!error) {
+    const decoded = validatePcBuildSave({ expectedRevision: sheet.revisions.build, build, acquire: preview.requests });
+    if (decoded.ok) save = vitals.confirm(decoded.value);
+    else error = decoded.issues.map(issue => issue.message).join(" ");
+  }
+  return { preview, refresh, vitals, save, error, removes, keeps, pending, unavailable, loading, stale };
 }

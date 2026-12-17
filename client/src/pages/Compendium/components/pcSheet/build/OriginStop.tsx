@@ -27,7 +27,8 @@ import {
 import { blankHint } from "./blankHint.js";
 import { LanguagesChooser, languagesAnswer, STANDARD_PICKS } from "./LanguagesChooser.js";
 import { heldOriginLanguages, isTypedOrigin, originLanguageRules, originScoresAnswered } from "./originRows.js";
-import { ChangePreview } from "./ChangePreview.js";
+import { ChangePreview, LineageChangePreview } from "./ChangePreview.js";
+import { lineageTarget, type LineageTarget } from "./useChangePlan.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
 import type { AnsweredChoice, OpenDecision } from "./buildStatus.js";
 import { choiceDecisions, choiceRowLabel } from "./choiceDecisions.js";
@@ -104,7 +105,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const entityId = sheet.entity.templateId;
   const blockedId = useId();
   const [state, setState] = useState<OriginState>(() => originAnswers.get(entityId) ?? initialOrigin());
-  const [changing, setChanging] = useState<"background" | "species">();
+  const [changing, setChanging] = useState<"background" | "species" | LineageTarget>();
   const [picker, setPicker] = useState<"background" | "species" | "lineage" | null>(null);
   /** The choice whose "Pick outside this list" chooser is open. */
   const [outsidePick, setOutsidePick] = useState<{ decision: string; label: string } | null>(null);
@@ -474,11 +475,21 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     if (!owner || (kind === "background" && entry.choice && backgroundOption && pcChoiceReplacedByCustom(backgroundOption, entry.choice, drafted))) return [];
     // As with open rows, keep answers only for features that survive the preview's custom parts.
     if (kind === "feature" && !prepared.build.features.some(feature => feature.id === entry.featureId)) return [];
+    const target = kind === "species" && entry.optionId !== undefined && changes
+      ? lineageTarget(previous, details.options.get(entry.optionId), entry) : undefined;
     const shown = entry.values.join(", ") || "Answered";
     // Named by the rule the open rows follow ("Elf · Lineage"), so a choice reads the same open and answered.
     const label = entry.choice?.kind === "weightedAbility" ? "Ability score increases" : entry.choice ? choiceRowLabel(entry.choice, entry.source) : entry.label;
     return [{
       key: entry.key, label, ...(label === entry.label ? { note: entry.source } : {}), state: "done", answer: shown,
+      actions: target && (
+        <Button size="sm" aria-label={`Change ${target.kind}…`} disabled={command.locked} onClick={() => {
+          command.dismiss();
+          setPicker(null);
+          focus.returnTo(entry.key);
+          setChanging(target);
+        }}>Change…</Button>
+      ),
       workspace: <p className={styles.muted}>{`${entry.label}: ${shown}, chosen with ${entry.source}.`}</p>,
     }];
   });
@@ -734,6 +745,13 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     ),
   }];
 
+  if (typeof changing === "object") return (
+    <LineageChangePreview target={changing} focus={focus} command={command} blocked={blocked}
+      onClose={() => {
+        focus.returnTo(changing.rowKey);
+        setChanging(undefined);
+      }} />
+  );
   if (changing && changes) return (
     <ChangePreview host={changes} target={{ kind: changing }} heading="Origin" rows={decisions} focus={focus} command={command} blocked={blocked}
       onClose={saved => {

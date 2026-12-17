@@ -11,7 +11,8 @@ import { NO_ANSWERS, refusedLines } from "../features/acquireDraft.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import type { CommandState } from "../useCommand.js";
 import { BuildLayoutContext, useStopEffects, type ChangeHost, StopShell, type DecisionFocus, type StopDecision } from "./BuildShell.js";
-import { droppedNames, useChangePlan } from "./useChangePlan.js";
+import { choiceDecisions } from "./choiceDecisions.js";
+import { droppedNames, useChangePlan, useLineageChange, type LineageTarget } from "./useChangePlan.js";
 import styles from "./ChangePreview.module.css";
 
 export type ChangeTarget =
@@ -192,6 +193,82 @@ export function ChangePreview({ host, target, heading, rows, focus, command, blo
         <>
           <Button variant="ghost" disabled={command.pending} onClick={() => close(false)}>Cancel change</Button>
           {change && <Button type="submit" variant="primary" loading={command.pending} disabled={!save || command.locked || Boolean(reason)}>Confirm change</Button>}
+        </>
+      )}
+    />
+  );
+}
+
+/** Keep the Origin draft mounted behind this single-answer change, including on refusal. */
+export function LineageChangePreview({ target, command, focus, blocked, onClose }: {
+  target: LineageTarget;
+  command: CommandState;
+  focus: DecisionFocus;
+  blocked?: string;
+  onClose: () => void;
+}) {
+  const adapter = usePcSheetAdapter();
+  const { sheet } = adapter;
+  const [answers, setAnswers] = useState(NO_ANSWERS);
+  const { preview, refresh, vitals, save, error, removes, keeps, pending, loading, unavailable, stale } = useLineageChange(target, answers);
+  const rows = choiceDecisions({
+    preview, answers, onAnswers: next => {
+      command.dismiss();
+      setAnswers(next);
+    },
+    scores: sheet.entity.abilityScores, disabled: command.locked,
+    keep: (choice, node) => node.depth > 0 || choice.key === target.key,
+  });
+  const [root, ...children] = rows;
+  const decisions = root && !stale
+    ? [{ ...root, key: target.rowKey, answer: <>{target.current} → {root.answer}</> }, ...children] : [];
+  const unfinished = children.find(row => row.state === "open");
+  const reason = blocked ?? error ?? (unfinished && target.kind === "trait" ? `Complete ${unfinished.label}.` : undefined);
+  const adds = preview.nodes.flatMap(node => node.lines.filter(line => line.state === "add" && line.ticked));
+  const close = () => {
+    command.dismiss();
+    onClose();
+  };
+  const retry = () => {
+    refresh();
+    setAnswers(NO_ANSWERS);
+    focus.returnTo(target.rowKey);
+  };
+  const submit = async () => {
+    if (!save || reason || command.locked) return;
+    const result = await command.submit(() => adapter.saveBuild(save), { describe: () => `Changed Custom Lineage ${target.kind}.` });
+    if (result?.kind === "ok") close();
+    else if (result?.kind === "invalid" || result?.kind === "conflict") retry();
+  };
+  return (
+    <StopShell
+      label={`Change ${target.kind}`}
+      heading="Origin"
+      headingNote={`Changing Custom Lineage ${target.kind}`}
+      decisions={decisions}
+      focus={focus}
+      onSubmit={() => void submit()}
+      after={(
+        <>
+          <CommandNote command={command} />
+          {!loading && unavailable && !stale && <Button size="sm" onClick={retry}>Refresh choices</Button>}
+          {save && (
+            <div className={styles.preview}>
+              <h4>Change preview</h4>
+              <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />
+              <List title="Removes">{removes.map((label, i) => <li key={i}>{label}</li>)}</List>
+              <List title="Adds">{adds.map(({ id, line, detail }) => <li key={id}>{line.label}{detail && <small>{detail}</small>}</li>)}</List>
+              <List title="Keeps">{keeps.map((label, i) => <li key={i}>{label}</li>)}</List>
+              {pending.length > 0 && <List title="Checked on save">{pending.map((label, i) => <li key={i}>{label}</li>)}</List>}
+            </div>
+          )}
+        </>
+      )}
+      hint={reason ?? "Only this change will be saved."}
+      actions={(
+        <>
+          <Button variant="ghost" disabled={command.pending} onClick={close}>Cancel change</Button>
+          <Button type="submit" variant="primary" loading={command.pending} disabled={!save || command.locked || Boolean(reason)}>Confirm change</Button>
         </>
       )}
     />
