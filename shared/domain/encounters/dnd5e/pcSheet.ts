@@ -1,3 +1,4 @@
+import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 import type {
   PcAbility, PcAttack, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
   PcFeature, PcFieldIssue, PcInventoryRow, PcItemBonus, PcItemModifier, PcModifierInput, PcPlayState,
@@ -12,6 +13,7 @@ import {
   overruleItemArmorClass, pcWornArmor, projectItemEffects, suggestedAttacks,
 } from "./pcItemEffects.js";
 import { reconcilePcLevels } from "./pcLevels.js";
+import { recoveryOfferViews, retainedOffers } from "./pcRecoveryOffers.js";
 import {
   pcArmorBonus, pcArmorFormulas, pcDerivedSize, pcEffectOwners, pcFallbackArmorClass, pcHitPointBonus, pcOwedHitPoints, pcVitalEffects,
   type PcVitalEffects,
@@ -338,6 +340,10 @@ export function calculatePcSheet(
     };
   });
   const { pools, effectiveCasterLevel } = buildPools(build, pool => poolCapacity(pool, context));
+  const poolViews = [...pools, ...itemSpellPools(itemSpells)].map(pool => {
+    const spent = pcPoolUsed(play.spent, pool);
+    return { ...pool, spent, current: Math.max(0, pool.capacity - spent) };
+  });
   const limit = pcAttunementLimit(build);
   const used = items.filter(item => item.copy?.attuned).length;
   return {
@@ -358,10 +364,8 @@ export function calculatePcSheet(
     speeds: pcSpeeds(build, entity.speeds ?? {}, effects.walking, items, itemModifiers, ownShield > 0),
     defenses: itemDefenses(itemModifiers, entity),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
-    pools: [...pools, ...itemSpellPools(itemSpells)].map(pool => {
-      const spent = pcPoolUsed(play.spent, pool);
-      return { ...pool, spent, current: Math.max(0, pool.capacity - spent) };
-    }),
+    pools: poolViews,
+    offers: recoveryOfferViews(build, play, poolViews),
     copperValue: (Object.keys(PC_COIN_VALUES) as PcCoin[])
       .reduce((sum, coin) => sum + play.coins[coin] * PC_COIN_VALUES[coin], 0),
     attunement: { limit, used, available: Math.max(0, limit - used) },
@@ -376,7 +380,7 @@ export function calculatePcSheet(
  * `effect.walking=fly` or `effect.walking=fly/noMediumOrHeavyArmor`. The sheet derives from the owners that remain, so
  * a removed owner takes its effect with it. HP bonuses stack across distinct catalog identities.
  */
-export const PC_EFFECT_MARK = "effect.";
+export { PC_EFFECT_MARK };
 export const pcEffectMark = (effect: "initiative" | "jack" | "walking" | "hp" | "armor" | "armorBonus" | "size", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
 export const pcWalkingMark = ({ mode, restriction }: PcWalkingSpeed): string => pcEffectMark("walking", restriction ? `${mode}/${restriction}` : mode);
 
@@ -655,8 +659,10 @@ export function reconcilePcPlayState(build: PcBuild, play: PcPlayState): PcPlayS
   }));
   const preparedSpellIds = play.preparedSpellIds.filter(id => validPrepared.has(id));
   const retired = (Object.keys(play.spent) as PcPoolId[]).filter(id => id.startsWith(PC_SPELL_POOL) && !build.pools.some(pool => pool.id === id));
-  if (!retired.length && preparedSpellIds.length === play.preparedSpellIds.length) return play;
+  const offers = retainedOffers(build, play).map(entry => entry.offer);
+  const offersChanged = play.offers !== undefined && offers.length !== play.offers?.length;
+  if (!retired.length && preparedSpellIds.length === play.preparedSpellIds.length && !offersChanged) return play;
   const spent = { ...play.spent };
   for (const id of retired) delete spent[id];
-  return { ...play, preparedSpellIds, spent };
+  return { ...play, preparedSpellIds, spent, ...(offersChanged && { offers }) };
 }

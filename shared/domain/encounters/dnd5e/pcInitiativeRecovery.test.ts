@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { PcClass, PcManualPoolId, PcPoolDefinition, PcRecoveryRule } from "shared/DTO/pcSheets/types.js";
 import { recoverPcInitiative } from "./pcInitiativeRecovery.js";
+import { recoveryOffers } from "./pcRecoveryOffers.js";
 import { initialPcPlayState } from "./pcSheet.js";
 
 const scores = { str: 10, dex: 12, con: 12, int: 10, wis: 16, cha: 10 };
@@ -11,6 +12,26 @@ const pool = (rule: PcRecoveryRule): PcPoolDefinition => ({
   source: monk.origin, recovery: [rule, { on: "short", kind: "all" }],
 });
 const spent = (count: number) => ({ ...initialPcPlayState(), spent: { [id]: count, "slot:1": 1 } });
+
+test("only a unique one-use long-rest allowance on the owning class can fund an offer", () => {
+  const target = pool({ on: "initiative", kind: "optional", allowance: "metabolism", fromLevel: 2, levelFactor: 0.5 });
+  const other = { ...monk, id: "other" as PcClass["id"], level: 5 };
+  const allowance: PcPoolDefinition = {
+    id: "use" as PcManualPoolId, resourceKey: "metabolism", label: "Metabolism", source: monk.origin,
+    capacity: 0, scaling: { classId: monk.id, kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
+  };
+  const duplicate = { ...allowance, id: "second" as PcManualPoolId };
+  const foreign = { ...duplicate, scaling: { ...duplicate.scaling!, classId: other.id } };
+  const offers = (...allowances: PcPoolDefinition[]) => recoveryOffers(
+    { classes: [monk, other], pools: [target, ...allowances] }, spent(14), scores, { currentHp: 10, maxHp: 20 },
+  );
+  expect(offers(allowance, foreign)).toEqual([{ poolId: id, allowanceId: allowance.id, restores: 7 }]);
+  expect(offers(foreign)).toEqual([]);
+  expect(offers(allowance, duplicate)).toEqual([]);
+  expect(offers({ ...allowance, recovery: [] })).toEqual([]);
+  expect(offers({ ...allowance, scaling: { kind: "fixed", classId: monk.id, amount: 2 } })).toEqual([]);
+  expect(offers({ ...allowance, scaling: undefined })).toEqual([]);
+});
 
 test("Perfect Focus tops up to four only from Monk 15 and preserves other spends", () => {
   const pools = [pool({ on: "initiative", kind: "floor", amount: 4, fromLevel: 15 })];

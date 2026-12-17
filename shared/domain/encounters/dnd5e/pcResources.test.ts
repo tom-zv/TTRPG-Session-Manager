@@ -7,6 +7,8 @@ import type {
 import type { DnD5eEntityDetails } from "./entity.js";
 import { applyAcquireLines, resolveAcquirePlan } from "./pcAcquire.js";
 import { pcCastingFixture } from "./pcCastingFixtures.testSupport.js";
+import { recoverPcInitiative } from "./pcInitiativeRecovery.js";
+import { recoveryOffers } from "./pcRecoveryOffers.js";
 import { applyPcSheetCommand, previewPcSheetCommand, type PcCommandResult } from "./pcResources.js";
 import { initialPcBuild, initialPcPlayState, projectPcSheet, type PcSheetInput } from "./pcSheet.js";
 
@@ -1065,5 +1067,88 @@ describe("spending a shared one-die pool", () => {
     expect(left(restored)).toBe(1);
     const rested = commit(restored, applyPcSheetCommand(restored, { kind: "rest", expected: { build: restored.revisions.build, play: restored.revisions.play }, rest: { kind: "short", completed: true } }));
     expect(left(rested)).toBe(4);
+  });
+});
+
+describe("optional combat recovery", () => {
+  const allowanceId = "use" as PcManualPoolId;
+  function start(used: number, hp = 20, paid = false, rage = false) {
+    const owner: PcClass = { ...wizard, level: 15, origin: { name: rage ? "Barbarian" : "Monk" }, spellcasting: "none" };
+    const source = { name: rage ? "Persistent Rage" : "Uncanny Metabolism", applied: rage ? [] : ["effect.dice=1d6,1d10"] };
+    const key = rage ? "persistent-rage" : "uncanny-metabolism";
+    const character: PcBuild = {
+      ...initialPcBuild(entity), classes: [owner],
+      features: [{ id: "feature" as PcFeature["id"], name: source.name, source, classId: owner.id,
+        category: "class", choices: [], paragraphs: [], poolIds: [allowanceId] }],
+      pools: [
+        { id: focus, label: rage ? "Rages" : "Focus Points", source: owner.origin, capacity: 0,
+          scaling: { classId: owner.id, kind: "fixed", amount: rage ? 5 : 15 },
+          recovery: rage ? [{ on: "initiative", kind: "optional", allowance: key, fromLevel: 15 }] : [
+            { on: "initiative", kind: "floor", amount: 4, fromLevel: 15 },
+            { on: "initiative", kind: "optional", allowance: key, fromLevel: 2, healsLevelPlusDie: true },
+          ] },
+        { id: allowanceId, resourceKey: key, source, label: source.name, capacity: 0,
+          scaling: { classId: owner.id, kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }] },
+      ],
+    };
+    const spent = { ...(used && { [focus]: used }), ...(paid && { [allowanceId]: 1 }) };
+    const play = recoverPcInitiative(character, { ...initialPcPlayState(), spent }, entity.abilityScores);
+    const offers = recoveryOffers(character, play, entity.abilityScores, { currentHp: hp, maxHp: 20 });
+    return projection(["answerRecovery", "spendPool", "rest"], { build: character, play: { ...play, offers }, currentHp: hp });
+  }
+  const answer = (sheet: PcSheet, accept: boolean, expected = sheet.revisions) =>
+    applyPcSheetCommand(sheet, { kind: "answerRecovery", allowanceId, accept, expected });
+
+  test("Perfect Focus applies first and accepting later leaves new spending intact", () => {
+    const sheet = start(13);
+    expect(sheet.play.spent).toEqual({ [focus]: 11 });
+    expect(sheet.play.offers).toEqual([{ poolId: focus, allowanceId, restores: 11 }]);
+    expect(sheet.calculated.offers).toEqual([{
+      poolId: focus, allowanceId, restores: 11, poolLabel: "Focus Points", allowanceLabel: "Uncanny Metabolism",
+      healing: { level: 15, die: { count: 1, faces: 10 } },
+    }]);
+    const declined = commit(sheet, answer(sheet, false));
+    expect(declined.play.spent).toEqual({ [focus]: 11 });
+    expect(declined.calculated.offers).toEqual([]);
+    expect(answer(declined, true)).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    const accepted = commit(sheet, answer(sheet, true));
+    expect(accepted.play.spent).toEqual({ [allowanceId]: 1 });
+    expect(accepted.play.offers).toEqual([]);
+    expect(answer(accepted, true, sheet.revisions)).toMatchObject({ ok: false, issue: { reason: "stale" } });
+    const later = commit(sheet, applyPcSheetCommand(sheet, {
+      kind: "spendPool", expected: sheet.revisions, poolId: focus, amount: 1,
+    }));
+    expect(commit(later, answer(later, true)).play.spent).toEqual({ [focus]: 1, [allowanceId]: 1 });
+    expect(sheet.play.spent).toEqual({ [focus]: 11 });
+  });
+
+  test("healing alone can justify an offer but spending the allowance never writes HP", () => {
+    expect(start(0).play.offers).toEqual([]);
+    expect(start(10, 3, true).play.offers).toEqual([]);
+    const wounded = start(0, 3);
+    expect(wounded.calculated.offers).toMatchObject([{ restores: 0, healing: { level: 15, die: { count: 1, faces: 10 } } }]);
+    const result = answer(wounded, true);
+    const accepted = commit(wounded, result);
+    expect(accepted.play.spent).toEqual({ [allowanceId]: 1 });
+    expect(accepted.vitals).toEqual(wounded.vitals);
+    expect(result.ok && result.change.currentHp).toBeUndefined();
+    const rested = commit(accepted, applyPcSheetCommand(accepted, {
+      kind: "rest", expected: accepted.revisions, rest: { kind: "long", completed: true },
+    }));
+    expect(rested.play.spent).toEqual({});
+  });
+
+  test("Persistent Rage is optional and a previously spent allowance or missing offer refuses the answer", () => {
+    const sheet = start(4, 20, false, true);
+    expect(sheet.calculated.offers).toEqual([{
+      poolId: focus, allowanceId, restores: 4, poolLabel: "Rages", allowanceLabel: "Persistent Rage",
+    }]);
+    expect(commit(sheet, answer(sheet, false)).play.spent).toEqual({ [focus]: 4 });
+    expect(commit(sheet, answer(sheet, true)).play.spent).toEqual({ [allowanceId]: 1 });
+    const paid = commit(sheet, applyPcSheetCommand(sheet, { kind: "spendPool", expected: sheet.revisions, poolId: allowanceId, amount: 1 }));
+    expect(paid.calculated.offers).toEqual([]);
+    expect(answer(paid, true)).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    expect(paid.play.spent).toEqual({ [focus]: 4, [allowanceId]: 1 });
+    expect(answer({ ...sheet, play: initialPcPlayState() }, true)).toMatchObject({ ok: false, issue: { reason: "resource" } });
   });
 });

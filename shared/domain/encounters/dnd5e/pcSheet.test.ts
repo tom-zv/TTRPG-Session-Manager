@@ -30,6 +30,35 @@ function pcClass(name: string, level: number, spellcasting?: PcClass["spellcasti
   return { id: name as PcClass["id"], origin: { name }, level, hitDie: 8, spellcasting };
 }
 
+test("Undo, removal and replacement of a recovery rule retire offers without erasing unrelated spends", () => {
+  const owner = pcClass("Barbarian", 15);
+  const poolId = "rage" as PcManualPoolId, allowanceId = "persistent" as PcManualPoolId;
+  const build: PcBuild = {
+    ...initialPcBuild(entity), classes: [owner],
+    pools: [
+      { id: poolId, source: owner.origin, label: "Rages", capacity: 0, scaling: { classId: owner.id, kind: "fixed", amount: 5 },
+        recovery: [{ on: "initiative", kind: "optional", allowance: "persistence", fromLevel: 15 }] },
+      { id: allowanceId, source: owner.origin, label: "Persistent Rage", capacity: 0, resourceKey: "persistence",
+        scaling: { classId: owner.id, kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }] },
+    ],
+  };
+  const offer = { poolId, allowanceId, restores: 4 };
+  const play = { ...initialPcPlayState(), spent: { [poolId]: 4, "slot:1": 1 }, offers: [offer] };
+  expect(reconcilePcPlayState(build, play)).toBe(play);
+  for (const changed of [
+    { ...build, classes: [{ ...owner, level: 14 }] },
+    { ...build, pools: [build.pools[0]] }, { ...build, pools: [build.pools[1]] },
+    { ...build, pools: [{ ...build.pools[0], recovery: [] }, build.pools[1]] },
+    { ...build, pools: [build.pools[0], { ...build.pools[1], resourceKey: "other" }] },
+  ]) {
+    expect(calculatePcSheet(entity, changed, play).offers).toEqual([]);
+    expect(reconcilePcPlayState(changed, play)).toEqual({ ...play, offers: [] });
+  }
+  for (const offers of [[offer, offer], [{ ...offer, restores: -1 }], [{ ...offer, restores: 0.5 }], [{ ...offer, restores: 0 }]]) {
+    expect(calculatePcSheet(entity, build, { ...play, offers }).offers).toEqual([]);
+  }
+});
+
 describe("granted spell rights", () => {
   test("a noncaster's active grant bypasses class rank only for the marked row and selected branch", () => {
     const { build } = pcCastingFixture("monk");

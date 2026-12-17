@@ -17,6 +17,7 @@ type ExpectedDomains = readonly Domain[];
 const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = {
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
+  answerRecovery: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
   setXp: ["play"], grantLevel: ["play"], addCoin: ["play"], spendCoin: ["play"],
   consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], endAttunement: ["inventory"],
@@ -262,7 +263,8 @@ function rechargeItems(
 }
 
 export function pcRestRecovery(pool: PcPoolView, kind: PcRestKind) {
-  return pool.recovery.filter((rule): rule is Extract<PcRecoveryRule, { on: PcRestKind }> => rule.on === kind && rule.kind !== "optional");
+  type RestRule = Extract<PcRecoveryRule, { on: PcRestKind; kind: "all" | "choice" | "fixed" }>;
+  return pool.recovery.filter((rule): rule is RestRule => rule.on === kind && rule.kind !== "optional");
 }
 
 function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan {
@@ -515,6 +517,18 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "restorePool":
     case "correctPool":
       return planPool(sheet, command);
+    case "answerRecovery": {
+      const { allowanceId, accept } = command;
+      const offer = sheet.calculated.offers.find(entry => entry.allowanceId === allowanceId);
+      if (!offer) return conflict("resource", "This recovery is no longer available.", "play");
+      const offers = play.offers?.filter(entry => entry?.allowanceId !== allowanceId);
+      if (!accept) return { change: { play: { ...play, offers } } };
+      const pool = sheet.calculated.pools.find(entry => entry.id === offer.poolId)!;
+      const spent = { ...play.spent };
+      spendPool(spent, pool, Math.max(0, pool.spent - offer.restores));
+      spend(spent, allowanceId, 1);
+      return { change: { play: { ...play, offers, spent } } };
+    }
     case "setPrepared":
     case "cast":
       return planSpell(sheet, command);

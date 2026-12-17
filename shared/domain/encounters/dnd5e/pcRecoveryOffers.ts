@@ -1,0 +1,89 @@
+import type {
+  PcBuild, PcInventoryRow, PcPlayState, PcPoolDefinition, PcPoolId, PcPoolView, PcRecoveryOffer,
+  PcRecoveryOfferView, PcRecoveryRule, PcVitals,
+} from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "./entity.js";
+import { poolCapacity } from "./pcClassRules.js";
+import { pcFeatureDice } from "./pcFeatureDice.js";
+import { projectItemEffects } from "./pcItemEffects.js";
+import { isPcInteger, pcActiveRecovery, pcCapacityContext, pcPoolSpent, pcPoolUsed } from "./pcSheet.js";
+
+type RecoveryBuild = Pick<PcBuild, "classes" | "pools" | "proficiencyOverride">;
+type OptionalRule = Extract<PcRecoveryRule, { kind: "optional" }>;
+
+interface Recovery {
+  pool: PcPoolDefinition;
+  allowance: PcPoolDefinition;
+  level: number;
+  rule: OptionalRule;
+}
+
+/** Both the resource key within its class and the command's allowance ID must resolve unambiguously. */
+function recoveries(build: RecoveryBuild, on: OptionalRule["on"]) {
+  const matches = new Map<PcPoolId, Recovery | undefined>();
+  for (const pool of build.pools) {
+    const owner = build.classes.find(entry => entry.id === pool.scaling?.classId);
+    if (!owner) continue;
+    for (const rule of pcActiveRecovery(pool, build.classes)) {
+      if (rule.kind !== "optional" || rule.on !== on) continue;
+      const providers = build.pools.filter(entry => entry.resourceKey === rule.allowance && entry.scaling?.classId === owner.id);
+      const [allowance] = providers;
+      if (providers.length !== 1 || allowance.id === pool.id) continue;
+      const resets = pcActiveRecovery(allowance, build.classes);
+      if (!resets.some(reset => reset.on === "long" && (reset.kind === "all" || (reset.kind === "fixed" && !reset.condition)))
+        || resets.some(reset => reset.on === "short" || reset.on === "initiative")) continue;
+      matches.set(allowance.id, matches.has(allowance.id) ? undefined : { pool, allowance, rule, level: owner.level });
+    }
+  }
+  return matches;
+}
+
+function amount({ rule, level }: Recovery, used: number) {
+  return rule.levelFactor === undefined ? used : Math.min(used, Math.floor(level * rule.levelFactor));
+}
+
+/** Called after automatic recovery with the vitals the encounter actually starts with. */
+export function recoveryOffers(
+  build: RecoveryBuild, play: PcPlayState, scores: DnD5eEntityDetails["abilityScores"],
+  vitals: Pick<PcVitals, "currentHp" | "maxHp">, items: readonly PcInventoryRow[] = [],
+): PcRecoveryOffer[] {
+  const context = pcCapacityContext(build, scores, projectItemEffects(items).modifiers);
+  const offers: PcRecoveryOffer[] = [];
+  for (const recovery of recoveries(build, "initiative").values()) {
+    if (!recovery) continue;
+    const { allowance, pool, rule } = recovery;
+    if (poolCapacity(allowance, context) !== 1 || pcPoolSpent(play.spent, allowance.id)) continue;
+    const restores = amount(recovery, pcPoolUsed(play.spent, { ...pool, capacity: poolCapacity(pool, context) }));
+    if (restores || (rule.healsLevelPlusDie && vitals.currentHp < vitals.maxHp)) {
+      offers.push({ poolId: pool.id, allowanceId: allowance.id, restores });
+    }
+  }
+  return offers;
+}
+
+/** Stored play is JSON. Never treat a malformed or repeated allowance as permission to recover. */
+export function retainedOffers(build: RecoveryBuild, play: PcPlayState) {
+  if (!Array.isArray(play.offers) || !play.offers.length) return [];
+  const rules = recoveries(build, "initiative");
+  const offers = play.offers;
+  return offers.flatMap(offer => {
+    const recovery = rules.get(offer?.allowanceId);
+    return recovery && recovery.pool.id === offer.poolId && isPcInteger(offer.restores)
+      && (offer.restores > 0 || recovery.rule.healsLevelPlusDie)
+      && amount(recovery, offer.restores) === offer.restores
+      && offers.filter(other => other?.allowanceId === offer.allowanceId).length === 1
+      ? [{ offer, recovery }] : [];
+  });
+}
+
+export function recoveryOfferViews(build: PcBuild, play: PcPlayState, pools: PcPoolView[]): PcRecoveryOfferView[] {
+  return retainedOffers(build, play).flatMap(({ offer, recovery }) => {
+    const { poolId, allowanceId, restores } = offer;
+    const { pool, allowance, rule, level } = recovery;
+    const use = pools.find(entry => entry.id === allowanceId);
+    if (use?.capacity !== 1 || !use.current) return [];
+    const feature = build.features.find(entry => entry.classId === allowance.scaling?.classId && entry.poolIds?.includes(allowanceId));
+    const healing = rule.healsLevelPlusDie && { level, die: feature && pcFeatureDice(feature, build.classes) };
+    return [{ poolId, allowanceId, restores, poolLabel: pool.label, allowanceLabel: allowance.label, ...(healing && { healing }) }];
+  });
+}

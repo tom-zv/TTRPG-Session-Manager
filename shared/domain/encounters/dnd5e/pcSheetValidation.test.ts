@@ -16,6 +16,16 @@ const save = { expectedRevision: 0, build };
 const expected = { build: 0, play: 0, inventory: 0 };
 
 describe("PC sheet write decoding", () => {
+  test("an answer carries both revisions and cannot supply its own recovery or offer", () => {
+    const answer = { kind: "answerRecovery", expected: { build: 1, play: 3 }, allowanceId: "use", accept: false };
+    expect(validatePcSheetCommand(answer)).toEqual({ ok: true, value: answer });
+    for (const fields of [
+      { expected: { build: 1 } }, { expected: { play: 3 } }, { accept: 1 }, { allowanceId: "slot:1" },
+      { restores: 99 }, { poolId: "points" },
+    ]) expect(validatePcSheetCommand({ ...answer, ...fields }).ok).toBe(false);
+    expect(validatePcBuildSave({ ...save, offers: [] }).ok).toBe(false);
+  });
+
   test("catalog resources and saved pools accept the same bounded optional rules", () => {
     const short = { on: "short", kind: "optional", allowance: "restoration", levelFactor: 0.5, fromLevel: 5 };
     const start = { on: "initiative", kind: "optional", allowance: "metabolism", healsLevelPlusDie: true };
