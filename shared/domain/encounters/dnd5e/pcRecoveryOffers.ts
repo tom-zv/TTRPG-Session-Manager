@@ -1,6 +1,6 @@
 import type {
   PcBuild, PcInventoryRow, PcPlayState, PcPoolDefinition, PcPoolId, PcPoolView, PcRecoveryOffer,
-  PcRecoveryOfferView, PcRecoveryRule, PcVitals,
+  PcOptionalRecovery, PcRecoveryOfferView, PcRecoveryRule, PcRestKind, PcVitals,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { poolCapacity } from "./pcClassRules.js";
@@ -40,6 +40,32 @@ function recoveries(build: RecoveryBuild, on: OptionalRule["on"]) {
 
 function amount({ rule, level }: Recovery, used: number) {
   return rule.levelFactor === undefined ? used : Math.min(used, Math.floor(level * rule.levelFactor));
+}
+
+/** The same automatic recovery precedes optional uses in the sheet preview and in a completed rest. */
+export function restRecovery(pool: PcPoolView, kind: PcRestKind) {
+  type RestRule = Extract<PcRecoveryRule, { on: PcRestKind; kind: "all" | "choice" | "fixed" }>;
+  const rules = pool.recovery.filter((rule): rule is RestRule => rule.on === kind && rule.kind !== "optional");
+  const full = rules.some(rule => rule.kind === "all");
+  const fixed = rules.find(rule => rule.kind === "fixed" && !rule.condition);
+  const regain = full ? pool.spent : fixed?.kind === "fixed" ? Math.min(fixed.amount, pool.spent) : 0;
+  return { rules, full, regain };
+}
+
+export function shortRestRecoveries(build: RecoveryBuild, pools: PcPoolView[]): PcOptionalRecovery[] {
+  const choices: PcOptionalRecovery[] = [];
+  for (const recovery of recoveries(build, "short").values()) {
+    if (!recovery) continue;
+    const pool = pools.find(entry => entry.id === recovery.pool.id);
+    const allowance = pools.find(entry => entry.id === recovery.allowance.id);
+    if (!pool || allowance?.capacity !== 1) continue;
+    const restores = amount(recovery, pool.spent - restRecovery(pool, "short").regain);
+    const unavailable = !allowance.current ? "Already used. Finish a long rest to use it again."
+      : !restores ? "Nothing to recover." : undefined;
+    choices.push({ poolId: pool.id, allowanceId: allowance.id, poolLabel: pool.label, allowanceLabel: allowance.label,
+      restores, ...(unavailable && { unavailable }) });
+  }
+  return choices;
 }
 
 /** Called after automatic recovery with the vitals the encounter actually starts with. */

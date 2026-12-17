@@ -405,6 +405,7 @@ const payment = taggedVariant<PcCastingPayment["kind"]>("kind", {
 });
 const recoveries = optional(list(object({ poolId, amount: positive, conditionMet: optional(confirmed) })));
 const shortRestSelection = {
+  optional: optional(list(manualPoolId)),
   hitDice: optional(list(object({ poolId, roll: integer(1, Math.max(...PC_HIT_DICE)) }), PC_LIMITS.level)),
   recoveries,
   arcaneRecovery: optional(object({ classId: id, slots: list(object({ poolId, amount: positive }), 5) })),

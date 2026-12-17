@@ -13,7 +13,7 @@ import {
   overruleItemArmorClass, pcWornArmor, projectItemEffects, suggestedAttacks,
 } from "./pcItemEffects.js";
 import { reconcilePcLevels } from "./pcLevels.js";
-import { recoveryOfferViews, retainedOffers } from "./pcRecoveryOffers.js";
+import { recoveryOfferViews, retainedOffers, shortRestRecoveries } from "./pcRecoveryOffers.js";
 import {
   pcArmorBonus, pcArmorFormulas, pcDerivedSize, pcEffectOwners, pcFallbackArmorClass, pcHitPointBonus, pcOwedHitPoints, pcVitalEffects,
   type PcVitalEffects,
@@ -366,6 +366,7 @@ export function calculatePcSheet(
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
     pools: poolViews,
     offers: recoveryOfferViews(build, play, poolViews),
+    optionalRecoveries: shortRestRecoveries(build, poolViews),
     copperValue: (Object.keys(PC_COIN_VALUES) as PcCoin[])
       .reduce((sum, coin) => sum + play.coins[coin] * PC_COIN_VALUES[coin], 0),
     attunement: { limit, used, available: Math.max(0, limit - used) },

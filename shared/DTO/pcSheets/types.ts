@@ -490,7 +490,7 @@ export type PcPurse = Record<PcCoin, number>;
 export interface PcRecoveryOffer {
   poolId: PcPoolId;
   allowanceId: PcPoolId;
-  /** Recoverable at combat start, before any further spending. */
+  /** For a combat offer this is fixed at Start, before any further spending. */
   restores: number;
 }
 
@@ -498,6 +498,12 @@ export interface PcRecoveryOfferView extends PcRecoveryOffer {
   poolLabel: string;
   allowanceLabel: string;
   healing?: { level: number; die?: PcCatalogDice };
+}
+
+export interface PcOptionalRecovery extends PcRecoveryOffer {
+  poolLabel: string;
+  allowanceLabel: string;
+  unavailable?: string;
 }
 
 export interface PcPlayState {
@@ -594,6 +600,7 @@ export interface PcCalculatedSheet {
   effectiveCasterLevel: number;
   pools: PcPoolView[];
   offers: PcRecoveryOfferView[];
+  optionalRecoveries: PcOptionalRecovery[];
   copperValue: number;
   attunement: { limit: number; used: number; available: number };
 }
@@ -784,6 +791,8 @@ export interface PcBuildSave {
 }
 
 interface PcRestSelection {
+  /** Allowance IDs selected for this short rest. */
+  optional?: PcPoolId[];
   hitDice?: { poolId: PcPoolId; roll: number }[];
   recoveries?: { poolId: PcPoolId; amount: number; conditionMet?: true }[];
   arcaneRecovery?: { classId: PcClassId; slots: { poolId: PcPoolId; amount: number }[] };

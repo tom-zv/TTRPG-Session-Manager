@@ -16,6 +16,17 @@ const save = { expectedRevision: 0, build };
 const expected = { build: 0, play: 0, inventory: 0 };
 
 describe("PC sheet write decoding", () => {
+  test("only a completed short rest takes a list of allowance IDs", () => {
+    const decode = (rest: unknown) => validatePcSheetCommand({ kind: "rest", expected, rest }).ok;
+    const short = { kind: "short", completed: true, optional: ["restoration"] };
+    expect(decode(short)).toBe(true);
+    expect(decode({ kind: "long", completed: false, completedShortRest: { optional: ["restoration"] } })).toBe(true);
+    expect(decode({ ...short, kind: "long" })).toBe(false);
+    expect(decode({ ...short, completed: false })).toBe(false);
+    expect(decode({ ...short, optional: [{ allowanceId: "restoration", restores: 10 }] })).toBe(false);
+    expect(decode({ ...short, optional: [""] })).toBe(false);
+  });
+
   test("an answer carries both revisions and cannot supply its own recovery or offer", () => {
     const answer = { kind: "answerRecovery", expected: { build: 1, play: 3 }, allowanceId: "use", accept: false };
     expect(validatePcSheetCommand(answer)).toEqual({ ok: true, value: answer });

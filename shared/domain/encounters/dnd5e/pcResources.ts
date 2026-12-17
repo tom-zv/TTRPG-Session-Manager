@@ -1,7 +1,7 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcBuild, PcCastingPayment, PcCoin, PcCommandIssue, PcConflictReason, PcFeatureChoice, PcInventoryRow, PcInventoryRowId,
-  PcItemCopyState, PcItemRules, PcPlayState, PcPoolId, PcPoolView, PcRecoveryRule, PcRest, PcRestKind,
+  PcItemCopyState, PcItemRules, PcPlayState, PcPoolId, PcPoolView, PcRest, PcRestKind,
   PcRevisions, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import { applyDamage } from "./entity.js";
@@ -9,6 +9,7 @@ import { INVENTORY_LIMITS } from "./inventory.js";
 import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire.js";
 import { pcAdjustedMaximum } from "./pcVitals.js";
+import { restRecovery } from "./pcRecoveryOffers.js";
 import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, pcPoolUsed, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 
 type Domain = keyof PcRevisions;
@@ -263,8 +264,7 @@ function rechargeItems(
 }
 
 export function pcRestRecovery(pool: PcPoolView, kind: PcRestKind) {
-  type RestRule = Extract<PcRecoveryRule, { on: PcRestKind; kind: "all" | "choice" | "fixed" }>;
-  return pool.recovery.filter((rule): rule is RestRule => rule.on === kind && rule.kind !== "optional");
+  return restRecovery(pool, kind).rules;
 }
 
 function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan {
@@ -301,12 +301,10 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   }
   const dawn = benefits.kind === "long" && benefits.dawn === true;
   for (const pool of pools) {
-    const rules = pcRestRecovery(pool, benefits.kind);
+    const { rules, full, regain: automatic } = restRecovery(pool, benefits.kind);
     const choice = choices.get(pool.id);
     const count = pcPoolUsed(spent, pool);
-    const full = rules.some(rule => rule.kind === "all");
-    const fixed = rules.find(rule => rule.kind === "fixed" && !rule.condition);
-    let regain = fixed?.kind === "fixed" ? Math.min(fixed.amount, count) : 0;
+    let regain = automatic;
     if (choice) {
       const eligible = !full && rules.some(rule => {
         if (rule.kind !== "choice" && !(rule.kind === "fixed" && rule.condition)) return false;
@@ -323,6 +321,21 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
     else if (regain > 0) spendPool(spent, pool, count - regain);
   }
   if (choices.size > 0) return conflict("resource", "A recovery refers to an unavailable pool.", "play");
+
+  if (benefits.kind === "short" && benefits.optional) {
+    const selected = new Set(benefits.optional);
+    if (selected.size !== benefits.optional.length) return invalid("rest.optional", "Choose each allowance only once.");
+    for (const allowanceId of selected) {
+      const option = sheet.calculated.optionalRecoveries.find(entry => entry.allowanceId === allowanceId);
+      if (!option || option.unavailable) return conflict("resource", "The optional recovery is unavailable.", "play");
+      // A conditional choice or an earlier allowance may already have restored some of this pool.
+      const pool = pools.find(entry => entry.id === option.poolId)!;
+      const used = pcPoolUsed(spent, pool);
+      if (!used) return conflict("resource", "Nothing remains to recover.", "play");
+      spendPool(spent, pool, Math.max(0, used - option.restores));
+      spend(spent, allowanceId, 1);
+    }
+  }
 
   if (benefits.kind === "short" && benefits.arcaneRecovery) {
     const error = applyArcaneRecovery(pools, spent, benefits.arcaneRecovery);

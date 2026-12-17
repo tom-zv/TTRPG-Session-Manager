@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcBuild, PcCastingPayment, PcClass, PcConditionId, PcFeature, PcInventoryRow, PcItemRules, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
-  PcSpellId, PcSpellSourceId,
+  PcRecoveryRule, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { applyAcquireLines, resolveAcquirePlan } from "./pcAcquire.js";
@@ -1150,5 +1150,78 @@ describe("optional combat recovery", () => {
     expect(answer(paid, true)).toMatchObject({ ok: false, issue: { reason: "resource" } });
     expect(paid.play.spent).toEqual({ [focus]: 4, [allowanceId]: 1 });
     expect(answer({ ...sheet, play: initialPcPlayState() }, true)).toMatchObject({ ok: false, issue: { reason: "resource" } });
+  });
+});
+
+describe("optional short-rest recovery", () => {
+  const points = "points" as PcManualPoolId, use = "restoration" as PcManualPoolId;
+  function sorcerer(level: number, used: number, extra: PcRecoveryRule[] = []) {
+    const owner = { ...wizard, origin: { name: "Sorcerer" }, level };
+    return projection(["rest"], {
+      currentHp: 10, play: { ...initialPcPlayState(), spent: { [points]: used } },
+      build: { ...initialPcBuild(entity), classes: [owner, warlock], pools: [
+        { id: points, source: owner.origin, label: "Sorcery Points", capacity: 0,
+          scaling: { kind: "formula", by: "classLevel", classId: owner.id, factor: 1 },
+          recovery: [...extra, { on: "short", kind: "optional", allowance: "restore", fromLevel: 5, levelFactor: 0.5 }] },
+        { id: use, source: owner.origin, label: "Sorcerous Restoration", capacity: 0, resourceKey: "restore",
+          scaling: { kind: "fixed", amount: 1, classId: owner.id }, recovery: [{ on: "long", kind: "all" }] },
+      ] },
+    });
+  }
+  const rest = (sheet: PcSheet, optional?: PcManualPoolId[]): PcSheetCommand => ({
+    kind: "rest", expected: sheet.revisions, rest: { kind: "short", completed: true, optional },
+  });
+
+  test("Sorcerous Restoration is opt-in, uses only Sorcerer levels, and returns after a long rest", () => {
+    const sheet = sorcerer(5, 5);
+    expect(sheet.calculated.optionalRecoveries).toEqual([{
+      poolId: points, allowanceId: use, poolLabel: "Sorcery Points", allowanceLabel: "Sorcerous Restoration", restores: 2,
+    }]);
+    expect(commit(sheet, applyPcSheetCommand(sheet, rest(sheet))).play.spent).toEqual({ [points]: 5 });
+    const accepted = applyPcSheetCommand(sheet, rest(sheet, [use]));
+    expect(previewPcSheetCommand(sheet, rest(sheet, [use]))).toEqual(accepted);
+    const after = commit(sheet, accepted);
+    expect(after.play.spent).toEqual({ [points]: 3, [use]: 1 });
+    expect(after.play.offers).toBeUndefined();
+    expect(after.calculated.optionalRecoveries[0].unavailable).toBeTruthy();
+    expect(applyPcSheetCommand(after, rest(after, [use]))).toMatchObject({ ok: false, issue: { reason: "resource" } });
+    const rested = commit(after, applyPcSheetCommand(after, {
+      kind: "rest", expected: after.revisions, rest: { kind: "long", completed: true },
+    }));
+    expect(rested.play.spent).toEqual({ [points]: 3 });
+    expect(rested.calculated.optionalRecoveries[0].unavailable).toBeUndefined();
+  });
+
+  test("an interrupted long rest can complete a short rest and restore just the one expended point", () => {
+    const sheet = sorcerer(11, 1);
+    expect(sheet.calculated.optionalRecoveries[0].restores).toBe(1);
+    const result = applyPcSheetCommand(sheet, {
+      kind: "rest", expected: sheet.revisions, rest: { kind: "long", completed: false, completedShortRest: { optional: [use] } },
+    });
+    expect(result).toMatchObject({ ok: true, rest: { completed: "short", healed: 0 } });
+    expect(commit(sheet, result).play.spent).toEqual({ [use]: 1 });
+  });
+
+  test("normal recovery comes first and a rejected selection also cancels healing and other debits", () => {
+    const fixed: PcRecoveryRule = { kind: "fixed", on: "short", amount: 1 };
+    const sheet = sorcerer(5, 2, [fixed]);
+    expect(sheet.calculated.optionalRecoveries[0].restores).toBe(1);
+    expect(commit(sheet, applyPcSheetCommand(sheet, rest(sheet, [use]))).play.spent).toEqual({ [use]: 1 });
+    const below = sorcerer(4, 4);
+    expect(below.calculated.optionalRecoveries).toEqual([]);
+    const full = sorcerer(5, 1, [fixed]);
+    expect(full.calculated.optionalRecoveries[0].unavailable).toBeTruthy();
+    for (const [before, optional] of [[below, [use]], [full, [use]], [sheet, [use, use]], [sheet, [use, ward]]] as const) {
+      const copy = structuredClone(before);
+      const result = applyPcSheetCommand(before, { kind: "rest", expected: before.revisions, rest: {
+        kind: "short", completed: true, optional: [...optional], hitDice: [{ poolId: `hd:${wizard.id}`, roll: 5 }],
+      } });
+      expect(result.ok).toBe(false);
+      expect(before).toEqual(copy);
+    }
+    const chosen = sorcerer(5, 2, [{ on: "short", kind: "choice", amount: 2 }]);
+    expect(applyPcSheetCommand(chosen, { kind: "rest", expected: chosen.revisions, rest: {
+      kind: "short", completed: true, optional: [use], recoveries: [{ poolId: points, amount: 2 }],
+    } })).toMatchObject({ ok: false, issue: { reason: "resource" } });
   });
 });
