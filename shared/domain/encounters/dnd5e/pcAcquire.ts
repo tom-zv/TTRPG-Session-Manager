@@ -6,7 +6,7 @@ import type {
   PcFeatureId, PcManualPoolId, PcOrigin, PcOriginCustom, PcOriginRef, PcPoolDefinition, PcPoolId, PcRank, PcSkill, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcFixedSpell, pcSlotRank, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
+import { PC_SPELL_MARK, PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcFixedSpell, pcSlotRank, pcSpellKey, pcSpellMark, pcSpellMarks, pcSpellPool, pcSpellResourcePool, pcWithSpellPool, type PcGrantSpell } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "./pcClassRules.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { pcVitalEffects } from "./pcVitals.js";
@@ -471,8 +471,10 @@ const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
  * Costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04) count only
  * toward one class, so they need an unambiguous owner.
  */
-const followsOneClass = ({ metadata }: PcCatalogOptionDetail) =>
-  !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length;
+const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
+  metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
+  || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
+  || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length;
 
 /** The class a class option belongs to: the one named, else the one that links its parent. */
 function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcClass | undefined {
@@ -540,6 +542,7 @@ export function pcChoiceBranch(option: PcCatalogOptionDetail, choice: PcCatalogC
 function spellOffered(option: PcCatalogOptionDetail, offer: SpellOffer, selected: ReadonlyMap<string, string>, context: PcAcquireContext, limit: number) {
   const group = spellGroup(option, offer);
   if (offer.mode === "expanded" || (offer.spellGrant && (!group || !inSelected(selected)(group)))) return false;
+  if (offer.spellGrant?.terms?.kind === "resource" && !owningClass(option, context)) return false;
   const basis = offer.spellGrant?.levelBasis;
   const level = basis === "classLevel" ? context.classLevel ?? owningClass(option, context)?.level ?? 0
     : basis === "characterLevel" ? context.characterLevel : basis === "slotLevel" ? pcSlotRank(context.build.classes) : limit;
@@ -1620,12 +1623,17 @@ export function pcTrainingOwners(build: PcBuild): PcTrainingOwner[] {
   ];
 }
 
+// A redacted feature has no package marks. Its protected rows still identify grants to
+// remove locally. Only the locked build can distinguish other grants from manual additions.
+const protectedSpell = (spell: PcSpell) => spell.binding !== undefined || spell.freeUsePoolId?.startsWith(PC_SPELL_POOL);
+
 /** Remove only the local copies the lost owner, gate or answer actually awarded. Use the same
  * evidence in Change, on a direct save and on refresh. A hidden owner is settled on the locked build. */
 export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): PcBuild {
   const previous = before ? pcTrainingOwners(before) : [];
   const owners = pcTrainingOwners(next);
-  const removed = new Set(previous.flatMap(({ origin }) => pcSpellMarks(origin).map(mark => mark.id)));
+  const prior = new Map(previous.flatMap(owner => pcSpellMarks(owner.origin).map(mark => [mark.id, owner] as const)));
+  const removed = new Set(prior.keys());
   const spells = new Map(next.spellSources.flatMap(source => source.spells.map(spell => [spell.id, spell] as const)));
   const total = Math.max(1, next.classes.reduce((sum, entry) => sum + entry.level, 0));
   let build = next;
@@ -1637,7 +1645,11 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
       const record = grant.line === "fixed" || grant.line === "level";
       const reached = grant.line === "level"
         || grant.level <= (grant.slotLevel ? pcSlotRank(next.classes) : grant.classLevel ? entry?.level ?? 0 : total);
-      const fits = spell && reached
+      // A moved feature or a different class reusing the local class ID cannot inherit the old payment.
+      const was = prior.get(grant.id);
+      const moved = spell?.binding && was?.classId !== undefined && (was.classId !== classId
+        || before?.classes.find(old => old.id === classId)?.origin.catalogId !== entry?.origin.catalogId);
+      const fits = spell && reached && !moved
         && (grant.line !== "book" || !before?.classes.some(old => old.id === classId && old.origin.catalogId !== entry?.origin.catalogId
           && pcSpellMarks(old.subclass).some(mark => mark.id === grant.id)))
         && (!record || next.levels?.some(row => row.classId === classId && row.spells.includes(spell.spellId!)))
@@ -1658,16 +1670,19 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
     });
   }
   const spellSources = build.spellSources.flatMap(source => {
+    const detached = source.featureId && !build.features.some(feature => feature.id === source.featureId)
+      ? before?.features.find(feature => feature.id === source.featureId) : undefined;
+    if (detached && !pcSpellMarks(detached.source).length) {
+      const granted = source.spells.filter(protectedSpell);
+      if (!granted.length) return []; // Legacy lists belong to the feature as a whole.
+      for (const spell of granted) removed.add(spell.id);
+    }
     const kept = source.spells.filter(spell => !removed.has(spell.id));
-    const detached = source.featureId && before?.features.some(feature => feature.id === source.featureId)
-      && !build.features.some(feature => feature.id === source.featureId);
     const lostOrigin = !source.classId && !source.featureId && source.origin.catalogId !== undefined
       && previous.some(owner => owner.origin.catalogId === source.origin.catalogId)
       && !owners.some(owner => owner.origin.catalogId === source.origin.catalogId);
     if (detached || lostOrigin) {
-      // A feature-bound list belongs to the feature. On a marked list the unmarked copies
-      // are independent additions and survive as a detached source.
-      if (!kept.length || (detached && !pcSpellMarks(before?.features.find(feature => feature.id === source.featureId)?.source).length)) return [];
+      if (!kept.length) return [];
       const manual = { ...source, spells: kept, origin: { name: source.origin.name } };
       delete manual.featureId;
       return [manual];
@@ -2553,6 +2568,22 @@ function grantedSpell(spell: Omit<PcSpell, "availability">, offer: PcGrantSpell,
   };
 }
 
+/** Set the payment on a fresh local copy, both for a confirmed line and for explicit refresh. */
+function bindSpell(
+  build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, spell: PcSpell, line: string, offer: PcGrantSpell, entry?: PcClass,
+): PcBuild {
+  const terms = offer.spellGrant?.terms;
+  const pool = pcSpellPool(owner, pcCatalogOrigin(option), spell, line, offer);
+  if (pool) {
+    spell.freeUsePoolId = pool.id;
+    if (terms?.kind === "limited") spell.binding = { ...terms, poolId: pool.id, withSlot: spell.withSlot === true };
+    return pcWithSpellPool(build, pool);
+  }
+  if (terms?.kind === "resource" && entry) spell.binding = { ...terms, classId: entry.id };
+  if (terms?.kind === "ritual" || terms?.kind === "chain") spell.binding = terms;
+  return build;
+}
+
 /** The catalog data a plan line names but does not hold. */
 export interface PcAcquireData {
   /** The server records who awarded the actual copy, never a preview's temporary ID. */
@@ -2740,11 +2771,7 @@ export function applyAcquireLines(
         const line = book ? "book" : spellLine(key, apply.spell);
         const copy = { ...spell, id: data.newId("spell") as PcSpellId };
         const added: PcSpell = book ? { ...copy, availability: "preparable", inSpellbook: true } : grantedSpell(copy, apply.spell, source, entry);
-        const pool = pcSpellPool(owner, pcCatalogOrigin(option), added, line, apply.spell);
-        if (pool) {
-          build = pcWithSpellPool(build, pool);
-          added.freeUsePoolId = pool.id;
-        }
+        build = bindSpell(build, owner, option, added, line, apply.spell, entry);
         const basis = apply.spell.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
         const mark = pcSpellMark(added.id, line, apply.spell.level, basis, apply.spell.choice, apply.spell.branch);
         build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...origin.applied ?? [], mark] }));
@@ -2892,12 +2919,9 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
       delete copy.freeUsePoolId;
       delete copy.withSlot;
       delete copy.ability;
+      delete copy.binding;
       const refreshed = grantedSpell(copy, offer, source, entry);
-      const pool = pcSpellPool(ref, pcCatalogOrigin(option), refreshed, mark.line, offer);
-      if (pool) {
-        next = pcWithSpellPool(next, pool);
-        refreshed.freeUsePoolId = pool.id;
-      }
+      next = bindSpell(next, ref, option, refreshed, mark.line, offer, entry);
       return refreshed;
     });
     return { ...source, spells, ...(ownSource(option, ref)(source) ? { ability } : {}) };
@@ -2922,7 +2946,7 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
   const pools = build.pools.map(pool => {
     // Refresh a spell allowance with its owning line below. Other copies of this option
     // keep their own payment rules and revision until explicitly refreshed.
-    if (kind === "feature" && pool.id.startsWith(PC_SPELL_POOL)) return pool;
+    if (pool.id.startsWith(PC_SPELL_POOL)) return pool;
     if (pool.source.catalogId !== option.id || (single ? kind !== "pool" || pool.id !== id : !follows(pool.scaling?.classId))) return pool;
     const source = refreshedOrigin(option, pool.source);
     const resource = metadata.resources?.find(entry => entry.key === pool.resourceKey);
@@ -2985,6 +3009,13 @@ function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
     const borrowed = pcCostPools(previous, feature);
     return feature.poolIds?.filter(id => borrowed.has(id)) ?? [];
   }));
+  for (const source of previous.spellSources) {
+    for (const { binding } of source.spells) {
+      if (binding?.kind !== "resource") continue;
+      const pool = pcSpellResourcePool(previous, binding);
+      if (pool) costs.add(pool.id);
+    }
+  }
   const missing = omitted.filter(pool => {
     if (!costs.has(pool.id)) return false;
     const entry = next.classes.find(candidate => candidate.id === pool.scaling?.classId);
@@ -3082,7 +3113,10 @@ export function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
   const feature = build.features.find(entry => entry.id === id);
   if (!feature) return build;
   const features = build.features.filter(entry => entry.id !== id);
-  const gone = new Set(build.spellSources.filter(source => source.featureId === id).map(source => source.id));
+  // Only legacy lists go wholesale. Reconciliation removes individual grants on the others.
+  const marked = pcSpellMarks(feature.source).length > 0;
+  const gone = new Set(build.spellSources.filter(source => !marked && source.featureId === id && !source.spells.some(protectedSpell))
+    .map(source => source.id));
   const spellSources = build.spellSources.filter(source => !gone.has(source.id));
   const attacks = build.attacks
     .filter(attack => attack.roll.kind !== "spell" || !gone.has(attack.roll.sourceId))
@@ -3091,7 +3125,8 @@ export function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
     ...spellSources.flatMap(source => source.spells.flatMap(spell => spell.freeUsePoolId ? [spell.freeUsePoolId] : []))]);
   const borrowed = pcCostPools(build, feature);
   const owned = new Set<string>(feature.poolIds?.filter(id => !borrowed.has(id)) ?? []);
-  return withoutRetiredPools(build, { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) });
+  const next = { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) };
+  return pcReconcileSpellGrants(build, withoutRetiredPools(build, keepConsumedPools(build, next)));
 }
 
 /**

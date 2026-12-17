@@ -9,7 +9,7 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { pcAsideOf, pcBuildOrigins, pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { pcSpellMarks, pcSpellRights } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
@@ -54,7 +54,12 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
     ...(build.background?.applied ?? []).flatMap(mark => pcAsideOf(mark)?.id ?? []),
     ...build.features.flatMap(feature => (feature.source.applied ?? []).flatMap(mark => pcSubclassMarkOf(mark) ?? [])),
   ])];
-  const spellIds = [...new Set(selections.flatMap(selection => selection.spellId ?? []))];
+  const spellIds = new Set(selections.flatMap(selection => selection.spellId ?? []));
+  for (const source of build.spellSources) {
+    for (const spell of source.spells) {
+      if (spell.binding && spell.spellId !== undefined) spellIds.add(spell.spellId);
+    }
+  }
   if (optionIds.length > 0) {
     const rows = await readPcCatalogLinks(connection, optionIds, viewer);
     const visibleIds = new Set(rows.map(row => row.id));
@@ -192,7 +197,7 @@ function redactBuild(build: PcBuild, links: LinkScope): PcBuild {
     spellSources: build.spellSources.map(source => ({
       ...source, origin: redactOrigin(source.origin, scope),
       spells: source.spells.map(spell => {
-        if (!awards.has(spell.id) || spell.spellId === undefined || scope.spells.has(spell.spellId)) return spell;
+        if ((!spell.binding && !awards.has(spell.id)) || spell.spellId === undefined || scope.spells.has(spell.spellId)) return spell;
         const copy = { ...spell };
         delete copy.spellId;
         return copy;
@@ -238,6 +243,18 @@ export async function project(
     context,
     asOf: Date.now(),
   });
+  // Package marks, class links and chosen IDs may all be private. Resolve permissions against
+  // the same saved copies as a command, carrying only their mechanical rights into the view.
+  if (row.build && sheet.calculated.spells.some(spell => spell.binding)) {
+    const resolve = pcSpellRights(row.build);
+    const rights = new Map(row.build.spellSources.flatMap(source => source.spells.flatMap(spell =>
+      spell.binding ? [[spell.id, resolve(source, spell, spell.binding)] as const] : [])));
+    sheet.calculated.spells = sheet.calculated.spells.map(spell => {
+      const granted = rights.get(spell.id);
+      // Bound awards are always prepared (or learned cantrips) while eligible.
+      return granted ? { ...spell, eligible: true, prepared: true, rights: granted } : spell;
+    });
+  }
   const states = await catalogStates(connection, row.build, scope);
   return {
     ...sheet,

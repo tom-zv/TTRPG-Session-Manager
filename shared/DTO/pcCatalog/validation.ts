@@ -2,13 +2,13 @@ import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/d
 import { pcArmorFormula, PC_VITAL_BONUS_MAX } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { checkPcCatalogResource, checkPcSpellcasting } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { checkPcCatalogResource, checkPcSpellcasting, checkPcSpellTerms } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { pcFixedIdentity, pcTrainingIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import { SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
 import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
-import { pcSharedDailyListKey } from "./spellGrants.js";
+import { pcSharedDailyListKey, pcSpellAllowanceKey } from "./spellGrants.js";
 import {
   PC_CATALOG_KINDS, type PcCatalogBranch, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcCatalogMetadata,
   type PcCatalogOptionInput, type PcCatalogProficiency, type PcCatalogReferenceInput,
@@ -90,6 +90,7 @@ const proficiency = object<PcCatalogProficiency>({
 });
 const spellMode = oneOf("innate", "known", "prepared", "expanded");
 const spellGrant = object<PcCatalogSpellGrant>({
+  terms: optional(checkPcSpellTerms),
   groupId: ruleId, levelBasis: optional(oneOf("classLevel", "characterLevel", "slotLevel")), withSlot: optional(flag),
   daily: optional(object({ uses: count, per: oneOf("group", "spell"), recovery: oneOf("long") })),
 });
@@ -362,15 +363,35 @@ function checkSpells(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     if (!list.classes && !list.sources) return issue(`metadata.spellLists.${index}`, "Specify a class or source to expand the list.");
   }
   const sharedUses = new Map<string, number>();
+  const buckets = new Map<string, string>();
+  const sharing = new Map<string, string>();
   const check = ({ spellGrant, mode, level }: Pick<PcCatalogSuggestion, "spellGrant" | "mode" | "level">, path: string, branch?: PcCatalogBranch) => {
     if (!spellGrant) return;
-    const { groupId, daily, withSlot, levelBasis } = spellGrant;
+    const { groupId, daily, terms, withSlot, levelBasis } = spellGrant;
     const group = groups.get(groupId);
     if (!group || (branch && !sameBranch(group.branch, branch))) return issue(path, "Use a spell group from this branch.");
     if (!mode || (mode === "expanded" && (daily || withSlot !== undefined))) return issue(path, "Supply a mode. List expansions cannot grant casts.");
     if (levelBasis && !level) return issue(path, "A level basis requires a level gate.");
     if (levelBasis === "slotLevel" && (mode === "expanded" || (level && level > 9))) {
       return issue(path, "Only grants can require a spell slot of rank 1 to 9.");
+    }
+    if (terms) {
+      if (daily || withSlot === undefined || (mode !== "innate" && mode !== "prepared")) {
+        return issue(path, "Use explicit slot permission and one payment on an innate or prepared grant.");
+      }
+      if (terms.kind !== "limited") {
+        if (withSlot || mode !== "innate") return issue(path, "This payment requires an innate grant without slots.");
+      } else {
+        const scope = JSON.stringify([groupId, mode, levelBasis, level]);
+        const bucket = terms.per === "group" ? terms.bucketId : "";
+        if (sharing.has(scope) && sharing.get(scope) !== bucket) return issue(path, "Use consistent sharing within a spell list.");
+        sharing.set(scope, bucket);
+        if (terms.per === "group") {
+          const key = pcSpellAllowanceKey(terms);
+          if (buckets.has(bucket) && buckets.get(bucket) !== key) return issue(path, "Shared spell allowances disagree.");
+          buckets.set(bucket, key);
+        }
+      }
     }
     const list = pcSharedDailyListKey({ spellGrant, mode, level });
     if (daily && list !== undefined) {

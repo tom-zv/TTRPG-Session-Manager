@@ -71,8 +71,12 @@
   transition: opacity 0s linear 300ms;
 }
 
+.choice > span {
+  overflow-wrap: anywhere;
+}
+
 .remaining {
-  flex: none;
+  text-align: right;
   color: var(--text-secondary);
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;

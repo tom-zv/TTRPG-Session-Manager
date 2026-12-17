@@ -87,7 +87,22 @@ interface PcCatalogChoiceBase {
   branch?: PcCatalogBranch;
 }
 
+export type PcSpellAllowance = {
+  kind: "limited";
+  capacity: { kind: "fixed"; uses: number } | { kind: "ability"; ability: PcAbility } | { kind: "proficiency" };
+  /** Short also recovers on a long rest. Ability capacity has a minimum of one. */
+  recovery: "short" | "long";
+} & ({ per: "spell" } | { per: "group"; bucketId: string });
+
+export type PcSpellTerms =
+  | PcSpellAllowance
+  | { kind: "resource"; resourceKey: "focus-points" | "rages" | "sorcery-points"; amount: number }
+  | { kind: "ritual" }
+  | { kind: "chain" };
+
 export interface PcCatalogSpellGrant {
+  /** Requires explicit withSlot. Chain grants both the Magic action and ritual. */
+  terms?: PcSpellTerms;
   groupId: string;
   /** Gate on the enclosing suggestion or choice's level. */
   levelBasis?: "characterLevel" | "classLevel" | "slotLevel";

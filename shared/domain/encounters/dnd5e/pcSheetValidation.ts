@@ -1,9 +1,9 @@
 import type {
   PcAbility, PcAcquireRequest, PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
   PcLevelRecord, PcModifierInput, PcCustomNote, PcPartyLevelGrant, PcOrigin, PcOriginCustom, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
-  PcSpell, PcSpellSource,
+  PcSpell, PcSpellBinding, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
-import type { PcCatalogResource, PcCatalogSpellcastingRules, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogResource, PcCatalogSpellcastingRules, PcPactSlots, PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import { isPlainObject } from "../settings.js";
 import { validateDnD5eEntityWrite } from "./entityValidation.js";
@@ -186,7 +186,31 @@ const feature = object<PcFeature>({
   choices: featureChoices,
   timing: optional(timing), actionLabel: optional(shortText), paragraphs, sourceParagraphs: optional(paragraphs), poolIds: optional(list(poolId)), pinned: optional(flag),
 });
+const spellCount = integer(1, 100);
+const allowance = {
+  kind: choices("limited"), recovery: restKind,
+  capacity: taggedVariant<"fixed" | "ability" | "proficiency">("kind", {
+    fixed: object({ kind: choices("fixed"), uses: spellCount }),
+    ability: object({ kind: choices("ability"), ability }),
+    proficiency: object({ kind: choices("proficiency") }),
+  }),
+};
+const resourceCost = {
+  kind: choices("resource"), resourceKey: choices("focus-points", "rages", "sorcery-points"), amount: spellCount,
+};
+const repeatable = { ritual: object({ kind: choices("ritual") }), chain: object({ kind: choices("chain") }) };
+const limited = (extra: Record<string, Check>) => taggedVariant<"spell" | "group">("per", {
+  spell: object({ ...allowance, ...extra, per: choices("spell") }),
+  group: object({ ...allowance, ...extra, per: choices("group"), bucketId: id }),
+});
+export const checkPcSpellTerms = taggedVariant<PcSpellTerms["kind"]>("kind", {
+  ...repeatable, limited: limited({}), resource: object(resourceCost),
+});
+const binding = taggedVariant<PcSpellBinding["kind"]>("kind", {
+  ...repeatable, limited: limited({ poolId: manualPoolId, withSlot: flag }), resource: object({ ...resourceCost, classId: id }),
+});
 const pcSpell = object<PcSpell>({
+  binding: optional(binding),
   id: featureId, spellId: optional(catalogId), name: label, source: optional(shortText), note: optional(longText), level: integer(0, 9),
   availability: choices("learned", "preparable", "alwaysPrepared"),
   inSpellbook: optional(flag), ritual: optional(flag), withSlot: optional(flag), atWill: optional(flag),
@@ -369,6 +393,7 @@ export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave
 const payment = taggedVariant<PcCastingPayment["kind"]>("kind", {
   slot: object({ kind: choices("slot"), poolId }),
   freeUse: object({ kind: choices("freeUse"), poolId }),
+  resource: object({ kind: choices("resource"), poolId: manualPoolId }),
   atWill: object({ kind: choices("atWill") }),
   ritual: object({ kind: choices("ritual") }),
 });

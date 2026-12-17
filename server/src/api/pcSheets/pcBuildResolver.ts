@@ -146,12 +146,13 @@ function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
   const owned = new Set(stored && pcTrainingOwners(stored).flatMap(owner => pcSpellMarks(owner.origin).map(mark => mark.id)));
   const granted = new Map(stored?.spellSources.flatMap(source => source.spells.filter(spell => owned.has(spell.id))
     .map(spell => [spell.id, { source, spell }] as const)));
-  const pools = stored?.pools.filter(pool => pool.id.startsWith(PC_SPELL_POOL)) ?? [];
+  const allowances = new Map(stored?.pools.filter(pool => pool.id.startsWith(PC_SPELL_POOL)).map(pool => [pool.id, pool]));
   const spellSources = build.spellSources.map((source, index) => {
     const path = `build.spellSources.${index}`;
     const spells = source.spells.map((spell, at) => {
       const previous = granted.get(spell.id);
       if (!previous) {
+        if (spell.binding) throw buildIssue(`${path}.spells.${at}.binding`, "Casting terms can only be assigned by a spell grant.");
         if (spell.freeUsePoolId?.startsWith(PC_SPELL_POOL)) throw buildIssue(`${path}.spells.${at}.freeUsePoolId`, "This use belongs to another spell.");
         return spell;
       }
@@ -160,6 +161,7 @@ function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
         || old.origin.catalogId !== source.origin.catalogId || spell.spellId !== previous.spell.spellId) {
         throw buildIssue(`${path}.spells.${at}`, "A granted spell must stay on its own source.");
       }
+      // Replay even slotless and repeatable grants. Only explicit origin refresh can change their terms.
       const { note, attackOverride, dcOverride } = spell;
       return { ...previous.spell, note, attackOverride, dcOverride };
     });
@@ -167,10 +169,16 @@ function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
     if (!held || !held.spells.some(spell => owned.has(spell.id))) return { ...source, spells };
     return { ...source, spells, ability: held.ability, ritualFromSpellbook: held.ritualFromSpellbook };
   });
-  for (const pool of build.pools) {
-    if (pool.id.startsWith(PC_SPELL_POOL) && !pools.some(row => row.id === pool.id)) throw buildIssue("build.pools", "This use is assigned by a spell grant.");
-  }
-  return { ...build, spellSources, pools: [...build.pools.filter(pool => !pool.id.startsWith(PC_SPELL_POOL)), ...pools] };
+  // Substitute in place so an unchanged save never moves an allowance past a later counter.
+  const pools = build.pools.map(pool => {
+    if (!pool.id.startsWith(PC_SPELL_POOL)) return pool;
+    const held = allowances.get(pool.id);
+    if (!held) throw buildIssue("build.pools", "This use is assigned by a spell grant.");
+    allowances.delete(pool.id);
+    return held;
+  });
+  // The final reconciliation retires omitted allowances only after their last grant goes.
+  return { ...build, spellSources, pools: [...pools, ...allowances.values()] };
 }
 
 /** Linked picks get server-owned keys (`pick-<n>`), so a redacted pick never shows its target's ID. */
@@ -1682,7 +1690,18 @@ export class BuildResolver {
     }
     const spellSources = [];
     for (const [index, source] of build.spellSources.entries()) {
-      spellSources.push({ ...source, origin: await this.origin(source.origin, byId(stored?.spellSources, source.id)?.origin, `build.spellSources.${index}.origin`) });
+      const previous = byId(stored?.spellSources, source.id);
+      // A player detaching a hidden list cannot identify every granted row. Replay the
+      // original link until locked reconciliation removes those rows and detaches the rest.
+      if (previous?.featureId && !byId(features, previous.featureId)
+        && source.featureId === undefined && source.classId === undefined && source.origin.catalogId === undefined) {
+        const owner = byId(stored?.features, previous.featureId);
+        if (owner?.source.catalogId !== undefined && !this.scope.options.has(owner.source.catalogId) && pcSpellMarks(owner.source).length) {
+          spellSources.push({ ...source, featureId: previous.featureId, origin: previous.origin });
+          continue;
+        }
+      }
+      spellSources.push({ ...source, origin: await this.origin(source.origin, previous?.origin, `build.spellSources.${index}.origin`) });
     }
     const pools = [];
     for (const [index, pool] of build.pools.entries()) {

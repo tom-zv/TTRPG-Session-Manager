@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcCommandOutcome } from "../adapter.js";
 import { emptyCaster, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
@@ -854,4 +855,37 @@ describe("A maneuver paying Superiority Dice", () => {
     await waitFor(() => expect(limited().getByRole("status", { name: "Superiority Dice remaining" })).toHaveTextContent("4 / 4"));
     expect(recorder.runs).toHaveLength(1);
   });
+});
+
+test("Archfey spends the last free use once, then leaves Pact Magic for an explicit choice", async () => {
+  const user = userEvent.setup();
+  const base = pcCastingFixture("archfey");
+  const poolId = base.calculated.spells[0].rights!.poolId!;
+  base.build.spellSources[0].spells[0].details = {
+    castingTime: "1 bonus action", range: "Self", duration: "Instantaneous", components: "V", paragraphs: [],
+  };
+  const sheet = reprojectSheet(base, { play: { ...base.play, spent: { [poolId]: 2 } } });
+  const response = deferred<PcCommandOutcome>();
+  const { recorder } = renderSheet(<PlayTab layout="wide" />, {
+    sheet, run: (command, current) => recorder.runs.length === 1 ? response.promise : applyLocally(current, command),
+  });
+  const trigger = screen.getByRole("button", { name: "Cast Misty Step" });
+  const tap = (target: HTMLElement) => user.pointer({ keys: "[TouchA]", target });
+  await tap(trigger);
+  const popup = () => screen.getByRole("dialog", { name: "Cast Misty Step" });
+  const [free, pact] = castChoices(popup());
+  expect(free).toHaveTextContent(/Free use.*1 of 3 left.*long rest/);
+  expect(pact).toHaveTextContent(/Pact Magic/);
+  await tap(free);
+  await tap(free);
+  await user.keyboard("{Escape}");
+  await tap(trigger);
+  const reopened = popup();
+  await act(async () => response.resolve(applyLocally(sheet, recorder.runs[0])));
+  expect(reopened).toBeInTheDocument();
+  expect(castChoices(reopened)).toHaveLength(1);
+  expect(castChoices(reopened)[0]).toHaveTextContent(/Pact Magic/);
+  expect(recorder.runs).toEqual([expect.objectContaining({ payment: { kind: "freeUse", poolId } })]);
+  await tap(castChoices(reopened)[0]);
+  expect(recorder.runs[1]).toMatchObject({ payment: { kind: "slot", poolId: "pact:caster" } });
 });

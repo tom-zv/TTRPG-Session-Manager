@@ -15,6 +15,28 @@ const save = { expectedRevision: 0, build };
 const expected = { build: 0, play: 0, inventory: 0 };
 
 describe("PC sheet write decoding", () => {
+  test("saved spell bindings require the class instance for a resource and a pool for a limited grant", () => {
+    const decode = (binding: unknown) => validatePcBuildSave({ ...save, build: { ...build, spellSources: [{
+      id: "book", origin: wizard.origin, spells: [{ id: "spell", name: "Summon Beast", level: 2, availability: "learned", binding }],
+    }] } }).ok;
+    const resource = { kind: "resource", resourceKey: "sorcery-points", amount: 3, classId: wizard.id };
+    const limited = { kind: "limited", per: "spell", recovery: "short", capacity: { kind: "fixed", uses: 1 },
+      poolId: "spell-use-one", withSlot: true };
+    for (const binding of [undefined, resource, limited, { kind: "ritual" }, { kind: "chain" }]) expect(decode(binding)).toBe(true);
+    for (const binding of [
+      { ...resource, classId: undefined }, { ...resource, amount: -1 }, { ...resource, poolId: "detached" },
+      { ...limited, poolId: undefined }, { ...limited, classId: wizard.id }, { kind: "ritual", withSlot: true },
+    ]) expect(decode(binding)).toBe(false);
+  });
+
+  test("a resource cast selects a pool and cannot set its own debit", () => {
+    const cast = (payment: unknown) => validatePcSheetCommand({ kind: "cast", expected, sourceId: "book", spellId: "spell", payment });
+    const payment = { kind: "resource", poolId: "sorcery" };
+    expect(cast(payment).ok).toBe(true);
+    expect(cast({ ...payment, amount: 1 })).toMatchObject({ ok: false, issues: [{ path: "payment.amount" }] });
+    expect(cast({ kind: "resource" }).ok).toBe(false);
+  });
+
   test("recovery is level-gated and only combat-start fixed rules accept an empty-pool requirement", () => {
     const decode = (recovery: unknown[]) => validatePcBuildSave({ ...save, build: { ...build, pools: [
       { id: "focus", label: "Focus", capacity: 15, source: { name: "Monk" }, recovery },

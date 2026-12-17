@@ -158,19 +158,30 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
   const cast = {
     sourceId: source.id, spellId: spell.id, payment, castLevel: spell.level, attack: spell.attack, dc: spell.dc,
   };
+  const { binding, rights } = spell;
+  if (binding && !rights) return conflict("eligibility", "The spell grant is unavailable.", "build");
+  let amount = 1;
   switch (payment.kind) {
     case "atWill":
-      return spell.atWill || (spell.level === 0 && !spell.freeUsePoolId?.startsWith(PC_SPELL_POOL))
+      return (rights?.atWill ?? (spell.atWill || (spell.level === 0 && !spell.freeUsePoolId?.startsWith(PC_SPELL_POOL))))
         ? { change: {}, cast } : conflict("eligibility", "This spell cannot be cast at will.", "build");
     case "ritual":
-      return spell.ritual && (spell.prepared || (spell.inSpellbook && source.ritualFromSpellbook))
+      return (rights?.ritual ?? (spell.ritual && (spell.prepared || (spell.inSpellbook && source.ritualFromSpellbook))))
         ? { change: {}, cast } : conflict("eligibility", "This source cannot cast the spell as a ritual.", "build");
+    case "resource":
+      if (binding?.kind !== "resource" || !rights?.poolId || rights.poolId !== payment.poolId || !isPcInteger(binding.amount, 1, 100)) {
+        return conflict("eligibility", "The resource cannot pay for this spell.", "build");
+      }
+      amount = binding.amount;
+      break;
     case "freeUse":
-      if (spell.freeUsePoolId !== payment.poolId) return conflict("eligibility", "The pool does not pay for this spell.", "build");
+      if (binding ? binding.kind !== "limited" || !rights?.poolId || rights.poolId !== payment.poolId : spell.freeUsePoolId !== payment.poolId) {
+        return conflict("eligibility", "The pool does not pay for this spell.", "build");
+      }
       break;
     case "slot": {
       const pool = sheet.calculated.pools.find(entry => entry.id === payment.poolId);
-      if (spell.level === 0 || !spell.prepared || !(spell.withSlot ?? source.classId !== undefined)
+      if (spell.level === 0 || !spell.prepared || !(rights?.withSlot ?? spell.withSlot ?? source.classId !== undefined)
         || pool?.slotLevel === undefined || pool.slotLevel < spell.level) {
         return conflict("eligibility", "This spell cannot use the selected slot.", "build");
       }
@@ -179,7 +190,7 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
     }
   }
 
-  const result = planPool(sheet, { kind: "spendPool", poolId: payment.poolId, amount: 1, expected: command.expected });
+  const result = planPool(sheet, { kind: "spendPool", poolId: payment.poolId, amount, expected: command.expected });
   return "ok" in result ? result : { ...result, cast };
 }
 
@@ -533,6 +544,34 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
 
 /** Calculate and validate a snapshot-bound write. The caller persists only a successful change. */
 export function applyPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommandOptions = {}): PcCommandResult {
+  return checkedCommand(sheet, command, options);
+}
+
+/** Client only. A redacted build can lack the marks that authorized a projected grant. */
+export function previewPcSheetCommand(sheet: PcSheet, command: PcSheetCommand): PcCommandResult {
+  return checkedCommand(sheet, command, {}, command.kind === "cast" ? sheet.calculated.spells : undefined);
+}
+
+/** Play and inventory predictions retain grant decisions, never projected prices or balances. */
+export function calculatePcSheetPreview(sheet: PcSheet) {
+  const calculated = calculatePcSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items);
+  retainGrantDecisions(calculated.spells, sheet.calculated.spells);
+  return calculated;
+}
+
+type SpellViews = PcSheet["calculated"]["spells"];
+
+function retainGrantDecisions(spells: SpellViews, projected: SpellViews) {
+  for (const spell of spells) {
+    if (!spell.binding) continue;
+    const row = projected.find(entry => entry.sourceId === spell.sourceId && entry.id === spell.id);
+    spell.rights = row?.binding ? row.rights : undefined;
+    spell.eligible = !!spell.rights && !!row?.eligible;
+    spell.prepared = spell.eligible && !!row?.prepared;
+  }
+}
+
+function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommandOptions, projected?: SpellViews): PcCommandResult {
   if (sheet.context.authority.kind !== "persistent" && PERSISTENT_VITALS_COMMANDS.has(command.kind)) {
     return conflict("liveAuthority", "The encounter controls the character's vitals.", "play");
   }
@@ -545,6 +584,7 @@ export function applyPcSheetCommand(sheet: PcSheet, command: PcSheetCommand, opt
 
   // Derive the authoritative counters from build and play. A caller-supplied view cannot refill a pool.
   const calculated = calculatePcSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items);
+  if (projected) retainGrantDecisions(calculated.spells, projected);
   const result = planCommand({ ...sheet, calculated }, command, options);
   if ("ok" in result) return result;
   const { change } = result;

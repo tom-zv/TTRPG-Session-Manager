@@ -1,6 +1,7 @@
 import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import type { PcCatalogSpellFilter, PcCatalogSpellGrant, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
+import type { SpellPaymentRule, SpellPayment } from "./spellPayments.js";
 import { isRecord } from "./primitives.js";
 
 type Daily = NonNullable<PcCatalogSpellGrant["daily"]>;
@@ -8,6 +9,7 @@ interface SpellEntry {
   value: string | Record<string, unknown>;
   path: string;
   daily?: Daily;
+  payment?: SpellPayment;
 }
 
 function dailyAllowance(key: string): Daily | undefined {
@@ -18,20 +20,29 @@ function dailyAllowance(key: string): Daily | undefined {
 
 /** Keep the original path for answer keys, and the allowance on every leaf of its bucket. */
 export function* spellEntries(
-  value: unknown, unsupported: (message: string) => void, path = "", daily?: Daily,
+  value: unknown, unsupported: (message: string) => void, rule?: SpellPaymentRule, path = "", daily?: Daily,
 ): Generator<SpellEntry> {
   if (typeof value === "string" || (isRecord(value) && ("choose" in value || "all" in value))) {
     yield { value, path, daily };
   } else if (Array.isArray(value)) {
-    for (const [index, child] of value.entries()) yield* spellEntries(child, unsupported, `${path}-${index + 1}`, daily);
+    for (const [index, child] of value.entries()) yield* spellEntries(child, unsupported, undefined, `${path}-${index + 1}`, daily);
   } else if (isRecord(value)) {
     for (const [key, child] of Object.entries(value)) {
+      if (rule && key === rule.bucket) {
+        if (!rule.mergePrepared) {
+          const prefix = `-${key}${rule.quantity ? `-${rule.quantity}` : ""}`;
+          for (const [index, spell] of rule.spells.entries()) {
+            yield { value: spell, path: `${prefix}-${index + 1}`, payment: rule };
+          }
+        }
+        continue;
+      }
       if (key === "rest" || key === "resource" || key === "ritual") {
         unsupported(`Unsupported spell payment: ${key}.`);
         continue;
       }
       if (key !== "daily") {
-        yield* spellEntries(child, unsupported, `${path}-${key}`, daily);
+        yield* spellEntries(child, unsupported, undefined, `${path}-${key}`, daily);
         continue;
       }
       if (daily || !isRecord(child)) {
@@ -44,7 +55,7 @@ export function* spellEntries(
           unsupported("Unsupported daily spell allowance.");
           continue;
         }
-        yield* spellEntries(spells, unsupported, `${path}-daily-${quantity}`, allowance);
+        yield* spellEntries(spells, unsupported, undefined, `${path}-daily-${quantity}`, allowance);
       }
     }
   }

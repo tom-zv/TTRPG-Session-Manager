@@ -742,7 +742,12 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
                         <ul className={styles.plainList}>
                           {groupSpells.map(spell => (
                             <li key={spell.id} className={styles.editorRow}>
-                              {editing?.sourceId === source.id && editing.spellId === spell.id ? (
+                              {spell.binding ? (
+                                <span className={styles.entry}>
+                                  <span className={styles.entryName}>{spell.name}</span>
+                                  <span className={styles.muted}>Granted by {source.origin.name}</span>
+                                </span>
+                              ) : editing?.sourceId === source.id && editing.spellId === spell.id ? (
                                 <div className={styles.editorForm}>
                                   <CustomSpellFields draft={editing.draft} onChange={draft => setEditing({ ...editing, draft })} pools={pools} />
                                   <div className={styles.actions}>

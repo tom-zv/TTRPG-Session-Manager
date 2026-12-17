@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
+import { withoutFeature } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { relinkFeaturePreferences } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -139,21 +140,8 @@ export function replaceFeature(build: PcBuild, id: PcFeatureId, update: (feature
  * and manual pools nothing else refers to. An attack linked to it stays, as an attack of its own.
  */
 export function removeFeature(build: PcBuild, id: PcFeatureId): PcBuild {
-  const feature = build.features.find(entry => entry.id === id);
-  if (!feature) return build;
-  const features = build.features.filter(entry => entry.id !== id);
-  const spellSources = build.spellSources.filter(source => source.featureId !== id);
-  const removedSources = new Set(build.spellSources.filter(source => source.featureId === id).map(source => source.id));
-  const attacks = build.attacks
-    .filter(attack => attack.roll.kind !== "spell" || !removedSources.has(attack.roll.sourceId))
-    .map(attack => attack.featureId === id ? { ...attack, featureId: undefined } : attack);
-  const stillUsed = new Set<string>([
-    ...features.flatMap(entry => entry.poolIds ?? []),
-    ...spellSources.flatMap(source => source.spells.flatMap(spell => (spell.freeUsePoolId ? [spell.freeUsePoolId] : []))),
-  ]);
-  const owned = new Set<string>(feature.poolIds ?? []);
-  const pools = build.pools.filter(pool => !owned.has(pool.id) || stillUsed.has(pool.id));
-  return relinkFeaturePreferences({ ...build, features, spellSources, attacks, pools }, new Set([id]));
+  const next = withoutFeature(build, id);
+  return next === build ? build : relinkFeaturePreferences(next, new Set([id]));
 }
 
 const toWriteIssues = (issues: { field: string; message: string }[]): WriteIssue[] =>

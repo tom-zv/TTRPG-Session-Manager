@@ -23,6 +23,7 @@ import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weapo
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
 import { applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, vitalGrants } from "./resourceGrants.js";
+import { reviewedPayments } from "./spellPayments.js";
 import { initiateWithSlot, invocationCondition, SCHOOL_CODES, spellEntries } from "./spellGrants.js";
 import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
 
@@ -1317,6 +1318,11 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
   groups.forEach((group, index) => {
     const { id: groupId, label, branch } = packages[index];
     const groupName = branch ? label : text(group.name);
+    const payments = groups.length === 1 ? reviewedPayments(row.key, group) : [];
+    if (payments.length && row.key === "subclass:wild heart|barbarian|xphb|xphb") {
+      packages[index].ability = "wis";
+      row.content.metadata.spellcastingAbility = "wis";
+    }
     for (const mode of ["known", "innate", "prepared", "expanded"] as const) {
       const levels = group[mode];
       if (!isRecord(levels)) continue;
@@ -1329,8 +1335,15 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
           unsupported("Spell grant uses a slot-level or special unlock.");
           continue;
         }
-        for (const { value, path, daily } of spellEntries(entry, unsupported)) {
+        const rule = payments.find(item => (item.mode ?? "innate") === mode && item.level === atLevel);
+        for (const { value, path, daily, payment } of spellEntries(entry, unsupported, rule)) {
+          const benefit = payment ?? (mode === "prepared" && atLevel === "3"
+            ? payments.find(item => item.mergePrepared === value) : undefined);
           const spellGrant: PcCatalogSpellGrant = { groupId };
+          if (benefit) {
+            spellGrant.terms = benefit.terms;
+            spellGrant.withSlot = benefit.withSlot;
+          }
           if (level) spellGrant.levelBasis = slot ? "slotLevel" : basis;
           if (daily && mode !== "expanded") {
             spellGrant.daily = daily;
@@ -1346,7 +1359,7 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
           }
           if (typeof value === "string") {
             const spell = suggestion(value, "PHB");
-            if (spell) suggestions.push({ ...spell, group: groupName, level, mode, spellGrant });
+            if (spell) suggestions.push({ ...spell, group: groupName, level, mode: benefit?.prepared ? "prepared" : mode, spellGrant });
             continue;
           }
           if (mode === "expanded" && value.choose === undefined) {

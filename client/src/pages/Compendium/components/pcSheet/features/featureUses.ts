@@ -1,5 +1,6 @@
 import type { PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcCostPools } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcSpellResourcePool } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import type { ResourceScaling } from "./ResourceConfigFields.js";
 import { scalingText } from "./rulesText.js";
 import { newLocalId, poolFromConfig, reconfigurePool, replaceFeature, type ResourceConfig } from "./buildChanges.js";
@@ -19,7 +20,8 @@ export function poolScaling(sheet: PcSheet, poolId: PcManualPoolId | undefined):
 /** Names of the other features and spells that spend this pool. */
 export const poolSharers = (build: PcBuild, poolId: PcManualPoolId, featureId: PcFeatureId): string[] => [
   ...build.features.filter(entry => entry.id !== featureId && entry.poolIds?.includes(poolId)).map(entry => entry.name),
-  ...build.spellSources.flatMap(source => source.spells.filter(spell => spell.freeUsePoolId === poolId).map(spell => spell.name)),
+  ...build.spellSources.flatMap(source => source.spells.filter(spell => spell.freeUsePoolId === poolId
+    || (spell.binding?.kind === "resource" && pcSpellResourcePool(build, spell.binding)?.id === poolId)).map(spell => spell.name)),
 ];
 
 /**

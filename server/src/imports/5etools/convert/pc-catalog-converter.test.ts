@@ -24,6 +24,137 @@ function byName(rows: PcCatalogImportRow[], name: string, kind?: PcCatalogImport
 }
 
 describe("PC option import planning", () => {
+  test("payment lookalikes warn without granting a cast or dropping unrelated spells", () => {
+    const resource = { 1: ["darkness|xphb"] };
+    const shadow = { ability: "wis", resourceName: "Focus Point", innate: { 3: { resource } } };
+    for (const group of [
+      { ...shadow, resourceName: "Ki" }, { ...shadow, ability: "int" }, { ...shadow, name: "Other" },
+      { ...shadow, innate: { 4: { resource } } }, { ...shadow, prepared: shadow.innate, innate: {} },
+      { ...shadow, innate: { 3: { resource: { 2: resource[1] } } } },
+      { ...shadow, innate: { 3: { resource: { 1: [...resource[1], "silence|xphb"] } } } },
+    ]) {
+      const { rows, unsupported } = buildPcCatalogImportPlan({
+        ...pcCatalogFixtureInputs(), classFiles: [{ file: "class/test.json", data: {
+          class: [{ name: "Monk", source: "XPHB" }, { name: "Warlock", source: "XPHB" }],
+          subclass: [
+            { name: "Shadow", shortName: "Shadow", className: "Monk", classSource: "XPHB", source: "XPHB",
+              additionalSpells: [{ ...group, known: { 3: ["minor illusion|xphb#c"] } }] },
+            { name: "Archfey", shortName: "Archfey", className: "Warlock", classSource: "XPHB", source: "XPHB",
+              additionalSpells: [{ innate: { _: { daily: { cha: ["misty step|xphb"] } } }, prepared: { 5: ["misty step|xphb"] } }] },
+          ],
+        } }],
+      }, createSourceFilter({ only: ["XPHB"] }));
+      expect(byName(rows, "Shadow").content.metadata.spellSuggestions).toMatchObject([{ name: "minor illusion" }]);
+      const prepared = byName(rows, "Archfey").content.metadata.spellSuggestions;
+      expect(prepared).toMatchObject([{ name: "misty step", level: 5 }]);
+      expect(prepared?.[0].spellGrant?.terms).toBeUndefined();
+      expect(unsupported).toContainEqual(expect.objectContaining({ label: "subclass:shadow|monk|xphb|xphb", message: expect.stringContaining("resource") }));
+      expect(unsupported).toContainEqual(expect.objectContaining({ label: "subclass:archfey|warlock|xphb|xphb", message: expect.stringContaining("daily") }));
+    }
+  });
+
+  test("reviewed subclass spells retain their gates, costs and independent siblings on both parent classes", () => {
+    const subclass = (name: string, className: string, source: string, group: object) => ({
+      name, shortName: name, className, classSource: className === "Shaman" ? "WoW" : className === "Artificer" ? "EFA" : "XPHB",
+      source, additionalSpells: [group],
+    });
+    const spells = [
+      subclass("Alchemist", "Artificer", "EFA", { innate: {
+        9: { daily: { int: ["lesser restoration|xphb"] } }, 15: { daily: { 1: ["tasha's bubbling cauldron|xphb"] } },
+      } }),
+      subclass("Archfey", "Warlock", "XPHB", {
+        prepared: { 3: ["sleep|xphb", "misty step|xphb"] }, innate: { _: { daily: { cha: ["misty step|xphb"] } } },
+      }),
+      subclass("Shadow", "Monk", "XPHB", { ability: "wis", resourceName: "Focus Point", known: { 3: ["minor illusion|xphb#c"] },
+        innate: { 3: { resource: { 1: ["darkness|xphb"] } } } }),
+      subclass("Shadow", "Sorcerer", "RHW", { resourceName: "Sorcery Point", innate: { 6: { resource: { 3: ["summon beast|xphb"] } } } }),
+      subclass("Wild Heart", "Barbarian", "XPHB", { innate: {
+        3: { ritual: ["beast sense|xphb", "speak with animals|xphb"] }, 10: { ritual: ["commune with nature|xphb"] },
+      } }),
+      subclass("Banneret", "Fighter", "FRHoF", { ability: "cha", innate: { 3: { ritual: ["comprehend languages|xphb"] } } }),
+      subclass("Phantom", "Rogue", "RHW", { ability: "dex", innate: { 9: { rest: { 1: ["speak with dead|xphb"] } } } }),
+      ...["Barbarian", "Shaman"].flatMap(parent => [
+        subclass("Spiritual Guardian", parent, "WoW", { ability: "wis", innate: { 10: { rest: { 1: ["augury|xphb", "clairvoyance|xphb"] } } } }),
+        subclass("Elements", parent, "WoW", { ability: "wis", resourceName: "Rage",
+          innate: { 6: { resource: { 1: ["daylight|xphb", "water walk|xphb", "wind wall|xphb"] } } } }),
+      ]),
+    ];
+    const classes = [...new Map(spells.map(({ className, classSource }) => [className, { name: className, source: classSource }])).values()];
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), classFiles: [{ file: "class/test.json", data: { class: classes, subclass: spells } }],
+    }, createSourceFilter({ exclude: [] }));
+    expect(invalid).toEqual([]);
+    const grants = (name: string, parent?: string) => rows.find(row => row.name === name && (!parent || row.key.includes(`|${parent}|`)))
+      ?.content.metadata.spellSuggestions;
+    const paid = (name: string, level: number, terms: object, withSlot = false) => ({
+      name, level, mode: withSlot ? "prepared" : "innate", spellGrant: { groupId: "spells-1", levelBasis: "classLevel", terms, withSlot },
+    });
+    const ability = (stat: string) => ({ kind: "limited", per: "spell", recovery: "long", capacity: { kind: "ability", ability: stat } });
+    expect(grants("Alchemist")).toMatchObject([
+      paid("lesser restoration", 9, ability("int")), { level: 15, spellGrant: { daily: { uses: 1 } } },
+    ]);
+    expect(grants("Archfey")).toMatchObject([
+      { name: "sleep", mode: "prepared" }, paid("misty step", 3, ability("cha"), true),
+    ]);
+    expect(grants("Archfey")?.[0].spellGrant?.terms).toBeUndefined();
+    expect(grants("Shadow", "monk")).toMatchObject([
+      { name: "minor illusion", mode: "known" }, paid("darkness", 3, { kind: "resource", resourceKey: "focus-points", amount: 1 }),
+    ]);
+    expect(grants("Shadow", "sorcerer")).toMatchObject([paid("summon beast", 6, { kind: "resource", resourceKey: "sorcery-points", amount: 3 })]);
+    const ritual = { kind: "ritual" };
+    expect(grants("Wild Heart")).toMatchObject([paid("beast sense", 3, ritual), paid("speak with animals", 3, ritual), paid("commune with nature", 10, ritual)]);
+    expect(byName(rows, "Wild Heart").content.metadata.spellGroups).toMatchObject([{ ability: "wis" }]);
+    expect(grants("Banneret")).toMatchObject([paid("comprehend languages", 3, ritual)]);
+    const rest = { kind: "limited", capacity: { kind: "fixed", uses: 1 }, per: "spell", recovery: "short" };
+    expect(grants("Phantom")).toMatchObject([paid("speak with dead", 9, rest)]);
+    for (const parent of ["barbarian", "shaman"]) {
+      expect(grants("Spiritual Guardian", parent)).toMatchObject(["augury", "clairvoyance"].map(name =>
+        paid(name, 10, { ...rest, per: "group", bucketId: "consult-the-spirits" })));
+      expect(grants("Elements", parent)).toMatchObject(["daylight", "water walk", "wind wall"].map(name =>
+        paid(name, 6, { kind: "resource", resourceKey: "rages", amount: 1 })));
+    }
+  });
+
+  test("Forest Gnome and Dragonmark allow slots while only the revised Chain adds an action to Find Familiar", () => {
+    const chain = { ability: "cha", innate: { _: { ritual: ["find familiar|xphb"] } } };
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(),
+      races: { race: [{ name: "Gnome", source: "XPHB" }], subrace: [{
+        name: "Gnome; Forest Gnome Lineage", raceName: "Gnome", raceSource: "XPHB", source: "XPHB",
+        additionalSpells: [{ ability: { choose: ["int", "wis", "cha"] }, known: { 1: ["minor illusion|xphb#c"] },
+          innate: { 1: { daily: { pb: ["speak with animals|xphb"] } } } }],
+      }] },
+      feats: { feat: [
+        { name: "Aberrant Dragonmark", source: "EFA", additionalSpells: [{ ability: "con", known: { _: [{ choose: "level=0|class=Sorcerer" }] },
+          prepared: { _: { rest: { 1: [{ choose: "level=1|class=Sorcerer" }] } } } }] },
+        { name: "Strixhaven Mascot", source: "SCC", additionalSpells: [{ innate: { _: { ritual: ["find familiar"] } } }] },
+      ] },
+      optionalFeatures: { optionalfeature: ["XPHB", "PHB"].map(source => ({ name: "Pact of the Chain", source, additionalSpells: [chain] })) },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(invalid).toEqual([]);
+    const forest = byName(rows, "Gnome – Forest Gnome Lineage").content;
+    expect(forest.metadata.spellGroups).toMatchObject([{ abilityChoiceKey: "spellcasting-ability" }]);
+    expect(forest.metadata.spellSuggestions).toMatchObject([
+      { name: "minor illusion", mode: "known" },
+      { name: "speak with animals", level: 1, mode: "prepared", spellGrant: { levelBasis: "characterLevel", withSlot: true,
+        terms: { kind: "limited", capacity: { kind: "proficiency" }, recovery: "long", per: "spell" } } },
+    ]);
+    const mark = byName(rows, "Aberrant Dragonmark").content;
+    expect(mark.metadata.spellGroups).toMatchObject([{ ability: "con" }]);
+    expect(mark.choices).toMatchObject([
+      { key: "spells-1-known-_-1", filter: { levels: [0] } },
+      { key: "spells-1-prepared-_-rest-1-1", mode: "prepared", count: 1, filter: { levels: [1], classes: ["Sorcerer"] },
+        spellGrant: { withSlot: true, terms: { kind: "limited", capacity: { kind: "fixed", uses: 1 }, recovery: "short", per: "spell" } } },
+    ]);
+    expect(mark.choices[0]).not.toHaveProperty("spellGrant.terms");
+    for (const [key, kind] of [["feat:strixhaven mascot|scc", "ritual"], ["optionalFeature:pact of the chain|xphb", "chain"]]) {
+      expect(rows.find(row => row.key === key)?.content.metadata.spellSuggestions).toMatchObject([
+        { name: "find familiar", mode: "innate", spellGrant: { withSlot: false, terms: { kind } } },
+      ]);
+    }
+    expect(rows.find(row => row.key === "optionalFeature:pact of the chain|phb")!.content.metadata.spellSuggestions).toBeUndefined();
+  });
+
   test("finds the exact features in authored order across same-name levels and nested entries", () => {
     const { rows, invalid, unresolved } = plan2024();
     expect(invalid).toEqual([]);

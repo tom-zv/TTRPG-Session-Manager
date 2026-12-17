@@ -2,10 +2,10 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
-import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogSuggestion, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
+import type { PcAcquireRequest, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetConflict, PcSpell } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
-import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcBuildOrigin, pcOpenSubstitutes, pcSubstitutesForReview, resolveAcquirePlan, withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
 import { pcSpellMarks } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
 import { PC_ARMOR_FORMULAS, pcHitPointBonus } from 'shared/domain/encounters/dnd5e/pcVitals.js';
@@ -3459,6 +3459,122 @@ describe('catalog spell grants', () => {
   const daily = { uses: 1, per: 'group', recovery: 'long' } as const;
   const pick = (key: string, spellId: number) => ({ key, selections: [{ key: 'pick', spellId, label: 'Forged' }] });
 
+  test('Archfey gets one prepared Misty Step at three, with Pact and a private allowance retained only through explicit refresh', async () => {
+    const { read, create, detail, save, owner, command, levelTo, edit, createSpell } = await setup();
+    await createSpell('Misty Step', false, 2);
+    const warlock = await detail((await create({ kind: 'class', name: 'Warlock', description: 'Pact.', metadata: {
+      spellcasting: { ability: 'cha', progression: 'pact', preparation: 'known', countByLevel: [2, 3, 4] },
+    } })).id);
+    const terms = { kind: 'limited', capacity: { kind: 'ability', ability: 'cha' }, recovery: 'long', per: 'spell' } as const;
+    const grant = { groupId: 'spells-1', levelBasis: 'classLevel', withSlot: true } as const;
+    const step = { name: 'Misty Step', source: 'IRONVALE', level: 3, mode: 'prepared', spellGrant: grant } as const;
+    const fey = await detail((await create({ kind: 'subclass', name: 'Archfey', parentId: warlock.id, description: 'Steps of the Fey.', metadata: {
+      spellGroups: [{ id: 'spells-1', label: 'Magic' }], spellSuggestions: [step],
+    } })).id);
+    const first = await read();
+    const at = (level: number) => {
+      const request = levelTo(first, warlock, level);
+      request.build.classes[0].subclass = pcBuildOrigin(fey);
+      return request;
+    };
+    const three = at(3);
+    const keys = resolveAcquirePlan(fey, { build: three.build, classId: ID, characterLevel: 3 }).lines.filter(line => line.apply).map(line => line.key);
+    const award = { optionId: fey.id, classId: ID, keys };
+    const two = at(2);
+    await save({ ...two, acquire: [...two.acquire, award] }).expect(400);
+    const legacy = (await save({ ...three, acquire: [...three.acquire, award] }).expect(200)).body as PcSheet;
+    const [source] = legacy.build.spellSources;
+    const [row] = source.spells;
+    await edit(fey.id, { metadata: { ...fey.metadata, spellSuggestions: [{ ...step, spellGrant: { ...grant, terms } }] } });
+    const unchanged = (await save({ build: legacy.build, expectedRevision: legacy.revisions.build }, owner.token).expect(200)).body as PcSheet;
+    expect(unchanged.build.spellSources).toEqual([source]);
+    expect(unchanged.build.pools).toEqual([]);
+    const refresh = async (sheet: PcSheet) => (await command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`,
+      expected: { build: sheet.revisions.build } }).expect(200)).body as PcSheet;
+    const acquired = await refresh(unchanged);
+    const [pool] = acquired.build.pools;
+    const poolId = pool.id;
+    expect(acquired.calculated.spells).toMatchObject([{ id: row.id, prepared: true, binding: { ...terms, withSlot: true, poolId }, rights: { poolId, withSlot: true } }]);
+    const cast = { kind: 'cast', spellId: row.id, sourceId: source.id };
+    const used = (await command({ ...cast, expected: expected(acquired), payment: { kind: 'freeUse', poolId } }).expect(200)).body as PcSheet;
+    const forged = structuredClone(used.build);
+    forged.pools.push({ id: 'manual' as PcManualPoolId, label: 'Other', source: { name: 'Other' }, capacity: 2, recovery: [] });
+    forged.pools[0].scaling = { kind: 'fixed', amount: 99 };
+    Object.assign(forged.spellSources[0].spells[0], { binding: { kind: 'chain' }, atWill: true, freeUsePoolId: 'slot:1', note: 'Blink', attackOverride: 7, dcOverride: 16 });
+    const restored = (await save({ build: forged, expectedRevision: used.revisions.build }, owner.token).expect(200)).body as PcSheet;
+    expect(restored.build.pools).toEqual([pool, forged.pools[1]]);
+    const replay = (await save({ build: restored.build, expectedRevision: restored.revisions.build }, owner.token).expect(200)).body as PcSheet;
+    expect(replay.revisions).toEqual(restored.revisions);
+    expect(restored.build.spellSources[0].spells).toEqual([{ ...used.build.spellSources[0].spells[0], note: 'Blink', attackOverride: 7, dcOverride: 16 }]);
+    await edit(fey.id, { metadata: { ...fey.metadata, spellSuggestions: [{ ...step, spellGrant: { ...grant, terms } }] }, description: 'Updated.' });
+    const kept = await refresh(restored);
+    expect(kept.calculated.spells).toMatchObject([{ id: row.id, attack: 7, dc: 16, note: 'Blink', rights: { poolId } }]);
+    expect(kept.calculated.pools.find(candidate => candidate.id === poolId)).toMatchObject({ current: 0, spent: 1 });
+    await command({ ...cast, payment: { kind: 'slot', poolId: `pact:${ID}` }, expected: expected(kept) }).expect(200);
+    const paid = await read();
+    expect(paid.play.spent).toMatchObject({ [poolId]: 1, [`pact:${ID}`]: 1 });
+    const undo = resolveChangePlan(paid, { kind: 'removeLevels', fromLevel: 3 }, new Map([warlock, fey].map(detail => [detail.id, detail])));
+    await save({ build: undo.build, entity: undo.entity, expectedRevision: paid.revisions.build }, owner.token).expect(200);
+    const after = await read();
+    expect(after.calculated.spells).toEqual([]);
+    expect(after.build.pools).toEqual([forged.pools[1]]);
+    expect(after.play.spent[poolId]).toBeUndefined();
+  });
+
+  test('Shadow Sorcerer pays three points from the acquired class and refuses invented or transplanted bindings', async () => {
+    const { read, save, owner, detail, create, levelTo, createSpell, command } = await setup();
+    const sorcerer = await detail((await create({ kind: 'class', name: 'Sorcerer', description: 'Magic.', metadata: {
+      spellcasting: { ability: 'cha', progression: 'full', preparation: 'known', countByLevel: [2] },
+      resources: [{ key: 'sorcery-points', label: 'Sorcery Points', capacity: { kind: 'formula', by: 'classLevel', factor: 1 }, recovery: [{ on: 'long', kind: 'all' }] }],
+    } })).id);
+    const terms = { kind: 'resource', resourceKey: 'sorcery-points', amount: 3 } as const;
+    const shadow = await detail((await create({ kind: 'subclass', name: 'Shadow', parentId: sorcerer.id, description: 'Beasts.', metadata: {
+      spellGroups: [{ id: 'spells-1', label: 'Magic' }], spellSuggestions: [{ name: 'Summon Beast', source: 'IRONVALE', level: 6, mode: 'innate',
+        spellGrant: { groupId: 'spells-1', terms, withSlot: false, levelBasis: 'classLevel' } }],
+    } })).id);
+    const six = levelTo(await read(), sorcerer, 6);
+    six.build.classes[0].subclass = pcBuildOrigin(shadow);
+    const keys = resolveAcquirePlan(shadow, { build: six.build, classId: ID, characterLevel: 6 }).lines.filter(line => line.apply).map(line => line.key);
+    const request = { ...six, acquire: [...six.acquire, { optionId: shadow.id, classId: ID, keys }] };
+    await save(request).expect(400);
+    expect((await read()).revisions.build).toBe(0);
+    await createSpell('Summon Beast', false, 2);
+    const held = (await save(request).expect(200)).body as PcSheet;
+    const [source] = held.build.spellSources;
+    const [row] = source.spells;
+    const [points] = held.build.pools;
+    expect(held.build.pools).toHaveLength(1);
+    expect(row.binding).toEqual({ ...terms, classId: ID });
+    expect(row.freeUsePoolId).toBeUndefined();
+    expect(held.calculated.spells).toMatchObject([{ rights: { withSlot: false, poolId: points.id } }]);
+    const submit = (spells: object[], id: string = source.id) => save({
+      expectedRevision: held.revisions.build, build: { ...held.build, spellSources: [{ ...source, id, spells }] },
+    }, owner.token);
+    await submit([row], 'other-source').expect(400);
+    await submit([row, { ...row, id: 'copy' }]).expect(400);
+    expect((await read()).revisions).toEqual(held.revisions);
+    const restored = (await submit([{ ...row, binding: { ...terms, amount: 1, classId: 'other' }, freeUsePoolId: points.id }]).expect(200)).body as PcSheet;
+    expect(restored.build.spellSources).toEqual([source]);
+    const stripped = structuredClone(restored.build);
+    delete stripped.spellSources[0].spells[0].binding;
+    stripped.pools = [];
+    await save({ expectedRevision: restored.revisions.build, build: stripped }, owner.token).expect(200);
+    const saved = await read();
+    expect(saved.build.spellSources).toEqual([source]);
+    expect(saved.build.pools).toEqual([points]);
+    const cast = { kind: 'cast', spellId: row.id, sourceId: source.id, expected: expected(saved) };
+    await command({ ...cast, payment: { kind: 'freeUse', poolId: points.id } }).expect(409);
+    await command({ ...cast, payment: { kind: 'resource', poolId: points.id } }).expect(200);
+    const used = await read();
+    expect(used.play.spent[points.id]).toBe(3);
+    const build = structuredClone(used.build);
+    delete build.classes[0].subclass;
+    await save({ build, expectedRevision: used.revisions.build }, owner.token).expect(200);
+    const removed = await read();
+    expect(removed.calculated.spells).toEqual([]);
+    expect(removed.play.spent[points.id]).toBe(3);
+  });
+
   test('refresh joins a spent daily list without refilling it and reports only a withdrawn spell', async () => {
     const { save, command, read, create, detail, createSpell, edit } = await setup();
     await createSpell('Faerie Fire');
@@ -3703,7 +3819,7 @@ describe('spell packages saved as the client sends them (12 fix round 1)', () =>
     key, selections: spells.map(spell => ({ key: `pick-${spell.spellId}`, spellId: spell.spellId, label: spell.name })),
   });
 
-  async function packaged() {
+  async function packaged(repeatable = false) {
     const made = await setup();
     const shield = { spellId: await made.createSpell('Shield'), name: 'Shield' };
     const missile = { spellId: await made.createSpell('Magic Missile'), name: 'Magic Missile' };
@@ -3717,7 +3833,9 @@ describe('spell packages saved as the client sends them (12 fix round 1)', () =>
     }, choices: [
       ...['cleric', 'wizard'].map(id => ({
         kind: 'spell' as const, key: `${id}-pick`, label: 'Spell', count: 1, mode: 'innate' as const, filter: { levels: [1] },
-        branch: { groupId: 'spell-package', alternativeId: id }, spellGrant: { groupId: id, withSlot: false, daily },
+        branch: { groupId: 'spell-package', alternativeId: id },
+        spellGrant: { groupId: id, withSlot: false, ...(repeatable
+          ? { terms: id === 'wizard' ? { kind: 'chain' as const } : { kind: 'ritual' as const } } : { daily }) },
       })),
       { kind: 'manual' as const, key: 'notes-text', label: 'Notes', text: 'Use the rules text.', branch: { groupId: 'spell-package', alternativeId: 'notes' } },
     ] })).id);
@@ -3754,6 +3872,27 @@ describe('spell packages saved as the client sends them (12 fix round 1)', () =>
     expect(reloaded.build.features.find(held => held.id === FEAT)?.choices.map(row => row.key)).toEqual(['branch.spell-package', 'wizard-pick']);
     expect(reloaded.build.spellSources).toEqual(saved.build.spellSources);
     expect(resolveAcquirePlan(option, { build: reloaded.build, characterLevel: 1, featureId: FEAT }).lines.filter(line => line.apply && !line.alreadyPresent && line.kind === 'spell')).toEqual([]);
+  });
+
+  test('switching packages replaces Chain with ritual-only rights even without a pool to protect', async () => {
+    const { add, read, edit, save, owner, shield, bless, command } = await packaged(true);
+    const held = (await add(await read(), [branch('wizard'), pick('wizard-pick', shield)]).expect(200)).body as PcSheet;
+    const [chain] = held.calculated.spells;
+    expect(chain).toMatchObject({ binding: { kind: 'chain' }, rights: { atWill: true, ritual: true, withSlot: false } });
+    expect(held.build.pools).toEqual([]);
+    const next = [branch('cleric'), pick('cleric-pick', bless)];
+    const switched = (await edit(held, next, next).expect(200)).body as PcSheet;
+    const [ritual] = switched.calculated.spells;
+    expect(ritual.id).not.toBe(chain.id);
+    const forged = structuredClone(switched.build);
+    forged.spellSources[0].spells[0].binding = chain.binding;
+    const saved = (await save({ build: forged, expectedRevision: switched.revisions.build }, owner.token).expect(200)).body as PcSheet;
+    expect(saved.calculated.spells).toMatchObject([{ spellId: bless.spellId, ability: 'wis', binding: { kind: 'ritual' },
+      rights: { ritual: true, atWill: false, withSlot: false } }]);
+    const cast = { kind: 'cast', sourceId: ritual.sourceId, spellId: ritual.id, expected: expected(saved) };
+    await command({ ...cast, payment: { kind: 'atWill' } }).expect(409);
+    await command({ ...cast, payment: { kind: 'ritual' } }).expect(200);
+    expect((await read()).build).toEqual(saved.build);
   });
 
   test('a manual-only package is saved with its branch and adds nothing', async () => {
@@ -4917,6 +5056,114 @@ describe('catalog spell filters and slot-level grants', () => {
     expect((await made.read()).revisions).toEqual(before.revisions);
     expect((await made.stored())?.build).toEqual(before.build);
   };
+
+  async function dragonmark({ create, detail, spell }: Awaited<ReturnType<typeof scene>>, spellSuggestions?: PcCatalogSuggestion[]) {
+    const shield = await spell({ name: 'Shield', classes: ['Sorcerer'] });
+    const key = 'spells-1-prepared-_-rest-1-1';
+    const terms = { kind: 'limited', capacity: { kind: 'fixed', uses: 1 }, recovery: 'short', per: 'spell' } as const;
+    const mark = await detail((await create({
+      kind: 'feat', name: 'Aberrant Dragonmark', description: 'Aberrant Magic.',
+      metadata: { spellGroups: [{ id: 'spells-1', label: 'Magic', ability: 'con' }], spellSuggestions },
+      choices: [{ kind: 'spell', key, label: 'Choose spells', mode: 'prepared', count: 1, filter: { levels: [1], classes: ['Sorcerer'] },
+        spellGrant: { groupId: 'spells-1', withSlot: true, terms } }],
+    })).id);
+    return { shield, key, terms, mark };
+  }
+
+  test('Dragonmark keeps its checked cast and private links across a hidden spell, hidden owner and player resave', async () => {
+    const made = await scene();
+    const { read, save, spell, hide, http, gm, campaign, owner, command, stored } = made;
+    const { shield, key, terms, mark } = await dragonmark(made);
+    const first = await read();
+    const request = take(first, mark, [answer(key, shield)]);
+    const pending = take(first, mark, [answer(key, await spell({ name: 'Wrong class' }))]);
+    await save(pending, owner.token).expect(400);
+    expect((await read()).revisions).toEqual(first.revisions);
+    const granted = (await save(request, owner.token).expect(200)).body as PcSheet;
+    const [source] = granted.build.spellSources;
+    const [row] = source.spells;
+    const poolId = row.freeUsePoolId!;
+    const rights = { withSlot: true, ritual: false, atWill: false, poolId };
+    expect(granted.calculated.spells).toMatchObject([{ ability: 'con', prepared: true, rights, binding: { ...terms, poolId, withSlot: true } }]);
+    const cast = async (sheet: PcSheet) => (await command({ kind: 'cast', spellId: row.id, sourceId: source.id, payment: { kind: 'freeUse', poolId },
+      expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    await asToken(http.put(`/api/dnd5e/spells/${shield}/visibility?campaignId=${campaign.id}`), gm.token).send({ scope: 'campaign', hidden: true }).expect(200);
+    for (const hiddenOwner of [false, true]) {
+      if (hiddenOwner) await hide(mark.id);
+      const hidden = await read();
+      const saved = (await save({ expectedRevision: hidden.revisions.build, build: hidden.build }, owner.token).expect(200)).body as PcSheet;
+      const reread = await read();
+      expect(saved.revisions).toEqual(hidden.revisions);
+      const used = await cast(reread);
+      for (const sheet of [hidden, saved, reread, used]) {
+        const [feature] = sheet.build.features;
+        expect(feature.choices[0].selections[0].spellId).toBeUndefined();
+        expect(sheet.build.spellSources[0].spells[0].spellId).toBeUndefined();
+        const [view] = sheet.calculated.spells;
+        expect(view.spellId).toBeUndefined();
+        expect(view).toMatchObject({ eligible: true, prepared: true, rights });
+        const link = hiddenOwner ? undefined : mark.id;
+        expect(feature.source.catalogId).toBe(link);
+        expect(pcSpellMarks(feature.source)).toHaveLength(hiddenOwner ? 0 : 1);
+        expect(sheet.build.spellSources[0].origin.catalogId).toBe(link);
+        expect(sheet.calculated.pools.find(pool => pool.id === poolId)?.source.catalogId).toBe(link);
+      }
+      expect(used.play.spent[poolId]).toBe(1);
+      expect((await stored())?.build).toEqual(granted.build);
+      await command({ kind: 'rest', rest: { kind: 'long', completed: true }, expected: { build: used.revisions.build, play: used.revisions.play } }).expect(200);
+    }
+    const current = await read();
+    const removed = (await save({ expectedRevision: current.revisions.build, build: { ...current.build, features: [] } }, owner.token).expect(200)).body as PcSheet;
+    expect(removed.build.spellSources).toEqual([]);
+    expect(removed.build.pools).toEqual([]);
+    const retry = { ...request, expectedRevision: removed.revisions.build, build: removed.build };
+    await save(retry, owner.token).expect(400);
+    await hide(mark.id, false);
+    await save(retry, owner.token).expect(400);
+    expect((await read()).revisions).toEqual(removed.revisions);
+  });
+
+  test('removing a hidden Dragonmark saves only the manual copy from a mixed list and retires the spent use', async () => {
+    const made = await scene();
+    const { read, save, spell, hide, owner, command, stored } = made;
+    await spell({ name: 'Light', level: 0 });
+    const { shield, key, mark } = await dragonmark(made, [
+      { name: 'Light', source: 'IRONVALE', mode: 'known', spellGrant: { groupId: 'spells-1' } },
+    ]);
+    const granted = (await save(take(await read(), mark, [answer(key, shield)]), owner.token).expect(200)).body as PcSheet;
+    const [source] = granted.build.spellSources;
+    const row = source.spells.find(spell => spell.spellId === shield)!;
+    const poolId = row.freeUsePoolId!;
+    const manual: PcSpell = { id: 'mine' as PcSpell['id'], name: 'Shield', level: 1, availability: 'preparable', note: 'My copy', dcOverride: 15 };
+    source.spells.push(manual);
+    const added = (await save({ expectedRevision: granted.revisions.build, build: granted.build }, owner.token).expect(200)).body as PcSheet;
+    await command({ kind: 'cast', spellId: row.id, sourceId: source.id, payment: { kind: 'freeUse', poolId },
+      expected: { build: added.revisions.build, play: added.revisions.play } }).expect(200);
+    await hide(mark.id);
+    const hidden = await read();
+    expect(hidden.play.spent[poolId]).toBe(1);
+    expect(hidden.build.features[0].source.catalogId).toBeUndefined();
+    expect(pcSpellMarks(hidden.build.features[0].source)).toEqual([]);
+    expect(hidden.build.spellSources[0].origin.catalogId).toBeUndefined();
+    expect(hidden.build.spellSources[0].spells.map(spell => spell.name).sort()).toEqual(['Light', 'Shield', 'Shield']);
+    const build = withoutFeature(hidden.build, hidden.build.features[0].id);
+    const forged = structuredClone(build);
+    forged.spellSources[0].spells.find(spell => spell.id === manual.id)!.binding = { kind: 'chain' };
+    await save({ expectedRevision: hidden.revisions.build, build: forged }, owner.token).expect(400);
+    expect((await read()).revisions).toEqual(hidden.revisions);
+    const removed = (await save({ expectedRevision: hidden.revisions.build, build }, owner.token).expect(200)).body as PcSheet;
+    for (const sheet of [removed, await read()]) {
+      expect(sheet.build.features).toEqual([]);
+      expect(sheet.build.spellSources).toMatchObject([{ id: source.id, spells: [manual] }]);
+      expect(sheet.build.spellSources[0].featureId).toBeUndefined();
+      expect(sheet.build.spellSources[0].origin).toEqual({ name: mark.name });
+      expect(sheet.calculated.spells[0].rights).toBeUndefined();
+      expect(sheet.build.pools).toEqual([]);
+      expect(sheet.play.spent[poolId]).toBeUndefined();
+    }
+    expect((await stored())?.build.spellSources).toEqual(removed.build.spellSources);
+    expect(removed.build.spellSources[0].spells).toEqual([manual]);
+  });
 
   test('Abjuration Adept: a rank 2 grant arrives with rank 2 slots, leaves with Undo through a refresh, and is offered once again', async () => {
     const made = await scene();

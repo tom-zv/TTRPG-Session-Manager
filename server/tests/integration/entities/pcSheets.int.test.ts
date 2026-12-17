@@ -4,14 +4,15 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eIdentifiedInventory } from 'shared/domain/encounters/dnd5e/inventory.js';
 import type { Item, ItemInput } from 'shared/domain/dnd5e/item.js';
 import type { Spell, SpellCreateRequest } from 'shared/domain/dnd5e/spell.js';
-import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
+import type { PcCatalogCreateInput, PcCatalogMetadata, PcCatalogOptionDetail, PcSpellTerms } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureId, PcPoolDefinition, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import campaignService from 'src/api/campaigns/campaignService.js';
 import { setPcAuthorityReader } from 'src/api/pcSheets/pcSheetAccess.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { calculatePcSheet } from 'shared/domain/encounters/dnd5e/pcSheet.js';
 import { PC_ARMOR_FORMULAS } from 'shared/domain/encounters/dnd5e/pcVitals.js';
-import { resolveAcquirePlan, withoutPcBackgroundCustom } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcBuildOrigin, resolveAcquirePlan, withoutPcBackgroundCustom } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcSpellMarks } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
@@ -1381,5 +1382,286 @@ describe('spending a feature cost from its class pool (catalog-resource-costs 04
     expect(afterOwner.build.features.flatMap(feature => feature.poolIds ?? [])).toEqual([OWN]);
     expect(byId(afterOwner, 'feature-step')?.source.applied).toEqual(['consumes.superiority-dice', 'unlinked.superiority-dice']);
     expect(left(afterOwner, OWN)).toBe(1);
+  });
+});
+
+describe('spell payments through the locked sheet', () => {
+  const classId = 'hero' as PcClassId;
+  const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
+  const balance = (sheet: PcSheet, id: string) => sheet.calculated.pools.find(pool => pool.id === id)?.current;
+
+  async function acquireSubclass(
+    name: 'Monk' | 'Sorcerer' | 'Barbarian', metadata: PcCatalogMetadata, subclassName: string, level: number,
+    spells: { name: string; rank: number; ritual?: boolean }[], terms: PcSpellTerms,
+  ) {
+    const world = await setup();
+    const { http, gm, owner, read, saveBuild, command, campaign } = world;
+    const options = '/api/dnd5e/pc-options';
+    const detail = async (id: number) =>
+      (await asToken(http.get(`${options}/${id}?campaignId=${campaign.id}`), gm.token).expect(200)).body as PcCatalogOptionDetail;
+    const create = async (input: PcCatalogCreateInput) => {
+      const result = await asToken(http.post(options), gm.token).send({ placement: 'global', ...input }).expect(201);
+      return detail((result.body as PcCatalogOptionDetail).id);
+    };
+    for (const spell of spells) {
+      await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
+        ...spellInput(spell.name, spell.rank, [name]), ritual: spell.ritual ?? false, placement: { campaignIds: null, hidden: false },
+      } satisfies SpellCreateRequest).expect(201);
+    }
+    const parent = await create({ kind: 'class', name, description: name, metadata });
+    const subclass = await create({ kind: 'subclass', name: subclassName, parentId: parent.id, description: subclassName, metadata: {
+      spellGroups: [{ id: 'magic', label: 'Magic', ability: metadata.spellcasting?.ability ?? 'wis' }],
+      spellSuggestions: spells.map(spell => ({
+        name: spell.name, source: 'homebrew', level, mode: 'innate',
+        spellGrant: { groupId: 'magic', levelBasis: 'classLevel', withSlot: false, terms },
+      })),
+    } });
+    const start = await read();
+    const hitDie = { Monk: 8, Sorcerer: 6, Barbarian: 12 } as const;
+    const build: PcBuild = {
+      ...start.build, startingClassId: classId,
+      classes: [{ id: classId, origin: pcBuildOrigin(parent), subclass: pcBuildOrigin(subclass), level, hitDie: hitDie[name] }],
+      levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId, spells: [] })),
+    };
+    const acquire = [parent, subclass].map(option => ({
+      optionId: option.id, classId, classLevel: level,
+      keys: resolveAcquirePlan(option, { build, entity: start.entity, classId, characterLevel: level }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
+    }));
+    const granted = (await saveBuild(gm.token, { build, expectedRevision: start.revisions.build, acquire }).expect(200)).body as PcSheet;
+    const sheet = await read();
+    expect(sheet.revisions).toEqual(granted.revisions);
+    expect(sheet.build).toEqual(granted.build);
+    expect(sheet.play).toEqual(granted.play);
+    expect(expected(sheet)).toEqual({ build: 1, play: 0 });
+    expect(sheet.play.spent).toEqual({});
+    expect(sheet.play.preparedSpellIds).toEqual([]);
+    expect(sheet.calculated.spells.map(row => row.name).sort()).toEqual(spells.map(spell => spell.name).sort());
+    expect(pcSpellMarks(sheet.build.classes[0].subclass).map(mark => mark.id).sort()).toEqual(sheet.calculated.spells.map(row => row.id).sort());
+
+    const send = (body: object) => command(owner.token, body);
+    const save = (before: PcSheet, build: PcBuild) => saveBuild(owner.token, { expectedRevision: before.revisions.build, build });
+    async function persisted(response: { body: unknown }) {
+      const fresh = await read();
+      expect(response.body).toEqual(fresh);
+      return fresh;
+    }
+    async function refused(body: object, unchanged: PcSheet, reason: PcSheetConflict['reason']) {
+      const conflict = (await send(body).expect(409)).body as PcSheetConflict;
+      expect(conflict.reason).toBe(reason);
+      expect(conflict.sheet).toEqual(unchanged);
+      expect(await read()).toEqual(unchanged);
+    }
+    async function race(last: PcSheet, a: object, b: object) {
+      const replies = await Promise.all([send(a), send(b)]);
+      expect(replies.map(reply => reply.status).sort()).toEqual([200, 409]);
+      const empty = await persisted(replies.find(reply => reply.status === 200)!);
+      const conflict = replies.find(reply => reply.status === 409)!.body as PcSheetConflict;
+      expect(conflict).toMatchObject({ reason: 'stale', domain: 'play' });
+      expect(conflict.sheet).toEqual(empty);
+      expect(empty.revisions).toEqual({ ...last.revisions, play: last.revisions.play + 1 });
+      expect(empty.build).toEqual(last.build);
+      expect(empty.play.preparedSpellIds).toEqual(last.play.preparedSpellIds);
+      return empty;
+    }
+    return { ...world, sheet, parent, subclass, create, detail, send, save, persisted, refused, race };
+  }
+
+  test('two identical Darkness casts or Flurry and Darkness can spend the last Focus Point only once, even across a rest', async () => {
+    const { sheet, create, save, send, persisted, refused, race } = await acquireSubclass('Monk', {
+      resources: [{ key: 'focus-points', label: 'Focus Points', capacity: { kind: 'formula', by: 'classLevel', factor: 1 },
+        recovery: [{ on: 'short', kind: 'all' }, { on: 'long', kind: 'all' }] }],
+    }, 'Shadow', 3, [{ name: 'Darkness', rank: 2 }], { kind: 'resource', resourceKey: 'focus-points', amount: 1 });
+    const flurry = await create({ kind: 'classFeature', name: 'Flurry of Blows', description: 'Spend one Focus Point.', level: 2,
+      metadata: { consumes: [{ resourceKey: 'focus-points', amount: 1 }] } });
+    const linked = await persisted(await save(sheet, { ...sheet.build, features: [
+      ...sheet.build.features, { ...feature('flurry', flurry.id, [], 'class'), classId },
+    ] }).expect(200));
+    const [darkness] = linked.calculated.spells;
+    const [pool] = linked.build.pools;
+    expect(darkness.rights?.poolId).toBe(pool.id);
+    const [flurryPool] = linked.build.features.find(row => row.id === 'flurry')!.poolIds!;
+    expect(flurryPool).toBe(pool.id);
+    expect(balance(linked, pool.id)).toBe(3);
+    const cast = { kind: 'cast', sourceId: darkness.sourceId, spellId: darkness.id, payment: { kind: 'resource', poolId: pool.id } };
+    const spend = { kind: 'spendPool', poolId: flurryPool, amount: 1 };
+    const leaveOne = async (before: PcSheet) => {
+      const last = await persisted(await send({ ...spend, amount: 2, expected: expected(before) }).expect(200));
+      expect(balance(last, pool.id)).toBe(1);
+      expect(last.play.spent).toEqual({ [pool.id]: 2 });
+      return last;
+    };
+    const last = await leaveOne(linked);
+    const request = { ...cast, expected: expected(last) };
+    const empty = await race(last, request, request);
+    expect(empty.play.spent).toEqual({ [pool.id]: 3 });
+    expect(balance(empty, pool.id)).toBe(0);
+    const exhausted = { ...cast, expected: expected(empty) };
+    await refused(exhausted, empty, 'resource');
+    const rested = await persisted(await send({ kind: 'rest', rest: { kind: 'short', completed: true }, expected: expected(empty) }).expect(200));
+    expect(rested.revisions).toEqual({ ...empty.revisions, play: empty.revisions.play + 1 });
+    expect(rested.build).toEqual(linked.build);
+    expect(rested.play.spent).toEqual({});
+    expect(balance(rested, pool.id)).toBe(3);
+    await refused(exhausted, rested, 'stale');
+
+    const again = await leaveOne(rested);
+    const mixed = await race(again, { ...cast, expected: expected(again) }, { ...spend, expected: expected(again) });
+    expect(expected(mixed)).toEqual({ build: 2, play: 5 });
+    expect(mixed.play.spent).toEqual({ [pool.id]: 3 });
+    expect(balance(mixed, pool.id)).toBe(0);
+  });
+
+  test('Summon Beast charges three Sorcery Points, while a prepared manual copy can upcast using only its chosen slot', async () => {
+    const { sheet, other, owner, elsewhere, command, read, saveBuild, save, send, persisted, refused } = await acquireSubclass('Sorcerer', {
+      spellcasting: { ability: 'cha', progression: 'full', preparation: 'known', countByLevel: [2] },
+      resources: [{ key: 'sorcery-points', label: 'Sorcery Points', capacity: { kind: 'formula', by: 'classLevel', factor: 1 },
+        recovery: [{ on: 'long', kind: 'all' }] }],
+    }, 'Shadow', 6, [{ name: 'Summon Beast', rank: 2 }], { kind: 'resource', resourceKey: 'sorcery-points', amount: 3 });
+    const [beast] = sheet.calculated.spells;
+    const [points] = sheet.build.pools;
+    expect(beast.rights?.poolId).toBe(points.id);
+    const manual = { sourceId: 'manual', spellId: 'copy' };
+    const both = await persisted(await saveBuild(owner.token, {
+      expectedRevision: sheet.revisions.build, build: { ...sheet.build, spellSources: [...sheet.build.spellSources, {
+        id: manual.sourceId, origin: { name: 'Independent magic' },
+        spells: [{ id: manual.spellId, name: 'Summon Beast', level: 2, availability: 'preparable', withSlot: true }],
+      }] },
+    }).expect(200));
+    const prepared = await persisted(await send({ kind: 'setPrepared', ...manual, prepared: true, expected: expected(both) }).expect(200));
+    expect(expected(prepared)).toEqual({ build: 2, play: 1 });
+    expect(prepared.play.preparedSpellIds).toEqual(['copy']);
+    expect(prepared.play.spent).toEqual({});
+    expect(balance(prepared, points.id)).toBe(6);
+    expect(balance(prepared, 'slot:3')).toBe(3);
+    const payment = { kind: 'resource', poolId: points.id };
+    const cast = { kind: 'cast', sourceId: beast.sourceId, spellId: beast.id, payment, expected: expected(prepared) };
+    await command(other.token, cast).expect(404);
+    await command(owner.token, cast, elsewhere.id).expect(404);
+    await send({ ...cast, payment: { ...payment, amount: 1 } }).expect(400);
+    expect(await read()).toEqual(prepared);
+    await refused({ ...cast, sourceId: manual.sourceId }, prepared, 'eligibility');
+    await refused({ ...cast, ...manual }, prepared, 'eligibility');
+    const slot = { kind: 'slot', poolId: 'slot:3' };
+    await refused({ ...cast, payment: slot }, prepared, 'eligibility');
+    const paid = await persisted(await send(cast).expect(200));
+    expect(paid.revisions).toEqual({ ...prepared.revisions, play: prepared.revisions.play + 1 });
+    expect(paid.play.spent).toEqual({ [points.id]: 3 });
+    expect(balance(paid, points.id)).toBe(3);
+    expect(balance(paid, 'slot:3')).toBe(3);
+
+    const upcast = await persisted(await send({ ...cast, ...manual, payment: slot, expected: expected(paid) }).expect(200));
+    expect(upcast.revisions).toEqual({ ...paid.revisions, play: paid.revisions.play + 1 });
+    expect(upcast.play.spent).toEqual({ [points.id]: 3, 'slot:3': 1 });
+    expect(balance(upcast, 'slot:3')).toBe(2);
+    expect(balance(upcast, 'slot:2')).toBe(3);
+    expect(upcast.build).toEqual(prepared.build);
+    expect(upcast.play.preparedSpellIds).toEqual(['copy']);
+
+    const short = await persisted(await send({ kind: 'spendPool', poolId: points.id, amount: 1, expected: expected(upcast) }).expect(200));
+    expect(expected(short)).toEqual({ build: 2, play: 4 });
+    expect(balance(short, points.id)).toBe(2);
+    await refused({ ...cast, expected: expected(short) }, short, 'resource');
+    const build = structuredClone(short.build);
+    delete build.classes[0].subclass;
+    const removed = await persisted(await save(short, build).expect(200));
+    expect(removed.revisions).toEqual({ ...short.revisions, build: short.revisions.build + 1 });
+    expect(removed.calculated.spells).toMatchObject([{ id: 'copy', name: 'Summon Beast', prepared: true }]);
+    expect(removed.build.classes[0].subclass).toBeUndefined();
+    expect(removed.play.preparedSpellIds).toEqual(['copy']);
+    expect(removed.play.spent).toEqual({ [points.id]: 4, 'slot:3': 1 });
+    await refused({ ...cast, expected: expected(short) }, removed, 'stale');
+    await refused({ ...cast, expected: expected(removed) }, removed, 'eligibility');
+    const stale = (await save(short, short.build).expect(409)).body as PcSheetConflict;
+    expect(stale).toMatchObject({ reason: 'stale', domain: 'build' });
+    expect(stale.sheet).toEqual(removed);
+    expect(await read()).toEqual(removed);
+  });
+
+  test('Darkness without an acquired class tracker cannot draw on a manual pool with the same label', async () => {
+    const { sheet, save, persisted, refused } = await acquireSubclass('Monk', {}, 'Shadow', 3,
+      [{ name: 'Darkness', rank: 2 }], { kind: 'resource', resourceKey: 'focus-points', amount: 1 });
+    const poolId = 'manual-focus' as PcPoolDefinition['id'];
+    const manual = await persisted(await save(sheet, { ...sheet.build, pools: [
+      { id: poolId, source: { name: 'Monk' }, label: 'Focus Points', capacity: 3, recovery: [] },
+    ] }).expect(200));
+    const [darkness] = manual.calculated.spells;
+    expect(darkness.binding).toMatchObject({ kind: 'resource', resourceKey: 'focus-points', classId });
+    expect(darkness.rights?.poolId).toBeUndefined();
+    expect(balance(manual, poolId)).toBe(3);
+    await refused({ kind: 'cast', sourceId: darkness.sourceId, spellId: darkness.id,
+      payment: { kind: 'resource', poolId }, expected: expected(manual) }, manual, 'eligibility');
+  });
+
+  test('a Wild Heart ritual accepts repeated requests without changing either revision or writing a debit', async () => {
+    const { sheet, send, persisted, refused } = await acquireSubclass('Barbarian', {}, 'Wild Heart', 3,
+      [{ name: 'Speak with Animals', rank: 1, ritual: true }], { kind: 'ritual' });
+    const [animals] = sheet.calculated.spells;
+    const cast = { kind: 'cast', sourceId: animals.sourceId, spellId: animals.id, expected: expected(sheet) };
+    await refused({ ...cast, payment: { kind: 'atWill' } }, sheet, 'eligibility');
+    for (let i = 0; i < 2; i++) {
+      expect(await persisted(await send({ ...cast, payment: { kind: 'ritual' } }).expect(200))).toEqual(sheet);
+    }
+  });
+
+  test('Guardian refresh keeps the shared spend until a rest, then Undo retires the final grant and its debit', async () => {
+    const { sheet, parent, subclass, http, gm, owner, detail, read, saveBuild, send, persisted, refused, race } =
+      await acquireSubclass('Barbarian', {}, 'Spiritual Guardian', 10, [
+        { name: 'Augury', rank: 2, ritual: true }, { name: 'Clairvoyance', rank: 3 },
+      ], { kind: 'limited', capacity: { kind: 'fixed', uses: 1 }, recovery: 'short', per: 'group', bucketId: 'consult-the-spirits' });
+    const augury = sheet.calculated.spells.find(row => row.name === 'Augury')!;
+    const sight = sheet.calculated.spells.find(row => row.name === 'Clairvoyance')!;
+    const [pool] = sheet.build.pools;
+    expect(sheet.calculated.spells.map(row => row.rights?.poolId)).toEqual([pool.id, pool.id]);
+    expect(balance(sheet, pool.id)).toBe(1);
+    const cast = { kind: 'cast', sourceId: augury.sourceId, spellId: augury.id, payment: { kind: 'freeUse', poolId: pool.id } };
+    const sibling = { ...cast, sourceId: sight.sourceId, spellId: sight.id };
+    await refused({ ...cast, payment: { kind: 'ritual' }, expected: expected(sheet) }, sheet, 'eligibility');
+    const request = { ...cast, expected: expected(sheet) };
+    const spent = await race(sheet, request, request);
+    expect(spent.play.spent).toEqual({ [pool.id]: 1 });
+    expect(balance(spent, pool.id)).toBe(0);
+    await refused({ ...sibling, expected: expected(spent) }, spent, 'resource');
+
+    // Withdrawing the spell that spent the use must not refill the surviving sibling.
+    const spellSuggestions = subclass.metadata.spellSuggestions!.filter(spell => spell.name === 'Clairvoyance');
+    await asToken(http.put(`/api/dnd5e/pc-options/${subclass.id}`), gm.token).send({
+      ...subclass.authoring, metadata: { ...subclass.metadata, spellSuggestions },
+    }).expect(200);
+    expect((await read()).build).toEqual(spent.build);
+    const result = await send({ kind: 'refreshOrigin', originRef: `subclass:${classId}`, expected: { build: spent.revisions.build } }).expect(200);
+    const { refreshIssues, ...saved } = result.body as PcSheet;
+    expect(refreshIssues).toEqual([{ field: 'spellSources.spells', message: 'Augury' }]);
+    const refreshed = await read();
+    expect(refreshed).toEqual(saved);
+    expect(expected(refreshed)).toEqual({ build: 2, play: 1 });
+    expect(pcSpellMarks(refreshed.build.classes[0].subclass).map(mark => mark.id)).toEqual([sight.id]);
+    expect(refreshed.calculated.spells).toMatchObject([{ id: sight.id, rights: { poolId: pool.id } }]);
+    expect(refreshed.play.spent).toEqual({ [pool.id]: 1 });
+    expect(balance(refreshed, pool.id)).toBe(0);
+
+    const rested = await persisted(await send({ kind: 'rest', rest: { kind: 'short', completed: true }, expected: expected(refreshed) }).expect(200));
+    expect(expected(rested)).toEqual({ build: 2, play: 2 });
+    expect(rested.play.spent).toEqual({});
+    expect(balance(rested, pool.id)).toBe(1);
+    await refused({ ...sibling, expected: expected(refreshed) }, rested, 'stale');
+    await refused({ ...cast, expected: expected(rested) }, rested, 'eligibility');
+    const used = await persisted(await send({ ...sibling, expected: expected(rested) }).expect(200));
+    expect(expected(used)).toEqual({ build: 2, play: 3 });
+    expect(used.play.spent).toEqual({ [pool.id]: 1 });
+
+    const catalog = new Map([[parent.id, parent], [subclass.id, await detail(subclass.id)]]);
+    const undo = resolveChangePlan(used, { kind: 'removeLevels', fromLevel: 10 }, catalog);
+    const nine = await persisted(await saveBuild(owner.token, {
+      expectedRevision: used.revisions.build, build: undo.build, entity: undo.entity,
+    }).expect(200));
+    expect(expected(nine)).toEqual({ build: 3, play: 4 });
+    expect(nine.build.classes[0].level).toBe(9);
+    expect(pcSpellMarks(nine.build.classes[0].subclass)).toEqual([]);
+    expect(nine.calculated.spells).toEqual([]);
+    expect(nine.build.pools).toEqual([]);
+    expect(nine.play.spent).toEqual({});
+    expect(nine.play.preparedSpellIds).toEqual([]);
+    await refused({ ...sibling, expected: expected(nine) }, nine, 'eligibility');
   });
 });
