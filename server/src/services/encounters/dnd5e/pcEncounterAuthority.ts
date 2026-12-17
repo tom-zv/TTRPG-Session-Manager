@@ -14,6 +14,7 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
+import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 
 interface LivePc {
@@ -173,6 +174,24 @@ export interface PcEncounterChanges {
 }
 
 export class PcEncounterAuthority {
+  private readonly transitions: Omit<PcAuthorityFact, "bindingGeneration">[] = [];
+
+  /** A claim is only possible at Start or on a fresh, monotonically allocated instance.
+   * Reset rotates the run even when it retains the same instance. Sheet edits do neither. */
+  historyFacts(run: ActionRun, outgoingRun: ActionRun | null, participants: ReadonlySet<number>): PcAuthorityFact[] {
+    const facts = this.transitions.slice();
+    for (const { entityId, row } of this.pcs.values()) {
+      const binding = row.binding;
+      if (binding?.encounterId !== this.boardId || !participants.has(binding.instanceId)) continue;
+      if (facts.some(fact => fact.kind === "claim" && fact.instanceId === binding.instanceId)) continue;
+      facts.push({ kind: "bound", entityId, ...binding });
+    }
+    return facts.map(fact => {
+      const generation = fact.encounterId === run.encounterId ? run.runId : outgoingRun?.runId ?? "legacy";
+      return { ...fact, bindingGeneration: `${generation}:${fact.encounterId}:${fact.instanceId}` };
+    });
+  }
+
   private constructor(
     private readonly pcs: Map<number, LockedPc>,
     private readonly boardId: number,
@@ -228,6 +247,10 @@ export class PcEncounterAuthority {
         ? binding.encounterId === state.id && binding.instanceId === instance.instanceId
         : pc.live?.snapshot.id === state.id && pc.live.instance.instanceId === instance.instanceId;
       if (!owns) continue;
+      this.transitions.push({
+        kind: state.id === this.boardId ? "release" : "replacement",
+        entityId: pc.entityId, encounterId: state.id, instanceId: instance.instanceId,
+      });
       if (transfer) carry(pc, instance);
       setBinding(pc, null);
       pc.live = null;
@@ -239,6 +262,7 @@ export class PcEncounterAuthority {
     if (event.type === "removeEntity") this.release(state, true, event.values.instanceId);
     if (event.type === "resetEncounter") {
       this.release(state, false);
+      this.transitions.length = 0;
       if (this.selection === state.id && state.phase !== "setup") this.selection = null;
     }
   }
@@ -271,6 +295,7 @@ export class PcEncounterAuthority {
       return [{ type: "markSecondaryPc", values: { templateId: pc.entityId } }];
     }
     setBinding(pc, { encounterId: state.id, instanceId: instance.instanceId });
+    this.transitions.push({ kind: "claim", entityId: pc.entityId, encounterId: state.id, instanceId: instance.instanceId });
     const seed = this.seed(pc, instance, added || instance.pcCarryRevision !== pc.row.carryRevision);
     if (!added && pc.row.build) {
       const before = pc.row.play ?? initialPcPlayState();

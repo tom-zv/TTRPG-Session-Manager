@@ -2,12 +2,16 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { SocketAck } from "shared/sockets/types.js";
+import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import { dnd5ePool } from "src/db.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import { readPcCurrentHp, readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import combatEventsModel from "src/api/encounters/stats/combatEventsModel.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
-import { damage, encounterRequest } from "../../fixtures/encounters.js";
+import { damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
@@ -44,7 +48,9 @@ async function setup() {
   const send = (payload: ReturnType<typeof request>) => emitWithAck(socket, "encounter:request", payload) as Promise<SocketAck>;
   const stored = () => dnd5eEncounterSnapshotsModel.getSnapshot(encounterId);
   const logs = () => combatEventsModel.listByEncounterId(encounterId);
-  return { gm, campaign, encounterId, createCombatant, request, send, stored, logs };
+  const run = () => actionModel.currentRun(encounterId, dnd5ePool);
+  const history = async () => actionModel.listAfter((await run())!, 0, dnd5ePool);
+  return { gm, campaign, encounterId, createCombatant, request, send, stored, logs, run, history, socket };
 }
 
 test("Socket batches record ordered running steps and attribute an actor added in that batch", async () => {
@@ -93,7 +99,7 @@ test("Socket batches record ordered running steps and attribute an actor added i
 });
 
 test("A failed socket write rolls back the log and snapshot for both recording and reset", async () => {
-  const { encounterId, createCombatant, request, send, stored, logs } = await setup();
+  const { encounterId, createCombatant, request, send, stored, logs, run, history } = await setup();
   const goblin = await createCombatant("Goblin", "creature");
   expect(await send(request([goblin, start]))).toEqual({ success: true });
   const before = await stored();
@@ -119,6 +125,9 @@ test("A failed socket write rolls back the log and snapshot for both recording a
   expect(await send(hit)).toEqual({ success: true });
   const afterHit = await stored();
   const afterHitLog = await logs();
+  const original = await run();
+  const actions = await history();
+  expect(actions.map(action => action.version)).toEqual([1, 2]);
   expect(afterHit).toMatchObject({ version: 2, entityStates: [{ currentHp: 8 }] });
   expect(afterHitLog).toMatchObject([{ source_kind: "unknown", effective_amount: 2 }]);
 
@@ -128,8 +137,53 @@ test("A failed socket write rolls back the log and snapshot for both recording a
   expect(await stored()).toEqual(afterHit);
   expect(current()).toEqual(afterHit);
   expect(await logs()).toEqual(afterHitLog);
+  expect(await history()).toEqual(actions);
 
   expect(await send(resetRequest)).toEqual({ success: true });
   expect(await stored()).toMatchObject({ phase: "setup", version: 3 });
   expect(await logs()).toEqual([]);
+  expect(await run()).not.toEqual(original);
+  expect(await history()).toEqual([]);
+  expect(await actionModel.listAfter(original!, 0, dnd5ePool)).toEqual([]);
+});
+
+test("A late rejection and failed append publish nothing and a retried PC release commits once", async () => {
+  const { encounterId, createCombatant, request, send, stored, logs, history, socket } = await setup();
+  const pc = await createCombatant("Aria", "pc");
+  const entityId = pc.values.templateId;
+  expect(await send(request([pc, start]))).toEqual({ success: true });
+  const sheet = () => readPcSheetRow(dnd5ePool, entityId);
+  const before = await stored();
+  const binding = await sheet();
+  const actions = await history();
+  const published: EncounterOperation[] = [];
+  socket.on("encounter:operation", (operation: EncounterOperation) => published.push(operation));
+  const events = [damage(0, 4), removeEntity(0)];
+  const hit = request(events);
+  expect(await send(request([...events, damage(0, 1)]))).toMatchObject({ success: false });
+  const append = actionModel.append;
+  vi.spyOn(actionModel, "append").mockImplementationOnce(async (action, db) => {
+    await append(action, db);
+    throw new Error("Append failed");
+  });
+  expect(await send(hit)).toEqual({ success: false, error: "Append failed" });
+  expect(await stored()).toEqual(before);
+  expect(encounterEngineManager.getEngine(encounterId)?.snapshot()).toEqual(before);
+  expect(await logs()).toEqual([]);
+  expect(await history()).toEqual(actions);
+  expect(await sheet()).toEqual(binding);
+  expect(await readPcCurrentHp(dnd5ePool, entityId)).toBeNull();
+  expect(published).toEqual([]);
+
+  expect(await send(hit)).toEqual({ success: true });
+  expect(await send(hit)).toEqual({ success: true });
+  expect(await stored()).toMatchObject({ version: 2, entityStates: [] });
+  expect(await logs()).toMatchObject([{ operation_version: 2, effective_amount: 4 }]);
+  expect(await readPcCurrentHp(dnd5ePool, entityId)).toBe(6);
+  expect((await sheet()).binding).toBeNull();
+  expect(await history()).toMatchObject([actions[0], {
+    version: 2, operationId: published[0].operationId, causedByRequestId: hit.requestId,
+    pcAuthority: [{ kind: "release", bindingGeneration: actions[0].pcAuthority[0].bindingGeneration }],
+  }]);
+  expect(published[0]).not.toHaveProperty("changes");
 });

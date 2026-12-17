@@ -1,0 +1,193 @@
+import { isDeepStrictEqual } from "node:util";
+import { deriveCombatEventsFromStep, type DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
+import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
+import { isEntityEvent, type DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { controlsEntity, isInPlay } from "shared/domain/encounters/dnd5e/view.js";
+import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
+import { isCombatRecordingEvent } from "../dnd5eRequestExecutor.js";
+import type { ActionChange, ActionParticipant, NewAction } from "./actionRecord.js";
+
+interface ActionContext {
+  campaignId: number;
+  recordedBy: { userId: number; isGm: boolean };
+  profilesByTemplateId: ReadonlyMap<number, EntityCombatProfile>;
+}
+
+function changedFields<T extends object>(previous: T, next: T, skip: (keyof T)[] = []) {
+  const before: Partial<T> = {};
+  const after: Partial<T> = {};
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)] as (keyof T)[]);
+  for (const key of keys) {
+    if (skip.includes(key) || isDeepStrictEqual(previous[key], next[key])) continue;
+    if (previous[key] !== undefined) before[key] = previous[key];
+    if (next[key] !== undefined) after[key] = next[key];
+  }
+  return Object.keys(before).length || Object.keys(after).length ? { before, after } : null;
+}
+
+function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState): ActionChange[] {
+  const changes: ActionChange[] = [];
+  const board = changedFields(previous, next, ["id", "system", "version", "entityStates"]);
+  if (board) changes.push({ scope: "board", ...board });
+  const remaining = new Map(next.entityStates.map(entity => [entity.instanceId, entity]));
+  for (const before of previous.entityStates) {
+    const { instanceId } = before;
+    const after = remaining.get(instanceId);
+    remaining.delete(instanceId);
+    const fields = after ? changedFields(before, after) : { before, after: null };
+    if (fields) changes.push({ scope: "entity", instanceId, ...fields });
+  }
+  for (const [instanceId, after] of remaining) changes.push({ scope: "entity", instanceId, before: null, after });
+  return changes;
+}
+
+/** Dependencies come from the steps, including reads that produced no net change.
+ * Only the final difference is a restore patch. */
+function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, read: Set<string>, write: Set<string>) {
+  if (isEntityEvent(event)) {
+    const id = event.values.targetId;
+    if (isCombatRecordingEvent(event) || event.type === "moveToGrave" || event.type === "seedPcVitals") {
+      read.add(`vitals:${id}`);
+      write.add(`vitals:${id}`);
+    }
+    switch (event.type) {
+      case "damage": case "heal": case "setCurrentHp": case "setHp":
+        read.add("settings:automation");
+        break;
+      case "setConditions":
+        if (event.values.conditions.some(condition => condition.duration !== null)) read.add("turn");
+        write.add(`conditions:${id}`);
+        break;
+      case "seedPcVitals":
+        if (event.values.vitals) write.add(`conditions:${id}`);
+        break;
+      case "setHidden":
+        write.add(`hidden:${id}`);
+        break;
+      case "moveToGrave": case "restoreFromGrave":
+        write.add(`grave:${id}`);
+        break;
+    }
+  }
+  switch (event.type) {
+    case "startCombat": case "endCombat": case "resetEncounter":
+      write.add("phase");
+      break;
+    case "addEntity":
+      write.add(`entity:${state.nextInstanceId}`);
+      write.add(`copies:${event.values.templateId}`);
+      break;
+    case "removeEntity": {
+      const id = event.values.instanceId;
+      const entity = state.entityStates.find(candidate => candidate.instanceId === id);
+      // Removal saves the whole instance and can carry its vitals back to a sheet.
+      read.add(`vitals:${id}`);
+      read.add(`conditions:${id}`);
+      write.add(`entity:${id}`);
+      if (entity) write.add(`copies:${entity.templateId}`);
+      break;
+    }
+    case "updateEncounterSettings":
+      // The restore slice contains the complete settings object.
+      write.add("settings");
+      for (const section of Object.keys(event.values.patch)) write.add(`settings:${section}`);
+      break;
+    case "markSecondaryPc":
+      write.add("secondaryPcIds");
+      break;
+    case "nextTurn":
+      read.add("initiativeOrder");
+      read.add("turn");
+      write.add("turn");
+      break;
+  }
+  if (event.type === "addEntity" || event.type === "removeEntity" || event.type === "startCombat" ||
+      event.type === "moveToGrave" || event.type === "restoreFromGrave" || event.type === "setInitiative") {
+    read.add("turn");
+    read.add("initiativeOrder");
+    write.add("initiativeOrder");
+  }
+}
+
+/** Replay once, in canonical order, so the activity and statistics see the same intermediate state. */
+export function deriveAction(previous: DnD5eEncounterState, operation: EncounterOperation, context: ActionContext) {
+  const state = structuredClone(previous);
+  const read = new Set<string>();
+  const write = new Set<string>();
+  const participants = new Map<number, ActionParticipant>();
+  const combatEvents: DerivedCombatEvent[] = [];
+  const { recordedBy, profilesByTemplateId } = context;
+  let visibility = previous.settings.visibility;
+
+  function observe(entity: DnD5eEntityState | undefined) {
+    if (!entity) return;
+    const { instanceId, templateId } = entity;
+    const profile = profilesByTemplateId.get(templateId);
+    read.add(`entity:${instanceId}`);
+    read.add(`hidden:${instanceId}`);
+    read.add(`grave:${instanceId}`);
+    participants.set(instanceId, {
+      instanceId, templateId, publicName: profile?.name ?? "Unknown", role: profile?.role ?? null,
+      hidden: entity.hidden || Boolean(participants.get(instanceId)?.hidden),
+    });
+  }
+  const find = (id: number) => state.entityStates.find(entity => entity.instanceId === id);
+  const currentActor = () => find(state.initiativeOrder[state.currentTurn]);
+  for (const event of operation.appliedEvents) {
+    dependencies(event, state, read, write);
+    const target = isEntityEvent(event) ? find(event.values.targetId) : undefined;
+    observe(target);
+    if (event.type === "removeEntity") observe(find(event.values.instanceId));
+    if (event.type === "nextTurn" || event.type === "endCombat") observe(currentActor());
+    if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
+      const { source } = event.values;
+      if (source?.kind === "combatant") observe(find(source.instanceId));
+      if (!recordedBy.isGm && event.type !== "setTempHp") {
+        // The same in-play witness that authorized an unattributed player hit or heal.
+        observe(state.entityStates.find(entity => {
+          const profile = profilesByTemplateId.get(entity.templateId);
+          return profile && isInPlay(entity) && controlsEntity(recordedBy, profile);
+        }));
+      }
+    }
+    if (!recordedBy.isGm && (event.type === "setTempHp" || event.type === "setCurrentHp" || event.type === "setDeathSaves")) {
+      read.add("settings:visibility");
+    }
+    // A legacy snapshot can support a restore or temp HP edit even without a profile for stats.
+    const beforeStep = state.phase === "running" && isCombatRecordingEvent(event) && target &&
+      profilesByTemplateId.has(target.templateId) ? structuredClone(state) : undefined;
+    DnD5eEventProcessor.applyEvent(state, event);
+    if (beforeStep) combatEvents.push(...deriveCombatEventsFromStep(beforeStep, state, event, {
+      ...context, operationVersion: operation.version,
+    }));
+    if (event.type === "addEntity") observe(state.entityStates.at(-1));
+    if (event.type === "setHidden") observe(target);
+    if (event.type === "nextTurn" || event.type === "startCombat") observe(currentActor());
+    // A single projection must be safe even if the GM changed visibility mid-batch.
+    const policy = state.settings.visibility;
+    if (policy.monsterHp === "hidden" || visibility.monsterHp === "exact") visibility = policy;
+  }
+
+  const changes = changedSlices(previous, state);
+  for (const change of changes) {
+    if (change.scope === "board") {
+      if ("currentRound" in change.after || "currentTurn" in change.after) write.add("turn");
+    } else if (change.after && "displayName" in change.after) {
+      // Adding a second copy can also assign a display label to the first.
+      observe(find(change.instanceId));
+      write.add(`entity:${change.instanceId}`);
+    }
+  }
+  const start = operation.appliedEvents.some(event => event.type === "startCombat");
+  const end = operation.appliedEvents.some(event => event.type === "endCombat");
+  const action: Omit<NewAction, "runId" | "pcAuthority"> = {
+    ...operation, schemaVersion: 1, actorUserId: recordedBy.userId, source: recordedBy.isGm ? "gm" : "player",
+    kind: start ? "startCombat" : end ? "endCombat" : operation.appliedEvents[0].type,
+    round: start ? 1 : previous.currentRound, turnIndex: start ? 0 : previous.currentTurn,
+    visibility, participants: [...participants.values()], changes, readKeys: [...read], writeKeys: [...write],
+  };
+  return { action, combatEvents };
+}

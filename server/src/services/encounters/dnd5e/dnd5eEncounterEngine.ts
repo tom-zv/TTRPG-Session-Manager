@@ -1,11 +1,13 @@
-import { deriveCombatEventsFromStep, type DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
+import type { DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { BaseEncounterEngine } from "../encounterEngine.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
-import { type CombatProfileLoader, DnD5eRequestExecutor, isCombatRecordingEvent } from "./dnd5eRequestExecutor.js";
+import { type CombatProfileLoader, DnD5eRequestExecutor } from "./dnd5eRequestExecutor.js";
+import { deriveAction } from "./history/deriveAction.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounters/stats/combatEventsModel.js";
 import type { UserDB } from "src/api/users/types.js";
@@ -50,36 +52,47 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
     }
 
     protected override prepareLinkedWrites(
-        previous: DnD5eEncounterState, operation: EncounterOperation, user: UserDB, requestExecutor: DnD5eRequestExecutor,
+        previous: DnD5eEncounterState, operation: EncounterOperation, user: UserDB, executor: DnD5eRequestExecutor,
     ): ((transaction: SqlExecutor) => Promise<void>) | undefined {
         const events = operation.appliedEvents;
-        if (events.some(event => event.type === "resetEncounter")) {
-            return transaction => this.combatEventStore.deleteByEncounterId(previous.id, transaction);
-        }
-        if (!events.some(isCombatRecordingEvent) ||
-            (previous.phase !== "running" && !events.some(event => event.type === "startCombat"))) return;
+        const reset = events.map(event => event.type).lastIndexOf("resetEncounter");
+        const retained = events.slice(reset + 1);
+        const starts = retained.some(event => event.type === "startCombat");
+        if (reset < 0 && !starts && previous.phase !== "running") return;
 
-        const context = {
-            campaignId: this.campaignId,
-            operationVersion: operation.version,
-            recordedBy: { userId: user.id, isGm: Boolean(user.is_gm) },
-            profilesByTemplateId: requestExecutor.combatProfiles,
+        return async transaction => {
+            const store = executor.actionStore;
+            let run;
+            if (reset >= 0) {
+                await this.combatEventStore.deleteByEncounterId(previous.id, transaction);
+                run = await store?.resetRun(previous.id, transaction);
+                if (!starts) return;
+                // Existing requests can reset and start together. Keep only the new run's suffix.
+                previous = structuredClone(previous);
+                for (const event of events.slice(0, reset + 1)) DnD5eEventProcessor.applyEvent(previous, event);
+            }
+
+            const { action, combatEvents } = deriveAction(previous, { ...operation, appliedEvents: retained }, {
+                campaignId: this.campaignId,
+                recordedBy: { userId: user.id, isGm: Boolean(user.is_gm) },
+                profilesByTemplateId: executor.combatProfiles,
+            });
+            if (combatEvents.length) await this.combatEventStore.insertEvents(combatEvents.map(toEventRow), transaction);
+            if (!store) return;
+            run ??= await store.ensureRun(previous.id, transaction);
+            const authority = executor.pcAuthority;
+            const selected = authority?.originalSelection;
+            const outgoing = starts && selected != null && selected !== previous.id
+                ? await store.currentRun(selected, transaction) : null;
+            const participants = new Set(action.participants.map(entity => entity.instanceId));
+            const pcAuthority = authority?.historyFacts(run, outgoing, participants) ?? [];
+            for (const fact of pcAuthority) {
+                const key = `pc:${fact.entityId}:${fact.bindingGeneration}`;
+                action.readKeys.push(key);
+                if (fact.kind !== "bound") action.writeKeys.push(key);
+            }
+            await store.append({ ...action, ...run, pcAuthority }, transaction);
         };
-        const stepped = structuredClone(previous);
-        const rows: InsertCombatEventRow[] = [];
-        for (const event of events) {
-            const target = stepped.phase === "running" && isCombatRecordingEvent(event)
-                ? stepped.entityStates.find(entity => entity.instanceId === event.values.targetId)
-                : undefined;
-            // An older snapshot can still support a GM restore or temp-HP edit after the profile
-            // is gone. Preserve the edit even when its log row has no reliable target identity.
-            const beforeStep = target && context.profilesByTemplateId.has(target.templateId)
-                ? structuredClone(stepped)
-                : undefined;
-            DnD5eEventProcessor.applyEvent(stepped, event);
-            if (beforeStep) rows.push(...deriveCombatEventsFromStep(beforeStep, stepped, event, context).map(toEventRow));
-        }
-        if (rows.length) return transaction => this.combatEventStore.insertEvents(rows, transaction);
     }
 
     protected entityCopies(state: DnD5eEncounterState): Map<number, number> {
@@ -92,6 +105,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
 
     protected override async beforeRequest(transaction: SqlExecutor, executor: DnD5eRequestExecutor): Promise<void> {
         executor.transaction = transaction;
+        executor.actionStore = actionModel;
         const campaign = await lockCampaignAndCurrentEncounter(transaction, this.campaignId);
         executor.preparePcAuthority = (ids, mayStart) =>
             PcEncounterAuthority.open(transaction, this.campaignId, campaign, this.state, ids, mayStart);

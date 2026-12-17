@@ -1,0 +1,63 @@
+import { expect, test } from "vitest";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { combatProfile, damage, encounterEntity, encounterState, removeEntity } from "../../../../../tests/fixtures/encounters.js";
+import { deriveAction } from "./deriveAction.js";
+
+function record(events: DnD5eEncounterEvent[], isGm = true) {
+  const state = encounterState([encounterEntity(0), encounterEntity(1, { displayName: "Private label" })]);
+  return deriveAction(state, {
+    encounterId: state.id, version: 1, operationId: crypto.randomUUID(), createdAt: new Date().toISOString(),
+    appliedEvents: events,
+  }, {
+    campaignId: 1, recordedBy: { userId: 7, isGm },
+    profilesByTemplateId: new Map([
+      [100, combatProfile(100)], [101, combatProfile(101, { name: "Scout", role: "pc", controllerUserIds: [7] })],
+    ]),
+  });
+}
+
+test("A capped heal still depends on its target, but an unrelated hit can be reversed independently", () => {
+  const { action, combatEvents } = record([{ type: "heal", values: { targetId: 0, amount: 3 } }]);
+  expect(action.changes).toEqual([]);
+  expect(combatEvents).toMatchObject([{ effectiveAmount: 0, overkillAmount: 3 }]);
+  expect(action.readKeys).toContain("vitals:0");
+  const other = record([damage(1, 2)]).action;
+  expect(other.changes).toEqual([{ scope: "entity", instanceId: 1, before: { currentHp: 10 }, after: { currentHp: 8 } }]);
+  expect(other.writeKeys.some(key => action.readKeys.includes(key) || action.writeKeys.includes(key))).toBe(false);
+});
+
+test("A player hit retains the in-play authorizing PC even without combat credit", () => {
+  const { action } = record([damage(0, 2)], false);
+  expect(action).toMatchObject({ source: "player", actorUserId: 7 });
+  expect(action.readKeys).toEqual(expect.arrayContaining(["hidden:1", "grave:1", "entity:1", "settings:automation"]));
+  expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Scout", role: "pc", hidden: false });
+});
+
+test("A hidden source remains protected after reveal and removal in the same batch", () => {
+  const { action } = record([
+    { type: "setHidden", values: { targetId: 1, hidden: true } },
+    { type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "hidden" } } } },
+    { type: "damage", values: { targetId: 0, amount: 1, source: { kind: "combatant", instanceId: 1 } } },
+    { type: "setHidden", values: { targetId: 1, hidden: false } },
+    { type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "exact" } } } },
+    removeEntity(1),
+  ]);
+  expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Scout", role: "pc", hidden: true });
+  expect(action.visibility.monsterHp).toBe("hidden");
+  expect(action.changes).toContainEqual({
+    scope: "entity", instanceId: 1, before: encounterEntity(1, { displayName: "Private label" }), after: null,
+  });
+});
+
+test("A turn and a timed condition depend on the correct clock even across a round boundary", () => {
+  const next = { type: "nextTurn", values: {} } satisfies DnD5eEncounterEvent;
+  const { action } = record([next, next, {
+    type: "setConditions", values: { targetId: 0, conditions: [{ name: "Slowed", duration: 1, startedOnRound: null }] },
+  }]);
+  expect(action.readKeys).toEqual(expect.arrayContaining(["turn", "initiativeOrder"]));
+  expect(action.writeKeys).toEqual(expect.arrayContaining(["turn", "conditions:0"]));
+  expect(action.changes).toMatchObject([
+    { scope: "board", before: { currentRound: 1 }, after: { currentRound: 2 } },
+    { scope: "entity", instanceId: 0, after: { conditions: [{ startedOnRound: 2 }] } },
+  ]);
+});

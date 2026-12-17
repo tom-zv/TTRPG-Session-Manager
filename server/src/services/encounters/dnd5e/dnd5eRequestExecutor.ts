@@ -1,4 +1,5 @@
 import type { SqlExecutor } from "src/db.js";
+import type actionModel from "src/api/encounters/history/actionModel.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -41,6 +42,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     preparePcAuthority?: (ids: ReadonlySet<number>, mayStart: boolean) => Promise<PcEncounterAuthority>;
     pcAuthority?: PcEncounterAuthority;
     transaction?: SqlExecutor;
+    actionStore?: Pick<typeof actionModel, "ensureRun" | "currentRun" | "resetRun" | "append">;
 
     constructor(state: DnD5eEncounterState, private readonly loadProfiles: CombatProfileLoader = getCombatProfiles) {
         super(state);
@@ -58,16 +60,18 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const templateIds = new Set(this.partyIds);
         for (const event of events) {
             if (event.type === "addEntity") templateIds.add(event.values.templateId);
-            if (isCombatRecordingEvent(event)) instanceIds.add(event.values.targetId);
+            if (isEntityEvent(event)) instanceIds.add(event.values.targetId);
+            if (event.type === "removeEntity") instanceIds.add(event.values.instanceId);
             if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
                 const { source } = event.values;
                 if (source?.kind === "combatant") instanceIds.add(source.instanceId);
             }
         }
+        // Player control and turn participants can depend on the evolving roster.
+        const needsRoster = !this.isGm || events.some(event =>
+            event.type === "startCombat" || event.type === "endCombat" || event.type === "nextTurn");
         for (const entity of this.state.entityStates) {
-            // A player's request is checked against who controls every entity and its role: damage
-            // and healing depend on having a combatant of one's own in play.
-            if (!this.isGm || instanceIds.has(entity.instanceId)) templateIds.add(entity.templateId);
+            if (needsRoster || instanceIds.has(entity.instanceId)) templateIds.add(entity.templateId);
         }
         this.pcAuthority = await this.preparePcAuthority?.(templateIds, events.some(event => event.type === "startCombat"));
         const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
