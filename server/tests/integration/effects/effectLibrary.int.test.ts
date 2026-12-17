@@ -129,7 +129,8 @@ test("catalog writes require GM authority, respect availability and restore the 
   await read().expect(404);
   await send("put", path + "/visibility" + scope, { ...hide, revision: 2, hidden: null }).expect(200);
   await send("put", path, { revision: 3, patch: { category: null, concentration: false, conditions: [] } }).expect(200);
-  const { category: _category, ...rest } = preset;
+  const rest = { ...preset };
+  delete rest.category;
   expect((await read().expect(200)).body.preset).toEqual({ ...rest, concentration: false, conditions: [] });
   await send("post", path + "/reset", { revision: 4 }).expect(200);
   expect((await read().expect(200)).body.preset).toEqual(preset);
