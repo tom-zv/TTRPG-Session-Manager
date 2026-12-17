@@ -2,6 +2,9 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { turnRunId } from "shared/domain/encounters/dnd5e/view.js";
 import type { EncounterRequest } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { UserDB } from "src/api/users/types.js";
@@ -69,6 +72,12 @@ export function encounterState(
     nextInstanceId: Math.max(-1, ...entityStates.map((entity) => entity.instanceId)) + 1,
     entityStates,
   };
+}
+
+export function turnRequest(state: DnD5eEncounterState, runId: string | null = null, controllers: number[][] = [[]]) {
+  const token = turnToken(rosterState(state), turnRunId(state.id, runId));
+  if (!token) throw new Error("No active turn");
+  return { type: "advanceTurn", values: { token, controllers, pendingIds: [], defer: false } } satisfies DnD5eEncounterEvent;
 }
 
 export function encounterRequest(

@@ -11,7 +11,7 @@ import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js"
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { dnd5ePool } from "src/db.js";
-import { addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
+import { turnRequest, addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
@@ -134,11 +134,11 @@ test("A lethal hit reverses once on both boards, survives a retry and redoes the
 });
 
 test("Only a complete GM rewind applies, with no client patches or accompanying commands", async () => {
-  const { gm, player, path, http, host, pc, campaign, correction, stored, journal, converged } = await runningTable();
+  const { gm, member, player, path, http, host, pc, campaign, correction, stored, journal, converged } = await runningTable();
   await gm.send(damage(0, 3));
   const first = await correction();
   expect(await submit(player, request(player, confirm(first)))).toMatchObject(refused);
-  await gm.send({ type: "nextTurn", values: {} });
+  await gm.send(turnRequest(gm.state, first.runId, [[member.user.id]]));
   await converged(3);
   const response = await asToken(http.get(`${path}/history/${first.anchorOperationId}/rewind-preview`), host.token).expect(200);
   const result = response.body as RewindPreview;

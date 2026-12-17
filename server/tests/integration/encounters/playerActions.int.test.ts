@@ -11,6 +11,8 @@ import encounterService from "src/api/encounters/encounterService.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
+import { turnRequest } from "../../fixtures/encounters.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { emitWithAck, startSocketServer, waitForEvent } from "../../support/socket.js";
@@ -121,7 +123,7 @@ test("a player damages and heals other visible targets, runs only their own char
   const before = await stored(ambush);
 
   // Refused: a hidden target (even their own), another player's absolute HP, death saves of a
-  // character that is not making them, maximum HP, turns and any write by an observer.
+  // character that is not making them, maximum HP, unguarded turns and any write by an observer.
   const refusedOperations: EncounterOperation[] = [];
   const recordOperation = (operation: EncounterOperation) => refusedOperations.push(operation);
   playerSocket.on("encounter:operation", recordOperation);
@@ -132,10 +134,13 @@ test("a player damages and heals other visible targets, runs only their own char
     [playerSocket, { type: "setInitiative", values: { targetId: ids.cora, initiative: 1 } }],
     [playerSocket, { type: "setHp", values: { targetId: ids.bram, hp: 40 } }],
     [playerSocket, { type: "setCurrentHp", values: { targetId: ids.bram, hp: 40 } }],
-    [playerSocket, { type: "nextTurn", values: {} }],
+
     [observerSocket, { type: "damage", values: { targetId: ids.goblin, amount: 1 } }],
     [observerSocket, { type: "heal", values: { targetId: ids.cora, amount: 1 } }],
   ];
+  for (const socket of [playerSocket, gmSocket]) {
+    expect(await send(socket, ambush, { type: "nextTurn", values: {} })).toMatchObject({ success: false });
+  }
   for (const [socket, event] of refused) {
     expect(await send(socket, ambush, event)).toEqual({ success: false, error: `Not authorized to perform event: ${event.type}` });
   }
@@ -333,7 +338,9 @@ test("a controlled NPC with concealed HP takes values and death saves only from 
 });
 
 test("a request sent from a board that another start has replaced changes nothing; after End the final board is read-only", async () => {
-  const { agent, gm, campaign, ambush, goblin, server, playerSocket, ids } = await runningAmbush();
+  const { agent, gm, player, campaign, ambush, goblin, server, playerSocket, ids } = await runningAmbush();
+  const previous = await stored(ambush);
+  const turn = turnRequest(previous, (await actionModel.currentRun(ambush, dnd5ePool))!.runId, [[player.user.id]]);
   const bridge = await createEncounter(gm, campaign.id, "Bridge");
   const gmOnBridge = await server.connect("/encounter", gm.token);
   expect(await join(gmOnBridge, bridge)).toMatchObject({ success: true });
@@ -345,6 +352,9 @@ test("a request sent from a board that another start has replaced changes nothin
   expect(await send(playerSocket, ambush, { type: "damage", values: { targetId: ids.goblin, amount: 4 } }))
     .toEqual({ success: false, error: "This encounter is no longer the campaign's current encounter" });
   expect(await hpOf(ambush)).toEqual(hpBefore);
+
+  expect(await send(playerSocket, ambush, turn)).toMatchObject({ success: false, error: expect.stringMatching(/current encounter/) });
+  expect(await stored(ambush)).toEqual(previous);
 
   // Bridge ends and stays the board, read-only for players; the GM still edits it.
   expect(await join(playerSocket, bridge)).toMatchObject({ success: true });

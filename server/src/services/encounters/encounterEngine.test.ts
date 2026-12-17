@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import {
-  addEntity, damage, encounterEntity, encounterRequest, encounterState, encounterUser, removeEntity,
+  addEntity, damage, encounterEntity, encounterRequest, encounterState, encounterUser, removeEntity, turnRequest,
 } from "../../../tests/fixtures/encounters.js";
 import { RecordingEncounterEngine } from "../../../tests/support/encounterEngine.js";
 
@@ -10,7 +10,7 @@ const bury = (targetId: number): DnD5eEncounterEvent => ({ type: "moveToGrave", 
 const setHidden = (targetId: number, hidden: boolean): DnD5eEncounterEvent => ({
   type: "setHidden", values: { targetId, hidden },
 });
-const phaseEvent = (type: "startCombat" | "nextTurn" | "endCombat" | "resetEncounter"): DnD5eEncounterEvent => ({
+const phaseEvent = (type: "startCombat" | "endCombat" | "resetEncounter"): DnD5eEncounterEvent => ({
   type, values: {},
 });
 
@@ -125,7 +125,7 @@ test("A failed snapshot save preserves state and version and permits the same re
 test("A failure after an earlier event changed the draft commits none of the request and leaves its ID retryable. (Missing target or wrong-phase later event.)", async () => {
   for (const { phase, lateEvent, error } of [
     { phase: "running", lateEvent: bury(999), error: /not found/ },
-    { phase: "setup", lateEvent: phaseEvent("nextTurn"), error: /not running/ },
+    { phase: "setup", lateEvent: phaseEvent("endCombat"), error: /not running/ },
   ] as const) {
     const engine = new RecordingEncounterEngine(encounterState(undefined, { phase }));
     const before = engine.snapshot();
@@ -163,7 +163,7 @@ test("HP, turn, grave and visibility changes leave membership untouched, as does
   const engine = new RecordingEncounterEngine();
 
   await engine.dispatch(encounterRequest([damage(0, 3)]), gm);
-  await engine.dispatch(encounterRequest([phaseEvent("nextTurn")]), gm);
+  await engine.dispatch(encounterRequest([turnRequest(engine.snapshot())]), gm);
   expect(engine.snapshot().currentTurn).toBe(1);
   await engine.dispatch(encounterRequest([bury(0)]), gm);
   await engine.dispatch(encounterRequest([setHidden(0, true)]), gm);
@@ -208,7 +208,7 @@ test("Phase changes mirror active, completed and planned status, while ordinary 
 
   await send(damage(0, 3));
   await send({ type: "setInitiative", values: { targetId: 1, initiative: 30 } });
-  await send(phaseEvent("nextTurn"));
+  await send(turnRequest(engine.snapshot()));
   expect(engine.statuses).toEqual(["active"]);
 
   await send(phaseEvent("endCombat"));
@@ -229,7 +229,7 @@ test("Only starting combat selects the campaign's current encounter and only a r
   const start = encounterRequest([phaseEvent("startCombat")]);
   expect((await engine.commit(start, gm)).currentEncounterChangedIn).toBe(1);
   expect((await engine.commit(start, gm)).currentEncounterChangedIn).toBeNull();
-  expect((await commit(phaseEvent("nextTurn"))).currentEncounterChangedIn).toBeNull();
+  expect((await commit(turnRequest(engine.snapshot()))).currentEncounterChangedIn).toBeNull();
   expect((await commit(phaseEvent("endCombat"))).currentEncounterChangedIn).toBeNull();
   expect((await commit(phaseEvent("resetEncounter"))).currentEncounterChangedIn).toBe(1);
   // A reset during setup clears the log in a transaction and leaves the selection alone.

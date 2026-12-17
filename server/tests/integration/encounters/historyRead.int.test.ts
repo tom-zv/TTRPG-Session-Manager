@@ -10,7 +10,7 @@ import actionModel from "src/api/encounters/history/actionModel.js";
 import { corePool, withTransaction } from "src/db.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
 import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
-import { addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
+import { turnRequest, addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 
@@ -172,7 +172,7 @@ test("A mixed action keeps the strictest visibility after removal and never publ
 });
 
 test("The GM can confirm the precise chronological suffix across pages after an undo and redo", async () => {
-  const { id, gm, act, history, page, preview } = await setup();
+  const { id, gm, player, act, history, page, preview } = await setup();
   await act(start);
   const hit = await act(damage(1, 3));
   // Seed the two linked journal rows as a pair. Their net effect on the saved HP is zero.
@@ -195,7 +195,7 @@ test("The GM can confirm the precise chronological suffix across pages after an 
   });
   const latest = await page(gm.token, 2);
   expect(latest.entries.map(row => row.reversal)).toEqual(["redo", "undo"]);
-  const turn = await act({ type: "nextTurn", values: {} });
+  const turn = await act(turnRequest((await snapshots.getSnapshot(id))!, latest.runId, [[player.user.id]]));
   const older = await page(gm.token, 1, latest.nextCursor!);
   expect(older.entries[0]).toMatchObject({ operationId: hit.operationId, isEffective: true });
   const rewind = (await preview(hit.operationId).expect(200)).body as RewindPreview;

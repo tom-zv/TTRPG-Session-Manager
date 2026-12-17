@@ -4,7 +4,7 @@ import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/Event
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import {
-  addEntity, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser, removeEntity,
+  addEntity, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser, removeEntity, turnRequest,
 } from "../../../../tests/fixtures/encounters.js";
 import { RecordingEncounterEngine } from "../../../../tests/support/encounterEngine.js";
 import { EncounterAuthorizationError } from "../EncounterAuthorizationError.js";
@@ -295,9 +295,9 @@ test("Nonzero death-save counters are rejected for positive HP, buried members, 
 
 test("Phase commands in the wrong phase reject dispatch without changing state or version. (start outside setup, end or next outside running.)", async () => {
   for (const [phase, events] of [
-    ["setup", [endCombat, nextTurn]],
+    ["setup", [endCombat, turnRequest(encounterState())]],
     ["running", [startCombat]],
-    ["ended", [startCombat, endCombat, nextTurn]],
+    ["ended", [startCombat, endCombat, turnRequest(encounterState())]],
   ] as const) {
     const engine = new RecordingEncounterEngine(encounterState(undefined, { phase, version: 7 }));
     const before = engine.snapshot();
@@ -335,7 +335,7 @@ test("Membership, HP and initiative edits remain available in setup, running and
   }
 });
 
-test("Only a GM can change membership, phase, turns, settings, graves, hidden state or maximum HP even when a player controls the target. (All eleven GM-only event types.)", async () => {
+test("Only a GM can change membership, phase, settings, graves, hidden state or maximum HP even when a player controls the target.", async () => {
   const cases: {
     event: DnD5eEncounterEvent;
     initial?: ReturnType<typeof encounterState>;
@@ -355,7 +355,6 @@ test("Only a GM can change membership, phase, turns, settings, graves, hidden st
     },
     { event: { type: "setHidden", values: { targetId: 0, hidden: true } }, expected: { entityStates: [{ hidden: true }] } },
     { event: { type: "setHp", values: { targetId: 0, hp: 14 } }, expected: { entityStates: [{ maxHp: 14, currentHp: 14 }] } },
-    { event: nextTurn, expected: { currentTurn: 0, currentRound: 2 } },
   ];
   for (const { event, initial = encounterState([encounterEntity(0)]), expected } of cases) {
     const engine = new RecordingEncounterEngine(initial, async (ids) =>
@@ -508,14 +507,28 @@ test("Death-save assignment is allowed for the GM or target controller and rejec
   for (const target of targets) expect(target).toMatchObject({ deathSaveSuccesses: 2, deathSaveFailures: 1 });
 });
 
-test("Only the GM advances a running turn, also when a player controls the entity whose turn it is.", async () => {
+test("A sole controller advances once, with a guarded request distinct from the replay event.", async () => {
   const loadProfiles = async (ids: number[]) => ids.map((id) => combatProfile(id, { controllerUserIds: [player.id] }));
   const engine = new RecordingEncounterEngine(encounterState(), loadProfiles);
   const before = engine.snapshot();
 
-  await expect(engine.dispatch(encounterRequest([nextTurn]), player)).rejects.toThrow(EncounterAuthorizationError);
+  const request = turnRequest(before, null, [[player.id]]);
+  for (const actor of [player, gm]) {
+    await expect(engine.dispatch(encounterRequest([nextTurn]), actor)).rejects.toThrow();
+    for (const values of [
+      { ...request.values, token: { ...request.values.token, turnGeneration: 77 } },
+      { ...request.values, controllers: [[]] },
+      { ...request.values, pendingIds: ["forged"], defer: true },
+      { ...request.values, defer: true },
+    ]) {
+      await expect(engine.dispatch(encounterRequest([{ type: "advanceTurn", values }]), actor)).rejects.toThrow();
+    }
+  }
+  await expect(engine.dispatch(encounterRequest([request]), otherPlayer)).rejects.toThrow(EncounterAuthorizationError);
+  await expect(engine.dispatch(encounterRequest([damage(0, 1), request]), gm)).rejects.toThrow();
   expectNoWrites(engine, before);
-  expect((await engine.dispatch(encounterRequest([nextTurn]), gm)).appliedEvents).toEqual([nextTurn]);
+  expect((await engine.dispatch(encounterRequest([request]), player)).appliedEvents).toEqual([nextTurn]);
+  await expect(engine.dispatch(encounterRequest([request]), gm)).rejects.toThrow();
   const after = engine.snapshot();
   expect(after.initiativeOrder[after.currentTurn]).toBe(1);
 });

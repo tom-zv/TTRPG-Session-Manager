@@ -1,5 +1,8 @@
 import { expect, test } from 'vitest';
-import { controlsEntity, isVisibleTo, hpDisplayFor, getHpStatus, hasControlledCombatant, mayAdjustHp, mayRunEntity, maySetHpValues } from './view.js';
+import { normalizeDnD5eEncounterState } from './normalizeEncounterState.js';
+import { applyRosterChange } from './combat/roster.js';
+import { state } from './testSupport.js';
+import { turnAccess, controlsEntity, isVisibleTo, hpDisplayFor, getHpStatus, hasControlledCombatant, mayAdjustHp, mayRunEntity, maySetHpValues } from './view.js';
 import { resolveEncounterSettings } from './settings.js';
 
 test("A GM controls every entity and a player controls only entities explicitly assigned to their user ID.", () => {
@@ -95,4 +98,21 @@ test("Affiliation and shared initiative give an observer no actions while their 
   const deployed = { ...reserve, inReserve: false, affiliation: "enemy" };
   expect(mayAdjustHp(context, [deployed, ally], ally)).toBe(true);
   expect(mayAdjustHp(context, [deployed, reserve], reserve)).toBe(false);
+});
+
+test("Only the sole controller of every visible active member may end a shared turn", () => {
+  const grouped = applyRosterChange(normalizeDnD5eEncounterState(state()), {
+    type: "group", name: "Pair", rollerId: 0, memberIds: [0, 1],
+  })!;
+  const viewer = { userId: 2, isGm: false };
+  const mine = () => [2];
+  expect(turnAccess(grouped, viewer, id => id === 102 ? [] : mine())?.eligible).toBe(true);
+  for (const ids of [[], [3], [2, 3]]) {
+    const mixed = (id: number) => id === 101 ? ids : mine();
+    expect(turnAccess(grouped, viewer, mixed)?.eligible).toBe(false);
+    expect(turnAccess(grouped, { ...viewer, isGm: true }, mixed)?.eligible).toBe(true);
+  }
+  const hidden = applyRosterChange(grouped, { type: "edit", instanceId: 1, hidden: true })!;
+  expect(turnAccess(hidden, viewer, mine)?.eligible).toBe(false);
+  expect(turnAccess({ ...grouped, phase: "ended" }, viewer, mine)).toBeNull();
 });

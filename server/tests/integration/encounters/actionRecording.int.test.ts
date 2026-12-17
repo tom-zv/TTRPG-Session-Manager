@@ -9,7 +9,7 @@ import combatEventsModel from "src/api/encounters/stats/combatEventsModel.js";
 import { readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool } from "src/db.js";
 import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
-import { addEntity, damage, encounterRequest, encounterState, removeEntity } from "../../fixtures/encounters.js";
+import { addEntity, damage, encounterRequest, encounterState, encounterEntity, removeEntity, turnRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 
@@ -46,15 +46,17 @@ async function history(id: number) {
 }
 
 test("Legacy first touch starts at the saved version and End freezes activity until Reset", async () => {
-  const { board, apply } = await setup();
+  const { board, apply, combatant } = await setup();
   const id = await board("Old fight");
-  await snapshots.saveSnapshot(id, encounterState([], { id, version: 41 }));
+  const legacy = encounterState([encounterEntity(0, { templateId: await combatant("creature") })], { id, version: 41 });
+  await snapshots.saveSnapshot(id, legacy);
   expect(await actionModel.currentRun(id, dnd5ePool)).toBeNull();
-  const turn = await apply(id, { type: "nextTurn", values: {} });
+  const turn = await apply(id, turnRequest(legacy));
+  await expect(apply(id, turnRequest((await snapshots.getSnapshot(id))!))).rejects.toThrow(/Turn changed/);
   await apply(id, end);
   await apply(id, { type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "hidden" } } } });
   expect(await history(id)).toMatchObject([
-    { ...turn, kind: "nextTurn", version: 42, changes: [] }, { version: 43, kind: "endCombat" },
+    { ...turn, kind: "nextTurn", version: 42 }, { version: 43, kind: "endCombat" },
   ]);
   await apply(id, reset);
   expect(await history(id)).toEqual([]);

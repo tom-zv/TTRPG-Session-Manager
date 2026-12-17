@@ -6,7 +6,8 @@ import encounterService from "src/api/encounters/encounterService.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
-import { addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import { turnRequest, addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { joinEncounter, scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
@@ -67,7 +68,12 @@ async function runningTable() {
     expect(await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId), "stored snapshot").toEqual(engine);
   }
 
-  return { gm, players, guard, encounterId, converged };
+  const run = (await actionModel.currentRun(encounterId, dnd5ePool))!;
+  function turn() {
+    const actor = accounts[gm.state.initiativeOrder[gm.state.currentTurn]];
+    return turnRequest(gm.state, run.runId, [actor ? [actor.user.id] : []]);
+  }
+  return { gm, players, guard, encounterId, converged, turn };
 }
 
 test("GM and player hits, then two players' stale damage and healing, all count on the same target", async () => {
@@ -83,7 +89,7 @@ test("GM and player hits, then two players' stale damage and healing, all count 
 });
 
 test("a player who misses the ack and other actions rejoins and retries without taking damage twice", async () => {
-  const { gm, players: [player, other], encounterId, converged } = await runningTable();
+  const { gm, players: [player, other], encounterId, converged, turn } = await runningTable();
   const request = encounterRequest([damage(0, 17)], { encounterId, baseVersion: player.state.version });
 
   // Hold the real save until the request is in flight and its sender has disconnected.
@@ -103,7 +109,7 @@ test("a player who misses the ack and other actions rejoins and retries without 
   });
 
   await gm.waitForVersion(2);
-  await Promise.all([gm.send({ type: "nextTurn", values: {} }), other.send(heal(0, 4))]);
+  await Promise.all([gm.send(turn()), other.send(heal(0, 4))]);
   expect(player.state.version).toBe(1);
   await player.reconnect();
   expect(player.state.entityStates[0].currentHp).toBe(87);
@@ -132,7 +138,7 @@ const seed = Number(process.env.LIVE_SYNC_SEED ?? 20261214);
 
 test(`all boards converge after 240 GM and player actions in concurrent batches (seed ${seed})`, async () => {
   expect(Number.isSafeInteger(seed), "LIVE_SYNC_SEED must be an integer").toBe(true);
-  const { gm, players, guard, converged } = await runningTable();
+  const { gm, players, guard, converged, turn } = await runningTable();
   let random = seed;
   function roll(sides: number) {
     random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
@@ -160,7 +166,7 @@ test(`all boards converge after 240 GM and player actions in concurrent batches 
       const moves: DnD5eEncounterEvent[] = [
         guard,
         { type: "setInitiative", values: { targetId, initiative: roll(20) } },
-        { type: "nextTurn", values: {} },
+        turn(),
         { type: "setHidden", values: { targetId, hidden: true } },
         { type: "setCurrentHp", values: { targetId, hp: roll(90) } },
         removeEntity(targetId),

@@ -9,7 +9,7 @@ import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js"
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { dnd5ePool } from "src/db.js";
-import { addEntity, damage } from "../../fixtures/encounters.js";
+import { addEntity, damage, turnRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
@@ -67,11 +67,11 @@ async function table() {
     if (!correction?.ok) throw new Error(`Correction refused: ${correction?.reason}`);
     await gm.send({ type: "history", values: correction.preview });
   }
-  return { gm, member, archer, scout, roster, refuse, stored, journal, membership, correct, stats, host, template, foreignPc };
+  return { gm, member, player, archer, scout, roster, refuse, stored, journal, membership, correct, stats, host, template, foreignPc };
 }
 
 test("Twelve reserves deploy as one inserted turn, survive two automatic burials and reconnect in the same order", async () => {
-  const { gm, member, archer, scout, roster, stored, journal, membership, correct } = await table();
+  const { gm, member, player, archer, scout, roster, stored, journal, membership, correct } = await table();
   const ids = Array.from({ length: 12 }, (_, i) => i + 1);
   await gm.send([
     ...ids.map(() => roster({ type: "add", templateId: archer, inReserve: true })),
@@ -97,7 +97,7 @@ test("Twelve reserves deploy as one inserted turn, survive two automatic burials
   await gm.send([damage(1, 10), damage(2, 10)]);
   expect((await journal()).at(-1)?.appliedEvents.map(event => event.type))
     .toEqual(["damage", "moveToGrave", "damage", "moveToGrave"]);
-  await gm.send({ type: "nextTurn", values: {} });
+  await gm.send(turnRequest(gm.state, (await journal())[0].runId, [[player.user.id]]));
   const saved = await stored();
   expect(saved.initiativeOrder).toEqual([...ids.slice(2), 0]);
   expect(saved.initiativeOrder[saved.currentTurn]).toBe(3);

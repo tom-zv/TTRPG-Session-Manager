@@ -11,7 +11,7 @@ import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounte
 import encounterService from "src/api/encounters/encounterService.js";
 import combatEventsModel from "src/api/encounters/stats/combatEventsModel.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
-import { damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
+import { turnRequest, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
@@ -54,18 +54,22 @@ async function setup() {
 }
 
 test("Socket batches record ordered running steps and attribute an actor added in that batch", async () => {
-  const { gm, campaign, encounterId, createCombatant, request, send, stored, logs } = await setup();
+  const { gm, campaign, encounterId, createCombatant, request, send, stored, logs, run } = await setup();
   const goblin = await createCombatant("Goblin", "creature");
   const aria = await createCombatant("Aria", "pc");
   const setCurrentHp = (hp: number): DnD5eEncounterEvent => ({ type: "setCurrentHp", values: { targetId: 0, hp } });
-  const batch = request([
+  const opening = request([
     goblin,
     { type: "setHp", values: { targetId: 0, hp: 9 } },
-    aria,
+    goblin,
     start,
     { type: "setTempHp", values: { targetId: 0, tempHp: 2, source: { kind: "environment" } } },
-    { type: "nextTurn", values: {} },
-    { type: "damage", values: { targetId: 0, amount: 14, source: { kind: "combatant", instanceId: 1 } } },
+  ]);
+  expect(await send(opening)).toEqual({ success: true });
+  expect(await send(request([turnRequest((await stored())!, (await run())!.runId)]))).toEqual({ success: true });
+  const batch = request([
+    aria,
+    { type: "damage", values: { targetId: 0, amount: 14, source: { kind: "combatant", instanceId: 2 } } },
     { type: "moveToGrave", values: { targetId: 0 } },
     { type: "restoreFromGrave", values: { targetId: 0, hp: 3 } },
     setCurrentHp(5),
@@ -76,17 +80,17 @@ test("Socket batches record ordered running steps and attribute an actor added i
   expect(await send(batch)).toEqual({ success: true });
   expect(await send(batch)).toEqual({ success: true });
   const snapshot = await stored();
-  expect(snapshot).toMatchObject({ phase: "ended", version: 1, entityStates: [{ currentHp: 8 }, { currentHp: 10 }] });
+  expect(snapshot).toMatchObject({ phase: "ended", version: 3, entityStates: [{ currentHp: 8 }, { currentHp: 10 }, { currentHp: 10 }] });
   const common = {
     encounter_id: encounterId, campaign_id: campaign.id, operation_version: snapshot!.version, round_num: 1,
     target_instance_id: 0, target_entity_id: goblin.values.templateId, target_name: "Goblin", target_role: "creature",
     recorded_by_user_id: gm.user.id,
   };
   expect(await logs()).toMatchObject([
-    { ...common, turn_index: 0, event_type: "temp_hp", source_kind: "environment", raw_amount: 2, effective_amount: 2 },
+    { ...common, operation_version: 1, turn_index: 0, event_type: "temp_hp", source_kind: "environment", raw_amount: 2, effective_amount: 2 },
     {
       ...common, turn_index: 1, event_type: "damage", source_kind: "combatant",
-      source_instance_id: 1, source_entity_id: aria.values.templateId, source_name: "Aria", source_role: "pc",
+      source_instance_id: 2, source_entity_id: aria.values.templateId, source_name: "Aria", source_role: "pc",
       raw_amount: 14, effective_amount: 9, temp_hp_absorbed: 2, overkill_amount: 3, caused_kill: true,
     },
     { ...common, event_type: "revived", source_kind: "unknown" },
@@ -94,7 +98,7 @@ test("Socket batches record ordered running steps and attribute an actor added i
   ]);
 
   expect(await send(request([reset]))).toEqual({ success: true });
-  expect(await stored()).toMatchObject({ phase: "setup", version: 2 });
+  expect(await stored()).toMatchObject({ phase: "setup", version: 4 });
   expect(await logs()).toEqual([]);
 });
 
