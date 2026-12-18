@@ -5,6 +5,8 @@ export interface LibraryEffect {
   id: number;
   revision: number;
   preset: EffectPreset;
+  /** Read-only destinations in projected sources order. Never part of a preset write. */
+  sourceLinks?: readonly ({ kind: EffectSourceKind; id: number } | null)[];
   origin: "personal" | "shared" | "catalog" | "builtIn";
   /** Only the owner sees whether they share it in the current campaign. */
   sharedHere?: boolean;
