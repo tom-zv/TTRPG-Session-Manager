@@ -9,6 +9,7 @@ const router = express.Router();
 router.get("/", userAuth(), requireGm, userController.getUsers);
 router.get("/me", userAuth(), userController.getMe);
 router.get("/me/preferences", userAuth(), userController.getPreferences);
-router.patch("/me/preferences", userAuth(), requireGm, userController.patchPreferences);
+// The service rejects the entire patch if a player includes GM defaults.
+router.patch("/me/preferences", userAuth(), userController.patchPreferences);
 
 export default router;

@@ -1,3 +1,10 @@
+import type { UserPreferences } from "shared/domain/users/preferences.js";
+
+/** GET and PATCH /api/users/me/preferences. Only a GM receives encounterDefaults. */
+export interface UserPreferencesResponse {
+  preferences: UserPreferences;
+}
+
 export type UserRegistrationDTO = {
     username: string,
     password: string,

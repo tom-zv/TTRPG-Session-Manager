@@ -1,7 +1,7 @@
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { UserDB } from "./types.js";
 import { corePool } from "src/db.js";
-import { type UserPreferences, mergeUserPreferences } from "shared/domain/users/preferences.js";
+import { type UserPreferences, type UserPreferencesPatch, mergeUserPreferences } from "shared/domain/users/preferences.js";
 import { readJsonObjectColumn } from "src/utils/jsonColumn.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
 
@@ -73,7 +73,7 @@ export async function getPreferences(userId: number): Promise<UserPreferences> {
   return readJsonObjectColumn(user.preferences) as UserPreferences;
 }
 
-export async function patchPreferences(userId: number, patch: Pick<UserPreferences, "encounterDefaults">): Promise<UserPreferences> {
+export async function patchPreferences(userId: number, patch: UserPreferencesPatch): Promise<UserPreferences> {
   const connection = await corePool.getConnection();
   try {
     await connection.beginTransaction();
