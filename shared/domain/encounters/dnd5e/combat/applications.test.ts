@@ -1,0 +1,139 @@
+import { expect, test } from "vitest";
+import type { EffectPreset, EffectSave } from "shared/DTO/effects/types.js";
+import { state } from "../testSupport.js";
+import { changeEffects, expireEffects, projectEffects, reconcileEffects } from "./applications.js";
+import { normalizeEffects } from "./legacyConditions.js";
+import { applyRosterChange, normalizeRoster } from "./roster.js";
+import { scheduledBoundaries } from "./timing.js";
+
+const board = normalizeRoster(state(4));
+const empty = normalizeEffects(board);
+const save: EffectSave = {
+  anchor: "target", boundary: "end", ability: "wis", dc: { kind: "sourceDC" },
+  onSuccess: "endRecipient", onFailure: "continue",
+};
+const hold: EffectPreset = {
+  name: "Hold", concentration: true, conditions: [{ name: "paralyzed" }], saves: [save],
+  duration: { kind: "minutes", count: 1, anchor: "source", boundary: "start" },
+};
+const cast = {
+  type: "apply" as const, source: 0, preset: hold, targets: [1, 2, 3].map(instanceId => ({ instanceId })),
+};
+const target = { instanceId: 1 };
+
+test("suppressing paralysis leaves the independent cause and preserves the other two recipients", () => {
+  const held = changeEffects(empty, board, cast)!;
+  const app = held.applications[0];
+  const stacked = changeEffects(held, board, {
+    type: "apply", source: "manual", targets: [target],
+    preset: { name: "Dazed", conditions: [{ name: "incapacitated" }] },
+  })!;
+  expect(projectEffects(stacked, 1).badges.get("incapacitated")).toHaveLength(2);
+  const scope = { applicationId: app.id, revision: app.revision, recipientId: app.recipients[0].id };
+  const suppressed = changeEffects(stacked, board, { type: "suppress", ...scope, condition: "paralyzed" })!;
+  const first = projectEffects(suppressed, 1);
+  expect(first.badges.has("paralyzed")).toBe(false);
+  expect(first.badges.get("incapacitated")).toHaveLength(1);
+  expect(first.effects[0].snapshot.implications).toContainEqual({ parent: "paralyzed", child: "incapacitated" });
+  expect(changeEffects(suppressed, board, { type: "remove", ...scope })).toBeNull();
+  const removed = changeEffects(suppressed, board, { type: "remove", ...scope, revision: 2 })!;
+  expect(projectEffects(removed, 1).effects).toHaveLength(1);
+  for (const id of [2, 3]) expect(projectEffects(removed, id).badges.has("paralyzed")).toBe(true);
+  const ended = changeEffects(removed, board, { type: "remove", applicationId: app.id, revision: 3 })!;
+  expect(projectEffects(ended, 0).isConcentrating).toBe(false);
+  expect(projectEffects(ended, 1).badges.has("incapacitated")).toBe(true);
+  expect(projectEffects(ended, 2).badges.size).toBe(0);
+  expect(projectEffects(held, 1).badges.has("paralyzed")).toBe(true);
+});
+
+test("variant and recipient overrides survive later edits, including a suppressed dependency and a frozen DC", () => {
+  const preset: EffectPreset = { ...hold, variants: [{ key: "web", name: "Web", rules: {
+    reference: "Web", conditions: [{ name: "blinded", dependsOn: "stunned" }, { name: "stunned" }],
+  } }] };
+  const applied = changeEffects(empty, board, {
+    ...cast, preset, origin: { id: 9, revision: 2 }, variantKey: "web",
+    targets: [{ instanceId: 1, overrides: { reference: null, suppress: ["stunned"], saves: [save] } }, { instanceId: 2 }],
+  }, { sourceDC: 15 })!;
+  preset.name = "Revised";
+  const edit = { type: "edit" as const, applicationId: applied.applications[0].id, revision: 1 };
+  const revised = changeEffects(applied, board, { ...edit, overrides: { saves: [save] }, refresh: true }, { sourceDC: 18 })!;
+  const first = projectEffects(revised, 1);
+  expect(first.badges.size).toBe(0);
+  expect(first.effects[0].snapshot).toMatchObject({ name: "Hold", saves: [{ dc: 15 }] });
+  expect(first.effects[0].snapshot.reference).toBeUndefined();
+  expect(projectEffects(revised, 2).effects[0].snapshot).toMatchObject({ reference: "Web", saves: [{ dc: 18 }] });
+  expect(projectEffects(revised, 2).badges.has("blinded")).toBe(true);
+  const recipient = { type: "recipient" as const, applicationId: edit.applicationId, revision: 2,
+    recipientId: first.effects[0].recipientId };
+  expect(changeEffects(revised, board, { ...recipient, overrides: { suppress: [], conditions: [
+    { name: "incapacitated" }, { name: "stunned", dependsOn: "incapacitated" },
+  ] } })).toBeNull();
+  const restored = changeEffects(revised, board, { ...recipient, overrides: { suppress: [] } })!;
+  expect(projectEffects(restored, 1).badges.has("incapacitated")).toBe(true);
+});
+
+test("losing consciousness ends concentration and its checks once, and waking up leaves the caster prone", () => {
+  const held = changeEffects(empty, board, cast)!;
+  const app = held.applications[0];
+  held.pending.push({
+    id: held.nextId++, occurrenceId: 42, revision: 1, applicationId: app.id, recipientId: null,
+    instanceId: 0, reason: "concentration", save: { ...save, ability: "con", dc: 10 }, status: "deferred",
+  });
+  const knockedOut = changeEffects(held, board, { type: "apply", source: "environment", targets: [{ instanceId: 0 }],
+    preset: { name: "Sleep", conditions: [{ name: "unconscious" }] } })!;
+  expect(knockedOut.pending).toEqual([]);
+  expect(projectEffects(knockedOut, 0).isConcentrating).toBe(false);
+  expect(projectEffects(knockedOut, 3).badges.size).toBe(0);
+  const awake = changeEffects(knockedOut, board, { type: "remove",
+    applicationId: knockedOut.applications[0].id, revision: 1 })!;
+  expect([...projectEffects(awake, 0).badges.keys()]).toEqual(["prone"]);
+  expect(projectEffects(changeEffects(awake, board, { type: "stand", instanceId: 0 })!, 0).badges.size).toBe(0);
+});
+
+test("a second concentration needs a decision and an invalid batch cannot spend the old link", () => {
+  const held = changeEffects(empty, board, cast)!;
+  const other = { ...cast, preset: { name: "Ward", concentration: true }, targets: [target] };
+  expect(changeEffects(held, board, other)).toBeNull();
+  expect(changeEffects(held, board, { ...other, concentration: "cancel" })).toBeNull();
+  expect(changeEffects(held, board, { ...other, concentration: "replace", targets: [target, target] })).toBeNull();
+  const both = changeEffects(held, board, { ...other, concentration: "without" })!;
+  const ended = changeEffects(both, board, { type: "endConcentration", instanceId: 0 })!;
+  expect(projectEffects(ended, 1).effects.map(e => e.snapshot.name)).toEqual(["Ward"]);
+  const replaced = changeEffects(held, board, { ...other, concentration: "replace" })!;
+  expect(projectEffects(replaced, 2).effects).toHaveLength(0);
+  expect(projectEffects(replaced, 0).isConcentrating).toBe(true);
+});
+
+test("a grave ends the caster's links without reviving them on return or clearing unrelated effects", () => {
+  const held = changeEffects(empty, board, cast)!;
+  const combined = changeEffects(held, board, { type: "apply", source: "manual", preset: { name: "Cover" }, targets: [target] })!;
+  const grave = applyRosterChange(board, { type: "bury", instanceId: 0 })!;
+  const buried = reconcileEffects(combined, board, grave);
+  const restored = reconcileEffects(buried, grave, board);
+  expect(projectEffects(restored, 1).effects.map(e => e.snapshot.name)).toEqual(["Cover"]);
+  expect(projectEffects(restored, 0).isConcentrating).toBe(false);
+});
+
+test("a parked target keeps the unspent shared duration after both peers expire, then resumes on deployment", () => {
+  const applied = changeEffects(empty, board, { ...cast, preset: {
+    name: "Ward", duration: { kind: "nextTurn", anchor: "source", boundary: "start" },
+  } })!;
+  const parked = applyRosterChange(board, { type: "park", memberIds: [1] })!;
+  let effects = reconcileEffects(applied, board, parked);
+  let current = parked;
+  for (let i = 0; i < 3; i++) {
+    const events = scheduledBoundaries(current, { type: "advance" });
+    effects = events.reduce(expireEffects, effects);
+    current = events[1].board;
+  }
+  expect(projectEffects(effects, 1).effects[0].remaining).toBe(1);
+  expect(projectEffects(effects, 2).effects).toHaveLength(0);
+  expect(projectEffects(effects, 3).effects).toHaveLength(0);
+  current = applyRosterChange(current, { type: "deploy", memberIds: [1], timing: "actNext", hidden: false })!;
+  for (let i = 0; i < 4; i++) {
+    const events = scheduledBoundaries(current, { type: "advance" });
+    effects = events.reduce(expireEffects, effects);
+    current = events[1].board;
+  }
+  expect(projectEffects(effects, 1).effects).toHaveLength(0);
+});
