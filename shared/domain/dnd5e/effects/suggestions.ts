@@ -1,11 +1,11 @@
 import { localEffectCandidate, type EffectSourceKind } from "../../../DTO/effects/library.js";
 import type { EffectContext, EffectSource } from "../../../DTO/effects/types.js";
-import type { PcClassId, PcFeatureId, PcOrigin, PcSheet, PcSpellId } from "../../../DTO/pcSheets/types.js";
+import type { PcClass, PcClassId, PcFeatureId, PcOrigin, PcSheet, PcSpellId } from "../../../DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../../encounters/dnd5e/entity.js";
 import { pcOriginAt } from "../../encounters/dnd5e/pcAcquire.js";
 import { classCasting } from "../../encounters/dnd5e/pcClassRules.js";
 import { itemBonuses, itemBonusTotal } from "../../encounters/dnd5e/pcItemEffects.js";
-import { pcSpellRights } from "../../encounters/dnd5e/pcSpellGrants.js";
+import { pcSlotRank, pcSpellRights } from "../../encounters/dnd5e/pcSpellGrants.js";
 
 export interface Casting {
   ability?: string;
@@ -26,6 +26,15 @@ function grant(actor: ActorSources, kind: EffectSourceKind, id: number | undefin
   else if (previous && (previous.ability !== casting.ability || previous.dc !== casting.dc)) actor.grants.set(key, null);
 }
 
+// Mirror classCasting's rule selection. Redaction keeps the subclass snapshot
+// (and the name used by legacy casters) even when its catalog link is gone.
+function usesSubclassCasting(entry: PcClass): boolean {
+  const { spellcasting, subclassSpellcasting } = entry.rules ?? {};
+  if (spellcasting && spellcasting.progression !== "none") return false;
+  if (subclassSpellcasting) return true;
+  return !spellcasting && classCasting(entry).ability !== classCasting({ ...entry, subclass: undefined }).ability;
+}
+
 /** Only consume the scoped sheet projection. A hidden grant can still confer mechanical
  * casting rights on that sheet, so check its links again before suggesting it. */
 export function pcEffectSources({ build, calculated, inventory, catalogStates }: Pick<PcSheet,
@@ -34,6 +43,9 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
   const classes = new Map(build.classes.map(entry => [entry.id, entry]));
   const features = new Map(build.features.map(feature => [feature.id, feature]));
   const visibleClass = (id: PcClassId) => !catalogStates?.[`class:${id}`] || !!classes.get(id)?.origin.catalogId;
+  const castingClasses = build.classes.filter(entry => visibleClass(entry.id)
+    && (!catalogStates?.[`subclass:${entry.id}`] || entry.subclass?.catalogId !== undefined || !usesSubclassCasting(entry)));
+  const classAbilities = new Map(castingClasses.map(entry => [entry.id, classCasting(entry).ability]));
   const visibleFeature = (id: PcFeatureId) => {
     const feature = features.get(id);
     return feature?.source.catalogId !== undefined && (!feature.classId || visibleClass(feature.classId))
@@ -41,20 +53,26 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
   };
   const visibleSources = build.spellSources.filter(source =>
     (!catalogStates?.[`spellSource:${source.id}`] || source.origin.catalogId !== undefined)
-    && (!source.featureId || visibleFeature(source.featureId)) && (!source.classId || visibleClass(source.classId)));
+    && (!source.featureId || visibleFeature(source.featureId)) && (!source.classId || classAbilities.has(source.classId)));
   const rights = pcSpellRights(build);
   for (const spell of calculated.spells) {
     if (!spell.eligible || !spell.prepared || spell.spellId === undefined || hiddenGrants.has(spell.id)) continue;
     const source = visibleSources.find(entry => entry.id === spell.sourceId);
-    if (!source || (spell.binding && !rights(source, spell, spell.binding))) continue;
+    if (!source) continue;
+    if (spell.binding) {
+      const allowed = rights(source, spell, spell.binding);
+      // Require a casting method, regardless of remaining uses or slots.
+      if (!allowed) continue;
+      if (!allowed.poolId && !allowed.atWill && !allowed.ritual
+        && !(allowed.withSlot && spell.level > 0 && spell.level <= pcSlotRank(castingClasses))) continue;
+    }
     grant(actor, "spell", spell.spellId, { ability: spell.ability, dc: spell.dc });
   }
 
   const bonus = itemBonusTotal(itemBonuses(calculated.itemModifiers, "spellDc"));
   function acquire(origin: PcOrigin, classId?: PcClassId, featureId?: PcFeatureId, choices = origin.choices) {
     if (origin.catalogId === undefined) return;
-    const entry = classId && classes.get(classId);
-    const classAbility = entry ? classCasting(entry).ability : undefined;
+    const classAbility = classId ? classAbilities.get(classId) : undefined;
     const direct = visibleSources.filter(source => featureId ? source.featureId === featureId
       : source.origin.catalogId === origin.catalogId);
     const sources = direct.length || !classId ? direct : visibleSources.filter(source =>
@@ -83,7 +101,7 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
   // The calculated sheet already applied per-effect carried/equipped/attuned requirements.
   // For items without structured effects use the same default requirement.
   const active = new Set([...calculated.itemModifiers, ...calculated.itemSpells].map(item => item.rowId));
-  const abilities = new Set([...build.classes.filter(entry => visibleClass(entry.id)).map(entry => classCasting(entry).ability),
+  const abilities = new Set([...classAbilities.values(),
     ...visibleSources.map(source => source.ability)].filter(ability => ability !== undefined));
   const [ability] = abilities;
   for (const row of inventory.items) {

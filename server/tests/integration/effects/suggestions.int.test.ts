@@ -2,7 +2,9 @@ import { expect, test } from "vitest";
 import { localEffectCandidate, type EffectChoice, type EffectSuggestion, type LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
-import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeatureId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import type { SourceBinding } from "src/api/compendium/effects/effectModel.js";
@@ -31,17 +33,21 @@ async function setup() {
   const suggest = async (id = pc, token = player.token) =>
     (await send("get", `/effects/suggestions/${id}${scope}`, undefined, token).expect(200)).body as EffectSuggestion[];
   const read = async () => (await send("get", sheet + scope, undefined, player.token).expect(200)).body as PcSheet;
-  return { ...table, scope, pc, sheet, create, suggest, controllers, read };
-}
-
-test("preparing a linked spell supplies its DC until unprepared, hidden or granted with conflicting abilities", async () => {
-  const { player, send, scope, sheet, read, create, suggest, createOption, pc } = await setup();
-  const spell = (await send("post", "/spells", {
-    name: "Rune Ward", source: "HB", level: 1, school: "abjuration", ritual: false, concentration: true,
+  const store = (build: PcBuild, revision: number) =>
+    withTransaction(dnd5ePool, db => storePcBuild(db, pc, build, revision));
+  const hide = (id: number, hidden: boolean) => send("put", `/pc-options/${id}/visibility`, { hidden }).expect(200);
+  const createSpell = async (name: string, level = 1) => (await send("post", "/spells", {
+    name, source: "HB", level, school: "abjuration", ritual: false, concentration: true,
     castingTime: "1 action", castingUnit: "action", range: "Self", components: { v: true, s: true, m: false },
     materialConsumed: false, duration: "1 minute", description: "A bright mark.", classes: ["Wizard"],
     damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
   }).expect(201)).body.spell as { id: number };
+  return { ...table, scope, pc, sheet, create, suggest, controllers, read, store, hide, createSpell };
+}
+
+test("preparing a linked spell supplies its DC until unprepared, hidden or granted with conflicting abilities", async () => {
+  const { player, send, scope, sheet, read, create, suggest, createOption, store, createSpell } = await setup();
+  const spell = await createSpell("Rune Ward");
   const link = { candidateId: localEffectCandidate("spell", spell.id) };
   const effect = await create({ ...ward, sources: [link] });
   const save = async (ambiguous: boolean) => {
@@ -76,7 +82,7 @@ test("preparing a linked spell supplies its DC until unprepared, hidden or grant
   build.features.push({ id: "gift" as PcFeatureId, category: "feat", name: origin.name,
     source: { catalogId: origin.id, name: origin.name, applied: [pcSpellMark(granted.id, "innate")] },
     paragraphs: [], choices: [] });
-  await withTransaction(dnd5ePool, db => storePcBuild(db, pc, build, revisions.build + 1));
+  await store(build, revisions.build + 1);
   expect(await suggest()).toMatchObject([{ effect }]);
   await send("put", `/pc-options/${origin.id}/visibility`, { hidden: true }).expect(200);
   expect((await read()).calculated.spells[1]).toMatchObject({ spellId: spell.id, prepared: true });
@@ -85,6 +91,57 @@ test("preparing a linked spell supplies its DC until unprepared, hidden or grant
   expect(await suggest()).toMatchObject([{ effect }]);
   await send("put", `/spells/${spell.id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
   expect(await suggest()).toEqual([]);
+});
+
+test("hiding only Eldritch Knight removes Fighter casting until restored, leaving an independent Shield usable", async () => {
+  const { createOption, createSpell, create, read, store, hide, suggest } = await setup();
+  const fighter = await createOption("Fighter", { kind: "class" });
+  const knight = await createOption("Eldritch Knight", { kind: "subclass", parentId: fighter.id });
+  const shield = await createSpell("Shield");
+  const effect = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("spell", shield.id) }] });
+  const { build } = await read();
+  const classId = "fighter" as PcClassId;
+  const spell = { id: "pick" as PcSpellId, spellId: shield.id, name: "Shield", level: 1, availability: "learned" as const };
+  build.classes.push({ id: classId, level: 3, hitDie: 10, subclass: pcBuildOrigin(knight),
+    origin: { ...pcBuildOrigin(fighter), applied: [pcSpellMark(spell.id, "level", 3, "classLevel")] },
+    rules: { subclassSpellcasting: { progression: "third", preparation: "known", ability: "int" } } });
+  build.spellSources.push({ id: "martial" as PcSpellSourceId, classId,
+    origin: { name: fighter.name, catalogId: fighter.id }, spells: [spell] });
+  await store(build, 1);
+  const expected = [{ effect, snapshot: { saves: [{ dc: 10 }] } }];
+  expect(await suggest()).toMatchObject(expected);
+  await hide(knight.id, true);
+  expect((await read()).calculated.spells[0]).toMatchObject({ prepared: true, dc: 10 });
+  expect(await suggest()).toEqual([]);
+  await hide(knight.id, false);
+  expect(await suggest()).toMatchObject(expected);
+  build.spellSources.push({ id: "gift" as PcSpellSourceId, origin: { name: "Gift" }, ability: "wis", dcOverride: 16,
+    spells: [{ ...spell, id: "copy" as PcSpellId, availability: "alwaysPrepared" }] });
+  await store(build, 2);
+  expect(await suggest()).toEqual([]);
+  await hide(knight.id, true);
+  expect(await suggest()).toMatchObject([{ effect, snapshot: { saves: [{ dc: 16 }] } }]);
+});
+
+test("prepared Darkness needs the Monk's Focus tracker even when its grant is visible", async () => {
+  const { createOption, createSpell, create, read, store, suggest } = await setup();
+  const monk = await createOption("Monk", { kind: "class" });
+  const shadow = await createOption("Shadow Arts");
+  const darkness = await createSpell("Darkness", 2);
+  const effect = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("spell", darkness.id) }] });
+  const { build } = pcCastingFixture("monk");
+  build.classes[0].origin = pcBuildOrigin(monk);
+  build.features[0].source.catalogId = shadow.id;
+  build.spellSources[0].origin.catalogId = shadow.id;
+  build.spellSources[0].spells[0].spellId = darkness.id;
+  build.pools[0].source.catalogId = monk.id;
+  await store({ ...build, pools: [] }, 1);
+  expect((await read()).calculated.spells[0]).toMatchObject({ prepared: true, eligible: true });
+  expect(await suggest()).toEqual([]);
+  await store(build, 2);
+  const before = await read();
+  expect(await suggest()).toMatchObject([{ effect, snapshot: { saves: [{ dc: 10 }] } }]);
+  expect(await read()).toEqual(before);
 });
 
 test("a hidden grant cannot suggest a visible nested pick, and an unequipped copy stops contributing", async () => {

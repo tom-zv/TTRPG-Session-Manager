@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { PcBuild, PcClassId, PcFeatureId, PcInventoryRow, PcSpellId, PcSpellSourceId } from "../../../DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../../encounters/dnd5e/entity.js";
+import { pcCastingFixture } from "../../encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState } from "../../encounters/dnd5e/pcSheet.js";
 import { effectContext, monsterEffectSources, pcEffectSources } from "./suggestions.js";
 
@@ -78,4 +79,50 @@ test("active copies follow the sheet's attunement and explicit carried rules, in
     { kind: "saves", bonus: 1, requires: "carried" },
   ] } } satisfies PcInventoryRow;
   expect(sources(build, [carried]).grants.has("local:item:7")).toBe(true);
+});
+
+test("a hidden casting subclass cannot supply class or wand DCs, but base casting still can", () => {
+  const item: PcInventoryRow = { rowId: "wand", itemId: 7, name: "Wand", quantity: 1, equipped: true,
+    item: { name: "Wand", source: "HB" }, rules: { effects: [
+      { kind: "spell", name: "Hold", spellId: 99, cost: { kind: "atWill" } },
+    ] } };
+  const entry = { ...build.classes[0], subclass: { name: "Knight" } };
+  const subclassSpellcasting = { progression: "third", preparation: "known", ability: "wis" } as const;
+  function projected(base: boolean) {
+    const value = { ...build, classes: [{ ...entry, rules: {
+      spellcasting: base ? entry.rules?.spellcasting : { progression: "none" as const, preparation: "none" as const },
+      subclassSpellcasting,
+    } }] };
+    return pcEffectSources({ build: value, calculated: calculatePcSheet(pc, value, initialPcPlayState(), [item]),
+      inventory: { items: [item], revision: 1 }, catalogStates: { [`subclass:${classId}`]: "current" as const } }).grants;
+  }
+  const hidden = projected(false);
+  expect(hidden.get("local:option:5")).toEqual({});
+  expect(hidden.get("local:spell:99")).toEqual({});
+  const visible = projected(true);
+  for (const key of ["local:option:5", "local:spell:20", "local:spell:99"]) {
+    expect(visible.get(key)).toEqual({ ability: "int", dc: 14 });
+  }
+});
+
+test.each(["archfey", "wild", "chain"] as const)("a %s grant can still use its alternative casting rights without a pool", key => {
+  const { build } = pcCastingFixture(key);
+  build.spellSources[0].spells[0].spellId = 44;
+  expect(sources({ ...build, pools: [] }).grants.has("local:spell:44")).toBe(true);
+});
+
+test("a spent allowance still grants a suggestion, but a missing allowance alone cannot", () => {
+  const { build } = pcCastingFixture("guardian");
+  build.spellSources[0].spells[0].spellId = 44;
+  const play = { ...initialPcPlayState(), spent: { [build.pools[0].id]: 1 } };
+  const actor = pcEffectSources({ build, calculated: calculatePcSheet(pc, build, play, []), inventory: { items: [], revision: 0 } });
+  expect(actor.grants.has("local:spell:44")).toBe(true);
+  expect(sources({ ...build, pools: [] }).grants.has("local:spell:44")).toBe(false);
+});
+
+test("a slot-only alternative needs a high enough slot rank", () => {
+  const { build } = pcCastingFixture("archfey");
+  build.spellSources[0].spells[0].spellId = 44;
+  build.classes[0].spellcasting = "none";
+  expect(sources({ ...build, pools: [] }).grants.has("local:spell:44")).toBe(false);
 });
