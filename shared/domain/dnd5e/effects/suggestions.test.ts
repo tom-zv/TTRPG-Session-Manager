@@ -126,3 +126,19 @@ test("a slot-only alternative needs a high enough slot rank", () => {
   build.classes[0].spellcasting = "none";
   expect(sources({ ...build, pools: [] }).grants.has("local:spell:44")).toBe(false);
 });
+
+test("a spell source follows its feature's award back through the owner's original choice", () => {
+  const { build } = pcCastingFixture("gnome");
+  const feature = build.features[0];
+  const parent = "parent" as PcFeatureId;
+  build.features.push({ ...feature, id: parent, source: { name: "Gift", catalogId: 25 },
+    from: { ref: "background", choice: "gift" } });
+  feature.source.applied!.push(`award.feature:${parent}`);
+  build.spellSources[0].spells[0].spellId = 44;
+  build.background = { name: "Training", catalogId: 30, choices: [] };
+  expect(sources(build).grants.has("local:spell:44")).toBe(true);
+  build.background = { name: "Training" };
+  const { grants } = sources(build);
+  expect(grants.has("local:spell:44")).toBe(false);
+  expect(grants.has("local:option:20")).toBe(false);
+});

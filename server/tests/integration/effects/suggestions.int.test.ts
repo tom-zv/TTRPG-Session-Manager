@@ -123,6 +123,44 @@ test("hiding only Eldritch Knight removes Fighter casting until restored, leavin
   expect(await suggest()).toMatchObject([{ effect, snapshot: { saves: [{ dc: 16 }] } }]);
 });
 
+test("an award, its choices and spells require every owner, while an independent feat stays available", async () => {
+  const { createOption, createSpell, create, read, store, hide, suggest } = await setup();
+  const training = await createOption("Training");
+  const ready = await createOption("Readiness");
+  const alert = await createOption("Alert");
+  const pick = await createOption("Watch");
+  const spell = await createSpell("Alarm");
+  const { build } = await read();
+  const spellId = "alarm" as PcSpellId;
+  const feature = (id: string, option: typeof alert, applied: string[] = []) => ({
+    id: id as PcFeatureId, name: option.name, category: "feat" as const, paragraphs: [], choices: [],
+    source: { name: option.name, catalogId: option.id, applied },
+  });
+  build.features.push(feature("training", training), feature("ready", ready, ["award.feature:training"]), {
+    ...feature("alert", alert, ["award.feature:ready", pcSpellMark(spellId, "extra")]),
+    choices: [{ key: "watch", selections: [{ key: "option", label: pick.name, catalogId: pick.id }] }],
+  });
+  build.spellSources.push({ id: "book" as PcSpellSourceId, origin: { name: "Book" }, ability: "int",
+    spells: [{ id: spellId, name: "Alarm", spellId: spell.id, availability: "alwaysPrepared", level: 1 }] });
+  await store(build, 1);
+  const feat = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("option", alert.id) }] });
+  const choice = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("option", pick.id) }] });
+  const alarm = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("spell", spell.id) }] });
+  const expected = [{ effect: feat }, { effect: choice }, { effect: alarm }];
+  expect(await suggest()).toMatchObject(expected);
+  for (const owner of [ready, training]) {
+    await hide(owner.id, true);
+    expect((await read()).build.features[2].source.catalogId).toBe(alert.id);
+    expect(await suggest()).toEqual([]);
+    await hide(owner.id, false);
+    expect(await suggest()).toMatchObject(expected);
+  }
+  build.features.push(feature("independent", alert));
+  await store(build, 2);
+  await hide(ready.id, true);
+  expect(await suggest()).toMatchObject([{ effect: feat }]);
+});
+
 test("prepared Darkness needs the Monk's Focus tracker even when its grant is visible", async () => {
   const { createOption, createSpell, create, read, store, suggest } = await setup();
   const monk = await createOption("Monk", { kind: "class" });

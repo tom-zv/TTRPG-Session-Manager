@@ -1,11 +1,11 @@
 import { localEffectCandidate, type EffectSourceKind } from "../../../DTO/effects/library.js";
 import type { EffectContext, EffectSource } from "../../../DTO/effects/types.js";
-import type { PcClass, PcClassId, PcFeatureId, PcOrigin, PcSheet, PcSpellId } from "../../../DTO/pcSheets/types.js";
+import type { PcClass, PcClassId, PcSheet, PcSpellId } from "../../../DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../../encounters/dnd5e/entity.js";
-import { pcOriginAt } from "../../encounters/dnd5e/pcAcquire.js";
+import { PC_AWARD_MARK, pcTrainingOwners, type PcTrainingOwner } from "../../encounters/dnd5e/pcAcquire.js";
 import { classCasting } from "../../encounters/dnd5e/pcClassRules.js";
 import { itemBonuses, itemBonusTotal } from "../../encounters/dnd5e/pcItemEffects.js";
-import { pcSlotRank, pcSpellRights } from "../../encounters/dnd5e/pcSpellGrants.js";
+import { pcSlotRank, pcSpellMarks, pcSpellRights } from "../../encounters/dnd5e/pcSpellGrants.js";
 
 export interface Casting {
   ability?: string;
@@ -46,17 +46,39 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
   const castingClasses = build.classes.filter(entry => visibleClass(entry.id)
     && (!catalogStates?.[`subclass:${entry.id}`] || entry.subclass?.catalogId !== undefined || !usesSubclassCasting(entry)));
   const classAbilities = new Map(castingClasses.map(entry => [entry.id, classCasting(entry).ability]));
-  const visibleFeature = (id: PcFeatureId) => {
-    const feature = features.get(id);
-    return feature?.source.catalogId !== undefined && (!feature.classId || visibleClass(feature.classId))
-      && (!feature.from || pcOriginAt(build, feature.from.ref)?.catalogId !== undefined);
-  };
+
+  // A readable option may itself be an award of another feature. Follow local
+  // copy references so an independent acquisition can still grant the same option.
+  const owners = pcTrainingOwners(build);
+  const byRef = new Map<string, PcTrainingOwner>(owners.map(owner => [owner.ref, owner]));
+  const visibility = new Map<string, boolean>();
+  function visibleOwner(ref: string): boolean {
+    const cached = visibility.get(ref);
+    if (cached !== undefined) return cached;
+    const owner = byRef.get(ref);
+    if (owner?.origin.catalogId === undefined || (owner.classId && !visibleClass(owner.classId))) return false;
+    visibility.set(ref, false); // A cycle cannot establish ownership.
+    const from = owner.featureId && features.get(owner.featureId)?.from;
+    if (from && !visibleOwner(from.ref)) return false;
+    for (const mark of owner.origin.applied ?? []) {
+      if (mark.startsWith(PC_AWARD_MARK) && !visibleOwner(mark.slice(PC_AWARD_MARK.length))) return false;
+    }
+    visibility.set(ref, true);
+    return true;
+  }
+
+  // A nested award can place a spell on a separate, still visible class list.
+  const excluded = new Set(hiddenGrants);
+  for (const { ref, origin } of owners) {
+    if (visibleOwner(ref)) continue;
+    for (const mark of pcSpellMarks(origin)) excluded.add(mark.id);
+  }
   const visibleSources = build.spellSources.filter(source =>
     (!catalogStates?.[`spellSource:${source.id}`] || source.origin.catalogId !== undefined)
-    && (!source.featureId || visibleFeature(source.featureId)) && (!source.classId || classAbilities.has(source.classId)));
+    && (!source.featureId || visibleOwner(`feature:${source.featureId}`)) && (!source.classId || classAbilities.has(source.classId)));
   const rights = pcSpellRights(build);
   for (const spell of calculated.spells) {
-    if (!spell.eligible || !spell.prepared || spell.spellId === undefined || hiddenGrants.has(spell.id)) continue;
+    if (!spell.eligible || !spell.prepared || spell.spellId === undefined || excluded.has(spell.id)) continue;
     const source = visibleSources.find(entry => entry.id === spell.sourceId);
     if (!source) continue;
     if (spell.binding) {
@@ -70,8 +92,8 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
   }
 
   const bonus = itemBonusTotal(itemBonuses(calculated.itemModifiers, "spellDc"));
-  function acquire(origin: PcOrigin, classId?: PcClassId, featureId?: PcFeatureId, choices = origin.choices) {
-    if (origin.catalogId === undefined) return;
+  for (const { ref, origin, classId, featureId, selections } of owners) {
+    if (!visibleOwner(ref)) continue;
     const classAbility = classId ? classAbilities.get(classId) : undefined;
     const direct = visibleSources.filter(source => featureId ? source.featureId === featureId
       : source.origin.catalogId === origin.catalogId);
@@ -82,20 +104,10 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
       const ability = source?.ability ?? classAbility;
       const dc = source?.dcOverride ?? (ability && 8 + calculated.proficiency + calculated.abilities[ability].modifier + bonus);
       grant(actor, "option", origin.catalogId, { ability, dc });
-      for (const choice of choices ?? []) {
+      for (const choice of selections) {
         for (const pick of choice.selections) grant(actor, "option", pick.catalogId, { ability, dc });
       }
     }
-  }
-  for (const entry of build.classes) {
-    if (!visibleClass(entry.id)) continue;
-    acquire(entry.origin, entry.id);
-    if (entry.subclass) acquire(entry.subclass, entry.id);
-  }
-  if (build.species) acquire(build.species);
-  if (build.background) acquire(build.background);
-  for (const feature of build.features) {
-    if (visibleFeature(feature.id)) acquire(feature.source, feature.classId, feature.id, feature.choices);
   }
 
   // The calculated sheet already applied per-effect carried/equipped/attuned requirements.
