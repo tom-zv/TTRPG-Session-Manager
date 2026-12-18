@@ -111,8 +111,7 @@ export function useLiveEncounterController({
   );
   // A player who may not deal damage (an observer, or outside the fight) gets no HP controls at all.
   const hideHpActions = isPlayerBoard && !(isWritable && isRunning && hasControlledCombatant(acting, allEntities ?? []));
-  const [isEntityPickerOpen, setIsEntityPickerOpen] = useState(false);
-  const [addHidden, setAddHidden] = useState(false);
+  const [pickerBoard, setPickerBoard] = useState<typeof encounter>();
   // Everything below draws from this list, so a hidden entity never reaches a player's screen.
   const visibleEntities = useMemo(
     () => encounter?.entities.filter((entity) => !entity.inReserve && isVisibleTo(viewer, entity)) ?? [],
@@ -451,12 +450,6 @@ export function useLiveEncounterController({
     rows, version, busy: advancing, open: () => openReview(), review: advance ? undefined : review,
   };
 
-  const handleAddEntity = (templateId: number, name: string, hp: number) => {
-    setIsEntityPickerOpen(false);
-    if (!canMutate || !actions) return;
-    actions.global.addEntity(templateId, name, hp, addHidden);
-  };
-
   // The cached party is a preview. The command uses the current party and board on the server.
   const { data: party, error: partyError } = useCampaignParty(campaignId, { enabled: isGm, refetchOnMount: true });
   const [addingParty, setAddingParty] = useState(false);
@@ -619,7 +612,7 @@ export function useLiveEncounterController({
               label: "Add entity to encounter",
               section: "view" as const,
               action: () => {
-                setIsEntityPickerOpen(true);
+                setPickerBoard(encounter);
               },
             },
           ]
@@ -664,7 +657,7 @@ export function useLiveEncounterController({
     quickSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
-    isEntityPickerOpen, setIsEntityPickerOpen, addHidden, setAddHidden, handleAddEntity,
+    pickerBoard, setPickerBoard,
     addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
     confirmingReset, setConfirmingReset, handleResetEncounter,
     sideCardSheetable,

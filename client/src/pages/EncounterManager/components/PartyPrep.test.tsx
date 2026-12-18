@@ -340,3 +340,52 @@ test("after a template rename only automatic player names are renumbered on relo
     .toEqual(["Goblin 5", "Goblin 2", "Goblin 1"]);
   expect(document.body).not.toHaveTextContent(/Secret scout|Scout [1-5]/);
 });
+
+test("Start warns only for missing turns and filling NPCs leaves an entered zero alone", async () => {
+  const user = userEvent.setup();
+  const encounterState = prep();
+  Object.assign(encounterState.entityStates[0], { initiative: 0, initiativeEntered: true });
+  Object.assign(encounterState.entityStates[1], { initiative: 0, initiativeEntered: false });
+  fakeSocket("/encounter").autoAck("encounter:join", () => ({ success: true, encounterState }));
+  renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+  await user.click(await screen.findByRole("button", { name: "Start combat" }));
+  expect(screen.getByRole("dialog", { name: "Missing initiative" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: /Initiative · 1 missing/ }));
+  await user.click(screen.getByRole("button", { name: "Roll missing NPCs" }));
+  expect(requests().map(request => request.requestedEvents)).toEqual([[{ type: "roster", values: {
+    expectedVersion: 3, command: { type: "initiative", instanceId: 1, initiative: null, roll: "missing" },
+  } }]]);
+});
+
+test("a rejected manual zero stays for review and blur does not send it again", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+  await user.click(await screen.findByRole("button", { name: "Initiative" }));
+  const input = screen.getByLabelText("Initiative for Goblin");
+  await user.clear(input);
+  await user.type(input, "0{Enter}");
+  expect(requests()[0].requestedEvents).toEqual([{ type: "roster", values: {
+    expectedVersion: 3, command: { type: "initiative", instanceId: 1, initiative: 0 },
+  } }]);
+  await act(async () => fakeSocket("/encounter").ack("encounter:request", { success: false, error: "Refused" }));
+  await user.tab();
+  expect(input).toHaveValue(0);
+  expect(requests()).toHaveLength(1);
+});
+
+test.each(["{Enter}", "{Tab}"])("a new board version cancels the same initiative field before %s", async finish => {
+  const user = userEvent.setup();
+  renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+  await user.click(await screen.findByRole("button", { name: "Initiative" }));
+  const input = screen.getByLabelText("Initiative for Goblin");
+  await user.clear(input);
+  await user.type(input, "17");
+  act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
+    encounterId: ambush.id, operationId: "other-turn", version: 4, createdAt: "2026-11-29T00:00:00.000Z",
+    appliedEvents: [{ type: "rosterChange", values: { type: "initiative", instanceId: 0, initiative: 20 } }],
+  }));
+  await waitFor(() => expect(screen.getByLabelText("Initiative for Goblin")).toHaveValue(20));
+  await user.keyboard(finish);
+  expect(requests()).toEqual([]);
+});

@@ -2,7 +2,7 @@ import type React from "react";
 import { useState } from "react";
 import { GiWarlockEye } from "react-icons/gi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
-import { ToggleSwitch } from "../Shared/ToggleSwitch/ToggleSwitch.js";
+import { InitiativeEditor } from "../Shared/Prep/InitiativeEditor.js";
 import { TurnDock } from "./TurnDock.js";
 import { Overview } from "./Console/Overview.js";
 import { SaveGrid } from "./Console/SaveGrid.js";
@@ -25,7 +25,7 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { EntityPicker } from "../Shared/EntityPicker/EntityPicker.js";
+import { Builder } from "../Shared/Prep/Builder.js";
 import { QuickSheetPanel } from "./QuickSheet/QuickSheetPanel.js";
 import { useLiveEncounterController, type LiveEncounterController, type LiveEncounterProps } from "./useLiveEncounterController.js";
 
@@ -56,7 +56,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
     quickSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
-    isEntityPickerOpen, setIsEntityPickerOpen, addHidden, setAddHidden, handleAddEntity,
+    pickerBoard, setPickerBoard,
     addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
     confirmingReset, setConfirmingReset, handleResetEncounter,
   } = controller;
@@ -132,7 +132,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
               <EncounterSettingsPanel settings={encounter.settings} actions={actions} canMutate={canMutate} />
             )}
             {canMutate && encounter && actions && (
-              <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={() => setIsEntityPickerOpen(true)}>
+              <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={() => setPickerBoard(encounter)}>
                 + Add Entity
               </button>
             )}
@@ -148,19 +148,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
               </button>
             )}
             {canMutate && encounter && actions && phase === "setup" && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => actions.global.startCombat()}
-                disabled={encounter.initiativeOrder.length === 0}
-                title={
-                  encounter.initiativeOrder.length === 0
-                    ? "Add at least one entity before starting combat"
-                    : "Begin round 1 with the current initiative order"
-                }
-              >
-                Start combat
-              </button>
+              <InitiativeEditor encounter={encounter} actions={actions} disabled={isBootstrapping} />
             )}
             {canMutate && actions && isRunning && (
               <button
@@ -411,24 +399,13 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
             onClose={() => setStatsEncounterId(null)}
           />
         )}
-        <Dialog
-          isOpen={isEntityPickerOpen}
-          onClose={() => setIsEntityPickerOpen(false)}
-          title="Add Entity to Encounter"
-        >
-          <ToggleSwitch
-            checked={addHidden}
-            onChange={setAddHidden}
-            label="Add hidden from players"
-            help="Players will not see the entity until you reveal it from its options."
-          />
-          <EntityPicker
-            campaignId={campaignId}
-            onSelect={handleAddEntity}
-            onCancel={() => setIsEntityPickerOpen(false)}
-            title="Select an entity to add"
-          />
-        </Dialog>
+        {pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
+          <Dialog isOpen title="Add Entity to Encounter" onClose={() => setPickerBoard(undefined)}>
+            <Builder campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
+              disabled={!canMutate || isBootstrapping || !encounter} close={() => setPickerBoard(undefined)}
+              add={(version, picks) => actions.prep.add(version, picks)} />
+          </Dialog>
+        )}
       </div>
     </div>
     </EffectBoard>
