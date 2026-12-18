@@ -84,7 +84,9 @@ test("the GM pins #4, credits #8 against #7 and advances one whole slot with the
   await screen.findByText("Next: Seren");
   expect(screen.getByText("Current turn: Scouts")).toBeVisible();
   expect(acting()).toHaveTextContent("Unattributed");
-  await user.keyboard("jk");
+  await user.keyboard("j");
+  expect(inspector().getByText("Lookout 7")).toBeVisible();
+  await user.keyboard("k");
   expect(inspector().getByText("Lookout 4")).toBeVisible();
   await user.keyboard("p");
   await user.click(screen.getByRole("button", { name: /^Lookout 7 ·/ }));
@@ -120,7 +122,7 @@ test.each([1440, 390])("a player at %ipx follows the visible members and an anon
   expect(screen.getByText("Next: Hidden combatant")).toBeVisible();
   expect(screen.queryByText(/Seren|Lookout|Scouts|Scout [4578]/)).toBeNull();
   expect(screen.queryByRole("button", { name: "End My Turn" })).toBeNull();
-  if (width > 820) expect(inspector().getByText("Scout 1")).toBeVisible();
+  expect(screen.getByRole("button", { name: /Scout 1/, pressed: true })).toBeVisible();
   await user.click(acting());
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Scout 2" }));
   await user.click(screen.getByRole("button", { name: "Heal Scout 1" }));
@@ -134,6 +136,9 @@ test.each([1440, 390])("a player at %ipx follows the visible members and an anon
   deliver(2, { type: "setHidden", values: { targetId: 7, hidden: true } });
   await screen.findByText("Next: Scout");
   expect(screen.queryByText(/Scout \d/)).toBeNull();
+  deliver(3, { type: "setHidden", values: { targetId: 8, hidden: true } });
+  await screen.findByText("Next: Hidden combatant");
+  expect(screen.queryByText(/Scout|Lookout/)).toBeNull();
 });
 
 test("the desktop player loses and regains the whole grant independently of source and pin", async () => {
@@ -141,6 +146,7 @@ test("the desktop player loses and regains the whole grant independently of sour
   const button = () => screen.queryByRole("button", { name: "End My Turn" });
   await waitFor(() => expect(button()).toBeEnabled());
   await user.keyboard("jp");
+  expect(inspector().getByText("Scout 2")).toBeVisible();
   await user.click(acting());
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Scout 3" }));
   function control(controllerUserIds: number[], controllerRevision: number) {
