@@ -184,6 +184,14 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** Check the request against the queued board before loading profiles or expanding events. */
     protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB, baseVersion?: number): Promise<void> {
         validateHpBatch(events, this.state.version, baseVersion);
+        // Deltas can share an older board within a fight, even inside an ordered mixed request.
+        if (this.transaction && this.state.phase !== "setup" && baseVersion !== undefined &&
+            baseVersion < this.state.version && events.some(event => event.type === "damage" || event.type === "heal")) {
+            const start = await actionModel.currentStartVersion(this.state.id, this.transaction);
+            if (start !== null && baseVersion < start) {
+                throw new Error("Combat restarted. Review the targets and try again.");
+            }
+        }
         this.isGm = Boolean(user.is_gm);
         const effect = events.find(event => event.type === "effect");
         if (effect) {

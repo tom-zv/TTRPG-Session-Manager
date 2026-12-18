@@ -46,20 +46,50 @@ async function history(id: number) {
 }
 
 test("Legacy first touch starts at the saved version and End freezes activity until Reset", async () => {
-  const { board, apply, combatant } = await setup();
+  const { board, apply, combatant, gm } = await setup();
   const id = await board("Old fight");
   const legacy = encounterState([encounterEntity(0, { templateId: await combatant("creature") })], { id, version: 41 });
   await snapshots.saveSnapshot(id, legacy);
   expect(await actionModel.currentRun(id, dnd5ePool)).toBeNull();
   const turn = await apply(id, turnRequest(legacy));
   await expect(apply(id, turnRequest((await snapshots.getSnapshot(id))!))).rejects.toThrow(/Turn changed/);
+  // The first recorded turn was not a Start. A delta from the saved board is still in this fight.
+  const engine = await loadEncounterEngine(id);
+  await engine.dispatch(encounterRequest([damage(0, 2)], { encounterId: id, baseVersion: 41 }), gm.user);
   await apply(id, end);
   await apply(id, { type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "hidden" } } } });
   expect(await history(id)).toMatchObject([
-    { ...turn, kind: "nextTurn", version: 42 }, { version: 43, kind: "endCombat" },
+    { ...turn, kind: "nextTurn", version: 42 }, { version: 43, kind: "damage" }, { version: 44, kind: "endCombat" },
   ]);
   await apply(id, reset);
   expect(await history(id)).toEqual([]);
+});
+
+test("After a combined Reset and Start, a reloaded engine rejects old batches but accepts deltas from Start", async () => {
+  const { board, apply, combatant, gm } = await setup();
+  const id = await board("Rematch");
+  const scout = await combatant("creature");
+  const first = await apply(id, addEntity(scout), addEntity(scout), start);
+  const restart = await apply(id, reset, start, damage(0, 3));
+  await apply(id, damage(1, 1));
+
+  const engine = await loadEncounterEngine(id);
+  const before = engine.snapshot();
+  const send = (baseVersion: number, ...events: DnD5eEncounterEvent[]) =>
+    engine.dispatch(encounterRequest(events, { encounterId: id, baseVersion }), gm.user);
+  const initiative: DnD5eEncounterEvent = { type: "setInitiative", values: { targetId: 1, initiative: 15 } };
+  const heal: DnD5eEncounterEvent = { type: "heal", values: { targetId: 0, amount: 2 } };
+  await expect(send(first.version, damage(0, 2), damage(1, 2))).rejects.toThrow();
+  await expect(send(first.version, initiative, heal)).rejects.toThrow();
+  expect(engine.snapshot()).toEqual(before);
+  expect(await snapshots.getSnapshot(id)).toEqual(before);
+  expect(await history(id)).toMatchObject([{ version: restart.version, kind: "startCombat" }, { kind: "damage" }]);
+  expect(await combatEventsModel.listByEncounterId(id)).toHaveLength(2);
+
+  await send(restart.version, initiative, heal);
+  expect(await snapshots.getSnapshot(id)).toMatchObject({
+    version: 4, entityStates: [{ currentHp: 9 }, { currentHp: 9, initiative: 15 }],
+  });
 });
 
 test("A hit, its automatic burial and its combat credit survive reload under one operation", async () => {

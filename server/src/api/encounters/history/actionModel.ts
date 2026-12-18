@@ -14,6 +14,19 @@ async function currentRun(encounterId: number, db: SqlExecutor): Promise<ActionR
   return rows[0] ? { encounterId, runId: rows[0].run_id } : null;
 }
 
+/** A legacy fight can begin recording mid-run. Only an actual Start gives us a lower bound. */
+async function currentStartVersion(encounterId: number, db: SqlExecutor): Promise<number | null> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT a.operation_version, JSON_UNQUOTE(JSON_EXTRACT(a.payload, '$.kind')) AS kind
+     FROM dnd5e.encounter_action_runs r
+     JOIN dnd5e.encounter_actions a USING (encounter_id, run_id)
+     WHERE r.encounter_id = ?
+     ORDER BY a.operation_version LIMIT 1`,
+    [encounterId],
+  );
+  return rows[0]?.kind === "startCombat" ? rows[0].operation_version : null;
+}
+
 async function createRun(encounterId: number, transaction: SqlExecutor): Promise<ActionRun> {
   const runId = randomUUID();
   await transaction.execute(
@@ -136,4 +149,4 @@ async function canRestoreTemplates(
   return rows.length === ids.size;
 }
 
-export default { currentRun, ensureRun, resetRun, append, findAction, listPage, listAfter, canRestoreTemplates };
+export default { currentRun, currentStartVersion, ensureRun, resetRun, append, findAction, listPage, listAfter, canRestoreTemplates };
