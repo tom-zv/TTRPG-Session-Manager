@@ -26,7 +26,7 @@ test("a second install keeps the ID and revision, then a hidden local edit reset
   const read = () => send("get", path + scope, undefined, player.token);
   const preset = pack.effects[0].preset;
   expect((await send("get", "/effects" + scope, undefined, player.token).expect(200)).body)
-    .toEqual([{ id, revision: 1, origin: "builtIn", preset }]);
+    .toEqual([{ id, revision: 1, origin: "builtIn", preset, sourceLinks: [{ kind: "entity", id: owner.entityId }] }]);
 
   await send("put", path + scope, { revision: 1, patch: { name: "Local" } }).expect(200);
   await send("put", path + "/visibility" + scope, { revision: 2, scope: "campaign", hidden: true }).expect(200);
@@ -41,7 +41,9 @@ test("a second install keeps the ID and revision, then a hidden local edit reset
   await send("put", path + "/visibility" + scope, { revision: 5, scope: "campaign", hidden: null }).expect(200);
   expect((await read().expect(200)).body.preset).toEqual(preset);
   await send("put", `/entities/${owner.entityId}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
-  expect((await read().expect(200)).body.preset.sources).toEqual([]);
+  const hidden = (await read().expect(200)).body;
+  expect(hidden.preset.sources).toEqual([]);
+  expect(hidden).not.toHaveProperty("sourceLinks");
 });
 
 test("a partial installation clears obsolete bindings and never adopts a namesake from an earlier edition", async () => {
