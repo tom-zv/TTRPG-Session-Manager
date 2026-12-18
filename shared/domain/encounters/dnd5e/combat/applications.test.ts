@@ -226,3 +226,44 @@ test("a reserve caster's staged Sleep waits for deployment before affecting an a
   const ended = reconcileEffects(active, deployed, running);
   expect([...projectEffects(ended, 1).badges.keys()]).toEqual(["prone"]);
 });
+
+test("undefined recipient edits preserve manual duration and suppression through reload and target start", () => {
+  const duration = { kind: "nextTurn", anchor: "target", boundary: "start" } as const;
+  const applied = changeEffects(empty, board, {
+    ...cast, preset: { ...hold, duration },
+    targets: [{ ...target, overrides: { duration: { kind: "manual" }, suppress: ["paralyzed"] } }, { instanceId: 2 }],
+  })!;
+  const app = applied.applications[0];
+  const edit = { type: "recipient" as const, applicationId: app.id, recipientId: app.recipients[0].id };
+  const edited = changeEffects(applied, board, { ...edit, revision: 1,
+    overrides: { reference: "new", duration: undefined, suppress: undefined } })!;
+  const reloaded = normalizeEffects(JSON.parse(JSON.stringify({ ...board, effects: edited })));
+  const events = scheduledBoundaries(board, { type: "advance" });
+  const active = events.reduce(expireEffects, reloaded);
+  const first = projectEffects(active, 1);
+  expect(first.effects[0]).toMatchObject({
+    remaining: null, snapshot: { reference: "new", duration: { kind: "manual" }, suppress: ["paralyzed"] },
+  });
+  expect(first.badges.size).toBe(0);
+  const changed = changeEffects(reloaded, board, { ...edit, revision: 2,
+    overrides: { duration, suppress: [], saves: [], reference: null, concentration: false } })!;
+  const revised = projectEffects(changed, 1);
+  expect(revised.badges.has("paralyzed")).toBe(true);
+  expect(revised.effects[0]).toMatchObject({ remaining: 1, snapshot: { duration, concentration: false, saves: [] } });
+  expect(revised.effects[0].snapshot.reference).toBeUndefined();
+  const saved = normalizeEffects(JSON.parse(JSON.stringify({ ...board, effects: changed })));
+  expect(projectEffects(events.reduce(expireEffects, saved), 1).effects).toHaveLength(0);
+});
+
+test("undefined suppressions inherit the frozen application choice until explicitly cleared", () => {
+  const applied = changeEffects(empty, board, {
+    ...cast, overrides: { suppress: ["paralyzed"] }, targets: [{ ...target, overrides: { suppress: undefined } }],
+  })!;
+  const edit = { type: "edit" as const, applicationId: applied.applications[0].id };
+  const edited = changeEffects(applied, board, { ...edit, revision: 1, overrides: { suppress: undefined } })!;
+  expect(projectEffects(edited, 1).badges.size).toBe(0);
+  const reloaded = normalizeEffects(JSON.parse(JSON.stringify({ ...board, effects: edited })));
+  expect(projectEffects(reloaded, 1).badges.size).toBe(0);
+  const cleared = changeEffects(reloaded, board, { ...edit, revision: 2, overrides: { suppress: [] } })!;
+  expect(projectEffects(cleared, 1).badges.has("paralyzed")).toBe(true);
+});

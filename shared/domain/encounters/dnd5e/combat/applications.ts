@@ -37,11 +37,20 @@ function fixedSaves(saves: EffectSnapshot["saves"]): EffectPreset["saves"] {
   }));
 }
 
+/** As in preset resolution, undefined inherits while false, null and empty lists replace. */
+function definedOverrides<T extends EffectOverrides>(overrides: T) {
+  const copy = { ...overrides };
+  for (const key in copy) {
+    if (copy[key] === undefined) delete copy[key];
+  }
+  return copy;
+}
+
 /** Reapply edits to the frozen variant without consulting today's library or source stats. */
 function resolveEdit({ implications: _implications, variant, suppress, ...preset }: EffectSnapshot,
   overrides: EffectOverrides, context?: EffectContext) {
   const result = resolveEffectSnapshot({ ...preset, saves: fixedSaves(preset.saves) },
-    { overrides: { suppress, ...overrides }, context });
+    { overrides: { suppress, ...definedOverrides(overrides) }, context });
   return result.ok ? { ...result.value, ...(variant && { variant }) } : null;
 }
 
@@ -236,7 +245,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
       id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }),
       snapshot: base.value, clock: null,
       recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId,
-        overrides: structuredClone(target.overrides ?? {}) })),
+        overrides: structuredClone(definedOverrides(target.overrides ?? {})) })),
     };
     if (!configureClocks(app, board, true, context)) return null;
     if (!concentrationChoice(draft, app, available, change.concentration)) return null;
@@ -275,7 +284,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
         if (change.type === "suppress") {
           r.overrides.suppress = [...(r.overrides.suppress ?? app.snapshot.suppress), change.condition];
         } else {
-          Object.assign(r.overrides, structuredClone(change.overrides));
+          Object.assign(r.overrides, structuredClone(definedOverrides(change.overrides)));
         }
         const effect = resolveEdit(app.snapshot, r.overrides, context);
         if (!effect) return null;
