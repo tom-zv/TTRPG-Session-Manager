@@ -1,3 +1,4 @@
+import { RelatedEffects } from "../effects/RelatedEffects.js";
 import React from "react";
 import type { Item, ItemLink, ItemMemberRelation } from "shared/domain/dnd5e/item.js";
 import { useItemMembers } from "../../api/query/useItemQueries.js";
@@ -227,6 +228,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
 
       {/* A new item has no members yet. */}
       {item.id > 0 && <ItemMembers item={item} viewer={viewer} onSelect={onSelect} />}
+      {!editing && <RelatedEffects kind="item" id={item.id} name={item.name} />}
       {footer}
     </article>
   );

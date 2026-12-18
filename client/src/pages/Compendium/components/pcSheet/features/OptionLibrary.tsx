@@ -1,3 +1,4 @@
+import { RelatedEffects } from "../../effects/RelatedEffects.js";
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail,
@@ -408,6 +409,7 @@ function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onEdit
   return (
     <div className={styles.detailWrap}>
       <OptionPreview detail={detail} fixedKind={fixedKind} onOpenReference={reference => onOpen(reference.id)} />
+      {!onPick && <RelatedEffects kind="option" id={detail.id} name={detail.name} />}
       <div className={styles.actions}>
         {onPick ? (
           <Button variant="primary" onClick={() => onPick(detail)}>{pickLabel} {detail.name}</Button>

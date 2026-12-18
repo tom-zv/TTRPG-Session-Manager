@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useMemo, useState } from "react";
 import { isProtectedEffectField, sourceProjection, type LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectRules, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
@@ -252,7 +253,7 @@ function dc(value: EffectValue) {
   return `${label} (fallback: ${value.fallback ?? "manual"})`;
 }
 
-function EffectReader({ effect: { preset, origin } }: { effect: LibraryEffect }) {
+export function EffectReader({ effect: { preset, origin, sourceLinks }, onNavigate }: { effect: LibraryEffect; onNavigate?: () => void }) {
   const [key, setKey] = useState("");
   const variant = preset.variants?.find(entry => entry.key === key);
   const rules = { ...preset, ...variant?.rules };
@@ -283,7 +284,15 @@ function EffectReader({ effect: { preset, origin } }: { effect: LibraryEffect })
       ))}
       {rules.reminders?.map(({ context, text }, index) => <p key={index}><strong>{context}</strong> · {text}</p>)}
       {rules.reference && <p>{rules.reference}</p>}
-      {preset.sources?.map((source, index) => <p key={index}>{source.reference ?? source.candidateId}</p>)}
+      {preset.sources?.map((source, index) => {
+        const link = sourceLinks?.[index];
+        const label = source.reference ?? source.candidateId;
+        if (!link) return <p key={index}>{label}</p>;
+        const view = link.kind === "entity" ? "&view=browse" : "";
+        return <p key={index}><Link to={`/compendium?${link.kind}=${link.id}${view}`} onClick={onNavigate}>
+          {source.reference ?? `Open ${link.kind} #${link.id}`}
+        </Link></p>;
+      })}
     </article>
   );
 }
