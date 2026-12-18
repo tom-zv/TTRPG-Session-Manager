@@ -1,0 +1,118 @@
+import { expect, test } from "vitest";
+import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
+import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { EncounterOperation, EncounterRequest } from "shared/sockets/encounters/types.js";
+import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import { dnd5ePool } from "src/db.js";
+import { DnD5eHpActions } from "../../../../client/src/pages/EncounterManager/services/dnd5e/Actions/HpActions.js";
+import { addEntity, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
+import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
+import { asToken, createHttpAgent } from "../../support/http.js";
+import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
+import { emitWithAck, startSocketServer } from "../../support/socket.js";
+
+async function table() {
+  const http = createHttpAgent();
+  const host = await createGm();
+  const player = await createPlayer();
+  const campaign = await createCampaign(host.user, { members: [player.user] });
+  const id = await encounterService.insertEncounter("dnd5e", {
+    system_id: await encounterService.getSystemId("dnd5e"), campaign_id: campaign.id, name: "Ford", gm_notes: [],
+  }, host.user);
+  async function createCreature(name: string) {
+    const response = await asToken(http.post("/api/dnd5e/entities"), host.token)
+      .send({ data: { name, role: "creature", hp: 10 }, placement: { campaignIds: null, hidden: false } }).expect(201);
+    return (response.body as { entity: DnD5eEntityDetails }).entity.templateId;
+  }
+  const scout = await createCreature("Scout");
+  const guard = await createCreature("Guard");
+  await asToken(http.put(`/api/dnd5e/entities/${scout}/controllers`), host.token)
+    .send({ userIds: [player.user.id] }).expect(200);
+  const server = await startSocketServer();
+  const gm = await scriptedEncounterClient(await server.connect("/encounter", host.token), id, "GM");
+  await gm.send([addEntity(scout), addEntity(guard), addEntity(guard), { type: "startCombat", values: {} }]);
+  const member = await scriptedEncounterClient(await server.connect("/encounter", player.token), id, "Player");
+  const path = `/api/dnd5e/encounters/${id}`;
+  const history = async () => (await asToken(http.get(path + "/history"), host.token).expect(200)).body as EncounterHistory;
+  const saved = async () => ({
+    snapshot: await snapshots.getSnapshot(id),
+    journal: await actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool),
+    stats: ((await asToken(http.get(path + "/stats"), host.token).expect(200)).body as EncounterCombatStats).events,
+  });
+  const requests: EncounterRequest[] = [];
+  const operations: EncounterOperation[] = [];
+  gm.socket.on("encounter:operation", operation => operations.push(operation));
+  const submit = (request: EncounterRequest) => emitWithAck(member.socket, "encounter:request", request);
+  // The player opened the selection at v1. A later change may invalidate just the second target.
+  const baseVersion = member.state.version;
+  async function send(events: DnD5eEncounterEvent[]) {
+    const request = encounterRequest(events, { encounterId: id, baseVersion });
+    requests.push(request);
+    const ack = await submit(request) as { success: boolean };
+    return ack.success;
+  }
+  const hp = new DnD5eHpActions(event => send([event]), send);
+  const hit = (ids: number[]) => hp.applyBatch(ids, {
+    type: "damage", amount: 3, actionSource: { kind: "combatant", instanceId: 0 }, guardedDamageTargetId: undefined,
+  });
+  return { gm, member, saved, history, requests, operations, submit, hit };
+}
+
+test("two hits survive a missed broadcast, reconnect and same-ID retry as one reversible operation", async () => {
+  const { gm, member, saved, history, requests, operations, submit, hit } = await table();
+  const initial = await saved();
+  expect(await hit([1, 1])).toBe(false);
+  expect(requests).toEqual([]);
+  expect(await saved()).toEqual(initial);
+
+  await gm.send({ type: "setInitiative", values: { targetId: 0, initiative: 15 } });
+  await member.waitForVersion(2);
+  member.drop(3);
+  expect(await hit([1, 2])).toBe(true);
+  member.socket.disconnect();
+  await gm.waitForVersion(3);
+  expect(requests).toHaveLength(1);
+  const [request] = requests;
+  expect(request.baseVersion).toBe(1);
+  expect(operations[1]).toMatchObject({ version: 3, causedByRequestId: request.requestId });
+  expect(member.state.version).toBe(2);
+  await member.reconnect();
+  expect(member.state).toEqual(gm.state);
+  expect(await submit(request)).toEqual({ success: true });
+  const committed = await saved();
+  expect(committed.snapshot).toEqual(gm.state);
+  expect(gm.state.entityStates.map(row => row.currentHp)).toEqual([10, 7, 7]);
+  expect(committed.journal.map(row => row.version)).toEqual([1, 2, 3]);
+  expect(committed.journal[2].operationId).toBe(operations[1].operationId);
+  expect(committed.stats.map(row => [row.targetInstanceId, row.sourceInstanceId]).sort()).toEqual([[1, 0], [2, 0]]);
+
+  const correction = (await history()).entries.find(row => row.version === 3)?.correction;
+  if (!correction?.ok) throw new Error("No undo for the multi-target hit");
+  expect(correction.preview.targets).toHaveLength(1);
+  await gm.send({ type: "history", values: correction.preview });
+  await member.waitForVersion(4);
+  const undone = await saved();
+  expect(undone.snapshot).toEqual(member.state);
+  expect(member.state.entityStates.map(row => row.currentHp)).toEqual([10, 10, 10]);
+  expect(undone.stats).toEqual([]);
+  expect(undone.journal[2]).toMatchObject({ isEffective: false, lastReversalId: undone.journal[3].operationId });
+});
+
+test.each(["removed", "hidden"] as const)("a %s second target refuses the whole player request", async reason => {
+  const { gm, member, saved, operations, requests, hit } = await table();
+  await gm.send(reason === "removed" ? removeEntity(2) : { type: "setHidden", values: { targetId: 2, hidden: true } });
+  await member.waitForVersion(2);
+  const before = await saved();
+  expect(await hit([1, 2])).toBe(false);
+  expect(requests).toHaveLength(1);
+  expect(await saved()).toEqual(before);
+  expect(operations.map(op => op.version)).toEqual([2]);
+  member.socket.disconnect();
+  await member.reconnect();
+  expect(member.state).toEqual(before.snapshot);
+  expect(member.state.entityStates[1].currentHp).toBe(10);
+});

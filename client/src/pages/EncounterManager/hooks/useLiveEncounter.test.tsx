@@ -4,17 +4,18 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import type { EncounterOperation, EncounterRequest } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderHookWithProviders, renderWithProviders, testUser } from "src/test/render.js";
+import { renderHookWithProviders, renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { ENTITY_KEYS } from "../api/dnd5e/entities/query/keys.js";
 import { useDnD5eEntity, useDnD5eEntitySummaries } from "../api/dnd5e/entities/query/useDnD5eEntityQueries.js";
 import { useDnD5eEncounterSummaries } from "../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { ENCOUNTER_KEYS } from "../api/dnd5e/encounters/query/keys.js";
 import { useLiveEncounter } from "./useLiveEncounter.js";
+import { useLiveEncounterController } from "../components/dnd5e/LiveEncounter/useLiveEncounterController.js";
 import { useHistory } from "../api/dnd5e/encounters/query/useHistory.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -436,4 +437,176 @@ test("a restore that cannot replay leaves the drifted board intact until a fresh
   await waitFor(() => expect(result.current.live.encounter?.version).toBe(5));
   expect(result.current.live.encounter?.entities[0].currentHp).toBe(40);
   expect(result.current.live.lifecycleError).toBeNull();
+});
+
+describe("one HP gesture for several recipients", () => {
+  const damage = {
+    type: "damage", amount: 3, actionSource: { kind: "combatant", instanceId: 0 }, guardedDamageTargetId: 0,
+  } as const;
+  const hp = (result: Rendered) => result.current.live.encounter?.entities.map(row => row.currentHp);
+  const requests = () => fakeSocket("/encounter").emitsOf("encounter:request").map(([request]) => request as EncounterRequest);
+
+  test("one ID, no optimistic prefix and no resend when the acknowledged operation is missed", async () => {
+    const { result, queryClient } = await readyBoard();
+    const socket = fakeSocket("/encounter");
+    const activity = ENCOUNTER_KEYS.history(gm.id, CAMPAIGN_ID, board.id);
+    queryClient.setQueryData(activity, []);
+    const pending = result.current.live.actions.hp.applyBatch([1, 0], damage);
+    const [request] = requests();
+    expect(requests()).toEqual([expect.objectContaining({
+      encounterId: board.id, baseVersion: 3, requestId: expect.any(String),
+      requestedEvents: [
+        { type: "damage", values: { targetId: 1, amount: 3, source: damage.actionSource } },
+        { type: "damage", values: { targetId: 0, amount: 3, source: { kind: "unknown" } } },
+      ],
+    })]);
+    expect(hp(result)).toEqual([25, 7]);
+    await act(async () => {
+      socket.ack("encounter:request", { success: true });
+      expect(await pending).toBe(true);
+      socket.serverDisconnect();
+    });
+    expect(hp(result)).toEqual([25, 7]);
+    expect(result.current.live.isLifecycleReady).toBe(false);
+    joined = { ...fight(), version: 4 };
+    joined.entityStates[0].currentHp = 22;
+    joined.entityStates[1].currentHp = 4;
+    act(() => socket.serverConnect());
+    await waitFor(() => expect(hp(result)).toEqual([22, 4]));
+    expect(queryClient.getQueryState(activity)?.isInvalidated).toBe(true);
+    act(() => socket.serverEmit("encounter:operation", operationAt(4, request.requestedEvents, request.requestId)));
+    expect(hp(result)).toEqual([22, 4]);
+    expect(requests()).toEqual([request]);
+  });
+
+  test("only the canonical operation changes HP, once, even when it arrives before the answer", async () => {
+    const { result } = await readyBoard();
+    const socket = fakeSocket("/encounter");
+    const pending = result.current.live.actions.hp.applyBatch([0, 1], damage);
+    const [request] = requests();
+    const operation = operationAt(4, [
+      { type: "damage", values: { targetId: 0, amount: 2 } },
+      { type: "damage", values: { targetId: 1, amount: 7 } },
+      { type: "moveToGrave", values: { targetId: 1 } },
+    ], request.requestId);
+    act(() => socket.serverEmit("encounter:operation", operation));
+    await waitFor(() => expect(hp(result)).toEqual([23, 0]));
+    expect(result.current.live.encounter?.entities[1].inGrave).toBe(true);
+    await act(async () => {
+      socket.ack("encounter:request", { success: true });
+      expect(await pending).toBe(true);
+      socket.serverEmit("encounter:operation", operation);
+    });
+    expect(hp(result)).toEqual([23, 0]);
+  });
+
+  test("a late acceptance after leaving marks the missed activity stale without restoring the board", async () => {
+    const { result, queryClient, unmount } = await readyBoard();
+    const activity = ENCOUNTER_KEYS.history(gm.id, CAMPAIGN_ID, board.id);
+    queryClient.setQueryData(activity, []);
+    const pending = result.current.live.actions.hp.applyBatch([0, 1], damage);
+    unmount();
+    expect(queryClient.getQueryState(activity)?.isInvalidated).toBe(false);
+    fakeSocket("/encounter").ack("encounter:request", { success: true });
+    expect(await pending).toBe(true);
+    expect(queryClient.getQueryState(activity)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryData(ENCOUNTER_KEYS.state(board.id))).toBeUndefined();
+  });
+
+  test("empty, duplicate and oversized selections refuse the whole gesture before sending", async () => {
+    const { result } = await readyBoard();
+    for (const ids of [[], [0, 1, 0], Array.from({ length: 501 }, (_, i) => i)]) {
+      expect(await result.current.live.actions.hp.applyBatch(ids, damage)).toBe(false);
+    }
+    expect(requests()).toEqual([]);
+    expect(hp(result)).toEqual([25, 7]);
+  });
+
+  test.each(["removed", "hidden"])("a %s second target leaves the first untouched on refusal", async reason => {
+    const player = testUser({ id: 7, isGm: false });
+    stored[BRAM].controllerUserIds = [player.id];
+    const { result } = renderHookWithProviders(() => useLiveEncounter("dnd5e", CAMPAIGN_ID, board.id, board), { user: player });
+    await waitFor(() => expect(result.current.encounter?.entities).toHaveLength(2));
+    const pending = result.current.actions.hp.applyBatch([0, 1], {
+      type: "heal", amount: 4, actionSource: { kind: "unknown" },
+    });
+    await operate(reason === "removed"
+      ? { type: "removeEntity", values: { instanceId: 1 } }
+      : { type: "setHidden", values: { targetId: 1, hidden: true } });
+    await act(async () => {
+      fakeSocket("/encounter").ack("encounter:request", { success: false, error: "Target unavailable" });
+      expect(await pending).toBe(false);
+    });
+    expect(result.current.commandError).toBe("Target unavailable");
+    expect(requests()).toHaveLength(1);
+    await waitFor(() => expect(result.current.encounter?.version).toBe(4));
+    expect(result.current.encounter?.entities.map(row => row.currentHp)).toEqual(reason === "removed" ? [25] : [25, 7]);
+  });
+
+  test("temp HP and roster edits retain their opening version while a delta can follow a newer operation", async () => {
+    const { result } = await readyBoard();
+    const { actions } = result.current.live;
+    const temp = { type: "setTempHp", tempHp: 0, expectedVersion: 3, actionSource: damage.actionSource } as const;
+    const commands = [0, 1].map(instanceId => ({ type: "initiative" as const, instanceId, initiative: 13 }));
+    fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
+    await act(async () => {
+      expect(await actions.hp.applyBatch([0, 1], temp)).toBe(true);
+      expect(await actions.applyRosterBatch(3, commands)).toBe(true);
+    });
+    expect(requests()[0].requestedEvents).toEqual([0, 1].map(targetId => ({
+      type: "setTempHp", values: { targetId, tempHp: 0, source: temp.actionSource },
+    })));
+    expect(requests()[1].requestedEvents).toEqual(commands.map(command => ({
+      type: "roster", values: { expectedVersion: 3, command },
+    })));
+    await operate({ type: "damage", values: { targetId: 1, amount: 1 } });
+    await act(async () => {
+      expect(await actions.hp.applyBatch([0, 1], temp)).toBe(false);
+      expect(await actions.applyRosterBatch(3, commands)).toBe(false);
+      expect(await actions.hp.applyBatch([0, 1], damage)).toBe(true);
+    });
+    expect(requests().map(request => request.baseVersion)).toEqual([3, 3, 4]);
+  });
+
+  test("a shared turn keeps pin, acting credit and recipients separate and drops a parked bound PC", async () => {
+    joined = state(4, {
+      ...fight(), nextInstanceId: 4, initiativeOrder: [0, 1, 2, 3],
+      entityStates: [fight().entityStates[0], ...[1, 2, 3].map(instanceId => entity({ instanceId, templateId: GOBLIN }))],
+      roster: {
+        version: 1, nextGroupId: 2, lastCopyNumber: { [BRAM]: 1, [GOBLIN]: 3 },
+        groups: [{ id: 1, memberIds: [0, 1, 2, 3], name: "Scouts", initiative: 20, initiativeEntered: true, rollerId: 2 }],
+        schedule: { actNext: [], remaining: [] },
+      },
+    });
+    server.use(http.get("/api/dnd5e/encounters/301/history", () => json({
+      encounterId: board.id, runId: "fight", version: joined.version, phase: "running", entries: [], nextCursor: null,
+    })));
+    const socket = fakeSocket("/encounter");
+    socket.autoAck("encounter:request", () => ({ success: true }));
+    const { result } = renderHookWithProviders(() => useLiveEncounterController({
+      system: "dnd5e", campaignId: CAMPAIGN_ID, encounterId: board.id, isGm: true,
+    }), { user: gm, campaigns: [testCampaign({ id: CAMPAIGN_ID })], route: "/encounter-manager/11/301" });
+    await waitFor(() => expect(result.current.orderedEntities).toHaveLength(4));
+    act(() => result.current.handleSelectEntity(1));
+    act(() => result.current.handleTogglePin());
+    const hit = () => result.current.actions.hp.applyBatch([2, 3], {
+      ...damage, actionSource: result.current.actionSource,
+      guardedDamageTargetId: result.current.sourceKey === "auto" ? result.current.autoCombatant?.instanceId : undefined,
+    });
+    await act(async () => { expect(await hit()).toBe(true); });
+    act(() => result.current.setSourceOverride({ scope: result.current.sourceScope, key: "0" }));
+    await act(async () => { expect(await hit()).toBe(true); });
+    expect(result.current.effectiveIsPinned && result.current.selectedEntityId).toBe(1);
+    expect(requests().map(request => request.requestedEvents)).toEqual(
+      [{ kind: "unknown" }, damage.actionSource].map(source => [2, 3].map(targetId => ({
+        type: "damage", values: { targetId, amount: 3, source },
+      })))
+    );
+    await operate({ type: "rosterChange", values: { type: "park", memberIds: [0] } });
+    await waitFor(() => expect(result.current.actionSource).toEqual({ kind: "unknown" }));
+    const parked = result.current.encounter!.entities.find(row => row.instanceId === 0)!;
+    expect(parked).toMatchObject({ inReserve: true, pcCarryRevision: 1 });
+    expect(result.current.canAdjustHpOf(parked)).toBe(false);
+    expect(result.current.sourceCombatants.map(row => row.instanceId)).not.toContain(0);
+  });
 });
