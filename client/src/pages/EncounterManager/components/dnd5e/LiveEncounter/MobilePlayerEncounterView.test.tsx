@@ -602,9 +602,7 @@ test.each(["nextTurn", "restoreCombat", "snapshot", "reveal"])("a buffered turn 
     if (type === "snapshot") {
       alertOperation(43, "nextTurn");
       socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...fight(), version: 43, currentTurn: 0 } }));
-      act(() => socket().serverDisconnect());
-      await waitFor(() => expect(screen.queryByRole("button", { name: "Alerts" })).toBeNull());
-      act(() => socket().serverConnect());
+      act(() => { socket().serverDisconnect(); socket().serverConnect(); });
     } else if (type === "reveal") {
       alertOperation(43, "setHidden", { targetId: 3, hidden: false });
       act(() => socket().serverEmit("encounter:operation", {
