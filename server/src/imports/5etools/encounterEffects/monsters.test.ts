@@ -131,3 +131,19 @@ test("toad acid repeats while the frog disgorges a survivor on its next turn", (
     reminders: [{ text: expect.stringMatching(/acid.*survivor.*prone/i) }],
   });
 });
+
+test("Animal Spirit benefits the lord on either result while Hunger requires a failed area save", () => {
+  for (const name of ["Animal Lord; Forager — Animal Spirit", "Animal Lord — Animal Spirit — Fortify (Forager Only)"]) {
+    expect(apply(name)).toMatchObject({ saves: [], reminders: [{ text: expect.stringMatching(/either.*lord.*20/i) }] });
+  }
+  const hunger = "Gnoll Demoniac — Hunger of Yeenoghu";
+  expect(apply(hunger)).toMatchObject({ concentration: true, description: expect.stringContaining("DEX DC 14") });
+  expect(apply(hunger, "temporary-hp")).toMatchObject({ saves: [], concentration: false,
+    duration: { kind: "manual" }, reminders: [{ text: expect.stringMatching(/fail.*gnoll.*see.*10/i) }] });
+});
+
+test("Bolster shares only advantage and a qualifying Bite benefits the sovereign", () => {
+  expect(apply("Empyrean — Bolster").reminders?.[0].text).toMatch(/empyrean alone.*10/i);
+  expect(apply("Empyrean — Bolster", "bolster").reminders?.[0].text).toMatch(/allies.*30.*advantage/i);
+  expect(apply("Lizardfolk Sovereign — Bite").reminders?.[0].text).toMatch(/construct.*undead.*sovereign.*damage dealt/i);
+});

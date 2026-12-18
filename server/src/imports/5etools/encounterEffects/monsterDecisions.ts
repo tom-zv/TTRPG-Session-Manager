@@ -34,6 +34,10 @@ function track(name: string, duration: EffectDuration, text: string, ...names: E
   return { name, rules: { duration, ...remind(text), conditions: names.map(name => ({ name })) } };
 }
 
+function temporaryHP(trigger: string) {
+  return track("Temporary HP", manual, trigger + " End when spent, replaced or rested.");
+}
+
 function swallow(monster: string, damage: string, threshold: number, dc: number, distance: number, escape: number) {
   const victims = monster === "Behir" ? "the one victim" : "all swallowed creatures";
   return track("Swallowed", manual,
@@ -138,7 +142,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xphb|monster|celestial%20spirit/action/multiattack", label: "Celestial Spirit — Multiattack", excluded: linked },
   { id: "2024|xphb|monster|celestial%20spirit/action/radiant%20bow%20(avenger%20only)", label: "Celestial Spirit — Radiant Bow (Avenger Only)", excluded: instant },
   { id: "2024|xphb|monster|celestial%20spirit/action/radiant%20mace%20(defender%20only)", label: "Celestial Spirit — Radiant Mace (Defender Only)", tracks: [
-    track("Protection", manual, "Record temporary HP on the chosen defender or nearby ally until spent, replaced or rested."),
+    track("Protection", manual, "On hit give 1d10 temporary HP to the spirit or one creature it sees within 10 feet of the target. End when spent, replaced or rested."),
   ] },
   { id: "2024|xphb|monster|celestial%20spirit/version/xphb%7Ccelestial%20spirit%20(avenger)", label: "Celestial Spirit — Celestial Spirit (Avenger)", excluded: owner },
   { id: "2024|xphb|monster|celestial%20spirit/version/xphb%7Ccelestial%20spirit%20(avenger)/action/healing%20touch%20(1%2Fday)", label: "Celestial Spirit (Avenger) — Healing Touch (1/Day)", excluded: instant },
@@ -148,7 +152,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xphb|monster|celestial%20spirit/version/xphb%7Ccelestial%20spirit%20(defender)/action/healing%20touch%20(1%2Fday)", label: "Celestial Spirit (Defender) — Healing Touch (1/Day)", excluded: instant },
   { id: "2024|xphb|monster|celestial%20spirit/version/xphb%7Ccelestial%20spirit%20(defender)/action/multiattack", label: "Celestial Spirit (Defender) — Multiattack", excluded: linked },
   { id: "2024|xphb|monster|celestial%20spirit/version/xphb%7Ccelestial%20spirit%20(defender)/action/radiant%20mace", label: "Celestial Spirit (Defender) — Radiant Mace", tracks: [
-    track("Protection", manual, "Record temporary HP on the chosen defender or nearby ally until spent, replaced or rested."),
+    track("Protection", manual, "On hit give 1d10 temporary HP to the spirit or one creature it sees within 10 feet of the target. End when spent, replaced or rested."),
   ] },
   { id: "2024|xphb|monster|construct%20spirit", label: "Construct Spirit", excluded: owner },
   { id: "2024|xphb|monster|construct%20spirit/action/multiattack", label: "Construct Spirit — Multiattack", excluded: linked },
@@ -730,7 +734,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|animal%20lord", label: "Animal Lord", excluded: owner },
   { id: "2024|xmm|monster|animal%20lord/action/animal%20spirit", label: "Animal Lord — Animal Spirit", excluded: linked },
   { id: "2024|xmm|monster|animal%20lord/action/animal%20spirit/entries/fortify%20(forager%20only)", label: "Animal Lord — Animal Spirit — Fortify (Forager Only)", tracks: [
-    track("Temporary HP", manual, "Track the recipient’s temporary HP until spent, replaced or rested."),
+    temporaryHP("On either result of the target’s DEX DC 20 save, the Animal Lord gains 20 temporary HP."),
   ] },
   { id: "2024|xmm|monster|animal%20lord/action/animal%20spirit/entries/marked%20as%20prey%20(hunter%20only)", label: "Animal Lord — Animal Spirit — Marked as Prey (Hunter Only)", tracks: [
     track("Prey", sourceStart, "Source attacks this victim with advantage."),
@@ -761,8 +765,8 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|animal%20lord/trait/magic%20resistance", label: "Animal Lord — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20forager", label: "Animal Lord — Animal Lord; Forager", excluded: owner },
-  { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20forager/action/animal%20spirit", label: "Animal Lord; Forager — Animal Spirit", save: "DEX DC 20", tracks: [
-    track("Temporary HP", manual, "Track the recipient’s temporary HP until spent, replaced or rested."),
+  { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20forager/action/animal%20spirit", label: "Animal Lord; Forager — Animal Spirit", tracks: [
+    temporaryHP("On either result of the target’s DEX DC 20 save, the Animal Lord gains 20 temporary HP."),
   ] },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20forager/action/multiattack", label: "Animal Lord; Forager — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20forager/action/radiant%20ray", label: "Animal Lord; Forager — Radiant Ray", excluded: instant },
@@ -1740,7 +1744,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|elemental%20cultist/action/elemental%20flail", label: "Elemental Cultist — Elemental Flail", excluded: instant },
   { id: "2024|xmm|monster|elemental%20cultist/action/multiattack", label: "Elemental Cultist — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|elemental%20cultist/reaction/elemental%20absorption%20(1%2Fday)", label: "Elemental Cultist — Elemental Absorption (1/Day)", tracks: [
-    track("Temporary HP", manual, "Track the recipient’s temporary HP until spent, replaced or rested."),
+    temporaryHP("When resisting incoming acid, cold, fire, lightning or thunder with this reaction, the cultist gains 10 temporary HP."),
   ] },
   { id: "2024|xmm|monster|elemental%20cultist/spellcasting/spellcasting", label: "Elemental Cultist — Spellcasting", spells: [{ name: "elementalism" }, { name: "mage hand" }], dc: 15 },
   { id: "2024|xmm|monster|elephant", label: "Elephant", excluded: owner },
@@ -1766,8 +1770,8 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Stunned", sourceStart, "Only if recipient declines extra damage.", "stunned"),
   ] },
   { id: "2024|xmm|monster|empyrean/legendary/bolster", label: "Empyrean — Bolster", tracks: [
-    track("Temporary HP", manual, "Track the recipient’s temporary HP until spent, replaced or rested."),
-    track("Bolster", sourceEnd, "Grant the monster and nearby allies advantage on D20 tests."),
+    temporaryHP("The Empyrean alone gains 10 temporary HP on Bolster."),
+    track("Bolster", sourceEnd, "The Empyrean and allies within 30 feet gain advantage on D20 tests."),
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
   { id: "2024|xmm|monster|empyrean/legendary/shockwave%20of%20glory", label: "Empyrean — Shockwave of Glory", save: "CON DC 23", tracks: [
@@ -1904,7 +1908,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|frost%20giant/action/multiattack", label: "Frost Giant — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|frost%20giant/bonus/war%20cry%20%7B%40recharge%205%7D", label: "Frost Giant — War Cry", tracks: [
-    track("Temporary HP", manual, "Track the recipient’s temporary HP until spent, replaced or rested."),
+    temporaryHP("Give 16 (2d10 + 5) temporary HP to the giant or one chosen creature that sees or hears it. Apply War Cry advantage to the same creature."),
     track("War cry", sourceStart, "Grant the chosen recipient advantage on attacks."),
   ] },
   { id: "2024|xmm|monster|galeb%20duhr", label: "Galeb Duhr", excluded: owner },
@@ -2195,9 +2199,9 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|gladiator/reaction/parry", label: "Gladiator — Parry", excluded: instant },
   { id: "2024|xmm|monster|gnoll%20demoniac", label: "Gnoll Demoniac", excluded: owner },
   { id: "2024|xmm|monster|gnoll%20demoniac/action/abyssal%20strike", label: "Gnoll Demoniac — Abyssal Strike", excluded: instant },
-  { id: "2024|xmm|monster|gnoll%20demoniac/action/hunger%20of%20yeenoghu%20%7B%40recharge%205%7D", label: "Gnoll Demoniac — Hunger of Yeenoghu", save: "DEX DC 14", tracks: [
-    concentrating(track("Darkness", minutes(1), "Mark cube as difficult terrain.")),
-    track("Temporary HP", manual, "Track the recipient’s temporary HP until spent, replaced or rested."),
+  { id: "2024|xmm|monster|gnoll%20demoniac/action/hunger%20of%20yeenoghu%20%7B%40recharge%205%7D", label: "Gnoll Demoniac — Hunger of Yeenoghu", save: "Area occupants only: DEX DC 14", tracks: [
+    concentrating(track("Darkness", minutes(1), "Mark the dark cube as difficult terrain. Save on turn start inside or first entry each turn. Apply temporary HP separately on failure.")),
+    temporaryHP("When a creature fails the area save, the gnoll or one creature it can see gains 10 temporary HP."),
   ] },
   { id: "2024|xmm|monster|gnoll%20demoniac/action/multiattack", label: "Gnoll Demoniac — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|gnoll%20demoniac/bonus/rampage%20(2%2Fday)", label: "Gnoll Demoniac — Rampage (2/Day)", excluded: instant },
@@ -2708,7 +2712,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|lizardfolk%20geomancer/spellcasting/spellcasting", label: "Lizardfolk Geomancer — Spellcasting", spells: [{ name: "elementalism" }, { name: "meld into stone" }, { name: "speak with plants" }, { name: "spike growth" }], dc: 12 },
   { id: "2024|xmm|monster|lizardfolk%20sovereign", label: "Lizardfolk Sovereign", excluded: owner },
   { id: "2024|xmm|monster|lizardfolk%20sovereign/action/bite", label: "Lizardfolk Sovereign — Bite", tracks: [
-    track("Temporary HP", manual, "Track the recipient’s temporary HP until spent, replaced or rested."),
+    temporaryHP("On hitting a creature other than a Construct or Undead, the sovereign gains temporary HP equal to damage dealt."),
   ] },
   { id: "2024|xmm|monster|lizardfolk%20sovereign/action/earthen%20maul", label: "Lizardfolk Sovereign — Earthen Maul", tracks: [
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
@@ -3915,7 +3919,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|unicorn/action/radiant%20horn", label: "Unicorn — Radiant Horn", excluded: instant },
   { id: "2024|xmm|monster|unicorn/legendary/charging%20horn", label: "Unicorn — Charging Horn", excluded: instant },
   { id: "2024|xmm|monster|unicorn/legendary/shimmering%20shield", label: "Unicorn — Shimmering Shield", tracks: [
-    track("Temporary HP", manual, "Track the recipient’s temporary HP until spent, replaced or rested."),
+    temporaryHP("Give 10 (3d6) temporary HP to the unicorn or one creature it sees within 60 feet. Apply Shield to the same creature."),
     track("Shield", sourceEnd, "Grant two AC separately from temporary HP."),
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
