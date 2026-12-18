@@ -28,6 +28,23 @@ export function isCombatRecordingEvent(event: DnD5eEncounterEvent) {
         event.type === "setDeathSaves" || event.type === "restoreFromGrave";
 }
 
+function validateHpBatch(events: DnD5eEncounterEvent[], version: number, baseVersion?: number) {
+    const type = events[0]?.type;
+    if (type !== "damage" && type !== "heal" && type !== "setTempHp") return;
+    // Mixed commands are ordered sequences and may revisit a target, e.g. damage followed by healing.
+    const targets = new Set<number>();
+    for (const event of events) {
+        if (event.type !== type) return;
+        targets.add(event.values.targetId);
+    }
+    if (events.length > 500 || targets.size !== events.length) {
+        throw new Error("Choose up to 500 distinct HP targets");
+    }
+    if (type === "setTempHp" && (events.length > 1 || baseVersion !== undefined) && baseVersion !== version) {
+        throw new Error("The encounter changed. Review the targets and try again.");
+    }
+}
+
 function addEntityFromProfile(profile: EntityCombatProfile, hidden?: boolean): DnD5eEncounterEvent {
     return {
         type: "addEntity",
@@ -61,8 +78,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return this.profiles;
     }
 
-    /** Load the template facts this request depends on: rules for HP changes, ownership for players. */
-    protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB): Promise<void> {
+    /** Check the request against the queued board before loading profiles or expanding events. */
+    protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB, baseVersion?: number): Promise<void> {
+        validateHpBatch(events, this.state.version, baseVersion);
         this.isGm = Boolean(user.is_gm);
         const advancing = events.some(event => event.type === "advanceTurn");
         if (advancing && events.length !== 1) throw new Error("Advance the turn in a separate request");

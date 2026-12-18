@@ -50,6 +50,42 @@ test("HP requests accept explicit combatant, environment and unknown sources and
   expect(engine.combatEvents.map(row => row.source_kind)).toEqual(["combatant", "environment", "unknown", "unknown"]);
 });
 
+test("A single temp HP edit checks a supplied version, while legacy singles still work without one.", async () => {
+  const engine = new RecordingEncounterEngine(encounterState(undefined, { version: 1 }));
+  const before = engine.snapshot();
+  const grant = { type: "setTempHp", values: { targetId: 0, tempHp: 8 } } satisfies DnD5eEncounterEvent;
+  await expect(engine.dispatch(encounterRequest([grant], { baseVersion: 0 }), gm)).rejects.toThrow();
+  expectNoWrites(engine, before);
+
+  await engine.dispatch(encounterRequest([grant], { baseVersion: 1 }), gm);
+  expect(engine.snapshot().entityStates[0].tempHp).toBe(8);
+  await engine.dispatch(encounterRequest([{ type: "setTempHp", values: { targetId: 0, tempHp: 0 } }]), gm);
+  expect(engine.snapshot().entityStates[0].tempHp).toBe(0);
+});
+
+test("A repeated recipient invalidates a homogeneous HP request even when the amounts differ.", async () => {
+  const engine = new RecordingEncounterEngine();
+  const before = engine.snapshot();
+  const batches: DnD5eEncounterEvent[][] = [
+    [damage(0, 1), damage(0, 2)],
+    [1, 2].map(amount => ({ type: "heal", values: { targetId: 0, amount } })),
+    [1, 2].map(tempHp => ({ type: "setTempHp", values: { targetId: 0, tempHp } })),
+  ];
+  for (const events of batches) {
+    await expect(engine.dispatch(encounterRequest(events, { baseVersion: before.version }), gm)).rejects.toThrow();
+    expectNoWrites(engine, before);
+  }
+});
+
+test("A stale heal delta can still reach all 500 distinct recipients.", async () => {
+  const entities = Array.from({ length: 500 }, (_, id) => encounterEntity(id, { currentHp: 7 }));
+  const engine = new RecordingEncounterEngine(encounterState(entities, { phase: "setup", version: 2 }));
+  const events = entities.map(({ instanceId: targetId }): DnD5eEncounterEvent =>
+    ({ type: "heal", values: { targetId, amount: 1 } }));
+  await engine.dispatch(encounterRequest(events, { baseVersion: 1 }), gm);
+  expect(engine.snapshot().entityStates.map(row => row.currentHp)).toEqual(Array(500).fill(8));
+});
+
 test("An invalid source shape rejects the whole HP batch before it can write.", async () => {
   const engine = new RecordingEncounterEngine();
   const before = engine.snapshot();

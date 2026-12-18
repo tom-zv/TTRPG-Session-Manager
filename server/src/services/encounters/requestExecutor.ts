@@ -17,7 +17,7 @@ export abstract class BaseRequestExecutor<TState extends { version: number }>
       const validatedEvents = request.requestedEvents.map((event) => this.validateEvent(event));
 
       // Authorization may depend on data loaded for the events (who controls an entity).
-      await this.prepareEvents(validatedEvents, user);
+      await this.prepareEvents(validatedEvents, user, request.baseVersion);
 
       const appliedEvents: encounterEvent[] = [];
 
@@ -30,7 +30,7 @@ export abstract class BaseRequestExecutor<TState extends { version: number }>
       return appliedEvents;
   }
 
-  protected async prepareEvents(_events: encounterEvent[], _user: UserDB): Promise<void> {}
+  protected async prepareEvents(_events: encounterEvent[], _user: UserDB, _baseVersion?: number): Promise<void> {}
 
   protected applyValidatedEvent(event: encounterEvent): encounterEvent[] {
     this.applyEvent(event);
