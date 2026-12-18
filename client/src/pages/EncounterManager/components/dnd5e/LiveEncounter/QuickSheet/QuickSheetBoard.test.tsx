@@ -4,7 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
-import type { PcSheet, PcSheetCommand, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
+import type { PcCondition, PcSheet, PcSheetCommand, PcSheetConflict, PcSheetContext } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
@@ -217,6 +217,19 @@ describe("encounter quick sheet", () => {
     }
     expect(sheet.queryByRole("spinbutton")).not.toBeInTheDocument();
     expect(sheet.getByText("Change HP on the board.")).toBeInTheDocument();
+  });
+
+  test("a lasting condition and the same temporary condition remain distinct on the read-only quick header", async () => {
+    const carry: PcCondition = { id: "scar" as PcCondition["id"], name: "Blinded" };
+    const blind = { name: carry.name, duration: null, startedOnRound: null };
+    joinState.entityStates[0].conditions = [{ ...blind, carry }, blind];
+    await openPlayerBoard();
+    await userEvent.setup().click(await page().findByRole("button", { name: "My sheet" }));
+    const sheet = within(panel());
+    const status = within(await sheet.findByRole("list", { name: "Status" }));
+    expect(status.getByText("Blinded · lasting")).toBeInTheDocument();
+    expect(status.getByText("Blinded")).toBeInTheDocument();
+    expect(sheet.queryByRole("button", { name: /edit conditions/i })).toBeNull();
   });
 
   test("the private sheet is read and watched only while the panel is open", async () => {
