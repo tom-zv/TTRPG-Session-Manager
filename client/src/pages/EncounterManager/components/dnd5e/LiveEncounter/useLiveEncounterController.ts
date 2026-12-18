@@ -116,7 +116,10 @@ export function useLiveEncounterController({
   const hideHpActions = isPlayerBoard && !(isWritable && isRunning && hasControlledCombatant(acting, allEntities ?? []));
   // Two openings can share the same board while an earlier add is awaiting acknowledgement.
   const [picker, setPicker] = useState<{ board: NonNullable<typeof encounter> }>();
-  if (picker && phase === "ended") setPicker(undefined);
+  // A reset can arrive directly or as a setup snapshot after a missed End.
+  if (picker && (phase === "ended" || (picker.board.phase === "running" && phase === "setup" && !isBootstrapping))) {
+    setPicker(undefined);
+  }
   const openPicker = () => { if (canMutate && encounter && phase !== "ended") setPicker({ board: encounter }); };
   const closePicker = () => setPicker(current => current === picker ? undefined : current);
   // Everything below draws from this list, so a hidden entity never reaches a player's screen.
@@ -220,13 +223,14 @@ export function useLiveEncounterController({
     enabled: currentUser !== undefined && currentUser !== null && controlsVisiblePc && !isHistory,
   });
   // A revoked watch refreshes My Characters to an empty list. Once the PC is
-  // reassigned there is no watch left to invalidate that cached answer.
+  // reassigned there is no watch left to invalidate that cached answer, even
+  // if this is the first grant after returning from a past fight.
   const grants = controlledPcs.map(pc => `${pc.templateId}/${pc.controllerRevision}`).sort().join(",");
   const previousGrants = useRef<string | undefined>(undefined);
   const { refetch: refreshCharacters } = myCharacters;
   useEffect(() => {
     if (!boardResolved || isGm || isHistory) return;
-    if (grants && previousGrants.current !== undefined && grants !== previousGrants.current) {
+    if (grants && grants !== previousGrants.current) {
       void refreshCharacters();
     }
     previousGrants.current = grants;
@@ -412,6 +416,10 @@ export function useLiveEncounterController({
   const version = encounter?.version ?? 0;
   const storedRows = rows.filter(row => !row.projected);
   const grant = JSON.stringify([token, turn?.controllers]);
+  // Player pages remain mounted behind other routes. A portal belongs only
+  // to the board or sheet where the player opened it.
+  const reviewActive = !isPlayerBoard || sheetRoute.boardActive;
+  const reviewScope = isPlayerBoard ? `${boardScope}/${requestedSheetId}` : boardScope;
   const [reviewing, setReviewing] = useState<{
     scope: string; runId?: string | null; grant?: string; version: number; edited: boolean;
   }>();
@@ -419,7 +427,7 @@ export function useLiveEncounterController({
   const reviewRows = advance ? turnRows : storedRows;
   const suspended = isLoading && !encounter;
   if (reviewing) {
-    const scopeLost = !isWritable || reviewing.scope !== boardScope ||
+    const scopeLost = !reviewActive || !isWritable || reviewing.scope !== reviewScope ||
       (reviewing.runId !== undefined && reviewing.runId !== run?.runId);
     const turnLost = advance && (history.failed || reviewing.grant !== grant ||
       (!reviewing.edited && reviewing.version !== version));
@@ -455,8 +463,8 @@ export function useLiveEncounterController({
   };
 
   const openReview = (turnGrant?: string) => {
-    if (!reviewing && !advancing && isWritable && board) {
-      setReviewing({ scope: boardScope, runId: run?.runId, grant: turnGrant, version, edited: false });
+    if (reviewActive && !reviewing && !advancing && isWritable && board) {
+      setReviewing({ scope: reviewScope, runId: run?.runId, grant: turnGrant, version, edited: false });
     }
   };
   const requestTurn = () => {
@@ -464,12 +472,12 @@ export function useLiveEncounterController({
     if (turnRows.length) openReview(grant);
     else void submit(true, []);
   };
-  const review = reviewing && {
+  const review = reviewActive && reviewing?.scope === reviewScope ? {
     rows: reviewRows, version, isGm, busy: advancing, advance, suspended,
     onEdit: () => setReviewing(current => current && !current.edited ? { ...current, edited: true } : current),
     submit: (results: SaveResolution[]) => submit(advance, results),
     close: () => setReviewing(current => current === reviewing ? undefined : current),
-  };
+  } : undefined;
   const handleNextTurn = { request: requestTurn, review: advance ? review : undefined };
   const saves = {
     rows, version, busy: advancing, open: () => openReview(), review: advance ? undefined : review,
@@ -536,11 +544,14 @@ export function useLiveEncounterController({
       sheetRoute.close();
       return;
     }
-    const targetId = isGm
-      ? (sideCardSheetable ? selectedEntity.instanceId : quickSheet.defaultInstanceId)
-      : quickSheet.defaultInstanceId;
+    // Use the player button, including the phone's remembered place.
+    if (!isGm && mySheetRef.current) {
+      mySheetRef.current.click();
+      return;
+    }
+    const targetId = isGm && sideCardSheetable ? selectedEntity.instanceId : quickSheet.defaultInstanceId;
     if (targetId === undefined) return false;
-    const trigger = mySheetRef.current ?? headingRef.current;
+    const trigger = headingRef.current;
     if (trigger) openQuickSheet(targetId, trigger);
     else sheetRoute.open(targetId);
   };

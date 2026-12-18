@@ -11,6 +11,7 @@ import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
 import { boundNeris } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
@@ -239,10 +240,11 @@ test("switching between copies uses their live HP and replaces the sheet history
   expect(await sheetButton()).toHaveFocus();
 });
 
-test("changing to another character leaves focus on the Character select", async () => {
+test("switching characters keeps focus and both Q and My Sheet restore that character’s place", async () => {
   const user = userEvent.setup();
   const other = { ...pc, templateId: 103, name: "Talia" };
   const board = fight();
+  board.currentTurn = 0;
   board.entityStates.push(entity({ instanceId: 6, templateId: other.templateId }));
   board.initiativeOrder.push(6);
   board.nextInstanceId = 7;
@@ -258,6 +260,16 @@ test("changing to another character leaves focus on the Character select", async
   await user.selectOptions(screen.getByRole("combobox", { name: "Character" }), "6");
   expect(currentUrl()).toBe(`${route}?sheet=6`);
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Character" })).toHaveFocus());
+  await user.click(await screen.findByRole("tab", { name: "Spells" }));
+  screen.getByRole("region", { name: "My Sheet" }).scrollTop = 140;
+  for (const launcher of ["Q", "My Sheet"]) {
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    if (launcher === "Q") await user.keyboard("q");
+    else await user.click(await sheetButton());
+    expect(currentUrl()).toBe(`${route}?sheet=6`);
+    await screen.findByRole("tabpanel", { name: "Spells" });
+    expect(screen.getByRole("region", { name: "My Sheet" }).scrollTop).toBe(140);
+  }
 });
 
 test("an ended fight offers the summary and history but never opens a private sheet from its link", async () => {
@@ -345,6 +357,35 @@ test.each(["Board", "My Sheet"])("%s reviews only controlled checks while deferr
   }]]);
   expect(end).toBeDisabled();
   expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(view === "Board" ? 0 : 1);
+});
+
+test.each(["Board", "My Sheet"])("Back and Forward retire the selected turn answer from %s", async view => {
+  const user = userEvent.setup();
+  withSaves();
+  renderPlayer("/compendium");
+  await sheetButton();
+  await go(route);
+  if (view === "My Sheet") {
+    await user.click(await sheetButton());
+    await screen.findByRole("tab", { name: "Play" });
+  }
+  const end = () => screen.getByRole("button", { name: "End My Turn" });
+  await waitFor(() => expect(end()).toBeEnabled());
+  await user.click(end());
+  await user.click(screen.getAllByRole("button", { name: "Succeed" })[0]);
+  expect(screen.getByRole("dialog")).toHaveTextContent("1 of 2");
+
+  const distance = view === "My Sheet" ? 2 : 1;
+  await go(-distance);
+  expect(currentUrl()).toBe("/compendium");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await go(distance);
+  expect(currentUrl()).toBe(view === "My Sheet" ? `${route}?sheet=3` : route);
+  if (view === "My Sheet") await screen.findByRole("tab", { name: "Play" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(end());
+  expect(screen.getByRole("dialog")).toHaveTextContent("0 of 2");
+  expect(socket().emitsOf("encounter:request")).toHaveLength(0);
 });
 
 test("a competing resolution keeps only valid choices, then losing control retires the review and private sheet", async () => {
@@ -441,17 +482,25 @@ test.each(["Board", "My Sheet"])("%s discards older activity in flight when visi
   expect(screen.queryByRole("button", { name: "View Combat Summary" })).toBeNull();
 });
 
-test("returning control restores My Sheet after the watch emptied My Characters, without opening it", async () => {
+test.each(["live", "remounted"])("returning control restores My Sheet on the %s board after the watch emptied My Characters", async mode => {
+  const past = { ...encounter, id: 8, name: "Old Ford" };
+  const current = { ...fight(), currentTurn: 0 };
+  socket().autoAck("encounter:join", payload => ({
+    success: true, encounterState: (payload as { encounterId: number }).encounterId === past.id
+      ? { ...fight(), id: past.id, phase: "ended" } : structuredClone(current),
+  }));
   let revision = 0;
   let assigned = true;
   server.use(
+    http.get("/api/campaigns/1/encounter-history", () => json({ encounters: [past] })),
     http.get("/api/dnd5e/entities/mine", () => json({ entities: assigned ? [pc] : [] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [
       { ...pc, controllerUserIds: assigned ? [player.id] : [], controllerRevision: revision }, goblin, hidden,
     ] })),
   );
   const signal = () => act(() => socket().serverEmit("encounter:templateUpdated", { templateId: pc.templateId }));
-  renderPlayer();
+  const { queryClient } = renderPlayer();
+  const list = MY_CHARACTER_KEYS.list(player.id, campaign.id);
   await userEvent.click(await sheetButton());
   await screen.findByRole("tab", { name: "Play" });
   assigned = false;
@@ -460,12 +509,25 @@ test("returning control restores My Sheet after the watch emptied My Characters,
   await waitFor(() => expect(currentUrl()).toBe(route));
   signal();
   await waitFor(() => expect(screen.queryByLabelText("Select Goblin")).toBeNull());
+  if (mode === "remounted") {
+    await go(`${route}/${past.id}`);
+    await screen.findByText(/This is a past fight/);
+    // A roster change while away means the first composition uses the new templates.
+    current.entityStates.pop();
+    current.initiativeOrder.pop();
+    current.version++;
+  }
+  expect(queryClient.getQueryState(list)).toMatchObject({ data: [], isInvalidated: false });
   assigned = true;
   revision++;
-  signal();
+  if (mode === "remounted") await go(-1);
+  else signal();
+  await screen.findByRole("button", { name: "End My Turn" });
   expect(await sheetButton()).toBeVisible();
   expect(currentUrl()).toBe(route);
   expect(screen.queryByRole("region", { name: "My Sheet" })).toBeNull();
+  await userEvent.click(await sheetButton());
+  expect(await screen.findByRole("tab", { name: "Play" })).toBeVisible();
 });
 
 test("a fast return to another owned turn ignores the second click but accepts fresh keyboard input", async () => {

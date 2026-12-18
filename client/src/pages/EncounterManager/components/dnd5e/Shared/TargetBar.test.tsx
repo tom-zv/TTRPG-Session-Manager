@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
@@ -421,4 +421,34 @@ test("ending combat closes Add Entity and disarms its shortcut until reset", asy
   expect(picker()).toBeNull();
   await user.keyboard("a");
   expect(picker()).toBeVisible();
+});
+
+test.each(["direct", "rejoin"])("a %s reset retires staged copies even without observing End", async mode => {
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [scout, seren] })));
+  const snapshot = fight();
+  const user = await board(snapshot);
+  await user.keyboard("a");
+  const picker = screen.getByRole("dialog", { name: "Add Entity to Encounter" });
+  await user.click(await within(picker).findByRole("button", { name: /Scout/ }));
+  const quantity = within(picker).getByLabelText("Quantity");
+  if (mode === "rejoin") {
+    act(() => socket().serverDisconnect());
+    await waitFor(() => expect(quantity).toBeDisabled());
+    act(() => socket().serverConnect());
+    await waitFor(() => expect(quantity).toBeEnabled());
+    expect(quantity).toBeVisible();
+    act(() => socket().serverDisconnect());
+    snapshot.phase = "setup";
+    snapshot.version += 2;
+    act(() => socket().serverConnect());
+  } else {
+    deliver(1, { type: "resetEncounter", values: {} });
+  }
+  await waitFor(() => expect(picker).not.toBeInTheDocument());
+  await screen.findByRole("button", { name: /Start Combat/i });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.keyboard("a");
+  expect(screen.getByRole("dialog", { name: "Add Entity to Encounter" })).toBeVisible();
+  expect(screen.queryByLabelText("Quantity")).toBeNull();
+  expect(requests()).toHaveLength(0);
 });

@@ -329,7 +329,11 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
               ref={mySheetRef}
               aria-pressed={!!panel}
               aria-keyshortcuts="q"
-              onClick={event => { if (!panel) openQuickSheet(place.current?.instanceId ?? quickSheet.defaultInstanceId, event.currentTarget); }}
+              onClick={event => {
+                if (panel) return;
+                const remembered = quickSheet.openable.find(pc => pc.instanceId === place.current?.instanceId);
+                openQuickSheet(remembered?.instanceId ?? quickSheet.defaultInstanceId, event.currentTarget);
+              }}
             >
               My Sheet
             </button>}
