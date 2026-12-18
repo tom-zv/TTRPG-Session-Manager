@@ -82,7 +82,7 @@ function effectReplay(previous: EffectsState, next: EffectsState, command?: Effe
     const { keys, before, after, nextId } = delta;
     const affected = new Set([...keys.fallenProne, ...keys.manualConcentration]);
     const references = new Set<number>();
-    for (const prompt of [...before.pending, ...after.pending, ...results?.map(r => r.prompt) ?? []]) {
+    for (const prompt of [...before.pending, ...after.pending, ...(results?.map(r => r.prompt) ?? [])]) {
         affected.add(prompt.instanceId);
         const app = previous.applications.find(a => a.id === prompt.applicationId);
         if (typeof app?.source === "number") references.add(app.source);
@@ -93,7 +93,7 @@ function effectReplay(previous: EffectsState, next: EffectsState, command?: Effe
         for (const target of command.targets) affected.add(target.instanceId);
     }
     for (const side of [before, after]) {
-        for (const entry of [...side.legacy, ...side.pending]) affected.add(entry.instanceId);
+        for (const entry of side.legacy) affected.add(entry.instanceId);
         for (const app of side.applications) {
             if (typeof app.source === "number") references.add(app.source);
             for (const id of effectAnchors(app.snapshot)) references.add(id);
@@ -280,11 +280,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 id => this.profiles.get(id));
             if (!access) throw new Error("No active turn");
             const run = this.transaction && await this.actionStore?.currentRun(this.state.id, this.transaction);
-            const { token, controllers, resolutions } = advancing.values;
+            const { token, controllers, resolutions, pendingIds } = advancing.values;
             const board = rosterState(this.state);
             const next = advanceTurn(board, turnRunId(this.state.id, run?.runId ?? null), token);
             if (!next || !isDeepStrictEqual(controllers, access.controllers) ||
-                ((resolutions || advancing.values.pendingIds.length) && baseVersion !== board.version)) throw new Error("Turn changed. Refresh the encounter and try again.");
+                (pendingIds.length && baseVersion !== board.version)) {
+                throw new Error("Turn changed. Refresh the encounter and try again.");
+            }
             this.turn = { eligible: access.eligible, state: next.state,
                 effects: this.turnEffects(board, next, advancing.values) };
             // Explicit outcomes require control in addition to the outgoing grant.
@@ -336,7 +338,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (!this.effect) throw new Error("Missing resolved effect");
             const replay: DnD5eEncounterEvent = { type: "effectChange", values: this.effect };
             this.applyEvent(replay);
-            const applied = [replay] as DnD5eEncounterEvent[];
+            const applied: DnD5eEncounterEvent[] = [replay];
             if (this.effect.kind === "exhaustion" && this.effect.level === PC_LIMITS.exhaustion) {
                 this.checkConcentration(this.effect.affectedIds[0], 0, true, applied);
             }
@@ -441,7 +443,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             ? removeStagedRecipient(effects, event.values.instanceId)
             : reconcileEffects(effects, before, board);
         for (const boundary of scheduledBoundaries(before, {
-            type: event.type === "startCombat" ? "start" : "roster", after: board,
+            type: event.type === "startCombat" ? "start" : event.type === "restoreFromGrave" ? "restore" : "roster",
+            after: board,
         })) next = triggerBoundary(next, boundary, board);
         this.applyEffects(effectReplay(effects, next), applied);
     }

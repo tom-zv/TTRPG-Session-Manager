@@ -127,7 +127,10 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         if (prompt.status === "due") write.add("linkEdit:due");
       }
       for (const id of keys.legacy) write.add(`legacy:${id}`);
-      for (const id of keys.manualConcentration) write.add(`concentration:${id}`);
+      for (const id of keys.manualConcentration) {
+        read.add("linkEdit:pending:0");
+        write.add(`concentration:${id}`);
+      }
       for (const id of keys.fallenProne) write.add(`conditions:${id}`);
       for (const fact of state.effects?.legacy ?? []) {
         if (keys.legacy.includes(fact.id)) write.add(`conditions:${fact.instanceId}`);
@@ -148,16 +151,24 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         }
       }
       for (const app of [...previous, ...resolved.applications]) {
-        if (app.clock || app.snapshot.saves.length || app.recipients.some(r => r.clock || r.overrides.saves?.length)) {
-          read.add("turn");
-          write.add("linkEdit:timing");
-        }
         if (typeof app.source === "number" && app.recipients.some(r => r.overrides.concentration ?? app.snapshot.concentration)) {
           read.add(`conditions:${app.source}`);
           read.add(`concentration:${app.source}`);
           write.add(`concentration:${app.source}`);
         }
         for (const r of app.recipients) {
+          // Remember even a removed clock, so correction cannot skip the
+          // boundary it would have spent. Other actors' turns stay independent.
+          const clock = r.clock === undefined ? app.clock : r.clock;
+          if (clock) {
+            read.add("turn");
+            write.add(`linkEdit:timing:${clock.instanceId}:${clock.waitingForStart ? "start" : clock.boundary}`);
+          }
+          for (const save of r.overrides.saves ?? app.snapshot.saves) {
+            const anchor = save.anchor === "source" ? app.source : save.anchor === "target" ? r.instanceId : save.anchor.instanceId;
+            read.add("turn");
+            write.add(`linkEdit:timing:${anchor}:${save.boundary}`);
+          }
           if (!affectedIds.includes(r.instanceId)) continue;
           write.add(`recipient:${r.id}`);
           // Only causes of incapacitation (including unconsciousness) interact
@@ -230,7 +241,6 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       break;
     case "nextTurn":
       read.add("linkEdit:due");
-      read.add("linkEdit:timing");
       read.add("initiativeOrder");
       read.add("turn");
       write.add("turn");
@@ -268,9 +278,12 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     });
   }
   const find = (id: number) => state.entityStates.find(entity => entity.instanceId === id);
-  function observeTurn() {
+  function observeTurn(boundary: "start" | "end") {
     const slot = currentSlot(rosterState(state));
-    for (const id of slot?.memberIds ?? []) observe(find(id));
+    for (const id of slot?.memberIds ?? []) {
+      read.add(`linkEdit:timing:${id}:${boundary}`);
+      observe(find(id));
+    }
   }
   // Include the old group, destination group and surviving members, even when
   // changing the representative leaves their own fields untouched (PC handoff).
@@ -309,7 +322,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
         }));
       }
     }
-    if (event.type === "nextTurn" || event.type === "endCombat") observeTurn();
+    if (event.type === "nextTurn" || event.type === "endCombat") observeTurn("end");
     let statsEvent = event;
     if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
       const { source } = event.values;
@@ -345,7 +358,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     }
     if (event.type === "rosterChange") observeMembers(event);
     if (event.type === "setHidden") observe(find(event.values.targetId));
-    if (event.type === "nextTurn" || event.type === "startCombat") observeTurn();
+    if (event.type === "nextTurn" || event.type === "startCombat") observeTurn("start");
     // A single projection must be safe even if the GM changed visibility mid-batch.
     const policy = state.settings.visibility;
     if (policy.monsterHp === "hidden" || visibility.monsterHp === "exact") visibility = policy;

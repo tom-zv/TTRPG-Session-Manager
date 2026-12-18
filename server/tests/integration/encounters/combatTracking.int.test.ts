@@ -175,3 +175,27 @@ test("a player cannot resolve another actor or remove hidden peers, and a stale 
   await gm.send(await correction(cleared.version));
   expect((await stored()).effects!.pending).toEqual([mine, other]);
 });
+
+test("the same end after a rewind allocates a new occurrence and an old result cannot settle it", async () => {
+  const { gm, start, advance, due, stored, reject, journal } = await fight();
+  await start();
+  await gm.send(effect({ type: "apply", source: "manual", targets: [{ instanceId: 0 }],
+    preset: { name: "Binding", saves: [save] } }));
+  const [original] = due();
+  await gm.send(await advance({ defer: true }));
+  const first = (await journal()).at(-1)!;
+  await gm.send(damage(2, 1));
+  const hit = (await journal()).at(-1)!;
+  await gm.send({ type: "history", values: {
+    encounterId: first.encounterId, version: hit.version, runId: first.runId, kind: "rewind",
+    anchorOperationId: first.operationId, targets: [first, hit].map(row => ({
+      operationId: row.operationId, expectedLastReversalId: null,
+    })),
+  } });
+  const [fresh] = due();
+  expect(fresh.occurrenceId).toBeGreaterThan(original.id);
+  expect((await stored()).effects!.pending).toEqual([]);
+  await reject(gm, await advance({ resolutions: [choice(original, "success")] }));
+  await gm.send(await advance({ resolutions: [choice(fresh, "success")] }));
+  expect((await stored()).effects).toMatchObject({ applications: [], pending: [] });
+});
