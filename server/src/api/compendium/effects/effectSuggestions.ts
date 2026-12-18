@@ -55,7 +55,12 @@ export function matches(source: EffectSource, binding: SourceBinding) {
 function monsterCasting(monster: DnD5eEntityDetails, candidateId: string): Casting | undefined {
   const path = candidateId.split("/");
   if (path[1] === "version") path.splice(1, 2);
-  if (path.length === 1) return {};
+  if (path.length === 1) {
+    const [first, ...others] = monster.spellcasting ?? [];
+    if (!first) return {};
+    if (others.some(block => block.ability !== first.ability || block.saveDc !== first.saveDc)) return;
+    return { ability: first.ability, dc: first.saveDc };
+  }
   const [, section, key] = path;
   if (!key) return;
   const name = render5eToolsText(decodeURIComponent(key)).slice(0, 64).toLowerCase();
@@ -83,7 +88,7 @@ export function matchSources(actor: SuggestionActor, sources: EffectSource[] = [
     const key = found[0] ? localEffectCandidate(kind, found[0].id) : source.candidateId;
     let casting = actor.grants.get(key);
     if (!casting) continue;
-    if (kind === "entity" && actor.monster && found[0]) casting = monsterCasting(actor.monster, source.candidateId);
+    if (kind === "entity" && actor.monster) casting = monsterCasting(actor.monster, source.candidateId);
     if (casting) result.push({ source, casting, kind });
   }
   return result;

@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { localEffectCandidate, type EffectChoice, type EffectSuggestion, type LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import type { SourceBinding } from "src/api/compendium/effects/effectModel.js";
@@ -72,7 +73,7 @@ test("preparing a linked spell supplies its DC until unprepared, hidden or grant
   const origin = await createOption("Secret gift");
   const { build, revisions } = await read();
   const granted = build.spellSources[1].spells[0];
-  build.features.push({ id: "gift" as typeof build.features[number]["id"], category: "feat", name: origin.name,
+  build.features.push({ id: "gift" as PcFeatureId, category: "feat", name: origin.name,
     source: { catalogId: origin.id, name: origin.name, applied: [pcSpellMark(granted.id, "innate")] },
     paragraphs: [], choices: [] });
   await withTransaction(dnd5ePool, db => storePcBuild(db, pc, build, revisions.build + 1));
@@ -140,7 +141,12 @@ test("sharing a manual preset never shares defaults and losing control leaves on
   await controllers([]);
   expect(await suggest()).toEqual([]);
   await put(null).expect(404);
-  expect((await send("get", path + scope, undefined, player.token).expect(200)).body.preset).toEqual(ward);
+  const accessible = (await send("get", path + scope, undefined, player.token).expect(200)).body as LibraryEffect;
+  expect(accessible.preset).toEqual(ward);
+  const manual = resolveEffectSnapshot(accessible.preset, {
+    overrides: { saves: [{ ...ward.saves![0], dc: { kind: "fixed", value: 16 } }] },
+  });
+  expect(manual).toMatchObject({ ok: true, value: { saves: [{ dc: 16 }] } });
   await controllers([player.user.id]);
   expect(await suggest()).toEqual(current);
   await put(null).expect(204);
@@ -150,7 +156,7 @@ test("sharing a manual preset never shares defaults and losing control leaves on
 });
 
 test("a renamed monster retains distinct authored abilities, requiring an exact binding and a unique live ability", async () => {
-  const { createEntity, send, suggest, scope } = await setup();
+  const { createEntity, create, send, suggest, scope } = await setup();
   const action = { name: "Multiattack", description: "Cast.", actionType: "action" };
   const dryad = await createEntity("Dryad", { actions: [action], spellcasting: [
     { name: "Spellcasting", descriptions: ["Cast."], ability: "cha", saveDc: 14 },
@@ -174,6 +180,12 @@ test("a renamed monster retains distinct authored abilities, requiring an exact 
   ]);
   await send("put", `/entities/${id}`, { data: { actions: [action, action] } }).expect(200);
   expect(await suggest(id)).toMatchObject([{ effect: { id: castId } }]);
+  const local = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("entity", id) }] });
+  expect(await suggest(id)).toMatchObject([{ effect: { id: castId } }, { effect: local, snapshot: { saves: [{ dc: 14 }] } }]);
+  await send("put", `/entities/${id}`, { data: { spellcasting: [
+    ...dryad.spellcasting ?? [], { name: "Innate", descriptions: ["Cast."], ability: "wis", saveDc: 13 },
+  ] } }).expect(200);
+  expect(await suggest(id)).toMatchObject([{ effect: { id: castId }, snapshot: { saves: [{ dc: 14 }] } }]);
   await send("put", `/entities/${id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
   expect(await suggest(id)).toEqual([]);
 });

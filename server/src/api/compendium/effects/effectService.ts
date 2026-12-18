@@ -4,7 +4,6 @@ import { isProtectedEffectField, sourceProjection, type EffectChoice, type Effec
 import type { EffectPreset, EffectSource } from "shared/DTO/effects/types.js";
 import { validateCampaignsInput, type CompendiumCampaignsInput, type CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import { effectContext } from "shared/domain/dnd5e/effects/suggestions.js";
-import { matches, matchSources, readSuggestionActor } from "./effectSuggestions.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
@@ -12,6 +11,7 @@ import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import entityModel from "../entities/dnd5e/dnd5eEntityModel.js";
 import { checkCampaigns } from "../compendiumScope.js";
 import * as model from "./effectModel.js";
+import { matches, matchSources, readSuggestionActor } from "./effectSuggestions.js";
 import { projectPreset, toLibraryEffect } from "./effectTransformer.js";
 
 /** Construct from the authenticated user. Unresolved sources stay private until
