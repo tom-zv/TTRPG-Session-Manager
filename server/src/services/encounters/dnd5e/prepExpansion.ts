@@ -71,14 +71,14 @@ async function loadTemplates(db: SqlExecutor, encounterId: number, ids: Set<numb
  * returned events as-is, including seeds, without invoking authority a second time. */
 export async function expandPrep(
   db: SqlExecutor, state: DnD5eEncounterState, commands: readonly PrepCommand[], authority: PcEncounterAuthority,
-  rollDie: (sides: number) => number = sides => randomInt(1, sides + 1),
+  rollDie?: (sides: number) => number,
 ): Promise<DnD5eEncounterEvent[]> {
   return (await planPrep(db, state, commands, authority, rollDie)).events;
 }
 
 async function planPrep(
   db: SqlExecutor, state: DnD5eEncounterState, commands: readonly PrepCommand[], authority: PcEncounterAuthority,
-  rollDie: (sides: number) => number,
+  rollDie: (sides: number) => number = sides => randomInt(1, sides + 1),
 ) {
   if (!commands.length || commands.length > 100 || !commands.every(isPrepCommand)) throw new Error("Invalid prep batch");
   const additions = commands.filter(command => command.type === "add");
@@ -213,7 +213,7 @@ async function startingEffects(db: SqlExecutor, user: UserDB, board: RosterState
     const targets = effect.targets.map(({ key, overrides }) => ({ instanceId: keys.get(key)!, overrides }));
     const values = { source, targets, overrides: effect.overrides };
     const actor = local.entityStates.find(member => member.instanceId === source);
-    const resolved = effect.type === "preset"
+    const resolved: Awaited<ReturnType<typeof resolvePreset>> = effect.type === "preset"
       ? await resolvePreset(db, board.id, user, { ...effect, ...values }, actor?.templateId)
       : { change: { type: "apply" as const, preset: { name: effect.name }, ...values } };
     const next = changeEffects(staged, setup, resolved.change, resolved.context);
@@ -242,7 +242,7 @@ export async function expandComposition(db: SqlExecutor, state: DnD5eEncounterSt
     state.entityStates.some(existing => existing.templateId === member.templateId))) {
     throw new Error("Review the destination roster");
   }
-  const { events, draft } = await planPrep(db, state, compositionPicks(data), authority, sides => randomInt(1, sides + 1));
+  const { events, draft } = await planPrep(db, state, compositionPicks(data), authority);
   if (!data.effects?.length) return { events };
   // One pick per member, in allocation order. Use actual allocated identities,
   // including gaps retained after a removal or undo.

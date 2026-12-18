@@ -15,12 +15,12 @@ export class PrepActions {
   /** Keep the normal create result even on a failed join or lost acknowledgement.
    * Rejoin this ID and retry at version zero only if it is still untouched. */
   static async createFromComposition(
-    reference: CompositionRef, create: () => Promise<number>, join: (id: number) => Promise<PrepActions>,
+    { id, revision }: CompositionRef, create: () => Promise<number>, join: (id: number) => Promise<PrepActions>,
   ) {
     const encounterId = await create();
     try {
       const prep = await join(encounterId);
-      return { encounterId, applied: await prep.applyComposition(0, reference) };
+      return { encounterId, applied: await prep.applyComposition(0, { id, revision }) };
     } catch {
       return { encounterId, applied: false };
     }

@@ -80,13 +80,14 @@ test("Two patrols allocate separate labels, rollers, source clocks and recipient
   const saved = await save({ ...squad, members: [
     { ...scout, groupKey: "g" }, { ...scout, key: "c", inReserve: true, privateLabel: "Spy" },
     { ...mage, groupKey: "g" },
-  ], groups: [{ key: "g", name: "Patrol", rollerKey: "b", initiative: 18 }], effects: [
+  ], groups: [{ key: "g", name: "Patrol", rollerKey: "b", initiative: "roll" }], effects: [
     { type: "preset", presetId: preset.id, revision: 1, variantKey: "greater", source: { key: "b" },
       overrides: { suppress: ["invisible"] }, targets: [{ key: "a" }, { key: "c",
         overrides: { concentration: false, suppress: [], saves: [], duration: { kind: "manual" } } }] },
   ] });
   const host = await join(await create());
-  await host.prep.add(0, [{ templateId: mage.templateId, initiative: 10 }, { templateId: mage.templateId, initiative: 7 }]);
+  // A natural 1 plus the mage's Dexterity modifier still beats the acting 1.
+  await host.prep.add(0, [{ templateId: mage.templateId, initiative: 1 }, { templateId: mage.templateId, initiative: 0 }]);
   await host.start();
   const peer = await join(host.id, player.token);
   expect(await peer.prep.applyComposition(2, saved)).toBe(false);
@@ -94,11 +95,15 @@ test("Two patrols allocate separate labels, rollers, source clocks and recipient
   expect(await host.prep.applyComposition(3, saved)).toBe(true);
   const twice = await host.stored();
   expect(twice.version).toBe(4);
-  expect(scheduledSuccessor(twice)?.initiative).toBe(7);
+  expect(scheduledSuccessor(twice)?.initiative).toBe(0);
   expect(twice.roster.groups).toMatchObject([
-    { id: 1, memberIds: [2, 4], rollerId: 4, initiative: 18 },
-    { id: 2, memberIds: [5, 7], rollerId: 7, initiative: 18 },
+    { id: 1, memberIds: [2, 4], rollerId: 4 },
+    { id: 2, memberIds: [5, 7], rollerId: 7 },
   ]);
+  for (const group of twice.roster.groups) {
+    expect(group.initiative).toBeGreaterThan(1);
+    for (const id of group.memberIds) expect(twice.entityStates[id].initiative).toBe(group.initiative);
+  }
   expect(twice.entityStates.slice(2).map(member => member.displayName)).toEqual([
     "Scout 1", "Scout 2", "Mage 3", "Scout 3", "Scout 4", "Mage 4",
   ]);
