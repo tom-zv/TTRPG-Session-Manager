@@ -1,0 +1,220 @@
+import { expect, test } from "vitest";
+import type { LibraryEffect } from "shared/DTO/effects/library.js";
+import type { EffectPreset } from "shared/DTO/effects/types.js";
+import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
+import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
+import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
+import { EffectActions } from "../../../../client/src/pages/EncounterManager/services/dnd5e/Actions/EffectActions.js";
+import { addEntity, damage } from "../../fixtures/encounters.js";
+import { createCompendium } from "../../support/compendium.js";
+import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
+import { emitWithAck, startSocketServer } from "../../support/socket.js";
+
+const effect = (values: ApplicationIntent) => ({ type: "effect", values } as const);
+const targets = [0, 1, 2].map(instanceId => ({ instanceId }));
+const ward: EffectPreset = {
+  name: "Ward", reference: "Ward rules", concentration: true,
+  duration: { kind: "minutes", count: 1, anchor: "source", boundary: "start" },
+  variants: [
+    { key: "area", name: "Area", rules: {} },
+    { key: "failed", name: "Failed save", rules: { conditions: [{ name: "restrained" }] } },
+  ],
+};
+
+async function table() {
+  const fixture = await createCompendium();
+  const { gm, player, campaign, send, createEntity, joinParty } = fixture;
+  const scope = `?campaignId=${campaign.id}`;
+  const id = await encounterService.insertEncounter("dnd5e", {
+    system_id: await encounterService.getSystemId("dnd5e"), campaign_id: campaign.id, name: "Grove", gm_notes: [],
+  }, gm.user);
+  const pc = (await createEntity("Elara", { role: "pc" })).templateId;
+  await joinParty(pc);
+  const guard = (await createEntity("Guard")).templateId;
+  const assign = (template: number, userIds: number[]) =>
+    send("put", `/entities/${template}/controllers`, { userIds }).expect(200);
+  await assign(pc, [player.user.id]);
+  const sheet = async () =>
+    (await send("get", `/entities/${pc}/pc-sheet${scope}`, undefined, player.token).expect(200)).body as PcSheet;
+  const server = await startSocketServer();
+  const connect = async (token: string) => scriptedEncounterClient(await server.connect("/encounter", token), id, "Grove");
+  const host = await connect(gm.token);
+  async function start() {
+    await host.send([addEntity(pc), addEntity(guard), addEntity(guard), { type: "startCombat", values: {} }]);
+    return connect(player.token);
+  }
+  const stored = async () => (await snapshots.getSnapshot(id))!;
+  const journal = async () => actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool);
+  async function refuse(client: typeof host, values: unknown) {
+    const before = await stored();
+    const length = (await journal()).length;
+    const ack = await emitWithAck(client.socket, "encounter:request", {
+      encounterId: id, baseVersion: before.version, requestId: crypto.randomUUID(), requestedEvents: [{ type: "effect", values }],
+    });
+    expect(ack).toMatchObject({ success: false });
+    expect(await stored()).toEqual(before);
+    expect(await journal()).toHaveLength(length);
+  }
+  return { ...fixture, id, scope, pc, guard, assign, host, start, sheet, stored, journal, refuse };
+}
+
+test("One three-person application keeps the chosen rules across library changes, reconnect and player correction", async () => {
+  const { id, scope, send, player, host, start, stored, journal, refuse } = await table();
+  const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey: "pack:ward", importRevision: "v7", preset: ward,
+  }));
+  const client = await start();
+  const opening = client.state.version;
+  const command = { type: "preset", source: 0, presetId, revision: 1, variantKey: "failed", targets: [
+    targets[0], targets[1], { instanceId: 2, overrides: { concentration: false, conditions: [], reference: null } },
+  ] } satisfies ApplicationIntent;
+  const actions = new EffectActions(async (events, version) => {
+    const ack = await emitWithAck(client.socket, "encounter:request", {
+      encounterId: id, requestId: crypto.randomUUID(), baseVersion: version ?? client.state.version, requestedEvents: events,
+    });
+    return (ack as { success: boolean }).success;
+  });
+  await host.send(damage(1, 1));
+  await client.waitForVersion(opening + 1);
+  expect(await actions.apply(opening, command)).toBe(true);
+  await client.waitForVersion(opening + 2);
+  const saved = await stored();
+  expect(saved).toEqual(client.state);
+  const app = saved.effects!.applications[0];
+  expect(app).toMatchObject({ preset: { id: presetId, revision: 1 }, source: 0, clock: { remaining: 10 },
+    snapshot: { name: "Ward", variant: { key: "failed", name: "Failed save" }, conditions: [{ name: "restrained" }] } });
+  expect(app.recipients).toHaveLength(3);
+  expect(saved.entityStates.map(row => row.conditions?.map(c => c.name))).toEqual([["restrained"], ["restrained"], []]);
+  const third = projectEffects(saved.effects!, 2).effects[0].snapshot;
+  expect(third.concentration).toBe(false);
+  expect(third.reference).toBeUndefined();
+  const action = (await journal()).at(-1)!;
+  expect(action.appliedEvents.map(event => event.type)).toEqual(["effectChange"]);
+  await send("put", `/effects/${presetId}${scope}`, { revision: 1, patch: { name: "Changed" } }).expect(200);
+  await refuse(client, { ...command, concentration: "replace" });
+  await send("put", `/effects/${presetId}/visibility${scope}`, { scope: "campaign", hidden: true, revision: 2 }).expect(200);
+  await refuse(client, { ...command, revision: 3, concentration: "replace" });
+  client.socket.disconnect();
+  await client.reconnect();
+  expect(client.state).toEqual(saved);
+
+  async function correct() {
+    const history = (await send("get", `/encounters/${id}/history`, undefined, player.token).expect(200)).body as EncounterHistory;
+    const offer = history.entries.find(entry => entry.version === action.version)?.correction;
+    if (!offer?.ok) throw new Error("No correction offered");
+    await client.send({ type: "history", values: offer.preview });
+  }
+  await correct();
+  expect((await stored()).effects!.applications).toEqual([]);
+  await correct();
+  expect((await stored()).effects).toEqual(saved.effects);
+  const remove = { type: "remove", applicationId: app.id, revision: app.revision } as const;
+  expect(await actions.apply(saved.version, remove)).toBe(false);
+  expect((await stored()).effects).toEqual(saved.effects);
+  expect(await actions.apply(client.state.version, remove)).toBe(true);
+  expect((await stored()).effects!.applications).toEqual([]);
+});
+
+test("A linked application rechecks the acting PC's grant and control, freezes DCs and never spends a slot", async () => {
+  const { createOption, player, send, scope, pc, guard, assign, sheet, start, stored, journal, refuse } = await table();
+  const wizard = await createOption("Wizard", { kind: "class" });
+  const gift = await createOption("Forest Gnome");
+  const spell = (await send("post", "/spells", {
+    name: "Speak with Animals", source: "HB", level: 1, school: "divination", ritual: true, concentration: false,
+    castingTime: "1 action", castingUnit: "action", range: "Self", components: { v: true, s: true, m: false },
+    materialConsumed: false, duration: "10 minutes", description: "Quiet voices.", classes: ["Wizard"],
+    damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
+  }).expect(201)).body.spell as { id: number };
+  const { build } = pcCastingFixture("gnome");
+  build.classes[0].origin = pcBuildOrigin(wizard);
+  build.features[0].source.catalogId = gift.id;
+  build.spellSources[0].origin.catalogId = gift.id;
+  build.spellSources[0].spells[0].spellId = spell.id;
+  build.spellSources[0].dcOverride = 17;
+  await withTransaction(dnd5ePool, db => storePcBuild(db, pc, build, 1));
+  const link = { candidateId: "pack:animal-speech", disambiguator: "gift" };
+  const save = { ability: "wis", dc: { kind: "sourceDC" }, anchor: "target", boundary: "end",
+    onSuccess: "endRecipient", onFailure: "continue" } as const;
+  const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey: "pack:whisper", importRevision: "one",
+    preset: { ...ward, sources: [link], saves: [save] },
+    metadata: { sourceBindings: [{ ...link, kind: "spell", id: spell.id }, { ...link, disambiguator: "other", kind: "spell", id: spell.id }] },
+  }));
+  await send("put", `/effects/${presetId}/preferences/${pc}${scope}`,
+    { choice: { pinned: true, variantKey: "area" } }, player.token).expect(204);
+  const client = await start();
+  const before = await sheet();
+  expect(before.calculated.pools).toContainEqual(expect.objectContaining({ id: "slot:1", current: 4 }));
+  const command = { type: "preset", source: 0, presetId, revision: 1, variantKey: "area",
+    overrides: { concentration: false }, targets: [targets[1],
+      { instanceId: 2, overrides: { saves: [{ ...save, ability: "dex" }] } }] } satisfies ApplicationIntent;
+  await client.send(effect(command));
+  const app = (await stored()).effects!.applications[0];
+  expect(app.snapshot).toMatchObject({ concentration: false, sources: [], conditions: [], saves: [{ dc: 17 }] });
+  expect(app.recipients[1].overrides.saves).toMatchObject([{ ability: "dex", dc: { kind: "fixed", value: 17 } }]);
+  expect(JSON.stringify((await journal()).at(-1)!.appliedEvents)).not.toMatch(/pinned|sourceBindings|pack:|Forest Gnome|spellSources|matchedSources/);
+  const hidden = (value: boolean) => send("put", `/pc-options/${gift.id}/visibility`, { hidden: value }).expect(200);
+  await hidden(true);
+  expect((await sheet()).calculated.spells[0].prepared).toBe(true);
+  await refuse(client, command);
+  await hidden(false);
+  await send("put", `/spells/${spell.id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
+  await refuse(client, command);
+  const manual = { type: "apply", source: 0, targets, preset: { name: "Whisper" } } satisfies ApplicationIntent;
+  await refuse(client, { ...manual, preset: { ...manual.preset, sources: [link] } });
+  await refuse(client, { ...manual, overrides: { saves: [save] } });
+  await client.send(effect(manual));
+  const latest = (await stored()).effects!.applications;
+  expect(latest[0]).toEqual(app);
+  expect(latest[1].snapshot).toMatchObject({ name: "Whisper", sources: [], conditions: [], saves: [] });
+  const after = await sheet();
+  expect(after.play).toEqual(before.play);
+  expect(after.calculated.pools).toEqual(before.calculated.pools);
+  await send("put", `/spells/${spell.id}/visibility${scope}`, { scope: "campaign", hidden: false }).expect(200);
+  await client.send(effect(command));
+  await assign(guard, [player.user.id]);
+  await assign(pc, []);
+  await refuse(client, command);
+});
+
+test("Private links stay out of shared replay and invalid variants or recipients cannot apply partially", async () => {
+  const { send, scope, createItem, host, start, stored, refuse } = await table();
+  const item = await createItem("Unseen relic");
+  const secret = "Secret relic rules";
+  const preset = { name: "Mark", description: secret, reference: secret,
+    sources: [{ candidateId: `local:item:${item.id}`, reference: secret }],
+    variants: [{ key: "glow", name: "Glow", rules: { reference: secret, conditions: [{ name: "blinded" }] } },
+      { key: "drain", name: "Drain", rules: { conditions: [{ name: "exhaustion" }] } },
+      { key: "absent", name: "Absent", rules: { duration: { kind: "nextTurn", anchor: { instanceId: 99 }, boundary: "end" } } }],
+  } satisfies EffectPreset;
+  const { id } = (await send("post", "/effects" + scope, preset).expect(201)).body as LibraryEffect;
+  const client = await start();
+  const command = { type: "preset", source: "environment", presetId: id, revision: 2, variantKey: "glow", targets } satisfies ApplicationIntent;
+  await refuse(client, { ...command, revision: 1 });
+  await send("put", `/effects/${id}/share${scope}`, { revision: 1, shared: true }).expect(200);
+  await send("put", `/items/${item.id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
+  for (const variantKey of ["missing", "drain", "absent"]) await refuse(host, { ...command, variantKey });
+  await refuse(client, { ...command, preset });
+  await refuse(client, { ...command, targets: [...targets, targets[0]] });
+  await refuse(client, { ...command, targets: [...targets, { instanceId: 99 }] });
+  await refuse(client, { ...command, targets: [targets[0], { instanceId: 1, overrides: { suppress: ["prone"] } }] });
+  await client.send(effect(command));
+  await host.send(effect(command));
+  const saved = await stored();
+  await client.waitForVersion(saved.version);
+  expect(saved.effects).toEqual(client.state.effects);
+  expect(saved.effects!.applications).toHaveLength(2);
+  for (const app of saved.effects!.applications) {
+    expect(app.snapshot).toMatchObject({ name: "Mark", conditions: [{ name: "blinded" }], sources: [] });
+    expect(JSON.stringify(app)).not.toMatch(/Secret relic|local:item|description|reference|drain/);
+  }
+});
