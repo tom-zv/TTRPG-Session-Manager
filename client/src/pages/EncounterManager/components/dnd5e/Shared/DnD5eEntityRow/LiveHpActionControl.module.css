@@ -9,6 +9,7 @@
   background: color-mix(in srgb, var(--bg-secondary) 88%, var(--bg-deep) 12%); */
 }
 
+.inlineAmount,
 .hpAmountWrapper {
   display: inline-flex;
   align-items: center;
@@ -28,12 +29,36 @@
   text-align: center;
 }
 
-.hpAmountHint {
+.inlineAmount {
+  position: relative;
+}
+
+.inlineAmount input {
+  max-width: 10rem;
+}
+
+.preview {
   font-size: var(--fs-xs);
   font-weight: 700;
-  color: var(--text-tertiary);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.inlineAmount .preview {
+  display: none;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  background: var(--surface-popover);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 2px 4px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.inlineAmount:focus-within .preview {
+  display: block;
 }
 
 .hpAmountInput:focus-visible,
@@ -66,7 +91,7 @@
   min-width: 1.95rem;
 }
 
-.hpActionButton:hover:not(:disabled) {
+.hpActionButton:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--text-primary);
   border-color: var(--border-color);
 }
@@ -75,7 +100,7 @@
   color: rgba(var(--danger-rgb), 0.75);
 }
 
-.damageButton:hover:not(:disabled) {
+.damageButton:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--danger);
   border-color: var(--danger);
   background: rgba(var(--danger-rgb), 0.14);
@@ -85,13 +110,13 @@
   color: color-mix(in srgb, var(--success) 75%, var(--text-secondary) 25%);
 }
 
-.healButton:hover:not(:disabled) {
+.healButton:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--success);
   border-color: var(--success);
   background: rgba(var(--success-rgb), 0.12);
 }
 
-.hpActionButton:disabled {
+.hpActionButton:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -121,10 +146,6 @@
 }
 
 @media (min-width: 901px) {
-  [data-compact-row] .hpAmountHint {
-    display: none;
-  }
-
   [data-compact-row] .hpActionButton {
     padding: 0;
     min-width: 30px;

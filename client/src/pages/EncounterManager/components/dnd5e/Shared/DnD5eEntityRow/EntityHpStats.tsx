@@ -1,7 +1,9 @@
-import React from "react";
+import React, { useState } from "react";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { getHpStatus, HP_STATUS_LABEL, type HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { EditableField } from "src/components/FormControls/index.js";
+import { AmountField } from "../AmountField.js";
+import { parseAmount } from "../amount.js";
 import styles from "./DnD5eEntityRow.module.css";
 
 type EntityHpStatsProps = {
@@ -16,7 +18,7 @@ type EntityHpStatsProps = {
   onMaxHpChange: (value: number) => void;
   onCurrentHpChange: (value: number) => void;
   tempEditScope?: string;
-  onTempHpChange?: (value: number) => void;
+  onTempHpChange?: (value: number, input: string) => void;
 };
 
 export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
@@ -123,21 +125,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
         <div className={`${styles.statItem} ${styles.statItemTempHp}`}>
           <span className={styles.statLabel}>Temp</span>
           {editTempHp ? (
-            <EditableField
-              key={tempEditScope}
-              aria-label="Temporary HP"
-              type="number"
-              wholeNumber
-              value={entity.tempHp}
-              onChange={editTempHp}
-              min={0}
-              max={2_147_483_647}
-              activateOn="click"
-              className={styles.statValue}
-              displayClassName={styles.inlineNumberDisplay}
-              inputClassName={styles.inlineNumberInput}
-              compact
-            />
+            <TempHpField key={tempEditScope} value={entity.tempHp} onChange={editTempHp} />
           ) : <span className={styles.statValue}>{entity.tempHp}</span>}
         </div>
       )}
@@ -149,3 +137,43 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
     </div>
   );
 };
+
+function TempHpField({ value, onChange }: { value: number; onChange: (hp: number, input: string) => void }) {
+  const [input, setInput] = useState<string>();
+  if (input === undefined) {
+    return (
+      <button type="button" className={`${styles.statValue} ${styles.inlineNumberDisplay}`}
+        aria-label={`Temporary HP: ${value}`} onClick={() => setInput(String(value))}
+        onKeyDown={event => {
+          if (event.key === "Enter" && event.repeat) event.preventDefault();
+        }}>
+        {value}
+      </button>
+    );
+  }
+
+  const amount = parseAmount(input, true);
+  function commit() {
+    setInput(undefined);
+    if (amount !== null && input !== undefined) onChange(amount, input);
+  }
+
+  return (
+    <AmountField inline aria-label="Temporary HP" className={styles.inlineNumberInput}
+      value={input} amount={amount} ref={focusAmount}
+      onChange={event => setInput(event.target.value)}
+      onBlur={commit}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || (event.key !== "Escape" && event.key !== "Enter")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") setInput(undefined);
+        else if (!event.repeat && amount !== null) commit();
+      }} />
+  );
+}
+
+function focusAmount(input: HTMLInputElement | null) {
+  input?.focus();
+  input?.select();
+}

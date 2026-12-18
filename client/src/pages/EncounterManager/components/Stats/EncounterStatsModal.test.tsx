@@ -136,21 +136,26 @@ test("GM auto-source follows the turn, leaves automatic self-damage unattributed
   expect(lastCommand()).toEqual({ type: "damage", values: { targetId: 1, amount: 5, source: { kind: "combatant", instanceId: 0 } } });
   await user.click(damage("Aria"));
   expect(lastCommand()).toEqual({ type: "damage", values: { targetId: 0, amount: 5, source: { kind: "unknown" } } });
+  const ariaAmount = within(screen.getByRole("group", { name: "Quick HP actions for Aria" })).getByLabelText("HP amount");
+  fireEvent.change(ariaAmount, { target: { value: "5" } });
   await user.click(screen.getByRole("button", { name: "Heal Aria" }));
   expect(lastCommand()).toEqual({ type: "heal", values: { targetId: 0, amount: 5, source: { kind: "combatant", instanceId: 0 } } });
 
   await user.click(await actingAs(/Acting as: Aria/));
   await user.click(screen.getByRole("button", { name: "Aria" }));
+  fireEvent.change(ariaAmount, { target: { value: "5" } });
   await user.click(damage("Aria"));
   expect(lastCommand()).toMatchObject({ values: { source: { kind: "combatant", instanceId: 0 } } });
 
   await user.click(await actingAs(/Acting as: Aria/));
   await user.click(screen.getByRole("button", { name: "Environment / Hazard" }));
+  fireEvent.change(ariaAmount, { target: { value: "5" } });
   await user.click(damage("Aria"));
   expect(lastCommand()).toMatchObject({ values: { source: { kind: "environment" } } });
 
   broadcast(1, { type: "nextTurn", values: {} });
   await actingAs(/Acting as: Goblin \(Turn\)/);
+  fireEvent.change(ariaAmount, { target: { value: "5" } });
   await user.click(damage("Aria"));
   expect(lastCommand()).toMatchObject({ values: { source: { kind: "combatant", instanceId: 1 } } });
 
@@ -189,6 +194,7 @@ test("HP controls reject fractions before sending and accept whole damage, heali
   fireEvent.change(amount, { target: { value: "3" } });
   await user.click(damage("Goblin"));
   expect(lastCommand()).toMatchObject({ type: "damage", values: { amount: 3 } });
+  fireEvent.change(amount, { target: { value: "3" } });
   await user.click(quick.getByRole("button", { name: "Heal Goblin" }));
   expect(lastCommand()).toMatchObject({ type: "heal", values: { amount: 3 } });
 

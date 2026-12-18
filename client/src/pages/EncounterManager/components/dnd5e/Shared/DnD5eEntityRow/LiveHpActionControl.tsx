@@ -1,66 +1,44 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useState } from "react";
 import { GiCrocSword, GiHealthIncrease } from "react-icons/gi";
+import { parseAmount } from "../amount.js";
+import { AmountField } from "../AmountField.js";
 import styles from "./LiveHpActionControl.module.css";
 
 type LiveHpActionControlProps = {
   entityName: string;
   disabled: boolean;
-  onDamage: (amount: number) => void;
-  onHeal: (amount: number) => void;
-};
+} & ({
+  onTarget: (action: "damage" | "heal", input: string, accepted: () => void) => void;
+} | {
+  onDamage: (amount: number) => Promise<boolean>;
+  onHeal: (amount: number) => Promise<boolean>;
+});
 
-export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = ({
-  entityName,
-  disabled,
-  onDamage,
-  onHeal,
-}) => {
-  const [amountValue, setAmountValue] = useState("5");
+export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => {
+  const { entityName, disabled } = props;
+  const [input, setInput] = useState("5");
+  const [pending, setPending] = useState(false);
+  const amount = parseAmount(input);
+  const isActionDisabled = disabled || pending || amount === null;
 
-  const parsedAmount = useMemo(() => {
-    const value = Number(amountValue);
-    if (!Number.isInteger(value) || value <= 0 || value > 2_147_483_647) {
-      return null;
-    }
+  // Keep the opener focusable after the target bar clears a successful amount.
+  const keepFocus = "onTarget" in props && !disabled && !input;
 
-    return value;
-  }, [amountValue]);
-
-  const isActionDisabled = disabled || parsedAmount === null;
-
-  const handleDamage = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    if (parsedAmount === null || disabled) {
+  async function apply(action: "damage" | "heal") {
+    if (isActionDisabled) return;
+    const clear = () => setInput("");
+    if ("onTarget" in props) {
+      props.onTarget(action, input, clear);
       return;
     }
-
-    onDamage(parsedAmount);
-  }, [disabled, onDamage, parsedAmount]);
-
-  const handleHeal = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    if (parsedAmount === null || disabled) {
-      return;
+    setPending(true);
+    try {
+      const send = action === "damage" ? props.onDamage : props.onHeal;
+      if (await send(amount)) clear();
+    } finally {
+      setPending(false);
     }
-
-    onHeal(parsedAmount);
-  }, [disabled, onHeal, parsedAmount]);
-
-  const handleAmountKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      e.currentTarget.blur();
-      return;
-    }
-    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (parsedAmount === null || disabled) return;
-      if (e.shiftKey) onHeal(parsedAmount);
-      else onDamage(parsedAmount);
-    }
-  }, [disabled, onDamage, onHeal, parsedAmount]);
+  }
 
   return (
     <div className={styles.hpQuickActions} role="group" aria-label={`Quick HP actions for ${entityName}`}
@@ -71,29 +49,27 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = ({
           event.stopPropagation();
         }
       }}>
-      <div className={styles.hpAmountWrapper}>
-        <input
-          className={styles.hpAmountInput}
-          type="number"
-          min={1}
-          max={2_147_483_647}
-          step={1}
-          value={amountValue}
-          onClick={(e) => e.stopPropagation()}
-          onChange={(e) => setAmountValue(e.target.value)}
-          onKeyDown={handleAmountKeyDown}
-          aria-label="HP amount"
-          aria-invalid={parsedAmount === null || undefined}
-          title={parsedAmount === null ? "Enter a positive whole HP amount" : "HP amount — Enter to damage, Shift+Enter to heal"}
-        />
-        <span className={styles.hpAmountHint}>HP</span>
-      </div>
+      <AmountField inline amount={amount} value={input} className={styles.hpAmountInput}
+        aria-label="HP amount" readOnly={pending} placeholder="HP"
+        title="Enter to damage, Shift+Enter to heal. Use +, -, * or /."
+        onFocus={event => event.currentTarget.select()}
+        onClick={event => event.stopPropagation()}
+        onChange={event => setInput(event.target.value)}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key !== "Escape" && event.key !== "Enter") return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === "Escape") event.currentTarget.blur();
+          else void apply(event.shiftKey ? "heal" : "damage");
+        }} />
       <div className={styles.hpActionButtons}>
         <button
           type="button"
           className={`${styles.hpActionButton} ${styles.damageButton}`}
-          onClick={handleDamage}
-          disabled={isActionDisabled}
+          onClick={event => { event.stopPropagation(); void apply("damage"); }}
+          disabled={isActionDisabled && !keepFocus}
+          aria-disabled={keepFocus || undefined}
           title={`Deal damage to ${entityName}`}
           aria-label={`Deal damage to ${entityName}`}
         >
@@ -102,8 +78,9 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = ({
         <button
           type="button"
           className={`${styles.hpActionButton} ${styles.healButton}`}
-          onClick={handleHeal}
-          disabled={isActionDisabled}
+          onClick={event => { event.stopPropagation(); void apply("heal"); }}
+          disabled={isActionDisabled && !keepFocus}
+          aria-disabled={keepFocus || undefined}
           title={`Heal ${entityName}`}
           aria-label={`Heal ${entityName}`}
         >

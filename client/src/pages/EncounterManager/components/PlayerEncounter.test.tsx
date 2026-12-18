@@ -502,7 +502,7 @@ describe("player actions and history", () => {
 
       // Bram's initiative (20) and current HP (33) are editable; Cora's are plain text.
       fireEvent.keyDown(within(row("Bram")).getByRole("button", { name: "Current HP: 33" }), { key: "Enter" });
-      const input = await within(row("Bram")).findByRole("textbox");
+      const input = await within(row("Bram")).findByRole("textbox", { name: "Current HP" });
       fireEvent.change(input, { target: { value: "50" } });
       fireEvent.keyDown(input, { key: "Enter" });
       const hpChange = { type: "setCurrentHp", values: { targetId: 0, hp: 40 } } as const;
@@ -512,7 +512,7 @@ describe("player actions and history", () => {
       }));
       await waitFor(() => expect(within(row("Bram")).getAllByText("40")).toHaveLength(2));
       fireEvent.keyDown(within(row("Bram")).getByRole("button", { name: "20" }), { key: "Enter" });
-      const initiative = await within(row("Bram")).findByRole("textbox");
+      const initiative = await within(within(row("Bram")).getByLabelText("Initiative value")).findByRole("textbox");
       fireEvent.change(initiative, { target: { value: "18" } });
       fireEvent.keyDown(initiative, { key: "Enter" });
       expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "setInitiative", values: { targetId: 0, initiative: 18 } }]);

@@ -47,9 +47,10 @@ export const EntityRowLiveActions: React.FC<EntityRowLiveActionsProps> = ({
 
   const handleQuickDamage = useCallback(
     (amount: number) => {
-      if (!canAdjustHp) return;
-      void actions.hp.damage(guardSelfDamage ? { kind: "unknown" } : actionSource, entity.instanceId, amount).then((applied) => {
+      if (!canAdjustHp) return Promise.resolve(false);
+      return actions.hp.damage(guardSelfDamage ? { kind: "unknown" } : actionSource, entity.instanceId, amount).then((applied) => {
         if (applied && concealed) setFeedback(`Dealt ${amount} damage to ${entityName}.`);
+        return applied;
       });
     },
     [actions.hp, canAdjustHp, concealed, entity.instanceId, entityName, actionSource, guardSelfDamage]
@@ -57,9 +58,10 @@ export const EntityRowLiveActions: React.FC<EntityRowLiveActionsProps> = ({
 
   const handleQuickHeal = useCallback(
     (amount: number) => {
-      if (!canAdjustHp) return;
-      void actions.hp.heal(actionSource, entity.instanceId, amount).then((applied) => {
+      if (!canAdjustHp) return Promise.resolve(false);
+      return actions.hp.heal(actionSource, entity.instanceId, amount).then((applied) => {
         if (applied && concealed) setFeedback(`Healed ${entityName} by ${amount}.`);
+        return applied;
       });
     },
     [actions.hp, canAdjustHp, concealed, entity.instanceId, entityName, actionSource]

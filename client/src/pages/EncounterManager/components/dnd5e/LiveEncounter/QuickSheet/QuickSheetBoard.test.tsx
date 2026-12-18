@@ -175,13 +175,13 @@ describe("encounter quick sheet", () => {
     expect(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use (pip 1)" })).toBeInTheDocument();
     await waitFor(() => expect(sheet.getByRole("heading", { name: "Neris Voss", level: 2 })).toHaveFocus());
     // The board stays mounted underneath.
-    expect(within(row("Goblin")).getByLabelText("HP amount")).toHaveValue(7);
+    expect(within(row("Goblin")).getByLabelText("HP amount")).toHaveValue("7");
     expect(page().getByText("Current turn: Goblin")).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
     expect(mySheet()).toHaveFocus();
-    expect(within(row("Goblin")).getByLabelText("HP amount")).toHaveValue(7);
+    expect(within(row("Goblin")).getByLabelText("HP amount")).toHaveValue("7");
     expect(page().getByRole("button", { name: "Acting as: Ember" })).toBeInTheDocument();
     expect(row("Goblin")).toHaveAttribute("aria-pressed", "true");
     expect(socket().emitsOf("encounter:join")).toHaveLength(joins);

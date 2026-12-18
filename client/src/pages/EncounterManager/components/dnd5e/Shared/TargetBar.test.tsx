@@ -113,7 +113,7 @@ test("cancel and apply restore the original three picks and focus, guarding only
   expect(button("Select group Scouts")).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("checkbox", { name: "Select Seren" })).toHaveAttribute("aria-checked", "false");
   await user.click(open);
-  expect(amount()).toHaveValue(null);
+  expect(amount()).toHaveValue("");
   expect(screen.getByRole("checkbox", { name: "Target tile Lookout 8" })).toHaveAttribute("aria-checked", "true");
   await user.click(button("Cancel"));
   await user.keyboard("{Escape}");
@@ -173,14 +173,14 @@ test("a zero temp edit requires review after a live change and preserves the amo
   await user.click(button("Use current board"));
   await user.click(button("Apply"));
   await screen.findByText(/Review before retrying/);
-  expect(amount()).toHaveValue(0);
+  expect(amount()).toHaveValue("0");
   expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [
     { type: "setTempHp", values: { targetId: 0, tempHp: 0, source: { kind: "unknown" } } },
   ] });
   expect(button("Apply")).toBeDisabled();
   act(() => socket().serverDisconnect());
   act(() => socket().serverConnect());
-  expect(await screen.findByLabelText("Target amount")).toHaveValue(0);
+  expect(await screen.findByLabelText("Target amount")).toHaveValue("0");
   expect(requests()).toHaveLength(1);
 });
 
@@ -194,7 +194,7 @@ test("an inline clear started before another temp grant cannot overwrite it", as
   expect(input).toHaveFocus();
   await user.keyboard("{Enter}");
   await screen.findByText(/Board changed/);
-  expect(amount()).toHaveValue(0);
+  expect(amount()).toHaveValue("0");
   expect(requests()).toHaveLength(0);
 });
 
@@ -232,8 +232,13 @@ test("holding Enter through acknowledgement and row focus return sends only one 
   expect(request()).toMatchObject({ requestedEvents: [4, 7, 8].map(targetId =>
     ({ type: "damage", values: { targetId, amount: 5 } })) });
   expect(launch).toHaveFocus();
+  const field = within(screen.getByRole("group", { name: "Quick HP actions for Lookout 4" })).getByLabelText("HP amount");
+  expect(field).toHaveValue("");
+  field.focus();
+  await user.keyboard("3");
   await user.keyboard("{Enter>2/}");
   expect(amount()).toHaveFocus();
+  expect(amount()).toHaveValue("3");
   expect(requests()).toHaveLength(1);
   await user.keyboard("{Enter}");
   expect(requests()).toHaveLength(2);
@@ -262,7 +267,7 @@ test("a GM editing temp HP after combat keeps the opening version through blur a
   await user.tab();
   expect(requests()).toHaveLength(0);
   await screen.findByText(/Board changed/);
-  expect(amount()).toHaveValue(0);
+  expect(amount()).toHaveValue("0");
   await user.click(button("Use current board"));
   await user.click(button("Apply"));
   expect(request()).toMatchObject({ baseVersion: 2, requestedEvents: [
@@ -278,7 +283,7 @@ test.each([false, true])("losing a unique template preserves the draft and check
   if (targeted) await user.selectOptions(screen.getByLabelText("Add recipient"), "Seren");
   deliver(1, { type: "removeEntity", values: { instanceId: 0 } });
   await screen.findByLabelText(/group Scouts/);
-  expect(amount()).toHaveValue(3);
+  expect(amount()).toHaveValue("3");
   expect(button("Target group Scouts")).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByText(/No longer eligible: #0/) !== null).toBe(targeted);
   expect(screen.getByRole("button", { name: "Apply" })).toHaveProperty("disabled", targeted);
@@ -304,7 +309,7 @@ test.each([
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: label }));
   await user.click(button("Select group Scouts"));
   await user.click(button("Damage"));
-  await user.keyboard("3");
+  await user.keyboard("7/2");
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
   await user.click(button("Apply"));
   await screen.findByText(/Review before retrying/);
@@ -314,7 +319,7 @@ test.each([
     snapshot.turnGeneration = 12;
   }
   act(() => socket().serverConnect());
-  await screen.findByLabelText("Target amount");
+  expect(await screen.findByLabelText("Target amount")).toHaveValue("7/2");
   if (change === "manual") {
     await user.click(acting());
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 7" }));
@@ -342,4 +347,55 @@ test("a changed phase on rejoin discards the previous selection and damage draft
   expect(screen.queryByLabelText("Board selection")).toBeNull();
   expect(screen.queryByLabelText("Select group Scouts")).toBeNull();
   expect(requests()).toHaveLength(0);
+});
+
+test("typing over the first five sends three once, then a refused heal retains the expression", async () => {
+  const user = await board();
+  const field = screen.getAllByLabelText("HP amount")[0];
+  field.focus();
+  await user.keyboard("3");
+  expect(field).toHaveValue("3");
+  expect(screen.getByText("= 3")).toBeVisible();
+  await user.keyboard("{Enter>3/}");
+  expect(requests()).toHaveLength(1);
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "damage", values: { amount: 3 } }] });
+  expect(field).toHaveValue("");
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  await user.keyboard("8/2{Shift>}{Enter}{/Shift}");
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "heal", values: { amount: 4 } }] });
+  expect(field).toHaveValue("8/2");
+});
+
+test("a row expression reaches two targets once and invalid edits cannot send", async () => {
+  const user = await board();
+  await user.click(button("Select group Scouts"));
+  const field = within(screen.getByRole("group", { name: "Quick HP actions for Lookout 4" })).getByLabelText("HP amount");
+  field.focus();
+  await user.keyboard("(14+9)/2{Enter}");
+  expect(amount()).toHaveValue("(14+9)/2");
+  await user.click(button("Remove Lookout 8 from targets"));
+  for (const invalid of ["1+", "1-2", "1/0", "2147483648"]) {
+    await user.clear(amount());
+    await user.keyboard(invalid + "{Enter}");
+    expect(button("Apply")).toBeDisabled();
+    expect(requests()).toHaveLength(0);
+  }
+  await user.clear(amount());
+  await user.keyboard("(14+9)/2");
+  expect(within(screen.getByRole("form", { name: "Action targets" })).getByText("= 11")).toBeVisible();
+  await user.keyboard("{Enter}");
+  expect(requests()).toHaveLength(1);
+  expect(request()).toMatchObject({ requestedEvents: [4, 7].map(targetId =>
+    ({ type: "damage", values: { targetId, amount: 11 } })) });
+  expect(field).toHaveValue("");
+});
+
+test("a refused inline temp expression survives for versioned review", async () => {
+  const user = await board();
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  await user.click(screen.getAllByRole("button", { name: "Temporary HP: 0" })[0]);
+  await user.keyboard("9/2{Enter}");
+  await screen.findByText(/Review before retrying/);
+  expect(amount()).toHaveValue("9/2");
+  expect(request()).toMatchObject({ baseVersion: 0, requestedEvents: [{ type: "setTempHp", values: { tempHp: 4 } }] });
 });

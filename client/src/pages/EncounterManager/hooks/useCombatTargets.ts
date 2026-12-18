@@ -10,6 +10,7 @@ type Draft = Selection & {
   action: Action;
   version: number;
   input: string;
+  onAccepted?: () => void;
   roller?: number;
   pending?: boolean;
   failed?: boolean;
@@ -75,11 +76,11 @@ export function useCombatTargets({ scope, phase, members, version, actions, acti
     }
   };
 
-  function begin(action: Action, rowId?: number, amount?: number, openingVersion = version) {
+  function begin(action: Action, rowId?: number, input = "", openingVersion = version, onAccepted?: () => void) {
     if (draft || (rowId !== undefined && !eligible.has(rowId))) return;
     const initial = rowId !== undefined && !selected.includes(rowId) ? [rowId] : selected;
     trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setDraft({ action, input: String(amount ?? ""), roller: initial[0], version: openingVersion, ids: initial, anchor: rowId ?? initial.at(-1) });
+    setDraft({ action, input, onAccepted, roller: initial[0], version: openingVersion, ids: initial, anchor: rowId ?? initial.at(-1) });
   }
 
   // A late acknowledgement must never close a newer draft on another board.
@@ -88,17 +89,18 @@ export function useCombatTargets({ scope, phase, members, version, actions, acti
     const pending = { ...draft, pending: true };
     setDraft(pending);
     const applied = await send(ids, draft.version);
+    if (applied) draft.onAccepted?.();
     setDraft(value => value !== pending ? value : applied ? undefined : { ...draft, failed: true });
   }
 
-  function editTempHp(id: number, tempHp: number, openingVersion: number) {
+  function editTempHp(id: number, tempHp: number, openingVersion: number, input: string) {
     if (!actions || draft || !eligible.has(id)) return;
     if (selected.length) {
-      begin("setTempHp", id, tempHp, openingVersion);
+      begin("setTempHp", id, input, openingVersion);
       return;
     }
     // Preserve the inline single-edit shortcut, but reopen a rejected edit for review.
-    const pending: Draft = { action: "setTempHp", input: String(tempHp), version: openingVersion, ids: [id], pending: true };
+    const pending: Draft = { action: "setTempHp", input, version: openingVersion, ids: [id], pending: true };
     setDraft(pending);
     void actions.hp.applyBatch([id], { type: "setTempHp", actionSource, tempHp, expectedVersion: openingVersion })
       .then(applied => setDraft(value => value !== pending ? value : applied ? undefined :

@@ -116,9 +116,9 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   }, [actions.hp, entity.instanceId]);
 
   const tempVersion = useRef(tempEditor?.version);
-  const handleTempHpChange = useCallback((value: number) => {
+  const handleTempHpChange = useCallback((value: number, input: string) => {
     if (canMutate) {
-      if (tempVersion.current !== undefined) tempEditor?.editTempHp(entity.instanceId, value, tempVersion.current);
+      if (tempVersion.current !== undefined) tempEditor?.editTempHp(entity.instanceId, value, tempVersion.current, input);
       return;
     }
     actions.hp.setTempHp(actionSource, entity.instanceId, value);
@@ -281,8 +281,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
         {isLive && !readOnly && (targets && targets.selected.length ? (
           <div className={styles.entityActionsPrimary}>
             <LiveHpActionControl entityName={entityName} disabled={!canAdjustHp}
-              onDamage={amount => targets.begin("damage", entity.instanceId, amount)}
-              onHeal={amount => targets.begin("heal", entity.instanceId, amount)} />
+              onTarget={(action, input, accepted) => targets.begin(action, entity.instanceId, input, targets.version, accepted)} />
             {offerBurial && <button type="button" className={`${styles.actionButton} ${styles.buryButton}`}
               aria-label={`Move ${entityName} to the grave`} title={`Move ${entityName} to the grave`}
               onClick={() => actions.combat.moveToGrave(entity.instanceId)}>

@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
+import { AmountField } from "./AmountField.js";
+import { parseAmount } from "./amount.js";
 import styles from "./TargetBar.module.css";
 
 const label = (member: DnD5eEntity) => member.privateLabel || member.displayName || member.name;
@@ -84,9 +86,8 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
   if (!draft || !actions) return null;
   const { input, roller } = draft;
   const hp = action === "damage" || action === "heal" || action === "setTempHp";
-  const amount = Number(input);
-  const invalidAmount = hp && (!input.trim() || !Number.isInteger(amount) || amount < (action === "setTempHp" ? 0 : 1)
-    || amount > 2_147_483_647);
+  const parsed = hp ? parseAmount(input, action === "setTempHp") : null;
+  const invalidAmount = hp && parsed === null;
   const stale = action !== "damage" && action !== "heal" && draft.version !== targets.version;
   const review = stale || draft.failed || missing.length > 0;
   const limit = action === "hide" || action === "reveal" ? 100 : 500;
@@ -99,6 +100,7 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
     <form className={`${styles.bar} ${styles.draft}`} aria-label="Action targets" onKeyDown={preventRepeatedEnter} onSubmit={event => {
       event.preventDefault();
       if (invalid) return;
+      const amount = parsed ?? 0;
       void targets.submit((memberIds, expectedVersion) => {
         switch (action) {
           case "damage": return actions.hp.applyBatch(memberIds, { type: action, actionSource, amount, guardedDamageTargetId });
@@ -113,9 +115,9 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
       });
     }}>
       <strong aria-live="polite">{titles[action]} · {ids.length} targets</strong>
-      {hp && <input aria-label="Target amount" ref={field} type="number" min={action === "setTempHp" ? 0 : 1}
-        max={2_147_483_647} placeholder="Amount" value={input} onChange={event => targets.edit({ input: event.target.value })}
-        disabled={draft.pending} aria-invalid={!!input && invalidAmount} />}
+      {hp && <AmountField aria-label="Target amount" ref={field} amount={parsed}
+        placeholder="Amount" value={input} onChange={event => targets.edit({ input: event.target.value })}
+        disabled={draft.pending} />}
       {action === "group" && <>
         <input aria-label="Group name" ref={field} placeholder="Group name" value={input} maxLength={PC_LIMITS.label}
           onChange={event => targets.edit({ input: event.target.value })} disabled={draft.pending} />
