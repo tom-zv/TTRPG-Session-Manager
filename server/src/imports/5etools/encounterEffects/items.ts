@@ -30,7 +30,7 @@ function cast(rules: EffectRules, item: ItemDecision): EffectRules {
     ...rules,
     ...(dc && rules.saves && { saves: rules.saves.map(save => save.dc.kind === "sourceDC"
       ? { ...save, dc: { kind: "fixed" as const, value: dc } } : save) }),
-    ...(item.name === "Cube of Summoning" && { concentration: false }),
+    ...(item.noConcentration && { concentration: false }),
   };
 }
 
@@ -70,9 +70,12 @@ export const buildPack: BuildPack = () => {
       }
       if (!spell.rules) throw new Error("Missing spell rules for " + label);
       const effectKey = key + "-" + spellKey;
-      const variants = (spell.modes ?? []).filter(mode => !mode.name.startsWith("Slot ")).map(({ name, rules }) => ({
-        name, key: keyOf(name), rules: cast(rules, item),
-      }));
+      // These items cast at a prescribed level. Upcast options from the
+      // general spell are unavailable, as are any explicitly restricted modes.
+      const allowed = item.spellModes?.[label];
+      const variants = (spell.modes ?? [])
+        .filter(mode => allowed ? allowed.includes(mode.name) : !mode.name.startsWith("Slot "))
+        .map(({ name, rules }) => ({ name, key: keyOf(name), rules: cast(rules, item) }));
       const description = [item.guidance, item.dc && "Save DC " + item.dc].filter(Boolean).join(" ");
       presets.set(effectKey, { name: item.name + " — " + spell.name, category: "Item",
         ...cast(spell.rules, item), ...(description && { description }), ...(variants.length && { variants }) });

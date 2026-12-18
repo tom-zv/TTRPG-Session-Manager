@@ -9,6 +9,8 @@ export interface ItemDecision {
   tracks?: { name: string; rules: EffectRules }[];
   spells?: string[];
   dc?: number;
+  noConcentration?: boolean;
+  spellModes?: Record<string, string[]>;
   guidance?: string;
   excluded?: string;
   // Nested paths are relative to the family or the specific. A mapped
@@ -293,7 +295,7 @@ export const itemDecisions: ItemDecision[] = [
   ] },
   { name: "Cloak of Elvenkind", excluded: passive },
   { name: "Cloak of Invisibility", tracks: [
-    track("Hood raised", minutes(60), "End when hood lowers. Check remaining allowance.", { conditions: conditions("invisible") }),
+    track("Hood raised", minutes(60), "End on lowering hood or removing cloak.", { conditions: conditions("invisible") }),
   ] },
   { name: "Cloak of Many Fashions", excluded: passive },
   { name: "Cloak of Protection", excluded: passive },
@@ -319,10 +321,10 @@ export const itemDecisions: ItemDecision[] = [
     track("Suggestion", minutes(480), "DC 17 through sensor. End on completion, disruption or end of Scrying.", { conditions: conditions("charmed") }),
   ], spells: ["scrying"], dc: 17, guidance: "Allow telepathy through the active sensor." },
   { name: "Crystal Ball of True Seeing", tracks: [
-    track("Sensor sight", manual, "Use enhanced sight through sensor only while Scrying."),
+    track("Sensor sight", minutes(10), "Use enhanced sight through sensor only while Scrying."),
   ], spells: ["scrying"], dc: 17, guidance: "Use Truesight through the sensor." },
   { name: "Cube of Force", spells: ["leomund's tiny hut", "mage armor", "mordenkainen's private sanctum", "otiluke's resilient sphere", "shield", "wall of force"], dc: 17 },
-  { name: "Cube of Summoning", spells: ["summon aberration", "summon beast", "summon construct", "summon dragon", "summon elemental", "summon fey"], dc: 17, guidance: "Roll creature. Cast at level five without concentration." },
+  { name: "Cube of Summoning", noConcentration: true, spells: ["summon aberration", "summon beast", "summon construct", "summon dragon", "summon elemental", "summon fey"], dc: 17, guidance: "Roll creature. Cast at level five without concentration." },
   { name: "Cubic Gate", spells: ["gate", "plane shift"], sections: { "gate": ["gate"] }, skipped: ["plane shift"] },
   { name: "Daern's Instant Fortress", excluded: passive },
   { name: "Dagger of Venom", tracks: [
@@ -582,9 +584,13 @@ export const itemDecisions: ItemDecision[] = [
     track("Inscription", minutes(1440), "Remove when dispelled."),
   ] },
   { name: "Instrument of the Bards, Anstruth Harp", spells: ["cure wounds", "fly", "ice storm", "invisibility", "levitate", "protection from evil and good", "wall of thorns"] },
-  { name: "Instrument of the Bards, Canaith Mandolin", spells: ["cure wounds", "dispel magic", "fly", "invisibility", "levitate", "protection from energy", "protection from evil and good"] },
+  { name: "Instrument of the Bards, Canaith Mandolin",
+    spellModes: { "protection from energy": ["Lightning"] }, guidance: "Protection from Energy grants only Lightning resistance.",
+    spells: ["cure wounds", "dispel magic", "fly", "invisibility", "levitate", "protection from energy", "protection from evil and good"] },
   { name: "Instrument of the Bards, Cli Lyre", spells: ["fly", "invisibility", "levitate", "protection from evil and good", "stone shape", "wall of fire", "wind wall"] },
-  { name: "Instrument of the Bards, Doss Lute", spells: ["animal friendship", "fly", "invisibility", "levitate", "protection from energy", "protection from evil and good", "protection from poison"] },
+  { name: "Instrument of the Bards, Doss Lute",
+    spellModes: { "protection from energy": ["Fire"] }, guidance: "Protection from Energy grants only Fire resistance.",
+    spells: ["animal friendship", "fly", "invisibility", "levitate", "protection from energy", "protection from evil and good", "protection from poison"] },
   { name: "Instrument of the Bards, Fochlucan Bandore", spells: ["entangle", "faerie fire", "fly", "invisibility", "levitate", "protection from evil and good", "shillelagh", "speak with animals"] },
   { name: "Instrument of the Bards, Mac-Fuirmidh Cittern", spells: ["barkskin", "cure wounds", "fly", "fog cloud", "invisibility", "levitate", "protection from evil and good"] },
   { name: "Instrument of the Bards, Ollamh Harp", spells: ["confusion", "control weather", "fire storm", "fly", "invisibility", "levitate", "protection from evil and good"] },
@@ -612,8 +618,9 @@ export const itemDecisions: ItemDecision[] = [
     track("Failed escape", minutes(1440), "This creature automatically fails further attempts."),
   ] },
   { name: "Iron Flask", tracks: [
-    track("Captured", manual, "Record flask occupant until released."),
+    track("Captured", manual, "Record occupant until released. Prior prisoners have advantage against recapture."),
     track("Service", minutes(60), "On release track obedience and exceptions."),
+    track("Prior capture", manual, "Remember advantage on future saves against this flask."),
   ] },
   { name: "Jacinth", excluded: passive },
   { name: "Jade", excluded: passive },
@@ -719,12 +726,12 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Pig", excluded: mundane },
   { name: "Pipe of Smoke Monsters", excluded: passive },
   { name: "Pipes of Haunting", tracks: [
-    track("Immunity", minutes(1440), "After successful save mark immunity to this particular effect."),
     track("Fear", minutes(1), "Start immunity on success.", { conditions: conditions("frightened"), saves: repeat("wis", 15) }),
+    track("Immunity", minutes(1440), "After successful save mark immunity to this particular effect."),
   ] },
   { name: "Pipes of the Sewers", tracks: [
-    track("Immunity", minutes(1440), "After successful save mark immunity to this particular effect."),
     track("Control", manual, "Keep playing each round. Check range at swarm turn start. Beyond 30 feet switch to immunity."),
+    track("Immunity", minutes(1440), "After successful save mark immunity to this particular effect."),
   ] },
   { name: "Platinum", excluded: mundane },
   { name: "Platinum bracelet set with an emerald", excluded: mundane },
@@ -862,7 +869,7 @@ export const itemDecisions: ItemDecision[] = [
   ] },
   { name: "Quaal's Feather Token, Tree", excluded: immediate },
   { name: "Quaal's Feather Token, Whip", tracks: [
-    track("Whip", minutes(60), "Track attacks and grapple. End on dismissal or incapacitation."),
+    track("Whip", minutes(60), "Track attacks. End on dismissal, death or incapacitation."),
   ] },
   { name: "Quarterstaff of the Acrobat", excluded: passive, skipped: ["acrobatic assist (quarterstaff and 10-foot pole forms only)", "attack deflection (quarterstaff form only)", "ranged weapon (quarterstaff form only)"] },
   { name: "Quartz", excluded: passive },
@@ -1188,7 +1195,9 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Wand of Enemy Detection", tracks: [
     track("Detection", minutes(1), "Track nearest hostile direction while held."),
   ], skipped: ["regaining charges"] },
-  { name: "Wand of Fear", spells: ["command", "fear"], dc: 15, sections: { "spells": ["command", "fear"] }, skipped: ["regaining charges"] },
+  { name: "Wand of Fear", spellModes: { command: ["Flee", "Grovel"] },
+    guidance: "Use Flee or Grovel for Command and a 60-foot cone for Fear.",
+    spells: ["command", "fear"], dc: 15, sections: { "spells": ["command", "fear"] }, skipped: ["regaining charges"] },
   { name: "Wand of Fireballs", spells: ["fireball"], dc: 15, skipped: ["regaining charges"] },
   { name: "Wand of Lightning Bolts", spells: ["lightning bolt"], dc: 15, skipped: ["regaining charges"] },
   { name: "Wand of Magic Detection", spells: ["detect magic"] },
@@ -1207,7 +1216,7 @@ export const itemDecisions: ItemDecision[] = [
     track("Stun", next("source", "start"), "Affect wielder.", { conditions: conditions("stunned") }),
     track("Rain", minutes(1), "Light obscurement."),
     track("Butterflies", minutes(10), "Heavy obscurement."),
-    track("Enlarge", minutes(1), "Closest eligible target or wielder. Increase size.", { concentration: true }),
+    track("Enlarge", minutes(1), "Closest eligible target or wielder. Increase size as a spell effect."),
     track("Creature", minutes(60), "Remove at zero HP."),
     track("Grass", minutes(1), "Track overgrowth."),
     track("Shrink", minutes(1), "Reduce wielder only."),
@@ -1226,7 +1235,9 @@ export const itemDecisions: ItemDecision[] = [
     track("Shock Wave", minutes(1), "Only grounded failed savers.", { conditions: conditions("stunned"), saves: repeat("con", 20) }),
   ], spells: ["detect evil and good", "locate object"], sections: { "shock wave": ["Shock Wave"], "supernatural awareness": ["detect evil and good", "locate object"] }, skipped: ["destroying whelm", "hurl", "personality", "sentience"] },
   { name: "White Dragon Scale Mail", excluded: passive },
-  { name: "Wind Fan", spells: ["gust of wind"], dc: 13 },
+  { name: "Wind Fan", tracks: [
+    track("Repeat risk", manual, "Add 20% failure risk per reuse until dawn. Destroy fan on failure."),
+  ], spells: ["gust of wind"], dc: 13 },
   { name: "Winged Boots", tracks: [
     track("Flight", minutes(60), "Fly 30 feet. Descend at expiry."),
   ] },
@@ -1352,7 +1363,9 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Flame Tongue", origin: "magicvariant", bases: basesForDefender, tracks: [
     track("Ignition", manual, "End on command, dropping or stowing."),
   ] },
-  { name: "Frost Brand", origin: "magicvariant", bases: basesForFrostBrand, excluded: passive },
+  { name: "Frost Brand", origin: "magicvariant", bases: basesForFrostBrand, tracks: [
+    track("Extinguish", minutes(60), "Block another use of flame suppression."),
+  ] },
   { name: "Giant Slayer", origin: "magicvariant", bases: basesForDragonSlayer, tracks: [
     track("Knockdown", manual, "Clear on standing after failed Strength save.", { conditions: conditions("prone") }),
   ] },
