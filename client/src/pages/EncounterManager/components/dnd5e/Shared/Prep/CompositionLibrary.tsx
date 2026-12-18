@@ -475,7 +475,8 @@ function Rules({ base, overrides = {}, change }: {
       const kept = suppressed.filter(name => (delta.conditions ?? base.conditions)?.some(c => c.name === name));
       if (kept.length !== suppressed.length) next.suppress = kept;
     }
-    change(next);
+    // Returning to base removes the override before shared and target rules merge.
+    change(Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined)));
   }
   return <>
     <TrackingFields base={{ ...base, reference: base.reference ?? undefined }}

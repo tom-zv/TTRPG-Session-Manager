@@ -180,3 +180,28 @@ test("a saved HP roll whose formula is no longer supported needs a replacement b
   expect(await button("Save composition")).toBeEnabled();
   expect(create).not.toHaveBeenCalled();
 });
+
+test("returning to base tracking inherits the shared clock, concentration and suppressed conditions", async () => {
+  const user = userEvent.setup();
+  const writes: unknown[] = [];
+  const preset = { name: "Mist", concentration: true, duration: { kind: "nextTurn", anchor: "source", boundary: "end" } };
+  const effect = { type: "preset", presetId: 2, revision: 1, source: "manual", targets: [{ key: "a", overrides: { reference: null } }],
+    overrides: { duration: { kind: "manual" }, concentration: false, conditions: [{ name: "blinded" }], suppress: ["blinded"] } };
+  server.use(http.get(api, () => json([{ ...row, effects: [effect] }])),
+    http.get("/api/dnd5e/effects", () => json([{ id: 2, revision: 1, preset }])),
+    http.put(api + "/5", async ({ request }) => { writes.push(await request.json()); return json(row); }));
+  renderWithProviders(<CompositionLibrary {...props} close={vi.fn()} />);
+  await user.click(await button("Edit"));
+  await user.click(screen.getByText(/Tracking for/));
+  const target = within(screen.getByText(/Tracking for/).parentElement!);
+  await user.selectOptions(target.getByLabelText("Duration"), "Rounds");
+  await user.selectOptions(target.getByLabelText("Duration"), "Use base duration");
+  await user.selectOptions(target.getByLabelText("Concentration"), "true");
+  await user.selectOptions(target.getByLabelText("Concentration"), "Use base concentration");
+  await user.click(target.getByLabelText(/Override conditions/));
+  await user.click(target.getByLabelText(/Override conditions/));
+  expect(target.getByRole("button", { name: /Clear condition suppression.*blinded/ })).toBeVisible();
+  await user.click(await button("Save composition"));
+  await screen.findByText(/Saved Patrol/);
+  expect(writes).toEqual([{ revision: 4, patch: { effects: [effect] } }]);
+});
