@@ -2,30 +2,35 @@ import { useState } from "react";
 import type { EffectChoice, EffectChoiceInput, LibraryEffect } from "shared/DTO/effects/library.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { ItemViewer } from "src/pages/Compendium/api/query/itemKeys.js";
+import { EffectUnavailable } from "src/pages/Compendium/api/effectApi.js";
 import { useEffectChoice } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
 import styles from "./StatusPicker.module.css";
 
-type Props = { viewer: ItemViewer; entityId: number; effect: LibraryEffect };
+type Props = { confirmed: boolean; viewer: ItemViewer; entityId: number; effect: LibraryEffect };
 
-export function CustomizeEffects({ viewer, entityId, effect }: Props) {
+export function CustomizeEffects({ confirmed, viewer, entityId, effect }: Props) {
   const { read, write } = useEffectChoice(viewer, entityId, effect.id);
-  if (read.isError) return <p role="alert">Character defaults unavailable.
-    <button type="button" onClick={() => void read.refetch()}>Retry</button></p>;
-  if (!read.isFetchedAfterMount || !read.isSuccess || read.fetchStatus !== "idle") return <p>Checking defaults…</p>;
+  const [savedRevision, setSavedRevision] = useState(0);
+  const checking = !read.isFetchedAfterMount || read.fetchStatus !== "idle";
   return <>
-    <Defaults key={JSON.stringify([effect, read.data])} effect={effect} saved={read.data}
-      pending={write.isPending} save={write.mutate} edited={write.reset} />
-    {write.isSuccess && <p role="status">Character preferences saved.</p>}
-    {write.isError && <p role="alert">{write.error.message}</p>}
+    {confirmed && (read.isError ? <p role="alert">Character defaults unavailable.
+      <button type="button" onClick={() => void read.refetch()}>Retry</button></p> : checking && <p>Checking defaults…</p>)}
+    {read.data !== undefined && !(read.error instanceof EffectUnavailable) && <Defaults key={JSON.stringify([effect, read.data, savedRevision])}
+      visible={confirmed && !checking && read.isSuccess} effect={effect} saved={read.data}
+      pending={write.isPending} edited={write.reset}
+      save={input => write.mutate(input, { onSuccess: () => setSavedRevision(previous => previous + 1) })} />}
+    {confirmed && write.isSuccess && <p role="status">Character preferences saved.</p>}
+    {confirmed && write.isError && <p role="alert">{write.error.message}</p>}
   </>;
 }
 
-function Defaults({ effect: { preset }, saved, pending, save, edited }: {
-  effect: LibraryEffect; saved: EffectChoice | null; pending: boolean;
+function Defaults({ visible, effect: { preset }, saved, pending, save, edited }: {
+  visible: boolean; effect: LibraryEffect; saved: EffectChoice | null; pending: boolean;
   save: (input: EffectChoiceInput) => void; edited: () => void;
 }) {
   const [choice, setChoice] = useState<EffectChoice>(saved ?? {});
+  if (!visible) return null;
   const change = (patch: EffectChoice) => { edited(); setChoice({ ...choice, ...patch }); };
   const { variantKey, overrides = {} } = choice;
   const base = { ...preset, ...preset.variants?.find(v => v.key === variantKey)?.rules };

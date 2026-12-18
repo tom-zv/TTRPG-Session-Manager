@@ -33,7 +33,7 @@ const save = { ability: "wis", boundary: "end", anchor: "target", onSuccess: "en
 const effect = { id: 42, revision: 3, origin: "catalog", preset: { name: "Sleep", reference: "Book",
   saves: [{ ...save, dc: { kind: "sourceDC" } }] } };
 
-async function board() {
+async function board(firstRead?: () => Promise<Response>) {
   installLayoutApis();
   installMatchMedia(1440);
   const snapshot = state(9, { id: 7, currentTurn: 0, initiativeOrder: [0, 4],
@@ -48,6 +48,7 @@ async function board() {
       encounterId: 7, version: snapshot.version, phase: "running", runId: "fight", entries: [], nextCursor: null,
     })),
   );
+  if (firstRead) server.use(http.get("/api/dnd5e/effects/suggestions/101", firstRead, { once: true }));
   socket().autoAck("pc-sheet:watch", () => ({ success: true }));
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
   socket().autoAck("encounter:leave", () => ({ success: true }));
@@ -60,7 +61,7 @@ async function board() {
   const user = userEvent.setup();
   await user.click(await screen.findByLabelText("Conditions and effects for Seren"));
   await user.click(button("Effects"));
-  await screen.findByText("Suggested");
+  if (!firstRead) await screen.findByText("Suggested");
   return user;
 }
 
@@ -131,4 +132,100 @@ test("a live tracking change cannot borrow the character DC or write character p
   await user.click(button("Back to library"));
   await user.click(screen.getAllByText("Sleep")[0]);
   expect(screen.getByLabelText("WIS DC")).toHaveValue(17);
+});
+
+test.each(["sheet", "reconnect"])("%s during initial load requires fresh suggestions before review", async reason => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const result = (dc: number) => json([{ effect, matchedSources: [], snapshot: { saves: [{ ...save, dc }] } }]);
+  const user = await board(async () => {
+    started.resolve();
+    await release.promise;
+    return result(17);
+  });
+  await started.promise;
+  const fresh = Promise.withResolvers<void>();
+  server.use(http.get("/api/dnd5e/effects/suggestions/101", async () => {
+    await fresh.promise;
+    return result(12);
+  }));
+  act(() => {
+    if (reason === "sheet") socket().serverEmit("pc-sheet:changed", { reason });
+    else {
+      socket().serverDisconnect();
+      socket().serverConnect();
+    }
+  });
+  await act(async () => release.resolve());
+  expect(screen.queryByText("Suggested")).toBeNull();
+  fresh.resolve();
+  await screen.findByText("Suggested");
+  await user.click(screen.getAllByText("Sleep")[0]);
+  expect(screen.getByLabelText("WIS DC")).toHaveValue(12);
+});
+
+test("a refresh and rejected save preserve the draft for retry until access is revoked", async () => {
+  const user = await board();
+  const path = "/api/dnd5e/effects/42/preferences/101";
+  const writes: unknown[] = [];
+  const reread = Promise.withResolvers<void>();
+  server.use(
+    http.get(path, async () => {
+      if (writes.length === 1) await reread.promise;
+      return json(null);
+    }),
+    http.put(path, async ({ request }) => {
+      writes.push(await request.json());
+      return writes.length === 1 ? HttpResponse.json({ message: "Try again" }, { status: 400 })
+        : new HttpResponse(null, { status: 204 });
+    }),
+  );
+  await user.click(button("Customize for Seren"));
+  await user.selectOptions(screen.getByLabelText("Catalog effect"), "42");
+  await user.click(await screen.findByLabelText("Pin"));
+  const release = Promise.withResolvers<void>();
+  server.use(http.get("/api/dnd5e/effects", async () => {
+    await release.promise;
+    return json([effect]);
+  }));
+  const changed = () => act(() => socket().serverEmit("pc-sheet:changed", { reason: "sheet" }));
+  changed();
+  await screen.findByText("Checking access…");
+  expect(screen.queryByLabelText("Pin")).toBeNull();
+  release.resolve();
+  expect(await screen.findByLabelText("Pin")).toBeChecked();
+  await user.click(button("Save for character"));
+  await screen.findByText("Checking defaults…");
+  expect(screen.queryByLabelText("Pin")).toBeNull();
+  reread.resolve();
+  await screen.findByText("Try again");
+  expect(screen.getByLabelText("Pin")).toBeChecked();
+  await user.click(button("Save for character"));
+  await screen.findByText("Character preferences saved.");
+  expect(writes).toEqual([{ choice: { pinned: true } }, { choice: { pinned: true } }]);
+  await user.click(screen.getByLabelText("Hide from suggestions"));
+  expect(screen.getByLabelText("Hide from suggestions")).toBeChecked();
+  socket().autoAck("pc-sheet:watch", () => ({ success: false, unavailable: true, error: "Unavailable" }));
+  changed();
+  await screen.findByText("Character preferences unavailable.");
+  expect(screen.queryByLabelText("Hide from suggestions")).toBeNull();
+  socket().autoAck("pc-sheet:watch", () => ({ success: true }));
+  await user.click(button("Refresh"));
+  expect(await screen.findByLabelText("Hide from suggestions")).not.toBeChecked();
+});
+
+test("a denied preference reread discards the rejected draft before access returns", async () => {
+  const user = await board();
+  const path = "/api/dnd5e/effects/42/preferences/101";
+  server.use(http.get(path, () => json(null)));
+  await user.click(button("Customize for Seren"));
+  await user.selectOptions(screen.getByLabelText("Catalog effect"), "42");
+  await user.click(await screen.findByLabelText("Pin"));
+  server.use(
+    http.put(path, () => new HttpResponse(null, { status: 404 })),
+    http.get(path, () => new HttpResponse(null, { status: 404 }), { once: true }),
+  );
+  await user.click(button("Save for character"));
+  await user.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByLabelText("Pin")).not.toBeChecked();
 });

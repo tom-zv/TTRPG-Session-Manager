@@ -53,11 +53,12 @@ export function useEffectWrite(viewer: ItemViewer) {
   });
 }
 
-export function useEffectSuggestions(viewer: ItemViewer, entityId: number | undefined, controlRevision?: number, ready = true) {
+export function useEffectSuggestions(viewer: ItemViewer, entityId: number | undefined, controlRevision: number | undefined, read: number | "denied" | undefined) {
   return useQuery({
     ...recheck,
-    queryKey: [...EFFECT_KEYS.scope(viewer), "suggestions", entityId, controlRevision],
-    enabled: ready && entityId !== undefined && viewer.campaignId !== null,
+    queryKey: [...EFFECT_KEYS.scope(viewer), "suggestions", entityId, controlRevision, read],
+    gcTime: 0,
+    enabled: typeof read === "number" && entityId !== undefined && viewer.campaignId !== null,
     queryFn: ({ signal }) => listEffectSuggestions(viewer.campaignId!, entityId!, signal),
   });
 }

@@ -60,7 +60,11 @@ const preferenceUrl = (campaignId: number, entityId: number, id: number) =>
   inCampaign(`${base}/${id}/preferences/${entityId}`, campaignId);
 
 export const readEffectChoice = (campaignId: number, entityId: number, id: number, signal: AbortSignal) =>
-  requestJson<EffectChoice | null>(preferenceUrl(campaignId, entityId, id), "Could not load character defaults.", { signal });
+  requestJson<EffectChoice | null>(preferenceUrl(campaignId, entityId, id), "Could not load character defaults.",
+    { signal }, async (response, fallback) => {
+      const { message } = await readFailure(response, fallback);
+      return [401, 403, 404].includes(response.status) ? new EffectUnavailable(message) : new Error(message);
+    });
 
 export const writeEffectChoice = (campaignId: number, entityId: number, id: number, input: EffectChoiceInput) =>
   requestJson<void>(preferenceUrl(campaignId, entityId, id), "Could not save character defaults.",

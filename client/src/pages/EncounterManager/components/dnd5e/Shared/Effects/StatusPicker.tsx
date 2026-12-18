@@ -138,7 +138,7 @@ function Effects({ board, targets, actor, recipients, disabled, actorScope }: Pr
   const { search, pick } = editor;
   const [customizing, setCustomizing] = useState(false);
   const [selected, setSelected] = useState<number>();
-  const { authorized, library, suggested, loading, failed, refresh } = usePickerLibrary(board, actor);
+  const { authorized, draftLibrary, library, suggested, loading, failed, refresh } = usePickerLibrary(board, actor);
   const write = useEffectWrite(board.viewer);
   const choose = (next?: EffectPick) => setEditor({ ...editor, pick: next });
   const matches = (effect: LibraryEffect) => effect.preset.name.toLowerCase().includes(search.trim().toLowerCase());
@@ -147,20 +147,21 @@ function Effects({ board, targets, actor, recipients, disabled, actorScope }: Pr
       actorScope, installed: effect, suggestion, variantKey: suggestion?.choice?.variantKey,
       overrides: suggestion?.choice?.overrides ?? {},
     })}><EffectIcon {...effect.preset} /> {effect.preset.name}</button>;
-  const effect = library.find(item => item.id === selected);
+  const effect = draftLibrary?.find(item => item.id === selected);
   if (!pick && customizing && actor) return <>
     <div className={styles.line}>
       <button type="button" onClick={() => setCustomizing(false)}>Back to library</button>
       <strong>Customize for {memberLabel(actor, board.viewer.isGm)}</strong>
       <button type="button" onClick={refresh}>Refresh</button>
     </div>
-    {authorized && !failed ? <>
+    {authorized ? <>
       <label>Catalog effect <select value={effect?.id ?? ""} onChange={e => setSelected(Number(e.target.value))}>
         <option value="" disabled>Choose an effect…</option>
         {library.map(item => <option key={item.id} value={item.id}>{item.preset.name} · {item.origin} #{item.id}</option>)}
       </select></label>
-      {effect && <CustomizeEffects key={effect.id} viewer={board.viewer} entityId={actor.templateId} effect={effect} />}
     </> : <p role="status">{loading ? "Checking access…" : "Character preferences unavailable."}</p>}
+    {effect && <CustomizeEffects key={effect.id} viewer={board.viewer} entityId={actor.templateId}
+      effect={effect} confirmed={authorized} />}
   </>;
   if (!pick) return <>
     <div className={styles.line}>

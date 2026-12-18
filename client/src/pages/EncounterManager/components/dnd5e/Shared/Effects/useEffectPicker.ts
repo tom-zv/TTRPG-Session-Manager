@@ -76,35 +76,54 @@ export function useEffectPicker(controller: LiveEncounterController) {
   };
 }
 
+let nextRead = 0;
+
 export function usePickerLibrary(board: ReturnType<typeof useEffectPicker>, actor?: DnD5eEntity) {
   const { viewer } = board;
   const list = useEffects(viewer);
   const { refetch: refreshList } = list;
-  const [ready, setReady] = useState(false);
+  const [watch, setWatch] = useState(0);
+  const [read, setRead] = useState<number | "denied">();
   const { campaignId } = viewer;
   const entityId = actor?.templateId;
   const pc = actor?.role === "pc";
-  // Wait for admission before the first read. A pre-watch request could miss a sheet change.
-  const suggestions = useEffectSuggestions(viewer, entityId, actor?.controllerRevision, !pc || ready);
-  const { refetch } = suggestions;
+  // Each admitted read must be independent of any GET still in flight before the signal.
+  const ready = !pc || typeof read === "number";
+  const suggestions = useEffectSuggestions(viewer, entityId, actor?.controllerRevision, pc ? read : 0);
   useEffect(() => {
     if (!pc || entityId === undefined) return;
+    let replacing = false;
     return subscribePcSheetUpdates({ campaignId, entityId }, {
       refresh: async reason => {
-        if (reason === "watch") return;
-        await Promise.all([refetch(), reason === "sheet" && refreshList()]);
+        // Revocation drops the watch and sends one last sheet signal. An empty list alone
+        // cannot distinguish revoked access from a character with no matching effects.
+        if (reason === "sheet") {
+          replacing = true;
+          setRead(undefined);
+          setWatch(previous => previous + 1);
+          void refreshList();
+        }
       },
-      onReadyChange: setReady,
-      onUnavailable: () => setReady(false), onError: () => setReady(false),
+      onReadyChange: admitted => {
+        if (!replacing) setRead(admitted ? ++nextRead : undefined);
+      },
+      onUnavailable: () => setRead("denied"), onError: () => setRead(undefined),
     });
-  }, [campaignId, entityId, pc, refetch, refreshList, viewer.userId, viewer.isGm]);
-  const authorized = !!actor && (!pc || ready) && suggestions.isFetchedAfterMount && suggestions.isSuccess;
+  }, [campaignId, entityId, pc, watch, refreshList, viewer.userId, viewer.isGm]);
+  const authorized = !!actor && ready && suggestions.isFetchedAfterMount && suggestions.isSuccess
+    && suggestions.fetchStatus === "idle";
+  const libraryReady = list.isFetchedAfterMount && list.isSuccess && list.fetchStatus === "idle";
   return {
-    authorized,
-    library: list.isFetchedAfterMount && list.isSuccess && list.fetchStatus === "idle" ? list.data : [],
-    suggested: authorized && suggestions.fetchStatus === "idle" ? suggestions.data : [],
+    authorized: authorized && libraryReady,
+    draftLibrary: read === "denied" ? undefined : list.data,
+    library: libraryReady ? list.data : [],
+    suggested: authorized ? suggestions.data : [],
     loading: list.isFetching || suggestions.isFetching,
     failed: list.isError,
-    refresh: () => { void list.refetch(); if (actor && (!pc || ready)) void suggestions.refetch(); },
+    refresh: () => {
+      void list.refetch();
+      if (pc && !ready) setWatch(previous => previous + 1);
+      else if (actor) void suggestions.refetch();
+    },
   };
 }
