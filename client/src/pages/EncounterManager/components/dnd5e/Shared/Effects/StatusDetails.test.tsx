@@ -50,7 +50,7 @@ const socket = () => fakeSocket("/encounter");
 const request = () => socket().emitsOf("encounter:request").at(-1)?.[0];
 afterEach(() => resetFakeSockets());
 
-async function board(snapshot: ReturnType<typeof fight>, gm = true) {
+async function board(snapshot: ReturnType<typeof fight>, gm = true, autoAccept = true) {
   installLayoutApis();
   installMatchMedia(1440);
   server.use(
@@ -64,7 +64,7 @@ async function board(snapshot: ReturnType<typeof fight>, gm = true) {
   );
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
   socket().autoAck("encounter:leave", () => ({ success: true }));
-  socket().autoAck("encounter:request", () => ({ success: true }));
+  if (autoAccept) socket().autoAck("encounter:request", () => ({ success: true }));
   const { queryClient } = renderWithProviders(
     <KeyboardShortcutsProvider>
       <LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm={gm} playerBoard={gm ? undefined : { details: encounter }} />
@@ -261,4 +261,84 @@ test("editing a frozen actor save never substitutes an unverified fallback DC", 
     type: "recipient", applicationId: 1, revision: 1, recipientId: 2,
     overrides: { saves: [{ ...save, dc: { kind: "fixed", value: 17 } }] },
   } }] });
+});
+
+test("coincident repeat saves identify the application and update only the selected check", async () => {
+  const snapshot = fight();
+  const repeat = { ...save, anchor: "target" } as const;
+  for (const source of [0, 4]) {
+    apply(snapshot, { ...flash, source, preset: { name: "Flash", saves: [repeat] }, targets: [{ instanceId: 7 }] });
+  }
+  const effects = snapshot.effects!;
+  const occurrenceId = effects.nextId++;
+  for (const app of effects.applications) {
+    effects.pending.push({ id: effects.nextId++, occurrenceId, applicationId: app.id, recipientId: app.recipients[0].id,
+      revision: 2, instanceId: 7, reason: "repeat", status: "deferred", save: { ...repeat, dc: 15 } });
+  }
+  const { user } = await board(snapshot);
+  await user.click(button(/^Lookout 7 ·/));
+  await user.click(button(/^Inspect Lookout 7 · Pending save/));
+  expect(screen.getByRole("region", { name: "Flash · #1 · check #6" })).toHaveTextContent("Flash · #1 · check #6");
+  const second = within(screen.getByRole("region", { name: "Flash · #3 · check #7" }));
+  expect(second.getByText("Flash · #3 · check #7")).toBeVisible();
+  await user.click(second.getByText("Override this check only"));
+  await user.clear(second.getByLabelText("Check DC"));
+  await user.type(second.getByLabelText("Check DC"), "17");
+  await user.click(second.getByRole("button", { name: "Update check" }));
+  expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ values: {
+    type: "resolve", outcome: "override", ability: "wis", dc: 17, pendingId: 7, revision: 2,
+  } }] });
+});
+
+function buriedSource() {
+  const snapshot = fight();
+  apply(snapshot, { type: "apply", source: 8, targets: [{ instanceId: 8 }], preset: { name: "Ward" } });
+  snapshot.entityStates.find(m => m.instanceId === 8)!.inGrave = true;
+  snapshot.initiativeOrder = snapshot.initiativeOrder.filter(id => id !== 8);
+  return snapshot;
+}
+
+test("the GM can end a grave member's self-link before removal without restoring or targeting it", async () => {
+  const { user } = await board(buriedSource());
+  await user.click(button(/in the grave/));
+  await user.click(button(/^Manage · Ward/));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.queryByLabelText("Exhaustion level")).toBeNull();
+  expect(dialog.queryByRole("button", { name: /Add another/ })).toBeNull();
+  await user.click(dialog.getByText(/^Whole application/));
+  await user.click(button("Edit application"));
+  expect(button("Set manual tracking")).toBeEnabled();
+  expect(within(screen.getByLabelText("Application source")).getByRole("option", { name: "Seren" })).toBeEnabled();
+  await user.click(button("End whole application"));
+  expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ type: "effect", values: {
+    type: "remove", applicationId: 1, revision: 1,
+  } }] });
+  await user.click(button(/^Remove .* from the encounter$/));
+  await user.click(button(/^Permanently remove/));
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "removeEntity", values: { instanceId: 8 } }] });
+});
+
+test("a participating player can inspect but cannot edit a buried combatant's link", async () => {
+  const { user } = await board(buriedSource(), false);
+  await user.click(button(/in the grave/));
+  await user.click(button(/^Manage · Ward/));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveTextContent("Ward · #1");
+  expect(dialog).not.toHaveTextContent(/Whole application|Edit target|Remove from target|Add another/);
+});
+
+test("a late success cannot dismiss a new draft opened on the same badge", async () => {
+  const snapshot = fight();
+  apply(snapshot, flash);
+  const { user } = await board(snapshot, true, false);
+  await user.click(button(/^Lookout 7 ·/));
+  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button("Refresh target"));
+  expect(button("Refresh target")).toBeDisabled();
+  await user.keyboard("{Escape}");
+  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button("Edit target"));
+  await user.type(screen.getByLabelText("Reference"), "new draft");
+  await act(async () => socket().ack("encounter:request", { success: true }));
+  expect(screen.getByLabelText("Reference")).toHaveValue("new draft");
 });
