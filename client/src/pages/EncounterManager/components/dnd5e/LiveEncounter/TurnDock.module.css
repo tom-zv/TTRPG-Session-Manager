@@ -233,31 +233,32 @@
   overflow-wrap: anywhere;
 }
 
-.reminders summary {
+.reminders button {
+  width: 100%;
+  text-align: start;
   display: flex;
   gap: var(--spacing-sm);
   cursor: pointer;
 }
 
-.reminders summary::before {
-  content: "▸ Reminders";
+.reminders strong {
   white-space: nowrap;
   color: var(--accent-primary);
 }
 
-.reminders summary span {
+.reminders span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
 
-.reminders[open] summary::before {
-  content: "▾ Reminders";
+.reminders strong::before {
+  content: "▸ ";
 }
 
-.reminders[open] summary span {
-  display: none;
+.reminders [aria-expanded="true"] strong::before {
+  content: "▾ ";
 }
 
 .saveDialog {

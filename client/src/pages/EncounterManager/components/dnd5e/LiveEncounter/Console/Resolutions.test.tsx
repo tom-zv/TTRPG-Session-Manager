@@ -157,6 +157,8 @@ test("grouped expiry after a turn excludes the target whose successful save ende
     ],
   }));
   expect(await screen.findByText(/Expired · Binding #1 ×5/, { selector: "span" })).toBeInTheDocument();
+  await userEvent.setup().click(button(/Reminders/));
+  expect(screen.getByText(/Expired · Binding #1 ×5/)).toHaveTextContent("Scout 1, Scout 2, Scout 3, Scout 4, Scout 5");
   expect(screen.queryByRole("button", { name: /pending/i })).toBeNull();
 });
 

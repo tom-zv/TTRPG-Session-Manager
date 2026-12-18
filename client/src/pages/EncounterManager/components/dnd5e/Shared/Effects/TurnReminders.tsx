@@ -8,35 +8,39 @@ import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncount
 import styles from "../../LiveEncounter/TurnDock.module.css";
 import { memberLabel } from "./useEffectPicker.js";
 
-type Operation = LiveEncounterController["lastOperation"];
+type Reminder = { summary: string; detail?: string };
 
 // Compare the accepted turn to the state after explicit outcomes. A success or
 // broken concentration must not be reported a second time as timed expiry.
-function expiry(before: EffectsState, after: EffectsState, operation: Operation) {
-  const event = operation?.appliedEvents.find(e => e.type === "effectChange");
+function expiry(before: EffectsState, after: EffectsState, controller: LiveEncounterController): Reminder[] {
+  const event = controller.lastOperation?.appliedEvents.find(e => e.type === "effectChange");
   if (event?.type !== "effectChange" || event.values.kind !== "turn") return [];
   const { results } = event.values;
   const explicit = results.length ? resolveSaves({ ...before, pending: results.map(r => r.prompt) }, results)?.state : before;
   if (!explicit) return [];
   const surviving = new Set(after.applications.flatMap(a => a.recipients.map(r => r.id)));
-  const removed = explicit.applications.flatMap(app => {
+  const names = new Map(controller.visibleEntities.map(m => [m.instanceId, memberLabel(m, true)]));
+  const removed: Reminder[] = explicit.applications.flatMap(app => {
     const lost = app.recipients.filter(r => !surviving.has(r.id));
-    return lost.length ? [`${app.snapshot.name} #${app.id} ×${lost.length}`] : [];
+    return lost.length ? [{
+      summary: `Expired · ${app.snapshot.name} #${app.id} ×${lost.length}`,
+      detail: lost.map(r => names.get(r.instanceId)).join(", "),
+    }] : [];
   });
-  return removed.concat(explicit.legacy.filter(f => !after.legacy.some(other => other.id === f.id)).map(f => f.condition.name));
+  return removed.concat(explicit.legacy.filter(f => !after.legacy.some(other => other.id === f.id))
+    .map(f => ({ summary: "Expired · " + f.condition.name, detail: names.get(f.instanceId) })));
 }
 
 function feedback(controller: LiveEncounterController, before: EffectsState, after: EffectsState) {
   const { lastOperation, visibleEntities } = controller;
-  const expired = expiry(before, after, lastOperation);
-  const lines = expired.length ? ["Expired · " + expired.join(", ")] : [];
+  const lines = expiry(before, after, controller);
   const hits = new Set(lastOperation?.appliedEvents.flatMap(e => e.type === "damage" ? [e.values.targetId] : []));
   const prior = new Set(before.applications.flatMap(a => a.recipients.map(r => r.id)));
   for (const member of visibleEntities) {
     for (const { recipientId, snapshot } of projectEffects(after, member.instanceId).effects) {
       for (const { context, text } of snapshot.reminders ?? []) {
         if ((context === "damage" && hits.has(member.instanceId)) || (context === "apply" && !prior.has(recipientId))) {
-          lines.push(`${memberLabel(member, true)} · ${snapshot.name} · ${text}`);
+          lines.push({ summary: `${memberLabel(member, true)} · ${snapshot.name} · ${text}` });
         }
       }
     }
@@ -47,7 +51,7 @@ function feedback(controller: LiveEncounterController, before: EffectsState, aft
 export function TurnReminders({ controller }: { controller: LiveEncounterController }) {
   const { board, saves, activeMembers, isGm, lastOperation } = controller;
   const [seen, setSeen] = useState(board);
-  const [recent, setRecent] = useState<string[]>([]);
+  const [recent, setRecent] = useState<Reminder[]>([]);
   if (board && seen?.version !== board.version) {
     setSeen(board);
     setRecent(isGm && seen?.effects && board.effects && lastOperation?.version === board.version &&
@@ -61,22 +65,24 @@ export function TurnReminders({ controller }: { controller: LiveEncounterControl
   }, [recent]);
 
   const lines = isGm ? [...recent] : [];
-  for (const { label, prompt } of saves.rows) {
-    if (prompt.status === "due") lines.push(`${label} · ${prompt.save.ability.toUpperCase()} DC ${prompt.save.dc ?? "manual"}`);
-  }
-  const hints = new Map<string, string[]>();
+  const due = saves.rows.filter(row => row.prompt.status === "due");
+  if (due.length) lines.push({
+    summary: due.length === 1 ? "1 save due" : `${due.length} saves due`,
+    detail: due.map(({ label, prompt }) => `${label} · ${prompt.save.ability.toUpperCase()} DC ${prompt.save.dc ?? "manual"}`).join(" • "),
+  });
+  const hints = new Map<string, { names: Set<string>; detail?: string }>();
   const actors = isGm ? activeMembers : activeMembers.filter(controller.canControlEntity);
   for (const member of actors) {
-    const add = (hint: string) => {
-      const names = hints.get(hint) ?? [];
-      names.push(memberLabel(member, isGm));
-      hints.set(hint, names);
+    const add = (hint: string, detail?: string) => {
+      const entry = hints.get(hint) ?? { names: new Set<string>(), detail };
+      entry.names.add(memberLabel(member, isGm));
+      hints.set(hint, entry);
     };
     if (controller.hpDisplayForEntity(member) === "exact" && getVitalStatus(member) === "dying") add("Death save");
     if (member.isConcentrating) add("Concentrating");
     for (const condition of member.conditions ?? []) {
       const code = conditionCode(condition.name);
-      add(code ? `${condition.name} · ${CONDITION_REMINDERS[code]}` : condition.name);
+      add(condition.name, code && CONDITION_REMINDERS[code]);
     }
     if (!board?.effects) continue;
     for (const { snapshot } of projectEffects(board.effects, member.instanceId).effects) {
@@ -85,12 +91,21 @@ export function TurnReminders({ controller }: { controller: LiveEncounterControl
       }
     }
   }
-  for (const [hint, names] of hints) {
-    lines.push(`${names.length === actors.length && actors.length > 1 ? "All " + actors.length : names.join(", ")} · ${hint}`);
+  for (const [hint, { names, detail }] of hints) {
+    const who = names.size === actors.length && actors.length > 1 ? "All " + actors.length : [...names].join(", ");
+    lines.push({ summary: `${who} · ${hint}`, detail });
   }
-  if (!lines.length) return null;
-  return <details className={styles.reminders} key={controller.sourceScope}>
-    <summary aria-label="Turn reminders"><span>{lines.join(" • ")}</span></summary>
-    {lines.map((line, index) => <p key={index}>{line}</p>)}
-  </details>;
+  return lines.length ? <ReminderList key={controller.sourceScope} lines={lines} /> : null;
+}
+
+function ReminderList({ lines }: { lines: Reminder[] }) {
+  const [expanded, setExpanded] = useState(false);
+  return <div className={styles.reminders}>
+    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <strong>Reminders</strong>
+      {!expanded && <span>{lines.map(line => line.summary).join(" • ")}</span>}
+    </button>
+    {expanded && lines.map(({ summary, detail }, index) =>
+      <p key={index}>{summary}{detail && " · " + detail}</p>)}
+  </div>;
 }
