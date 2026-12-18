@@ -118,7 +118,7 @@ export function projectEffects(state: EffectsState, instanceId: number, tracking
   return { badges, conditions, effects, isConcentrating };
 }
 
-function linked(app: EffectApplication, recipient: EffectRecipient) {
+export function linked(app: EffectApplication, recipient: EffectRecipient) {
   return recipient.overrides.concentration ?? app.snapshot.concentration;
 }
 
@@ -126,7 +126,7 @@ function concentrates(app: EffectApplication) {
   return app.recipients.some(recipient => linked(app, recipient));
 }
 
-function endConcentration(state: EffectsState, instanceId: number, except?: number) {
+export function endConcentration(state: EffectsState, instanceId: number, except?: number) {
   state.manualConcentration = state.manualConcentration.filter(id => id !== instanceId);
   for (const app of state.applications) {
     if (app.id === except || app.source !== instanceId || !concentrates(app)) continue;
@@ -135,12 +135,15 @@ function endConcentration(state: EffectsState, instanceId: number, except?: numb
   }
 }
 
-function prune(state: EffectsState) {
+export function prune(state: EffectsState) {
   state.applications = state.applications.filter(app => app.recipients.length);
   state.pending = state.pending.filter(prompt => {
     const app = state.applications.find(a => a.id === prompt.applicationId);
+    if (prompt.reason === "concentration" && prompt.applicationId === 0) {
+      return state.manualConcentration.includes(prompt.instanceId);
+    }
     if (!app) return false;
-    return prompt.reason === "concentration" ? app.source === prompt.instanceId && concentrates(app)
+    return prompt.reason === "concentration" ? app.source === prompt.instanceId && app.recipients.some(r => !r.dormant && linked(app, r))
       : app.recipients.some(r => r.id === prompt.recipientId && r.instanceId === prompt.instanceId);
   });
 }

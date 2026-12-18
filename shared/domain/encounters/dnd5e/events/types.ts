@@ -1,4 +1,4 @@
-import type { ApplicationIntent, ApplicationReplay } from "../combat/applicationEvents.js";
+import type { ApplicationIntent, ApplicationReplay, SaveResolution } from "../combat/applicationEvents.js";
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
@@ -15,6 +15,7 @@ export interface TurnAdvance {
   controllers: EntityControllers[];
   pendingIds: string[];
   defer: boolean;
+  resolutions?: SaveResolution[];
 }
 
 type GlobalEventBase<T extends string, V extends object> = { type: T; values: V };

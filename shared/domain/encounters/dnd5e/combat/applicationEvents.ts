@@ -1,17 +1,26 @@
 import type { EffectPreset, EffectRules } from "shared/DTO/effects/types.js";
 import type { DnD5eEncounterState } from "../encounter.js";
 import { projectEffects, type EffectChange } from "./applications.js";
-import type { EffectsState } from "./effectsState.js";
+import type { EffectsState, PendingEffect } from "./effectsState.js";
 
 type Apply = Omit<Extract<EffectChange, { type: "apply" }>, "preset" | "origin" | "variantKey">;
 export type ManualEffect = Exclude<EffectChange, { type: "apply" }>
   | (Apply & { preset: Omit<EffectPreset, "sources" | "variants"> });
 
+export interface SaveResolution {
+  pendingId: number;
+  revision: number;
+  outcome: "success" | "failure" | "defer" | "dismiss";
+}
+
+export type SaveResult = SaveResolution & { prompt: PendingEffect };
+
 /** Preset requests identify an installed revision. Only the server supplies its rules. */
 export type ApplicationIntent = ManualEffect
   | { type: "exhaustion"; instanceId: number; level: number; confirmed?: true }
   | (Omit<Apply, "type"> & { type: "preset"; presetId: number; revision: number; variantKey?: string })
-  | { type: "resolve"; pendingId: number; revision: number; outcome: "success" | "failure" | "defer" | "dismiss" };
+  | ({ type: "resolve" } & SaveResolution)
+  | { type: "resolve"; resolutions: SaveResolution[] };
 
 export type EffectSlice = Omit<EffectsState, "version" | "nextId">;
 export type EffectKeys = Record<keyof EffectSlice, number[]>;
@@ -22,7 +31,8 @@ export type GraphReplay = {
   nextId: number;
   affectedIds: number[];
   references: number[];
-} & ({ kind: "manual" | "placement" | "preset" } | { kind: "resolution"; pendingId: number });
+} & ({ kind: "manual" | "placement" | "preset" | "hit" }
+  | { kind: "resolution" | "turn"; results: SaveResult[] });
 
 export type ApplicationReplay = GraphReplay | { kind: "exhaustion"; affectedIds: [number]; references: []; level: number };
 
