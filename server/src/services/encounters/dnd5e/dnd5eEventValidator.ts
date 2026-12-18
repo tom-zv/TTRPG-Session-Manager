@@ -1,4 +1,5 @@
 import type { EffectRules } from "shared/DTO/effects/types.js";
+import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -110,13 +111,14 @@ function validManualRules(rules: EffectRules) {
     !rules.saves?.some(save => save.dc.kind !== "manual" && save.dc.kind !== "fixed");
 }
 
-function validOverrides(value: unknown) {
+function validOverrides(value: unknown, fromPreset = false) {
   if (value === undefined) return true;
   if (!record(value)) return false;
   // A suppression can refer to an inherited condition. Validate that link on the locked application.
   const { suppress, ...rules } = value;
   if (suppress !== undefined && (!Array.isArray(suppress) || !suppress.every(isStandardCondition))) return false;
-  return resolveEffectSnapshot({ name: "Manual" }, { overrides: rules }).ok && validManualRules(rules);
+  const result = resolveEffectSnapshot({ name: "Manual" }, { overrides: rules });
+  return result.ok && (fromPreset ? !result.value.conditions.some(c => c.name === "exhaustion") : validManualRules(rules));
 }
 
 function validEffect(command: Record<string, unknown>) {
@@ -124,18 +126,26 @@ function validEffect(command: Record<string, unknown>) {
   const only = (...fields: string[]) => Object.keys(command).every(key => key === "type" || fields.includes(key));
   const application = rosterId(applicationId) && rosterId(revision);
   const validSource = source === "manual" || source === "environment" || rosterId(source);
-  if (!validOverrides(overrides) || (refresh !== undefined && typeof refresh !== "boolean") ||
+  const fromPreset = command.type === "preset";
+  if (!validOverrides(overrides, fromPreset) || (refresh !== undefined && typeof refresh !== "boolean") ||
       (concentration !== undefined && concentration !== "replace" && concentration !== "without" &&
         concentration !== "cancel")) return false;
   switch (command.type) {
+    case "preset":
     case "apply": {
-      if (!only("source", "preset", "targets", "overrides", "concentration") || !validSource ||
-          !record(preset) || "sources" in preset || "variants" in preset ||
-          !Array.isArray(targets) || !targets.length || targets.length > PC_LIMITS.entries) return false;
+      if (!validSource || !Array.isArray(targets) || !targets.length || targets.length > PC_LIMITS.entries ||
+          !targets.every((target: unknown) => record(target) &&
+            Object.keys(target).every(key => key === "instanceId" || key === "overrides") &&
+            rosterId(target.instanceId) && validOverrides(target.overrides, fromPreset))) return false;
+      if (fromPreset) {
+        return only("source", "presetId", "revision", "variantKey", "targets", "overrides", "concentration") &&
+          isCompendiumId(command.presetId) && rosterId(revision) && revision !== 0 &&
+          (command.variantKey === undefined || typeof command.variantKey === "string" && !!command.variantKey.trim());
+      }
+      if (!only("source", "preset", "targets", "overrides", "concentration") ||
+          !record(preset) || "sources" in preset || "variants" in preset) return false;
       const result = validateEffectPreset(preset);
-      return result.ok && validManualRules(result.value) && targets.every((target: unknown) =>
-        record(target) && Object.keys(target).every(key => key === "instanceId" || key === "overrides") &&
-        rosterId(target.instanceId) && validOverrides(target.overrides));
+      return result.ok && validManualRules(result.value);
     }
     case "edit":
       return application && only("applicationId", "revision", "source", "overrides", "concentration", "refresh") &&

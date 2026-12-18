@@ -240,7 +240,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     if (!targets.length || new Set(targets.map(t => t.instanceId)).size !== targets.length
       || targets.some(t => !available(t.instanceId)) || typeof source === "number" && !available(source)) return null;
     const base = resolveEffectSnapshot(change.preset, { variantKey, overrides, context });
-    if (!base.ok) return null;
+    if (!base.ok || base.value.conditions.some(condition => condition.name === "exhaustion")) return null;
     const app: EffectApplication = {
       id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }),
       snapshot: base.value, clock: null,

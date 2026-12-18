@@ -7,7 +7,7 @@ type Apply = Omit<Extract<EffectChange, { type: "apply" }>, "preset" | "origin" 
 export type ManualEffect = Exclude<EffectChange, { type: "apply" }>
   | (Apply & { preset: Omit<EffectPreset, "sources" | "variants"> });
 
-/** Only manual changes are enabled until the library and pending checks are available. */
+/** Preset requests identify an installed revision. Only the server supplies its rules. */
 export type ApplicationIntent = ManualEffect
   | { type: "exhaustion"; instanceId: number; level: number; confirmed?: true }
   | (Omit<Apply, "type"> & { type: "preset"; presetId: number; revision: number; variantKey?: string })

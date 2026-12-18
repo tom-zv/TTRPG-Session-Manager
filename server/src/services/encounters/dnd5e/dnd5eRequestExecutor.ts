@@ -1,5 +1,7 @@
-import { effectAnchors, effectSlice, type ApplicationReplay, type EffectKeys, type GraphReplay, type ManualEffect } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import { changeEffects, reconcileEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectContext } from "shared/DTO/effects/types.js";
+import { effectAnchors, effectSlice, type ApplicationReplay, type EffectKeys, type GraphReplay } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { changeEffects, reconcileEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -19,7 +21,7 @@ import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/module
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { validateDnD5eEvent } from "./dnd5eEventValidator.js";
 import { authorizeDnD5eEvent } from "./dnd5eEventAuth.js";
-import { controlsEntity, hpDisplayFor, turnAccess, turnRunId } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, hpDisplayFor, isInPlay, turnAccess, turnRunId } from "shared/domain/encounters/dnd5e/view.js";
 import { UserDB } from "src/api/users/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { EntityCombatProfile, getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -72,7 +74,7 @@ export function effectDelta(previous: EffectsState, next: EffectsState) {
     return { keys, before: effectSlice(previous, keys), after: effectSlice(next, keys), nextId: next.nextId };
 }
 
-function effectReplay(previous: EffectsState, next: EffectsState, command?: ManualEffect): GraphReplay | null {
+function effectReplay(previous: EffectsState, next: EffectsState, command?: EffectChange): GraphReplay | null {
     const delta = effectDelta(previous, next);
     if (!delta) return null;
     const { keys, before, after, nextId } = delta;
@@ -99,6 +101,8 @@ function effectReplay(previous: EffectsState, next: EffectsState, command?: Manu
             }
         }
     }
+    // Explicit applications, including library picks, share the manual correction
+    // checks. The resolved application itself records the installed revision.
     return { kind: command ? "manual" : "placement", keys, resolved: after, nextId,
         affectedIds: [...affected], references: [...references] };
 }
@@ -238,8 +242,19 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
         if (effect) {
             const command = effect.values;
-            if (command.type === "preset" || command.type === "resolve") throw new Error("Unsupported effect");
-            if (command.type === "exhaustion") {
+            if (command.type === "resolve") throw new Error("Unsupported effect");
+            if (command.type === "preset") {
+                if (!this.transaction) throw new Error("A preset requires a locked encounter");
+                const actor = typeof command.source === "number" ? this.findEntity(command.source) : undefined;
+                if (actor && !this.isGm) {
+                    const profile = this.profiles.get(actor.templateId);
+                    if (!isInPlay(actor) || !profile || !controlsEntity({ isGm: false, userId: user.id }, profile)) {
+                        throw new Error("Unavailable effect source");
+                    }
+                }
+                const { change, context } = await resolvePreset(this.transaction, this.state.id, user, command, actor?.templateId);
+                this.effect = this.resolveEffect(change, context);
+            } else if (command.type === "exhaustion") {
                 const member = this.findEntity(command.instanceId);
                 if (this.state.phase === "ended" || member.inReserve || member.inGrave) throw new Error("Unavailable combatant");
                 this.effect = { kind: "exhaustion", affectedIds: [member.instanceId], references: [], level: command.level };
@@ -355,10 +370,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return applied;
     }
 
-    private resolveEffect(command: ManualEffect): ApplicationReplay {
+    private resolveEffect(command: EffectChange, context?: EffectContext): ApplicationReplay {
         const board = rosterState(this.state);
         const effects = normalizeEffects(board);
-        const next = changeEffects(effects, board, command);
+        const next = changeEffects(effects, board, command, context);
         const values = next && effectReplay(effects, next, command);
         const available = (id: number) => board.entityStates.some(row => row.instanceId === id &&
             !row.inGrave && (board.phase === "setup" || !row.inReserve));
@@ -367,7 +382,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         if (command.type === "apply" || command.type === "edit" || command.type === "recipient") {
             const rules = command.type === "apply"
-                ? [command.preset, ...command.targets.map(t => t.overrides)] : [];
+                ? [values.resolved.applications.find(app => app.id === effects.nextId)?.snapshot,
+                    ...command.targets.map(t => t.overrides)] : [];
             if ([...rules, command.overrides].some(rule => rule && effectAnchors(rule).some(id => !available(id)))) {
                 throw new Error("Choose an available effect anchor");
             }
