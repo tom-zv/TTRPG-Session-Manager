@@ -183,10 +183,10 @@ test.each(["completed", "replaced", "applying"])("a late response cannot change 
     }
     await waitFor(() => expect(stored()).toBeNull());
     rerender(list);
-    if (outcome !== "completed") {
-      await start();
-      await waitFor(() => expect(onOpen.mock.calls).toEqual([[301], [302]]));
-    }
+    const completed = outcome === "completed";
+    const navigation = completed ? [[301]] : [[301], [302]];
+    if (!completed) await start();
+    await waitFor(() => expect(onOpen.mock.calls).toEqual(navigation));
     await act(async () => {
       application.resolve(true);
       post.resolve();
@@ -194,16 +194,10 @@ test.each(["completed", "replaced", "applying"])("a late response cannot change 
     });
     rerender(<></>);
     rerender(list);
-    if (outcome === "completed") {
-      expect(stored()).toBeNull();
-      expect(await button("Encounter library")).toBeEnabled();
-      expect(onOpen.mock.calls).toEqual([[301]]);
-    } else {
-      expect(JSON.parse(stored() ?? "null")).toMatchObject({ id: 42, revision: 3, encounterId: 302 });
-      await user.click(await button("Resume creation"));
-      expect(await button("Rejoin encounter #302")).toBeEnabled();
-      expect(onOpen.mock.calls).toEqual([[301], [302]]);
-    }
+    expect(JSON.parse(stored() ?? "null")).toEqual(completed ? null : { id: 42, revision: 3, encounterId: 302 });
+    if (!completed) await user.click(await button("Resume creation"));
+    expect(await button(completed ? "Encounter library" : "Rejoin encounter #302")).toBeEnabled();
+    expect(onOpen.mock.calls).toEqual(navigation);
   } finally {
     post.resolve();
     application.resolve(true);
