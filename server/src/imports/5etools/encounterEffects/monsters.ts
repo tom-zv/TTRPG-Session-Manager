@@ -1,12 +1,24 @@
+import { decisions } from "./spellDecisions.js";
+import { minutes, remind } from "./spellVariants.js";
+import type { EffectRules } from "shared/DTO/effects/types.js";
 import { monsterDecisions } from "./monsterDecisions.js";
 import type { BuildPack, EffectPack, Outcome } from "./packTypes.js";
 
 const slug = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replace(/-$/, "");
 
+const spells = new Map(decisions.map(spell => [spell.name.toLowerCase(), spell]));
+
+function fixedSaves(rules: EffectRules, dc?: number): EffectRules {
+  if (!dc || !rules.saves) return { ...rules };
+  return { ...rules, saves: rules.saves.map(save => save.dc.kind === "sourceDC"
+    ? { ...save, dc: { kind: "fixed", value: dc } } : save) };
+}
+
 export const buildPack: BuildPack = () => {
   const reviews: EffectPack["reviews"] = [];
   const effects: EffectPack["effects"] = [];
-  for (const { id: candidateId, label, tracks, excluded } of monsterDecisions) {
+  for (const decision of monsterDecisions) {
+    const { id: candidateId, label, tracks, excluded } = decision;
     const outcomes: Outcome[] = [];
     const sources = [{ candidateId }];
     if (excluded) outcomes.push({ key: "base", excluded });
@@ -19,6 +31,32 @@ export const buildPack: BuildPack = () => {
         reference: base.name, ...base.rules, ...(variants.length && { variants }) } });
       outcomes.push({ key: slug(base.name), effectKey: candidateId }, ...variants.map(({ key }) =>
         ({ key, effectKey: candidateId, variantKey: key })));
+    }
+    for (const cast of decision.spells ?? []) {
+      const spell = spells.get(cast.name);
+      if (!spell) throw new Error("Unknown monster spell " + cast.name);
+      const key = "cast-" + slug(cast.name);
+      if (spell.excluded) {
+        outcomes.push({ key, excluded: spell.excluded });
+        continue;
+      }
+      if (!spell.rules) throw new Error("Missing rules for " + cast.name);
+      const effectKey = candidateId + "/" + key;
+      const rules = fixedSaves(spell.rules, decision.dc);
+      if (cast.day) rules.duration = minutes(1440);
+      if (cast.name === "dominate person" && cast.level === 8) rules.duration = minutes(480);
+      if (cast.name === "shapechange") rules.concentration = false;
+      if (cast.name === "shapechange" || cast.name === "wish" || cast.name === "charm person" && cast.day) {
+        rules.reminders = remind(cast.guidance!).reminders;
+      }
+      const variants = (spell.modes ?? []).filter(mode => !mode.name.startsWith("Slot ")).map(mode =>
+        ({ name: mode.name, key: slug(mode.name), rules: fixedSaves(mode.rules, decision.dc) }));
+      const description = [decision.dc && "Save DC " + decision.dc, cast.level && "Level " + cast.level,
+        cast.guidance].filter(Boolean).join(". ");
+      effects.push({ key: effectKey, preset: { name: label + " — " + spell.name, category: "Monster", sources,
+        ...rules, ...(description && { description }), ...(variants.length && { variants }) } });
+      outcomes.push({ key, effectKey }, ...variants.map(({ key: variantKey }) =>
+        ({ key: key + "-" + variantKey, effectKey, variantKey })));
     }
     reviews.push({ candidateId, outcomes });
   }
