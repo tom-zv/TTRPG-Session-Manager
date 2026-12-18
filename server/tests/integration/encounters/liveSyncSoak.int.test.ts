@@ -6,7 +6,10 @@ import encounterService from "src/api/encounters/encounterService.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
+import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
+import combatEventsModel from "src/api/encounters/stats/combatEventsModel.js";
+import { readPcCurrentHp, readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
 import { turnRequest, addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
@@ -69,9 +72,9 @@ async function runningTable() {
   }
 
   const run = (await actionModel.currentRun(encounterId, dnd5ePool))!;
-  function turn() {
+  function turn(runId = run.runId) {
     const actor = accounts[gm.state.initiativeOrder[gm.state.currentTurn]];
-    return turnRequest(gm.state, run.runId, [{ controllerUserIds: actor ? [actor.user.id] : [], controllerRevision: actor ? 1 : 0 }]);
+    return turnRequest(gm.state, runId, [{ controllerUserIds: actor ? [actor.user.id] : [], controllerRevision: actor ? 1 : 0 }]);
   }
   return { gm, players, guard, encounterId, converged, turn };
 }
@@ -132,6 +135,56 @@ test("a missing operation triggers a rejoin and the player resumes at the next v
   expect(player.state.entityStates[0].currentHp).toBe(92);
   await player.send(damage(0, 4));
   await converged(4, { client: player, through: 3 });
+});
+
+test("Reset ahead of a delayed player hit restores stored carry and fences off the old turn on restart", async () => {
+  const { gm, players: [player], encounterId, converged, turn } = await runningTable();
+  const pc = gm.state.entityStates[0].templateId;
+  const reset = { type: "resetEncounter", values: {} } satisfies DnD5eEncounterEvent;
+  const start = { type: "startCombat", values: {} } satisfies DnD5eEncounterEvent;
+  // Seed a distinguishable carry. A direct reset must use neither maximum nor damaged live HP.
+  await gm.send(damage(0, 9));
+  await gm.send({ type: "endCombat", values: {} });
+  await gm.send([reset, start]);
+  await gm.send(damage(0, 13));
+  await converged(5);
+  expect(player.state.entityStates[0].currentHp).toBe(78);
+  const run = (await actionModel.currentRun(encounterId, dnd5ePool))!;
+  const request = (event: DnD5eEncounterEvent) => encounterRequest([event], { encounterId, baseVersion: 5 });
+  const oldTurn = request(turn(run.runId));
+
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const held = encounterRequestQueue.enqueue(encounterId, () => gate);
+  const enqueue = vi.spyOn(encounterRequestQueue, "enqueue");
+  try {
+    const resetting = emitWithAck(gm.socket, "encounter:request", request(reset));
+    await vi.waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1));
+    const delayed = emitWithAck(player.socket, "encounter:request", request(damage(0, 7)));
+    await vi.waitFor(() => expect(enqueue).toHaveBeenCalledTimes(2));
+    release();
+    expect(await resetting).toEqual({ success: true });
+    expect(await delayed).toMatchObject({ success: false });
+  } finally {
+    release();
+    await held;
+    enqueue.mockRestore();
+  }
+
+  await converged(6);
+  expect(player.state.phase).toBe("setup");
+  expect(player.state.entityStates[0].currentHp).toBe(91);
+  expect(await readPcCurrentHp(dnd5ePool, pc)).toBe(91);
+  expect((await readPcSheetRow(dnd5ePool, pc)).binding).toBeNull();
+  expect(await actionModel.listAfter(run, 0, dnd5ePool)).toEqual([]);
+  await gm.send(start);
+  expect(await emitWithAck(player.socket, "encounter:request", oldTurn)).toMatchObject({ success: false });
+  await converged(7);
+  const next = (await actionModel.currentRun(encounterId, dnd5ePool))!;
+  expect(next.runId).not.toBe(run.runId);
+  expect(await actionModel.listAfter(next, 0, dnd5ePool)).toMatchObject([{ version: 7 }]);
+  expect(await combatEventsModel.listByEncounterId(encounterId)).toEqual([]);
+  expect(player.state.entityStates[0].currentHp).toBe(91);
 });
 
 const seed = Number(process.env.LIVE_SYNC_SEED ?? 20261214);
