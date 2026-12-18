@@ -19,6 +19,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { nextActorId } from "shared/domain/encounters/dnd5e/initiative.js";
 import { turnSlots, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
+import { useCombatTargets } from "../../../hooks/useCombatTargets.js";
 import { useLiveEncounter } from "src/pages/EncounterManager/hooks/useLiveEncounter.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -226,6 +227,17 @@ export function useLiveEncounterController({
     : quickSheet.openable.find((entity) => entity.instanceId === sheetRoute.requestedId);
   const { foreign: foreignSheet, requestedId: requestedSheetId, close: closeSheet, discard: discardSheet } = sheetRoute;
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const targetingEnabled = canMutate && !isPlayerBoard && (phase === "setup" || isRunning);
+  const combatTargets = useCombatTargets({
+    scope: `${currentUser?.id}/${campaignId}/${encounterId}/${phase}/${targetingEnabled}`,
+    members: targetingEnabled ? orderedEntities.filter(canAdjustHpOf) : [],
+    version: encounter?.version ?? 0,
+    actions, actionSource,
+    guardedDamageTargetId: canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined,
+    heading: headingRef,
+  });
+  const targets = targetingEnabled ? combatTargets : undefined;
+  const targeting = !!targets?.draft;
   const focusHeadingAfterSwitch = useRef(false);
   // Close on loss (removed, hidden, control or eligibility lost, ended, history) and drop a value this
   // viewer may not open, once the board and eligibility are known. Neither reads the private sheet.
@@ -312,14 +324,16 @@ export function useLiveEncounterController({
   const selectedEntityIsRedacted = selectedEntity !== undefined && hpDisplayForEntity(selectedEntity) !== "exact";
 
   const handleSelectEntity = useCallback((entityId: number) => {
+    if (targeting) return;
     setUserSelectedEntityId(entityId);
     if (!effectiveIsPinned) {
       setIsPinned(false);
       setPeekAt(sourceScope);
     }
-  }, [effectiveIsPinned, sourceScope]);
+  }, [effectiveIsPinned, sourceScope, targeting]);
 
   const handleTogglePin = useCallback(() => {
+    if (targeting) return;
     if (!effectiveIsPinned) {
       // Pinning: lock the currently displayed entity across turns.
       setUserSelectedEntityId(selectedEntityId);
@@ -331,7 +345,7 @@ export function useLiveEncounterController({
       setPeekAt(undefined);
       setIsPinned(false);
     }
-  }, [effectiveIsPinned, selectedEntityId]);
+  }, [effectiveIsPinned, selectedEntityId, targeting]);
   const turn = useMemo(() => {
     if (!isWritable || !encounter || !board) return null;
     const profiles = new Map(encounter.entities.map(entity => [entity.templateId, entity]));
@@ -405,6 +419,7 @@ export function useLiveEncounterController({
   };
 
   const stepSelectedEntity = (delta: 1 | -1) => {
+    if (targeting) return false;
     if (selectableEntities.length === 0) return false;
     const currentIndex = selectableEntities.findIndex((entity) => entity.instanceId === selectedEntityId);
     const nextIndex = currentIndex === -1
@@ -448,6 +463,15 @@ export function useLiveEncounterController({
     priority: 10,
     enabled: sheetRoute.boardActive && !isBootstrapping && !hasDataError,
     shortcuts: [
+      ...(targets && (targeting || targets.selected.length)
+        ? [{
+            id: "enc-cancel-targets",
+            bindings: [{ key: "Escape", allowInInput: targeting }],
+            label: targeting ? "Cancel targeting" : "Clear selection",
+            section: "view" as const,
+            action: targets.cancel,
+          }]
+        : []),
       ...(canMutate && isRunning && !nextTurnDisabled
         ? [
             {
@@ -475,7 +499,7 @@ export function useLiveEncounterController({
         section: "view",
         action: () => stepSelectedEntity(-1),
       },
-      ...(selectedEntity
+      ...(!targeting && selectedEntity
         ? [
             {
               id: "enc-pin-selected",
@@ -488,7 +512,7 @@ export function useLiveEncounterController({
             },
           ]
         : []),
-      ...(isRunning && activeEntity
+      ...(!targeting && isRunning && activeEntity
         ? [
             {
               id: "enc-jump-active",
@@ -506,7 +530,7 @@ export function useLiveEncounterController({
             },
           ]
         : []),
-      ...(isRunning && !hideHpActions && selectedEntity
+      ...(!targeting && isRunning && !hideHpActions && selectedEntity
         ? [
             {
               id: "enc-focus-hp",
@@ -562,7 +586,7 @@ export function useLiveEncounterController({
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
     isBootstrapping, hasDataError, lifecycleError, commandError,
     isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    visibleEntities, orderedEntities, graveEntities, activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, deathAnnouncement,
+    targets, visibleEntities, orderedEntities, graveEntities, activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, deathAnnouncement,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
     handleSelectEntity, handleTogglePin, canEndTurn, nextTurnDisabled, handleNextTurn,
     retryTurn: history.failed && turn ? history.retry : undefined,

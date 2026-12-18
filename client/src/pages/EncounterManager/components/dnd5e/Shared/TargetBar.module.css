@@ -1,0 +1,112 @@
+.bar:not([hidden]),
+.recipients {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.bar {
+  flex: none;
+  flex-wrap: wrap;
+  padding: 4px;
+  font-size: var(--fs-xs);
+  background: var(--bg-secondary);
+  border-block: 1px solid var(--border-color);
+}
+
+.bar :is(button, input, select) {
+  font-size: inherit;
+  padding: 3px 6px;
+  min-height: var(--control-h-sm);
+  max-width: 120px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+}
+
+.bar button {
+  max-width: none;
+  white-space: nowrap;
+}
+
+.bar button:enabled:hover,
+.toggle:hover {
+  background: var(--bg-hover);
+}
+
+.bar button:disabled {
+  opacity: 0.55;
+}
+
+.bar .apply:enabled {
+  color: var(--text-on-accent);
+  background: var(--accent-primary);
+}
+
+.draft {
+  border-color: var(--selected-border);
+}
+
+.recipients {
+  flex: 1 0 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.recipients button {
+  min-height: 22px;
+  border-radius: var(--radius-pill);
+}
+
+.row[data-compact-row] {
+  padding-left: 57px;
+}
+
+.row[data-compact-row] > .toggle {
+  position: absolute;
+  left: 30px;
+  top: 7px;
+}
+
+.toggle {
+  width: 24px;
+  height: 26px;
+  flex: none;
+  font-size: var(--fs-lg);
+  border-radius: var(--radius-pill);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row:not(:hover, :focus-within) > .toggle:not([data-visible]) {
+    opacity: 0;
+  }
+}
+
+.row[data-compact-row][data-checked],
+.tile[data-checked] {
+  box-shadow: inset 0 0 0 2px var(--selected-border);
+}
+
+.row[data-compact-row][data-targeted],
+.tile[data-targeted] {
+  background: var(--selected-bg);
+  box-shadow: inset 4px 0 var(--accent-primary);
+}
+
+.tile {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+}
+
+.tile button:last-child {
+  flex: 1;
+}
+
+.tile .toggle {
+  padding: 0;
+  border: none;
+  background: transparent;
+}

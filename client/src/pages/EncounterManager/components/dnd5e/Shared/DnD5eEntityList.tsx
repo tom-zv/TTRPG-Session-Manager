@@ -5,12 +5,14 @@ import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { DnD5eEntityRow } from "./DnD5eEntityRow/DnD5eEntityRow.js";
 import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
+import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { GroupRow, rosterSlots, type RosterContext } from "./GroupRow.js";
 import type { TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import styles from "./DnD5eEntityList.module.css";
 
 type EntityListProps = {
   entities: DnD5eEntity[];
+  targets?: CombatTargets;
   groups?: TurnGroup[];
   rosterVersion?: number;
   initiativeOrder: number[];
@@ -39,6 +41,7 @@ type EntityListProps = {
 
 const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   entities,
+  targets,
   groups,
   rosterVersion,
   initiativeOrder,
@@ -90,6 +93,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
             const renderRow = (entity: DnD5eEntity, select = onSelectEntity) => (
               <DnD5eEntityRow
                 key={entity.instanceId}
+                targets={targets}
                 entity={entity}
                 isActive={active}
                 roster={roster}
@@ -111,7 +115,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
             );
             return slot.group
               ? <GroupRow key={`group:${slot.group.id}`} group={slot.group} members={slot.members}
-                  active={active} selectedId={selectedEntityId} pinned={isPinned}
+                  targets={targets} active={active} selectedId={selectedEntityId} pinned={isPinned}
                   onSelect={onSelectEntity} renderRow={renderRow} />
               : renderRow(slot.members[0]);
           })}

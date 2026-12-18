@@ -15,11 +15,17 @@ import { RowSelectionMarker } from "./RowSelectionMarker.js";
 import { getVitalStatus, isAwaitingBurial } from "./vitalStatus.js";
 import { isFromNestedControl } from "./rowEvents.js";
 import type { RosterContext } from "../GroupRow.js";
+import { GiTombstone } from "react-icons/gi";
+import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
+import { TargetToggle } from "../TargetBar.js";
+import targetStyles from "../TargetBar.module.css";
+import { LiveHpActionControl } from "./LiveHpActionControl.js";
 import styles from "./DnD5eEntityRow.module.css";
 
 type DnD5eEntityRowProps = {
   entity: DnD5eEntity;
   roster?: RosterContext;
+  targets?: CombatTargets;
   isActive: boolean;
   isSelected?: boolean;
   mode: "edit" | "live";
@@ -45,6 +51,7 @@ type DnD5eEntityRowProps = {
 const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   entity,
   roster,
+  targets,
   isActive,
   isSelected = false,
   mode,
@@ -106,17 +113,25 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
     actions.hp.setCurrentHp(entity.instanceId, newCurrentHp);
   }, [actions.hp, entity.instanceId]);
 
+  const tempVersion = useRef(targets?.version);
   const handleTempHpChange = useCallback((value: number) => {
+    if (targets && tempVersion.current !== undefined) {
+      targets.editTempHp(entity.instanceId, value, tempVersion.current);
+      return;
+    }
     actions.hp.setTempHp(actionSource, entity.instanceId, value);
-  }, [actions.hp, entity.instanceId, actionSource]);
+  }, [actions.hp, entity.instanceId, actionSource, targets]);
 
   const handleDeathSavesChange = useCallback((successes: number, failures: number) => {
     actions.combat.setDeathSaves(entity.instanceId, successes, failures);
   }, [actions.combat, entity.instanceId]);
 
-  const handleSelectRow = useCallback(() => {
-    onSelect?.(entity.instanceId);
-  }, [onSelect, entity.instanceId]);
+  const handleSelectRow = (event: React.MouseEvent | React.KeyboardEvent) => {
+    if (targets && (targets.draft || event.ctrlKey || event.metaKey || event.shiftKey)) {
+      targets.toggle(entity.instanceId, event.shiftKey);
+    } else onSelect?.(entity.instanceId);
+  };
+  const checked = targets?.ids.includes(entity.instanceId);
 
   const isLive = mode === "live";
   const entityName = (canMutate && entity.privateLabel) || entity.displayName || entity.name;
@@ -131,6 +146,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
   const rowClassName = [
     styles.entityRow,
+    targets && targetStyles.row,
     canMutate && styles.gmRow,
     isActive && styles.active,
     isSelected && styles.selected,
@@ -143,12 +159,14 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
       ref={rowRef}
       className={rowClassName}
       data-entity-instance-id={entity.instanceId}
+      data-checked={!targets?.draft && checked || undefined}
+      data-targeted={targets?.draft && checked || undefined}
       data-compact-row={canMutate || undefined}
       onClick={(e) => {
         if (isFromNestedControl(e)) return;
         // EditableField displays a focusable role="button" until editing starts.
         if (e.target instanceof Element && e.target.closest('[role="button"]') !== e.currentTarget) return;
-        handleSelectRow();
+        handleSelectRow(e);
       }}
       role="button"
       tabIndex={0}
@@ -160,11 +178,12 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          handleSelectRow();
+          handleSelectRow(e);
         }
       }}
     >
-      <div className={styles.initiativeTab} aria-label="Initiative value">
+      {targets && <TargetToggle member={entity} targets={targets} />}
+      <div inert={!!targets?.draft} className={styles.initiativeTab} aria-label="Initiative value">
         {canControl && actions ? (
           <EditableField
             key={roster?.version}
@@ -199,7 +218,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
             </span>
           )}
         </div>
-        <div className={styles.topControls}>
+        <div inert={!!targets?.draft} className={styles.topControls}>
           {canMutate && mode === "edit" && (showRemoveConfirm ? (
             <InlineConfirm
               label="Remove?"
@@ -237,7 +256,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
         </div>
       </div>
 
-      <div className={styles.entityRowContent}>
+      <div className={styles.entityRowContent} inert={!!targets?.draft}
+        onFocusCapture={() => { tempVersion.current = targets?.version; }}>
         <EntityHpStats
           entity={entity}
           mode={mode}
@@ -255,7 +275,18 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           </div>
         )}
 
-        {isLive && !readOnly && (
+        {isLive && !readOnly && (targets && targets.selected.length ? (
+          <div className={styles.entityActionsPrimary}>
+            <LiveHpActionControl entityName={entityName} disabled={!canAdjustHp}
+              onDamage={amount => targets.begin("damage", entity.instanceId, amount)}
+              onHeal={amount => targets.begin("heal", entity.instanceId, amount)} />
+            {offerBurial && <button type="button" className={`${styles.actionButton} ${styles.buryButton}`}
+              aria-label={`Move ${entityName} to the grave`} title={`Move ${entityName} to the grave`}
+              onClick={() => actions.combat.moveToGrave(entity.instanceId)}>
+              <GiTombstone aria-hidden="true" /> Bury
+            </button>}
+          </div>
+        ) : (
           <EntityRowLiveActions
             entity={canMutate && entity.privateLabel ? { ...entity, displayName: entity.privateLabel } : entity}
             canMutate={canMutate}
@@ -266,11 +297,11 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
             actions={actions}
             offerBurial={offerBurial}
           />
-        )}
+        ))}
       </div>
 
       {showDeathSaves && (
-        <div className={styles.saves}>
+        <div className={styles.saves} inert={!!targets?.draft}>
           <DeathSaveTracker
             entityName={entityName}
             successes={entity.deathSaveSuccesses}
@@ -293,7 +324,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
         />
       )}
 
-      {isSelected && (
+      {isSelected && !targets?.draft && (
         <RowSelectionMarker isActive={isActive} isPinned={isPinned} onTogglePin={onTogglePin} />
       )}
     </div>

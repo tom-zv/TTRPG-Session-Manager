@@ -1,0 +1,148 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
+import styles from "./TargetBar.module.css";
+
+const label = (member: DnD5eEntity) => member.privateLabel || member.displayName || member.name;
+
+export function TargetToggle({ targets, member }: { targets: CombatTargets; member: DnD5eEntity }) {
+  const checked = targets.ids.includes(member.instanceId);
+  return (
+    <button type="button" className={styles.toggle} aria-pressed={checked}
+      data-visible={!!targets.draft || targets.selected.length > 0 || undefined}
+      aria-label={`${targets.draft ? "Target" : "Select"} ${label(member)}`}
+      disabled={targets.draft?.pending}
+      onClick={event => targets.toggle(member.instanceId, event.shiftKey)}>
+      {checked ? "✓" : "○"}
+    </button>
+  );
+}
+
+function Shortcuts({ targets }: { targets: CombatTargets }) {
+  const { ids, members } = targets;
+  const anchor = members.find(member => member.instanceId === ids.at(-1));
+  const sets = [
+    { name: "Party + allies", members: members.filter(m => m.affiliation === "party" || m.affiliation === "ally") },
+    { name: "Enemies", members: members.filter(m => m.affiliation === "enemy") },
+    { name: "Same creature", members: members.filter(m => m.templateId === anchor?.templateId) },
+    { name: "All eligible", members },
+  ];
+  return (
+    <select aria-label="Selection shortcuts" value="" disabled={targets.draft?.pending}
+      onChange={event => targets.replace(sets[Number(event.target.value)].members.map(m => m.instanceId))}>
+      <option value="" disabled>Select…</option>
+      {sets.map((set, i) => <option key={set.name} value={i} disabled={!set.members.length}>{set.name}</option>)}
+    </select>
+  );
+}
+
+const titles = {
+  damage: "Damage", heal: "Heal", setTempHp: "Temp HP", group: "Create group",
+  split: "Split out", hide: "Hide", reveal: "Reveal",
+};
+
+export function TargetBar({ targets, running }: { targets: CombatTargets; running: boolean }) {
+  const { selected, draft } = targets;
+  if (!selected.length && !draft) return null;
+  return (
+    <>
+      <div className={styles.bar} hidden={!!draft} role="group" aria-label="Board selection">
+        <strong>{selected.length} selected</strong>
+        <Shortcuts targets={targets} />
+        {running && (["damage", "heal", "setTempHp"] as const).map(action =>
+          <button type="button" key={action} onClick={() => targets.begin(action)}>{titles[action]}</button>)}
+        <select value="" aria-label="Member actions" onChange={event => {
+          const action = event.target.value;
+          if (action === "group" || action === "split" || action === "hide" || action === "reveal") targets.begin(action);
+        }}>
+          <option value="" disabled>Members…</option>
+          {(["group", "split", "hide", "reveal"] as const).map(action =>
+            <option value={action} key={action}>{titles[action]}</option>)}
+        </select>
+        <button type="button" onClick={targets.cancel}>Clear</button>
+      </div>
+      {draft && draft.action !== "effect" && <TargetEditor targets={targets} action={draft.action} />}
+    </>
+  );
+}
+
+function TargetEditor({ targets, action }: { targets: CombatTargets; action: keyof typeof titles }) {
+  const { ids, missing, draft, members, actions, actionSource, guardedDamageTargetId } = targets;
+  const [input, setInput] = useState(String(draft?.amount ?? ""));
+  const [roller, setRoller] = useState(ids[0]);
+  const field = useRef<HTMLInputElement>(null);
+  const apply = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const element = field.current ?? apply.current;
+    element?.focus();
+    field.current?.select();
+  }, []);
+
+  if (!draft || !actions) return null;
+  const hp = action === "damage" || action === "heal" || action === "setTempHp";
+  const amount = Number(input);
+  const invalidAmount = hp && (!input.trim() || !Number.isInteger(amount) || amount < (action === "setTempHp" ? 0 : 1)
+    || amount > 2_147_483_647);
+  const stale = action !== "damage" && action !== "heal" && draft.version !== targets.version;
+  const review = stale || draft.failed || missing.length > 0;
+  const limit = action === "hide" || action === "reveal" ? 100 : 500;
+  const recipients = members.filter(member => ids.includes(member.instanceId));
+  const rollerId = ids.includes(roller) ? roller : ids[0];
+  const invalid = review || invalidAmount || !ids.length || ids.length > limit || draft.pending
+    || (action === "group" && (!input.trim() || ids.length < 2));
+
+  return (
+    <form className={`${styles.bar} ${styles.draft}`} aria-label="Action targets" onSubmit={event => {
+      event.preventDefault();
+      if (invalid) return;
+      void targets.submit((memberIds, expectedVersion) => {
+        switch (action) {
+          case "damage": return actions.hp.applyBatch(memberIds, { type: action, actionSource, amount, guardedDamageTargetId });
+          case "heal": return actions.hp.applyBatch(memberIds, { type: action, actionSource, amount });
+          case "setTempHp": return actions.hp.applyBatch(memberIds, { type: action, actionSource, tempHp: amount, expectedVersion });
+          case "group": return actions.applyRosterBatch(expectedVersion, [{ type: action, memberIds, name: input.trim(), rollerId }]);
+          case "split": return actions.applyRosterBatch(expectedVersion, [{ type: action, memberIds }]);
+          case "hide":
+          case "reveal": return actions.applyRosterBatch(expectedVersion,
+            memberIds.map(instanceId => ({ type: "edit", instanceId, hidden: action === "hide" })));
+        }
+      });
+    }}>
+      <strong aria-live="polite">{titles[action]} · {ids.length} targets</strong>
+      {hp && <input aria-label="Target amount" ref={field} type="number" min={action === "setTempHp" ? 0 : 1}
+        max={2_147_483_647} placeholder="Amount" value={input} onChange={event => setInput(event.target.value)}
+        disabled={draft.pending} aria-invalid={!!input && invalidAmount} />}
+      {action === "group" && <>
+        <input aria-label="Group name" ref={field} placeholder="Group name" value={input} maxLength={PC_LIMITS.label}
+          onChange={event => setInput(event.target.value)} disabled={draft.pending} />
+        <select aria-label="Initiative roller" value={rollerId ?? ""} disabled={draft.pending}
+          onChange={event => setRoller(Number(event.target.value))}>
+          {recipients.map(member => <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
+        </select>
+      </>}
+      <Shortcuts targets={targets} />
+      <select aria-label="Add recipient" value="" disabled={draft.pending}
+        onChange={event => targets.toggle(Number(event.target.value))}>
+        <option value="" disabled>Add target…</option>
+        {members.filter(m => !ids.includes(m.instanceId)).map(member =>
+          <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
+      </select>
+      <button type="submit" ref={apply} disabled={invalid} className={styles.apply}>Apply</button>
+      <button type="button" disabled={draft.pending} onClick={targets.cancel}>Cancel</button>
+      {ids.length > limit && <span role="alert">Choose at most {limit} targets.</span>}
+      {action === "group" && ids.length < 2 && <span role="alert">Choose at least two members.</span>}
+      {review && !draft.pending && <>
+        <span role="alert">{missing.length ? `No longer eligible: ${missing.map(id => "#" + id).join(", ")}.`
+          : stale ? "Board changed. Review targets before applying." : "Action failed. Review before retrying."}</span>
+        <button type="button" onClick={targets.review}>{missing.length ? "Remove unavailable" : "Use current board"}</button>
+      </>}
+      <div className={styles.recipients}>
+        {recipients.map(member => <button key={member.instanceId} type="button" disabled={draft.pending}
+          aria-label={`Remove ${label(member)} from targets`} onClick={() => targets.toggle(member.instanceId)}>
+          {label(member)}{action === "setTempHp" && ` (+${member.tempHp})`} ×
+        </button>)}
+      </div>
+    </form>
+  );
+}

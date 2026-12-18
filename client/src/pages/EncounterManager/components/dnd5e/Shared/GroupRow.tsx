@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from "react";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
+import { TargetToggle } from "./TargetBar.js";
+import targetStyles from "./TargetBar.module.css";
 import styles from "./GroupRow.module.css";
 
 type Slot = { group?: TurnGroup; members: DnD5eEntity[] };
@@ -26,13 +29,14 @@ type Props = {
   group: TurnGroup;
   members: DnD5eEntity[];
   active: boolean;
+  targets?: CombatTargets;
   selectedId?: number;
   pinned?: boolean;
   onSelect?: Select;
   renderRow: (entity: DnD5eEntity, select: Select) => ReactNode;
 };
 
-export function GroupRow({ group, members, active, selectedId, pinned, onSelect, renderRow }: Props) {
+export function GroupRow({ group, members, active, targets, selectedId, pinned, onSelect, renderRow }: Props) {
   const [view, setView] = useState<"Tiles" | "Summary" | "Individuals">("Tiles");
   const [picked, setPicked] = useState<number>();
   const inspected = members.find(member => member.instanceId === selectedId);
@@ -41,11 +45,20 @@ export function GroupRow({ group, members, active, selectedId, pinned, onSelect,
     setPicked(id);
     if (!pinned) onSelect?.(id);
   };
+  const groupIds = members.map(m => m.instanceId);
+  const checked = targets && groupIds.every(id => targets.ids.includes(id));
   const hp = members.reduce((total, member) => total + member.currentHp, 0);
   const max = members.reduce((total, member) => total + member.maxHp, 0);
   return (
     <section data-turn-group={group.id} aria-label={group.name} className={styles.group}>
       <div className={styles.header}>
+        {targets && (
+          <button type="button" aria-label={`${targets.draft ? "Target" : "Select"} group ${group.name}`}
+            aria-pressed={checked} disabled={targets.draft?.pending}
+            onClick={() => targets.replace(checked ? targets.ids.filter(id => !groupIds.includes(id)) : [...targets.ids, ...groupIds])}>
+            {checked ? "✓ Group" : "○ Group"}
+          </button>
+        )}
         <strong title={group.name}>{group.name}</strong>
         <span>{active && "Active · "}{members.length} members · {hp}/{max} HP</span>
         {(["Tiles", "Summary", "Individuals"] as const).map(option => (
@@ -58,13 +71,22 @@ export function GroupRow({ group, members, active, selectedId, pinned, onSelect,
             const name = member.privateLabel || member.displayName || member.name;
             const conditions = member.conditions?.map(condition => condition.name).join(", ");
             const label = [name, member.hidden && "Hidden", `${member.currentHp}/${member.maxHp} HP`, conditions].filter(Boolean).join(" · ");
+            const selected = targets?.ids.includes(member.instanceId);
             return (
-              <button key={member.instanceId} type="button" title={label} aria-label={label}
+              <div key={member.instanceId} className={targetStyles.tile}
+                data-targeted={targets?.draft && selected || undefined} data-checked={!targets?.draft && selected || undefined}>
+              {targets && <TargetToggle targets={targets} member={member} />}
+              <button type="button" title={label} aria-label={label}
                 data-entity-instance-id={member === target ? undefined : member.instanceId}
-                aria-pressed={member === target} onClick={() => pick(member.instanceId)}>
+                aria-pressed={member === target} onClick={event => {
+                  if (targets && (targets.draft || event.ctrlKey || event.metaKey || event.shiftKey)) {
+                    targets.toggle(member.instanceId, event.shiftKey);
+                  } else pick(member.instanceId);
+                }}>
                 <strong>{name}</strong>
                 <span>{member.hidden && "Hidden · "}{member.currentHp}/{member.maxHp}{conditions && ` · ${conditions}`}</span>
               </button>
+              </div>
             );
           })}
         </div>

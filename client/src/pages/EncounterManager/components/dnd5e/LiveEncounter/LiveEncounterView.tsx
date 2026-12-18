@@ -13,6 +13,7 @@ import { EncounterCampaignId } from "../Shared/DnD5eEntityRow/PartyMemberToggle.
 import styles from "./LiveEncounterView.module.css";
 import linkStyles from "../Shared/SelectionLink.module.css";
 import layoutStyles from "../../shared/EncounterLayout.module.css";
+import { TargetBar } from "../Shared/TargetBar.js";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
 import { DnD5eEntityCard } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { Group, Panel, Separator } from "react-resizable-panels";
@@ -246,7 +247,9 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                 >
                   <div className={styles.initiative}>
                     {gmBoard && turnDock}
+                    {controller.targets && <TargetBar targets={controller.targets} running={isRunning} />}
                     <DnD5eEntityList
+                      targets={controller.targets}
                       key={encounterId}
                       rosterVersion={gmBoard && canMutate ? encounter!.version : undefined}
                       groups={gmBoard ? encounter!.roster?.groups : undefined}
@@ -316,6 +319,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                         {selectedEntity && (
                           <button
                             className={`${styles.pinButton}${effectiveIsPinned ? " " + styles.pinButtonActive : ""}`}
+                            disabled={!!controller.targets?.draft}
                             onClick={handleTogglePin}
                             aria-keyshortcuts="p"
                             title={
