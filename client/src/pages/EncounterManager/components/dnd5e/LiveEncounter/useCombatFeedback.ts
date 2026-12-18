@@ -79,6 +79,8 @@ export function useCombatFeedback({ sound, vibration, keepAwake }: CombatFeedbac
 
   useEffect(() => {
     if (!visible || !sound) return;
+    // Back and rejoin can remount after the gesture that activated this document.
+    if (navigator.userActivation?.hasBeenActive) unlock();
     document.addEventListener("click", unlock);
     document.addEventListener("keydown", unlock);
     return () => {

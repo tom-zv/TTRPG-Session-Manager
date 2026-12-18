@@ -61,3 +61,20 @@ test("a denied lock leaves cues usable and a late grant after leaving is release
   await act(async () => pending.resolve({ release }));
   expect(release).toHaveBeenCalledOnce();
 });
+
+test("returning to a previously activated board restores saved sound without replaying the current turn", () => {
+  vi.stubGlobal("navigator", { userActivation: { hasBeenActive: true } });
+  const resume = vi.fn(async () => {});
+  const close = vi.fn(async () => {});
+  vi.stubGlobal("AudioContext", class {
+    state = "suspended";
+    resume = resume;
+    close = close;
+  });
+  const view = renderHook((sound: boolean) => useCombatFeedback({ ...all, sound }, 8, 8, true), { initialProps: false });
+  expect(resume).not.toHaveBeenCalled();
+  view.rerender(true);
+  expect(resume).toHaveBeenCalledOnce();
+  view.rerender(false);
+  expect(close).toHaveBeenCalledOnce();
+});
