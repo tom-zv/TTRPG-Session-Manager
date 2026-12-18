@@ -105,3 +105,25 @@ test("a revoked mobile deep link can be dismissed after returning to a previousl
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(currentUrl()).toBe("/compendium?section=effects");
 });
+
+test("a mounted list drops a revoked row on Back to effects and when opening another preset", async () => {
+  installMatchMedia(1280);
+  const user = userEvent.setup();
+  const other = { ...effect, id: 8, preset: { name: "Flame", reference: "Torch" } };
+  let revoked = false;
+  server.use(
+    http.get(base, () => json(revoked ? [other] : [effect, other])),
+    http.get(`${base}/7`, () => json({}, 404)),
+    http.get(`${base}/8`, () => json(other)),
+  );
+  renderWithProviders(<><Compendium /><RouterProbe /></>, {
+    route: "/compendium?section=effects", user: testUser({ isGm: false }), campaigns: [],
+  });
+  await screen.findByRole("option", { name: /Frost/ });
+  revoked = true;
+  await go("/compendium?effect=7");
+  await user.click(await screen.findByText("Back to effects"));
+  await go("/compendium?effect=8");
+  await screen.findByText("Torch");
+  expect(screen.queryByText("Frost")).toBeNull();
+});

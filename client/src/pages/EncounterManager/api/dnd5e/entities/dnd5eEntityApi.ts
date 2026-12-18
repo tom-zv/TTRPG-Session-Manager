@@ -1,3 +1,4 @@
+import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import EntityApi from "../../entityApi.js";
 import type {
   CreateEntityRequest,
@@ -22,13 +23,12 @@ export type EntityWriteResult = { entity: DnD5eEntityDetails; renamed?: RenameRe
  */
 class DnD5eEntityApi {
   /** Assign the users who may run this entity. An empty list leaves it to the GM. */
-  static async setControllers(id: number, userIds: number[]): Promise<number[]> {
-    const data = await requestJson<{ controllerUserIds: number[] }>(
+  static setControllers(id: number, userIds: number[]): Promise<EntityControllers> {
+    return requestJson<EntityControllers>(
       `/api/dnd5e/entities/${id}/controllers`,
       "Failed to assign the player",
       { method: "PUT", body: JSON.stringify({ userIds }) },
     );
-    return data.controllerUserIds;
   }
 
   static async patchSettings(id: number, patch: EntitySettings): Promise<EntitySettings> {

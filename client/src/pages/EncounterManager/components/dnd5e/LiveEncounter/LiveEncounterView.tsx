@@ -58,11 +58,6 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
 
   const gmBoard = isGm && !isPlayerBoard;
   const [turnSlot, setTurnSlot] = useState<HTMLSpanElement | null>(null);
-  const order = encounter?.initiativeOrder;
-  const nextId = gmBoard && isRunning && encounter && order?.length
-    ? order[(encounter.currentTurn + 1) % order.length]
-    : undefined;
-  const nextEntity = visibleEntities.find(entity => entity.instanceId === nextId);
   const statsButton = canViewStats && (
     <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
   );
@@ -70,11 +65,12 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
     <TurnDock
       currentRound={encounter.currentRound}
       activeEntityName={activeEntityName}
-      nextEntityName={nextEntity?.displayName ?? nextEntity?.name}
+      nextEntityName={controller.nextEntityName}
       correction={gmBoard ? <><span ref={setTurnSlot} style={{ display: "contents" }} />{statsButton}</> : undefined}
-      onNextTurn={isPlayerBoard ? undefined : handleNextTurn}
+      onNextTurn={canEndTurn ? handleNextTurn : undefined}
+      retry={controller.retryTurn}
       disabled={nextTurnDisabled}
-      canMutate={canEndTurn}
+      canMutate={canMutate}
       sourceSelector={canMutate || (isWritable && sourceCombatants.length > 1)
         ? {
           scope: sourceScope,
@@ -251,9 +247,12 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                   <div className={styles.initiative}>
                     {gmBoard && turnDock}
                     <DnD5eEntityList
+                      key={encounterId}
+                      rosterVersion={gmBoard && canMutate ? encounter!.version : undefined}
+                      groups={gmBoard ? encounter!.roster?.groups : undefined}
                       entities={visibleEntities}
                       initiativeOrder={encounter!.initiativeOrder}
-                      currentTurn={isRunning ? encounter!.currentTurn : undefined}
+                      currentTurn={controller.activeTurnIndex}
                       mode={phase === "setup" && !isPlayerBoard ? "edit" : "live"}
                       actions={actions}
                       canMutate={canMutate}
@@ -347,7 +346,9 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                           </button>
                         )}
                         <DnD5eEntityCard
-                          entity={selectedEntity}
+                          entity={selectedEntity && (selectedEntity.privateLabel || selectedEntity.displayName)
+                            ? { ...selectedEntity, name: selectedEntity.privateLabel || selectedEntity.displayName || selectedEntity.name }
+                            : selectedEntity}
                           redactedName={
                             selectedEntity && selectedEntityIsRedacted
                               ? selectedEntity.displayName ?? selectedEntity.name

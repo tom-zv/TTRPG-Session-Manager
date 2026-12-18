@@ -118,13 +118,19 @@ async function listAfter(run: ActionRun, version: number, db: SqlExecutor): Prom
 
 /** Removed templates may have been deleted or taken out of this campaign since the action.
  * The caller already holds the template locks. Hidden templates are valid board members. */
-async function canRestoreTemplates(campaignId: number, ids: ReadonlySet<number>, db: SqlExecutor) {
+async function canRestoreTemplates(
+  campaignId: number, ids: ReadonlySet<number>, db: SqlExecutor, { allowPartyPcs = false } = {},
+) {
   if (!ids.size) return true;
+  // Only roster requests may use enrollment independently of the Compendium listing.
+  const party = allowPartyPcs ? `OR (e.role = 'pc' AND EXISTS (
+         SELECT 1 FROM core.campaign_party p WHERE p.campaign_id = cs.id AND p.entity_id = c.id
+       ))` : "";
   const [rows] = await db.execute<RowDataPacket[]>(
     `SELECT c.id FROM core.entities c JOIN dnd5e.entities e ON e.id = c.id
      ${ENTITY_SCOPE_JOIN}
      WHERE c.id IN (${[...ids].map(() => "?").join(", ")}) AND e.deleted_at IS NULL
-       AND ${entityVisibleTo({ campaignId, isGm: true })}`,
+       AND (${entityVisibleTo({ campaignId, isGm: true })} ${party})`,
     [campaignId, ...ids],
   );
   return rows.length === ids.size;

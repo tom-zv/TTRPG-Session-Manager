@@ -26,7 +26,7 @@ interface LivePc {
 
 function firstCopy(state: DnD5eEncounterState, entityId: number) {
   return state.entityStates.reduce<DnD5eEntityState | undefined>((first, entity) =>
-    entity.templateId === entityId && (!first || entity.instanceId < first.instanceId) ? entity : first, undefined);
+    entity.templateId === entityId && !entity.inReserve && (!first || entity.instanceId < first.instanceId) ? entity : first, undefined);
 }
 
 /**
@@ -67,7 +67,7 @@ export async function projectPcAuthority({ connection, entityId, viewer, row }: 
   const live = await readLivePc(connection, entityId, row);
   if (!live) return { authority: { kind: "persistent" }, liveActions: false };
   const { instance, snapshot } = live;
-  if (live.campaignId !== viewer.campaignId || (instance.hidden && !viewer.isGm)) {
+  if (live.campaignId !== viewer.campaignId || ((instance.hidden || instance.inReserve) && !viewer.isGm)) {
     return { authority: { kind: "other-scope" }, liveActions: false };
   }
   return {
@@ -86,7 +86,7 @@ export async function projectPcAuthority({ connection, entityId, viewer, row }: 
         conditions: instance.conditions?.filter(condition => condition.carry === undefined) ?? null,
       },
     },
-    liveActions: viewer.isGm || !instance.inGrave,
+    liveActions: !instance.inReserve && (viewer.isGm || !instance.inGrave),
   };
 }
 
@@ -176,7 +176,7 @@ export interface PcEncounterChanges {
 export class PcEncounterAuthority {
   private readonly transitions: Omit<PcAuthorityFact, "bindingGeneration">[] = [];
 
-  /** A claim is only possible at Start or on a fresh, monotonically allocated instance.
+  /** Claim at Start, on addition or on first deployment. Parking never releases the binding.
    * Reset rotates the run even when it retains the same instance. Sheet edits do neither. */
   historyFacts(run: ActionRun, outgoingRun: ActionRun | null, participants: ReadonlySet<number>): PcAuthorityFact[] {
     const facts = this.transitions.slice();
@@ -279,7 +279,12 @@ export class PcEncounterAuthority {
         return pc ? [this.seed(pc, instance, true)] : [];
       });
     }
-    if (event.type !== "addEntity") return [];
+    if (event.type === "rosterChange" && event.values.type === "deploy" && state.phase === "running") {
+      const { memberIds } = event.values;
+      return state.entityStates.flatMap(instance =>
+        memberIds.includes(instance.instanceId) ? this.claim(state, instance, true) : []);
+    }
+    if (event.type !== "addEntity" && !(event.type === "rosterChange" && event.values.type === "add")) return [];
     const instance = state.entityStates.at(-1);
     const pc = instance && this.pcs.get(instance.templateId);
     if (!instance || !pc) return [];
@@ -291,6 +296,9 @@ export class PcEncounterAuthority {
     const pc = this.pcs.get(instance.templateId);
     if (!pc || this.selection !== state.id || state.secondaryPcIds?.includes(pc.entityId) ||
         firstCopy(state, pc.entityId) !== instance) return [];
+    // A parked binding still owns its live vitals. Neither it nor another copy
+    // deployed on this board should seed over them or mark this board secondary.
+    if (pc.row.binding?.encounterId === state.id) return [];
     if (pc.row.binding || pc.live) {
       return [{ type: "markSecondaryPc", values: { templateId: pc.entityId } }];
     }
@@ -352,12 +360,13 @@ export class PcEncounterAuthority {
         const instance = next.entityStates.find(entity => entity.instanceId === row.binding?.instanceId);
         const previous = pc.live.instance;
         if (!instance) continue;
-        const reason = instance.hidden !== previous.hidden || instance.inGrave !== previous.inGrave ? "sheet" :
+        const reason = instance.hidden !== previous.hidden || instance.inGrave !== previous.inGrave ||
+          instance.inReserve !== previous.inReserve ? "sheet" :
           samePcJson(combatProjection(instance), combatProjection(previous)) &&
           samePcJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
             [previous.maxHp, previous.currentHp, previous.tempHp, previous.exhaustion]) ? null : "live-vitals";
         if (reason === "sheet") sheetChanges.push({ entityId, reason });
-        if (reason === "live-vitals") sheetChanges.push({ entityId, reason, campaignId: pc.live.campaignId, gmOnly: instance.hidden });
+        if (reason === "live-vitals") sheetChanges.push({ entityId, reason, campaignId: pc.live.campaignId, gmOnly: instance.hidden || !!instance.inReserve });
       }
     }
     return { sheetChanges, templateIds };

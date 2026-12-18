@@ -1,14 +1,19 @@
+import { isDeepStrictEqual } from "node:util";
+import { advanceTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { SqlExecutor } from "src/db.js";
 import type actionModel from "src/api/encounters/history/actionModel.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
 import { prepareReversal } from "./history/commitReversal.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import { DnD5eEncounterEvent, isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { DnD5eEncounterEvent, isEntityEvent, type TurnAdvance } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { RosterRequest, ResolvedRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/modules/global.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { validateDnD5eEvent } from "./dnd5eEventValidator.js";
 import { authorizeDnD5eEvent } from "./dnd5eEventAuth.js";
-import { controlsEntity, hpDisplayFor } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, hpDisplayFor, turnAccess, turnRunId } from "shared/domain/encounters/dnd5e/view.js";
 import { UserDB } from "src/api/users/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { EntityCombatProfile, getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -21,6 +26,23 @@ export function isCombatRecordingEvent(event: DnD5eEncounterEvent) {
     return event.type === "damage" || event.type === "heal" || event.type === "setHp" ||
         event.type === "setCurrentHp" || event.type === "setTempHp" ||
         event.type === "setDeathSaves" || event.type === "restoreFromGrave";
+}
+
+function validateHpBatch(events: DnD5eEncounterEvent[], version: number, baseVersion?: number) {
+    const type = events[0]?.type;
+    if (type !== "damage" && type !== "heal" && type !== "setTempHp") return;
+    // Mixed commands are ordered sequences and may revisit a target, e.g. damage followed by healing.
+    const targets = new Set<number>();
+    for (const event of events) {
+        if (event.type !== type) return;
+        targets.add(event.values.targetId);
+    }
+    if (events.length > 500 || targets.size !== events.length) {
+        throw new Error("Choose up to 500 distinct HP targets");
+    }
+    if (type === "setTempHp" && (events.length > 1 || baseVersion !== undefined) && baseVersion !== version) {
+        throw new Error("The encounter changed. Review the targets and try again.");
+    }
 }
 
 function addEntityFromProfile(profile: EntityCombatProfile, hidden?: boolean): DnD5eEncounterEvent {
@@ -40,6 +62,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     private profiles = new Map<number, EntityCombatProfile>();
     private partyIds: number[] = [];
     private isGm = false;
+    private turn?: { runId: string; eligible: boolean; controllers: TurnAdvance["controllers"] };
+    canUseTemplates?: (ids: ReadonlySet<number>) => Promise<boolean>;
     preparePcAuthority?: (ids: ReadonlySet<number>, mayStart: boolean) => Promise<PcEncounterAuthority>;
     pcAuthority?: PcEncounterAuthority;
     reversal?: Extract<Awaited<ReturnType<typeof prepareReversal>>, { ok: true }>;
@@ -54,9 +78,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return this.profiles;
     }
 
-    /** Load the template facts this request depends on: rules for HP changes, ownership for players. */
-    protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB): Promise<void> {
+    /** Check the request against the queued board before loading profiles or expanding events. */
+    protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB, baseVersion?: number): Promise<void> {
+        validateHpBatch(events, this.state.version, baseVersion);
         this.isGm = Boolean(user.is_gm);
+        const advancing = events.some(event => event.type === "advanceTurn");
+        if (advancing && events.length !== 1) throw new Error("Advance the turn in a separate request");
         const history = events.find(event => event.type === "history");
         if (history) {
             if (events.length !== 1 || !this.transaction) throw new Error("History requires a separate request");
@@ -67,11 +94,34 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             this.pcAuthority = result.pcAuthority;
             return;
         }
+        const roster = events.filter(event => event.type === "roster");
+        const references = new Set<number>();
+        if (roster.length) {
+            if (!this.isGm) this.authorizeEvent(roster[0], user);
+            if (roster.length !== events.length || roster.length > 100) throw new Error("Invalid roster batch");
+            for (const { values: { command, expectedVersion } } of roster) {
+                if (expectedVersion !== this.state.version) throw new Error("Refresh the roster and try again");
+                if (command.type === "add") references.add(command.templateId);
+                if (command.type === "deploy") {
+                    for (const member of this.state.entityStates) {
+                        if (command.memberIds.includes(member.instanceId)) references.add(member.templateId);
+                    }
+                }
+            }
+        }
         const instanceIds = new Set<number>();
-        this.partyIds = this.isGm && events.some(event => event.type === "addParty") ? await getEncounterPartyIds(this.state.id, this.transaction) : [];
-        const templateIds = new Set(this.partyIds);
+        const addParty = this.isGm && events.some(event => event.type === "addParty");
+        if (addParty || roster.some(event => event.values.command.type === "add")) {
+            if (!this.transaction && roster.length) throw new Error("Roster additions require locked templates");
+            this.partyIds = await getEncounterPartyIds(this.state.id, this.transaction);
+        }
+        const templateIds = new Set(addParty ? this.partyIds : references);
         for (const event of events) {
-            if (event.type === "addEntity") templateIds.add(event.values.templateId);
+            if (event.type === "addEntity") {
+                const { templateId } = event.values;
+                templateIds.add(templateId);
+                if (this.isGm && this.transaction) references.add(templateId);
+            }
             if (isEntityEvent(event)) instanceIds.add(event.values.targetId);
             if (event.type === "removeEntity") instanceIds.add(event.values.instanceId);
             if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
@@ -80,14 +130,25 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             }
         }
         // Player control and turn participants can depend on the evolving roster.
-        const needsRoster = !this.isGm || events.some(event =>
-            event.type === "startCombat" || event.type === "endCombat" || event.type === "nextTurn");
+        const needsRoster = !this.isGm || roster.length > 0 || events.some(event =>
+            event.type === "startCombat" || event.type === "endCombat" || event.type === "advanceTurn" ||
+            (!!this.state.roster?.groups.length && (event.type === "setInitiative" || event.type === "removeEntity" ||
+                event.type === "moveToGrave" || event.type === "restoreFromGrave" || hpEvents.has(event.type))));
         for (const entity of this.state.entityStates) {
             if (needsRoster || instanceIds.has(entity.instanceId)) templateIds.add(entity.templateId);
         }
         this.pcAuthority = await this.preparePcAuthority?.(templateIds, events.some(event => event.type === "startCombat"));
+        // PcEncounterAuthority has now locked the campaign, templates and sheets in order.
+        if (references.size && !await this.canUseTemplates?.(references)) throw new Error("Unavailable roster template");
         const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
+        if (advancing) {
+            const access = turnAccess(rosterState(this.state), { isGm: this.isGm, userId: user.id },
+                id => this.profiles.get(id));
+            if (!access) throw new Error("No active turn");
+            const run = this.transaction && await this.actionStore?.currentRun(this.state.id, this.transaction);
+            this.turn = { ...access, runId: turnRunId(this.state.id, run?.runId ?? null) };
+        }
     }
 
     protected authorizeEvent(event: DnD5eEncounterEvent, user: UserDB): void {
@@ -95,6 +156,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         authorizeDnD5eEvent({
             state: this.state,
             isGm: viewer.isGm,
+            mayEndTurn: this.turn?.eligible,
             controls: (instanceId) => {
                 if (viewer.isGm) return true;
                 const profile = this.profileOf(instanceId);
@@ -116,6 +178,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
 
     protected applyValidatedEvent(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
         this.assertAllowedInPhase(requested);
+        if (requested.type === "advanceTurn") {
+            const { token, controllers, pendingIds, defer } = requested.values;
+            // No recurring save occurrences exist yet. Never accept invented or unseen deferrals.
+            const next = this.turn && isDeepStrictEqual(controllers, this.turn.controllers) && !pendingIds.length && !defer
+                && advanceTurn(rosterState(this.state), this.turn.runId, token);
+            if (!next) throw new Error("Turn changed. Refresh the encounter and try again.");
+            Object.assign(this.state, next.state);
+            return [{ type: "nextTurn", values: {} }];
+        }
         if (requested.type === "history") {
             if (!this.reversal) throw new Error("Missing history preview");
             const event: DnD5eEncounterEvent = { type: "restoreCombat", values: this.reversal.restore };
@@ -123,8 +194,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             return [event];
         }
         if (requested.type === "addParty") return this.addParty();
-        const event = this.resolveFromTemplate(requested);
+        const event: DnD5eEncounterEvent = requested.type === "roster"
+            ? { type: "rosterChange", values: this.resolveRoster(requested.values.command) }
+            : this.resolveFromTemplate(requested);
         const entity = isEntityEvent(event) ? this.findEntity(event.values.targetId) : undefined;
+        if (entity?.inReserve && event.type !== "setInitiative" && event.type !== "setHidden") {
+            throw new Error("Deploy this member before targeting it");
+        }
         const previousHp = entity?.currentHp;
         const profile = entity && this.profiles.get(entity.templateId);
         // A player only touches the death saves of a character that is making them, clearing included.
@@ -149,6 +225,19 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return applied;
     }
 
+    private resolveRoster(command: RosterRequest): ResolvedRosterChange {
+        if (command.type === "split" && !command.memberIds.every(id =>
+            this.state.roster?.groups.some(group => group.memberIds.includes(id)))) {
+            throw new Error("Only grouped members can split");
+        }
+        if (command.type !== "add") return command;
+        const { templateId, hidden, inReserve } = command;
+        const profile = this.profiles.get(templateId);
+        if (!profile) throw new Error("Unavailable roster template");
+        const member = makeEntityStateful(templateId, this.state.nextInstanceId, profile.hp, undefined, hidden);
+        return { type: "add", member, name: profile.name, partyMember: this.partyIds.includes(templateId), inReserve };
+    }
+
     private addParty(): DnD5eEncounterEvent[] {
         const present = new Set(this.state.entityStates.map(entity => entity.templateId));
         const added: DnD5eEncounterEvent[] = [];
@@ -158,6 +247,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const event = addEntityFromProfile(profile);
             this.applyEvent(event);
             added.push(event, ...this.applyAuthorityEvents(event));
+            const affiliation: DnD5eEncounterEvent = { type: "rosterChange", values: {
+                type: "edit", instanceId: this.state.entityStates.at(-1)!.instanceId, affiliation: "party",
+            } };
+            this.applyEvent(affiliation);
+            added.push(affiliation);
         }
         return added;
     }
@@ -176,7 +270,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (this.state.initiativeOrder.length === 0) throw new Error("Add at least one entity before starting combat");
         }
         if (event.type === "endCombat" && phase !== "running") throw new Error("Combat is not running");
-        if (event.type === "nextTurn" && phase !== "running") throw new Error("Combat is not running");
+        if (event.type === "advanceTurn" && phase !== "running") throw new Error("Combat is not running");
         if (event.type === "addParty" && phase !== "setup") throw new Error("Add party is only available during setup");
     }
 

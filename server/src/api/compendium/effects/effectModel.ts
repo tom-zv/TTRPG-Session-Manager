@@ -15,6 +15,23 @@ export interface SourceBinding {
   id: number;
 }
 
+const sourceTables = { spell: "spells", entity: "entities", item: "items", option: "pc_catalog_options" } as const;
+
+/** Import keys survive local renames. A homebrew namesake or deleted row cannot take over a link. */
+export async function findCatalogSource(db: PoolConnection, kind: EffectSourceKind, importKey: string) {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT id, import_key${kind === "option" ? ", edition" : ""} FROM dnd5e.${sourceTables[kind]}
+     WHERE import_key = ? AND deleted_at IS NULL FOR SHARE`,
+    [importKey],
+  );
+  if (!rows.length) return null;
+  const [row] = rows;
+  if (rows.length !== 1 || row.import_key !== importKey || (kind === "option" && row.edition !== "2024")) {
+    throw new Error(`Ambiguous or incompatible ${kind} source: ${importKey}`);
+  }
+  return row.id as number;
+}
+
 type EffectMetadata = Record<string, unknown> & { sourceBindings?: SourceBinding[] };
 
 export interface EffectRow extends RowDataPacket {

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { localEffectCandidate, type EffectChoice, type LibraryEffect } from "shared/DTO/effects/library.js";
+import { localEffectCandidate, sourceProjection, type EffectChoice, type LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
@@ -83,7 +83,9 @@ test("a projected save after revocation preserves protected fields without leaki
   const reduced = (await send("get", path + scope, undefined, player.token).expect(200)).body as LibraryEffect;
   expect(reduced.preset).toEqual(projected);
   expect((await send("get", path, undefined, player.token).expect(200)).body.preset.sources).toEqual([]);
-  const save = (patch: object) => send("put", path + scope, { revision: 2, patch }, player.token);
+  const save = (patch: object) => send("put", path + scope, {
+    revision: 2, patch, sourceProjection: sourceProjection(reduced.preset),
+  }, player.token);
   await save({ sources: [] }).expect(400);
   await save({ description: "Forged" }).expect(400);
   const saved = await save({ ...reduced.preset, name: " Revised " }).expect(200);
@@ -192,4 +194,41 @@ test("sharing the same GM preset in two campaigns never shares private spell acc
   expect((await send("get", path + elsewhere, undefined, player.token).expect(200)).body.preset).toEqual({ name: "Ward", sources: [] });
   await send("put", path + elsewhere, { revision: 3, patch: { sources: null } }).expect(400);
   expect((await send("get", path + scope).expect(200)).body).toEqual({ ...mine, sharedHere: true, revision: 3 });
+});
+
+test("restoring a hidden source without changing the effect revision cannot erase links or variant references", async () => {
+  const { campaign, player, send, createItem } = await createCompendium();
+  const scope = `?campaignId=${campaign.id}`;
+  const staff = await createItem("Staff");
+  const wand = await createItem("Wand");
+  const visible = { candidateId: localEffectCandidate("item", staff.id) };
+  const linked = {
+    name: "Ward", sources: [visible, { candidateId: localEffectCandidate("item", wand.id) }],
+    description: "Wand details", variants: [{ key: "v", name: "Brief", rules: { reference: "Wand reference" } }],
+  };
+  const mine = (await send("post", "/effects" + scope, linked, player.token).expect(201)).body as LibraryEffect;
+  const path = `/effects/${mine.id}${scope}`;
+  const hide = (hidden: boolean) => send("put", `/items/${wand.id}/visibility${scope}`, { scope: "campaign", hidden }).expect(200);
+  await hide(true);
+  const opened = (await send("get", path, undefined, player.token).expect(200)).body as LibraryEffect;
+  expect(opened.preset.sources).toEqual([visible]);
+  expect(opened.preset.variants).toEqual([{ key: "v", name: "Brief", rules: {} }]);
+  await hide(false);
+  const patch = { sources: [{ ...visible, reference: "Updated" }] };
+  const save = (input: object) => send("put", path, { revision: opened.revision, ...input }, player.token);
+  await save({ patch }).expect(400);
+  const openedSources = sourceProjection(opened.preset);
+  for (const change of [patch, { variants: [{ ...opened.preset.variants![0], name: "Renamed" }] }]) {
+    const conflict = await save({ patch: change, sourceProjection: openedSources }).expect(409);
+    expect(conflict.body).toMatchObject({ revision: 1 });
+  }
+  const saved = await save({ patch: { name: "New" }, sourceProjection: openedSources }).expect(200);
+  expect(saved.body.preset).toEqual({ ...linked, name: "New" });
+  const fresh = (await send("get", path, undefined, player.token).expect(200)).body as LibraryEffect;
+  expect(fresh.preset).toEqual(saved.body.preset);
+  const updated = await send("put", path, {
+    revision: fresh.revision, sourceProjection: sourceProjection(fresh.preset),
+    patch: { sources: [...patch.sources, linked.sources[1]] },
+  }, player.token).expect(200);
+  expect(updated.body.preset).toEqual({ ...fresh.preset, sources: [...patch.sources, linked.sources[1]] });
 });

@@ -8,6 +8,7 @@ CREATE TABLE
     -- 'all': every campaign. 'listed': only the campaigns in entity_campaigns (at least one); the GM can change the list.
     availability ENUM('all','listed') NOT NULL DEFAULT 'all',
     is_hidden TINYINT(1) NOT NULL DEFAULT 0,  -- hidden from players ('all': the library default; 'listed': the default for a campaign added later)
+    controller_revision INT UNSIGNED NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   );
 

@@ -6,13 +6,17 @@ import type {
   DnD5eEntity 
 } from "./dnd5e/entity.js";
 
-export interface CoreEntity {
+/** Server-owned assignment returned by the GM controller endpoint and full template reads. */
+export interface EntityControllers {
+  controllerUserIds: number[];
+  controllerRevision: number;
+}
+
+export interface CoreEntity extends Partial<EntityControllers> {
   templateId: number; // ID of the base entity template/details
   name: string;
   imageUrl?: string;
   createdAt: string;
-  /** Users who may run this entity in an encounter, besides the GM. Set through its own endpoint. */
-  controllerUserIds?: number[];
 }
 
 // Union types for all entity types

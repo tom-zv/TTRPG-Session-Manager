@@ -266,22 +266,24 @@ export async function addPartyMember(connection: PoolConnection, campaignId: num
   await connection.execute("INSERT INTO core.campaign_party (campaign_id, entity_id) VALUES (?, ?)", [campaignId, entityId]);
 }
 
-/** Replace the users who control an entity. Returns false when the entity does not exist or is soft-deleted. */
-async function setEntityControllers(entityId: number, userIds: number[]): Promise<boolean> {
+/** Replace the users who control an entity. Return the new revision, or null for a missing or deleted template. */
+async function setEntityControllers(entityId: number, userIds: number[]): Promise<number | null> {
   // The template row lock serializes replacements for one entity. READ COMMITTED keeps
   // deletes for different entities from locking the same gap before their inserts.
   return withTransaction(corePool, async connection => {
     const [entities] = await connection.execute<RowDataPacket[]>(
-      `SELECT c.id FROM core.entities c LEFT JOIN dnd5e.entities e ON e.id = c.id
+      `SELECT c.controller_revision FROM core.entities c LEFT JOIN dnd5e.entities e ON e.id = c.id
        WHERE c.id = ? AND e.deleted_at IS NULL FOR UPDATE`, [entityId]
     );
-    if (!entities[0]) return false;
+    if (!entities[0]) return null;
 
     await connection.execute("DELETE FROM core.user_entities WHERE entity_id = ?", [entityId]);
     for (const userId of userIds) {
       await addEntityController(connection, userId, entityId);
     }
-    return true;
+    const revision = (entities[0].controller_revision as number) + 1;
+    await connection.execute("UPDATE core.entities SET controller_revision = ? WHERE id = ?", [revision, entityId]);
+    return revision;
   }, "READ COMMITTED");
 }
 

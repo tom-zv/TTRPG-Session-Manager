@@ -25,7 +25,7 @@ const encounter: CurrentEncounterDTO = {
   id: 7, system: "dnd5e", campaignId: campaign.id, name: "Ford", description: "", location: "",
   difficulty: "", status: "active", createdAt: "2026-11-01T00:00:00.000Z",
 };
-const pc = { ...boundNeris.entity, controllerUserIds: [player.id] };
+const pc = { ...boundNeris.entity, controllerRevision: 0, controllerUserIds: [player.id] };
 const goblin = { ...pc, templateId: 202, role: "creature", name: "Goblin", ac: 19, controllerUserIds: [] };
 const hidden = { ...goblin, templateId: 203, name: "Invisible foe" };
 const socket = () => fakeSocket("/encounter");
@@ -47,6 +47,9 @@ beforeEach(() => {
   installLayoutApis();
   installMatchMedia(390, { pointer: "coarse" });
   server.use(
+    http.get(`/api/dnd5e/encounters/${encounter.id}/history`, () => json({
+      encounterId: encounter.id, version: 41, phase: "running", runId: null, entries: [], nextCursor: null,
+    })),
     http.get("/api/campaigns/1/current-encounter", () => json({ encounter })),
     http.get("/api/campaigns/1/encounter-history", () => json({ encounters: [] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblin, hidden] })),
@@ -278,7 +281,7 @@ test("the GM still has the desktop split and turn controls on a phone", async ()
   renderWithProviders(<LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm />, {
     user: testUser(), campaigns: [campaign], route: `${route}/7`,
   });
-  expect(await screen.findByRole("button", { name: "Next Turn" })).toBeEnabled();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Next Turn" })).toBeEnabled());
   expect(screen.getByRole("separator")).toBeVisible();
   expect(screen.queryByRole("navigation", { name: "Encounter views" })).toBeNull();
 });

@@ -19,12 +19,23 @@ export const useEffects = (viewer: ItemViewer) => useQuery({
   queryFn: ({ signal }) => listEffects(viewer.campaignId, signal),
 });
 
-export const useEffectDetail = (viewer: ItemViewer, id: number | null) => useQuery({
-  ...recheck,
-  queryKey: EFFECT_KEYS.detail(viewer, id),
-  enabled: id !== null,
-  queryFn: ({ signal }) => readEffect(viewer.campaignId, id!, signal),
-});
+export function useEffectDetail(viewer: ItemViewer, id: number | null) {
+  const client = useQueryClient();
+  return useQuery({
+    ...recheck,
+    queryKey: EFFECT_KEYS.detail(viewer, id),
+    enabled: id !== null,
+    queryFn: async ({ signal }) => {
+      try {
+        return await readEffect(viewer.campaignId, id!, signal);
+      } catch (error) {
+        // A revoked share can still be in the mounted list. Refresh before offering Back.
+        if (!signal.aborted) await client.invalidateQueries({ queryKey: EFFECT_KEYS.list(viewer) });
+        throw error;
+      }
+    },
+  });
+}
 
 const beginWrite = overlappingWrites();
 

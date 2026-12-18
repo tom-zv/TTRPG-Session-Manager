@@ -67,6 +67,10 @@ export const globalHandler = {
       state.phase = "ended";
     },
 
+    advanceTurn() {
+      throw new Error("Turn requests must be resolved by the server");
+    },
+
     nextTurn(state) {
       if (state.phase !== "running") return;
       const next = replayTurn(rosterState(state));

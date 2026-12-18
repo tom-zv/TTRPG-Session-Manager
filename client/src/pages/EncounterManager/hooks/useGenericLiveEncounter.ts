@@ -14,7 +14,7 @@ import {
 } from "shared/domain/encounters/coreEncounter.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { EncounterError } from "shared/sockets/encounters/errors.js";
-import { EncounterActions } from "../services/EncounterActions.js";
+import type { EncounterActions, TransmitBatch } from "../services/EncounterActions.js";
 import type { QueryKeyProvider } from "../services/LocalStateManager.js";
 import { LiveOperationQueue } from "../services/LiveOperationQueue.js";
 import { isCampaignStatsKey, isEncounterHistoryKey } from "src/api/query/keys.js";
@@ -49,7 +49,7 @@ export interface LiveEncounterConfig<
    * The server accepted a request after its session ended, so the operation never reached it:
    * refresh what the request wrote outside the board, judged from the state it was sent against.
    */
-  afterDetachedRequest?: (queryClient: QueryClient, before: TState | undefined, event: TEvent) => Promise<void> | undefined;
+  afterDetachedRequest?: (queryClient: QueryClient, before: TState | undefined, events: readonly TEvent[]) => Promise<void> | undefined;
   queryKeys: QueryKeyProvider & {
     stats?: (encounterId: number) => readonly unknown[];
     history?: (userId: number, campaignId: number, encounterId: number) => readonly unknown[];
@@ -65,7 +65,8 @@ export interface LiveEncounterConfig<
   createActions: (
     queryClient: QueryClient,
     encounterId: number,
-    transmit: (event: TEvent) => Promise<void>
+    transmit: (event: TEvent) => Promise<void>,
+    transmitBatch: TransmitBatch<TEvent>
   ) => TActions;
 }
 
@@ -77,7 +78,7 @@ export interface LiveEncounterConfig<
  * is sent as a request and shows up when its operation arrives.
  */
 /** A request and the state it was sent against. */
-type SentRequest<TState, TEvent> = { before: TState | undefined; event: TEvent };
+type SentRequest<TState, TEvent> = { before: TState | undefined; events: TEvent[] };
 
 /**
  * One session's accepted requests. The server broadcasts an operation before acknowledging its
@@ -132,8 +133,11 @@ export function useGenericLiveEncounter<
   const isLifecycleReadyRef = useRef(false);
   const requestLedgerRef = useRef<RequestLedger<TState, TEvent> | null>(null);
 
-  const transmitEvent = useCallback(
-    async (event: TEvent): Promise<void> => {
+  const rejoinRef = useRef<(() => Promise<void>) | null>(null);
+  const rejoin = useCallback(() => rejoinRef.current?.(), []);
+
+  const transmitEvents = useCallback<TransmitBatch<TEvent>>(
+    async (events, expectedVersion) => {
       const socketService = socketServiceRef.current;
       if (!socketService || !isLifecycleReadyRef.current) {
         const error = "Not connected to the encounter";
@@ -147,12 +151,17 @@ export function useGenericLiveEncounter<
           : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
       const before = queryClient.getQueryData<{ encounterState: TState }>(queryKeys.state(encounterId))?.encounterState;
+      if (expectedVersion !== undefined && expectedVersion !== before?.version) {
+        const error = "The encounter changed. Review the targets and try again.";
+        setCommandError(error);
+        throw new Error(error);
+      }
       const request: EncounterRequest<TEvent> = {
         encounterId,
         requestId,
-        baseVersion: before?.version,
+        baseVersion: expectedVersion ?? before?.version,
         createdAt: new Date().toISOString(),
-        requestedEvents: [event],
+        requestedEvents: events,
       };
 
       // The session that sent it, which may have ended by the time the server answers.
@@ -166,7 +175,7 @@ export function useGenericLiveEncounter<
         throw new Error(ack.error);
       }
 
-      ledger?.accepted(requestId, { before, event });
+      ledger?.accepted(requestId, { before, events });
       setCommandError(null);
     },
     [encounterId, queryClient, queryKeys]
@@ -179,9 +188,9 @@ export function useGenericLiveEncounter<
   }, [commandError]);
 
   const currentActions = useMemo(
-    // eslint-disable-next-line react-hooks/refs -- transmitEvent is only invoked by action handlers, not during render
-    () => createActions(queryClient, encounterId, transmitEvent),
-    [createActions, encounterId, queryClient, transmitEvent]
+    // eslint-disable-next-line react-hooks/refs -- transmitEvents is only invoked by action handlers, not during render
+    () => createActions(queryClient, encounterId, event => transmitEvents([event]), transmitEvents),
+    [createActions, encounterId, queryClient, transmitEvents]
   );
 
   useEffect(() => {
@@ -236,12 +245,13 @@ export function useGenericLiveEncounter<
     const applied = new Set<string>();
     // Accepted requests whose operation is not applied yet (a gap holds it back).
     const awaiting = new Map<string, SentRequest<TState, TEvent>>();
-    const reconcileDetached = ({ before, event }: SentRequest<TState, TEvent>) => {
+    const reconcileDetached = ({ before, events }: SentRequest<TState, TEvent>) => {
       // The list's counts and status, and the campaign's history (an End adds the fight).
       void queryClient.invalidateQueries({ queryKey: queryKeys.summaries() });
       void queryClient.invalidateQueries({ predicate: isHistoryKey });
+      if (before?.phase === "running") invalidateStats(before.phase);
       // No session is left to report a failed refresh to.
-      void afterDetachedRequest?.(queryClient, before, event)?.catch(() => {});
+      void afterDetachedRequest?.(queryClient, before, events)?.catch(() => {});
     };
     const ledger: RequestLedger<TState, TEvent> = {
       sent: (requestId) => { sent.add(requestId); },
@@ -287,8 +297,8 @@ export function useGenericLiveEncounter<
         // Not acknowledged yet: its acknowledgement must not count it as never applied.
         if (sent.has(requestId)) applied.add(requestId);
       }
-      for (const [requestId, { event }] of awaiting) {
-        if (!overtakenRequests.has(requestId)) overtaken.push(event);
+      for (const [requestId, { events }] of awaiting) {
+        if (!overtakenRequests.has(requestId)) overtaken.push(...events);
       }
       awaiting.clear();
       queryClient.setQueryData<{ encounterState: TState }>(stateKey, { encounterState });
@@ -352,6 +362,19 @@ export function useGenericLiveEncounter<
         isLifecycleReadyRef.current = false;
         setIsLifecycleReady(false);
         setEncounterEnded(true);
+      }
+    };
+
+    // A refused control can reveal a missed operation or a changed template without a version gap.
+    rejoinRef.current = async () => {
+      if (!isCurrentSession() || !isLifecycleReadyRef.current) return;
+      try {
+        await syncFromServer();
+        operationQueue.flush();
+        const state = getState();
+        if (isCurrentSession() && state) await refreshTemplates?.(queryClient, state);
+      } catch (error) {
+        if (isCurrentSession()) setLifecycleError(error instanceof Error ? error.message : "Failed to synchronize encounter");
       }
     };
 
@@ -426,6 +449,7 @@ export function useGenericLiveEncounter<
       operationQueue.dispose();
       if (isCurrentSession()) {
         lifecycleSessionRef.current = null;
+        rejoinRef.current = null;
       }
       if (requestLedgerRef.current === ledger) requestLedgerRef.current = null;
       // Accepted, but their operations were never applied here.
@@ -453,5 +477,6 @@ export function useGenericLiveEncounter<
     encounterEnded,
     lastOperation,
     actions: currentActions,
+    rejoin,
   };
 }

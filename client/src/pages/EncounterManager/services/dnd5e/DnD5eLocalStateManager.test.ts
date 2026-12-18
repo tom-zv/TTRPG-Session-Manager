@@ -54,3 +54,26 @@ test("An advance between hits preserves both writes in one operation", () => {
   } });
   query.clear();
 });
+
+test("A roster transition uses the current draft and leaves later edits replayable", () => {
+  const query = new QueryClient();
+  const cache = new DnD5eLocalStateManager(query);
+  const board = normalize(state(3));
+  const key = ENCOUNTER_KEYS.state(board.id);
+  query.setQueryData(key, { encounterState: board });
+  cache.applyOperation(board.id, [
+    damage(0, 2),
+    { type: "rosterChange", values: { type: "group", memberIds: [0, 2], name: "Pair", rollerId: 0 } },
+    { type: "rosterChange", values: { type: "park", memberIds: [2] } },
+    damage(1, 3),
+  ], 1);
+  expect(query.getQueryData(key)).toMatchObject({ encounterState: {
+    version: 1, initiativeOrder: [0, 1],
+    entityStates: [{ currentHp: 8 }, { currentHp: 7 }, { inReserve: true }],
+  } });
+  expect(() => cache.applyOperation(board.id, [
+    damage(0, 2), { type: "roster", values: { expectedVersion: 1, command: { type: "park", memberIds: [0] } } },
+  ], 2)).toThrow();
+  expect(query.getQueryData(key)).toMatchObject({ encounterState: { version: 1 } });
+  query.clear();
+});

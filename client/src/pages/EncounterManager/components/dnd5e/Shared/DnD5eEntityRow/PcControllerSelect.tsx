@@ -19,7 +19,7 @@ export const PcControllerSelect: React.FC<{ entity: DnD5eEntity }> = ({ entity }
   const mutation = useMutation({
     mutationFn: (userId: number | null) =>
       DnD5eEntityApi.setControllers(entity.templateId, userId === null ? [] : [userId]),
-    onSuccess: (controllerUserIds) => updateEntityControllersCache(queryClient, entity.templateId, controllerUserIds),
+    onSuccess: (assignment) => updateEntityControllersCache(queryClient, entity.templateId, assignment),
   });
   const players = users?.filter((user) => !user.isGm) ?? [];
   const current = entity.controllerUserIds?.[0];

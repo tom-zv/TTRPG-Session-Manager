@@ -83,7 +83,28 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       } as DnD5eEntity;
     });
 
-    // Compose full encounter object 
+    // Player boards supply details. Allocate public ordinals in instance order,
+    // independent of initiative, without counting hidden or waiting copies.
+    if (details) {
+      const copies = new Map<number, DnD5eEntity[]>();
+      for (const entity of entities) {
+        delete entity.privateLabel;
+        // Legacy saves can only identify an exact match to the current template.
+        const automatic = entity.displayNameSource === "automatic" ||
+          (entity.displayNameSource === undefined && entity.displayName === `${entity.name} ${entity.copyNumber}`);
+        if (entity.hidden || entity.inReserve || !automatic) continue;
+        const visible = copies.get(entity.templateId) ?? [];
+        visible.push(entity);
+        copies.set(entity.templateId, visible);
+      }
+      for (const visible of copies.values()) {
+        visible.sort((a, b) => a.instanceId - b.instanceId).forEach((entity, index) => {
+          entity.displayName = visible.length === 1 ? entity.name : `${entity.name} ${index + 1}`;
+        });
+      }
+    }
+
+    // Compose full encounter object
     const { entityStates, ...stateWithoutEntityStates } = encounterState;
     void entityStates; // Acknowledge unused var
     
@@ -92,7 +113,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       ...stateWithoutEntityStates,
       entities,
     } as DnD5eEncounter;
-  }, [encounterDetails, encounterState, entitiesLoading, entityIds.length, entityTemplatesById]);
+  }, [details, encounterDetails, encounterState, entitiesLoading, entityIds.length, entityTemplatesById]);
   
   return {
     encounter,

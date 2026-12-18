@@ -40,7 +40,7 @@ const bridge = details(102, ashes.id, "Bridge of bones");
 const wreck = details(201, brine.id, "Wreck of the Gull");
 
 const template = (templateId: number, name: string, role: DnD5eEntityDetails["role"], controllerUserIds: number[] = []): DnD5eEntityDetails => ({
-  templateId, name, role, controllerUserIds, createdAt: "2026-01-01T00:00:00.000Z", source: "homebrew", imported: false,
+  templateId, name, role, controllerUserIds, controllerRevision: 9, createdAt: "2026-01-01T00:00:00.000Z", source: "homebrew", imported: false,
   locallyEdited: false, ac: 15, hp: 40, speeds: { walk: 30 }, size: "medium", alignment: "neutral",
   abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
 });
@@ -91,6 +91,10 @@ beforeEach(() => {
       return json({ encounter: current[campaignId] });
     }),
     http.get("/api/campaigns/:id/encounter-history", ({ params }) => json({ encounters: history[Number(params.id)] })),
+    http.get("/api/dnd5e/encounters/:id/history", ({ params }) => {
+      const { id, version, phase } = states[Number(params.id)];
+      return json({ encounterId: id, version, phase, runId: "fight", entries: [], nextCursor: null });
+    }),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: templates })),
     http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),
     http.get("/api/dnd5e/entities/mine", ({ request }) => {
@@ -399,6 +403,27 @@ describe("player actions and history", () => {
     expect(await encounterPage().findByRole("heading", { name: encounter.name })).toBeInTheDocument();
     await waitFor(() => expect(within(row("Bram")).getByText("33")).toBeInTheDocument());
   };
+
+  test("End My Turn submits once and rejoins after a competing advance without repeating it", async () => {
+    const user = userEvent.setup();
+    states[ambush.id] = fight(ambush.id, { currentTurn: 0, turnGeneration: 7 });
+    await openBoard();
+    const end = await screen.findByRole("button", { name: "End My Turn" });
+    await waitFor(() => expect(end).toBeEnabled());
+    await user.dblClick(end);
+    expect(end).toBeDisabled();
+    expect(requests()).toMatchObject([{ encounterId: ambush.id, requestedEvents: [{
+      type: "advanceTurn", values: {
+        token: { runId: "fight", slotId: "actor:0", turnGeneration: 7 },
+        controllers: [{ controllerUserIds: [player.id], controllerRevision: 9 }], pendingIds: [], defer: false,
+      },
+    }] }]);
+    states[ambush.id] = fight(ambush.id, { version: 5, turnGeneration: 8 });
+    act(() => fakeSocket("/encounter").ack("encounter:request", { success: false, error: "Turn changed" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "End My Turn" })).toBeNull());
+    expect(screen.getByText("Current turn: Hidden combatant")).toBeVisible();
+    expect(requests()).toHaveLength(1);
+  });
 
   test("a player damages another visible target; with concealed HP the amount is confirmed and the HP stays concealed", async () => {
     const user = userEvent.setup();

@@ -1,3 +1,4 @@
+import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import {
@@ -370,7 +371,7 @@ async function duplicateEntity<T extends SystemType>(
 }
 
 /** Assign the users who may run this entity in an encounter. An empty list leaves it to the GM. */
-async function setEntityControllers(entityId: number, userIds: number[]): Promise<number[]> {
+async function setEntityControllers(entityId: number, userIds: number[]): Promise<EntityControllers> {
   const uniqueIds = [...new Set(userIds)];
   const users = await Promise.all(uniqueIds.map((userId) => userModel.getUserById(userId)));
   const missing = uniqueIds.filter((_, index) => !users[index]);
@@ -378,13 +379,13 @@ async function setEntityControllers(entityId: number, userIds: number[]): Promis
     throw new ValidationError(`Unknown user ID${missing.length === 1 ? "" : "s"}: ${missing.join(", ")}`);
   }
 
-  const found = await entityModel.setEntityControllers(entityId, uniqueIds);
-  if (!found) {
+  const controllerRevision = await entityModel.setEntityControllers(entityId, uniqueIds);
+  if (controllerRevision === null) {
     throw new NotFoundError(`Entity with ID ${entityId} not found`);
   }
 
   notifyPcSheetChanged(entityId);
-  return uniqueIds;
+  return { controllerUserIds: uniqueIds, controllerRevision };
 }
 
 /** Delete an entity (GM) in the viewer's campaign; one not in it is a 404. Soft delete, except for a player character. */

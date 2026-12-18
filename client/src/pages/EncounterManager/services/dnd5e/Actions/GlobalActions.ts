@@ -1,4 +1,4 @@
-import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { DnD5eEncounterEvent, TurnAdvance } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
 type SendEvent = (event: DnD5eEncounterEvent) => Promise<boolean>;
@@ -40,12 +40,7 @@ export class DnD5eGlobalActions {
     this.emitEvent({ type: "endCombat", values: {} });
   };
 
-  nextTurn = (): void => {
-    this.emitEvent({
-      type: "nextTurn",
-      values: {},
-    });
-  };
+  nextTurn = (values: TurnAdvance): Promise<boolean> => this.sendEvent({ type: "advanceTurn", values });
 
   resetEncounter = (): void => {
     this.emitEvent({

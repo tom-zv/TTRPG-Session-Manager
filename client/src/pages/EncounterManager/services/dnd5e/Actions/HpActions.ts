@@ -4,10 +4,31 @@ import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types
 /** Resolves true once the server applied the event, false when it was rejected (already reported). */
 type SendEvent = (event: DnD5eEncounterEvent) => Promise<boolean>;
 
+type HpBatch = { actionSource: CombatEventSource } & (
+  | { type: "damage"; amount: number; guardedDamageTargetId: number | undefined }
+  | { type: "heal"; amount: number }
+  | { type: "setTempHp"; tempHp: number; expectedVersion: number }
+);
+
 export class DnD5eHpActions {
   constructor(
     private sendEvent: SendEvent,
+    private sendBatch: (events: DnD5eEncounterEvent[], expectedVersion?: number) => Promise<boolean>,
   ) {}
+
+  /** Resolve credit per recipient. Only automatic GM damage to the acting member loses credit. */
+  async applyBatch(targetIds: readonly number[], command: HpBatch): Promise<boolean> {
+    if (!targetIds.length || targetIds.length > 500 || new Set(targetIds).size !== targetIds.length) return false;
+    const events = targetIds.map((targetId): DnD5eEncounterEvent => {
+      if (command.type === "setTempHp") {
+        return { type: command.type, values: { targetId, tempHp: command.tempHp, source: command.actionSource } };
+      }
+      const source: CombatEventSource = command.type === "damage" && targetId === command.guardedDamageTargetId
+        ? { kind: "unknown" } : command.actionSource;
+      return { type: command.type, values: { targetId, amount: command.amount, source } };
+    });
+    return this.sendBatch(events, command.type === "setTempHp" ? command.expectedVersion : undefined);
+  }
 
   private emitEvent(event: DnD5eEncounterEvent): void {
     void this.sendEvent(event);

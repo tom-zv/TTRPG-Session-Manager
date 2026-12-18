@@ -26,6 +26,7 @@ export class DnD5eLocalStateManager extends LocalStateManager<
           switch (event.type) {
             case "restoreCombat":
               return applyCombatRestore(state, event, current(state));
+            case "rosterChange":
             case "addEntity": case "removeEntity": case "moveToGrave": case "restoreFromGrave":
             case "setHidden": case "setInitiative": {
               const snapshot = current(state);

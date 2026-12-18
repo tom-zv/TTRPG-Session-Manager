@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import {
-  addEntity, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser,
+  addEntity, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser, turnRequest,
 } from "../../../../tests/fixtures/encounters.js";
 import { RecordingEncounterEngine } from "../../../../tests/support/encounterEngine.js";
 import type { SqlExecutor } from "src/db.js";
@@ -62,7 +62,7 @@ test("A reused request ID after FIFO eviction records a new operation even after
   const engine = new HistoryEngine();
   const request = encounterRequest([damage(0, 1)]);
   const first = await engine.dispatch(request, gm);
-  const turn = () => engine.dispatch(encounterRequest([{ type: "nextTurn", values: {} }]), gm);
+  const turn = () => engine.dispatch(encounterRequest([turnRequest(engine.snapshot())]), gm);
   for (let i = 1; i < 500; i++) await turn();
   expect(await engine.dispatch(request, gm)).toEqual(first);
   await turn();
@@ -207,10 +207,12 @@ test("A stale source instance or profile leaves damage intact with unknown attri
   const engine = new RecordingEncounterEngine(encounterState(), async ids =>
     ids.filter(id => id === 100).map(id => combatProfile(id)));
 
-  await engine.dispatch(encounterRequest([1, 99].map(instanceId => ({
-    type: "damage",
-    values: { targetId: 0, amount: 2, source: { kind: "combatant", instanceId } },
-  }))), gm);
+  for (const instanceId of [1, 99]) {
+    await engine.dispatch(encounterRequest([{
+      type: "damage",
+      values: { targetId: 0, amount: 2, source: { kind: "combatant", instanceId } },
+    }]), gm);
+  }
 
   expect(engine.snapshot().entityStates[0].currentHp).toBe(6);
   expect(engine.combatEvents).toMatchObject([

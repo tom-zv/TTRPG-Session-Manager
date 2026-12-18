@@ -74,6 +74,15 @@ describe("quick sheet eligibility", () => {
     expect(result.defaultInstanceId).toBe(3);
   });
 
+  test("a parked PC cannot supply a sheet or default even when its binding survives", () => {
+    const visibleEntities = [onBoard(0, neris, { inReserve: true }), onBoard(1, bram)];
+    const input = { visibleEntities, actionSource: combatant(0) };
+    for (const result of [player(input), player({ ...input, isGm: true, viewer: { userId: 1, isGm: true } })]) {
+      expect(ids(result)).toEqual([1]);
+      expect(result.defaultInstanceId).toBe(1);
+    }
+  });
+
   test("a history board opens nothing, for a player or a GM", () => {
     const visibleEntities = [onBoard(0, neris)];
     expect(player({ visibleEntities, isHistory: true })).toEqual({ openable: [], defaultInstanceId: undefined });

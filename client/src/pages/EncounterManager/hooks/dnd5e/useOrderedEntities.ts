@@ -11,7 +11,7 @@ export function useOrderedEntities(
   initiativeOrder: number[]
 ): DnD5eEntity[] {
   return useMemo(() => {
-    const activeEntities = entities.filter((entity) => !entity.inGrave);
+    const activeEntities = entities.filter((entity) => !entity.inGrave && !entity.inReserve);
     const byId = new Map(activeEntities.map((entity) => [entity.instanceId, entity]));
     const initiativeSet = new Set(initiativeOrder);
 

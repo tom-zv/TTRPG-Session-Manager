@@ -4445,6 +4445,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "name": "Sylwen",
    "imageUrl": null,
    "createdAt": "2026-12-12T00:00:00.000Z",
+   "controllerRevision": 0,
    "controllerUserIds": [
     1
    ],
@@ -4720,6 +4721,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "name": "Sylwen",
    "imageUrl": null,
    "createdAt": "2026-12-12T00:00:00.000Z",
+   "controllerRevision": 0,
    "controllerUserIds": [
     1
    ],
@@ -5159,6 +5161,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "name": "Lark",
    "imageUrl": null,
    "createdAt": "2026-12-12T00:00:00.000Z",
+   "controllerRevision": 0,
    "controllerUserIds": [
     1
    ],
@@ -5519,6 +5522,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "name": "Pell",
    "imageUrl": null,
    "createdAt": "2026-12-12T00:00:00.000Z",
+   "controllerRevision": 0,
    "controllerUserIds": [
     1
    ],
@@ -5799,6 +5803,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "name": "Torinn",
    "imageUrl": null,
    "createdAt": "2026-12-12T00:00:00.000Z",
+   "controllerRevision": 0,
    "controllerUserIds": [
     1
    ],

@@ -52,19 +52,19 @@
 }
 
 @media (min-width: 901px) {
-  .entityList:has(.entityRows > [data-compact-row]) {
+  .entityList:has(.entityRows > :is([data-compact-row], [data-turn-group])) {
     --row-indent: 3px;
     --dock-inset: 0px;
   }
 
-  .entityRows:has(> [data-compact-row]) {
+  .entityRows:has(> :is([data-compact-row], [data-turn-group])) {
     container-type: inline-size;
     gap: 3px;
     padding-block: 3px;
   }
 
   /* The grave still uses an overhanging tombstone tab. */
-  .entityRows:has(> [data-compact-row]) > :not([data-compact-row]) {
+  .entityRows:has(> :is([data-compact-row], [data-turn-group])) > :not([data-compact-row], [data-turn-group]) {
     margin-inline-start: 2rem;
   }
 }

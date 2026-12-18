@@ -1,9 +1,20 @@
+import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
+import type { RosterRequest, ResolvedRosterChange } from "../combat/rosterRequest.js";
+import type { TurnToken } from "../combat/rosterTypes.js";
 import type { CombatRestore } from "../combat/restore.js";
 import { DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterState } from "../encounter.js";
 import type { EncounterSettingsPatch } from "../settings.js";
+
+export interface TurnAdvance {
+  token: TurnToken;
+  /** Sorted IDs and assignment revision per active member, in slot order. Never replayed. */
+  controllers: EntityControllers[];
+  pendingIds: string[];
+  defer: boolean;
+}
 
 type GlobalEventBase<T extends string, V extends object> = { type: T; values: V };
 type TargetedEventBase<T extends string, V extends object = object> = { 
@@ -21,6 +32,9 @@ export type DnD5eEncounterEvent =
   // Request only. The server expands these before replay.
   | GlobalEventBase<'addParty', Record<string, never>>
   | GlobalEventBase<'history', HistoryPreview>
+  | GlobalEventBase<'roster', { expectedVersion: number; command: RosterRequest }>
+  // Replay only. The processor passes resolved changes to the shared roster transition.
+  | GlobalEventBase<'rosterChange', ResolvedRosterChange>
   // Replay only. The server derives the changes from locked history.
   | GlobalEventBase<'restoreCombat', CombatRestore>
   | TargetedEventBase<'setConditions', { conditions: DnD5eCombatCondition[]; exhaustion?: number }>
@@ -33,6 +47,8 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'removeEntity', { instanceId: number }>
   | GlobalEventBase<'startCombat', Record<string, never>>
   | GlobalEventBase<'endCombat', Record<string, never>>
+  | GlobalEventBase<'advanceTurn', TurnAdvance>
+  // Replay only, including operations recorded before turn guards.
   | GlobalEventBase<'nextTurn', Record<string, never>>
   | GlobalEventBase<'resetEncounter', Record<string, never>>
   | TargetedEventBase<'damage', { source?: CombatEventSource; amount: number }>
@@ -43,7 +59,7 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
 export type EntityEvent = Extract<DnD5eEncounterEvent, { values: { targetId: number } }>;
-export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'addParty' | 'history' }>;
+export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'addParty' | 'history' | 'roster' | 'rosterChange' }>;
 
 export function isEntityEvent(e: DnD5eEncounterEvent): e is EntityEvent {
   return 'targetId' in e.values;

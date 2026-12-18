@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection } from "mysql2/promise";
-import type { EffectChoice, EffectPatch } from "shared/DTO/effects/library.js";
+import { isProtectedEffectField, sourceProjection, type EffectChoice, type EffectEditInput } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectSource } from "shared/DTO/effects/types.js";
 import { validateCampaignsInput, type CompendiumCampaignsInput, type CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
@@ -84,18 +84,22 @@ export function createPersonalEffect(viewer: EffectAccess, input: unknown) {
 }
 
 type EffectChange =
-  | { kind: "edit"; patch: EffectPatch }
+  | ({ kind: "edit" } & Omit<EffectEditInput, "revision">)
   | { kind: "share"; shared: boolean }
   | { kind: "visibility"; change: CompendiumVisibilityInput }
   | { kind: "reset" };
 
-async function edit(db: PoolConnection, viewer: EffectAccess, row: model.EffectRow, patch: EffectPatch) {
+async function edit(db: PoolConnection, viewer: EffectAccess, row: model.EffectRow,
+  { patch, sourceProjection: opened }: Extract<EffectChange, { kind: "edit" }>) {
   const shown = await visiblePreset(db, viewer, row.preset, row.metadata.sourceBindings);
+  if (opened !== undefined && Object.keys(patch).some(isProtectedEffectField) && opened !== sourceProjection(shown)) {
+    throw new ConflictError("Effect sources changed.", { revision: row.revision });
+  }
   const redacted = shown.sources?.length !== row.preset.sources?.length;
   let next = { ...row.preset };
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (redacted && ["sources", "description", "reference", "variants"].includes(key)) {
+    if (redacted && isProtectedEffectField(key)) {
       if (isDeepStrictEqual(value, shown[key as keyof EffectPreset])) continue;
       throw new ValidationError("Cannot replace protected effect fields.");
     }
@@ -166,7 +170,7 @@ export function changeEffect(viewer: EffectAccess, id: number, revision: number,
 
     switch (change.kind) {
       case "edit":
-        await edit(db, viewer, row, change.patch);
+        await edit(db, viewer, row, change);
         break;
       case "share":
         if (!personal || viewer.campaignId === null) throw missing();

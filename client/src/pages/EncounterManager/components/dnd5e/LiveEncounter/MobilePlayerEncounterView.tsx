@@ -44,6 +44,7 @@ function TurnStrip({ controller }: ViewProps) {
         <TurnDock
           currentRound={encounter.currentRound}
           activeEntityName={activeEntityName}
+          nextEntityName={controller.nextEntityName}
           disabled
           canMutate={false}
           sourceSelector={!openQuickSheetPanel && isWritable && sourceCombatants.length > 1 ? {
@@ -73,7 +74,7 @@ function TurnStrip({ controller }: ViewProps) {
 
 function MobileBoard({ controller }: ViewProps) {
   const {
-    encounter, encounterId, actions, isRunning, isHistory, phase, isBootstrapping, hasDataError, encounterEnded, sheetRoute,
+    encounter, encounterId, actions, isHistory, phase, isBootstrapping, hasDataError, encounterEnded, sheetRoute,
     visibleEntities, graveEntities, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions, actionSource,
     selectedEntityId, effectiveIsPinned, handleSelectEntity, handleTogglePin,
   } = controller;
@@ -101,7 +102,7 @@ function MobileBoard({ controller }: ViewProps) {
       <DnD5eEntityList
         entities={visibleEntities}
         initiativeOrder={encounter.initiativeOrder}
-        currentTurn={isRunning ? encounter.currentTurn : undefined}
+        currentTurn={controller.activeTurnIndex}
         mode="live"
         actions={actions}
         canMutate={false}
@@ -130,7 +131,7 @@ function MobileBoard({ controller }: ViewProps) {
           returnFocusRef={trigger}
           onClose={() => setDetailId(undefined)}
         >
-          <DnD5eEntityCard entity={detail} redactedName={hpDisplayForEntity(detail) !== "exact" ? nameOf(detail) : undefined} />
+          <DnD5eEntityCard entity={{ ...detail, name: nameOf(detail) }} redactedName={hpDisplayForEntity(detail) !== "exact" ? nameOf(detail) : undefined} />
         </Dialog>
       )}
     </div>

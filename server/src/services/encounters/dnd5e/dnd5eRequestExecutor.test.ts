@@ -4,7 +4,7 @@ import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/Event
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import {
-  addEntity, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser, removeEntity,
+  addEntity, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser, removeEntity, turnRequest,
 } from "../../../../tests/fixtures/encounters.js";
 import { RecordingEncounterEngine } from "../../../../tests/support/encounterEngine.js";
 import { EncounterAuthorizationError } from "../EncounterAuthorizationError.js";
@@ -48,6 +48,42 @@ test("HP requests accept explicit combatant, environment and unknown sources and
   expect((await engine.dispatch(encounterRequest(events), gm)).appliedEvents).toEqual(events);
   expect(engine.snapshot().entityStates[0]).toMatchObject({ currentHp: 9, tempHp: 1 });
   expect(engine.combatEvents.map(row => row.source_kind)).toEqual(["combatant", "environment", "unknown", "unknown"]);
+});
+
+test("A single temp HP edit checks a supplied version, while legacy singles still work without one.", async () => {
+  const engine = new RecordingEncounterEngine(encounterState(undefined, { version: 1 }));
+  const before = engine.snapshot();
+  const grant = { type: "setTempHp", values: { targetId: 0, tempHp: 8 } } satisfies DnD5eEncounterEvent;
+  await expect(engine.dispatch(encounterRequest([grant], { baseVersion: 0 }), gm)).rejects.toThrow();
+  expectNoWrites(engine, before);
+
+  await engine.dispatch(encounterRequest([grant], { baseVersion: 1 }), gm);
+  expect(engine.snapshot().entityStates[0].tempHp).toBe(8);
+  await engine.dispatch(encounterRequest([{ type: "setTempHp", values: { targetId: 0, tempHp: 0 } }]), gm);
+  expect(engine.snapshot().entityStates[0].tempHp).toBe(0);
+});
+
+test("A repeated recipient invalidates a homogeneous HP request even when the amounts differ.", async () => {
+  const engine = new RecordingEncounterEngine();
+  const before = engine.snapshot();
+  const batches: DnD5eEncounterEvent[][] = [
+    [damage(0, 1), damage(0, 2)],
+    [1, 2].map(amount => ({ type: "heal", values: { targetId: 0, amount } })),
+    [1, 2].map(tempHp => ({ type: "setTempHp", values: { targetId: 0, tempHp } })),
+  ];
+  for (const events of batches) {
+    await expect(engine.dispatch(encounterRequest(events, { baseVersion: before.version }), gm)).rejects.toThrow();
+    expectNoWrites(engine, before);
+  }
+});
+
+test("A stale heal delta can still reach all 500 distinct recipients.", async () => {
+  const entities = Array.from({ length: 500 }, (_, id) => encounterEntity(id, { currentHp: 7 }));
+  const engine = new RecordingEncounterEngine(encounterState(entities, { phase: "setup", version: 2 }));
+  const events = entities.map(({ instanceId: targetId }): DnD5eEncounterEvent =>
+    ({ type: "heal", values: { targetId, amount: 1 } }));
+  await engine.dispatch(encounterRequest(events, { baseVersion: 1 }), gm);
+  expect(engine.snapshot().entityStates.map(row => row.currentHp)).toEqual(Array(500).fill(8));
 });
 
 test("An invalid source shape rejects the whole HP batch before it can write.", async () => {
@@ -295,9 +331,9 @@ test("Nonzero death-save counters are rejected for positive HP, buried members, 
 
 test("Phase commands in the wrong phase reject dispatch without changing state or version. (start outside setup, end or next outside running.)", async () => {
   for (const [phase, events] of [
-    ["setup", [endCombat, nextTurn]],
+    ["setup", [endCombat, turnRequest(encounterState())]],
     ["running", [startCombat]],
-    ["ended", [startCombat, endCombat, nextTurn]],
+    ["ended", [startCombat, endCombat, turnRequest(encounterState())]],
   ] as const) {
     const engine = new RecordingEncounterEngine(encounterState(undefined, { phase, version: 7 }));
     const before = engine.snapshot();
@@ -335,7 +371,7 @@ test("Membership, HP and initiative edits remain available in setup, running and
   }
 });
 
-test("Only a GM can change membership, phase, turns, settings, graves, hidden state or maximum HP even when a player controls the target. (All eleven GM-only event types.)", async () => {
+test("Only a GM can change membership, phase, settings, graves, hidden state or maximum HP even when a player controls the target.", async () => {
   const cases: {
     event: DnD5eEncounterEvent;
     initial?: ReturnType<typeof encounterState>;
@@ -355,7 +391,6 @@ test("Only a GM can change membership, phase, turns, settings, graves, hidden st
     },
     { event: { type: "setHidden", values: { targetId: 0, hidden: true } }, expected: { entityStates: [{ hidden: true }] } },
     { event: { type: "setHp", values: { targetId: 0, hp: 14 } }, expected: { entityStates: [{ maxHp: 14, currentHp: 14 }] } },
-    { event: nextTurn, expected: { currentTurn: 0, currentRound: 2 } },
   ];
   for (const { event, initial = encounterState([encounterEntity(0)]), expected } of cases) {
     const engine = new RecordingEncounterEngine(initial, async (ids) =>
@@ -508,14 +543,29 @@ test("Death-save assignment is allowed for the GM or target controller and rejec
   for (const target of targets) expect(target).toMatchObject({ deathSaveSuccesses: 2, deathSaveFailures: 1 });
 });
 
-test("Only the GM advances a running turn, also when a player controls the entity whose turn it is.", async () => {
+test("A sole controller advances once, with a guarded request distinct from the replay event.", async () => {
   const loadProfiles = async (ids: number[]) => ids.map((id) => combatProfile(id, { controllerUserIds: [player.id] }));
   const engine = new RecordingEncounterEngine(encounterState(), loadProfiles);
   const before = engine.snapshot();
 
-  await expect(engine.dispatch(encounterRequest([nextTurn]), player)).rejects.toThrow(EncounterAuthorizationError);
+  const request = turnRequest(before, null, [{ controllerUserIds: [player.id], controllerRevision: 0 }]);
+  for (const actor of [player, gm]) {
+    await expect(engine.dispatch(encounterRequest([nextTurn]), actor)).rejects.toThrow();
+    for (const values of [
+      { ...request.values, token: { ...request.values.token, turnGeneration: 77 } },
+      { ...request.values, controllers: [{ controllerUserIds: [], controllerRevision: 0 }] },
+      { ...request.values, controllers: [{ controllerUserIds: [player.id], controllerRevision: 1 }] },
+      { ...request.values, pendingIds: ["forged"], defer: true },
+      { ...request.values, defer: true },
+    ]) {
+      await expect(engine.dispatch(encounterRequest([{ type: "advanceTurn", values }]), actor)).rejects.toThrow();
+    }
+  }
+  await expect(engine.dispatch(encounterRequest([request]), otherPlayer)).rejects.toThrow(EncounterAuthorizationError);
+  await expect(engine.dispatch(encounterRequest([damage(0, 1), request]), gm)).rejects.toThrow();
   expectNoWrites(engine, before);
-  expect((await engine.dispatch(encounterRequest([nextTurn]), gm)).appliedEvents).toEqual([nextTurn]);
+  expect((await engine.dispatch(encounterRequest([request]), player)).appliedEvents).toEqual([nextTurn]);
+  await expect(engine.dispatch(encounterRequest([request]), gm)).rejects.toThrow();
   const after = engine.snapshot();
   expect(after.initiativeOrder[after.currentTurn]).toBe(1);
 });

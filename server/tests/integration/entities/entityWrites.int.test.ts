@@ -1,3 +1,4 @@
+import type { EntityControllers } from 'shared/domain/encounters/coreEntity.js';
 import type { RowDataPacket } from 'mysql2';
 import { expect, test, vi } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
@@ -23,6 +24,21 @@ async function setup() {
     asToken(http.put(`${entitiesUrl}/${id}/controllers`), token).send({ userIds: [userId] });
   return { post, put, get, create, assign };
 }
+
+test('concurrent assignments on one PC return distinct revisions and a template edit cannot reset them', async () => {
+  const { create, assign, get, put } = await setup();
+  const pc = await create({ name: 'Bram', role: 'pc' });
+  const players = await Promise.all([createPlayer(), createPlayer()]);
+  const writes = await Promise.all(players.map(async ({ user }) => {
+    const response = await assign(pc.templateId, user.id).expect(200);
+    expect(response.body).toMatchObject({ controllerUserIds: [user.id] });
+    return response.body as EntityControllers;
+  }));
+  writes.sort((a, b) => a.controllerRevision - b.controllerRevision);
+  expect(writes.map(write => write.controllerRevision)).toEqual([1, 2]);
+  await put(pc.templateId, { ...pc, controllerRevision: 99, controllerUserIds: [] }).expect(200);
+  expect((await get(pc.templateId).expect(200)).body).toMatchObject({ entity: writes[1] });
+});
 
 test('assigning controllers to two different PCs at once saves both assignments', async () => {
   const { create, assign, get } = await setup();
