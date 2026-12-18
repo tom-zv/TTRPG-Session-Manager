@@ -1,3 +1,4 @@
+import { EffectActions } from "./Actions/EffectActions.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { RosterActions } from "./Actions/RosterActions.js";
 import { QueryClient } from "@tanstack/react-query";
@@ -19,6 +20,7 @@ export class DnD5eEncounterActions extends EncounterActions<
   DnD5eEncounterEvent
 > {
   public readonly hp: DnD5eHpActions;
+  public readonly effects: EffectActions;
   public readonly roster: RosterActions;
   public readonly history: DnD5eHistoryActions;
   public readonly stats: DnD5eStatActions;
@@ -45,6 +47,7 @@ export class DnD5eEncounterActions extends EncounterActions<
     };
 
     this.hp = new DnD5eHpActions(sendEvent, (events, version) => this.dispatchBatch(events, version));
+    this.effects = new EffectActions((events, version) => this.dispatchBatch(events, version));
     this.roster = new RosterActions(sendEvent);
     this.history = new DnD5eHistoryActions(sendEvent);
     this.stats = new DnD5eStatActions(emitEvent);
