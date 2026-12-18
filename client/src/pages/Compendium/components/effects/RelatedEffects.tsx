@@ -58,7 +58,7 @@ function Lookup({ viewer, source }: { viewer: ItemViewer; source: Source }) {
 function Matches({ viewer, source, close }: { viewer: ItemViewer; source: Source; close: () => void }) {
   const list = useEffects(viewer);
   if (list.isError) return <button type="button" className="btn" onClick={() => void list.refetch()}>Retry loading effects</button>;
-  if (!list.isFetchedAfterMount || !list.isSuccess || list.isFetching) return <p role="status">Loading effects…</p>;
+  if (!list.isFetchedAfterMount || !list.isSuccess) return <p role="status">Loading effects…</p>;
   const related = list.data.filter(effect => effect.sourceLinks?.some(link =>
     link?.kind === source.kind && link.id === source.id));
   if (!related.length) return <p>No linked effects.</p>;

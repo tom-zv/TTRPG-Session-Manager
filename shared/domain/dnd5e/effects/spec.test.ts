@@ -95,3 +95,16 @@ test("undefined variant and override rules inherit while false and empty lists r
     duration: { kind: "rounds", count: 10 }, reference: "Brief", concentration: false, saves: [],
   } });
 });
+
+test("endings survive validation and variants, while unknown or repeated values are refused", () => {
+  const preset: EffectPreset = { ...holdPerson(), endsWhen: ["sourceDead", "sourceConcentrationEnds"],
+    variants: [{ key: "held", name: "Held", rules: { endsWhen: ["sourceIncapacitated"] } }] };
+  expect(validateEffectPreset(JSON.parse(JSON.stringify(preset)))).toEqual({ ok: true, value: preset });
+  expect(resolveEffectSnapshot(preset)).toMatchObject({ ok: true, value: { endsWhen: preset.endsWhen } });
+  expect(resolveEffectSnapshot(preset, { variantKey: "held" })).toMatchObject({ ok: true, value: { endsWhen: ["sourceIncapacitated"] } });
+  expect(resolveEffectSnapshot(preset, { overrides: { endsWhen: [] } })).toMatchObject({ ok: true, value: { endsWhen: [] } });
+  expect(resolveEffectSnapshot(holdPerson())).not.toHaveProperty("value.endsWhen");
+  for (const endsWhen of [["sourceParked"], ["sourceDead", "sourceDead"], "sourceDead", null]) {
+    expect(validateEffectPreset({ ...holdPerson(), endsWhen }).ok).toBe(false);
+  }
+});

@@ -28,14 +28,20 @@ const monster = { name: "Dryad", source: "XMM", hp: { average: 22, formula: "5d8
   spellcasting: [{ name: "Spellcasting", headerEntries: ["Use Charisma."] }] };
 
 // Run the same journey without a mirror in ordinary integration suites.
-async function installFixture() {
-  const data = { spell: [spell], feat: [feat], item: [item], monster: [monster] };
+async function installFixture(data: Record<string, unknown[]> = { spell: [spell], feat: [feat], item: [item], monster: [monster] },
+  withoutEndings = false) {
   const scan = enumerateInventory([{ path: "fixture", data }]);
   const ids = new Set(scan.candidates.map(row => row.id));
   const packs = Object.values(registry).map(build => {
     const pack = build(scan.candidates);
+    const effects = pack.effects.filter(row => row.preset.sources?.some(source => ids.has(source.candidateId)));
     return { ...pack, reviews: pack.reviews.filter(row => ids.has(row.candidateId)),
-      effects: pack.effects.filter(row => row.preset.sources?.some(source => ids.has(source.candidateId))) };
+      // The pack as it was before the release rules.
+      effects: withoutEndings ? structuredClone(effects).map(({ key, preset }) => {
+        delete preset.endsWhen;
+        for (const variant of preset.variants ?? []) delete variant.rules.endsWhen;
+        return { key, preset };
+      }) : effects };
   });
   return installPacks(compilePacks({ ...scan, ref: "fixture", inputDigest: packs[0].inputDigest }, packs));
 }
@@ -104,3 +110,31 @@ for (const install of installs) {
     }
   });
 }
+
+test("installing the release rules over the older pack keeps every key and ID and a local edit", { timeout: 60000 }, async () => {
+  const bite = (name: string, action: string) => ({ name, source: "XMM", hp: { average: 22, formula: "5d8" },
+    action: [{ name: action, entries: ["The target has the Grappled condition (escape 13)."] }] });
+  const data = { monster: [bite("Ankheg", "Bite"), bite("Constrictor Snake", "Constrict")] };
+  const { send, campaign } = await createCompendium();
+  expect((await import5eToolsEntities(data.monster)).results.map(row => row.status)).toEqual(["inserted", "inserted"]);
+
+  const before = await installFixture(data, true);
+  const ids = new Map(before.installed.map(({ importKey, id }) => [importKey, id]));
+  const path = (key: string) => `/effects/${ids.get("core/monsters/" + key)}?campaignId=${campaign.id}`;
+  const read = async (key: string) => (await send("get", path(key)).expect(200)).body as LibraryEffect;
+  const bound = (await read("ankheg-bite")).preset;
+  expect(bound).not.toHaveProperty("endsWhen");
+  const snake = await read("constrictor-snake-constrict");
+  await send("put", path("constrictor-snake-constrict"), { revision: snake.revision, sourceProjection: sourceProjection(snake.preset),
+    patch: { description: "Local note." } }).expect(200);
+
+  const after = await installFixture(data);
+  expect(after).toEqual(before);
+  expect((await read("ankheg-bite")).preset).toMatchObject({ endsWhen: ["sourceDead", "sourceIncapacitated"] });
+  const edited = await read("constrictor-snake-constrict");
+  expect(edited).toMatchObject({ gm: { locallyEdited: true }, preset: { description: "Local note." } });
+  expect(edited.preset).not.toHaveProperty("endsWhen");
+  await send("post", `/effects/${ids.get("core/monsters/constrictor-snake-constrict")}/reset?campaignId=${campaign.id}`,
+    { revision: edited.revision }).expect(200);
+  expect((await read("constrictor-snake-constrict")).preset).toMatchObject({ endsWhen: ["sourceDead", "sourceIncapacitated"] });
+});

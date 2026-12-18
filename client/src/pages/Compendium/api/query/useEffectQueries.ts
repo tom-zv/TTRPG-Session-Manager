@@ -14,8 +14,12 @@ export const EFFECT_KEYS = {
 // A previous visit may predate a revoked share or a change to source visibility.
 const recheck = { refetchOnMount: "always", staleTime: 0, retry: false } as const;
 
-export const useEffects = (viewer: ItemViewer) => useQuery({
-  ...recheck,
+// Own writes invalidate the list, so a surface that reopens often can show the last answer at once
+// and refresh in the background only when the cache was invalidated or the viewer asks.
+const cached = { refetchOnMount: true, staleTime: Infinity, retry: false } as const;
+
+export const useEffects = (viewer: ItemViewer, { reuse = false }: { reuse?: boolean } = {}) => useQuery({
+  ...(reuse ? cached : recheck),
   queryKey: EFFECT_KEYS.list(viewer),
   queryFn: ({ signal }) => listEffects(viewer.campaignId, signal),
 });
@@ -45,10 +49,13 @@ export function useEffectWrite(viewer: ItemViewer) {
   return useMutation({
     mutationFn: (command: EffectWrite) => writeEffect(viewer.campaignId, command),
     onMutate: command => command.action === "create" ? undefined : beginWrite(client, command.id),
-    onSettled: (_data, _error, _command, pending) => {
+    onSettled: async (_data, _error, _command, pending) => {
       pending?.finish();
+      // A list read still in flight began before this write. Without cached rows, invalidation would
+      // reuse that read and trust its stale answer, so cancel it and let the refetch start fresh.
+      await client.cancelQueries({ queryKey: EFFECT_KEYS.all, predicate: query => query.queryKey.at(-1) === "list" });
       // A share, edit or removal may change several campaigns. Never install a write response.
-      return client.invalidateQueries({ queryKey: EFFECT_KEYS.all });
+      await client.invalidateQueries({ queryKey: EFFECT_KEYS.all });
     },
   });
 }

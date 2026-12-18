@@ -344,6 +344,16 @@ export async function fetchSpellById(db: Queryable, id: number, viewer: SpellVie
 
 // ─── Campaign writes (GM) ─────────────────────────────────────────────────────
 
+/** Which of these spells the viewer may read: one statement, the same scope as fetchSpellById. */
+export async function readVisibleSpellIds(db: Queryable, ids: number[], viewer: SpellViewer): Promise<Set<number>> {
+  if (ids.length === 0) return new Set();
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT s.id ${fromSpells} WHERE s.id IN (?) AND ${visibleTo(viewer)}`,
+    [viewer.campaignId, ids]
+  );
+  return new Set(rows.map(row => row.id as number));
+}
+
 /** What a write needs to know about a spell, also a deleted one. lockSpell reads the same under a lock. */
 export async function readSpellForWrite(db: Queryable, id: number, locking = ""): Promise<SpellLockDB | null> {
   const [rows] = await db.execute<RowDataPacket[]>(`SELECT * FROM dnd5e.spells WHERE id = ? ${locking}`, [id]);

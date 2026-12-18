@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EffectOverrides, EffectPreset, EffectSnapshot } from "shared/DTO/effects/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { effectAnchors, type ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
@@ -38,6 +38,7 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
   const [source, setSource] = useState(app.source);
   const [choice, setChoice] = useState<"replace" | "without">();
   const members = board.targets!.members;
+  const dead = board.members.find(m => m.inGrave && m.instanceId === app.source);
   const current = recipient ? recipientEffect(app, recipient) : app.snapshot;
   const base = frozenRules(current);
   const draft = preview(current, patch);
@@ -56,7 +57,16 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
   const timed = typeof source !== "number" && ((draft && draft.duration.kind !== "manual" && draft.duration.anchor === "source")
     || effective.some(r => r && (r.saves.some(save => save.anchor === "source")
       || (r.duration.kind !== "manual" && r.duration.anchor === "source"))));
+  // A player's draft never outlives a creature it selected: once one stops being visible the form closes unsent.
+  const everSeen = useRef(new Set<number>());
+  board.members.forEach(m => everSeen.current.add(m.instanceId));
+  const lost = !board.viewer.isGm && [source, ...effectAnchors(patch)].some(id =>
+    typeof id === "number" && everSeen.current.has(id) && !board.members.some(m => m.instanceId === id));
+  useEffect(() => { if (lost) cancel(); }, [lost, cancel]);
   const invalidAnchor = effectAnchors(patch).some(id => !members.some(m => m.instanceId === id));
+  // A buried source may stay displayed, but new concentration needs a caster in play.
+  const buriedConcentration = typeof source === "number" && source === dead?.instanceId
+    && effective.some((rule, index) => rule?.concentration && !recipientEffect(app, affected[index]).concentration);
   const invalidDC = patch.saves?.some(s => s.dc.kind !== "fixed" && (typeof source === "number" || s.dc.kind !== "manual"));
   const conditions = patch.conditions ?? current.conditions;
   const suppressed = patch.suppress ?? current.suppress;
@@ -65,6 +75,7 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     : invalidAnchor ? "Choose an available combatant for each turn."
     : effective.some(r => !r) ? "Check tracking fields, dependencies and suppressed conditions on each target."
     : timed ? "Choose a combatant source or change all source turns, including target overrides."
+    : buriedConcentration ? "Concentration needs a source in play. Choose another source or drop concentration."
     : needsChoice && recipient ? "Change concentration on the whole application first."
     : needsChoice && !choice ? "Choose how to handle concentration." : undefined;
   const change = (delta: EffectOverrides) => {
@@ -72,6 +83,7 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     setPatch({ ...patch, ...delta });
   };
   const identity = { applicationId: app.id, revision: app.revision };
+  if (lost) return null;
   const save = () => {
     if (error) return;
     if (recipient) send({ ...identity, type: "recipient", recipientId: recipient.id, overrides: patch });
@@ -90,7 +102,8 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
       }}>
         <option value="manual">Manual</option>
         <option value="environment">Environment</option>
-        {typeof source === "number" && !members.some(m => m.instanceId === source)
+        {dead && <option value={dead.instanceId}>{memberLabel(dead, board.viewer.isGm)} (dead)</option>}
+        {typeof source === "number" && source !== dead?.instanceId && !members.some(m => m.instanceId === source)
           && <option disabled value={source}>Unavailable source</option>}
         {members.map(m => <option key={m.instanceId} value={m.instanceId}>{memberLabel(m, board.viewer.isGm)}</option>)}
       </select></label>

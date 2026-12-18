@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import type { EncounterHistory, HistoryCursor, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
@@ -85,31 +87,78 @@ test("Only active members see their selected running board and ended fights, wit
   await preview(hit.operationId).expect(404);
 });
 
-test("A queued read loses selection and the GM sees a PC handoff even without a new board version", async () => {
-  const { id, pc, gm, player, board, apply, act, history, page, preview } = await setup();
+/** Run `during` while the next history read has its snapshot open, after its access check. */
+function interruptRead(during: () => Promise<unknown>) {
+  const listAfter = actionModel.listAfter;
+  vi.spyOn(actionModel, "listAfter").mockImplementationOnce(async (...args) => {
+    await during();
+    return listAfter(...args);
+  });
+}
+
+test("A read that loses selection is refused and the GM sees a PC handoff even without a new board version", async () => {
+  const { pc, gm, player, board, apply, act, history, page, preview } = await setup();
   await act(start);
   const hit = await act(damage(0, 4));
   expect((await preview(hit.operationId).expect(200)).body).toMatchObject({ ok: true });
   const other = await board();
-  const enqueue = vi.spyOn(encounterRequestQueue, "enqueue");
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  const held = encounterRequestQueue.enqueue(id, async () => {
-    await gate;
-    await apply(other, gm.user, addEntity(pc), start);
-  });
-  const response = Promise.resolve(history(player.token));
-  try {
-    await vi.waitFor(() => expect(enqueue.mock.calls.filter(([key]) => key === id)).toHaveLength(2));
-  } finally {
-    release();
-    await held;
-  }
-  expect((await response).status).toBe(404);
+  interruptRead(() => apply(other, gm.user, addEntity(pc), start));
+  await history(player.token).expect(404);
   expect((await preview(hit.operationId).expect(200)).body).toMatchObject({ ok: false, reason: "handoff" });
   const read = await page(gm.token);
   expect(read.version).toBe(hit.version);
   expect(read.entries[0].correction).toMatchObject({ ok: false, reason: "handoff" });
+});
+
+test.each(["membership", "campaign"])("A read is refused when the %s ends before it finishes", async ended => {
+  const { player, campaign, act, history } = await setup();
+  await act(start);
+  interruptRead(() => ended === "campaign" ? campaignService.archiveCampaign(campaign.id)
+    : corePool.execute("DELETE FROM core.campaign_members WHERE campaign_id = ? AND user_id = ?", [campaign.id, player.user.id]));
+  expect((await history(player.token)).status).toBe(404);
+});
+
+test.each(["reset to private setup", "deleted"])("A past fight %s during a player's read is refused like a fresh read", async change => {
+  const { id, gm, player, goblin, board, apply, act, history } = await setup();
+  await act(start);
+  await act(damage(1, 2));
+  await act({ type: "endCombat", values: {} });
+  await apply(await board(), gm.user, addEntity(goblin), start);
+  await history(player.token).expect(200);
+  interruptRead(() => change === "deleted" ? encounterService.deleteEncounter(id) : act(reset));
+  expect((await history(player.token)).status).toBe(404);
+  await history(player.token).expect(404);
+});
+
+test("A history page waits neither for a commit holding the campaign and its sheets nor for the request queue", async () => {
+  const { id, gm, player, campaign, act, page } = await setup();
+  await act(start);
+  const hit = await act(damage(0, 4));
+  await encounterRequestQueue.enqueue(id, () => withTransaction(corePool, async db => {
+    await lockCampaignAndCurrentEncounter(db, campaign.id);
+    await db.execute("SELECT 1 FROM core.campaign_members WHERE campaign_id = ? FOR UPDATE", [campaign.id]);
+    await db.execute("SELECT 1 FROM dnd5e.pc_sheets WHERE bound_encounter_id = ? FOR UPDATE", [id]);
+    for (const { token } of [gm, player]) expect((await page(token)).version).toBe(hit.version);
+  }));
+});
+
+test("A page read during a commit shows the run and version from before it, and the next page shows both after", async () => {
+  const { act, gm, page } = await setup();
+  await act(start);
+  const before = await act(damage(1, 2));
+  let during!: Awaited<ReturnType<typeof act>>;
+  interruptRead(async () => { during = await act(damage(1, 3)); });
+  const old = await page(gm.token);
+  expect([old.version, old.entries[0].operationId]).toEqual([before.version, before.operationId]);
+  // The undo it offers belongs to the version it names, so the server can refuse it as stale.
+  expect(old.entries[0].correction).toMatchObject({ ok: true, preview: { version: before.version } });
+  const next = await page(gm.token);
+  expect([next.version, next.entries[0].operationId]).toEqual([during.version, during.operationId]);
+
+  interruptRead(() => act(reset, start));
+  const ended = await page(gm.token);
+  expect([ended.runId, ended.version]).toEqual([next.runId, next.version]);
+  expect((await page(gm.token)).runId).not.toBe(next.runId);
 });
 
 test("A hidden source cannot leak through paging or the blocker of a player's own hit", async () => {
@@ -144,7 +193,7 @@ test("A hidden source cannot leak through paging or the blocker of a player's ow
 test("A mixed action keeps the strictest visibility after removal and never publishes private board data", async () => {
   const { id, gm, player, act, page } = await setup();
   const state = (await snapshots.getSnapshot(id))!;
-  state.entityStates[1].displayName = "Private lieutenant";
+  Object.assign(state.entityStates[1], { privateLabel: "Private lieutenant" });
   await snapshots.saveSnapshot(id, state);
   await act(visibility("exact"), start);
   const exact = await act(damage(1, 7));
@@ -215,4 +264,83 @@ test("The GM can confirm the precise chronological suffix across pages after an 
   expect((await preview(randomUUID()).expect(200)).body).toEqual({ ok: false, reason: "stale" });
   expect((await loadEncounterEngine(id)).snapshot()).toMatchObject({ version: turn.version });
   expect(await page(gm.token, 1, latest.nextCursor!)).toEqual(older);
+});
+
+test("Activity names a combatant as each viewer's board does, through renames, hidden copies and removal", async () => {
+  const { id, gm, player, goblin, act, apply, page } = await setup();
+  await act(addEntity(goblin), addEntity(goblin), hidden(2, true), start);
+  const first = await apply(id, player.user, damage(1, 2));
+  const third = await apply(id, player.user, damage(3, 2));
+  const named = async (token: string, operation: { operationId: string }) =>
+    (await page(token)).entries.find(row => row.operationId === operation.operationId)?.affected.map(row => row.name);
+  // The hidden second copy must not show up as a gap in the numbers.
+  expect([await named(player.token, first), await named(player.token, third)]).toEqual([["Guard 1"], ["Guard 2"]]);
+  expect([await named(gm.token, first), await named(gm.token, third)]).toEqual([["Guard 1"], ["Guard 3"]]);
+
+  const rename = { type: "edit", instanceId: 1, displayName: "Old Merchant", privateLabel: "Vampire Lord" } as const;
+  const { version } = (await snapshots.getSnapshot(id))!;
+  await act({ type: "roster", values: { expectedVersion: version, command: rename } });
+  const later = await apply(id, player.user, damage(1, 1));
+  for (const operation of [first, later]) {
+    expect(await named(player.token, operation)).toEqual(["Old Merchant"]);
+    expect(await named(gm.token, operation)).toEqual(["Vampire Lord"]);
+  }
+  await act(removeEntity(1));
+  await act(removeEntity(3));
+  expect(await named(player.token, first)).toEqual(["Old Merchant"]);
+  expect(await named(gm.token, first)).toEqual(["Vampire Lord"]);
+  // Alone on the player's board once the merchant was renamed, so it had lost its number.
+  expect(await named(player.token, third)).toEqual(["Guard"]);
+  expect(JSON.stringify(await page(player.token))).not.toMatch(/Vampire Lord/);
+});
+
+test("A record from before public names were stored still shows the explicit name of a removed combatant", async () => {
+  const { id, player, act, apply, page } = await setup();
+  await act(start);
+  const { version } = (await snapshots.getSnapshot(id))!;
+  await act({ type: "roster", values: { expectedVersion: version,
+    command: { type: "edit", instanceId: 1, displayName: "Old Merchant" } } });
+  const hit = await apply(id, player.user, damage(1, 2));
+  await act(removeEntity(1));
+  await corePool.execute(`UPDATE dnd5e.encounter_actions
+    SET payload = JSON_REPLACE(payload, '$.participants[0].publicName', 'Guard', '$.participants[1].publicName', 'Guard')
+    WHERE encounter_id = ?`, [id]);
+  const entry = (await page(player.token)).entries.find(row => row.operationId === hit.operationId);
+  expect(entry?.affected).toEqual([{ instanceId: 1, name: "Old Merchant" }]);
+});
+
+test("A combatant removed from reserve leaves a player's Activity on every page, unless it last left in view", async () => {
+  const { id, gm, player, goblin, act, apply, page } = await setup();
+  await act(addEntity(goblin), start);
+  const roster = async (command: RosterRequest) =>
+    act({ type: "roster", values: { expectedVersion: (await snapshots.getSnapshot(id))!.version, command } });
+  await roster({ type: "edit", instanceId: 1, displayName: "Merchant" });
+  const hit = await apply(id, player.user, damage(1, 2));
+  const guard = await apply(id, player.user, damage(2, 1));
+  const own = await apply(id, player.user, damage(0, 1));
+  const read = async (token: string) => {
+    const pages = [await page(token, 1)];
+    while (pages.at(-1)!.nextCursor) pages.push(await page(token, 1, pages.at(-1)!.nextCursor!));
+    return pages.flatMap(({ entries }) => entries);
+  };
+  const named = async (token: string, { operationId }: { operationId: string }) =>
+    (await read(token)).find(row => row.operationId === operationId)?.affected.map(row => row.name);
+  expect(await named(player.token, hit)).toEqual(["Merchant"]);
+
+  await roster({ type: "park", memberIds: [1] });
+  await roster({ type: "edit", instanceId: 1, displayName: "Vampire Lord" });
+  const removal = await act(removeEntity(1));
+  expect(await named(player.token, hit)).toBeUndefined();
+  expect(JSON.stringify(await read(player.token))).not.toMatch(/Vampire Lord|Merchant/);
+  expect(JSON.stringify(await page(player.token))).not.toMatch(/Vampire Lord|Merchant/);
+  expect(await named(player.token, own)).toEqual(["Tess"]);
+  expect(await named(player.token, guard)).toEqual(["Guard"]);
+  expect(await named(gm.token, hit)).toEqual(["Vampire Lord"]);
+
+  const undo = (await page(gm.token)).entries.find(row => row.operationId === removal.operationId)!.correction;
+  if (!undo?.ok) throw new Error("The removal cannot be undone");
+  await act({ type: "history", values: undo.preview });
+  await roster({ type: "deploy", memberIds: [1], hidden: false, timing: "normal" });
+  await act(removeEntity(1));
+  expect(await named(player.token, hit)).toEqual(["Vampire Lord"]);
 });

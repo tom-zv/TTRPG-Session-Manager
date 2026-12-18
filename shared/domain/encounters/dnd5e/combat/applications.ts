@@ -1,10 +1,13 @@
-import type { EffectContext, EffectOverrides, EffectPreset, EffectSnapshot } from "shared/DTO/effects/types.js";
-import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import type { EffectContext, EffectEnding, EffectOverrides, EffectPreset, EffectSnapshot } from "shared/DTO/effects/types.js";
+import { conditionEndings, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { DnD5eCombatCondition } from "../entity.js";
 import type { ApplicationSource, EffectApplication, EffectRecipient, EffectsState } from "./effectsState.js";
 import type { RosterState } from "./rosterTypes.js";
-import { effectClock, tickClock, type TurnBoundary } from "./timing.js";
+import {
+  burialTurn, buriedTurn, countedBoundary, effectClock, outlastsReserve, spendBuried, tickClock,
+  type BuriedTurn, type TurnBoundary,
+} from "./timing.js";
 
 interface Tracking {
   implied?: boolean;
@@ -99,7 +102,7 @@ export function projectEffects(state: EffectsState, instanceId: number, tracking
   }
   if (state.fallenProne.includes(instanceId)) add("prone", "fall");
   for (const app of state.applications) {
-    if (app.source === instanceId && app.recipients.some(r => !r.dormant && linked(app, r))) isConcentrating = true;
+    if (holds(app, instanceId)) isConcentrating = true;
     for (const recipient of app.recipients) {
       if (recipient.dormant || recipient.instanceId !== instanceId) continue;
       const snapshot = recipientEffect(app, recipient);
@@ -122,6 +125,11 @@ export function linked(app: EffectApplication, recipient: EffectRecipient) {
   return recipient.overrides.concentration ?? app.snapshot.concentration;
 }
 
+/** The source concentrates on this application now. One that only waits for dormant targets does not count. */
+function holds(app: EffectApplication, source: ApplicationSource) {
+  return app.source === source && app.recipients.some(r => !r.dormant && linked(app, r));
+}
+
 function concentrates(app: EffectApplication) {
   return app.recipients.some(recipient => linked(app, recipient));
 }
@@ -135,7 +143,59 @@ export function endConcentration(state: EffectsState, instanceId: number, except
   }
 }
 
-export function prune(state: EffectsState) {
+export function endings(app: EffectApplication, recipient: EffectRecipient) {
+  return recipient.overrides.endsWhen ?? app.snapshot.endsWhen ?? [];
+}
+
+function release(app: EffectApplication, ending: EffectEnding) {
+  const kept = app.recipients.filter(r => !endings(app, r).includes(ending));
+  if (kept.length === app.recipients.length) return false;
+  app.recipients = kept;
+  app.revision++;
+  return true;
+}
+
+/** End what opted in to ending with its source. The caller prunes afterwards. */
+export function releaseFrom(state: EffectsState, source: number, ending: "sourceDead" | "sourceIncapacitated") {
+  return state.applications.filter(app => app.source === source && release(app, ending)).length > 0;
+}
+
+/** Remember which concentration the source holds now. A later one is unrelated. */
+function bindConcentration(state: EffectsState, app: EffectApplication) {
+  delete app.boundTo;
+  const { source } = app;
+  if (typeof source !== "number" || !app.recipients.some(r => endings(app, r).includes("sourceConcentrationEnds"))) return;
+  const held = state.applications.find(other => other.id !== app.id && holds(other, source));
+  if (held) app.boundTo = held.id;
+  else if (state.manualConcentration.includes(source)) app.boundTo = 0;
+}
+
+/** A concentration staged before Start may still wait for its targets. It is lost once held and
+ * then left with none in play. */
+function stillBound(state: EffectsState, { boundTo, source }: EffectApplication, before: EffectsState) {
+  if (boundTo === 0) return typeof source === "number" && state.manualConcentration.includes(source);
+  const held = state.applications.find(other => other.id === boundTo);
+  if (!held || held.source !== source) return false;
+  return holds(held, source) || (concentrates(held) &&
+    !before.applications.some(other => other.id === boundTo && holds(other, source)));
+}
+
+/** Every way to lose concentration ends here, so no caller has to report the loss. */
+function releaseBound(state: EffectsState, before: EffectsState) {
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const app of state.applications) {
+      if (app.boundTo === undefined || stillBound(state, app, before)) continue;
+      delete app.boundTo;
+      changed = release(app, "sourceConcentrationEnds") || changed;
+    }
+  }
+}
+
+/** Pass the state before this transition. It shows which concentration was held until now. */
+export function prune(state: EffectsState, before: EffectsState) {
+  releaseBound(state, before);
   state.applications = state.applications.filter(app => app.recipients.length);
   state.pending = state.pending.filter(prompt => {
     const app = state.applications.find(a => a.id === prompt.applicationId);
@@ -143,7 +203,7 @@ export function prune(state: EffectsState) {
       return state.manualConcentration.includes(prompt.instanceId);
     }
     if (!app) return false;
-    return prompt.reason === "concentration" ? app.source === prompt.instanceId && app.recipients.some(r => !r.dormant && linked(app, r))
+    return prompt.reason === "concentration" ? holds(app, prompt.instanceId)
       : app.recipients.some(r => r.id === prompt.recipientId && r.instanceId === prompt.instanceId);
   });
 }
@@ -164,19 +224,23 @@ function transitions(before: EffectsState, draft: EffectsState, board: RosterSta
       }
     }
     const lost = [];
+    const stopped = [];
     for (const id of active) {
       const old = projectEffects(prior, id, tracking);
       const next = projectEffects(draft, id, tracking);
       const fall = next.badges.get("unconscious")?.some(cause => cause !== "fall" && "applicationId" in cause &&
         draft.applications.find(app => app.id === cause.applicationId)?.impliedConditions !== false);
       if (fall && !old.badges.has("unconscious") && !draft.fallenProne.includes(id)) draft.fallenProne.push(id);
+      if (next.badges.has("incapacitated") && !old.badges.has("incapacitated")) stopped.push(id);
       if ((tracking.concentrationLoss ?? board.settings.automation.concentrationLoss) !== false
         && next.isConcentrating && next.badges.has("incapacitated")
         && (!old.badges.has("incapacitated") || !old.isConcentrating)) lost.push(id);
     }
     for (const id of lost) endConcentration(draft, id);
+    for (const id of stopped) releaseFrom(draft, id, "sourceIncapacitated");
   }
-  prune(draft);
+  // Start itself makes a staged concentration wait, which is no loss.
+  prune(draft, starting ? draft : before);
   return draft;
 }
 
@@ -213,6 +277,62 @@ function configureClocks(app: EffectApplication, board: RosterState, refresh: bo
     }
   }
   return true;
+}
+
+/** The combatants whose turns this application counts, apart from each target's own. */
+export function timingAnchors(app: EffectApplication) {
+  const ids = new Set<number>();
+  for (const { duration, saves = [] } of [app.snapshot, ...app.recipients.map(r => r.overrides)]) {
+    for (const { anchor } of duration && duration.kind !== "manual" ? [...saves, duration] : saves) {
+      const id = anchor === "source" ? app.source : anchor === "target" ? undefined : anchor.instanceId;
+      if (typeof id === "number") ids.add(id);
+    }
+  }
+  return ids;
+}
+
+function setBuried(app: EffectApplication, turns: BuriedTurn[]) {
+  if (turns.length) app.buried = turns;
+  else delete app.buried;
+}
+
+function allBuried(state: EffectsState) {
+  return state.applications.flatMap(app => app.buried ?? []);
+}
+
+/** Keep counting the turns of anchors in the grave. Parking suspends the count but keeps the record.
+ * An effect newly timed to a dead member shares the record of its other effects. An older
+ * snapshot has none, so start one from the current position. */
+function trackBuried(app: EffectApplication, board: RosterState, state: EffectsState) {
+  const turns = [];
+  for (const id of timingAnchors(app)) {
+    const member = board.entityStates.find(row => row.instanceId === id);
+    const turn = app.buried?.find(item => item.instanceId === id) ?? (member?.inGrave
+      ? allBuried(state).find(item => item.instanceId === id) ?? buriedTurn(board, id) : null);
+    if (turn && member) turns.push(turn);
+  }
+  if (turns.length !== (app.buried?.length ?? 0) || turns.some(turn => !app.buried?.includes(turn))) setBuried(app, turns);
+}
+
+/** Call before counting a boundary, in the preview as well as the writer. */
+export function withBuried(state: EffectsState, board: RosterState): EffectsState {
+  const applications = state.applications.map(app => {
+    const draft = { ...app };
+    trackBuried(draft, board, state);
+    return draft.buried === app.buried ? app : draft;
+  });
+  return applications.some((app, index) => app !== state.applications[index]) ? { ...state, applications } : state;
+}
+
+/** Elapsed turns stay counted even while expiry or recurring saves are switched off. */
+export function spendTurns(state: EffectsState, event: TurnBoundary, after: RosterState): EffectsState {
+  if (!state.applications.some(app => app.buried)) return state;
+  return { ...state, applications: state.applications.map(app => {
+    if (!app.buried) return app;
+    const draft = { ...app };
+    setBuried(draft, spendBuried(app.buried, event, after));
+    return draft;
+  }) };
 }
 
 function recipientClock(app: EffectApplication, recipient: EffectRecipient, board: RosterState) {
@@ -253,6 +373,8 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
       || targets.some(t => !available(t.instanceId)) || typeof source === "number" && !available(source)) return null;
     const base = resolveEffectSnapshot(change.preset, { variantKey, overrides, context });
     if (!base.ok || base.value.conditions.some(condition => condition.name === "exhaustion")) return null;
+    if (!origin && typeof source === "number") base.value.endsWhen ??= conditionEndings(base.value.conditions);
+    if (!base.value.endsWhen) delete base.value.endsWhen;
     const app: EffectApplication = {
       id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }),
       snapshot: base.value, clock: null,
@@ -262,6 +384,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     };
     if (!configureClocks(app, board, true, context)) return null;
     if (!concentrationChoice(draft, app, available, change.concentration)) return null;
+    bindConcentration(draft, app);
     draft.applications.push(app);
   } else if (change.type === "endConcentration") {
     if (!projectEffects(state, change.instanceId).isConcentrating) return null;
@@ -287,6 +410,8 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
       }
       if (!configureClocks(app, board, !!(change.refresh || change.overrides?.duration))) return null;
       if (!concentrationChoice(draft, app, available, change.concentration)) return null;
+      if (change.source !== undefined || change.overrides?.endsWhen) bindConcentration(draft, app);
+      if (board.phase === "running") trackBuried(app, board, draft);
     } else if (change.type === "remove" && change.recipientId === undefined) {
       app.recipients = [];
     } else {
@@ -303,6 +428,8 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
         if (change.type === "recipient" && (change.refresh || change.overrides.duration)
           && !recipientClock(app, r, board)) return null;
         if (!concentrationChoice(draft, app, available)) return null;
+        if (change.type === "recipient" && change.overrides.endsWhen) bindConcentration(draft, app);
+        if (board.phase === "running") trackBuried(app, board, draft);
       }
     }
   }
@@ -316,25 +443,38 @@ export function reconcileEffects(state: EffectsState, before: RosterState, after
   if (after.phase !== "running") return state;
   const draft = structuredClone(state);
   const active = new Set<number>();
+  const deployed = new Set<number>();
+  const board = before.phase === "running" ? before : after;
   for (const row of after.entityStates) {
     const id = row.instanceId;
     const previous = before.entityStates.find(m => m.instanceId === id);
     if (row.inGrave || row.inReserve) {
       if (before.phase === "running" && previous && !previous.inGrave && !previous.inReserve &&
         (tracking.concentrationLoss ?? after.settings.automation.concentrationLoss) !== false) endConcentration(draft, id);
+      if (row.inGrave && previous && !previous.inGrave) {
+        releaseFrom(draft, id, "sourceDead");
+        if (row.currentHp === 0) releaseFrom(draft, id, "sourceIncapacitated");
+        for (const app of draft.applications) {
+          const turn = timingAnchors(app).has(id) && burialTurn(board, id, allBuried(state));
+          if (!turn) continue;
+          // After a brief return, keep what was already counted and only move the position.
+          const { round, boundary } = app.buried?.find(item => item.instanceId === id) ?? turn;
+          app.buried = [...(app.buried ?? []).filter(item => item.instanceId !== id), { ...turn, round, boundary }];
+        }
+      }
       continue;
     }
     active.add(id);
+    if (previous?.inReserve) deployed.add(id);
   }
   const members = new Set(after.entityStates.map(m => m.instanceId));
-  draft.pending = draft.pending.filter(p => {
-    const source = draft.applications.find(app => app.id === p.applicationId)?.source;
-    return active.has(p.instanceId) && (typeof source !== "number" || active.has(source));
-  });
+  draft.pending = draft.pending.filter(p => active.has(p.instanceId));
   draft.manualConcentration = draft.manualConcentration.filter(id => members.has(id));
   draft.fallenProne = draft.fallenProne.filter(id => members.has(id));
   draft.legacy = draft.legacy.filter(fact => members.has(fact.instanceId));
   for (const app of draft.applications) {
+    if (app.buried) setBuried(app, app.buried.filter(turn => members.has(turn.instanceId) &&
+      (!deployed.has(turn.instanceId) || outlastsReserve(turn, after))));
     const kept = app.recipients.filter(r => members.has(r.instanceId));
     if (kept.length !== app.recipients.length) {
       app.recipients = kept;
@@ -350,10 +490,10 @@ export function expireEffects(state: EffectsState, event: TurnBoundary): Effects
   const draft = structuredClone(state);
   const parked = new Set(event.parkedOnExit ?? event.board.entityStates.filter(row => row.inReserve).map(row => row.instanceId));
   for (const app of draft.applications) {
-    if (typeof app.source === "number" && parked.has(app.source)) continue;
+    const turn = countedBoundary(event, app.buried);
     const shared = app.clock;
     const running = app.recipients.some(r => !r.dormant && r.clock === undefined && !parked.has(r.instanceId));
-    const next = shared && running ? tickClock(shared, event) : shared;
+    const next = shared && running ? tickClock(shared, turn) : shared;
     let changed = false;
     app.recipients = app.recipients.filter(r => {
       if (r.dormant || parked.has(r.instanceId)) {
@@ -362,7 +502,7 @@ export function expireEffects(state: EffectsState, event: TurnBoundary): Effects
       }
       if (r.clock === null) return true;
       const clock = r.clock ?? shared;
-      const updated = r.clock ? tickClock(r.clock, event) : next;
+      const updated = r.clock ? tickClock(r.clock, turn) : next;
       if (updated === clock || !updated) return true;
       changed = true;
       if (r.clock) r.clock = updated;
@@ -372,10 +512,10 @@ export function expireEffects(state: EffectsState, event: TurnBoundary): Effects
     if (changed) app.revision++;
   }
   draft.legacy = draft.legacy.filter(fact => {
-    if (!fact.clock) return true;
+    if (!fact.clock || event.buried) return true;
     fact.clock = tickClock(fact.clock, event);
     return fact.clock.remaining > 0;
   });
-  prune(draft);
+  prune(draft, state);
   return draft;
 }

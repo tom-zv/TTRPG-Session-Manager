@@ -9,6 +9,8 @@ import type { EncounterJoinAck, EncounterOperation } from "shared/sockets/encoun
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import { turnRequest } from "../../fixtures/encounters.js";
@@ -442,4 +444,48 @@ test("opening and unloading an older past fight preserves its place until its sn
   expect(await send(gmSocket, ambush, { type: "damage", values: { targetId: ids.goblin, amount: 1 } }))
     .toEqual({ success: true });
   expect(await historyOf(agent, player, campaign.id)).toEqual([ambush, bridge]);
+});
+
+test("A player settles a save on their own character and removes an effect from it while its source is hidden", async () => {
+  const { player, ambush, gmSocket, playerSocket, ids } = await runningAmbush();
+  const versioned = async (socket: Socket, event: DnD5eEncounterEvent) => emitWithAck(socket, "encounter:request", {
+    encounterId: ambush, requestId: randomUUID(), baseVersion: (await stored(ambush)).version, requestedEvents: [event],
+  }) as Promise<Ack>;
+  const afflict = (name: string, source: number, ...targets: number[]): DnD5eEncounterEvent => ({ type: "effect", values: {
+    type: "apply", source, targets: targets.map(instanceId => ({ instanceId })), preset: { name, saves: [{
+      anchor: "target", boundary: "end", ability: "wis", dc: { kind: "fixed", value: 14 },
+      onSuccess: "endRecipient", onFailure: "continue",
+    }] },
+  } });
+  expect(await versioned(gmSocket, afflict("Hold", ids.lurker, ids.bram))).toEqual({ success: true });
+  expect(await versioned(gmSocket, afflict("Hex", ids.lurker, ids.bram, ids.lurker))).toEqual({ success: true });
+  const before = await stored(ambush);
+  const [hold, hex] = before.effects!.applications;
+  const refusal = { success: false, error: "Not authorized to perform event: effect" };
+  const drop = { type: "remove", applicationId: hex.id, revision: hex.revision } as const;
+  // Hidden recipients and a hidden source of the player's own choosing stay out of reach.
+  expect(await versioned(playerSocket, { type: "effect", values: drop })).toEqual(refusal);
+  expect(await versioned(playerSocket, { type: "effect", values: { ...drop, recipientId: hex.recipients[1].id } })).toEqual(refusal);
+  expect(await versioned(playerSocket, afflict("Copy", ids.lurker, ids.bram))).toEqual(refusal);
+  // Nor may the player add a link to the hidden source that the effect did not have.
+  const edit = { type: "edit", applicationId: hold.id, revision: hold.revision } as const;
+  expect(await versioned(playerSocket, { type: "effect", values: {
+    ...edit, overrides: { concentration: true }, concentration: "replace" } })).toEqual(refusal);
+  expect(await versioned(playerSocket, { type: "effect", values: {
+    ...edit, overrides: { duration: { kind: "nextTurn", anchor: { instanceId: ids.lurker }, boundary: "end" } } } })).toEqual(refusal);
+  expect(await stored(ambush)).toEqual(before);
+
+  expect(await versioned(playerSocket, { type: "effect", values: { ...drop, recipientId: hex.recipients[0].id } }))
+    .toEqual({ success: true });
+  const board = await stored(ambush);
+  const [prompt] = pendingForTurn(rosterState(board));
+  const turn = turnRequest(board, (await actionModel.currentRun(ambush, dnd5ePool))!.runId,
+    [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]);
+  expect(await versioned(playerSocket, { type: "advanceTurn", values: { ...turn.values, pendingIds: [String(prompt.id)],
+    resolutions: [{ pendingId: prompt.id, revision: prompt.revision, outcome: "success" }] } })).toEqual({ success: true });
+  const after = await stored(ambush);
+  expect(after.currentTurn).toBe(1);
+  expect(after.effects!.pending).toEqual([]);
+  expect(after.effects!.applications.map(app => [app.snapshot.name, app.recipients.map(row => row.instanceId)]))
+    .toEqual([["Hex", [ids.lurker]]]);
 });

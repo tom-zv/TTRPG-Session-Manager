@@ -32,11 +32,16 @@ export interface EffectCondition {
   dependsOn?: StandardCondition;
 }
 
+/** What must happen to the source for the effect to end early, on every target at once. */
+export type EffectEnding = "sourceDead" | "sourceIncapacitated" | "sourceConcentrationEnds";
+
 export interface EffectRules<DC = EffectValue> {
   duration?: EffectDuration;
   concentration?: boolean;
   saves?: EffectSave<DC>[];
   conditions?: EffectCondition[];
+  /** Absent means the effect outlasts its source, apart from concentration. */
+  endsWhen?: EffectEnding[];
   reminders?: { context: "apply" | "start" | "end" | "damage" | "active"; text: string }[];
   reference?: string;
 }

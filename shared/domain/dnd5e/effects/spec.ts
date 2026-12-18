@@ -52,7 +52,8 @@ function duration(value: unknown) {
     && (value.kind === "rounds" || (value.kind === "minutes" && positive(value.count * 10)));
 }
 
-const ruleKeys = ["duration", "concentration", "saves", "conditions", "reminders", "reference"];
+const ruleKeys = ["duration", "concentration", "saves", "conditions", "endsWhen", "reminders", "reference"];
+const endings = ["sourceDead", "sourceIncapacitated", "sourceConcentrationEnds"];
 
 function invalidRule(input: Fields, override = false): string | undefined {
   if (input.duration !== undefined && !duration(input.duration)) return "duration";
@@ -65,6 +66,8 @@ function invalidRule(input: Fields, override = false): string | undefined {
     && timing(s) && validDC(s.dc) && ["str", "dex", "con", "int", "wis", "cha"].some(a => a === s.ability)
     && ["endRecipient", "endApplication", "manual"].some(outcome => outcome === s.onSuccess)
     && (s.onFailure === "continue" || s.onFailure === "manual"))) return "saves";
+  if (input.endsWhen !== undefined && (!list(input.endsWhen, ending => endings.some(value => value === ending))
+    || new Set(input.endsWhen as unknown[]).size !== (input.endsWhen as unknown[]).length)) return "endsWhen";
   if (input.reminders !== undefined && !list(input.reminders, r => record(r) && only(r, ["context", "text"])
     && ["apply", "start", "end", "damage", "active"].some(context => context === r.context)
     && text(r.text))) return "reminders";

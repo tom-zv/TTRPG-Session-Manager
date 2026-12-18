@@ -1,5 +1,5 @@
 import { BUILT_IN_VOCABULARY } from "../../../DTO/dnd5eLibrary/types.js";
-import type { EffectCondition, EffectSnapshot } from "../../../DTO/effects/types.js";
+import type { EffectCondition, EffectEnding, EffectSnapshot } from "../../../DTO/effects/types.js";
 
 export const STANDARD_CONDITIONS = BUILT_IN_VOCABULARY.condition.filter(name => name !== "disease");
 export type StandardCondition = typeof STANDARD_CONDITIONS[number];
@@ -16,6 +16,16 @@ const implied: Partial<Record<StandardCondition, StandardCondition>> = {
   stunned: "incapacitated",
   unconscious: "incapacitated",
 };
+
+const endings: Partial<Record<StandardCondition, EffectEnding[]>> = {
+  grappled: ["sourceDead", "sourceIncapacitated"],
+};
+
+/** A standard condition applied alone also follows its own ending rules.
+ * Presets and combined effects declare theirs explicitly. */
+export function conditionEndings(conditions: EffectCondition[]): EffectEnding[] | undefined {
+  return conditions.length === 1 ? endings[conditions[0].name]?.slice() : undefined;
+}
 
 /** Validate the full graph before suppression, including edges from the rules. */
 export function conditionImplications(conditions: EffectCondition[]): EffectSnapshot["implications"] | null {

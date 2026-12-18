@@ -1,3 +1,4 @@
+import { grappleEndings } from "./spellVariants.js";
 import { end, manual, minutes, repeat, start, targetEnd, targetStart, track, type Feature } from "./featureVariants.js";
 
 const hexTransfer = "If the target drops to 0 HP, even while making death saves, you may transfer the curse to a new creature as a Bonus Action on a later turn. Keep concentration and remaining time.";
@@ -251,7 +252,7 @@ export const features: Feature[] = [
       "feat|grappler",
       "feat|grappler/entries/punch%20and%20grab",
     ],
-    rules: track(manual, "After a successful grapple record grappler and escape DC. End on escape or separation.", ["grappled"]),
+    rules: { ...track(manual, "After a successful grapple record grappler and escape DC. End on escape or separation.", ["grappled"]), endsWhen: [...grappleEndings] },
   },
   { name: "Encouraging Song",
     sources: [

@@ -7,7 +7,7 @@ import { combatProfile, damage, encounterEntity, encounterState, removeEntity } 
 import { deriveAction } from "./deriveAction.js";
 
 function record(events: DnD5eEncounterEvent[], isGm = true,
-  state = normalize(encounterState([encounterEntity(0), encounterEntity(1, { displayName: "Private label" })]))) {
+  state = normalize(encounterState([encounterEntity(0), encounterEntity(1, { displayName: "Old Merchant" })]))) {
   return deriveAction(state, {
     encounterId: state.id, version: 1, operationId: crypto.randomUUID(), createdAt: new Date().toISOString(),
     appliedEvents: events,
@@ -33,7 +33,7 @@ test("A player hit retains the in-play authorizing PC even without combat credit
   const { action } = record([damage(0, 2)], false);
   expect(action).toMatchObject({ source: "player", actorUserId: 7 });
   expect(action.readKeys).toEqual(expect.arrayContaining(["hidden:1", "grave:1", "entity:1", "settings:automation"]));
-  expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Scout", role: "pc", hidden: false });
+  expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Old Merchant", role: "pc", hidden: false });
 });
 
 test("A hidden source remains protected after reveal and removal in the same batch", () => {
@@ -45,10 +45,10 @@ test("A hidden source remains protected after reveal and removal in the same bat
     { type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "exact" } } } },
     removeEntity(1),
   ]);
-  expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Scout", role: "pc", hidden: true });
+  expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Old Merchant", role: "pc", hidden: true });
   expect(action.visibility.monsterHp).toBe("hidden");
   expect(action.changes).toContainEqual({
-    scope: "entity", instanceId: 1, before: expect.objectContaining(encounterEntity(1, { displayName: "Private label" })), after: null, index: 1,
+    scope: "entity", instanceId: 1, before: expect.objectContaining(encounterEntity(1, { displayName: "Old Merchant" })), after: null, index: 1,
   });
 });
 
@@ -117,4 +117,40 @@ test("undo restores automatic numbering even when the explicit name had identica
     displayName: "Scout 1", displayNameSource: "automatic", copyNumber: 1, privateLabel: "Lookout",
   });
   expect(restored?.entityStates[1]).toMatchObject({ displayNameSource: "automatic", copyNumber: 2 });
+});
+
+test("An action records the public names its players saw, without counting a hidden copy or a private label", () => {
+  const board = normalize(encounterState([
+    encounterEntity(0, { displayName: undefined }), encounterEntity(1, { templateId: 100, displayName: undefined, hidden: true }),
+    encounterEntity(2, { templateId: 100, displayName: undefined }),
+  ]));
+  for (const row of board.entityStates) {
+    Object.assign(row, { displayName: `Template 100 ${row.instanceId + 1}`, displayNameSource: "automatic", privateLabel: "Spy" });
+  }
+  const names = (events: DnD5eEncounterEvent[]) =>
+    record(events, true, board).action.participants.map(({ instanceId, publicName }) => [instanceId, publicName]);
+  expect(names([damage(0, 1), damage(2, 1)])).toEqual([[0, "Template 100 1"], [2, "Template 100 2"]]);
+  // Both leave in one operation, so the board never showed the survivor alone.
+  expect(names([removeEntity(0), removeEntity(2)])).toEqual([[0, "Template 100 1"], [2, "Template 100 2"]]);
+});
+
+test("Only a step that stops or buries a creature reads what its effects would have released", () => {
+  const released = (event: DnD5eEncounterEvent) =>
+    record([event]).action.readKeys.filter(key => key.startsWith("linkEdit:release:") || key.startsWith("linkEdit:anchor:"));
+  const condition = (name: string) => ({ type: "setConditions" as const, values: { targetId: 1,
+    conditions: [{ name, duration: null, startedOnRound: null }] } });
+  expect(released(damage(1, 9))).toEqual([]);
+  expect(released(condition("Prone"))).toEqual([]);
+  expect(released(damage(1, 10))).toEqual(["linkEdit:release:sourceIncapacitated:1"]);
+  expect(released(condition("Stunned"))).toEqual(["linkEdit:release:sourceIncapacitated:1"]);
+  expect(released({ type: "moveToGrave", values: { targetId: 1 } })).toEqual(["linkEdit:release:sourceDead:1", "linkEdit:anchor:1"]);
+});
+
+test("A turn reads a dead member's boundary only where its position is passed", () => {
+  const board = normalize(encounterState([encounterEntity(0), encounterEntity(1), encounterEntity(2), encounterEntity(3)]));
+  replayRosterChange(board, { type: "bury", instanceId: 2 });
+  const next = { type: "nextTurn", values: {} } satisfies DnD5eEncounterEvent;
+  const passes = (turns: number) => record(Array.from({ length: turns }, () => next), true, board)
+    .action.readKeys.includes("linkEdit:anchor:2");
+  expect([1, 2].map(passes)).toEqual([false, true]);
 });

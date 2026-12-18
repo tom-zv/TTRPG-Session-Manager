@@ -1,4 +1,7 @@
-import type { ApplicationReplay } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import type { EffectDuration, EffectRules, EffectTiming } from "shared/DTO/effects/types.js";
+import type { ApplicationReplay, GraphReplay } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { linked } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -88,19 +91,83 @@ const setsCurrentHp = (
   return target !== undefined && maySetHpValues(actingContext(context), target) && event.values.hp <= target.maxHp;
 };
 
-/** Also used by history against the would-be original board with current assignments. */
+type Rules = Pick<EffectRules<unknown>, "duration" | "saves">;
+
+/** The creature whose turn a rule follows. "target" is a recipient, checked as one. */
+function anchorId(rule: EffectTiming | EffectDuration | undefined, source: ApplicationSource) {
+  if (!rule || !("anchor" in rule)) return undefined;
+  if (typeof rule.anchor === "object") return rule.anchor.instanceId;
+  return rule.anchor === "source" && typeof source === "number" ? source : undefined;
+}
+
+/** Creatures that a duration or save follows now and did not before. Each old save accounts for one
+ * new save that follows the same creature, in place or moved by removing another, so a second link
+ * to that creature counts. */
+function introducedAnchors(after: Rules, source: ApplicationSource, before: Rules, oldSource: ApplicationSource) {
+  const { saves = [] } = after;
+  const old = before.saves ?? [];
+  const claims = new Map<number, number>();
+  const carries = (index: number, oldIndex: number) => {
+    const save = saves[index], previous = old[oldIndex];
+    return anchorId(save, source) === anchorId(previous, oldSource) &&
+      (index === oldIndex || (save.ability === previous.ability && save.boundary === previous.boundary));
+  };
+  // A claimed old save is given up when its holder can claim another, so order cannot strand one.
+  const claim = (index: number, tried = new Set<number>()): boolean => old.some((_, oldIndex) => {
+    if (tried.has(oldIndex) || !carries(index, oldIndex)) return false;
+    tried.add(oldIndex);
+    const holder = claims.get(oldIndex);
+    if (holder !== undefined && !claim(holder, tried)) return false;
+    claims.set(oldIndex, index);
+    return true;
+  });
+  const introduced = saves.filter((_, index) => !claim(index));
+  const duration = anchorId(after.duration, source);
+  return [...introduced.map(save => anchorId(save, source)), duration === anchorId(before.duration, oldSource) ? undefined : duration];
+}
+
+/** Creatures this change newly links to an effect as source, turn anchor or concentrating caster.
+ * A link the application already had is only carried along, and is not the player's choice. */
+function introducedLinks(context: DnD5eAuthContext, { resolved }: GraphReplay) {
+  return resolved.applications.flatMap(app => {
+    const { source, snapshot, recipients } = app;
+    const current = context.state.effects?.applications.find(candidate => candidate.id === app.id);
+    const oldSource = current?.source ?? "manual";
+    const links = [source === oldSource ? undefined : source,
+      ...introducedAnchors(snapshot, source, current?.snapshot ?? {}, oldSource)];
+    for (const recipient of recipients) {
+      const previous = current?.recipients.find(candidate => candidate.id === recipient.id);
+      // An override may restate what the target inherited, as the editor does when one save changes.
+      links.push(...introducedAnchors(recipient.overrides, source, { ...current?.snapshot, ...previous?.overrides }, oldSource));
+      if (linked(app, recipient) && !(current && previous && linked(current, previous))) links.push(source);
+    }
+    return links.filter(link => typeof link === "number");
+  });
+}
+
+/** Ending concentration names the caster, who may appear in the replay only as a source. */
+const namesVisibleCaster = (context: DnD5eAuthContext, { values }: Extract<DnD5eEncounterEvent, { type: "effect" }>) =>
+  values.type !== "endConcentration" ||
+  context.state.entityStates.some(member => member.instanceId === values.instanceId && isInPlay(member));
+
+/** The recipients acted on decide, not a hidden source the replay refers to.
+ * Also used by history against the would-be original board with current assignments. */
 export function mayChangeEffects(context: DnD5eAuthContext, change: ApplicationReplay) {
   const { entityStates, phase } = context.state;
   if ((change.kind === "resolution" || change.kind === "turn") &&
       change.results.some(result => !context.controls(result.prompt.instanceId))) return false;
-  const ids = change.kind === "turn" && change.explicitIds !== undefined
-    ? change.explicitIds : [...change.affectedIds, ...change.references];
-  return change.kind !== "exhaustion" && phase === "running" && hasControlledCombatant(actingContext(context), entityStates) &&
-    ids.every(id => entityStates.some(member => member.instanceId === id && isInPlay(member)));
+  if (change.kind === "exhaustion") return false;
+  // Automatic consequences of a turn are not the player's choice. Older journals did not
+  // separate them, so they keep the full check.
+  const ids = change.kind !== "turn" ? change.affectedIds
+    : change.explicitIds ?? [...change.affectedIds, ...change.references];
+  return phase === "running" && hasControlledCombatant(actingContext(context), entityStates) &&
+    [...ids, ...introducedLinks(context, change)].every(id => entityStates.some(member => member.instanceId === id && isInPlay(member)));
 }
 
 const DND5E_EVENT_AUTH_RULES = {
-  effect: context => !!context.effect && (context.isGm || mayChangeEffects(context, context.effect)),
+  effect: (context, event) => !!context.effect && (context.isGm ||
+    (namesVisibleCaster(context, event) && mayChangeEffects(context, context.effect))),
   effectChange: () => false,
   roster: gmOnly,
   rosterChange: () => false,

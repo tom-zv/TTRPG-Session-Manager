@@ -1,6 +1,6 @@
 import type { EffectOverrides, EffectSnapshot } from "shared/DTO/effects/types.js";
 import type { DnD5eCombatCondition } from "../entity.js";
-import type { EffectClock } from "./timing.js";
+import type { BuriedTurn, EffectClock } from "./timing.js";
 
 export type ApplicationSource = number | "manual" | "environment";
 
@@ -25,6 +25,10 @@ export interface EffectApplication {
   /** Frozen on application. Older entries always included the standard implications. */
   impliedConditions?: false;
   clock: EffectClock | null;
+  /** Turns still counted for a source or anchor in the grave. */
+  buried?: BuriedTurn[];
+  /** For sourceConcentrationEnds: the concentration held on application. Zero is manual concentration. */
+  boundTo?: number;
   recipients: EffectRecipient[];
 }
 

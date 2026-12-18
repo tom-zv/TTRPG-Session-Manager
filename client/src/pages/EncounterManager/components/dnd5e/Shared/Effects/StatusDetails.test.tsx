@@ -3,11 +3,11 @@ import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e
 import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
-import { act, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
-import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -16,6 +16,8 @@ import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { LiveEncounter } from "../../LiveEncounter/LiveEncounterView.js";
+import { StatusDetails } from "./StatusDetails.js";
+import type { Board } from "./useEffectPicker.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -361,4 +363,181 @@ test("a late success cannot dismiss a new draft opened on the same badge", async
   await user.type(screen.getByLabelText("Reference"), "new draft");
   await act(async () => socket().ack("encounter:request", { success: true }));
   expect(screen.getByLabelText("Reference")).toHaveValue("new draft");
+});
+
+// A player facing a link to a creature they cannot see may remove the effect from their target, nothing else.
+const SECRET = /Lookout|Warlock Vex|\b(?:4|8)\b/;
+type Links = { source?: number; preset?: object; recipient?: object; other?: object; hide: number[] };
+
+function linked(links: Links) {
+  const snapshot = fight();
+  apply(snapshot, { type: "apply", source: links.source ?? 0,
+    targets: [{ instanceId: 7, ...(links.recipient && { overrides: links.recipient }) },
+      ...(links.other ? [{ instanceId: 8, overrides: links.other }] : [])],
+    preset: { name: "Hex", conditions: [{ name: "poisoned" }], ...links.preset } } as EffectChange);
+  for (const id of links.hide) snapshot.entityStates.find(m => m.instanceId === id)!.hidden = true;
+  return snapshot;
+}
+
+async function inspectAsPlayer(links: Links) {
+  const { user } = await board(linked(links), false);
+  await user.click(screen.getAllByRole("button", { name: /^Inspect Scout[ \d]*·/ })[0]);
+  return { user, dialog: within(screen.getByRole("dialog")) };
+}
+
+const anchor4 = { instanceId: 4 };
+const wisSave = (anchor: object) => ({ ability: "wis", dc: { kind: "fixed", value: 15 }, boundary: "end", anchor,
+  onSuccess: "endRecipient", onFailure: "continue" });
+const hiddenCases: [string, Links][] = [
+  ["source", { source: 4, hide: [4] }],
+  ["duration anchor", { recipient: { duration: { kind: "rounds", count: 2, anchor: anchor4, boundary: "start" } }, hide: [4] }],
+  ["base save anchor", { preset: { saves: [wisSave(anchor4)] }, hide: [4] }],
+  ["override save anchor", { recipient: { saves: [wisSave(anchor4)] }, hide: [4] }],
+];
+
+test.each(hiddenCases)("a player gets only Remove from target when the %s is hidden", async (_, links) => {
+  const { user, dialog } = await inspectAsPlayer(links);
+  expect(dialog.getByText(/^Source · /)).toBeInTheDocument();
+  expect(dialog.getAllByRole("button", { name: /^(Edit|Refresh|End only|Remove|End whole)/ }).map(b => b.textContent))
+    .toEqual(["Remove from target"]);
+  expect(dialog.queryByText(/Whole application/)).toBeNull();
+  expect(screen.getByRole("dialog")).not.toHaveTextContent(SECRET);
+  expect(screen.getByRole("dialog").innerHTML).not.toMatch(SECRET);
+  await user.click(dialog.getByRole("button", { name: "Remove from target" }));
+  const sent = request() as { requestedEvents: { values: object }[] };
+  expect(sent.requestedEvents[0].values).toEqual({ type: "remove", applicationId: 1, recipientId: 2, revision: 1 });
+});
+
+test("a hidden anchor that applies only to another recipient's override leaves the player's own edit alone", async () => {
+  const { dialog } = await inspectAsPlayer({ other: { saves: [wisSave(anchor4)] }, hide: [4] });
+  expect(dialog.getByRole("button", { name: "Edit target" })).toBeInTheDocument();
+  expect(dialog.getByRole("button", { name: "Remove from target" })).toBeInTheDocument();
+  expect(dialog.queryByText(/Whole application/)).toBeNull();
+});
+
+test("with every link visible a player's forms are as before", async () => {
+  const { user, dialog } = await inspectAsPlayer({ source: 0, preset: { saves: [wisSave(anchor4)] }, hide: [] });
+  await user.click(dialog.getByRole("button", { name: "Edit target" }));
+  expect(screen.getByRole("button", { name: "Save tracking" })).toBeInTheDocument();
+  await user.click(button("Cancel edit"));
+  await user.click(dialog.getByText(/^Whole application/));
+  expect(dialog.getByRole("button", { name: "Edit application" })).toBeInTheDocument();
+});
+
+test("a form open on an effect is closed, with nothing of the creature left, when a link becomes hidden", async () => {
+  const snapshot = linked({ source: 4, preset: { saves: [wisSave({ instanceId: 8 })] }, hide: [] });
+  const named = (hide: boolean) => {
+    const members = snapshot.entityStates.filter(m => !m.inReserve && !(hide && m.instanceId === 4))
+      .map(m => m.instanceId === 4 ? { ...m, name: "Warlock Vex", privateLabel: "Lookout 4" } : m);
+    return { viewer: { isGm: false, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined,
+      open: vi.fn(), targets: { members, version: 3, phase: "running", draft: undefined,
+        actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
+  };
+  const member = snapshot.entityStates.find(m => m.instanceId === 7)! as unknown as DnD5eEntity;
+  const view = render(<StatusDetails board={named(false)} member={member} close={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Edit target" }));
+  await user.type(screen.getByLabelText("Reference"), "draft");
+  view.rerender(<StatusDetails board={named(true)} member={member} close={vi.fn()} />);
+  expect(screen.queryByLabelText("Reference")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save tracking" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Remove from target" })).toBeInTheDocument();
+  expect(view.container.innerHTML).not.toMatch(/Warlock Vex|Lookout 4|\b4\b/);
+  view.rerender(<StatusDetails board={named(false)} member={member} close={vi.fn()} />);
+  expect(screen.queryByLabelText("Reference")).toBeNull();
+});
+
+test("the GM's forms for hidden links are as before, with a dead source labelled", async () => {
+  const snapshot = linked({ source: 4, preset: { saves: [wisSave({ instanceId: 8 })] }, hide: [4] });
+  snapshot.entityStates.find(m => m.instanceId === 4)!.inGrave = true;
+  const { user } = await board(snapshot);
+  await user.click(button(/^Lookout 7 ·/));
+  await user.click(button(/^Inspect Lookout 7 ·/));
+  expect(screen.getByText(/^Source · .*\(dead\)$/)).toBeInTheDocument();
+  await user.click(button("Edit target"));
+  await user.click(screen.getByLabelText(/Override saves/));
+  expect(screen.getByLabelText("Combatant ID")).toHaveValue(8);
+});
+
+// A draft names creatures the player picked: once one of them is hidden the form closes and nothing of it is left.
+function draftBoard(snapshot: ReturnType<typeof fight>, hidden: number[], gm = false) {
+  const members = snapshot.entityStates.filter(m => !m.inReserve && !hidden.includes(m.instanceId))
+    .map(m => m.instanceId === 8 ? { ...m, name: "Warlock Vex", privateLabel: "Lookout 8" } : m);
+  return { viewer: { isGm: gm, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined,
+    open: vi.fn(), targets: { members, version: 3, phase: "running", draft: undefined,
+      actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
+}
+const SELECTED = /Warlock Vex|Lookout 8|Unavailable|Replace concentration|\b8\b/;
+
+function openDraft(snapshot: ReturnType<typeof fight>, gm = false) {
+  const member = snapshot.entityStates.find(m => m.instanceId === 7)! as unknown as DnD5eEntity;
+  const show = (hidden: number[], effects = snapshot.effects) => <StatusDetails
+    board={{ ...draftBoard(snapshot, hidden, gm), effects } as Board} member={member} close={vi.fn()} />;
+  const view = render(show([]));
+  return { view, show, user: userEvent.setup() };
+}
+
+test("a source the player selected in an open draft closes the form when it is hidden, and its later concentration stays unseen", async () => {
+  const snapshot = linked({ source: 0, hide: [] });
+  const { view, show, user } = openDraft(snapshot);
+  await user.click(screen.getByText(/^Whole application/));
+  await user.click(button("Edit application"));
+  await user.selectOptions(screen.getByLabelText("Application source"), "8");
+  await user.selectOptions(screen.getByLabelText("Concentration"), "true");
+  view.rerender(show([8]));
+  expect(screen.queryByLabelText("Application source")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save tracking" })).toBeNull();
+  expect(view.container.innerHTML).not.toMatch(SELECTED);
+  const later = structuredClone(snapshot);
+  apply(later, { type: "apply", source: 8, targets: [{ instanceId: 8 }],
+    preset: { name: "Hold", conditions: [], concentration: true } } as EffectChange);
+  view.rerender(show([8], later.effects));
+  expect(view.container.innerHTML).not.toMatch(SELECTED);
+  expect(screen.queryByLabelText("Application source")).toBeNull();
+});
+
+test("a save anchor the player typed in the recipient override closes the form when that creature is hidden", async () => {
+  const snapshot = linked({ source: 0, preset: { saves: [wisSave(anchor4)] }, hide: [] });
+  const { view, show, user } = openDraft(snapshot);
+  await user.click(screen.getByRole("button", { name: "Edit target" }));
+  await user.click(screen.getByLabelText(/Override saves/));
+  const input = screen.getByLabelText("Combatant ID");
+  await user.clear(input);
+  await user.type(input, "8");
+  view.rerender(show([8]));
+  expect(screen.queryByLabelText("Combatant ID")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save tracking" })).toBeNull();
+  expect(view.container.innerHTML).not.toMatch(SELECTED);
+});
+
+test("a draft survives a board update while every creature it selected stays visible", async () => {
+  const snapshot = linked({ source: 0, hide: [] });
+  const { view, show, user } = openDraft(snapshot);
+  await user.click(screen.getByText(/^Whole application/));
+  await user.click(button("Edit application"));
+  await user.selectOptions(screen.getByLabelText("Application source"), "8");
+  view.rerender(show([5]));
+  expect(screen.getByLabelText("Application source")).toHaveValue("8");
+});
+
+test("an id typed that never matched a visible creature does not close the form", async () => {
+  const snapshot = linked({ source: 0, preset: { saves: [wisSave(anchor4)] }, hide: [] });
+  const { view, show, user } = openDraft(snapshot);
+  await user.click(screen.getByRole("button", { name: "Edit target" }));
+  await user.click(screen.getByLabelText(/Override saves/));
+  const input = screen.getByLabelText("Combatant ID");
+  await user.clear(input);
+  await user.type(input, "5");
+  view.rerender(show([8]));
+  expect(screen.getByLabelText("Combatant ID")).toHaveValue(5);
+});
+
+test("the GM's open draft keeps a hidden creature it selected", async () => {
+  const snapshot = linked({ source: 0, hide: [] });
+  const { view, show, user } = openDraft(snapshot, true);
+  await user.click(screen.getByText(/^Whole application/));
+  await user.click(button("Edit application"));
+  await user.selectOptions(screen.getByLabelText("Application source"), "8");
+  view.rerender(show([8]));
+  expect(screen.getByLabelText("Application source")).toBeInTheDocument();
 });

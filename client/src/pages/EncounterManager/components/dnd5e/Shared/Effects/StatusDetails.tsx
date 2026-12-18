@@ -100,6 +100,14 @@ function Application({ board, app, instanceId, send }: {
     && effectAnchors(snapshot).every(eligible));
   const canEdit = (r: EffectRecipient) => viewer.isGm || (eligible(r.instanceId) && effectAnchors(r.overrides).every(eligible));
   const whole = send && accessible && recipients.every(canEdit);
+  // A player never edits an effect linked to a creature they cannot see; removing it from their own target stays.
+  const seen = (id: number) => board.members.some(m => m.instanceId === id);
+  const hidden = (r: EffectRecipient) => !viewer.isGm
+    && [source, ...effectAnchors(recipientEffect(app, r))].some(id => typeof id === "number" && !seen(id));
+  const editable = (r: EffectRecipient) => !!send && accessible && canEdit(r);
+  const removable = (r: EffectRecipient) => editable(r) || (!!send && eligible(r.instanceId) && hidden(r));
+  if (editing !== undefined && !(editing === "whole" ? whole : recipients.some(r => r.id === editing && editable(r)))) setEditing(undefined);
+  const deadSource = viewer.isGm && typeof source === "number" && board.members.some(m => m.instanceId === source && m.inGrave);
   const identity = { applicationId: app.id, revision: app.revision };
   const anchor = viewer.isGm && references(app, instanceId);
   const visible = recipients.filter(r => r.instanceId === instanceId || anchor
@@ -107,7 +115,7 @@ function Application({ board, app, instanceId, send }: {
   if (!visible.length && !anchor) return null;
   return <section aria-label={snapshot.name + " application " + app.id}>
     <strong>{snapshot.name} · #{app.id}{snapshot.variant && " · " + snapshot.variant.name}</strong>
-    <p>Source · {typeof source === "number" ? describe(board, source) : source}</p>
+    <p>Source · {typeof source === "number" ? describe(board, source) + (deadSource ? " (dead)" : "") : source}</p>
     {anchor && <p>Before removing this combatant, reassign the source or turn, switch to manual tracking or end the effect.</p>}
     {visible.map(r => {
       const target = { ...identity, recipientId: r.id };
@@ -116,17 +124,19 @@ function Application({ board, app, instanceId, send }: {
       return <div key={r.id} className={styles.target}>
         <strong>{describe(board, r.instanceId)} · temporary{r.dormant && " · dormant"}</strong>
         <Rules board={board} snapshot={effect} remaining={clock?.remaining} />
-        {send && accessible && canEdit(r) && <>
+        {send && removable(r) && <>
           <div className={styles.line}>
-            <Button size="sm" onClick={() => setEditing(r.id)}>Edit target</Button>
-            {clock && <Button size="sm" onClick={() => send({ ...target, type: "recipient", overrides: {}, refresh: true })}>
-              Refresh target</Button>}
-            {effect.conditions.filter(c => !effect.suppress.includes(c.name)).map(c =>
-              <Button key={c.name} size="sm" onClick={() => send({ ...target, type: "suppress", condition: c.name })}>
-                End only {c.name}</Button>)}
+            {editable(r) && <>
+              <Button size="sm" onClick={() => setEditing(r.id)}>Edit target</Button>
+              {clock && <Button size="sm" onClick={() => send({ ...target, type: "recipient", overrides: {}, refresh: true })}>
+                Refresh target</Button>}
+              {effect.conditions.filter(c => !effect.suppress.includes(c.name)).map(c =>
+                <Button key={c.name} size="sm" onClick={() => send({ ...target, type: "suppress", condition: c.name })}>
+                  End only {c.name}</Button>)}
+            </>}
             <Button size="sm" variant="danger-ghost" onClick={() => send({ ...target, type: "remove" })}>Remove from target</Button>
           </div>
-          {editing === r.id && <TrackingForm board={board} app={app} recipient={r} send={send} cancel={() => setEditing(undefined)} />}
+          {editing === r.id && editable(r) && <TrackingForm board={board} app={app} recipient={r} send={send} cancel={() => setEditing(undefined)} />}
         </>}
       </div>;
     })}

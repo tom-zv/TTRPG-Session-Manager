@@ -1,4 +1,4 @@
-import { impose, manual, minutes, next, remind, repeat, type Decision } from "./spellVariants.js";
+import { impose, manual, minutes, next, remind, repeat, whileConcentrating, type Decision } from "./spellVariants.js";
 
 // Edition-specific decisions. A scaling entry shares the spell's rules unless
 // a slot option below changes its clock. Apply after resolving the initial roll.
@@ -289,7 +289,7 @@ export const decisions: Decision[] = [
       { name: "Earth", rules: { ...remind("Track thunder damage.") } },
       { name: "Fire", rules: { ...remind("Track fire damage.") } },
       { name: "Water", rules: { ...remind("Track cold damage.") } },
-      { name: "Captured", rules: { duration: manual, concentration: false, ...impose("restrained"), ...repeat("dex", "start"), ...remind("End with the spirit or on escape. Deal damage on failed repeats.") } },
+      { name: "Captured", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("restrained"), ...repeat("dex", "start"), ...remind("End with the spirit or on escape. Deal damage on failed repeats.") } },
     ],
   },
   {
@@ -564,7 +564,7 @@ export const decisions: Decision[] = [
     name: "Evard's Black Tentacles",
     rules: { duration: minutes(1), concentration: true, ...remind("Mark restraint only for failed saves. Clear on escape or when the area ends.") },
     modes: [
-      { name: "Trapped", rules: { duration: manual, concentration: false, ...impose("restrained"), ...remind("Check escape and area expiry.") } },
+      { name: "Trapped", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("restrained"), ...remind("Check escape and area expiry.") } },
     ],
   },
   { name: "Expeditious Retreat", rules: { duration: minutes(10), concentration: true } },
@@ -733,7 +733,7 @@ export const decisions: Decision[] = [
     scaling: "slot",
     rules: { duration: minutes(1), concentration: true, ...remind("Track one grapple plus one per slot level above four. Check escape against caster DC.") },
     modes: [
-      { name: "Held", rules: { duration: manual, concentration: false, ...impose("grappled"), ...remind("Release on escape, dismissal or loss of the vine.") } },
+      { name: "Held", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("grappled"), ...remind("Release on escape, dismissal or loss of the vine.") } },
     ],
   },
   {
@@ -847,7 +847,7 @@ export const decisions: Decision[] = [
     scaling: "slot",
     rules: { duration: minutes(1), concentration: true, ...remind("Check damage at both boundaries and blindness while fully inside.") },
     modes: [
-      { name: "Fully inside", rules: { duration: manual, concentration: false, ...impose("blinded") } },
+      { name: "Fully inside", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("blinded") } },
     ],
   },
   {
@@ -905,7 +905,7 @@ export const decisions: Decision[] = [
     scaling: "slot",
     rules: { duration: minutes(1), concentration: true, ...remind("Check verbal restrictions and sensory loss inside only.") },
     modes: [
-      { name: "Inside", rules: { duration: manual, concentration: false, ...impose("blinded", "deafened") } },
+      { name: "Inside", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("blinded", "deafened") } },
     ],
   },
   { name: "Jump", scaling: "slot", rules: { duration: minutes(1), ...remind("Add one recipient per extra slot level.") } },
@@ -1278,7 +1278,7 @@ export const decisions: Decision[] = [
     name: "Silence",
     rules: { duration: minutes(10), concentration: true, ...remind("Apply deafness only while fully inside. Check verbal components.") },
     modes: [
-      { name: "Inside", rules: { duration: manual, concentration: false, ...impose("deafened") } },
+      { name: "Inside", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("deafened") } },
     ],
   },
   { name: "Silent Image", rules: { duration: minutes(10), concentration: true } },
@@ -1584,7 +1584,7 @@ export const decisions: Decision[] = [
     name: "Web",
     rules: { duration: minutes(60), concentration: true, ...remind("Check entry and turn starts. Permit escape and remove burning webs after a round.") },
     modes: [
-      { name: "Trapped", rules: { duration: manual, concentration: false, ...impose("restrained"), ...remind("Check escape and area expiry.") } },
+      { name: "Trapped", rules: { duration: manual, concentration: false, ...whileConcentrating(), ...impose("restrained"), ...remind("Check escape and area expiry.") } },
       { name: "Burning", rules: { duration: next("source", "start"), concentration: false, ...remind("Apply fire at turn start and remove burned web.") } },
     ],
   },

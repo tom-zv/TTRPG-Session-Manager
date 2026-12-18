@@ -1,10 +1,11 @@
 import type {
   EncounterHistory, HistoryCursor, HistoryEntry, HistorySummary, RewindPreview,
 } from "shared/DTO/encounterHistory.js";
-import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
+import type { EncounterPhase, SystemType } from "shared/domain/encounters/coreEncounter.js";
+import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { hpDisplayFor, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
-import { corePool, withTransaction } from "src/db.js";
+import { corePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
 import { HttpError, NotFoundError } from "src/api/HttpErrors.js";
 import { lockCampaignMembership } from "src/api/campaigns/campaignModel.js";
 import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
@@ -12,12 +13,13 @@ import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntity
 import type { UserDB } from "src/api/users/types.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
 import type { ActionRecord } from "src/services/encounters/dnd5e/history/actionRecord.js";
+import { explicitName, publicNames } from "src/services/encounters/dnd5e/history/deriveAction.js";
 import { previewReversal, type ReversalContext } from "src/services/encounters/dnd5e/history/planReversal.js";
 import { getSnapshot } from "../dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterModel from "../encounterModel.js";
 import { ENCOUNTER_NOT_FOUND } from "../encounterService.js";
 import actionModel from "./actionModel.js";
-import { readBindings } from "./actionReadModel.js";
+import { type HistoryAccess, readAccess, readBindings } from "./actionReadModel.js";
 
 interface Scope {
   user: Pick<UserDB, "id" | "is_gm">;
@@ -25,32 +27,60 @@ interface Scope {
   encounterId: number;
 }
 
-async function readBoard({ user, system, encounterId }: Scope) {
-  const encounter = await encounterModel.getEncounterDetailsById(encounterId);
+async function campaignOf({ system, encounterId }: Scope, db?: SqlExecutor): Promise<number> {
+  const encounter = await encounterModel.getEncounterDetailsById(encounterId, db);
   if (!encounter || encounter.system !== system) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
-  const campaignId = encounter.campaign_id;
+  return encounter.campaign_id;
+}
+
+function assertAccess({ user }: Scope, access: HistoryAccess | null, phase?: EncounterPhase): asserts access {
+  if (!access?.active ||
+      (!user.is_gm && (!access.member || (phase !== "ended" && !(access.current && phase === "running"))))) {
+    throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+  }
+}
+
+async function loadBoard(db: SqlExecutor, scope: Scope, access: HistoryAccess | null, lock: boolean) {
+  const { user, encounterId } = scope;
+  const state = await getSnapshot(encounterId, db);
+  assertAccess(scope, access, state?.phase);
+  if (!state) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+  const run = await actionModel.currentRun(encounterId, db);
+  if (!run) return { state, context: null };
+  // Names, visibility and dependencies of one row can rest on any other, so a page needs the whole run.
+  const history = await actionModel.listAfter(run, 0, db);
+  const ids = new Set(state.entityStates.map(row => row.templateId));
+  for (const action of history) for (const participant of action.participants) ids.add(participant.templateId);
+  const profiles = await getCombatProfiles([...ids], db);
+  const context: ReversalContext = {
+    ...run, state, history, viewer: { userId: user.id, isGm: Boolean(user.is_gm), isCurrentMember: access.current },
+    profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
+    bindings: state.phase === "running" ? await readBindings(db, run, lock) : [],
+  };
+  return { state, context };
+}
+
+/** One committed version of the board and its run. Takes no lock, so commits never wait for it. */
+async function readBoard(scope: Scope) {
+  const { user, encounterId } = scope;
+  const board = await withReadSnapshot(corePool, async db => {
+    await campaignOf(scope, db);
+    return loadBoard(db, scope, await readAccess(db, encounterId, user.id), false);
+  });
+  // The snapshot cannot see access that ended, or a past fight reopened or deleted, while it was read.
+  const now = await readAccess(corePool, encounterId, user.id);
+  assertAccess(scope, now, now?.phase);
+  return board;
+}
+
+/** The board as a commit would find it. Runs in the encounter's request queue. */
+async function lockBoard(scope: Scope) {
+  const { user, encounterId } = scope;
+  const campaignId = await campaignOf(scope);
   return withTransaction(corePool, async db => {
     const { active, selected } = await lockCampaignAndCurrentEncounter(db, campaignId);
-    if (!active || (!user.is_gm && !await lockCampaignMembership(db, campaignId, user.id))) {
-      throw new NotFoundError(ENCOUNTER_NOT_FOUND);
-    }
-    const state = await getSnapshot(encounterId, db);
-    const current = selected === encounterId;
-    if (!state || (!user.is_gm && state.phase !== "ended" && !(current && state.phase === "running"))) {
-      throw new NotFoundError(ENCOUNTER_NOT_FOUND);
-    }
-    const run = await actionModel.currentRun(encounterId, db);
-    if (!run) return { state, context: null };
-    const history = await actionModel.listAfter(run, 0, db);
-    const ids = new Set(state.entityStates.map(row => row.templateId));
-    for (const action of history) for (const participant of action.participants) ids.add(participant.templateId);
-    const profiles = await getCombatProfiles([...ids], db);
-    const context: ReversalContext = {
-      ...run, state, history, viewer: { userId: user.id, isGm: Boolean(user.is_gm), isCurrentMember: current },
-      profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
-      bindings: state.phase === "running" ? await readBindings(db, run) : [],
-    };
-    return { state, context };
+    const member = active && !user.is_gm && await lockCampaignMembership(db, campaignId, user.id);
+    return loadBoard(db, scope, { active, member, current: selected === encounterId }, true);
   });
 }
 
@@ -86,21 +116,48 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean): string | n
   return [...labels].join(", ") || (gm ? "Board updated" : null);
 }
 
+/** The name this viewer's board shows now, or showed last for a combatant that has left.
+ * Older records hold the template name, so never trust a record over the board. */
+function viewerNames({ state, history, viewer, profilesByTemplateId }: ReversalContext) {
+  const shown = publicNames(state.entityStates, profilesByTemplateId);
+  const members = new Map<number, DnD5eEntityState>();
+  const recorded = new Map<number, string>();
+  for (const action of history) {
+    // A reversal repeats the participants of its older targets.
+    if (action.reversal) continue;
+    for (const { instanceId, publicName } of action.participants) recorded.set(instanceId, publicName);
+    for (const change of action.changes) {
+      if (change.scope !== "entity") continue;
+      if (!change.after) members.set(change.instanceId, change.before);
+      else if (!change.before) members.set(change.instanceId, change.after);
+    }
+  }
+  for (const member of state.entityStates) members.set(member.instanceId, member);
+  return ({ instanceId, templateId, publicName }: ActionRecord["participants"][number]) => {
+    const member = members.get(instanceId);
+    const template = profilesByTemplateId.get(templateId)?.name;
+    const last = recorded.get(instanceId) ?? publicName;
+    if (viewer.isGm) return member?.privateLabel || member?.displayName || template || last;
+    return shown.get(instanceId) ?? (member && explicitName(member, template)) ?? last;
+  };
+}
+
 function summaries(context: ReversalContext) {
   const { state, history, viewer, profilesByTemplateId } = context;
   const visible = new Map<string, HistorySummary>();
   const hidden = new Set(state.entityStates.filter(row => !isVisibleTo(viewer, row)).map(row => row.instanceId));
-  // Removal must not reveal earlier activity of a combatant who left while hidden.
+  // Removal must not reveal earlier activity of a combatant who last left the board out of view.
   if (!viewer.isGm) {
     const present = new Set(state.entityStates.map(row => row.instanceId));
     for (const action of history) {
       for (const change of action.changes) {
-        if (change.scope === "entity" && !change.after && change.before.hidden && !present.has(change.instanceId)) {
-          hidden.add(change.instanceId);
-        }
+        if (change.scope !== "entity" || change.after || present.has(change.instanceId)) continue;
+        if (isVisibleTo(viewer, change.before)) hidden.delete(change.instanceId);
+        else hidden.add(change.instanceId);
       }
     }
   }
+  const nameOf = viewerNames(context);
   for (const action of history) {
     if (!viewer.isGm && action.reversal?.targets.some(target => !visible.has(target.operationId))) continue;
     if (action.participants.some(row => !isVisibleTo(viewer, row) || hidden.has(row.instanceId))) continue;
@@ -127,7 +184,7 @@ function summaries(context: ReversalContext) {
       operationId, version, round, createdAt, actorUserId, source, isEffective, summary,
       reversal: action.reversal?.kind ?? null,
       affected: action.participants.filter(row => affected.has(row.instanceId))
-        .map(({ instanceId, publicName }) => ({ instanceId, name: publicName })),
+        .map(row => ({ instanceId: row.instanceId, name: nameOf(row) })),
     });
   }
   return visible;
@@ -150,34 +207,32 @@ function correction(context: ReversalContext, action: ActionRecord, visible: Map
 }
 
 async function getHistory(scope: Scope, limit: number, cursor?: HistoryCursor): Promise<EncounterHistory> {
-  return encounterRequestQueue.enqueue(scope.encounterId, async () => {
-    const { state, context } = await readBoard(scope);
-    const runId = context?.runId ?? null;
-    if (cursor && cursor.runId !== runId) throw new HttpError(409, "Encounter history has changed");
-    const page: EncounterHistory = {
-      encounterId: scope.encounterId, runId, version: state.version, phase: state.phase, entries: [], nextCursor: null,
-    };
-    if (!context) return page;
-    const visible = summaries(context);
-    for (let i = context.history.length - 1; i >= 0; i--) {
-      const action = context.history[i];
-      if (cursor && action.version >= cursor.beforeVersion) continue;
-      const summary = visible.get(action.operationId);
-      if (!summary) continue;
-      if (page.entries.length === limit) {
-        page.nextCursor = { runId: context.runId, beforeVersion: page.entries[limit - 1].version };
-        break;
-      }
-      page.entries.push({ ...summary, correction: correction(context, action, visible) });
+  const { state, context } = await readBoard(scope);
+  const runId = context?.runId ?? null;
+  if (cursor && cursor.runId !== runId) throw new HttpError(409, "Encounter history has changed");
+  const page: EncounterHistory = {
+    encounterId: scope.encounterId, runId, version: state.version, phase: state.phase, entries: [], nextCursor: null,
+  };
+  if (!context) return page;
+  const visible = summaries(context);
+  for (let i = context.history.length - 1; i >= 0; i--) {
+    const action = context.history[i];
+    if (cursor && action.version >= cursor.beforeVersion) continue;
+    const summary = visible.get(action.operationId);
+    if (!summary) continue;
+    if (page.entries.length === limit) {
+      page.nextCursor = { runId: context.runId, beforeVersion: page.entries[limit - 1].version };
+      break;
     }
-    return page;
-  });
+    page.entries.push({ ...summary, correction: correction(context, action, visible) });
+  }
+  return page;
 }
 
 async function previewRewind(scope: Scope, operationId: string): Promise<RewindPreview> {
   return encounterRequestQueue.enqueue(scope.encounterId, async () => {
     if (!scope.user.is_gm) throw new HttpError(403, "GM access required");
-    const { context } = await readBoard(scope);
+    const { context } = await lockBoard(scope);
     if (!context) return { ok: false, reason: "stale" };
     const result = previewReversal(context, "rewind", operationId);
     if (!result.ok) return result;

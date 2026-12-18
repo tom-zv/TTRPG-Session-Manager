@@ -469,7 +469,7 @@ describe("one HP gesture for several recipients", () => {
     const { result, queryClient } = await readyBoard();
     const socket = fakeSocket("/encounter");
     const activity = ENCOUNTER_KEYS.history(gm.id, CAMPAIGN_ID, board.id);
-    queryClient.setQueryData(activity, []);
+    queryClient.setQueryData(activity, { pages: [], pageParams: [] });
     const pending = result.current.live.actions.hp.applyBatch([1, 0], damage);
     const [request] = requests();
     expect(requests()).toEqual([expect.objectContaining({
@@ -519,10 +519,98 @@ describe("one HP gesture for several recipients", () => {
     expect(hp(result)).toEqual([23, 0]);
   });
 
+  describe("that fails", () => {
+    const socket = () => fakeSocket("/encounter");
+    const hit = (result: Rendered, target = 0) => result.current.live.actions.hp.applyBatch([target], damage);
+    /** Sends a hit and returns the callback that Socket.IO calls with an error, or with the answer. */
+    function holdHit(result: Rendered, target?: number) {
+      let answer!: (error: Error | null, response?: unknown) => void;
+      const timeout = vi.spyOn(socket(), "timeout").mockReturnValueOnce({
+        emit: (event, ...args) => {
+          answer = args.pop() as typeof answer;
+          return socket().emit(event, ...args);
+        },
+      });
+      const settled = hit(result, target);
+      expect(timeout).toHaveBeenLastCalledWith(10_000);
+      return { settled, answer };
+    }
+
+    test.each(["timeout", "disconnect", "refusal"])("settles at once as not applied after a %s, with nothing sent or joined for it", async kind => {
+      const { result } = await readyBoard();
+      const joins = socket().emitsOf("encounter:join").length;
+      const { settled, answer } = holdHit(result);
+      await act(async () => {
+        if (kind === "disconnect") socket().serverDisconnect();
+        if (kind === "refusal") answer(null, { success: false, error: "Target unavailable" });
+        else answer(new Error("operation has timed out"));
+        expect(await settled).toBe(false);
+      });
+      const wording = kind === "refusal" ? /^Target unavailable$/ : /did not answer.*may have applied.*Check the board/;
+      expect(result.current.live.commandError).toMatch(wording);
+      expect(result.current.live.lastSendUnconfirmed()).toBe(kind !== "refusal");
+      expect(socket().emitsOf("encounter:join")).toHaveLength(joins);
+
+      // The reconnect is when the player looks at the board again, so the message outlives it.
+      if (kind === "disconnect") act(() => socket().serverConnect());
+      await waitFor(() => expect(result.current.live.isLifecycleReady).toBe(true));
+      expect(result.current.live.commandError).toMatch(wording);
+      expect(requests()).toHaveLength(1);
+      socket().autoAck("encounter:request", () => ({ success: true }));
+      await act(async () => { expect(await hit(result)).toBe(true); });
+      expect(new Set(requests().map(({ requestId }) => requestId)).size).toBe(2);
+      expect(result.current.live.commandError).toBeNull();
+    });
+
+    test("without an answer reaches the board through its operation and is announced no further", async () => {
+      const { result } = await readyBoard();
+      const first = holdHit(result);
+      const second = holdHit(result, 1);
+      await act(async () => {
+        first.answer(new Error("operation has timed out"));
+        second.answer(new Error("operation has timed out"));
+        expect(await Promise.all([first.settled, second.settled])).toEqual([false, false]);
+      });
+      const [hitOne, hitTwo] = requests();
+      await act(async () => {
+        socket().serverEmit("encounter:operation", operationAt(4, hitOne.requestedEvents as DnD5eEncounterEvent[], hitOne.requestId));
+        socket().serverEmit("error", { code: "REQUEST_FAILED", message: "Refused", requestId: hitTwo.requestId, timestamp: 0 });
+      });
+      expect(hp(result)).toEqual([22, 7]);
+      expect(result.current.live.commandError).toMatch(/may have applied/);
+    });
+
+    test("over a lost connection sends nothing, and a join that connection left behind does not reopen the board", async () => {
+      const { result } = await readyBoard();
+      const templates = Promise.withResolvers<void>();
+      let reads = 0;
+      server.use(http.post("/api/dnd5e/entities/batch", async () => {
+        reads++;
+        await templates.promise;
+        return json({ entities: Object.values(stored) });
+      }));
+      joined = { ...joined, entityStates: [...joined.entityStates, entity({ instanceId: 2, templateId: CORA, maxHp: 28, currentHp: 28 })] };
+      act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+      await waitFor(() => expect(reads).toBe(1));
+      act(() => socket().serverDisconnect());
+      await act(async () => templates.resolve());
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+      expect(result.current.live.isLifecycleReady).toBe(false);
+      await act(async () => { expect(await hit(result)).toBe(false); });
+      expect(requests()).toHaveLength(0);
+      expect(result.current.live.lifecycleError).toBe("Not connected to the encounter");
+
+      act(() => socket().serverConnect());
+      await waitFor(() => expect(result.current.live.isLifecycleReady).toBe(true));
+      void hit(result);
+      expect(requests()).toHaveLength(1);
+    });
+  });
+
   test("a late acceptance after leaving marks the missed activity stale without restoring the board", async () => {
     const { result, queryClient, unmount } = await readyBoard();
     const activity = ENCOUNTER_KEYS.history(gm.id, CAMPAIGN_ID, board.id);
-    queryClient.setQueryData(activity, []);
+    queryClient.setQueryData(activity, { pages: [], pageParams: [] });
     const pending = result.current.live.actions.hp.applyBatch([0, 1], damage);
     unmount();
     expect(queryClient.getQueryState(activity)?.isInvalidated).toBe(false);

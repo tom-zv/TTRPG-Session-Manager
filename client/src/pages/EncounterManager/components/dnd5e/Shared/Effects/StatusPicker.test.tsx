@@ -1,6 +1,6 @@
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
@@ -331,4 +331,99 @@ test.each(["hide", "park"])("%s keeps unavailable player targets private until r
   await user.click(button("Remove unavailable"));
   await user.click(button("Prone"));
   expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ values: { targets: [{ instanceId: 7 }] } }] });
+});
+
+async function openEffects(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(button("Conditions and effects for Seren"));
+  await user.click(button("Effects"));
+}
+
+test("reopening the Effects tab shows the cached list at once and asks the server nothing", async () => {
+  const { user } = await board();
+  let reads = 0;
+  server.use(http.get("/api/dnd5e/effects", () => { reads++; return json([bless]); }));
+  await openEffects(user);
+  await screen.findByText("Bless");
+  expect(reads).toBe(1);
+  await user.click(button("Conditions"));
+  await user.click(button("Effects"));
+  expect(screen.getByText("Bless")).toBeInTheDocument();
+  expect(screen.queryByText("Loading effects…")).toBeNull();
+  await user.click(button("Refresh"));
+  expect(screen.getByText("Bless")).toBeInTheDocument();
+  await vi.waitFor(() => expect(reads).toBe(2));
+  expect(screen.queryByText("Loading effects…")).toBeNull();
+});
+
+test("suggestions render while the list request is still pending", async () => {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  const { user } = await board(true, snapshot);
+  const effect = { ...bless, id: 43, preset: { name: "Sleep" } };
+  server.use(
+    http.get("/api/dnd5e/effects", () => new Promise<Response>(() => undefined)),
+    http.get("/api/dnd5e/effects/suggestions/101", () => json([{ effect, matchedSources: [], snapshot: { saves: [] } }])),
+  );
+  await openEffects(user);
+  await screen.findByText("Suggested");
+  expect(screen.getByText("Sleep")).toBeInTheDocument();
+  expect(screen.getByText("Loading effects…")).toBeInTheDocument();
+});
+
+test("another viewer's cached list never appears for this viewer", async () => {
+  const { user, queryClient } = await board();
+  queryClient.setQueryData(EFFECT_KEYS.list({ userId: 99, isGm: true, campaignId: 1 }), [{ ...bless, id: 7, preset: { name: "Elsewhere" } }]);
+  queryClient.setQueryData(EFFECT_KEYS.list({ userId: 1, isGm: true, campaignId: 2 }), [{ ...bless, id: 8, preset: { name: "Other table" } }]);
+  server.use(http.get("/api/dnd5e/effects", () => new Promise<Response>(() => undefined)));
+  await openEffects(user);
+  await screen.findByText("Loading effects…");
+  expect(screen.queryByText("Elsewhere")).toBeNull();
+  expect(screen.queryByText("Other table")).toBeNull();
+});
+
+test("a catalog of 2,000 presets renders a bounded number of rows and the search reaches every one", async () => {
+  const { user } = await board();
+  const many = Array.from({ length: 2000 }, (_, index) => ({ ...bless, id: 1000 + index, preset: { name: `Preset ${index}` } }));
+  server.use(http.get("/api/dnd5e/effects", () => json(many)));
+  await openEffects(user);
+  await screen.findByText("Preset 0");
+  const rows = () => screen.getAllByRole("button", { name: /^Preset / });
+  expect(rows().length).toBeLessThanOrEqual(60);
+  expect(screen.queryByText("Preset 1999")).toBeNull();
+  await user.click(screen.getByRole("button", { name: /Show more/ }));
+  expect(rows().length).toBeLessThanOrEqual(120);
+  fireEvent.change(screen.getByLabelText("Search effects"), { target: { value: "Preset 1999" } });
+  expect(await screen.findByText("Preset 1999")).toBeInTheDocument();
+});
+
+test.each(["before", "after"])("a list read that started before the viewer's own write loses to the fresh list (old read finishes %s the save)", async order => {
+  const { user } = await board();
+  const old = [bless];
+  const fresh = [bless, { ...bless, id: 43, preset: { name: "Moonlit" } }];
+  let saved = false;
+  let release = () => undefined as void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0;
+  server.use(
+    http.get("/api/dnd5e/effects", async () => {
+      reads++;
+      if (reads > 1) return json(saved ? fresh : old);
+      const answer = saved ? fresh : old;
+      await gate;
+      return json(answer);
+    }),
+    http.post("/api/dnd5e/effects", async () => { saved = true; return json(fresh[1]); }),
+  );
+  await openEffects(user);
+  await user.click(button("One-off"));
+  fireEvent.change(screen.getByLabelText("Effect name"), { target: { value: "Moonlit" } });
+  fireEvent.change(screen.getByLabelText("Save as"), { target: { value: "Moonlit" } });
+  if (order === "before") release();
+  await user.click(button("Save copy"));
+  await vi.waitFor(() => expect(saved).toBe(true));
+  if (order === "after") release();
+  await screen.findByText("Saved to your library.");
+  await user.click(button("Back to library"));
+  expect(await screen.findByRole("button", { name: /Moonlit/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Bless/ })).toBeInTheDocument();
 });

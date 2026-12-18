@@ -10,6 +10,9 @@ import {
 import { EncounterError } from "shared/sockets/encounters/errors.js";
 import { SocketAck } from "shared/sockets/types.js";
 
+/** No acknowledgement arrived: the server may still apply the message, or already has. */
+export type Unconfirmed = { success: false; error: string; unconfirmed: true };
+
 export type EncounterRoomRequest = {
   encounterId: number;
 };
@@ -106,7 +109,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
   async sendMessage<TAck extends { success: boolean } = SocketAck>(
     messageType: EncounterSocketEvents,
     request?: EncounterSocketRequest<TEvent>
-  ): Promise<TAck | { success: false; error: string }> {
+  ): Promise<TAck | Unconfirmed | { success: false; error: string }> {
     if (this.disposed) {
       return { success: false, error: "Encounter socket service is disposed" };
     }
@@ -117,11 +120,12 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
         request,
         (error: Error | null, ack?: TAck) => {
           if (error) {
-            resolve({ success: false, error: "Encounter socket acknowledgement timed out" });
+            // Raised after the timeout, and at once when the connection drops.
+            resolve({ success: false, error: "Encounter socket acknowledgement timed out", unconfirmed: true });
             return;
           }
 
-          resolve(ack ?? { success: false, error: "Encounter socket acknowledgement missing" });
+          resolve(ack ?? { success: false, error: "Encounter socket acknowledgement missing", unconfirmed: true });
         }
       );
     });

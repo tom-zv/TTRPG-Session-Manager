@@ -1,4 +1,4 @@
-import { createContext, useEffect, useState } from "react";
+import { createContext, useEffect, useRef, useState } from "react";
 import type { EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -85,8 +85,7 @@ let nextRead = 0;
 
 export function usePickerLibrary(board: ReturnType<typeof useEffectPicker>, actor?: DnD5eEntity) {
   const { viewer } = board;
-  const list = useEffects(viewer);
-  const { refetch: refreshList } = list;
+  const list = useEffects(viewer, { reuse: true });
   const [watch, setWatch] = useState(0);
   const [read, setRead] = useState<number | "denied">();
   const { campaignId } = viewer;
@@ -94,36 +93,42 @@ export function usePickerLibrary(board: ReturnType<typeof useEffectPicker>, acto
   const pc = actor?.role === "pc";
   // Each admitted read must be independent of any GET still in flight before the signal.
   const ready = !pc || typeof read === "number";
+  // A vitals signal cannot change which effects suggest or what they resolve to. Only a new
+  // admission or a sheet change earns a new read.
+  const lastReason = useRef<string | undefined>(undefined);
   const suggestions = useEffectSuggestions(viewer, entityId, actor?.controllerRevision, pc ? read : 0);
   useEffect(() => {
     if (!pc || entityId === undefined) return;
     let replacing = false;
     return subscribePcSheetUpdates({ campaignId, entityId }, {
       refresh: async reason => {
+        lastReason.current = reason;
         // Revocation drops the watch and sends one last sheet signal. An empty list alone
         // cannot distinguish revoked access from a character with no matching effects.
         if (reason === "sheet") {
           replacing = true;
           setRead(undefined);
           setWatch(previous => previous + 1);
-          void refreshList();
         }
       },
       onReadyChange: admitted => {
-        if (!replacing) setRead(admitted ? ++nextRead : undefined);
+        if (replacing) return;
+        if (!admitted) setRead(undefined);
+        else setRead(previous => lastReason.current === "live-vitals" && typeof previous === "number" ? previous : ++nextRead);
       },
       onUnavailable: () => setRead("denied"), onError: () => setRead(undefined),
     });
-  }, [campaignId, entityId, pc, watch, refreshList, viewer.userId, viewer.isGm]);
+  }, [campaignId, entityId, pc, watch, viewer.userId, viewer.isGm]);
   const authorized = !!actor && ready && suggestions.isFetchedAfterMount && suggestions.isSuccess
     && suggestions.fetchStatus === "idle";
-  const libraryReady = list.isFetchedAfterMount && list.isSuccess && list.fetchStatus === "idle";
+  // The last loaded list stays on screen while it refreshes. Only a first load with nothing cached waits.
   return {
-    authorized: authorized && libraryReady,
+    authorized,
     draftLibrary: read === "denied" ? undefined : list.data,
-    library: libraryReady ? list.data : [],
+    library: list.data ?? [],
     suggested: authorized ? suggestions.data : [],
-    loading: list.isFetching || suggestions.isFetching,
+    loading: list.isPending || suggestions.isFetching,
+    refreshing: list.isFetching,
     failed: list.isError,
     refresh: () => {
       void list.refetch();

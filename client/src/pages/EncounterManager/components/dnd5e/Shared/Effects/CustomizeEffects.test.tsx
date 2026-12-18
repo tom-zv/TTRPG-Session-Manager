@@ -229,3 +229,20 @@ test("a denied preference reread discards the rejected draft before access retur
   await user.click(await screen.findByRole("button", { name: "Retry" }));
   expect(await screen.findByLabelText("Pin")).not.toBeChecked();
 });
+
+test("a vitals signal neither re-keys nor refetches suggestions, while a sheet change does", async () => {
+  const user = await board();
+  let reads = 0;
+  server.use(http.get("/api/dnd5e/effects/suggestions/101", () => {
+    reads++;
+    return json([{ effect, matchedSources: [], snapshot: { saves: [{ ...save, dc: 17 }] } }]);
+  }));
+  act(() => socket().serverEmit("pc-sheet:changed", { reason: "live-vitals" }));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(reads).toBe(0);
+  expect(screen.getByText("Suggested")).toBeInTheDocument();
+  expect(user).toBeDefined();
+  act(() => socket().serverEmit("pc-sheet:changed", { reason: "sheet" }));
+  await vi.waitFor(() => expect(reads).toBe(1));
+  await screen.findByText("Suggested");
+});

@@ -149,12 +149,14 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   const suffix = history.filter(action => action.version >= first.version && !action.reversal && action.isEffective);
   let targets = kind === "rewind" ? suffix : [first];
   if (redo) {
-    const reversal = first.lastReversalId && index.get(first.lastReversalId)?.reversal;
+    const taken = first.lastReversalId ? index.get(first.lastReversalId) : undefined;
+    const reversal = taken?.reversal;
     if (!reversal) return refuse("stale");
+    // Only the GM restores what the GM or another player took back. A rewind is always the GM's.
+    if (!viewer.isGm && (taken.actorUserId !== viewer.userId || reversal.kind !== "undo")) return refuse("forbidden");
     // A rewound suffix is redone as one unit, in original chronological order.
     targets = history.filter(action => action.lastReversalId === first.lastReversalId);
     if (targets.length !== reversal.targets.length) return refuse("stale");
-    if (targets.length > 1 && !viewer.isGm) return refuse("forbidden");
   }
   const barrier = targets.find(boundary) ?? suffix.find(boundary);
   if (barrier) return refuse("boundary", barrier);

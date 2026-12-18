@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { BUILT_IN_VOCABULARY } from "../../../DTO/dnd5eLibrary/types.js";
-import { STANDARD_CONDITIONS } from "./conditionRules.js";
+import { conditionEndings, STANDARD_CONDITIONS } from "./conditionRules.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "./spec.js";
 
 test("the fifteen picker entries resolve in alphabetical order without removing Disease from the library", () => {
@@ -33,4 +33,11 @@ test("overrides cannot create dangling links or cycles, even through an implied 
   ]) {
     expect(resolveEffectSnapshot({ name: "Trap" }, { overrides: { conditions } }).ok).toBe(false);
   }
+});
+
+test("only a lone Grappled condition implies endings", () => {
+  const implied = STANDARD_CONDITIONS.filter(name => conditionEndings([{ name }]));
+  expect(implied).toEqual(["grappled"]);
+  expect(conditionEndings([{ name: "grappled" }])).toEqual(["sourceDead", "sourceIncapacitated"]);
+  expect(conditionEndings([{ name: "grappled" }, { name: "poisoned" }])).toBeUndefined();
 });

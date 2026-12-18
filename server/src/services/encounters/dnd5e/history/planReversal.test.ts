@@ -1,6 +1,8 @@
-import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { changeEffects, reconcileEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectPreset } from "shared/DTO/effects/types.js";
+import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { replayRosterChange, rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
+import { afterDamage, finishBoundary, pendingForTurn, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { advanceTurn, currentSlot, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { expect, test } from "vitest";
@@ -9,7 +11,7 @@ import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/Event
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { addEntity, combatProfile, damage, encounterEntity, encounterState, removeEntity } from "../../../../../tests/fixtures/encounters.js";
 import type { ActionRecord, ActionReversal, PcAuthorityFact } from "./actionRecord.js";
-import { effectDelta } from "../dnd5eRequestExecutor.js";
+import { effectDelta, effectReplay, isPlacement } from "../dnd5eRequestExecutor.js";
 import { deriveAction } from "./deriveAction.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
 
@@ -62,7 +64,8 @@ function table() {
       row.isEffective = kind === "redo";
     }
     history.push({
-      ...history[0], version: ++restored.version, operationId, kind, appliedEvents: [], changes: [],
+      ...history[0], actorUserId: context.viewer.userId, source: context.viewer.isGm ? "gm" : "player",
+      version: ++restored.version, operationId, kind, appliedEvents: [], changes: [],
       isEffective: true, lastReversalId: null, reversal: { kind, targets },
     });
     return plan.statistics;
@@ -176,16 +179,123 @@ test("Only the original player with live membership and control can correct thei
   expect(planReversal(context, undo)).toMatchObject({ ok: false, reason: "forbidden" });
 });
 
+test("A second player with a combatant in play cannot undo or redo the first player's command", () => {
+  const { context, record, preview, commit, profilesByTemplateId } = table();
+  profilesByTemplateId.set(101, combatProfile(101, { controllerUserIds: [8] }));
+  context.viewer = player;
+  const hit = record(damage(1, 2));
+  const other = { ...player, userId: 8 };
+  context.viewer = other;
+  // The same combatants authorize this player's own hit, so only authorship can refuse.
+  expect(previewReversal(context, "undo", record(damage(0, 1)).operationId).ok).toBe(true);
+  expect(previewReversal(context, "undo", hit.operationId)).toEqual({ ok: false, reason: "forbidden" });
+  context.viewer = player;
+  commit(preview("undo", hit));
+  context.viewer = other;
+  expect(previewReversal(context, "redo", hit.operationId)).toEqual({ ok: false, reason: "forbidden" });
+});
+
+test.each(["undo", "rewind"] as const)("A player cannot redo what the GM took back with %s, the GM still can", kind => {
+  const { context, record, preview, commit } = table();
+  const gm = context.viewer;
+  context.viewer = player;
+  const hit = record(damage(1, 4));
+  commit(preview("undo", hit));
+  commit(preview("redo", hit));
+  context.viewer = gm;
+  commit(preview(kind, hit));
+  const offered = preview("redo", hit);
+  context.viewer = player;
+  const before = structuredClone(context.state);
+  expect(previewReversal(context, "redo", hit.operationId)).toEqual({ ok: false, reason: "forbidden" });
+  expect(planReversal(context, offered)).toEqual({ ok: false, reason: "forbidden" });
+  expect(context.state).toEqual(before);
+  context.viewer = gm;
+  commit(preview("redo", hit));
+  expect(context.state.entityStates[1].currentHp).toBe(6);
+  // The GM's redo makes the hit effective again, so its author may undo and redo it as usual.
+  context.viewer = player;
+  commit(preview("undo", hit));
+  commit(preview("redo", hit));
+  expect(context.state.entityStates[1].currentHp).toBe(6);
+});
+
+test("A player cannot redo their share of a GM rewind that took back several actions", () => {
+  const { context, record, preview, commit } = table();
+  const gm = context.viewer;
+  context.viewer = player;
+  const hit = record(damage(1, 4));
+  context.viewer = gm;
+  record(damage(0, 1));
+  commit(preview("rewind", hit));
+  context.viewer = player;
+  expect(previewReversal(context, "redo", hit.operationId)).toEqual({ ok: false, reason: "forbidden" });
+});
+
+test("A player may correct an effect on a visible target although its unchanged source is hidden", () => {
+  const { context, change, apply, commit, preview } = effectTable();
+  context.state.entityStates.push(encounterEntity(2, { hidden: true }));
+  context.state = normalize({ ...context.state, nextInstanceId: 3 });
+  change({ ...apply, source: 2 });
+  const app = context.state.effects!.applications[0];
+  context.viewer = player;
+  const removed = change({ type: "remove", applicationId: app.id, revision: app.revision }, [2]);
+  commit(preview("undo", removed));
+  expect(context.state.effects!.applications).toEqual([app]);
+  commit(preview("redo", removed));
+  expect(context.state.effects!.applications).toEqual([]);
+});
+
+test("A player may correct dropping the first save of an effect whose other saves follow a hidden source", () => {
+  const { context, change, apply, commit, preview } = effectTable();
+  context.state.entityStates.push(encounterEntity(2, { hidden: true }));
+  context.state = normalize({ ...context.state, nextInstanceId: 3 });
+  const save = (anchor: "target" | "source", ability: "dex" | "wis" | "str") => ({ anchor, boundary: "end", ability,
+    dc: { kind: "fixed", value: 12 }, onSuccess: "endRecipient", onFailure: "continue" }) as const;
+  const saves = [save("target", "dex"), save("source", "wis"), save("source", "str")];
+  change({ ...apply, source: 2, preset: { name: "Ward", saves } });
+  const app = context.state.effects!.applications[0];
+  context.viewer = player;
+  const edit = change({ type: "edit", applicationId: app.id, revision: app.revision, overrides: { saves: saves.slice(1) } }, [2]);
+  const abilities = () => context.state.effects!.applications[0].snapshot.saves!.map(({ ability }) => ability);
+  commit(preview("undo", edit));
+  expect(abilities()).toEqual(["dex", "wis", "str"]);
+  commit(preview("redo", edit));
+  expect(abilities()).toEqual(["wis", "str"]);
+});
+
+test.each<[string, EffectChange]>([
+  ["concentration", { type: "edit", applicationId: 1, revision: 1, overrides: { concentration: true }, concentration: "replace" }],
+  ["a turn anchor", { type: "edit", applicationId: 1, revision: 1,
+    overrides: { duration: { kind: "nextTurn", anchor: "source", boundary: "end" } } }],
+])("A player cannot correct an edit that gave %s to a source that has since hidden, the GM can", (_, command) => {
+  for (const kind of ["undo", "redo"] as const) {
+    const { context, change, apply, commit, preview } = effectTable();
+    const gm = context.viewer;
+    context.state.entityStates.push(encounterEntity(2));
+    context.state = normalize({ ...context.state, nextInstanceId: 3 });
+    change({ ...apply, source: 2 });
+    context.viewer = player;
+    const edit = change(command);
+    if (kind === "redo") commit(preview("undo", edit));
+    expect(previewReversal(context, kind, edit.operationId).ok).toBe(true);
+    context.state.entityStates[2].hidden = true;
+    expect(previewReversal(context, kind, edit.operationId)).toEqual({ ok: false, reason: "forbidden" });
+    context.viewer = gm;
+    commit(preview(kind, edit));
+  }
+});
+
 function effectTable() {
   const board = table();
   const { context, profilesByTemplateId, record } = board;
   profilesByTemplateId.set(101, combatProfile(101, { controllerUserIds: [7] }));
-  function change(command: EffectChange) {
+  function change(command: EffectChange, references = [0]) {
     const previous = context.state.effects!;
     const nextEffects = changeEffects(previous, rosterState(context.state), command)!;
     const { keys, after, nextId } = effectDelta(previous, nextEffects)!;
     return record({ type: "effectChange", values: {
-      kind: "manual", keys, resolved: after, nextId, affectedIds: [1], references: [0],
+      kind: "manual", keys, resolved: after, nextId, affectedIds: [1], references,
     } });
   }
   const apply = { type: "apply", source: 0, preset: { name: "Ward" }, targets: [{ instanceId: 1 }] } satisfies EffectChange;
@@ -592,4 +702,477 @@ test("a turn grant cannot authorize an unrelated event in the same correction", 
   context.viewer = player;
   const mixed = record(next, damage(1, 2));
   expect(previewReversal(context, "undo", mixed.operationId)).toMatchObject({ ok: false, reason: "forbidden" });
+});
+
+/** Journals each command with the consequences the server derives for it. */
+function fight(count = 4, initiatives: number[] = []) {
+  const board = table();
+  const { context, record } = board;
+  context.state = normalize(encounterState(Array.from({ length: count }, (_, id) =>
+    encounterEntity(id, initiatives[id] === undefined ? {} : { initiative: initiatives[id] }))));
+  function play(event: DnD5eEncounterEvent) {
+    const before = rosterState(structuredClone(context.state));
+    const effects = before.effects!;
+    const after = structuredClone(before);
+    DnD5eEventProcessor.applyEvent(after, event);
+    let result = effects;
+    if (event.type === "nextTurn") {
+      const due = pendingForTurn(before);
+      const [end, start] = scheduledBoundaries(before, { type: "advance" });
+      result = triggerBoundary(finishBoundary(effects, end, due.map(p => String(p.id)), [], due.length > 0)!.state, start, start.board);
+    } else if (isPlacement(event)) {
+      result = reconcileEffects(effects, before, after);
+      const type = event.type === "restoreFromGrave" ? "restore" : "roster";
+      for (const boundary of scheduledBoundaries(before, { type, after })) result = triggerBoundary(result, boundary, after);
+    } else if (event.type === "damage") {
+      const { targetId, amount } = event.values;
+      result = afterDamage(effects, targetId, amount, after.entityStates[targetId].currentHp === 0);
+    }
+    const values = effectReplay(effects, result);
+    return values ? record(event, { type: "effectChange", values }) : record(event);
+  }
+  function change(command: EffectChange) {
+    const effects = context.state.effects!;
+    const result = changeEffects(effects, rosterState(context.state), command);
+    if (!result) throw new Error("Refused effect");
+    return record({ type: "effectChange", values: effectReplay(effects, result, command)! });
+  }
+  const apply = (preset: EffectPreset, source: number, target: number) =>
+    change({ type: "apply", source, preset, targets: [{ instanceId: target }] });
+  function remove(name: string) {
+    const app = context.state.effects!.applications.find(item => item.snapshot.name === name)!;
+    return change({ type: "remove", applicationId: app.id, revision: app.revision });
+  }
+  const bury = (targetId: number) => play({ type: "moveToGrave", values: { targetId } });
+  const turns = (times: number) => Array.from({ length: times }, () => play(next)).at(-1)!;
+  const names = () => context.state.effects!.applications.map(app => app.snapshot.name);
+  return { ...board, play, change, apply, remove, bury, turns, names };
+}
+
+type Fight = ReturnType<typeof fight>;
+
+/** The later action that keeps this one from being corrected. */
+function blockerOf({ context }: Fight, kind: "undo" | "redo", action: ActionRecord) {
+  const result = previewReversal(context, kind, action.operationId);
+  return !result.ok && result.reason === "dependency" ? result.blockerId : undefined;
+}
+
+/** The removal comes back only after whatever ended the effect meanwhile. */
+function undoInOrder(game: Fight, removed: ActionRecord, later: ActionRecord) {
+  expect(blockerOf(game, "undo", removed)).toBe(later.operationId);
+  game.commit(game.preview("undo", later));
+  game.commit(game.preview("undo", removed));
+  return game.names();
+}
+
+const grapple: EffectPreset = { name: "Grapple", conditions: [{ name: "grappled" }] };
+const stun: EffectPreset = { name: "Stun", conditions: [{ name: "stunned" }] };
+const focus: EffectPreset = { name: "Focus", concentration: true };
+const hold: EffectPreset = { name: "Hold", endsWhen: ["sourceConcentrationEnds"] };
+const ward: EffectPreset = { name: "Ward", duration: { kind: "rounds", count: 3, anchor: "source", boundary: "start" } };
+const curse: EffectPreset = { name: "Curse", saves: [{ anchor: "source", boundary: "end", ability: "wis",
+  dc: { kind: "fixed", value: 14 }, onSuccess: "endRecipient", onFailure: "continue" }] };
+
+test.each(["burial", "lethal hit", "stun", "stunned condition"])("a removed grapple cannot return after its grappler's %s", path => {
+  const game = fight();
+  const { record, apply, remove, bury, play } = game;
+  apply(grapple, 1, 2);
+  const removed = remove("Grapple");
+  const ended = path === "burial" ? bury(1) : path === "lethal hit" ? play(damage(1, 10)) : path === "stun" ? apply(stun, 3, 1)
+    : record({ type: "setConditions", values: { targetId: 1, conditions: [{ name: "Stunned", duration: null, startedOnRound: null }] } });
+  expect(undoInOrder(game, removed, ended)).toContain("Grapple");
+});
+
+test.each([[false, "Stunned", false], [true, "Stunned", true], [false, "Incapacitated", true], [true, "Incapacitated", true]])(
+  "with implied conditions %s, setting %s on the grappler protects its ending: %s", (impliedConditions, name, refused) => {
+    const game = fight();
+    const { context, record, apply, remove, commit, preview, names } = game;
+    const { settings } = context.state;
+    context.state.settings = { ...settings, automation: { ...settings.automation, impliedConditions } };
+    apply(grapple, 1, 3);
+    const removed = remove("Grapple");
+    const set = record({ type: "setConditions", values: { targetId: 1, conditions: [{ name, duration: null, startedOnRound: null }] } });
+    expect(blockerOf(game, "undo", removed)).toBe(refused ? set.operationId : undefined);
+    if (refused) return;
+    commit(preview("undo", removed));
+    expect(names()).toEqual(["Grapple"]);
+  });
+
+test("a grapple undone before its grappler dies cannot be redone", () => {
+  const game = fight();
+  const { apply, bury, commit, preview } = game;
+  const applied = apply(grapple, 1, 2);
+  commit(preview("undo", applied));
+  const later = bury(1);
+  expect(blockerOf(game, "redo", applied)).toBe(later.operationId);
+});
+
+test("a removed grapple ignores a survivable hit, other deaths and another grapple of the same source", () => {
+  const { apply, remove, bury, play, commit, preview, names } = fight();
+  apply(grapple, 1, 2);
+  const removed = remove("Grapple");
+  play(damage(1, 3));
+  apply({ ...grapple, name: "Second grapple" }, 1, 0);
+  apply(stun, 1, 0);
+  bury(3);
+  commit(preview("undo", removed));
+  expect(names()).toEqual(["Grapple", "Second grapple", "Stun"]);
+  commit(preview("redo", removed));
+  expect(names()).toEqual(["Second grapple", "Stun"]);
+});
+
+test.each([ward, curse])("a removed $name timed to a source cannot return after that source dies", preset => {
+  const game = fight();
+  const { apply, remove, bury, commit, preview } = game;
+  apply(preset, 1, 3);
+  apply({ name: "Bless" }, 1, 2);
+  const untimed = remove("Bless");
+  const removed = remove(preset.name);
+  const other = bury(2);
+  commit(preview("undo", other));
+  const burial = bury(1);
+  expect(blockerOf(game, "undo", removed)).toBe(burial.operationId);
+  commit(preview("undo", untimed));
+  expect(undoInOrder(game, removed, burial)).toContain(preset.name);
+});
+
+/** Source 1 of 0, 1, 2, 3 dies on the first turn with an effect on 3. Stops on 0's second turn. */
+function buried(preset: EffectPreset, initiatives?: number[]) {
+  const game = fight(4, initiatives);
+  game.apply(preset, 1, 3);
+  game.bury(1);
+  game.turns(3);
+  expect(game.context.state).toMatchObject({ currentRound: 2, currentTurn: 0 });
+  return game;
+}
+
+test.each([ward, curse])("a $name removed after its source died cannot return past the dead turn", preset => {
+  for (const path of ["advance", "burial", "parking"]) {
+    const game = buried(preset);
+    const { remove, play, bury } = game;
+    const removed = remove(preset.name);
+    const crossing = path === "advance" ? play(next) : path === "burial" ? bury(0)
+      : play({ type: "rosterChange", values: { type: "park", memberIds: [0] } });
+    expect(undoInOrder(game, removed, crossing)).toContain(preset.name);
+  }
+});
+
+test("an effect undone beside its dead source cannot be redone past the dead turn", () => {
+  const game = buried(ward);
+  const { change, context, turns, commit, preview } = game;
+  const edit = change({ type: "edit", applicationId: 1, revision: context.state.effects!.applications[0].revision,
+    overrides: { duration: { kind: "rounds", count: 5, anchor: "source", boundary: "start" } } });
+  commit(preview("undo", edit));
+  // The surviving application is itself spent by this turn.
+  const later = turns(1);
+  expect(blockerOf(game, "redo", edit)).toBe(later.operationId);
+});
+
+test("turns that do not reach the dead source leave the removal independent", () => {
+  const game = buried(ward);
+  const { apply, remove, turns, play, commit, preview, names } = game;
+  apply({ name: "Bless" }, 2, 0);
+  const untimed = remove("Bless");
+  turns(1);
+  const removed = remove("Ward");
+  play(damage(2, 1));
+  turns(2);
+  commit(preview("undo", removed));
+  commit(preview("undo", untimed));
+  expect(names()).toEqual(["Ward", "Bless"]);
+  const again = remove("Ward");
+  const later = turns(1);
+  expect(blockerOf(game, "undo", again)).toBe(later.operationId);
+});
+
+const rolled = (targetId: number, initiative: number) =>
+  ({ type: "setInitiative", values: { targetId, initiative } }) satisfies DnD5eEncounterEvent;
+const order = [20, 15, 10, 5];
+const left = ({ context }: Fight) => context.state.effects!.applications.map(app => app.clock?.remaining);
+
+const moves: [string, number, number][] = [["the acting member drops past it", 0, 14], ["the dead source is rolled lower", 1, 7]];
+
+test.each(moves)("a dead turn spent after %s cannot be given back to a removed effect", (_, id, initiative) => {
+  const kept = buried(ward, order);
+  expect(left(kept)).toEqual([3]);
+  kept.play(rolled(id, initiative));
+  kept.turns(1);
+  expect(left(kept)).toEqual([2]);
+
+  const edited = buried(ward, order);
+  edited.play(rolled(id, initiative));
+  const removed = edited.remove("Ward");
+  const crossing = edited.turns(1);
+  expect(undoInOrder(edited, removed, crossing)).toEqual(["Ward"]);
+  expect(left(edited)).toEqual([3]);
+  edited.turns(1);
+  expect(left(edited)).toEqual([2]);
+
+  const reversed = buried(ward, order);
+  const first = reversed.remove("Ward");
+  const edit = reversed.play(rolled(id, initiative));
+  reversed.turns(1);
+  expect(blockerOf(reversed, "undo", first)).toBe(edit.operationId);
+});
+
+test.each(moves)("an effect retimed to a dead source cannot be redone past its turn after %s", (_, id, initiative) => {
+  for (const editFirst of [true, false]) {
+    const game = buried(ward, order);
+    const { context, play, apply, change, remove, turns, commit, preview } = game;
+    apply({ name: "Bless" }, 0, 3);
+    if (editFirst) play(rolled(id, initiative));
+    const { id: applicationId, revision } = context.state.effects!.applications[1];
+    const retimed = change({ type: "edit", applicationId, revision,
+      overrides: { duration: { kind: "rounds", count: 3, anchor: { instanceId: 1 }, boundary: "start" } } });
+    commit(preview("undo", retimed));
+    const later = editFirst ? remove("Ward") : play(rolled(id, initiative));
+    turns(1);
+    expect(blockerOf(game, "redo", retimed)).toBe(later.operationId);
+  }
+});
+
+test.each(moves)("a removal can be undone at once although %s before it", (_, id, initiative) => {
+  const game = buried(ward, order);
+  game.play(rolled(id, initiative));
+  const removed = game.remove("Ward");
+  game.commit(game.preview("undo", removed));
+  game.turns(1);
+  expect(left(game)).toEqual([2]);
+});
+
+test("a dead turn already counted this round does not block a removal after the source is rolled lower", () => {
+  const game = buried(ward, order);
+  game.turns(1);
+  game.play(rolled(1, 2));
+  const removed = game.remove("Ward");
+  game.turns(1);
+  game.commit(game.preview("undo", removed));
+  expect(left(game)).toEqual([2]);
+  const again = game.remove("Ward");
+  const wrap = game.turns(1);
+  expect(blockerOf(game, "undo", again)).toBe(wrap.operationId);
+});
+
+test("a turn left over when its source returns is protected at the end of the round", () => {
+  function returned() {
+    const game = fight(5, [25, 20, 15, 10, 5]);
+    game.apply(ward, 2, 4);
+    game.bury(2);
+    game.turns(5);
+    expect(game.context.state).toMatchObject({ currentRound: 2, currentTurn: 1 });
+    game.play(rolled(1, 14));
+    game.play({ type: "restoreFromGrave", values: { targetId: 2, hp: 10 } });
+    return game;
+  }
+  const kept = returned();
+  kept.turns(2);
+  expect(left(kept)).toEqual([3]);
+  kept.turns(1);
+  expect(kept.context.state).toMatchObject({ currentRound: 3, currentTurn: 0 });
+  expect(left(kept)).toEqual([2]);
+
+  const game = returned();
+  const removed = game.remove("Ward");
+  game.turns(2);
+  expect(blockerOf(game, "undo", removed)).toBeUndefined();
+  const wrap = game.turns(1);
+  expect(blockerOf(game, "undo", removed)).toBe(wrap.operationId);
+});
+
+test("undoing a removal is refused once the acting member's initiative drops past the dead source, even before the turn advances", () => {
+  const game = buried(ward, order);
+  const removed = game.remove("Ward");
+  const edit = game.play(rolled(0, 14));
+  expect(undoInOrder(game, removed, edit)).toEqual(["Ward"]);
+  expect(left(game)).toEqual([3]);
+});
+
+test("an initiative edit while its source lives leaves a removed effect independent", () => {
+  for (const editFirst of [true, false]) {
+    const game = fight(4, order);
+    const { apply, play, remove, turns, commit, preview } = game;
+    apply(ward, 1, 3);
+    if (editFirst) play(rolled(2, 17));
+    const removed = remove("Ward");
+    if (!editFirst) play(rolled(2, 17));
+    turns(1);
+    commit(preview("undo", removed));
+    expect(left(game)).toEqual([3]);
+  }
+});
+
+test("a live clock stays independent of a dead source's passing turn", () => {
+  const { apply, remove, turns, commit, preview, names } = buried(ward);
+  apply({ ...ward, name: "Live" }, 3, 0);
+  const live = remove("Live");
+  turns(1);
+  commit(preview("undo", live));
+  expect(names()).toEqual(["Ward", "Live"]);
+});
+
+test.each([[1, "before"], [2, "between"], [3, "after"]])("a dead source %i that held its tie %s the living is protected where it passes", source => {
+  function reach(turns: number) {
+    const game = fight(5, [20, 15, 15, 15, 10]);
+    game.apply(ward, source, 4);
+    game.bury(source);
+    game.turns(4 + turns);
+    return game;
+  }
+  const remaining = (turns: number) => reach(turns).context.state.effects!.applications[0].clock!.remaining;
+  const before = [0, 1, 2, 3].find(turns => remaining(turns) !== remaining(turns + 1))!;
+  const game = reach(before);
+  const { remove, turns } = game;
+  const removed = remove("Ward");
+  const later = turns(1);
+  expect(undoInOrder(game, removed, later)).toContain("Ward");
+});
+
+test("a dead group mate's effect follows the turn its group still takes", () => {
+  const game = fight();
+  const { context, apply, bury, turns, remove } = game;
+  replayRosterChange(context.state, { type: "group", memberIds: [1, 2], name: "Pack", rollerId: 1 });
+  apply(ward, 1, 3);
+  bury(1);
+  turns(3);
+  const removed = remove("Ward");
+  const later = turns(1);
+  expect(undoInOrder(game, removed, later)).toContain("Ward");
+});
+
+test("burying a tied member reads the record of those already dead", () => {
+  const game = fight(4, [20, 15, 15, 10]);
+  const { apply, bury, remove, commit, preview } = game;
+  apply({ ...ward, name: "First" }, 1, 3);
+  apply({ ...ward, name: "Second" }, 2, 3);
+  bury(1);
+  const removed = remove("First");
+  const other = bury(0);
+  commit(preview("undo", other));
+  commit(preview("undo", removed));
+  commit(preview("redo", removed));
+  const later = bury(2);
+  expect(blockerOf(game, "undo", removed)).toBe(later.operationId);
+});
+
+test("deploying a member drops its old record, so an effect removed before that cannot return", () => {
+  const game = fight();
+  const { context, apply, bury, play, remove, commit, preview } = game;
+  apply(ward, 1, 3);
+  bury(1);
+  play({ type: "restoreFromGrave", values: { targetId: 1, hp: 10 } });
+  play({ type: "rosterChange", values: { type: "park", memberIds: [1] } });
+  expect(context.state.effects!.applications[0].buried).toHaveLength(1);
+  const removed = remove("Ward");
+  const deployed = play({ type: "rosterChange", values: { type: "deploy", memberIds: [1], hidden: false, timing: "normal" } });
+  expect(blockerOf(game, "undo", removed)).toBe(deployed.operationId);
+  commit(preview("undo", deployed));
+  commit(preview("undo", removed));
+});
+
+test("an effect retimed to a dead member depends on the record it copied", () => {
+  const game = fight();
+  const { context, apply, bury, change } = game;
+  apply(ward, 1, 3);
+  apply({ name: "Bless" }, 0, 3);
+  const burial = bury(1);
+  const removed = change({ type: "remove", applicationId: 1, revision: context.state.effects!.applications[0].revision });
+  const bless = context.state.effects!.applications[0];
+  const retimed = change({ type: "edit", applicationId: bless.id, revision: bless.revision,
+    overrides: { duration: { kind: "rounds", count: 2, anchor: { instanceId: 1 }, boundary: "start" } } });
+  expect(context.state.effects!.applications[0].buried).toHaveLength(1);
+  expect(blockerOf(game, "undo", removed)).toBe(retimed.operationId);
+  expect(previewReversal(context, "undo", burial.operationId).ok).toBe(false);
+});
+
+test("a bound concentration cannot be undone beneath its hold, in either direction", () => {
+  const game = fight();
+  const { apply, commit, preview, names } = game;
+  const held = apply(focus, 1, 2);
+  const bound = apply(hold, 1, 3);
+  expect(blockerOf(game, "undo", held)).toBe(bound.operationId);
+  commit(preview("undo", bound));
+  commit(preview("undo", held));
+  expect(blockerOf(game, "redo", bound)).toBe(held.operationId);
+  commit(preview("redo", held));
+  commit(preview("redo", bound));
+  expect(names()).toEqual(["Focus", "Hold"]);
+});
+
+test.each(["manual", "Focus"])("a removed hold cannot return after its %s concentration ended", held => {
+  for (const path of ["end", "lethal hit", "burial", "stun"]) {
+    const game = fight();
+    const { context, apply, remove, change, bury, play } = game;
+    if (held === "manual") context.state.effects!.manualConcentration = [1];
+    else apply(focus, 1, 2);
+    apply(hold, 1, 3);
+    const removed = remove("Hold");
+    const ended = path === "end" ? change({ type: "endConcentration", instanceId: 1 })
+      : path === "burial" ? bury(1) : path === "stun" ? apply(stun, 0, 1) : play(damage(1, 10));
+    expect(undoInOrder(game, removed, ended)).toContain("Hold");
+  }
+});
+
+test("a removed hold cannot return after its concentration is handed to another caster or loses its targets", () => {
+  for (const command of [{ type: "edit", source: 0 }, { type: "remove" }] as const) {
+    const game = fight();
+    const { context, apply, remove, change } = game;
+    apply(focus, 1, 2);
+    apply(hold, 1, 3);
+    const removed = remove("Hold");
+    const { id, revision } = context.state.effects!.applications[0];
+    const later = change({ ...command, applicationId: id, revision });
+    expect(undoInOrder(game, removed, later)).toContain("Hold");
+  }
+});
+
+test("a hold undone before its concentration ended cannot be redone", () => {
+  const game = fight();
+  const { apply, change, commit, preview } = game;
+  apply(focus, 1, 2);
+  const bound = apply(hold, 1, 3);
+  commit(preview("undo", bound));
+  const later = change({ type: "endConcentration", instanceId: 1 });
+  expect(blockerOf(game, "redo", bound)).toBe(later.operationId);
+});
+
+test("a hold applied while nothing was held protects that absence", () => {
+  const game = fight();
+  const { context, apply, change, commit, preview } = game;
+  context.state.effects!.manualConcentration = [1];
+  const ended = change({ type: "endConcentration", instanceId: 1 });
+  const unbound = apply(hold, 1, 3);
+  expect(context.state.effects!.applications[0]).not.toHaveProperty("boundTo");
+  expect(blockerOf(game, "undo", ended)).toBe(unbound.operationId);
+  commit(preview("undo", unbound));
+  commit(preview("undo", ended));
+  expect(context.state.effects!.manualConcentration).toEqual([1]);
+});
+
+test("a hold depends on the deployment that activated its concentration", () => {
+  const game = fight();
+  const { context, apply, play } = game;
+  apply(focus, 1, 2);
+  context.state.effects!.applications[0].recipients[0].dormant = true;
+  play({ type: "rosterChange", values: { type: "park", memberIds: [2] } });
+  const deployed = play({ type: "rosterChange", values: { type: "deploy", memberIds: [2], hidden: false, timing: "normal" } });
+  const bound = apply(hold, 1, 3);
+  expect(context.state.effects!.applications[1].boundTo).toBe(1);
+  expect(blockerOf(game, "undo", deployed)).toBe(bound.operationId);
+});
+
+test("holds and concentrations that are not linked are corrected independently", () => {
+  const { apply, remove, play, change, commit, preview, names } = fight();
+  const other = apply({ ...focus, name: "Other focus" }, 0, 2);
+  apply(focus, 1, 2);
+  const first = apply(hold, 1, 3);
+  apply({ ...hold, name: "Second hold" }, 1, 0);
+  commit(preview("undo", first));
+  commit(preview("redo", first));
+  commit(preview("undo", other));
+  commit(preview("redo", other));
+  const removed = remove("Hold");
+  play(damage(1, 3));
+  change({ type: "endConcentration", instanceId: 0 });
+  commit(preview("undo", removed));
+  expect(names()).toEqual(["Focus", "Hold", "Second hold"]);
 });

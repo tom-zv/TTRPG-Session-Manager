@@ -217,3 +217,21 @@ test("Undoing a reserve group drops its membership without recycling the group, 
     { instanceId: 3, copyNumber: 3, displayName: "Archer 3" }, { instanceId: 4, copyNumber: 4, displayName: "Archer 4" },
   ]);
 });
+
+test("The GM is told who already acted when a merge would cost a waiting group its turn, and nothing changes", async () => {
+  const { gm, player, archer, roster, stored, journal } = await table();
+  await gm.send([1, 2, 3].map(() => roster({ type: "add", templateId: archer })));
+  await gm.send([roster({ type: "initiative", instanceId: 1, initiative: 8 }),
+    roster({ type: "group", name: "Pack", memberIds: [2, 3], rollerId: 2 }),
+    roster({ type: "initiative", instanceId: 2, initiative: 6 })]);
+  await gm.send(turnRequest(gm.state, (await journal())[0].runId, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
+  const before = await stored();
+  const actions = (await journal()).length;
+  const ack = await emitWithAck(gm.socket, "encounter:request", {
+    encounterId: before.id, requestId: crypto.randomUUID(), baseVersion: before.version,
+    requestedEvents: [roster({ type: "join", groupId: 1, memberIds: [0] })],
+  });
+  expect(ack).toEqual({ success: false, error: "Already acted this round: Scout. Group them after the round ends." });
+  expect(await stored()).toEqual(before);
+  expect(await journal()).toHaveLength(actions);
+});

@@ -28,7 +28,8 @@ export const buildPack: BuildPack = () => {
     if (tracks) {
       const [base, ...others] = tracks;
       const variants = others.map(({ name, rules }) => ({
-        key: slug(name), name, rules: { reference: name, concentration: false, saves: [], conditions: [], ...rules },
+        key: slug(name), name, rules: { reference: name, concentration: false, saves: [], conditions: [],
+          ...(base.rules.endsWhen && { endsWhen: [] }), ...rules },
       }));
       effects.push({ key: abilityKey, preset: { name: label, category: "Monster", sources,
         ...(decision.save && { description: decision.save }), reference: base.name, ...base.rules,

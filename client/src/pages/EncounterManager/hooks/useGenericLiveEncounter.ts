@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { QueryClient, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, QueryClient, useQueryClient } from "@tanstack/react-query";
 import {
   EncounterSocketService,
   EncounterDataCallbacks,
   EncounterRoomRequest,
 } from "src/services/SocketService/namespaces/encounters.js";
+import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import { EncounterOperation, EncounterRequest } from "shared/sockets/encounters/types.js";
 import {
   EncounterBySystem,
@@ -21,6 +22,8 @@ import { isCampaignStatsKey, isEncounterHistoryKey } from "src/api/query/keys.js
 import { useAuth } from "src/app/contexts/AuthContext.js";
 
 const COMMAND_ERROR_DISPLAY_MS = 6000;
+/** The `commandError` of a request without an acknowledgement, which is no refusal. */
+export const UNCONFIRMED_ACTION = "The server did not answer. The action may have applied. Check the board before repeating it.";
 
 export interface LiveEncounterConfig<
   T extends SystemType,
@@ -125,6 +128,9 @@ export function useGenericLiveEncounter<
   const [lifecycleError, setLifecycleError] = useState<string | null>(null);
   // A rejected action says nothing about the connection, so it is reported separately and fades.
   const [commandError, setCommandError] = useState<string | null>(null);
+  // Whether the request that failed last got no answer, for a control that words its own failure.
+  const unconfirmedRef = useRef(false);
+  const lastSendUnconfirmed = useCallback(() => unconfirmedRef.current, []);
   const [isLifecycleReady, setIsLifecycleReady] = useState(false);
   // The encounter was deleted while this session was open.
   const [encounterEnded, setEncounterEnded] = useState(false);
@@ -141,6 +147,7 @@ export function useGenericLiveEncounter<
 
   const transmitEvents = useCallback<TransmitBatch<TEvent>>(
     async (events, expectedVersion) => {
+      unconfirmedRef.current = false;
       const socketService = socketServiceRef.current;
       if (!socketService || !isLifecycleReadyRef.current) {
         const error = "Not connected to the encounter";
@@ -174,8 +181,10 @@ export function useGenericLiveEncounter<
 
       if (!ack.success) {
         ledger?.refused(requestId);
-        setCommandError(ack.error);
-        throw new Error(ack.error);
+        unconfirmedRef.current = "unconfirmed" in ack;
+        const error = unconfirmedRef.current ? UNCONFIRMED_ACTION : ack.error;
+        setCommandError(error);
+        throw new Error(error);
       }
 
       ledger?.accepted(requestId, { before, events });
@@ -225,6 +234,14 @@ export function useGenericLiveEncounter<
       if (!activityKey) return;
       void queryClient.cancelQueries({ queryKey: activityKey });
       void queryClient.invalidateQueries({ queryKey: activityKey });
+    };
+    // A replacement can hide a Reset and Start. The turn controls still need the run, so keep that.
+    const dropActivityRows = () => {
+      if (!activityKey) return;
+      queryClient.setQueryData<InfiniteData<EncounterHistory>>(activityKey, data => data && {
+        pages: data.pages.slice(0, 1).map(page => ({ ...page, entries: [], nextCursor: null })),
+        pageParams: data.pageParams.slice(0, 1),
+      });
     };
     const invalidateStats = (phase: TState["phase"], runningOnly?: true) => {
       if (!statsKey) return;
@@ -304,6 +321,7 @@ export function useGenericLiveEncounter<
         if (!overtakenRequests.has(requestId)) overtaken.push(...events);
       }
       awaiting.clear();
+      dropActivityRows();
       queryClient.setQueryData<{ encounterState: TState }>(stateKey, { encounterState });
       onLiveChange?.(encounterState);
       // A join or resync may skip operations that changed the combat log.
@@ -385,7 +403,10 @@ export function useGenericLiveEncounter<
       }
     };
 
+    // A dropped connection took its room with it: a join begun on it must not open the board.
+    let connection = 0;
     const markDisconnected = () => {
+      connection += 1;
       if (isCurrentSession()) {
         isLifecycleReadyRef.current = false;
         setIsLifecycleReady(false);
@@ -397,9 +418,12 @@ export function useGenericLiveEncounter<
         return;
       }
 
+      const joining = connection;
+      const isCurrentJoin = () => isCurrentSession() && joining === connection;
       try {
         setLifecycleError(null);
-        setCommandError(null);
+        // The reconnect that follows a lost answer must not hide that it was lost.
+        setCommandError(current => current === UNCONFIRMED_ACTION ? current : null);
         setLastOperation(null);
         setEncounterEnded(false);
         setIsLifecycleReady(false);
@@ -410,14 +434,14 @@ export function useGenericLiveEncounter<
 
         // Templates first: once the state is cached the view composes entities from them.
         await refreshTemplates?.(queryClient, encounterState);
-        if (!isCurrentSession()) return;
+        if (!isCurrentJoin()) return;
         commitServerState(encounterState);
 
         isLifecycleReadyRef.current = true;
         setIsLifecycleReady(true);
         operationQueue.flush();
       } catch (error) {
-        if (isCurrentSession()) {
+        if (isCurrentJoin()) {
           isLifecycleReadyRef.current = false;
           setIsLifecycleReady(false);
           setLifecycleError(
@@ -481,6 +505,7 @@ export function useGenericLiveEncounter<
     isLifecycleReady,
     lifecycleError,
     commandError,
+    lastSendUnconfirmed,
     encounterEnded,
     lastOperation,
     actions: currentActions,

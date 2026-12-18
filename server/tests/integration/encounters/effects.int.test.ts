@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { LibraryEffect } from "shared/DTO/effects/library.js";
 import type { PcCondition, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
@@ -78,7 +79,9 @@ async function table() {
   const sheet = async () => (await asToken(http.get(path()), host.token).expect(200)).body as PcSheet;
   const set = async (body: object) => asToken(http.post(path("/commands")), host.token)
     .send({ ...body, expected: (await sheet()).revisions }).expect(200);
-  return { gm, players, stored, journal, roster, refuse, refuseAt, history, correction, sheet, set, one, scout, assign };
+  const api = (method: "get" | "post" | "put", suffix: string, body?: object) =>
+    asToken(http[method](`/api/dnd5e/effects${suffix}`), host.token).send(body);
+  return { api, gm, players, stored, journal, roster, refuse, refuseAt, history, correction, sheet, set, one, scout, assign };
 }
 
 test("Independent players stack on one target, reconnect and correct across unrelated actions with current grants", async () => {
@@ -366,4 +369,26 @@ test.each([1, 2, 3])("Removing former source, recipient or anchor %i blocks rest
   expect((await history()).entries.find(row => row.version === removal)?.correction).toMatchObject({
     ok: false, reason: "dependency",
   });
+});
+
+test("A preset's endings survive an API read and save, then release every target when the source is buried", async () => {
+  const { api, gm, stored, correction } = await table();
+  const preset = { name: "Coil", conditions: [{ name: "grappled" }, { name: "restrained", dependsOn: "grappled" }],
+    endsWhen: ["sourceDead", "sourceIncapacitated"] } as const;
+  await api("post", "", { ...preset, endsWhen: ["sourceParked"] }).expect(400);
+  const created = (await api("post", "", preset).expect(201)).body as LibraryEffect;
+  await api("put", `/${created.id}`, { revision: 1, patch: { name: "Crush" } }).expect(200);
+  const saved = (await api("get", `/${created.id}`).expect(200)).body as LibraryEffect;
+  expect(saved).toMatchObject({ revision: 2, preset: { ...preset, name: "Crush" } });
+  await gm.send(start);
+  await gm.send(effect({ type: "preset", presetId: saved.id, revision: 2, source: 2,
+    targets: [{ instanceId: 0 }, { instanceId: 1 }] }));
+  const held = await stored();
+  expect(held.effects!.applications[0].snapshot.endsWhen).toEqual(preset.endsWhen);
+  await gm.send({ type: "moveToGrave", values: { targetId: 2 } });
+  const buried = await stored();
+  expect(buried.effects!.applications).toEqual([]);
+  expect(buried.entityStates[0].conditions).toEqual([]);
+  await gm.send(await correction(buried.version));
+  expect((await stored()).effects).toEqual(held.effects);
 });

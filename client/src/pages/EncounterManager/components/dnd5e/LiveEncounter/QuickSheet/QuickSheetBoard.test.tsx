@@ -98,6 +98,7 @@ beforeEach(() => {
   myCharacters = [neris];
   joinState = fight();
   server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.get("/api/campaigns", () => json({ campaigns: [ashes] })),
     http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: ambush })),
     http.get("/api/campaigns/:id/encounter-history", () => json({ encounters: [] })),

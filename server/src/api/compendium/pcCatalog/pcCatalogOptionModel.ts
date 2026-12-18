@@ -440,6 +440,20 @@ interface OptionStateRow extends RowDataPacket {
   deleted: number;
 }
 
+/** Which of these options the query's viewer may read: one statement, the same root rule as readPcCatalogOption. */
+export async function readVisiblePcOptionIds(
+  query: PcCatalogVisibility & { optionIds: number[] },
+  executor: SqlExecutor = dnd5ePool,
+): Promise<Set<number>> {
+  if (query.optionIds.length === 0) return new Set();
+  const root = pcCatalogOptionVisibility("o", query);
+  const [rows] = await executor.execute<RowDataPacket[]>(
+    `SELECT o.id FROM dnd5e.pc_catalog_options o WHERE o.id IN (${query.optionIds.map(() => "?").join(", ")}) AND ${root.sql}`,
+    [...query.optionIds, ...root.params],
+  );
+  return new Set(rows.map(row => row.id as number));
+}
+
 /** The current revision and deletion of the options a character links, whatever their visibility. */
 export async function readPcCatalogOptionStates(ids: number[], executor: SqlExecutor = dnd5ePool): Promise<Map<number, { revision: number; deleted: boolean }>> {
   if (ids.length === 0) return new Map();

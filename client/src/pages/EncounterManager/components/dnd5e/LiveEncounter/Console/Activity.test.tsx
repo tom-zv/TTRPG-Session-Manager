@@ -111,3 +111,23 @@ test("switching campaigns aborts the previous read even with the same encounter 
   expect(pending?.aborted).toBe(true);
   expect(screen.queryByText("Old campaign")).toBeNull();
 });
+
+test.each([true, false])("rows stay for the GM while a newer page loads, and wait for it for a player (GM %s)", async isGm => {
+  const newer = Promise.withResolvers<void>();
+  let reads = 0;
+  server.use(http.get(url, async () => {
+    if (!reads++) return json(page("Healing 4"));
+    await newer.promise;
+    return json(page("Damage 8", 6));
+  }));
+  const user = userEvent.setup();
+  const { queryClient } = renderWithProviders(<Console {...scope} isGm={isGm} />);
+  await user.click(await screen.findByRole("button", { name: /Activity/ }));
+  const row = await screen.findByText("Healing 4");
+  act(() => void queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.stats(scope.encounterId) }));
+  await waitFor(() => expect(reads).toBe(2));
+  await waitFor(() => expect([row.isConnected, !!screen.queryByText("Loading activity…")]).toEqual([isGm, !isGm]));
+  newer.resolve();
+  expect(await screen.findByText("Damage 8")).toBeVisible();
+  expect(screen.queryByText("Healing 4")).toBeNull();
+});

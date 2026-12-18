@@ -61,6 +61,23 @@ test("a shared end is previewed without allocating, and an earlier success retir
   expect(resolveSaves(later, [choice(later.pending[0])])!.state).toMatchObject({ pending: [], applications: [] });
 });
 
+test("ending a turn leaves another combatant's unlisted check due and settles one that was listed", () => {
+  const hit = afterDamage(held, 2, 22, false);
+  const [check] = hit.pending;
+  const [end] = scheduledBoundaries(board, { type: "advance" });
+  const due = pendingForTurn({ ...board, effects: hit });
+  expect(due.map(p => p.instanceId)).toEqual([2, 0]);
+  const own = [String(due[1].id)];
+  expect(finishBoundary(hit, end, [String(check.id)], [], true)).toBeNull();
+  expect(finishBoundary(hit, end, [...own, ...own], [], true)).toBeNull();
+  expect(finishBoundary(hit, end, own, [choice(check), choice(due[1])], false)).toBeNull();
+  expect(finishBoundary(hit, end, [...own, "999"], [], true)).toBeNull();
+  const ended = finishBoundary(hit, end, own, [], true)!.state;
+  expect(ended.pending).toEqual([check, expect.objectContaining({ id: due[1].id, status: "deferred" })]);
+  const listed = finishBoundary(hit, end, due.map(p => String(p.id)), [choice(check)], true)!.state;
+  expect(listed.pending).toMatchObject([{ id: due[1].id, status: "deferred" }]);
+});
+
 test("expiry at a wrapped start removes missed checks while a dormant recipient waits for deployment", () => {
   const setup = normalizeRoster(state(3, { phase: "setup" }));
   const parked = applyRosterChange(setup, { type: "park", memberIds: [1] })!;

@@ -57,7 +57,8 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
   const list = useEffects(viewer);
   const detailId = draft?.original?.id ?? selectedId;
   const detail = useEffectDetail(viewer, detailId);
-  const loaded = list.isFetchedAfterMount && list.isSuccess && !list.isFetching;
+  // A refresh after the viewer's own write keeps the rows on screen. Only the mount check must finish first.
+  const loaded = list.isFetchedAfterMount && list.isSuccess;
   const listed = loaded && list.data.some(item => item.id === detailId);
   const selected = listed && detail.isFetchedAfterMount && detail.isSuccess && !detail.isFetching ? detail.data : undefined;
   const unavailable = detailId !== null && (detail.isError || list.isError || (loaded && !listed));

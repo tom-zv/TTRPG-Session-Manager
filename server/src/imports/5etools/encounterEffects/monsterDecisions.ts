@@ -1,4 +1,4 @@
-import { manual, minutes, next, remind } from "./spellVariants.js";
+import { grappleEndings, manual, minutes, next, remind, whileConcentrating } from "./spellVariants.js";
 import type { EffectCondition, EffectDuration, EffectRules, EffectSave } from "shared/DTO/effects/types.js";
 
 export interface Track {
@@ -30,8 +30,36 @@ const sourceEnd = next("source", "end");
 const targetStart = next("target", "start");
 const targetEnd = next("target", "end");
 
+// A Grappled victim is released when the grappler dies or is incapacitated. The Restrained,
+// Blinded or Stunned condition that lasts "until the grapple ends" is on the same row.
 function track(name: string, duration: EffectDuration, text: string, ...names: EffectCondition["name"][]): Track {
-  return { name, rules: { duration, ...remind(text), conditions: names.map(name => ({ name })) } };
+  return { name, rules: { duration, ...remind(text), conditions: names.map(name => ({ name })),
+    ...(names.includes("grappled") && { endsWhen: [...grappleEndings] }) } };
+}
+
+// The victim state of a concentrating monster effect ends with its concentration.
+function untilConcentrationEnds(result: Track): Track {
+  Object.assign(result.rules, whileConcentrating());
+  return result;
+}
+
+// The stat block frees the victim when the source dies, not when it is incapacitated. Only for a state the
+// text ends on death as a whole.
+function dies(result: Track): Track {
+  result.rules.endsWhen = ["sourceDead"];
+  return result;
+}
+
+// The text lets this state outlive the source.
+function outlives(result: Track): Track {
+  delete result.rules.endsWhen;
+  return result;
+}
+
+// "Until the start of its next turn or until it has the Incapacitated condition" also ends with its death.
+function whileCasterActive(result: Track): Track {
+  result.rules.endsWhen = [...grappleEndings];
+  return result;
 }
 
 function temporaryHP(trigger: string) {
@@ -40,12 +68,16 @@ function temporaryHP(trigger: string) {
 
 function swallow(monster: string, damage: string, threshold: number, dc: number, distance: number, escape: number) {
   const victims = monster === "Behir" ? "the one victim" : "all swallowed creatures";
-  return track("Swallowed", manual,
+  const swallowed = track("Swallowed", manual,
     "End grapple. Total cover from outside. " + damage +
     ` If one creature inside deals ${threshold}+ damage in one turn, at turn end the ${monster} rolls CON DC ${dc}.` +
     ` On failure expel ${victims} prone within ${distance} feet.` +
-    ` On monster death remove restraint. Spend ${escape} feet to exit prone.`,
+    ` On ${monster} death remove Restrained only; Blinded stays until the victim escapes. Spend ${escape} feet to exit prone.`,
     ...(monster === "Kraken" ? [] : ["blinded" as const]), "restrained");
+  // Death frees only the Restrained half; the Blinded victim stays in the corpse, so the rest stays manual.
+  if (monster !== "Kraken") return swallowed;
+  swallowed.rules.reminders![0]!.text = swallowed.rules.reminders![0]!.text.replace(" only; Blinded stays until the victim escapes", "");
+  return dies(swallowed);
 }
 
 function retry(result: Track, ability: EffectSave["ability"], value: number, staged = false): Track {
@@ -1064,7 +1096,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Poisoned", targetEnd, "Block healing while poisoned.", "poisoned"),
   ] },
   { id: "2024|xmm|monster|beholder/action/eye%20rays/entries/6%3A%20telekinetic%20ray", label: "Beholder — Eye Rays — 6: Telekinetic Ray", save: "STR DC 16", tracks: [
-    track("Restrained", sourceStart, "End if caster incapacitated. Resolve object movement separately.", "restrained"),
+    whileCasterActive(track("Restrained", sourceStart, "End if caster incapacitated. Resolve object movement separately.", "restrained")),
   ] },
   { id: "2024|xmm|monster|beholder/action/eye%20rays/entries/7%3A%20sleep%20ray", label: "Beholder — Eye Rays — 7: Sleep Ray", save: "WIS DC 16", tracks: [
     track("Unconscious", minutes(1), "Exclude Constructs and Undead. Damage or waking action ends sleep.", "unconscious"),
@@ -1533,7 +1565,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Poisoned", targetEnd, "Block healing while poisoned.", "poisoned"),
   ] },
   { id: "2024|xmm|monster|death%20tyrant/action/eye%20rays/entries/6%3A%20telekinetic%20ray", label: "Death Tyrant — Eye Rays — 6: Telekinetic Ray", save: "STR DC 17", tracks: [
-    track("Restrained", sourceStart, "End if caster incapacitated. Resolve object movement separately.", "restrained"),
+    whileCasterActive(track("Restrained", sourceStart, "End if caster incapacitated. Resolve object movement separately.", "restrained")),
   ] },
   { id: "2024|xmm|monster|death%20tyrant/action/eye%20rays/entries/7%3A%20sleep%20ray", label: "Death Tyrant — Eye Rays — 7: Sleep Ray", save: "WIS DC 17", tracks: [
     track("Unconscious", minutes(1), "Exclude Constructs and Undead. Damage or waking action ends sleep.", "unconscious"),
@@ -1606,7 +1638,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|djinni", label: "Djinni", excluded: owner },
   { id: "2024|xmm|monster|djinni/action/create%20whirlwind", label: "Djinni — Create Whirlwind", save: "STR DC 17", tracks: [
     concentrating(track("Whirlwind", manual, "Track on djinni. Move at turn start and check entry once per turn.")),
-    retry(track("Caught", manual, "Move with whirlwind. Damage at victim turn start. Release when area ends or escaped.", "restrained"), "str", 17),
+    retry(untilConcentrationEnds(track("Caught", manual, "Move with whirlwind. Damage at victim turn start. Release when area ends or escaped.", "restrained")), "str", 17),
   ] },
   { id: "2024|xmm|monster|djinni/action/multiattack", label: "Djinni — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|djinni/action/storm%20blade", label: "Djinni — Storm Blade", excluded: instant },
@@ -1784,7 +1816,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|empyrean/trait/magic%20resistance", label: "Empyrean — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|erinyes", label: "Erinyes", excluded: owner },
   { id: "2024|xmm|monster|erinyes/action/entangling%20rope%20(requires%20magic%20rope)", label: "Erinyes — Entangling Rope (Requires Magic Rope)", save: "STR DC 16", tracks: [
-    track("Restrained", manual, "End on destruction, release or reuse of rope.", "restrained"),
+    dies(track("Restrained", manual, "End on destruction, release or reuse of rope. The rope turns to dust when the Erinyes dies.", "restrained")),
   ] },
   { id: "2024|xmm|monster|erinyes/action/multiattack", label: "Erinyes — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|erinyes/action/withering%20sword", label: "Erinyes — Withering Sword", excluded: instant },
@@ -2039,7 +2071,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Grapple", manual, "Escape DC 11. Clear on release. Check size and occupied limbs.", "grappled"),
   ] },
   { id: "2024|xmm|monster|giant%20frog/action/swallow", label: "Giant Frog — Swallow", tracks: [
-    track("Swallowed", sourceEnd, "End grapple. Total cover from outside. Block Bite while occupied. At expiry deal 5 acid and disgorge the survivor prone. On frog death remove restraint. Spend 5 feet to exit prone.", "blinded", "restrained"),
+    track("Swallowed", sourceEnd, "End grapple. Total cover from outside. Block Bite while occupied. At expiry deal 5 acid and disgorge the survivor prone. On Giant Frog death remove Restrained only; Blinded stays until the victim escapes. Cancel the next-turn expiry then, since the survivor stays inside the corpse. Spend 5 feet to exit prone.", "blinded", "restrained"),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|giant%20frog/trait/amphibious", label: "Giant Frog — Amphibious", excluded: passive },
@@ -2105,7 +2137,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Grapple", manual, "Escape DC 12. Clear on release. Check size and occupied limbs.", "grappled"),
   ] },
   { id: "2024|xmm|monster|giant%20toad/action/swallow", label: "Giant Toad — Swallow", tracks: [
-    track("Swallowed", manual, "End grapple. Total cover from outside. Deal 10 acid at the end of each toad turn. Block Bite while occupied. On toad death remove restraint. Spend 5 feet to exit prone.", "blinded", "restrained"),
+    track("Swallowed", manual, "End grapple. Total cover from outside. Deal 10 acid at the end of each toad turn. Block Bite while occupied. On Giant Toad death remove Restrained only; Blinded stays until the victim escapes. Spend 5 feet to exit prone.", "blinded", "restrained"),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|giant%20toad/trait/amphibious", label: "Giant Toad — Amphibious", excluded: passive },
@@ -2395,7 +2427,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|harpy/action/claw", label: "Harpy — Claw", excluded: instant },
   { id: "2024|xmm|monster|harpy/action/luring%20song", label: "Harpy — Luring Song", save: "WIS DC 11", tracks: [
     concentrating(track("Song", manual, "Track on harpy while singing. Remove linked charms at concentration loss.")),
-    retry(dependent(track("Lured", manual, "Approach singer. Also repeat before hazards or on damage from others. Clear with song and track immunity on success.", "charmed", "incapacitated")), "wis", 11),
+    retry(untilConcentrationEnds(dependent(track("Lured", manual, "Approach singer. Also repeat before hazards or on damage from others. Clear with song and track immunity on success.", "charmed", "incapacitated"))), "wis", 11),
     track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|haunting%20revenant", label: "Haunting Revenant", excluded: owner },
@@ -2645,7 +2677,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|kuo-toa/reaction/sticky%20shield", label: "Kuo-toa — Sticky Shield", save: "STR DC 11", tracks: [
     track("Weapon stuck", manual, "Mark the weapon until freed from the shield."),
-    track("Holding on", manual, "Only if wielder keeps weapon. Escape DC 11 or free weapon with DC 11 Athletics action.", "grappled"),
+    outlives(track("Holding on", manual, "Only if wielder keeps weapon. Escape DC 11 or free weapon with DC 11 Athletics action.", "grappled")),
   ] },
   { id: "2024|xmm|monster|kuo-toa/trait/amphibious", label: "Kuo-toa — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|kuo-toa/trait/sunlight%20sensitivity", label: "Kuo-toa — Sunlight Sensitivity", excluded: passive },

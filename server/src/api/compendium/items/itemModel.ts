@@ -247,6 +247,16 @@ export async function fetchItemById(db: PoolConnection, id: number, viewer: Item
   return item;
 }
 
+/** Which of these items the viewer may read: one statement, the same scope as fetchItemById. */
+export async function readVisibleItemIds(db: PoolConnection, ids: number[], viewer: ItemViewer): Promise<Set<number>> {
+  if (ids.length === 0) return new Set();
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT i.id ${COUNT_FROM} WHERE i.id IN (?) AND ${visibleTo(viewer)}`,
+    [scopeValue(viewer), ids]
+  );
+  return new Set(rows.map(row => row.id as number));
+}
+
 export interface ItemPage {
   offset: number;
   limit: number;

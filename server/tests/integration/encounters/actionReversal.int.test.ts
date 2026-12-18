@@ -253,3 +253,46 @@ test("a turn that skipped expiry blocks selective undo, but its suffix rewinds w
   await f.apply(turnRequest(restored, (await f.history())[0].runId));
   expect((await f.stored()).effects?.applications).toEqual([]);
 });
+
+test("A player cannot redo a hit the GM undid or rewound, and the refusal changes neither board nor statistics", async () => {
+  const f = await setup();
+  const pc = await f.combatant("pc");
+  await asToken(f.http.put(`/api/dnd5e/entities/${pc}/controllers`), f.gm.token)
+    .send({ userIds: [f.player.user.id] }).expect(200);
+  await f.apply(addEntity(pc), addEntity(await f.combatant("creature")), start);
+  const stats = async () => (await asToken(f.http.get(`/api/dnd5e/encounters/${f.id}/stats`), f.gm.token).expect(200)).body;
+  const hit = await (await loadEncounterEngine(f.id)).dispatch(
+    encounterRequest([damage(1, 4)], { encounterId: f.id }), f.player.user);
+  // The player's own reversal stays theirs to redo.
+  await f.reverse(await f.preview("undo", hit), f.player.user);
+  await f.reverse(await f.preview("redo", hit), f.player.user);
+  for (const kind of ["undo", "rewind"] as const) {
+    await f.reverse(await f.preview(kind, hit));
+    const before = [await f.stored(), await f.history(), await stats()];
+    const redo = await f.preview("redo", hit);
+    await expect(f.reverse(redo, f.player.user)).rejects.toThrow("forbidden");
+    expect([await f.stored(), await f.history(), await stats()]).toEqual(before);
+    expect(before[2]).toMatchObject({ events: [] });
+    await f.reverse(redo);
+    expect((await f.stored()).entityStates[1].currentHp).toBe(6);
+    expect(await stats()).toMatchObject({ events: [{ effectiveAmount: 4 }] });
+  }
+});
+
+test("A player cannot correct a fight that is no longer the campaign's current one", async () => {
+  const f = await setup();
+  const pc = await f.combatant("pc");
+  await asToken(f.http.put(`/api/dnd5e/entities/${pc}/controllers`), f.gm.token)
+    .send({ userIds: [f.player.user.id] }).expect(200);
+  const wolf = await f.combatant("creature");
+  await f.apply(addEntity(pc), addEntity(wolf), start);
+  const hit = await (await loadEncounterEngine(f.id)).dispatch(
+    encounterRequest([damage(1, 4)], { encounterId: f.id }), f.player.user);
+  const undo = await f.preview("undo", hit);
+  const other = await f.board("Bridge");
+  await (await loadEncounterEngine(other)).dispatch(encounterRequest([addEntity(wolf), start], { encounterId: other }), f.gm.user);
+  await expect(f.reverse(undo, f.player.user)).rejects.toThrow("forbidden");
+  // The GM is past that check. Only the released character stops them.
+  await expect(f.reverse(undo)).rejects.toThrow("handoff");
+  expect((await f.stored()).entityStates[1].currentHp).toBe(6);
+});

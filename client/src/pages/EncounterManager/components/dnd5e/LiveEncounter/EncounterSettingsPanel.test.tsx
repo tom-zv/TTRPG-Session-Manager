@@ -195,6 +195,7 @@ test.each([[true, true, true], [true, false, true], [false, true, true], [true, 
       hp: 10, ac: 15, speeds: { walk: 30 }, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 8, cha: 10 },
       conditionImmunities: [{ conditionName: "incapacitated", conditionNote: "while submerged" }] };
     server.use(
+      http.get("/api/users/me/preferences", () => json({ preferences: {} })),
       http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [details] })),
       http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout] })),
       http.get("/api/dnd5e/encounters/12/history", () => json({

@@ -8,7 +8,7 @@ import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { ENCOUNTER_KEYS } from "../../../api/dnd5e/encounters/query/keys.js";
@@ -56,6 +56,7 @@ function board(snapshot = fight(), isGm = true, width = 1440) {
   installLayoutApis();
   installMatchMedia(width);
   server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, seren] })),
     http.get("/api/dnd5e/encounters/7/history", () => json({
@@ -249,4 +250,137 @@ test.each(["dock", "shortcut"])("the %s rejects a turn rendered before an insert
   deliver(2, { type: "nextTurn", values: {} });
   await screen.findByText(/Current turn: Lookout 5/);
   expect(socket().emitsOf("encounter:request")).toHaveLength(1);
+});
+
+test.each([403, 500])("a player can end their turn after a failed activity refresh (%i) only while they still have access", async status => {
+  const { user } = board(fight(), false);
+  const end = () => screen.queryByRole("button", { name: "End My Turn" });
+  await waitFor(() => expect(end()).toBeEnabled());
+  let reads = 0;
+  server.use(http.get("/api/dnd5e/encounters/7/history", () => {
+    reads++;
+    return apiError(status, "Unavailable");
+  }));
+  deliver(1, { type: "damage", values: { targetId: 0, amount: 1 } });
+  await waitFor(() => expect(reads).toBe(1));
+  if (status === 403) {
+    await screen.findByRole("button", { name: "Retry loading turn" });
+    return;
+  }
+  await user.click(end()!);
+  expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ type: "advanceTurn", values: {
+    token: { runId: "fight", slotId: "group:1", turnGeneration: 10 },
+  } }] });
+}, 10_000);
+
+test("a failed first read is not repeated on its own, and Retry loading turn brings the turn button", async () => {
+  const { user } = board(fight(), false);
+  let reads = 0;
+  server.use(http.get("/api/dnd5e/encounters/7/history", () => {
+    reads++;
+    return apiError(500, "Unavailable");
+  }, { once: true }));
+  await user.click(await screen.findByRole("button", { name: "Retry loading turn" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "End My Turn" })).toBeEnabled());
+  expect(reads).toBe(1);
+});
+
+const hitRow = (summary: string, version: number, name: string) => ({
+  operationId: summary, version, round: 1, createdAt: encounter.createdAt, actorUserId: 1, source: "gm", summary,
+  affected: [{ instanceId: 0, name }], isEffective: true, reversal: null, correction: null,
+});
+
+test.each([1440, 390])("a join left behind by a dropped connection and a lost end of turn both leave End My Turn usable at %ipx", async width => {
+  const snapshot = fight();
+  const { user } = board(snapshot, false, width);
+  const end = () => screen.queryByRole("button", { name: "End My Turn" });
+  await waitFor(() => expect(end()).toBeEnabled());
+  const templates = Promise.withResolvers<void>();
+  let reads = 0;
+  server.use(http.post("/api/dnd5e/entities/batch", async () => {
+    reads++;
+    await templates.promise;
+    return json({ entities: [scout, seren, { ...seren, templateId: 102 }] });
+  }));
+  // A combatant added meanwhile keeps the first join waiting for its template.
+  snapshot.entityStates.push(entity({ instanceId: 9, templateId: 102, inReserve: true }));
+  act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+  await waitFor(() => expect(reads).toBe(1));
+  act(() => socket().serverDisconnect());
+  await act(async () => templates.resolve());
+  await user.keyboard("t");
+  expect(socket().emitsOf("encounter:request")).toHaveLength(0);
+  act(() => socket().serverConnect());
+  await waitFor(() => expect(end()).toBeEnabled());
+
+  // A lost end of turn settles like a refused one: the board rejoins and the same turn can be ended.
+  socket().autoAck("encounter:request", () => undefined);
+  await user.click(end()!);
+  await screen.findByText(/^The server did not answer/);
+  await waitFor(() => expect(end()).toBeEnabled());
+  await user.click(end()!);
+  const [first, second] = socket().emitsOf("encounter:request") as { requestId: string }[][];
+  expect(second[0].requestId).not.toBe(first[0].requestId);
+});
+
+test.each([true, false])("a reconnect over a Reset and Start shows no activity of the old fight while the new page loads (GM %s)", async isGm => {
+  const snapshot = fight();
+  const { user } = board(snapshot, isGm);
+  const held = Promise.withResolvers<void>();
+  let reads = 0;
+  const page = { encounterId: 7, version: 0, phase: "running", nextCursor: null };
+  let fresh = false;
+  server.use(http.get("/api/dnd5e/encounters/7/history", async () => {
+    reads++;
+    if (!fresh) return json({ ...page, runId: "fight", entries: [hitRow("Old hit", 0, "Seren")] });
+    await held.promise;
+    return json({ ...page, version: 6, runId: "second", entries: [] });
+  }));
+  await user.click(await screen.findByRole("button", { name: /^Activity/ }));
+  await screen.findByText(/Old hit/);
+  const before = reads;
+  fresh = true;
+  Object.assign(snapshot, { version: 6, currentRound: 1, turnGeneration: 1 });
+  act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+  await waitFor(() => expect(reads).toBeGreaterThan(before));
+  await screen.findByText("Loading activity…");
+  expect(document.body).not.toHaveTextContent(/Old hit/);
+  held.resolve();
+  expect(await screen.findByText("No activity yet")).toBeVisible();
+});
+
+test("a live Reset and Start drop the old fight's activity for the GM before the new page loads", async () => {
+  const { user } = board();
+  const held = Promise.withResolvers<void>();
+  let fresh = false;
+  server.use(http.get("/api/dnd5e/encounters/7/history", async () => {
+    if (fresh) await held.promise;
+    return json({ encounterId: 7, version: 0, phase: "running", nextCursor: null, runId: "fight", entries: [hitRow("Old hit", 0, "Seren")] });
+  }));
+  await user.click(await screen.findByRole("button", { name: /^Activity/ }));
+  await screen.findByText(/Old hit/);
+  fresh = true;
+  deliver(1, { type: "resetEncounter", values: {} });
+  deliver(2, { type: "startCombat", values: {} });
+  await screen.findByText("Loading activity…");
+  expect(document.body).not.toHaveTextContent(/Old hit/);
+  held.resolve();
+});
+
+test("hiding a combatant takes the rows naming it from a player while the next page loads", async () => {
+  const { user } = board(fight(), false);
+  const held = Promise.withResolvers<void>();
+  let hidden = false;
+  server.use(http.get("/api/dnd5e/encounters/7/history", async () => {
+    if (hidden) await held.promise;
+    return json({ encounterId: 7, version: hidden ? 1 : 0, phase: "running", runId: "fight", nextCursor: null,
+      entries: hidden ? [] : [hitRow("Damage", 0, "Seren")] });
+  }));
+  await user.click(await screen.findByRole("button", { name: /^Activity/ }));
+  await screen.findByText(/Damage/);
+  hidden = true;
+  deliver(1, { type: "setHidden", values: { targetId: 0, hidden: true } });
+  await screen.findByText("Next: Hidden combatant");
+  expect(document.body).not.toHaveTextContent(/Seren/);
+  held.resolve();
 });

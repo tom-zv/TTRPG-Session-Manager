@@ -4,12 +4,13 @@ import type { EffectContext } from "shared/DTO/effects/types.js";
 import { effectAnchors, effectSlice, type ApplicationReplay, type EffectKeys, type GraphReplay, type SaveResult } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { changeEffects, reconcileEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
-import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { isDeepStrictEqual } from "node:util";
 import { advanceTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { mergedAfterActing } from "shared/domain/encounters/dnd5e/combat/roster.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { SqlExecutor } from "src/db.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
@@ -78,7 +79,7 @@ export function effectDelta(previous: EffectsState, next: EffectsState) {
     return { keys, before: effectSlice(previous, keys), after: effectSlice(next, keys), nextId: next.nextId };
 }
 
-function effectReplay(previous: EffectsState, next: EffectsState, command?: EffectChange, results?: SaveResult[]): GraphReplay | null {
+export function effectReplay(previous: EffectsState, next: EffectsState, command?: EffectChange, results?: SaveResult[]): GraphReplay | null {
     const delta = effectDelta(previous, next);
     if (!delta) return null;
     const { keys, before, after, nextId } = delta;
@@ -116,6 +117,13 @@ function effectReplay(previous: EffectsState, next: EffectsState, command?: Effe
     // checks. The resolved application itself records the installed revision.
     return { kind: command ? "manual" : "placement", keys, resolved: after, nextId,
         affectedIds: [...affected], references: [...references] };
+}
+
+/** Conditions set by hand or from a sheet that stop their bearer, as an HP drop to zero does. */
+export function setsIncapacity(event: DnD5eEncounterEvent, impliedConditions?: boolean) {
+    return event.type === "setConditions" && event.values.conditions.some(c =>
+        c.name.toLowerCase() === "incapacitated" || (impliedConditions !== false &&
+            ["paralyzed", "petrified", "stunned", "unconscious"].includes(c.name.toLowerCase())));
 }
 
 export function isPlacement(event: DnD5eEncounterEvent) {
@@ -184,6 +192,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** Check the request against the queued board before loading profiles or expanding events. */
     protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB, baseVersion?: number): Promise<void> {
         validateHpBatch(events, this.state.version, baseVersion);
+        // A change can share an older board within a fight. After Reset and Start the same IDs
+        // belong to a new fight, so nothing sent before it applies, whatever the event type.
+        if (this.transaction && this.state.phase !== "setup" && baseVersion !== undefined &&
+            baseVersion < this.state.version) {
+            const start = await actionModel.currentStartVersion(this.state.id, this.transaction);
+            if (start !== null && baseVersion < start) {
+                throw new Error("Combat restarted. Review the board and try again.");
+            }
+        }
         this.isGm = Boolean(user.is_gm);
         const effect = events.find(event => event.type === "effect");
         if (effect) {
@@ -335,18 +352,28 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 }
             }
             this.turn = { eligible: access.eligible, state: next.state,
-                effects: this.turnEffects(board, next, advancing.values) };
+                effects: this.turnEffects(board, next, advancing.values, user) };
             // Explicit outcomes require control in addition to the outgoing grant.
             if (resolutions && this.turn.effects) this.effect = this.turn.effects;
         }
     }
 
     private turnEffects(board: RosterState, turn: NonNullable<ReturnType<typeof advanceTurn>>,
-        { pendingIds, resolutions = [], defer }: TurnAdvance): GraphReplay | null {
+        { pendingIds, resolutions = [], defer }: TurnAdvance, user: UserDB): GraphReplay | null {
         const [end, start] = scheduledBoundaries(board, { type: "advance", turn });
         const effects = normalizeEffects(board);
         const finished = finishBoundary(effects, end, pendingIds, resolutions, defer);
-        if (!finished) throw new Error("Pending saves changed. Refresh the encounter and try again.");
+        // Listing a check defers it, so a stale client must not list one its player no longer runs.
+        const listed = new Set(pendingIds);
+        const mayList = ({ id, instanceId }: PendingEffect) => {
+            if (this.isGm || !listed.has(String(id)) || end.slot.memberIds.includes(instanceId)) return true;
+            const member = this.findEntity(instanceId);
+            const profile = this.profiles.get(member.templateId);
+            return isInPlay(member) && !!profile && controlsEntity({ isGm: false, userId: user.id }, profile);
+        };
+        if (!finished?.projected.pending.every(mayList)) {
+            throw new Error("Pending saves changed. Refresh the encounter and try again.");
+        }
         const next = triggerBoundary(finished.state, start, turn.state);
         const { projected, explicit, results } = finished;
         const replay = effectReplay(effects, next, undefined, results);
@@ -355,7 +382,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (results.length) {
             const choices = effectReplay(projected, explicit, undefined, results);
             if (!choices) throw new Error("Review the current saves");
-            for (const id of [...choices.affectedIds, ...choices.references]) explicitIds.add(id);
+            for (const id of choices.affectedIds) explicitIds.add(id);
         }
         return { ...replay, kind: "turn", results, explicitIds: [...explicitIds] };
     }
@@ -465,9 +492,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             this.reconcilePlacement(living, burial, applied);
         } else if (entity && !entity.inGrave && (event.type === "damage" || event.type === "setCurrentHp" ||
             event.type === "setHp" || event.type === "setDeathSaves" || event.type === "setConditions")) {
-            const incapacitated = event.type === "setConditions" && event.values.conditions.some(c =>
-                c.name.toLowerCase() === "incapacitated" || (this.state.settings.automation.impliedConditions !== false &&
-                    ["paralyzed", "petrified", "stunned", "unconscious"].includes(c.name.toLowerCase())));
+            const incapacitated = setsIncapacity(event, this.state.settings.automation.impliedConditions);
             this.checkConcentration(entity.instanceId, event.type === "damage" ? event.values.amount : 0,
                 entity.currentHp === 0 || incapacitated, applied);
         }
@@ -527,6 +552,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (command.type === "split" && !command.memberIds.every(id =>
             this.state.roster?.groups.some(group => group.memberIds.includes(id)))) {
             throw new Error("Only grouped members can split");
+        }
+        if (command.type === "join" || command.type === "group") {
+            const acted = mergedAfterActing(rosterState(this.state), command).map(member =>
+                member.privateLabel || member.displayName || this.profiles.get(member.templateId)?.name);
+            if (acted.length) throw new Error(`Already acted this round: ${acted.join(", ")}. Group them after the round ends.`);
         }
         if (command.type !== "add") return command;
         const { templateId, hidden, inReserve } = command;

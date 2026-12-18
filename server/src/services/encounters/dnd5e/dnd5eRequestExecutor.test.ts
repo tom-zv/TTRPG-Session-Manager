@@ -1,7 +1,10 @@
 import { expect, test } from "vitest";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import type { SqlExecutor } from "src/db.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import {
   addEntity, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser, removeEntity, turnRequest,
@@ -661,4 +664,84 @@ test("Invalid numeric values, counter bounds, hidden flags and unsupported setti
       currentHp: 0, maxHp: 0, tempHp: 0, deathSaveSuccesses: counter, deathSaveFailures: counter,
     }]);
   }
+});
+
+/** A running fight at version 9 whose recorded Start is version 5. Only the journal query reaches the database. */
+function restartedFight(kind = "startCombat") {
+  const draft = normalizeDnD5eEncounterState(encounterState(undefined, { version: 9 }));
+  const lookups: number[][] = [];
+  const executor = new DnD5eRequestExecutor(draft, async ids => {
+    lookups.push(ids);
+    return ids.map(id => combatProfile(id, { role: "pc", controllerUserIds: [player.id] }));
+  });
+  executor.transaction = {
+    execute: async () => [[{ operation_version: 5, kind }], []],
+  } as unknown as SqlExecutor;
+  return { draft, executor, lookups };
+}
+
+const bless = { type: "effect", values: {
+  type: "apply", source: 0, targets: [{ instanceId: 0 }, { instanceId: 1 }], preset: { name: "Bless" },
+} } satisfies DnD5eEncounterEvent;
+const conditions = { type: "setConditions", values: { targetId: 0, conditions: [] } } satisfies DnD5eEncounterEvent;
+
+test("No request from before the current Start reaches expansion, whatever its type", async () => {
+  const cases: [typeof gm, DnD5eEncounterEvent][] = [
+    [player, bless], [player, { type: "setCurrentHp", values: { targetId: 0, hp: 3 } }],
+    [player, { type: "setInitiative", values: { targetId: 0, initiative: 4 } }], [player, damage(1, 2)],
+    [gm, conditions], [gm, bury(1)], [gm, { type: "restoreFromGrave", values: { targetId: 1, hp: 4 } }],
+    [gm, { type: "setHp", values: { targetId: 0, hp: 30 } }], [gm, enableAuto], [gm, endCombat],
+  ];
+  for (const [user, event] of cases) {
+    const { draft, executor, lookups } = restartedFight();
+    const before = structuredClone(draft);
+    await expect(executor.applyRequest(encounterRequest([event], { baseVersion: 4 }), user))
+      .rejects.toThrow("Combat restarted");
+    expect(draft).toEqual(before);
+    expect(lookups).toEqual([]);
+  }
+});
+
+test("A stale change made within the current fight, or without a recorded Start, is still accepted", async () => {
+  const value = { type: "setCurrentHp", values: { targetId: 0, hp: 3 } } satisfies DnD5eEncounterEvent;
+  for (const event of [damage(1, 2), value, bless]) {
+    expect(await restartedFight().executor.applyRequest(encounterRequest([event], { baseVersion: 5 }), player)).toHaveLength(1);
+    // Older clients sent no version, and an older fight can begin recording after its Start.
+    expect(await restartedFight().executor.applyRequest(encounterRequest([event]), player)).toHaveLength(1);
+    expect(await restartedFight("damage").executor.applyRequest(encounterRequest([event], { baseVersion: 4 }), player)).toHaveLength(1);
+  }
+});
+
+test("Conditions cannot be replaced once the fight has ended, even by the GM", async () => {
+  const engine = new RecordingEncounterEngine(encounterState(undefined, { phase: "ended" }));
+  const before = engine.snapshot();
+  await expect(engine.dispatch(encounterRequest([conditions]), gm)).rejects.toThrow("Use the individual effect or sheet controls");
+  expectNoWrites(engine, before);
+  expect((await new RecordingEncounterEngine().dispatch(encounterRequest([conditions]), gm)).appliedEvents).toEqual([conditions]);
+});
+
+test("Grouping a combatant that has acted with members still waiting is refused by name until the round ends", async () => {
+  const engine = new RecordingEncounterEngine(encounterState([
+    encounterEntity(0, { displayName: "Merchant", privateLabel: "Vampire" }), encounterEntity(1), encounterEntity(2), encounterEntity(3),
+  ]));
+  const send = (...commands: RosterRequest[]) => engine.dispatch(encounterRequest(commands.map(command =>
+    ({ type: "roster", values: { expectedVersion: engine.snapshot().version, command } }))), gm);
+  const advance = () => engine.dispatch(encounterRequest([turnRequest(engine.snapshot())]), gm);
+  await send({ type: "group", name: "Pack", memberIds: [2, 3], rollerId: 2 });
+  await advance();
+  const before = engine.snapshot();
+  const saved = engine.snapshots.length;
+  const join: RosterRequest = { type: "join", groupId: 1, memberIds: [0] };
+  const horde: RosterRequest = { type: "group", name: "Horde", memberIds: [0, 2, 3], rollerId: 2 };
+  for (const commands of [[join], [horde], [{ type: "split", memberIds: [3] }, join]] satisfies RosterRequest[][]) {
+    await expect(send(...commands)).rejects.toThrow("Already acted this round: Vampire. Group them after the round ends.");
+    expect(engine.snapshot()).toEqual(before);
+    expect(engine.snapshots).toHaveLength(saved);
+  }
+  await advance();
+  const pair = turnRequest(engine.snapshot(), null, [2, 3].map(() => ({ controllerUserIds: [], controllerRevision: 0 })));
+  await engine.dispatch(encounterRequest([pair]), gm);
+  expect(engine.snapshot().currentRound).toBe(2);
+  await send(join);
+  expect(engine.snapshot().roster!.groups[0].memberIds).toEqual([2, 3, 0]);
 });

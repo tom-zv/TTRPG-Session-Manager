@@ -14,6 +14,8 @@ type Draft = Selection & {
   roller?: number;
   pending?: boolean;
   failed?: boolean;
+  /** It failed without an answer, so it may have applied. */
+  unconfirmed?: boolean;
 };
 
 type Options = {
@@ -25,13 +27,14 @@ type Options = {
   actionSource: CombatEventSource;
   guardedDamageTargetId?: number;
   heading: RefObject<HTMLElement | null>;
+  lastSendUnconfirmed?: () => boolean;
 };
 
 const empty: Selection = { ids: [] };
 
 /** The board and the picker each own their IDs and range anchor. Keep missing draft IDs
  * until explicit review so a roster change cannot turn Apply into a partial action. */
-export function useCombatTargets({ scope, phase, members, version, actions, actionSource, guardedDamageTargetId, heading }: Options) {
+export function useCombatTargets({ scope, phase, members, version, actions, actionSource, guardedDamageTargetId, heading, lastSendUnconfirmed }: Options) {
   const [board, setBoard] = useState(empty);
   const [draft, setDraft] = useState<Draft>();
   const [previous, setPrevious] = useState({ scope, phase });
@@ -90,7 +93,8 @@ export function useCombatTargets({ scope, phase, members, version, actions, acti
     setDraft(pending);
     const applied = await send(ids, draft.version);
     if (applied) draft.onAccepted?.();
-    setDraft(value => value !== pending ? value : applied ? undefined : { ...draft, failed: true });
+    const unconfirmed = !applied && lastSendUnconfirmed?.();
+    setDraft(value => value !== pending ? value : applied ? undefined : { ...draft, failed: true, unconfirmed });
   }
 
   function editTempHp(id: number, tempHp: number, openingVersion: number, input: string) {
@@ -103,8 +107,11 @@ export function useCombatTargets({ scope, phase, members, version, actions, acti
     const pending: Draft = { action: "setTempHp", input, version: openingVersion, ids: [id], pending: true };
     setDraft(pending);
     void actions.hp.applyBatch([id], { type: "setTempHp", actionSource, tempHp, expectedVersion: openingVersion })
-      .then(applied => setDraft(value => value !== pending ? value : applied ? undefined :
-        { ...pending, pending: false, failed: true }));
+      .then(applied => {
+        const unconfirmed = !applied && lastSendUnconfirmed?.();
+        setDraft(value => value !== pending ? value : applied ? undefined :
+          { ...pending, pending: false, failed: true, unconfirmed });
+      });
   }
 
   return {

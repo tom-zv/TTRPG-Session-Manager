@@ -205,3 +205,24 @@ test("returning to base tracking inherits the shared clock, concentration and su
   await screen.findByText(/Saved Patrol/);
   expect(writes).toEqual([{ revision: 4, patch: { effects: [effect] } }]);
 });
+
+test("a composition without preset effects applies while the preset list is still loading", async () => {
+  const user = userEvent.setup();
+  server.use(http.get("/api/dnd5e/effects", () => new Promise<Response>(() => undefined)));
+  renderWithProviders(<BoardLibrary {...props} encounter={board} />);
+  await user.click(await button("Encounter library"));
+  await user.click(await button("Add to board"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply composition" })).toBeEnabled());
+  expect(screen.queryByText("Checking references…")).toBeNull();
+});
+
+test("a failed preset list shows no reference error for a composition without preset effects", async () => {
+  const user = userEvent.setup();
+  server.use(http.get("/api/dnd5e/effects", () => new Response("{}", { status: 500 })));
+  renderWithProviders(<BoardLibrary {...props} encounter={board} />);
+  await user.click(await button("Encounter library"));
+  await user.click(await button("Add to board"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply composition" })).toBeEnabled());
+  expect(screen.queryByText(/Could not check references/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});

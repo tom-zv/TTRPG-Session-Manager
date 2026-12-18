@@ -2,7 +2,7 @@ import type { DnD5eEncounterState } from "../encounter.js";
 import type { DnD5eEntityState } from "../entity.js";
 import type { RosterEdit } from "./rosterRequest.js";
 import type { Roster, RosterChange, RosterMember, RosterState, TurnGroup } from "./rosterTypes.js";
-import { expandedOrder, normalizeTurns, reconcileTurns, turnSlots } from "./turnSlots.js";
+import { currentSlot, expandedOrder, normalizeTurns, reconcileTurns, turnSlots } from "./turnSlots.js";
 
 interface StoredState extends DnD5eEncounterState {
   entityStates: (DnD5eEntityState & Partial<RosterMember>)[];
@@ -239,4 +239,20 @@ export function applyRosterChange(state: RosterState, change: RosterEdit): Roste
   if (!edit(draft, change)) return null;
   synchronizeGroups(draft);
   return reconcileTurns(state, draft, insert ? change.memberIds[0] : undefined);
+}
+
+/** Members whose turn this round has begun or passed, and whom this join or group would combine
+ * with members still waiting. The merged slot would be skipped until the next round, so a live
+ * request is refused. Replay must keep accepting merges recorded before this rule. */
+export function mergedAfterActing(state: RosterState, change: Extract<RosterChange, { type: "join" | "group" }>): RosterMember[] {
+  const after = state.phase === "running" ? applyRosterChange(state, change) : null;
+  if (!after) return [];
+  const { actNext, remaining } = state.roster.schedule;
+  const pending = new Set([...actNext, ...remaining]);
+  const waiting = new Set(turnSlots(state).filter(slot => pending.has(slot.id)).flatMap(slot => slot.memberIds));
+  const acting = currentSlot(after)?.id;
+  // The acting slot takes its turn now, whoever joins it.
+  const merged = turnSlots(after).find(slot => slot.id !== acting && slot.memberIds.some(id => waiting.has(id)) &&
+    slot.memberIds.some(id => !waiting.has(id)));
+  return state.entityStates.filter(member => merged?.memberIds.includes(member.instanceId) && !waiting.has(member.instanceId));
 }

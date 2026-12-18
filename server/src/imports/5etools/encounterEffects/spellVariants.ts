@@ -1,4 +1,4 @@
-import type { EffectDuration, EffectRules, EffectSave } from "shared/DTO/effects/types.js";
+import type { EffectDuration, EffectEnding, EffectRules, EffectSave } from "shared/DTO/effects/types.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 
 export type Mode = { name: string; rules: EffectRules; section?: "entries" | "extra" };
@@ -33,4 +33,16 @@ export function repeat(ability: EffectSave["ability"], boundary: EffectSave["bou
 
 export function remind(text: string, context: "active" | "apply" | "start" | "end" | "damage" = "active"): EffectRules {
   return { reminders: [{ context, text }] };
+}
+
+/** The victim state of a concentration effect ends when the caster's concentration does. */
+export function whileConcentrating(): EffectRules {
+  return { endsWhen: ["sourceConcentrationEnds"] };
+}
+
+/** A grapple held by a creature ends when it dies or becomes incapacitated (the Grappled condition rule). */
+export const grappleEndings: EffectEnding[] = ["sourceDead", "sourceIncapacitated"];
+
+export function releasedWithGrappler(): EffectRules {
+  return { endsWhen: [...grappleEndings] };
 }

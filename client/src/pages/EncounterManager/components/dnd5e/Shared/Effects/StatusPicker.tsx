@@ -17,6 +17,9 @@ import { StatusBadges, titleCase } from "./StatusBadges.js";
 import { memberLabel, warnings, usePickerLibrary, type EffectPick, type useEffectPicker } from "./useEffectPicker.js";
 import styles from "./StatusPicker.module.css";
 
+/** Rows the library list renders before the viewer filters or asks for more. */
+const ROW_LIMIT = 60;
+
 type Props = { board: ReturnType<typeof useEffectPicker>; targets: CombatTargets };
 
 export function StatusPicker({ board, targets }: Props) {
@@ -141,7 +144,8 @@ function Effects({ board, targets, actor, recipients, disabled, actorScope }: Pr
   const { search, pick } = editor;
   const [customizing, setCustomizing] = useState(false);
   const [selected, setSelected] = useState<number>();
-  const { authorized, draftLibrary, library, suggested, loading, failed, refresh } = usePickerLibrary(board, actor);
+  const { authorized, draftLibrary, library, suggested, loading, refreshing, failed, refresh } = usePickerLibrary(board, actor);
+  const [shown, setShown] = useState(ROW_LIMIT);
   const write = useEffectWrite(board.viewer);
   const choose = (next?: EffectPick) => setEditor({ ...editor, pick: next });
   const matches = (effect: LibraryEffect) => effect.preset.name.toLowerCase().includes(search.trim().toLowerCase());
@@ -151,6 +155,7 @@ function Effects({ board, targets, actor, recipients, disabled, actorScope }: Pr
       overrides: suggestion?.choice?.overrides ?? {},
     })}><EffectIcon {...effect.preset} /> {effect.preset.name}</button>;
   const effect = draftLibrary?.find(item => item.id === selected);
+  const rows = library.filter(matches);
   if (!pick && customizing && actor) return <>
     <div className={styles.line}>
       <button type="button" onClick={() => setCustomizing(false)}>Back to library</button>
@@ -176,13 +181,15 @@ function Effects({ board, targets, actor, recipients, disabled, actorScope }: Pr
       <button type="button" onClick={() => choose({ custom: { name: "" }, overrides: {} })}>One-off</button>
       <button type="button" onClick={refresh}>Refresh</button>
     </div>
-    {loading && <p role="status">Loading effects…</p>}
+    {(loading || refreshing) && <p role="status">{loading ? "Loading effects…" : "Refreshing effects…"}</p>}
     {suggested.length > 0 && <section><strong>Suggested</strong>
       <div className={styles.line}>{suggested.filter(s => matches(s.effect)).map(s => option(s.effect, s))}</div>
     </section>}
     <strong>Library</strong>
     {failed && <p role="alert">Library unavailable. You can still add a one-off.</p>}
-    <div className={styles.line}>{library.filter(matches).map(effect => option(effect))}</div>
+    <div className={styles.line}>{rows.slice(0, shown).map(effect => option(effect))}</div>
+    {rows.length > shown && <button type="button" onClick={() => setShown(shown + ROW_LIMIT)}>
+      Show more ({rows.length - shown} more, or search)</button>}
   </>;
   const current = pick.suggestion ? suggested.find(s => s.effect.id === pick.installed?.id)
     : library.find(e => e.id === pick.installed?.id);

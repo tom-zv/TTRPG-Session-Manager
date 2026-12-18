@@ -1,4 +1,4 @@
-import { manual, minutes, next, remind } from "./spellVariants.js";
+import { grappleEndings, manual, minutes, next, remind } from "./spellVariants.js";
 import type { EffectCondition, EffectDuration, EffectRules, EffectSave } from "shared/DTO/effects/types.js";
 
 export interface ItemDecision {
@@ -1168,7 +1168,7 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Talking Doll", excluded: passive },
   { name: "Tankard of Sobriety", excluded: passive },
   { name: "Tentacle Rod", tracks: [
-    track("Tentacles", manual, "Deal 3d6 psychic at turn start. End on release, wielder incapacitation or beyond 15 feet.", { conditions: conditions("restrained"), saves: repeat("dex", 15) }),
+    track("Tentacles", manual, "Deal 3d6 psychic at turn start. End on release, wielder incapacitation or beyond 15 feet.", { conditions: conditions("restrained"), saves: repeat("dex", 15), endsWhen: [...grappleEndings] }),
   ] },
   { name: "Thunderous Greatclub", tracks: [
     track("Clap of Thunder", manual, "Failed Strength save. Clear on standing.", { conditions: conditions("prone") }),

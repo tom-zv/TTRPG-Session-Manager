@@ -192,6 +192,9 @@ test("automatic burial checks a missing source prompt and spends a missing clock
   await gm.send(damage(1, 10));
   await reject(gm, { type: "history", values: { ...dismissal.values, version: gm.state.version } });
   const undo = await correction(removal);
+  // The alarm would follow its buried anchor. End it, so the burial leaves no effect change.
+  const [alarm] = gm.state.effects!.applications;
+  await gm.send(effect({ type: "remove", applicationId: alarm.id, revision: alarm.revision }));
   await gm.send(damage(0, 10));
   expect((await journal()).at(-1)?.appliedEvents.map(event => event.type)).toEqual(["damage", "moveToGrave"]);
   await reject(gm, { type: "history", values: { ...undo.values, version: gm.state.version } });
@@ -212,11 +215,13 @@ test("only explicit save consequences require visibility when a player advances 
   await start();
   const member = await player();
   const [mine, peer] = due();
-  await reject(member, await advance({ resolutions: [choice(mine, "success")], defer: true }));
-  await member.send(await advance({ resolutions: [choice(mine, "failure")], defer: true }));
+  // The hidden peer's check is not the player's to list. It stays due.
+  const pendingIds = [String(mine.id)];
+  await reject(member, await advance({ pendingIds, resolutions: [choice(mine, "success")] }));
+  await member.send(await advance({ pendingIds, resolutions: [choice(mine, "failure")] }));
   const moved = await stored();
   await gm.waitForVersion(moved.version);
-  expect(moved.effects!.pending).toMatchObject([{ id: peer.id, status: "deferred" }, { instanceId: 2, status: "due" }]);
+  expect(moved.effects!.pending).toMatchObject([{ id: peer.id, status: "due" }, { instanceId: 2, status: "due" }]);
   expect(moved.effects!.applications.map(a => a.snapshot.name)).toEqual(["Net", "Alarm"]);
   // Hidden activity is filtered from player history. Exercise locked authorization
   // with the GM's target list, still submitted on the player's connection.
@@ -289,4 +294,94 @@ test("the same end after a rewind allocates a new occurrence and an old result c
   await reject(gm, await advance({ resolutions: [choice(original, "success")] }));
   await gm.send(await advance({ resolutions: [choice(fresh, "success")] }));
   expect((await stored()).effects).toMatchObject({ applications: [], pending: [] });
+});
+
+test("killing a source keeps its effect running, and undo and redo restore clocks, prompts and links exactly", async () => {
+  const { gm, start, player, advance, due, stored, correction } = await fight();
+  await gm.send({ type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } });
+  await start();
+  await gm.send(effect({ type: "apply", source: 2, targets: [{ instanceId: 0 }], preset: {
+    name: "Breath", conditions: [{ name: "paralyzed" }], saves: [save],
+    duration: { kind: "rounds", count: 3, anchor: "source", boundary: "start" },
+  } }));
+  await gm.send(effect({ type: "apply", source: 2, targets: [{ instanceId: 1 }],
+    preset: { name: "Grappled", conditions: [{ name: "grappled" }] } }));
+  await gm.send(effect({ type: "apply", source: 2, targets: [{ instanceId: 1 }],
+    preset: { name: "Ward", concentration: true } }));
+  await gm.send(await advance({ defer: true }));
+  const before = await stored();
+  expect(before.effects!.pending).toMatchObject([{ instanceId: 0, status: "deferred" }]);
+  await gm.send(damage(2, 10));
+  const buried = await stored();
+  expect(buried).toMatchObject({ currentRound: 2, initiativeOrder: [0, 1] });
+  expect(buried.effects!.applications.map(a => a.snapshot.name)).toEqual(["Breath"]);
+  expect(buried.effects!.pending).toEqual(before.effects!.pending);
+  expect(gm.state).toEqual(buried);
+  await gm.send(await correction(buried.version));
+  const undone = await stored();
+  expect(undone.effects).toEqual({ ...before.effects, nextId: undone.effects!.nextId });
+  expect(undone.entityStates).toEqual(before.entityStates);
+  await gm.send(await correction(buried.version));
+  expect((await stored()).effects).toEqual(buried.effects);
+
+  const member = await player();
+  for (const remaining of [2, 1]) {
+    const [prompt] = due();
+    expect(due()).toEqual([expect.objectContaining({ instanceId: 0 })]);
+    await member.send(await advance({ defer: true }));
+    await gm.waitForVersion(member.state.version);
+    const saved = await stored();
+    expect(saved.effects!.pending.at(-1)).toMatchObject({ id: prompt.id, status: "deferred" });
+    expect(saved.effects!.applications[0].clock?.remaining).toBe(remaining);
+    expect(gm.state).toEqual(saved);
+    expect(member.state).toEqual(saved);
+  }
+  await member.send(await advance({ defer: true }));
+  expect((await stored()).effects).toMatchObject({ applications: [], pending: [] });
+});
+
+test("a player ending their turn leaves the GM's concentration check due", async () => {
+  const { gm, start, player, advance, due, stored, reject } = await fight();
+  await start();
+  await gm.send(effect({ type: "apply", source: 2, targets: [{ instanceId: 2 }], preset: { name: "Ward", concentration: true } }));
+  await gm.send(effect({ type: "apply", source: "manual", targets: [{ instanceId: 0 }], preset: { name: "Binding", saves: [save] } }));
+  await gm.send(damage(2, 3));
+  const member = await player();
+  const [check, mine] = due();
+  expect([check.instanceId, mine.instanceId]).toEqual([2, 0]);
+  await reject(member, await advance({ pendingIds: [String(check.id)], defer: true }));
+  // A stale client lists everything that is due, its own required check included.
+  await reject(member, await advance({ pendingIds: [String(check.id), String(mine.id)], defer: true }));
+  await member.send(await advance({ pendingIds: [String(mine.id)], defer: true }));
+  expect((await stored()).effects!.pending).toEqual([check, expect.objectContaining({ id: mine.id, status: "deferred" })]);
+});
+
+test("checks outside the ending slot are deferred by the GM or their visible controller only", async () => {
+  const { gm, start, player, user, advance, due, stored, reject, correction } = await fight();
+  await gm.send({ type: "roster", values: { expectedVersion: gm.state.version, command: { type: "split", memberIds: [1] } } });
+  await start();
+  await gm.send(effect({ type: "apply", source: 1, targets: [{ instanceId: 1 }], preset: { name: "Ward", concentration: true } }));
+  await gm.send(effect({ type: "apply", source: 2, targets: [{ instanceId: 2 }], preset: { name: "Focus", concentration: true } }));
+  await gm.send(effect({ type: "apply", source: "manual", targets: [{ instanceId: 0 }], preset: { name: "Binding", saves: [save] } }));
+  await gm.send(damage(1, 3));
+  await gm.send(damage(2, 3));
+  const member = await player();
+  const [ally, guard, mine] = due();
+  expect([ally, guard, mine].map(p => p.instanceId)).toEqual([1, 2, 0]);
+  const turn = (...prompts: typeof ally[]) => advance({ defer: true, pendingIds: prompts.map(p => String(p.id)),
+    controllers: [{ controllerUserIds: [user.user.id], controllerRevision: 1 }] });
+  const statuses = async () => (await stored()).effects!.pending.map(p => p.status);
+
+  await gm.send({ type: "setHidden", values: { targetId: 1, hidden: true } });
+  await reject(member, await turn(ally, mine));
+  await gm.send({ type: "setHidden", values: { targetId: 1, hidden: false } });
+  await member.waitForVersion(gm.state.version);
+  await reject(member, await turn(ally, guard, mine));
+  await member.send(await turn(ally, mine));
+  expect(await statuses()).toEqual(["deferred", "due", "deferred"]);
+  await gm.waitForVersion(member.state.version);
+  await gm.send(await correction(gm.state.version));
+  // The undone turn spent its own check's ID.
+  await gm.send(await turn(...due()));
+  expect(await statuses()).toEqual(["deferred", "deferred", "deferred"]);
 });

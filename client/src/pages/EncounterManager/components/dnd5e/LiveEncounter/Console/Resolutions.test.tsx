@@ -47,6 +47,7 @@ async function openBoard(boundary: "start" | "end" | "none", gm = true, duplicat
     abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 8, cha: 10 },
   }));
   server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities })),
     http.get("/api/dnd5e/encounters/7/history", () => json({
@@ -129,7 +130,7 @@ test("a player sees only controlled checks, resolves a specific duplicate and lo
   expect(document.body).not.toHaveTextContent(/check #/);
 });
 
-test("a player's partial turn includes the entire expected set without exposing other actors' prompts", async () => {
+test("a player's turn settles its own prompts and leaves other actors' checks due", async () => {
   const { board, user, requests } = await openBoard("end", false);
   await user.click(button("End My Turn"));
   expect(screen.getByRole("dialog")).toHaveTextContent("0 of 1");
@@ -137,7 +138,7 @@ test("a player's partial turn includes the entire expected set without exposing 
   await user.click(button("Resolve and advance"));
   const due = pendingForTurn(board);
   expect(requests()).toMatchObject([{ baseVersion: 3, requestedEvents: [{ type: "advanceTurn", values: {
-    pendingIds: due.map(p => String(p.id)), defer: true,
+    pendingIds: [String(due[0].id)], defer: false,
     resolutions: [{ pendingId: due[0].id, revision: 1, outcome: "failure" }],
   } }] }]);
 });

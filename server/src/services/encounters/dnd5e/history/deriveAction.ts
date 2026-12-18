@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
-import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
+import { buriedTurn, passedTurns, scheduledBoundaries, type BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
+import type { RosterState, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { deriveCombatEventsFromStep, type DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -13,7 +14,7 @@ import { isEntityEvent, type DnD5eEncounterEvent } from "shared/domain/encounter
 import { controlsEntity, isInPlay } from "shared/domain/encounters/dnd5e/view.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
-import { effectDelta, isCombatRecordingEvent, isPlacement } from "../dnd5eRequestExecutor.js";
+import { effectDelta, isCombatRecordingEvent, isPlacement, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction } from "./actionRecord.js";
 
 interface ActionContext {
@@ -65,6 +66,135 @@ function linkedMembers(app: EffectApplication) {
     for (const anchor of effectAnchors(recipient.overrides)) ids.add(anchor);
   }
   return ids;
+}
+
+function groupOf(board: RosterState, id: number) {
+  return board.roster.groups.find(group => group.memberIds.includes(id));
+}
+
+/** Members of a slot, with the dead whose group still takes the turn they shared. */
+function turnMembers(board: RosterState, slot: TurnSlot) {
+  const group = board.roster.groups.find(item => slot.id === `group:${item.id}`);
+  const dead = group?.memberIds.filter(id => board.entityStates.some(row => row.instanceId === id && row.inGrave)) ?? [];
+  return [...slot.memberIds, ...dead];
+}
+
+/** Whether a member's group still takes a turn, which its dead then share. */
+function sharesTurn(board: RosterState, id: number) {
+  return !!groupOf(board, id)?.memberIds.some(mate =>
+    board.entityStates.some(row => row.instanceId === mate && !row.inGrave && !row.inReserve));
+}
+
+/** Dead members whose own turn may have passed, even when no effect was left to record it.
+ * Their order within a tie is unknown then, so any move that touches the tie counts. */
+function passedDead(before: RosterState, after: RosterState) {
+  const from = before.roster.schedule.interrupted ?? currentSlot(before);
+  const to = after.roster.schedule.interrupted ?? currentSlot(after);
+  const wrapped = after.currentRound !== before.currentRound;
+  if (!from || !to || (!wrapped && from.id === to.id && from.initiative === to.initiative)) return [];
+  return after.entityStates.filter(({ instanceId, inGrave, initiative }) => {
+    if (!inGrave || (sharesTurn(before, instanceId) && sharesTurn(after, instanceId))) return false;
+    const left = from.initiative >= initiative;
+    const reached = to.initiative <= initiative;
+    return wrapped ? left || reached : left && reached;
+  }).map(row => row.instanceId);
+}
+
+/** Whether later turns can count this record although no position they cross shows it. Either an
+ * edit left its turn behind the cursor, so the next start counts it, or the dead member has been
+ * rolled again and the board no longer holds the position it died at. */
+function isDisplaced(turn: BuriedTurn, board: RosterState) {
+  const member = board.entityStates.find(row => row.instanceId === turn.instanceId);
+  const slot = currentSlot(board);
+  if (!member || !slot) return false;
+  if (member.inGrave && member.initiative !== turn.initiative) return true;
+  if (member.inGrave && !sharesTurn(board, turn.instanceId)) {
+    return passedTurns([turn], { board, slot, boundary: "start" }).length > 0;
+  }
+  // Someone who still acts has missed this round's turn. It is counted as the next round begins.
+  const next = buriedTurn(board, turn.instanceId);
+  return !!next && next.round > turn.round;
+}
+
+/** Displaced turns that a starting turn would count: this round's for the dead, and the last
+ * round's for everyone once it is over. Parking suspends them. */
+function observeDisplaced(before: RosterState, after: RosterState, read: Set<string>) {
+  const wrapped = after.currentRound !== before.currentRound;
+  for (const { instanceId: id, inGrave, inReserve } of after.entityStates) {
+    if (inReserve) continue;
+    if (wrapped) read.add(`linkEdit:displaced:${id}:${before.currentRound}`);
+    if (inGrave && !sharesTurn(after, id)) read.add(`linkEdit:displaced:${id}:${after.currentRound}`);
+  }
+}
+
+/** Each concentration by application and caster, and whether it has a target in play. Zero is manual. */
+function concentrations(effects: EffectsState | undefined) {
+  const held = new Map<string, boolean>();
+  for (const id of effects?.manualConcentration ?? []) held.set(`0:${id}`, true);
+  for (const app of effects?.applications ?? []) {
+    const targets = app.recipients.filter(recipient => linked(app, recipient));
+    if (typeof app.source === "number" && targets.length) held.set(`${app.id}:${app.source}`, targets.some(r => !r.dormant));
+  }
+  return held;
+}
+
+/** What this step would have ended or counted on an effect that was no longer there. Only the
+ * transition itself is read, so a hit that a grappler survives stays independent of its grapple. */
+function observeEndings(event: DnD5eEncounterEvent, before: RosterState, after: RosterState, read: Set<string>) {
+  const old = new Map(before.entityStates.map(row => [row.instanceId, row]));
+  const stopped = (effects: EffectsState | undefined, id: number) =>
+    !!effects && projectEffects(effects, id).badges.has("incapacitated");
+  for (const row of after.entityStates) {
+    const { instanceId: id, inGrave, currentHp, initiative } = row;
+    const previous = old.get(id);
+    if (!previous) continue;
+    const dies = inGrave && !previous.inGrave;
+    if (dies) {
+      read.add(`linkEdit:release:sourceDead:${id}`);
+      read.add(`linkEdit:anchor:${id}`);
+      // Its place in a tie comes from the records of those already dead.
+      if (after.effects?.applications.some(app => timingAnchors(app).has(id))) {
+        for (const other of after.entityStates) {
+          if (other.inGrave && other.initiative === initiative) read.add(`linkEdit:buried:${other.instanceId}`);
+        }
+      }
+    }
+    // A record keeps the position held at death, whatever the GM rolls later.
+    if (previous.inGrave && previous.initiative !== initiative) {
+      read.add(`linkEdit:anchor:${id}`);
+      read.add(`linkEdit:buried:${id}`);
+    }
+    const targeted = isEntityEvent(event) && event.values.targetId === id && (event.type === "damage" ||
+      event.type === "setCurrentHp" || event.type === "setHp" || event.type === "setDeathSaves" || event.type === "setConditions");
+    if ((currentHp === 0 && (dies || targeted)) || (targeted && setsIncapacity(event, after.settings.automation.impliedConditions)) ||
+        (event.type === "effectChange" && stopped(after.effects, id) && !stopped(before.effects, id))) {
+      read.add(`linkEdit:release:sourceIncapacitated:${id}`);
+    }
+  }
+  for (const id of passedDead(before, after)) read.add(`linkEdit:anchor:${id}`);
+  if (event.type === "nextTurn" || scheduledBoundaries(before, { type: "roster", after }).some(step => step.boundary === "start")) {
+    observeDisplaced(before, after, read);
+  }
+  const current = concentrations(after.effects);
+  for (const [key, active] of concentrations(before.effects)) {
+    if (!current.has(key) || (active && !current.get(key))) read.add(`linkEdit:bound:${key}`);
+  }
+}
+
+/** Links an application gives up or takes on, for a later step that would have ended or counted it. */
+function linkKeys(app: EffectApplication, board: RosterState, write: Set<string>) {
+  for (const id of timingAnchors(app)) write.add(`linkEdit:anchor:${id}`);
+  for (const turn of app.buried ?? []) {
+    write.add(`linkEdit:buried:${turn.instanceId}`);
+    if (isDisplaced(turn, board)) {
+      write.add(`linkEdit:displaced:${turn.instanceId}:${Math.max(turn.round, board.currentRound)}`);
+    }
+  }
+  if (typeof app.source !== "number") return;
+  if (app.boundTo !== undefined) write.add(`linkEdit:bound:${app.boundTo}:${app.source}`);
+  for (const ending of new Set(app.recipients.flatMap(recipient => endings(app, recipient)))) {
+    if (ending !== "sourceConcentrationEnds") write.add(`linkEdit:release:${ending}:${app.source}`);
+  }
 }
 
 /** Dependencies come from the steps, including reads that produced no net change.
@@ -160,7 +290,22 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
           if (typeof app.source === "number") write.add(`dormant:${app.source}`);
         }
       }
+      for (const app of resolved.applications) {
+        const old = previous.find(candidate => candidate.id === app.id);
+        // A record can be copied from another effect timed to the same dead member.
+        for (const turn of app.buried ?? []) {
+          if (!old?.buried?.some(item => item.instanceId === turn.instanceId)) read.add(`linkEdit:buried:${turn.instanceId}`);
+        }
+        // Binding looks up what the source holds. Finding nothing depends on that too.
+        const follows = (item: EffectApplication) => item.recipients.map(r => endings(item, r).includes("sourceConcentrationEnds"));
+        if (typeof app.source === "number" && follows(app).includes(true) && (!old || old.source !== app.source ||
+            (app.boundTo !== undefined && app.boundTo !== old.boundTo) || !follows(old).includes(true))) {
+          read.add(`concentration:${app.source}`);
+        }
+      }
+      const board = rosterState(state);
       for (const app of [...previous, ...resolved.applications]) {
+        linkKeys(app, board, write);
         if (typeof app.source === "number" && app.recipients.some(r => r.overrides.concentration ?? app.snapshot.concentration)) {
           read.add(`conditions:${app.source}`);
           read.add(`concentration:${app.source}`);
@@ -213,6 +358,8 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         for (const id of change.memberIds) {
           read.add(change.type === "park" ? `concentration:${id}` : `dormant:${id}`);
           if (change.type === "park") read.add(`linkEdit:pendingMember:${id}`);
+          // Deployment can drop the turns still counted from an earlier death.
+          if (change.type === "deploy") read.add(`linkEdit:buried:${id}`);
           write.add(`reserve:${id}`);
           if (change.type === "deploy") write.add(`hidden:${id}`);
         }
@@ -266,6 +413,35 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
   }
 }
 
+/** A name the GM chose, as opposed to an automatic copy number. Legacy saves can only
+ * identify an exact match to the current template. */
+export function explicitName(member: DnD5eEntityState, templateName: string | undefined) {
+  const { displayName, displayNameSource, copyNumber } = member;
+  const automatic = displayNameSource === "automatic" ||
+    (displayNameSource === undefined && displayName === `${templateName} ${copyNumber}`);
+  return automatic ? undefined : displayName;
+}
+
+/** What the player board shows (useComposedDnD5eEncounter). Copies are numbered in instance
+ * order among the visible ones, so a number never betrays a hidden or waiting copy. */
+export function publicNames(members: readonly DnD5eEntityState[],
+  profilesByTemplateId: ReadonlyMap<number, { name: string }>) {
+  const names = new Map<number, string>();
+  const copies = new Map<number, number[]>();
+  for (const member of [...members].sort((a, b) => a.instanceId - b.instanceId)) {
+    const { instanceId, templateId, displayName } = member;
+    const name = profilesByTemplateId.get(templateId)?.name ?? "Unknown";
+    const explicit = explicitName(member, name);
+    names.set(instanceId, explicit ?? name);
+    if (explicit !== undefined || displayName === undefined || member.hidden || member.inReserve) continue;
+    copies.set(templateId, [...copies.get(templateId) ?? [], instanceId]);
+  }
+  for (const ids of copies.values()) {
+    if (ids.length > 1) ids.forEach((id, index) => names.set(id, `${names.get(id)} ${index + 1}`));
+  }
+  return names;
+}
+
 /** Replay once, in canonical order, so the activity and statistics see the same intermediate state. */
 export function deriveAction(previous: DnD5eEncounterState, operation: EncounterOperation, context: ActionContext) {
   const state = structuredClone(previous);
@@ -275,6 +451,8 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   const combatEvents: DerivedCombatEvent[] = [];
   const { recordedBy, profilesByTemplateId } = context;
   let visibility = previous.settings.visibility;
+  // An operation reaches the table at once. Name its members as they stood before it.
+  const namesBefore = publicNames(previous.entityStates, profilesByTemplateId);
 
   function observe(entity: DnD5eEntityState | undefined) {
     if (!entity) return;
@@ -284,18 +462,20 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     read.add(`hidden:${instanceId}`);
     read.add(`grave:${instanceId}`);
     read.add(`reserve:${instanceId}`);
+    const publicName = namesBefore.get(instanceId) ??
+      publicNames(state.entityStates, profilesByTemplateId).get(instanceId) ?? "Unknown";
     participants.set(instanceId, {
-      instanceId, templateId, publicName: profile?.name ?? "Unknown", role: profile?.role ?? null,
+      instanceId, templateId, publicName, role: profile?.role ?? null,
       hidden: entity.hidden || !!entity.inReserve || Boolean(participants.get(instanceId)?.hidden),
     });
   }
   const find = (id: number) => state.entityStates.find(entity => entity.instanceId === id);
   function observeTurn(boundary: "start" | "end") {
-    const slot = currentSlot(rosterState(state));
-    for (const id of slot?.memberIds ?? []) {
-      read.add(`linkEdit:timing:${id}:${boundary}`);
-      observe(find(id));
-    }
+    const board = rosterState(state);
+    const slot = currentSlot(board);
+    if (!slot) return;
+    for (const id of turnMembers(board, slot)) read.add(`linkEdit:timing:${id}:${boundary}`);
+    for (const id of slot.memberIds) observe(find(id));
   }
   // Include the old group, destination group and surviving members, even when
   // changing the representative leaves their own fields untouched (PC handoff).
@@ -361,14 +541,17 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // A legacy snapshot can support a restore or temp HP edit even without a profile for stats.
     const beforeStep = state.phase === "running" && isCombatRecordingEvent(event) && target && !target.inReserve &&
       profilesByTemplateId.has(target.templateId) ? structuredClone(state) : undefined;
-    const placement = isPlacement(event) && event.type !== "restoreFromGrave" && event.type !== "startCombat"
-      ? { ...rosterState(state) } : undefined;
+    const board = rosterState(state);
+    // Replay edits members in place, while effects are replaced.
+    const before = { ...board, entityStates: board.entityStates.map(row => ({ ...row })) };
+    const placement = isPlacement(event) && event.type !== "restoreFromGrave" && event.type !== "startCombat" ? before : undefined;
     DnD5eEventProcessor.applyEvent(state, event);
+    if (before.phase === "running") observeEndings(event, before, rosterState(state), read);
     if (placement) {
       // Placement spends only scheduled boundaries, even when no clock survived
       // to emit an effect change. It doesn't consult the successor's visibility.
       for (const step of scheduledBoundaries(placement, { type: "roster", after: rosterState(state) })) {
-        for (const id of step.slot.memberIds) {
+        for (const id of turnMembers(step.board, step.slot)) {
           if (!step.parkedOnExit?.includes(id)) read.add(`linkEdit:timing:${id}:${step.boundary}`);
         }
       }

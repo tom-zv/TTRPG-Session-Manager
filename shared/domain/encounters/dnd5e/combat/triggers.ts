@@ -1,22 +1,32 @@
 import type { CampaignAutomation } from "shared/DTO/campaigns/types.js";
 import type { SaveChoice, SaveResolution, SaveResult } from "./applicationEvents.js";
-import { endConcentration, expireEffects, linked, prune, recipientEffect } from "./applications.js";
+import {
+  endConcentration, expireEffects, linked, prune, recipientEffect, releaseFrom, spendTurns, withBuried,
+} from "./applications.js";
 import type { EffectsState, PendingEffect } from "./effectsState.js";
 import type { RosterState } from "./rosterTypes.js";
-import type { TurnBoundary } from "./timing.js";
+import { countedBoundary, passedTurns, type TurnBoundary } from "./timing.js";
 import { currentSlot } from "./turnSlots.js";
 
 /** A hit absorbed by temporary HP still counts. Dropping to zero ends concentration
  * outright, so excess damage never creates a check for a dead or unconscious caster. */
 export function afterDamage(state: EffectsState, instanceId: number, damage: number, down: boolean,
   automation: Partial<CampaignAutomation> = {}) {
+  // Grapples and similar holds follow incapacity whatever the concentration setting.
+  if (down) {
+    const draft = structuredClone(state);
+    if (releaseFrom(draft, instanceId, "sourceIncapacitated")) {
+      prune(draft, state);
+      state = draft;
+    }
+  }
   const app = state.applications.find(a => a.source === instanceId && a.recipients.some(r => !r.dormant && linked(a, r)));
   // Legacy manual concentration has no application. Allocated graph IDs start at one.
   if (!app && !state.manualConcentration.includes(instanceId)) return state;
   if (down && automation.concentrationLoss !== false) {
     const draft = structuredClone(state);
     endConcentration(draft, instanceId);
-    prune(draft);
+    prune(draft, state);
     return draft;
   }
   if (damage <= 0 || automation.concentrationChecks === false) return state;
@@ -36,14 +46,14 @@ function recurring(state: EffectsState, event: TurnBoundary, board: RosterState)
   const active = new Set(board.entityStates.filter(m => !m.inReserve && !m.inGrave).map(m => m.instanceId));
   const prompts: PendingEffect[] = [];
   for (const app of state.applications) {
-    if (typeof app.source === "number" && !active.has(app.source)) continue;
+    const { slot } = countedBoundary(event, app.buried);
     for (const recipient of app.recipients) {
       if (recipient.dormant || !active.has(recipient.instanceId)) continue;
       for (const save of recipientEffect(app, recipient).saves) {
         const anchor = save.anchor === "target" ? recipient.instanceId :
           save.anchor === "source" ? app.source : save.anchor.instanceId;
         if (save.boundary !== event.boundary || typeof anchor !== "number" ||
-          !event.slot.memberIds.includes(anchor) || event.parkedOnExit?.includes(anchor)) continue;
+          !slot.memberIds.includes(anchor) || event.parkedOnExit?.includes(anchor)) continue;
         prompts.push({
           occurrenceId: state.nextId, id: state.nextId + 1 + prompts.length, revision: 1,
           applicationId: app.id, recipientId: recipient.id, instanceId: recipient.instanceId,
@@ -59,12 +69,18 @@ function recurring(state: EffectsState, event: TurnBoundary, board: RosterState)
 export function pendingForTurn(board: RosterState) {
   const slot = currentSlot(board);
   if (!slot || !board.effects) return [];
-  return recurring(board.effects, { board, slot, boundary: "end" }, board).pending.filter(p => p.status === "due");
+  return recurring(withBuried(board.effects, board), { board, slot, boundary: "end" }, board).pending.filter(p => p.status === "due");
 }
 
 /** Start, or loss of the entire acting slot without an explicit advance. */
 export function triggerBoundary(state: EffectsState, event: TurnBoundary, board: RosterState) {
-  return recurring(board.settings.automation.expiry === false ? state : expireEffects(state, event), event, board);
+  const ready = withBuried(state, event.board);
+  const turns = ready.applications.flatMap(app => app.buried ?? []);
+  const passed = event.boundary === "start" ? passedTurns(turns, event) : [];
+  return [...passed, event].reduce((effects, step) => {
+    const live = board.settings.automation.expiry === false ? effects : expireEffects(effects, step);
+    return spendTurns(recurring(live, step, board), step, board);
+  }, ready);
 }
 
 function deferPrompt(prompt: PendingEffect): PendingEffect {
@@ -104,17 +120,21 @@ export function resolveSaves(state: EffectsState, choices: SaveChoice[], concent
     }
   }
   draft.pending.sort((a, b) => a.id - b.id);
-  prune(draft);
+  prune(draft, state);
   return { state: draft, results };
 }
 
+/** The ending slot's own prompts must all be listed. Others are listed only when the user
+ * was shown them. A prompt left out stays due for whoever can settle it. */
 export function finishBoundary(state: EffectsState, event: TurnBoundary, pendingIds: string[],
   choices: SaveResolution[], defer: boolean) {
-  const projected = recurring(state, event, event.board);
+  const projected = recurring(withBuried(state, event.board), event, event.board);
+  const listed = new Set(pendingIds);
   const due = projected.pending.filter(p => p.status === "due");
-  const expected = new Set(due.map(p => String(p.id)));
-  if (pendingIds.length !== expected.size || pendingIds.some(id => !expected.delete(id))) return null;
-  const remaining = new Map(due.map(p => [p.id, p]));
+  const settled = due.filter(p => listed.has(String(p.id)));
+  if (pendingIds.length !== settled.length ||
+    due.some(p => event.slot.memberIds.includes(p.instanceId) && !listed.has(String(p.id)))) return null;
+  const remaining = new Map(settled.map(p => [p.id, p]));
   if (choices.some(c => !remaining.delete(c.pendingId)) || defer !== (remaining.size > 0)) return null;
   const { concentrationLoss, expiry } = event.board.settings.automation;
   const resolved = resolveSaves(projected, choices, concentrationLoss);
@@ -124,5 +144,6 @@ export function finishBoundary(state: EffectsState, event: TurnBoundary, pending
   const { state: explicit, results } = resolved;
   const pending = explicit.pending.map(p => remaining.has(p.id) ? deferPrompt(p) : p);
   const deferred = { ...explicit, pending };
-  return { projected, explicit, results, state: expiry === false ? deferred : expireEffects(deferred, event) };
+  const live = expiry === false ? deferred : expireEffects(deferred, event);
+  return { projected, explicit, results, state: spendTurns(live, event, event.board) };
 }

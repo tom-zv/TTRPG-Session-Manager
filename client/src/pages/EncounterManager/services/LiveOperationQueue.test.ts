@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { LiveOperationQueue } from "./LiveOperationQueue.js";
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -136,4 +137,37 @@ test("a refused replay resync reports once and only new traffic can prompt recov
   expect(board.snapshot(2)).toEqual([1, 2]);
   board.receive(3);
   expect(board.applied).toEqual([3]);
+});
+
+test.each([41, 42])("a join at %i separates a buffered turn from the following settings edit", joinedVersion => {
+  let ready = false;
+  let version = 41;
+  const live: string[] = [];
+  const queue = new LiveOperationQueue<DnD5eEncounterEvent>({
+    getVersion: () => version,
+    isReady: () => ready,
+    apply(operation) {
+      version = operation.version;
+      live.push(...operation.appliedEvents.map(event => event.type));
+    },
+    resync: async () => { throw new Error("Unexpected gap"); },
+    onError: error => { throw error; },
+  });
+  const turn = { encounterId: 12, operationId: "turn", version: 42, createdAt: "",
+    appliedEvents: [{ type: "nextTurn", values: {} } satisfies DnD5eEncounterEvent] };
+  queue.receive({ ...turn, operationId: "settings", version: 43, appliedEvents: [
+    { type: "updateEncounterSettings", values: { patch: { automation: { expiry: false } } } },
+  ] });
+  queue.receive(turn);
+  expect(live).toEqual([]);
+
+  version = joinedVersion;
+  const covered = queue.takeThrough(version);
+  ready = true;
+  queue.flush();
+  queue.receive(turn);
+  expect(covered.map(operation => operation.operationId)).toEqual(joinedVersion === 42 ? ["turn"] : []);
+  expect(live).toEqual(joinedVersion === 42 ? ["updateEncounterSettings"] : ["nextTurn", "updateEncounterSettings"]);
+  expect(version).toBe(43);
+  queue.dispose();
 });

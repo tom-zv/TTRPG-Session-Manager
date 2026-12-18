@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
@@ -403,4 +403,98 @@ test("a refused inline temp expression survives for versioned review", async () 
   await screen.findByText(/Review before retrying/);
   expect(amount()).toHaveValue("9/2");
   expect(request()).toMatchObject({ baseVersion: 0, requestedEvents: [{ type: "setTempHp", values: { tempHp: 4 } }] });
+});
+
+test("ending combat closes Add Entity and disarms its shortcut until reset", async () => {
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [scout, seren] })));
+  const user = await board();
+  const picker = () => screen.queryByRole("dialog", { name: "Add Entity to Encounter" });
+  await user.keyboard("a");
+  expect(picker()).toBeVisible();
+  deliver(1, { type: "endCombat", values: {} });
+  await screen.findByText(/Combat has ended/);
+  expect(picker()).toBeNull();
+  await user.keyboard("a");
+  expect(picker()).toBeNull();
+  deliver(2, { type: "resetEncounter", values: {} });
+  await screen.findByRole("button", { name: /Start Combat/i });
+  expect(picker()).toBeNull();
+  await user.keyboard("a");
+  expect(picker()).toBeVisible();
+});
+
+async function stageScout() {
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [scout, seren] })));
+  const snapshot = fight();
+  const user = await board(snapshot);
+  await user.keyboard("a");
+  const picker = screen.getByRole("dialog", { name: "Add Entity to Encounter" });
+  await user.click(await within(picker).findByRole("button", { name: /Scout/ }));
+  return { user, picker, snapshot };
+}
+
+test("a running reconnect keeps the staged copy ready for editing", async () => {
+  const { picker } = await stageScout();
+  const quantity = within(picker).getByLabelText("Quantity");
+  act(() => socket().serverDisconnect());
+  await waitFor(() => expect(quantity).toBeDisabled());
+  act(() => socket().serverConnect());
+  await waitFor(() => expect(quantity).toBeEnabled());
+  expect(quantity).toBeVisible();
+  expect(requests()).toHaveLength(0);
+});
+
+test.each(["direct", "rejoin"])("a %s reset retires staged copies even without observing End", async mode => {
+  const { user, picker, snapshot } = await stageScout();
+  if (mode === "rejoin") {
+    act(() => socket().serverDisconnect());
+    snapshot.phase = "setup";
+    snapshot.version += 2;
+    act(() => socket().serverConnect());
+  } else {
+    deliver(1, { type: "resetEncounter", values: {} });
+  }
+  await waitFor(() => expect(picker).not.toBeInTheDocument());
+  await screen.findByRole("button", { name: /Start Combat/i });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.keyboard("a");
+  expect(screen.getByRole("dialog", { name: "Add Entity to Encounter" })).toBeVisible();
+  expect(screen.queryByLabelText("Quantity")).toBeNull();
+  expect(requests()).toHaveLength(0);
+});
+
+test.each(["timeout", "disconnect", "refusal"])("a hit that ends in a %s keeps its draft for review and says what is known", async kind => {
+  const user = await board();
+  await user.click(screen.getByRole("checkbox", { name: "Select Seren" }));
+  await user.click(button("Damage"));
+  let answer!: (error: Error | null, response?: unknown) => void;
+  vi.spyOn(socket(), "timeout").mockReturnValueOnce({
+    emit: (event, ...args) => {
+      answer = args.pop() as typeof answer;
+      return socket().emit(event, ...args);
+    },
+  });
+  await user.keyboard("5{Enter}");
+  expect(button("Apply")).toBeDisabled();
+  await act(async () => {
+    if (kind === "disconnect") socket().serverDisconnect();
+    if (kind === "refusal") answer(null, { success: false, error: "Target unavailable" });
+    else answer(new Error("operation has timed out"));
+  });
+  if (kind === "disconnect") act(() => socket().serverConnect());
+
+  await waitFor(() => expect(amount()).toHaveValue("5"));
+  const refused = kind === "refusal";
+  expect(screen.getByText(refused ? "Action failed: Target unavailable"
+    : "The server did not answer. The action may have applied. Check the board before repeating it.")).toBeVisible();
+  expect(screen.getByText(refused ? "Action failed. Review before retrying."
+    : "No answer. It may have applied. Check the board before repeating it.")).toBeVisible();
+  expect(document.body).not.toHaveTextContent(refused ? /may have applied/ : /Action failed/);
+  expect(requests()).toHaveLength(1);
+  await user.click(button("Use current board"));
+  expect(amount()).toHaveValue("5");
+  expect(button("Apply")).toBeEnabled();
+  await user.click(button("Apply"));
+  expect(requests()).toHaveLength(2);
+  expect(screen.queryByLabelText("Target amount")).toBeNull();
 });

@@ -591,6 +591,21 @@ async function getEntitySummaryById(
   return rows[0] ? mapScopedSummary(rows[0]) : null;
 }
 
+/** Which of these entities the viewer may browse in the read's campaign: one statement, the rule of getEntitySummaryById. */
+async function getVisibleEntityIds(
+  viewer: EntityViewer,
+  entityIds: number[],
+  db: PoolConnection | typeof dnd5ePool = dnd5ePool
+): Promise<Set<number>> {
+  if (entityIds.length === 0) return new Set();
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT c.id FROM core.entities c JOIN dnd5e.entities e ON c.id = e.id ${ENTITY_SCOPE_JOIN}
+     WHERE c.id IN (?) AND e.deleted_at IS NULL AND ${entityVisibleTo(viewer)}`,
+    [viewer.campaignId, entityIds]
+  );
+  return new Set(rows.map(row => row.id as number));
+}
+
 /** One entity as the viewer may browse it in the read's campaign, or null when it is not available to them there. */
 async function getBrowsableEntityById(viewer: EntityViewer, entityId: number): Promise<DnD5eEntityDB | null> {
   const [rows] = await dnd5ePool.query<RowDataPacket[]>(
@@ -689,6 +704,7 @@ export default {
   getEntitySummaries,
   getBrowsableEntityById,
   getEntitySummaryById,
+  getVisibleEntityIds,
   getPartyCharacterSummaries,
   getPartyCharacterById,
   isPartyCharacter,

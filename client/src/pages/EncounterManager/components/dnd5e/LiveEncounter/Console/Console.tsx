@@ -51,6 +51,7 @@ export function Console({ slots = {}, pendingCount, isGm = true, turnSlot, versi
   const [review, setReview] = useState<(Review & { version: number }) | null>(null);
   if (review && !confirm) setReview(null);
   const { first, entries: rows, failed, retry, hasOlder, busy, loadOlder, refresh, refreshing } = useHistory(scope, isGm || expanded);
+  // Any change can alter whom a player may see, so their rows wait for the new page.
   const entries = !isGm && refreshing ? undefined : rows;
   const writable = confirm && first?.phase === "running" && first.version === version;
   const openReview = (choice: Review) => {

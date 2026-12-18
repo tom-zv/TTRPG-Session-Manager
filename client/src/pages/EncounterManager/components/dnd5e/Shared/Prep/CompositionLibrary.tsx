@@ -221,7 +221,9 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
   const chosen = selection.filter(m => kind === "template" || selected.includes(m.instanceId));
   const options = row ? members.map((m, i) => ({ key: m.key, label: (i + 1) + " · " + (m.privateLabel || m.displayName || m.templateName) })) : chosen;
   const stale = (mode === "save" || mode === "use") && version !== board?.encounter.version;
-  const loading = prep.isFetching || presets.isFetching;
+  // The preset list only checks references to presets. A composition without any never waits on it.
+  const usesPresets = effects.some(e => e.type === "preset");
+  const loading = prep.isFetching || (usesPresets && presets.isFetching);
   const readonly = mode === "duplicate" || mode === "use";
   const choices = members.map(m => {
     const current = prep.data?.find(t => t.templateId === m.templateId);
@@ -298,8 +300,8 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
         <label><input type="checkbox" checked={initiative} onChange={e => setInitiative(e.target.checked)} /> Include entered initiative</label>
       </>}
       {loading && <p>Checking references…</p>}
-      {(prep.error || presets.error) && <p role="alert">Could not check references.
-        <Button onClick={() => { void prep.refetch(); void presets.refetch(); }}>Retry</Button></p>}
+      {(prep.error || (usesPresets && presets.error)) && <p role="alert">Could not check references.
+        <Button onClick={() => { void prep.refetch(); if (usesPresets) void presets.refetch(); }}>Retry</Button></p>}
       {members.map((m, i) => {
         const { current, group, canRollHp, canRollTurn, issue } = choices[i];
         const change = (patch: Partial<CompositionMember>) => setMembers(members.map(item => item === m ? { ...item, ...patch } : item));
@@ -341,7 +343,7 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
       {stale && <Button onClick={() => setVersion(board?.encounter.version)}>Board changed · review current version</Button>}
       {drift && !loading && <p role="alert">Review changed references before continuing.</p>}
       {error && <p role="alert">{error}</p>}
-      <Button variant="primary" type="submit" disabled={!name.trim() || stale || drift || invalidPolicy || loading || !!prep.error || !!presets.error}>
+      <Button variant="primary" type="submit" disabled={!name.trim() || stale || drift || invalidPolicy || loading || !!prep.error || (usesPresets && !!presets.error)}>
         {mode === "use" ? board ? "Apply composition" : "Create and review setup"
           : mode === "duplicate" ? "Save duplicate" : fork ? "Save draft as a new copy" : "Save composition"}
       </Button>

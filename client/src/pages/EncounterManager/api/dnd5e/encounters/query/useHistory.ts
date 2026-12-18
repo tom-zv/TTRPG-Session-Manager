@@ -38,11 +38,14 @@ export function useHistory({ userId, campaignId, encounterId }: HistoryScope, en
     }
   }, [changed, denied, hasPages, client, userId, campaignId, encounterId]);
 
+  // No rows during a refetch can also mean that a rejoin dropped them.
+  const dropped = history.isRefetching && !first?.entries.length;
+
   return {
     first,
     refreshing: history.isRefetching,
     refresh: history.refetch,
-    entries: changed || history.isError ? undefined : pages?.flatMap(page => page.entries),
+    entries: changed || dropped || history.isError ? undefined : pages?.flatMap(page => page.entries),
     failed: (history.isError || pages?.length === 0) && !changed,
     retry: () => void client.resetQueries({ queryKey }),
     hasOlder: history.hasNextPage,

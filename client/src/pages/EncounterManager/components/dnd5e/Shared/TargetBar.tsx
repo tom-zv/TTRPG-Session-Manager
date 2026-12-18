@@ -146,7 +146,8 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
       {action === "group" && ids.length < 2 && <span role="alert">Choose at least two members.</span>}
       {review && !draft.pending && <>
         <span role="alert">{missing.length ? `No longer eligible: ${missing.map(id => "#" + id).join(", ")}.`
-          : stale ? "Board changed. Review targets before applying." : "Action failed. Review before retrying."}</span>
+          : stale ? "Board changed. Review targets before applying."
+          : draft.unconfirmed ? "No answer. It may have applied. Check the board before repeating it." : "Action failed. Review before retrying."}</span>
         <button type="button" onClick={targets.review}>{missing.length ? "Remove unavailable" : "Use current board"}</button>
       </>}
       <div className={styles.recipients}>
