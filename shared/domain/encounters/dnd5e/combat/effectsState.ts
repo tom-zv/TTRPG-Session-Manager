@@ -1,0 +1,56 @@
+import type { EffectOverrides, EffectSnapshot } from "shared/DTO/effects/types.js";
+import type { DnD5eCombatCondition } from "../entity.js";
+import type { EffectClock } from "./timing.js";
+
+export type ApplicationSource = number | "manual" | "environment";
+
+export interface EffectRecipient {
+  readonly id: number;
+  instanceId: number;
+  /** Explicit edits only, with dynamic DCs frozen at the time of the edit. */
+  overrides: EffectOverrides;
+  /** Absent inherits the shared clock. Null explicitly selects manual duration. */
+  clock?: EffectClock | null;
+}
+
+export interface EffectApplication {
+  readonly id: number;
+  revision: number;
+  readonly preset?: { id: number; revision: number };
+  source: ApplicationSource;
+  /** Selected variant and resolved values only. No library ownership or sharing data. */
+  snapshot: EffectSnapshot;
+  clock: EffectClock | null;
+  recipients: EffectRecipient[];
+}
+
+export interface PendingEffect {
+  id: number;
+  occurrenceId: number;
+  revision: number;
+  applicationId: number;
+  recipientId: number | null;
+  instanceId: number;
+  reason: "repeat" | "concentration";
+  save: EffectSnapshot["saves"][number];
+  status: "due" | "deferred";
+}
+
+export interface LegacyCondition {
+  id: number;
+  instanceId: number;
+  condition: DnD5eCombatCondition;
+  clock: EffectClock | null;
+}
+
+export interface EffectsState {
+  version: 1;
+  /** One server allocation sequence across applications, recipients, legacy facts and prompts. */
+  nextId: number;
+  applications: EffectApplication[];
+  pending: PendingEffect[];
+  legacy: LegacyCondition[];
+  manualConcentration: number[];
+  /** Falling is a transition. Standing up clears this independently of its cause. */
+  fallenProne: number[];
+}
