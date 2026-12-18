@@ -57,6 +57,11 @@
   text-align: left;
 }
 
+.popover[data-align-start="true"] {
+  right: auto;
+  left: 0;
+}
+
 .title {
   margin: 0;
   font-size: var(--fs-xs);

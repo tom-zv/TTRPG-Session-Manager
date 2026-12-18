@@ -133,7 +133,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
             {(!gmBoard || !isRunning) && statsButton}
             {gmBoard && currentUser && encounter && actions && (
               <EncounterSettingsPanel key={`settings/${currentUser.id}/${campaignId}/${encounterId}`}
-                userId={currentUser.id} campaignId={campaignId} settings={encounter.settings} actions={actions} canMutate={canMutate} />
+                alignStart={phase === "setup" && canMutate} userId={currentUser.id} campaignId={campaignId} settings={encounter.settings} actions={actions} canMutate={canMutate} />
             )}
             {canMutate && encounter && actions && (
               <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={openPicker}>

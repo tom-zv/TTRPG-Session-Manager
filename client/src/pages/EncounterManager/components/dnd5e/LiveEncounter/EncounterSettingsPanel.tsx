@@ -15,7 +15,8 @@ import { ToggleSwitch } from "../Shared/ToggleSwitch/ToggleSwitch.js";
 import styles from "./EncounterSettingsPanel.module.css";
 
 /** Header gear button that opens the encounter settings popover (GM only). */
-export function EncounterSettingsPanel({ settings, actions, canMutate, userId, campaignId }: {
+export function EncounterSettingsPanel({ alignStart, settings, actions, canMutate, userId, campaignId }: {
+  alignStart?: boolean;
   userId: number;
   campaignId: number;
   settings: EncounterSettings;
@@ -88,7 +89,7 @@ export function EncounterSettingsPanel({ settings, actions, canMutate, userId, c
       </button>
 
       {open && (
-        <div id={popoverId} className={styles.popover} role="dialog" aria-label="Encounter settings">
+        <div id={popoverId} className={styles.popover} data-align-start={alignStart} role="dialog" aria-label="Encounter settings">
           <h2 className={styles.title}>Encounter settings</h2>
           <Automation userId={userId} campaignId={campaignId} disabled={!canMutate}
             values={settings.automation} change={patch => actions.global.updateEncounterSettings({ automation: patch })} />
