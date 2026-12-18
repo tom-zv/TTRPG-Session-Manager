@@ -91,13 +91,20 @@ test("the GM pins #4, credits #8 against #7 and advances one whole slot with the
   await user.keyboard("p");
   await user.click(screen.getByRole("button", { name: /^Lookout 7 ·/ }));
   const hit = () => screen.getByRole("button", { name: "Deal damage to Lookout 7" });
-  await user.click(hit());
-  expect(request()).toMatchObject({ requestedEvents: [{ type: "damage", values: { targetId: 7, source: { kind: "unknown" } } }] });
-  await user.click(acting());
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 8" }));
+  const amount = () => within(screen.getByRole("group", { name: "Quick HP actions for Lookout 7" })).getByLabelText("HP amount");
   await user.click(hit());
   expect(request()).toMatchObject({ requestedEvents: [{ type: "damage", values: {
-    targetId: 7, source: { kind: "combatant", instanceId: 8 },
+    targetId: 7, amount: 5, source: { kind: "unknown" },
+  } }] });
+  expect(amount()).toHaveValue("");
+  await user.click(acting());
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 8" }));
+  amount().focus();
+  await user.keyboard("3");
+  expect(amount()).toHaveValue("3");
+  await user.click(hit());
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "damage", values: {
+    targetId: 7, amount: 3, source: { kind: "combatant", instanceId: 8 },
   } }] });
   act(() => queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
     { 100: { ...scout, controllerRevision: 5 }, 101: seren }));
