@@ -51,8 +51,7 @@ export function BoardLibrary(props: Board) {
     setBusy(true);
     try {
       if (await props.prep.applyComposition(0, { id: resume.id, revision: resume.revision })) {
-        remember(null);
-        setOpen(false);
+        if (remember(null)) setOpen(false);
         void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.summaries() });
       } else setFailed(true);
     } catch { setFailed(true); }
@@ -95,11 +94,8 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
   const client = useQueryClient();
   const locked = busy || write.isPending;
   // A join or board update can interrupt the library preflight before dispatch.
-  const available = useRef(false);
-  useLayoutEffect(() => {
-    available.current = !board?.disabled;
-    return () => { available.current = false; };
-  }, [board?.disabled]);
+  const preflight = useRef(0);
+  useLayoutEffect(() => () => { preflight.current++; }, [board?.disabled, board?.encounter.version]);
   function finish(message: string) {
     setEditor(undefined);
     setNotice(message);
@@ -112,8 +108,12 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
   async function apply(row: EncounterComposition, name: string, version?: number) {
     setBusy(true);
     try {
+      const opening = preflight.current;
       const refreshed = await list.refetch();
-      if (!available.current) return;
+      if (opening !== preflight.current) {
+        setNotice("Board interrupted. Review the current board before applying.");
+        return;
+      }
       if (refreshed.isError || !refreshed.data?.some(r => r.id === row.id && r.revision === row.revision && !r.changed)) {
         setNotice("Unavailable or changed. Review the current library before use.");
       } else if (create) await create(row, name);

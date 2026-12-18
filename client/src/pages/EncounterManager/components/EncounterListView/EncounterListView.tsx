@@ -404,35 +404,37 @@ function ListLibrary({ userId, campaignId, onOpen }: ListLibraryProps) {
   const { pending, remember } = usePendingComposition(userId, campaignId);
   const create = useCreateDnD5eEncounter();
   const [open, setOpen] = useState(false);
-  const mounted = useRef(false);
-  React.useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+  const [checking, setChecking] = useState(false);
+  const autoOpen = useRef(false);
+  React.useLayoutEffect(() => () => { autoOpen.current = false; }, []);
 
   async function start({ id, revision }: EncounterComposition, name: string) {
-    if (pending || create.isPending) return;
-    remember({ id, revision });
+    const attempt = { id, revision, creating: true };
+    if (pending || !remember(attempt)) return;
+    autoOpen.current = true;
+    setChecking(false);
     try {
       const encounterId = await create.mutateAsync({ campaignId, encounter: {
         name, system: "dnd5e", status: "planned", description: "", location: "", difficulty: "medium",
         gmNotes: { text: "", timestamp: new Date().toISOString() },
       } });
       if (!Number.isSafeInteger(encounterId) || encounterId < 1) throw new Error("Missing encounter ID");
-      remember({ id, revision, encounterId });
-      if (mounted.current) onOpen(encounterId);
+      if (remember({ id, revision, encounterId }, attempt) && autoOpen.current) onOpen(encounterId);
     } catch {
       // Even a failed response can represent a committed create. Never repeat it here.
+      remember({ id, revision }, attempt);
       await client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.campaignSummaries(userId, campaignId) });
     }
   }
 
   return <>
     <Button onClick={() => setOpen(true)}>{pending ? "Resume creation" : "Encounter library"}</Button>
-    {open && (pending || create.isPending
-      ? <Dialog isOpen title="Resume creation" onClose={() => setOpen(false)}>
-        {create.isPending ? <p role="status">Creating encounter…</p>
-          : pending && <Recovery campaignId={campaignId} userId={userId} onOpen={onOpen} />}
+    {open && (pending
+      ? <Dialog isOpen title="Resume creation" onClose={() => { autoOpen.current = false; setOpen(false); }}>
+        {pending.creating && <p role="status">Creating encounter…</p>}
+        {pending.creating && !checking
+          ? <Button onClick={() => { autoOpen.current = false; setChecking(true); }}>Check campaign list</Button>
+          : <Recovery campaignId={campaignId} userId={userId} onOpen={onOpen} />}
       </Dialog>
       : <CompositionLibrary userId={userId} campaignId={campaignId} create={start} close={() => setOpen(false)} />)}
   </>;
@@ -454,8 +456,7 @@ function Recovery({ campaignId, userId, onOpen }: ListLibraryProps) {
         {list.isFetching ? <p>Refreshing encounters…</p> : list.isError ? <p role="alert">{list.error.message}</p>
           : list.data?.map(row => <p key={row.id}>
             <Button onClick={() => {
-              remember({ ...pending, encounterId: row.id });
-              onOpen(row.id);
+              if (remember({ id: pending.id, revision: pending.revision, encounterId: row.id })) onOpen(row.id);
             }}>Check #{row.id} · {row.name} · {new Date(row.createdAt).toLocaleString()} · {row.entityCount} members</Button>
           </p>)}
         <Button disabled={list.isFetching} onClick={() => void list.refetch()}>Refresh list</Button>

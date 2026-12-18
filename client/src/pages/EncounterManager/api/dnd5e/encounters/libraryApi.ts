@@ -50,7 +50,7 @@ export function useLibraryWrite() {
 
 // Keep only the reviewed identities across navigation. A lost POST response has no
 // encounter ID. In that case the GM must choose from the refreshed campaign list.
-export type PendingComposition = Pick<EncounterComposition, "id" | "revision"> & { encounterId?: number };
+export type PendingComposition = Pick<EncounterComposition, "id" | "revision"> & { encounterId?: number; creating?: boolean };
 
 function readPending(key: string): PendingComposition | null {
   try {
@@ -69,12 +69,17 @@ export function usePendingComposition(userId: number, campaignId: number) {
   const { data } = useQuery({
     queryKey, queryFn: skipToken, initialData: () => readPending(key), gcTime: Infinity,
   });
-  function remember(next: PendingComposition | null) {
+  // Each transition owns the exact cached object, even across remounts. Choosing
+  // an ID or starting over retires callbacks for earlier uses of the same revision.
+  function remember(next: PendingComposition | null, expected = data) {
+    if (client.getQueryData(queryKey) !== expected) return false;
     client.setQueryData(queryKey, next);
     try {
-      if (next) sessionStorage.setItem(key, JSON.stringify(next));
+      // After a page reload there is no longer a POST to wait for.
+      if (next) sessionStorage.setItem(key, JSON.stringify({ id: next.id, revision: next.revision, encounterId: next.encounterId }));
       else sessionStorage.removeItem(key);
     } catch { /* The query cache still covers this visit. */ }
+    return true;
   }
   return { pending: data, remember };
 }
