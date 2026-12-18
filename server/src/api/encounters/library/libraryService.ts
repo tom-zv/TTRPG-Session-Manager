@@ -2,10 +2,11 @@ import type { PoolConnection } from "mysql2/promise";
 import type {
   CompositionDefinition, CompositionDuplicate, EncounterComposition, EncounterNotes, StartingEffect,
 } from "shared/DTO/encounterLibrary.js";
-import type { EffectPreset } from "shared/DTO/effects/types.js";
+import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
 import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { effectAccess } from "src/api/compendium/effects/effectAccess.js";
 import { fetchEffects, hasCampaignAccess, lockEffect } from "src/api/compendium/effects/effectModel.js";
@@ -48,7 +49,7 @@ function definition(input: unknown): CompositionDefinition {
   const { kind, name, tags, members, groups = [], effects = [] } = input;
   if ((kind !== "squad" && kind !== "template") || !label(name) ||
     (tags !== undefined && !(Array.isArray(tags) && tags.every(label))) ||
-    !Array.isArray(members) || !members.length || members.length > 100 || !Array.isArray(groups) ||
+    !Array.isArray(members) || !members.length || members.length > 100 || !Array.isArray(groups) || groups.length > members.length ||
     !Array.isArray(effects)) throw invalid();
 
   const keys = new Set<string>();
@@ -56,8 +57,8 @@ function definition(input: unknown): CompositionDefinition {
   const groupKeys = new Set<string>();
   for (const group of groups) {
     if (!fields(group, "key", "name", "rollerKey", "initiative") || !label(group.key) || groupKeys.has(group.key) ||
-      !label(group.rollerKey) || !isPrepCommand({ type: "add", templateId: 1, initiative: group.initiative,
-        group: { kind: "new", name: group.name } })) throw invalid();
+      !label(group.rollerKey) || typeof group.name !== "string" || !group.name.trim() || group.name.length > PC_LIMITS.label ||
+      (group.initiative !== undefined && group.initiative !== "roll" && !Number.isFinite(group.initiative))) throw invalid();
     groupKeys.add(group.key);
   }
   for (const member of members) {
@@ -73,25 +74,34 @@ function definition(input: unknown): CompositionDefinition {
     }
     keys.add(key);
   }
-  for (const group of groups) {
-    const copies = members.filter(member => member.groupKey === group.key);
+  if (!effects.every(effect => validEffect(effect, keys))) throw invalid();
+  // Rule overrides are checked against the authorized preset before persistence.
+  const data = input as unknown as CompositionDefinition;
+  for (const group of data.groups ?? []) {
+    const copies = data.members.filter(member => member.groupKey === group.key);
     const roller = copies.find(member => member.key === group.rollerKey);
     if (!roller || (group.initiative === "roll" && roller.role === "pc") ||
       copies.some(copy => !!copy.inReserve !== !!roller.inReserve)) throw invalid();
   }
-  if (!effects.every(effect => validEffect(effect, keys))) throw invalid();
-  // Rule overrides are checked against the authorized preset before persistence.
-  return input as unknown as CompositionDefinition;
+  return data;
 }
 
 function checkRules(effect: StartingEffect, preset: EffectPreset) {
   const variantKey = effect.type === "preset" ? effect.variantKey : undefined;
-  const base = resolveEffectSnapshot(preset, { variantKey, overrides: effect.overrides });
-  if (!base.ok || effectAnchors(base.value).length) throw invalid();
-  for (const target of effect.targets) {
-    if (target.overrides === undefined) continue;
-    const result = resolveEffectSnapshot({ name: preset.name, conditions: base.value.conditions }, { overrides: target.overrides });
-    if (!result.ok || effectAnchors(result.value).length) throw invalid();
+  function resolve(rules: EffectPreset, overrides?: EffectOverrides, variant?: string) {
+    const result = resolveEffectSnapshot(rules, { variantKey: variant, overrides });
+    if (!result.ok || effectAnchors(result.value).length ||
+      result.value.conditions.some(condition => condition.name === "exhaustion")) throw invalid();
+    if (effect.type === "manual" && overrides?.saves?.some(save =>
+      save.dc.kind !== "fixed" && save.dc.kind !== "manual")) throw invalid();
+    return result.value;
+  }
+
+  const base = resolve(preset, effect.overrides, variantKey);
+  for (const { overrides } of effect.targets) {
+    if (overrides === undefined) continue;
+    // Recipient suppressions inherit the application's imposed conditions.
+    resolve({ name: preset.name, conditions: base.conditions }, overrides);
   }
 }
 
@@ -168,7 +178,7 @@ function create(user: User, campaignId: number | null, input: unknown) {
   return withTransaction(dnd5ePool, async db => {
     await checkScope(db, user, campaignId, true);
     return insert(db, user, campaignId, input);
-  });
+  }, "READ COMMITTED");
 }
 
 type Change = { kind: "edit"; patch: Record<string, unknown> } | { kind: "delete" }
@@ -189,7 +199,7 @@ function change(user: User, campaignId: number | null, id: number, revision: num
     const data = await checked(db, user, row.campaign_id, { ...row.definition, ...action.patch });
     await model.updateComposition(db, id, data);
     return { ...data, id, campaignId: row.campaign_id, revision: revision + 1, changed: false };
-  });
+  }, "READ COMMITTED");
 }
 
 function notes(user: User, campaignId: number, encounterId: number, input?: EncounterNotes) {

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { CompositionDefinition, CompositionMember, EncounterComposition } from "shared/DTO/encounterLibrary.js";
+import type { CompositionDefinition, CompositionMember, EncounterComposition, StartingEffect } from "shared/DTO/encounterLibrary.js";
 import { localEffectCandidate, type LibraryEffect } from "shared/DTO/effects/library.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
@@ -71,6 +71,7 @@ test("Only portable configuration with local group, roller, source and recipient
     { groups: [{ key: "x", name: "Band", rollerKey: "a" }] },
     { effects: [{ ...ward, source: { key: "gone" } }] }, { effects: [{ ...ward, targets: [{ key: "gone" }] }] },
     { effects: [{ ...ward, overrides: { pending: [] } }] },
+    { effects: [{ ...ward, overrides: { conditions: [{ name: "exhaustion" }] } }] },
     { effects: [{ ...ward, overrides: { duration: { kind: "nextTurn", anchor: { instanceId: 1 }, boundary: "end" } } }] },
   ]) {
     await send("put", `${path}/${saved.id}${here}`, { revision: 1, patch }).expect(400);
@@ -134,10 +135,9 @@ test("Preset edits require review and a linked source must still be readable in 
     name: "Ward", sources: [{ candidateId: localEffectCandidate("entity", source.templateId) }],
     variants: [{ key: "brief", name: "Brief", rules: { concentration: true } }],
   }).expect(201)).body as LibraryEffect;
-  const effect = { type: "preset", presetId: preset.id, revision: 1, variantKey: "brief", source: "environment",
-    overrides: { concentration: false, reference: null }, targets: [{ key: "a" }] } as const;
-  const effects = [{ ...effect, targets: [...effect.targets] }];
-  const saved = await save({ ...squad, effects });
+  const effect: StartingEffect = { type: "preset", presetId: preset.id, revision: 1, variantKey: "brief", source: "environment",
+    overrides: { concentration: false, reference: null }, targets: [{ key: "a" }] };
+  const saved = await save({ ...squad, effects: [effect] });
   const url = `${path}/${saved.id}`;
   await send("get", url + here, undefined, (await createGm()).token).expect(404);
   await send("put", `/effects/${preset.id}${here}`, { revision: 1, patch: { name: "New ward" } }).expect(200);
