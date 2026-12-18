@@ -165,3 +165,18 @@ test("an application checks the current scope and revision again, then sends jus
   await screen.findByText(/Application unconfirmed/);
   expect(props.prep.applyComposition.mock.calls).toEqual([[7, { id: 5, revision: 5 }]]);
 });
+
+test("a saved HP roll whose formula is no longer supported needs a replacement before creation", async () => {
+  const user = userEvent.setup();
+  const create = vi.fn(async () => {});
+  server.use(http.get(api, () => json([{ ...row, members: [{ ...row.members[0], hp: "roll" }] }])));
+  renderWithProviders(<CompositionLibrary {...props} create={create} close={vi.fn()} />);
+  await user.click(await button("Create encounter"));
+  await screen.findByText(/choose average or fixed HP/i);
+  expect(await button("Create and review setup")).toBeDisabled();
+  await user.click(await button("Back to library"));
+  await user.click(await button("Edit"));
+  await user.selectOptions(screen.getByLabelText("HP"), "Fixed");
+  expect(await button("Save composition")).toBeEnabled();
+  expect(create).not.toHaveBeenCalled();
+});

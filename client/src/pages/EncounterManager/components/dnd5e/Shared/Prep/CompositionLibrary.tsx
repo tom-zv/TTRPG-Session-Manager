@@ -5,6 +5,7 @@ import type { LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectOverrides, EffectRules } from "shared/DTO/effects/types.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { rollNpcInitiative, rollPrepHp } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -57,7 +58,7 @@ export function BoardLibrary(props: Board) {
         <p>{props.encounter.name} · encounter #{props.encounter.id} · version {props.encounter.version}</p>
         <p>Reviewed composition #{resume.id} · revision {resume.revision}</p>
         {!untouched ? <p role="status">This board has changed. Check the roster. Nothing will be applied again.</p>
-          : failed ? <p role="alert">Application unconfirmed. Exit and rejoin this encounter before retrying.</p>
+          : failed ? <p role="alert">Application unconfirmed. Exit and rejoin this encounter before retrying. If the composition changed, keep this board and review the latest entry in the library.</p>
           : <Button variant="primary" disabled={props.disabled} loading={busy} onClick={() => void apply()}>
             Apply to empty encounter
           </Button>}
@@ -92,7 +93,7 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
   }
   const selected = editor && "row" in editor ? editor.row : undefined;
   const current = list.data?.find(row => row.id === selected?.id);
-  const stale = !!selected && (!current || current.revision !== selected.revision || current.changed !== selected.changed);
+  const stale = !!selected && (!current || current.revision !== selected.revision || (editor?.mode !== "edit" && current.changed !== selected.changed));
 
   async function apply(row: EncounterComposition, name: string, version?: number) {
     setBusy(true);
@@ -206,12 +207,24 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
   const stale = (mode === "save" || mode === "use") && version !== board?.encounter.version;
   const loading = prep.isFetching || presets.isFetching;
   const readonly = mode === "duplicate" || mode === "use";
-  const drift = members.some(m => !prep.data?.some(t => t.templateId === m.templateId && t.name === m.templateName && t.role === m.role))
+  const choices = members.map(m => {
+    const current = prep.data?.find(t => t.templateId === m.templateId);
+    const group = groups.find(g => g.key === m.groupKey);
+    const canRollHp = current && rollPrepHp(current, () => 1) !== null;
+    const canRollTurn = rollNpcInitiative(current, () => 1) !== null;
+    const turn = group?.rollerKey === m.key ? group.initiative : m.initiative;
+    const issue = m.hp === "roll" && !canRollHp ? "Unsupported formula. Edit this entry and choose average or fixed HP."
+      : turn === "roll" && !canRollTurn ? "Initiative roll unavailable. Edit this entry and choose fixed or unset."
+      : undefined;
+    return { current, group, canRollHp, canRollTurn, issue };
+  });
+  const invalidPolicy = choices.some(choice => choice.issue);
+  const drift = choices.some(({ current }, i) => !current || current.name !== members[i].templateName || current.role !== members[i].role)
     || effects.some(e => e.type === "preset" && !presets.data?.some(p => p.id === e.presetId && p.revision === e.revision));
 
   async function submit() {
     setError("");
-    if (disabled || stale || loading || drift) return;
+    if (disabled || stale || loading || drift || invalidPolicy) return;
     if (!options.length || options.length > 100) return setError("Choose between 1 and 100 members.");
     const issue = validateEffects(effects, options, presets.data ?? []);
     if (issue) return setError(issue);
@@ -238,7 +251,11 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
         if (!Object.keys(patch).length) return setError("No changes to save.");
         await save({ action: "edit", campaignId: row.campaignId, id: row.id, input: { revision: row.revision, patch } });
       }
-    } catch { /* The mutation exposes the server error without resetting the form. */ }
+    } catch {
+      // A source may have changed while this draft was open.
+      void prep.refetch();
+      void presets.refetch();
+    }
   }
   return <form onSubmit={event => { event.preventDefault(); void submit(); }}>
     <fieldset className={styles.stack} disabled={disabled || board?.disabled}>
@@ -255,7 +272,7 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
         {row && <small>#{row.id} · revision {row.revision}</small>}
       </div>
       {mode === "save" && <>
-        <p>Save placement, groups and labels. Only entered initiative is optional. Live effects and damage stay behind.</p>
+        <p>Save placement, groups and labels. Include entered initiative if needed. Live effects and damage stay behind.</p>
         {!selection.length && <p>Add members before saving a composition.</p>}
         {selection.map(({ instanceId, label }, i) => <label key={instanceId}>
           <input type="checkbox" disabled={kind === "template"} checked={kind === "template" || selected.includes(instanceId)}
@@ -268,15 +285,15 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
       {(prep.error || presets.error) && <p role="alert">Could not check references.
         <Button onClick={() => { void prep.refetch(); void presets.refetch(); }}>Retry</Button></p>}
       {members.map((m, i) => {
-        const current = prep.data?.find(t => t.templateId === m.templateId);
-        const group = groups.find(g => g.key === m.groupKey);
+        const { current, group, canRollHp, canRollTurn, issue } = choices[i];
         const change = (patch: Partial<CompositionMember>) => setMembers(members.map(item => item === m ? { ...item, ...patch } : item));
         return <div key={m.key} className={styles.card}>
           <strong>{i + 1} · {m.templateName} ({m.role}) {group && "· " + group.name + (group.rollerKey === m.key ? " · roller" : "")}</strong>
           {!loading && (!current ? <p role="alert">Template unavailable.</p>
             : (current.role !== m.role || current.name !== m.templateName) && <p>Now {current.name} ({current.role}){" "}
-              {!readonly && <Button onClick={() => change({ templateName: current.name, role: current.role })}>Accept current template</Button>}
+              {!readonly && <Button onClick={() => change({ templateName: current.name, role: current.role, hp: current.role === "pc" ? undefined : m.hp })}>Accept current template</Button>}
             </p>)}
+          {!loading && issue && <p role="alert">{issue}</p>}
           {readonly ? <span>{m.displayName || "Automatic name"} {m.privateLabel} · {m.affiliation ?? "enemy"}
             {" · "}{m.inReserve ? "Reserve" : "Active"}{m.hidden && " · Hidden"} · HP {m.role === "pc" ? "carry" : m.hp ?? "average"}
             {" · Initiative "}{group?.initiative ?? m.initiative ?? "unset"}</span>
@@ -290,10 +307,10 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
                   {group ? "Reserve group" : "Reserve"}</label>
               </div>
               <div className={styles.row}>
-                {m.role !== "pc" && <Policy label="HP" value={m.hp} change={hp => change({ hp })} />}
-                {group ? group.rollerKey === m.key && <Policy label="Group initiative" value={group.initiative}
+                {m.role !== "pc" && <Policy rollable={!!canRollHp} label="HP" value={m.hp} change={hp => change({ hp })} />}
+                {group ? group.rollerKey === m.key && <Policy rollable={canRollTurn} label="Group initiative" value={group.initiative}
                   change={value => setGroups(groups.map(g => g === group ? { ...g, initiative: value } : g))} />
-                  : <Policy label="Initiative" value={m.initiative} change={value => change({ initiative: value })} />}
+                  : <Policy rollable={canRollTurn} label="Initiative" value={m.initiative} change={value => change({ initiative: value })} />}
               </div>
             </>}
         </div>;
@@ -308,7 +325,7 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
       {stale && <Button onClick={() => setVersion(board?.encounter.version)}>Board changed · review current version</Button>}
       {drift && !loading && <p role="alert">Review changed references before continuing.</p>}
       {error && <p role="alert">{error}</p>}
-      <Button variant="primary" type="submit" disabled={!name.trim() || stale || drift || loading || !!prep.error || !!presets.error}>
+      <Button variant="primary" type="submit" disabled={!name.trim() || stale || drift || invalidPolicy || loading || !!prep.error || !!presets.error}>
         {mode === "use" ? board ? "Apply composition" : "Create and review setup"
           : mode === "duplicate" ? "Save duplicate" : fork ? "Save draft as a new copy" : "Save composition"}
       </Button>
@@ -316,14 +333,15 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
   </form>;
 }
 
-function Policy({ label, value, change }: {
+function Policy({ label, value, change, rollable }: {
+  rollable: boolean;
   label: string; value: CompositionMember["hp"]; change: (value: CompositionMember["initiative"]) => void;
 }) {
   const hp = label === "HP";
   return <>
     <label>{label}<select value={typeof value === "number" ? "fixed" : value === "roll" ? "roll" : ""}
       onChange={e => change(e.target.value === "fixed" ? hp ? 1 : 0 : e.target.value === "roll" ? "roll" : undefined)}>
-      <option value="">{hp ? "Average" : "Unset"}</option><option value="roll">Roll</option><option value="fixed">Fixed</option>
+      <option value="">{hp ? "Average" : "Unset"}</option><option value="roll" disabled={!rollable}>Roll</option><option value="fixed">Fixed</option>
     </select></label>
     {typeof value === "number" && <label>Fixed {label}<input type="number" required min={hp ? 1 : undefined}
       value={value} onChange={e => change(Number(e.target.value))} /></label>}
