@@ -26,7 +26,7 @@ export function EncounterNotes({ userId, campaignId, encounterId }: HistoryScope
       {conflict ? "Replace saved notes" : "Save notes"}
     </Button>
     {draft && <Button size="sm" disabled={busy} onClick={() => { edit(null); save.reset(); }}>Discard draft</Button>}
-    {save.isError && !conflict && <p role="alert">{save.error.message} Your draft is still here.</p>}
+    {save.isError && (!conflict || save.variables.revision !== save.variables.input.revision) && <p role="alert">{save.error.message} Your draft is still here.</p>}
     {save.isSuccess && !draft && <span role="status">Notes saved</span>}
   </>;
 }

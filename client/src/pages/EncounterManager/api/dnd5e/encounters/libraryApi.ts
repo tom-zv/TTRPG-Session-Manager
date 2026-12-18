@@ -107,10 +107,14 @@ export function useEncounterNotes(userId: number, campaignId: number, encounterI
     queryKey, queryFn: ({ signal }) => requestJson<EncounterNotes>(url, "Could not read notes.", { signal }),
     refetchOnMount: "always", retry: false, gcTime: 0,
   });
+  const { data: draft } = useQuery({
+    queryKey: draftKey, queryFn: skipToken, initialData: () => readDraft(key), gcTime: Infinity,
+  });
   // Controlled input must update synchronously. Query notifications can arrive after the next keystroke.
-  const [draft, setDraft] = useState(() => client.getQueryData<EncounterNotes | null>(draftKey) ?? readDraft(key));
+  const [, setEditVersion] = useState(0);
   function edit(next: EncounterNotes | null) {
-    setDraft(client.setQueryData<EncounterNotes | null>(draftKey, next) ?? null);
+    client.setQueryData(draftKey, next);
+    setEditVersion(version => version + 1);
     try {
       if (next) sessionStorage.setItem(key, JSON.stringify(next));
       else sessionStorage.removeItem(key);
@@ -120,7 +124,9 @@ export function useEncounterNotes(userId: number, campaignId: number, encounterI
     onMutate: () => beginNotesWrite(client, encounterId),
     mutationFn: ({ input, revision }: { input: EncounterNotes; revision: number }) => requestJson<EncounterNotes>(url, "Could not save notes.",
       { method: "PUT", body: JSON.stringify({ text: input.text, revision }) }),
-    onSuccess: (_result, { input }) => {
+    onSuccess: (result, { input }) => {
+      client.setQueryData<EncounterNotes>(queryKey, current =>
+        current && current.revision > result.revision ? current : result);
       // A remounted editor may already have a different draft.
       if (client.getQueryData(draftKey) === input) edit(null);
     },
