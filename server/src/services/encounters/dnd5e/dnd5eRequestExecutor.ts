@@ -12,7 +12,7 @@ import { isDeepStrictEqual } from "node:util";
 import { advanceTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { SqlExecutor } from "src/db.js";
-import type actionModel from "src/api/encounters/history/actionModel.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
 import { prepareReversal } from "./history/commitReversal.js";
@@ -290,8 +290,18 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const board = rosterState(this.state);
             const next = advanceTurn(board, turnRunId(this.state.id, run?.runId ?? null), token);
             if (!next || !isDeepStrictEqual(controllers, access.controllers) ||
+                (baseVersion !== undefined && (!Number.isSafeInteger(baseVersion) || baseVersion < 0 || baseVersion > board.version)) ||
                 (pendingIds.length && baseVersion !== board.version)) {
                 throw new Error("Turn changed. Refresh the encounter and try again.");
+            }
+            // Deployment can replace the scheduled successor without changing the
+            // acting slot's token. Unrelated intervening hits still permit advance.
+            if (run && this.transaction && baseVersion !== board.version) {
+                const intervening = await actionModel.listAfter(run, baseVersion ?? 0, this.transaction);
+                if (intervening.some(action => action.appliedEvents.some(event =>
+                    event.type === "rosterChange" && (event.values.type === "deploy" || event.values.type === "park")))) {
+                    throw new Error("Deployment changed. Refresh the encounter and try again.");
+                }
             }
             this.turn = { eligible: access.eligible, state: next.state,
                 effects: this.turnEffects(board, next, advancing.values) };

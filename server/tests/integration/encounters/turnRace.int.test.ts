@@ -156,3 +156,30 @@ test("A hidden member, a park and a restart each protect the shared turn from ol
   await gm.send(turnRequest(restarted, current, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
   expect((await stored()).currentRound).toBe(2);
 });
+
+test("An insertion invalidates a delayed advance even when both controllers and the acting slot survive", async () => {
+  const { gm, member, grant, roster, stored, history, run, player } = await sharedTurn();
+  await gm.send(roster({ type: "add", templateId: gm.state.entityStates[0].templateId, inReserve: true }));
+  const delayed = encounterRequest([await grant()], { encounterId: gm.state.id, baseVersion: gm.state.version });
+  const submit = () => emitWithAck(member.socket, "encounter:request", delayed);
+  await gm.send(roster({ type: "deploy", memberIds: [2], hidden: false, timing: "actNext" }));
+  const inserted = await stored();
+  expect(await submit()).toMatchObject({ success: false });
+  expect(await stored()).toEqual(inserted);
+  async function correctInsertion() {
+    const offer = (await history()).entries.find(e => e.version === inserted.version)?.correction;
+    if (!offer?.ok) throw new Error("Missing insertion correction");
+    await gm.send({ type: "history", values: offer.preview });
+  }
+  await correctInsertion();
+  expect(await submit()).toMatchObject({ success: false });
+  expect((await stored()).entityStates[2].inReserve).toBe(true);
+  await correctInsertion();
+  await member.waitForVersion(gm.state.version);
+  await member.send(await grant());
+  await gm.waitForVersion(member.state.version);
+  expect(gm.state.initiativeOrder[gm.state.currentTurn]).toBe(2);
+  await member.send(turnRequest(member.state, run, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
+  const wrapped = await stored();
+  expect([wrapped.currentRound, wrapped.initiativeOrder[wrapped.currentTurn]]).toEqual([2, 0]);
+});
