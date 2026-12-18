@@ -385,7 +385,9 @@ export function useLiveEncounterController({
     sendingTurn.current = true;
     setAdvancing(true);
     try {
-      const accepted = await actions.global.nextTurn({ token, controllers: turn.controllers, pendingIds, defer: pendingIds.length > 0 });
+      const accepted = await actions.effects.advance(turn.state.version, {
+        token, controllers: turn.controllers, pendingIds, defer: pendingIds.length > 0,
+      });
       if (!accepted) await rejoin();
     } finally {
       sendingTurn.current = false;

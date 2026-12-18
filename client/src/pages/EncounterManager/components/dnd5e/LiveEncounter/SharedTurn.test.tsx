@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
@@ -217,4 +217,36 @@ test("an Act next insert takes the last slot before round rollover", async () =>
   deliver(2, { type: "nextTurn", values: {} });
   await screen.findByText("Round 2");
   expect(screen.getByText("Next: Seren")).toBeVisible();
+});
+
+test.each(["dock", "shortcut"])("the %s rejects a turn rendered before an insertion and waits for a fresh advance", async input => {
+  const snapshot = fight();
+  const { user, queryClient } = board(snapshot);
+  const next = () => screen.getByRole("button", { name: /Next Turn/ });
+  await screen.findByText("Next: Seren");
+  await waitFor(() => expect(next()).toBeEnabled());
+  const joins = socket().emitsOf("encounter:join").length;
+  act(() => {
+    // The socket updates the cache synchronously, before React renders the new successor.
+    deliver(1, { type: "rosterChange", values: { type: "deploy", memberIds: [5], hidden: false, timing: "actNext" } });
+    const cached = queryClient.getQueryData<{ encounterState: typeof snapshot }>(ENCOUNTER_KEYS.state(7))!;
+    expect(cached.encounterState.version).toBe(1);
+    Object.assign(snapshot, structuredClone(cached.encounterState));
+    expect(screen.getByText("Next: Seren")).toBeVisible();
+    if (input === "dock") fireEvent.click(next());
+    else fireEvent.keyDown(document.body, { key: "t", code: "KeyT" });
+  });
+  expect(request()).toBeUndefined();
+  await waitFor(() => expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1));
+  await screen.findByText(/Next: Lookout 5/);
+  await waitFor(() => expect(next()).toBeEnabled());
+  expect(request()).toBeUndefined();
+  if (input === "dock") await user.click(next());
+  else await user.keyboard("t");
+  expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ type: "advanceTurn", values: {
+    token: { runId: "fight", slotId: "group:1", turnGeneration: 10 },
+  } }] });
+  deliver(2, { type: "nextTurn", values: {} });
+  await screen.findByText(/Current turn: Lookout 5/);
+  expect(socket().emitsOf("encounter:request")).toHaveLength(1);
 });
