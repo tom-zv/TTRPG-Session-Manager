@@ -1,12 +1,12 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { http } from "msw";
+import { http, HttpResponse } from "msw";
 import { describe, expect, test, vi } from "vitest";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders } from "src/test/render.js";
+import { renderWithProviders, testUser } from "src/test/render.js";
 import EncounterListView from "./EncounterListView.js";
 
 const campaign: CampaignDTO = { id: 11, name: "Ashes", description: "", driveUrl: null, archived: false };
@@ -79,4 +79,41 @@ describe("deleting an encounter", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(deleted).toEqual([]);
   });
+});
+
+test("a lost creation response offers refreshed IDs even for identically named encounters and never creates on resume", async () => {
+  const user = userEvent.setup();
+  const onOpen = vi.fn();
+  const creates: unknown[] = [];
+  server.use(
+    http.get("/api/dnd5e/encounters/library", () => json([{ id: 42, name: "Patrol", kind: "template", campaignId: 11,
+      revision: 3, changed: false, members: [{ key: "a", templateId: 9, templateName: "Scout", role: "creature" }] }])),
+    http.get("/api/dnd5e/encounters/prep", () => json({ templates: [{ templateId: 9, name: "Scout", role: "creature" }] })),
+    http.get("/api/dnd5e/effects", () => json([])),
+    http.post("/api/dnd5e/encounters", async ({ request }) => {
+      creates.push(await request.json());
+      return HttpResponse.error();
+    }),
+    http.get("/api/dnd5e/encounters/summaries", ({ request }) =>
+      json({ encounters: new URL(request.url).searchParams.get("campaignId") === "11"
+        ? [301, 302].map(id => ({ ...ambush, name: "Patrol", id })) : [] })),
+  );
+  const view = () => <EncounterListView system="dnd5e" campaign={campaign} setSystem={vi.fn()} onOpen={onOpen}
+    userId={91} encounterSummaries={[]} isGm showStats={false} />;
+  const { rerender } = renderWithProviders(view(), { user: testUser({ id: 91 }) });
+  await user.click(screen.getByRole("button", { name: "Encounter library" }));
+  await user.click(await screen.findByRole("button", { name: "Create encounter" }));
+  const create = await screen.findByRole("button", { name: "Create and review setup" });
+  await waitFor(() => expect(create).toBeEnabled());
+  await user.click(create);
+  await screen.findByRole("button", { name: /Check #301/ });
+  expect(onOpen).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: /Check #302/ }));
+  expect(onOpen).toHaveBeenCalledWith(302);
+  rerender(<></>);
+  rerender(view());
+  await user.click(screen.getByRole("button", { name: "Resume creation" }));
+  await user.click(await screen.findByRole("button", { name: "Rejoin encounter #302" }));
+  expect(onOpen.mock.calls).toEqual([[302], [302]]);
+  expect(creates).toEqual([{ campaignId: 11, data: expect.objectContaining({ name: "Patrol" }) }]);
 });

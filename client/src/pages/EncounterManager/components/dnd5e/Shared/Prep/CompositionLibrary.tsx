@@ -41,7 +41,7 @@ export function BoardLibrary(props: Board) {
     if (!resume || busy || failed || props.disabled || !untouched) return;
     setBusy(true);
     try {
-      if (await props.prep.applyComposition(0, resume)) {
+      if (await props.prep.applyComposition(0, { id: resume.id, revision: resume.revision })) {
         remember(null);
         setOpen(false);
         void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.summaries() });
@@ -92,7 +92,7 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
   }
   const selected = editor && "row" in editor ? editor.row : undefined;
   const current = list.data?.find(row => row.id === selected?.id);
-  const stale = selected && (!current || current.revision !== selected.revision || current.changed !== selected.changed);
+  const stale = !!selected && (!current || current.revision !== selected.revision || current.changed !== selected.changed);
 
   async function apply(row: EncounterComposition, name: string, version?: number) {
     setBusy(true);
@@ -101,7 +101,7 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
       if (refreshed.isError || !refreshed.data?.some(r => r.id === row.id && r.revision === row.revision && !r.changed)) {
         setNotice("Unavailable or changed. Review the current library before use.");
       } else if (create) await create(row, name);
-      else if (board && version !== undefined && await board.prep.applyComposition(version, row)) {
+      else if (board && version !== undefined && await board.prep.applyComposition(version, { id: row.id, revision: row.revision })) {
         void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.summaries() });
         close();
         board.afterApply?.();
@@ -134,7 +134,8 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
         {stale && !list.isFetching && <p role="alert">{current
           ? "This entry changed. Current revision " + current.revision + ". Review it before continuing."
           : "This entry is no longer available."}</p>}
-        <EditorForm {...{ campaignId, userId, editor, board, apply }} disabled={locked || list.isFetching || !!list.error || !!stale}
+        <EditorForm {...{ campaignId, userId, editor, board, apply }} disabled={locked || list.isFetching || !!list.error || (stale && (!current || editor.mode !== "edit"))}
+          fork={stale && !!current && editor.mode === "edit"}
           save={async command => {
             const saved = await write.mutateAsync(command);
             if (saved) {
@@ -173,6 +174,7 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
 
 type Member = { key: string; label: string };
 interface EditorProps extends Scope {
+  fork: boolean;
   editor: Editor;
   board?: Board;
   disabled: boolean;
@@ -180,7 +182,7 @@ interface EditorProps extends Scope {
   save: (command: Parameters<ReturnType<typeof useLibraryWrite>["mutate"]>[0]) => Promise<void>;
 }
 
-function EditorForm({ campaignId, userId, editor, board, disabled, save, apply }: EditorProps) {
+function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, apply }: EditorProps) {
   const { mode } = editor;
   const row = "row" in editor ? editor.row : undefined;
   const [name, setName] = useState((row?.name ?? board?.encounter.name ?? "") + (mode === "duplicate" ? " copy" : ""));
@@ -223,10 +225,17 @@ function EditorForm({ campaignId, userId, editor, board, disabled, save, apply }
           members: chosen.map(({ key, instanceId }) => ({ key, instanceId })),
         } } });
       if (mode === "edit" && row) {
-        const patch: Partial<CompositionDefinition> = { name: name.trim() };
+        if (fork) {
+          await save({ action: "create", campaignId: row.campaignId,
+            input: { kind: row.kind, name: name.trim(), tags: row.tags, members, groups, effects } });
+          return;
+        }
+        const patch: Partial<CompositionDefinition> = {};
+        if (name.trim() !== row.name) patch.name = name.trim();
         if (members !== row.members) patch.members = members;
         if (groups !== row.groups && (row.groups || groups.length)) patch.groups = groups;
         if (effects !== row.effects && (row.effects || effects.length)) patch.effects = effects;
+        if (!Object.keys(patch).length) return setError("No changes to save.");
         await save({ action: "edit", campaignId: row.campaignId, id: row.id, input: { revision: row.revision, patch } });
       }
     } catch { /* The mutation exposes the server error without resetting the form. */ }
@@ -301,7 +310,7 @@ function EditorForm({ campaignId, userId, editor, board, disabled, save, apply }
       {error && <p role="alert">{error}</p>}
       <Button variant="primary" type="submit" disabled={!name.trim() || stale || drift || loading || !!prep.error || !!presets.error}>
         {mode === "use" ? board ? "Apply composition" : "Create and review setup"
-          : mode === "duplicate" ? "Save duplicate" : "Save composition"}
+          : mode === "duplicate" ? "Save duplicate" : fork ? "Save draft as a new copy" : "Save composition"}
       </Button>
     </fieldset>
   </form>;

@@ -1,0 +1,167 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { beforeEach, expect, test, vi } from "vitest";
+import type { EncounterComposition } from "shared/DTO/encounterLibrary.js";
+import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders } from "src/test/render.js";
+import { BoardLibrary, CompositionLibrary } from "./CompositionLibrary.js";
+
+const api = "/api/dnd5e/encounters/library";
+const board: DnD5eEncounter = {
+  ...state(2), phase: "setup", version: 7, campaignId: 1, name: "Ford", description: "", status: "planned",
+  location: "", difficulty: "medium", createdAt: "",
+  entities: ["Scout", "Guard"].map((name, instanceId) => ({
+    ...entity({ instanceId, templateId: 10 + instanceId, inReserve: true, initiative: 0, currentHp: 2 }),
+    name, role: "creature", controllerUserIds: [], controllerRevision: 1,
+    createdAt: "", source: "homebrew", imported: false, locallyEdited: false, ac: 15, hp: 10,
+    speeds: { walk: 30 }, size: "medium", alignment: "neutral",
+    abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+  })),
+};
+const row: EncounterComposition = {
+  id: 5, campaignId: 1, name: "Patrol", kind: "squad", revision: 4, changed: false,
+  members: [{ key: "a", templateId: 10, role: "creature", templateName: "Scout", initiative: 0 }],
+};
+const button = (name: string | RegExp) => screen.findByRole("button", { name });
+const props = { campaignId: 1, userId: 22, disabled: false, prep: { applyComposition: vi.fn(async () => false) } };
+
+beforeEach(() => {
+  sessionStorage.clear();
+  props.prep.applyComposition.mockClear();
+  server.use(
+    http.get(api, () => json([row])),
+    http.get("/api/dnd5e/encounters/prep", () => json({ templates: board.entities })),
+    http.get("/api/dnd5e/effects", () => json([])),
+  );
+});
+
+test("a squad saves only selected IDs at the reviewed version, with optional initiative and authored local effect targets", async () => {
+  const user = userEvent.setup();
+  const posts: unknown[] = [];
+  server.use(http.post(api, async ({ request }) => {
+    posts.push([new URL(request.url).search, await request.json()]);
+    return json(row);
+  }));
+  const view = (version: number) => <BoardLibrary {...props} encounter={{ ...board, version }} />;
+  const { rerender } = renderWithProviders(view(7));
+  await user.click(await button("Encounter library"));
+  await user.click(await button("Save from roster"));
+  await user.selectOptions(screen.getByLabelText("Save as"), "Squad");
+  await user.selectOptions(screen.getByLabelText("Destination"), "Global");
+  await user.click(screen.getByLabelText(/Guard/));
+  await user.click(screen.getByLabelText("Include entered initiative"));
+  await user.click(await button("Add starting effect"));
+  await user.type(screen.getByLabelText("Effect name"), "Fog");
+  await user.click(screen.getAllByLabelText(/Guard/)[1]);
+  rerender(view(8));
+  expect(await button("Save composition")).toBeDisabled();
+  await user.click(await button(/review current version/));
+  await user.click(await button("Save composition"));
+  await screen.findByText(/Saved Patrol/);
+  expect(posts).toEqual([["", { name: "Ford", kind: "squad",
+    selection: { encounterId: 12, expectedVersion: 8, includeInitiative: true, members: [{ instanceId: 1, key: "m1" }] },
+    effects: [{ type: "manual", name: "Fog", source: "manual", targets: [{ key: "m1" }] }],
+  }]]);
+});
+
+test("a renamed source requires review and a concurrent edit keeps the losing draft and explicit zero", async () => {
+  const user = userEvent.setup();
+  const writes: unknown[] = [];
+  server.use(http.get(api, () => json([{ ...row, revision: writes.length ? 5 : 4, changed: true, members: [{ ...row.members[0], templateName: "Old" }] }])),
+    http.post(api, async ({ request }) => {
+      writes.push(await request.json());
+      return json({ ...row, id: 6, name: "Patrol draft" });
+    }),
+    http.put(api + "/5", async ({ request }) => {
+      writes.push(await request.json());
+      return json({ message: "Composition changed.", revision: 5 }, 409);
+    }));
+  renderWithProviders(<CompositionLibrary {...props} close={vi.fn()} />);
+  expect(await button("Create encounter")).toBeDisabled();
+  await user.click(await button("Review references"));
+  await user.type(screen.getByLabelText("Composition name"), " draft");
+  expect(await button("Save composition")).toBeDisabled();
+  await user.click(await button("Accept current template"));
+  await user.click(await button("Save composition"));
+  expect(await screen.findByText(/Conflict.*revision 5/)).toBeInTheDocument();
+  expect(screen.getByLabelText("Composition name")).toHaveValue("Patrol draft");
+  await user.click(await button("Save draft as a new copy"));
+  await screen.findByText(/Saved Patrol draft/);
+  expect(writes).toEqual([{ revision: 4, patch: { name: "Patrol draft", members: row.members } },
+    { name: "Patrol draft", kind: "squad", members: row.members, groups: [], effects: [] }]);
+});
+
+test("target overrides clear inherited suppression and concentration but cannot replace a shared source clock", async () => {
+  const user = userEvent.setup();
+  const writes: unknown[] = [];
+  const effect = { type: "manual", name: "Fog", source: "manual", targets: [{ key: "a" }], overrides: {
+    conditions: [{ name: "blinded" }], suppress: ["blinded"], concentration: true,
+    duration: { kind: "nextTurn", anchor: "source", boundary: "end" },
+  } };
+  server.use(http.get(api, () => json([{ ...row, effects: [effect] }])),
+    http.put(api + "/5", async ({ request }) => { writes.push(await request.json()); return json(row); }));
+  renderWithProviders(<CompositionLibrary {...props} close={vi.fn()} />);
+  await user.click(await button("Edit"));
+  await user.click(screen.getByText(/Tracking for/));
+  const target = within(screen.getByText(/Tracking for/).parentElement!);
+  await user.selectOptions(target.getByLabelText("Duration"), "Manual");
+  await user.selectOptions(target.getByLabelText("Concentration"), "Off");
+  await user.click(target.getByLabelText(/Override conditions/));
+  await user.click(target.getByRole("button", { name: "Remove blinded" }));
+  await user.click(await button("Save composition"));
+  await screen.findByText(/source clock/);
+  expect(writes).toEqual([]);
+  await user.click(screen.getByText("Shared tracking"));
+  await user.selectOptions(screen.getAllByLabelText("Duration")[0], "Manual");
+  await user.click(await button("Save composition"));
+  await waitFor(() => expect(writes).toEqual([{ revision: 4, patch: { effects: [{
+    ...effect, overrides: { ...effect.overrides, duration: { kind: "manual" } },
+    targets: [{ key: "a", overrides: { duration: { kind: "manual" }, concentration: false, conditions: [], suppress: [] } }],
+  }] } }]));
+});
+
+test("after an interrupted application a fresh join can retry only the reviewed revision on a still empty board", async () => {
+  const user = userEvent.setup();
+  sessionStorage.setItem("pendingComposition.22.1", JSON.stringify({ id: 5, revision: 4, encounterId: 12 }));
+  const view = (version: number) => <BoardLibrary {...props} encounter={{ ...board, version, entities: [] }} />;
+  const first = renderWithProviders(view(0));
+  await user.click(await button("Apply to empty encounter"));
+  await screen.findByText(/rejoin this encounter/);
+  expect(screen.queryByRole("button", { name: "Apply to empty encounter" })).toBeNull();
+  first.unmount();
+  const second = renderWithProviders(view(0));
+  await user.click(await button("Apply to empty encounter"));
+  await screen.findByText(/rejoin this encounter/);
+  second.unmount();
+  renderWithProviders(view(1));
+  expect(await screen.findByText(/Nothing will be applied again/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Apply to empty encounter" })).toBeNull();
+  expect(props.prep.applyComposition.mock.calls).toEqual(Array(2).fill([0, expect.objectContaining({ id: 5, revision: 4 })]));
+});
+
+test("an application checks the current scope and revision again, then sends just the reviewed identity and opening version", async () => {
+  const user = userEvent.setup();
+  let current = row;
+  server.use(http.get(api, ({ request }) => json(new URL(request.url).searchParams.get("campaignId") === "1" ? [current] : [])));
+  renderWithProviders(<BoardLibrary {...props} encounter={board} />);
+  await user.click(await button("Encounter library"));
+  await user.selectOptions(screen.getByLabelText("Browse"), "Global only");
+  await screen.findByText(/No saved compositions/);
+  await user.selectOptions(screen.getByLabelText("Browse"), "Campaign and global");
+  await user.click(await button("Add to board"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply composition" })).toBeEnabled());
+  current = { ...row, revision: 5 };
+  await user.click(await button("Apply composition"));
+  await screen.findByText(/Current revision 5/);
+  expect(props.prep.applyComposition).not.toHaveBeenCalled();
+  await user.click(await button("Back to library"));
+  await user.click(await button("Add to board"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply composition" })).toBeEnabled());
+  await user.click(await button("Apply composition"));
+  await screen.findByText(/Application unconfirmed/);
+  expect(props.prep.applyComposition.mock.calls).toEqual([[7, { id: 5, revision: 5 }]]);
+});

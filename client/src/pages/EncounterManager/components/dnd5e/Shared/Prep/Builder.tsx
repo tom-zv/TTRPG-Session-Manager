@@ -93,11 +93,10 @@ export function Builder({ prep, campaignId, userId, encounter, add, close, disab
     close();
   }
 
-  if (error) return <p role="alert">{error.message}</p>;
-  if (!data || isFetching) return <p>Loading templates…</p>;
   return <>
     {prep && <BoardLibrary campaignId={campaignId} userId={userId} encounter={encounter} prep={prep}
       disabled={disabled || busy} afterApply={close} />}
+    {error ? <p role="alert">{error.message}</p> : !data || isFetching ? <p>Loading templates…</p> :
     <form onSubmit={event => { event.preventDefault(); void submit(); }}>
     <fieldset className={styles.builder} disabled={busy || disabled}>
       <EntityPicker templates={data} recent={recent} onSelect={template => setLines([...lines, {
@@ -186,6 +185,6 @@ export function Builder({ prep, campaignId, userId, encounter, add, close, disab
         </div>
       </div>
     </fieldset>
-    </form>
+    </form>}
   </>;
 }

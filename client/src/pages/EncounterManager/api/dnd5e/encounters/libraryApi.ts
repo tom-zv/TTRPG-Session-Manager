@@ -1,5 +1,5 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CompositionDuplicate, CompositionEdit, EncounterComposition } from "shared/DTO/encounterLibrary.js";
+import type { CompositionDefinition, CompositionDuplicate, CompositionEdit, EncounterComposition } from "shared/DTO/encounterLibrary.js";
 import type { SaveRosterSelection } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { overlappingWrites } from "src/api/query/overlappingWrites.js";
 import { inCampaign, readFailure, requestJson } from "src/api/request.js";
@@ -17,7 +17,7 @@ export function useLibrary(userId: number, campaignId: number | null) {
 }
 
 type Write = { campaignId: number | null } & (
-  | { action: "create"; input: SaveRosterSelection }
+  | { action: "create"; input: SaveRosterSelection | CompositionDefinition }
   | { action: "edit"; id: number; input: CompositionEdit }
   | { action: "duplicate"; id: number; input: CompositionDuplicate }
   | { action: "delete"; id: number; input: Pick<EncounterComposition, "revision"> }
