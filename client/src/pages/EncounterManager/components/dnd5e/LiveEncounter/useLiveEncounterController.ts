@@ -16,7 +16,8 @@ import {
   turnRunId,
 } from "shared/domain/encounters/dnd5e/view.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { nextActorId } from "shared/domain/encounters/dnd5e/initiative.js";
+import { turnSlots, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
 import { useLiveEncounter } from "src/pages/EncounterManager/hooks/useLiveEncounter.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
@@ -47,6 +48,9 @@ export type LiveEncounterProps = {
    */
   playerBoard?: { details: DnD5eEncounterDetails; history?: boolean };
 };
+
+// Player copies already carry their public ordinals from encounter composition.
+const memberName = (entity: DnD5eEntity) => entity.privateLabel || entity.displayName || entity.name;
 
 export function useLiveEncounterController({
   system,
@@ -93,12 +97,12 @@ export function useLiveEncounterController({
   const allEntities = encounter?.entities;
   // Initiative of one entity. Its HP editors also require exact HP visibility.
   const canControlEntity = useCallback(
-    (entity: DnD5eEntity) => isWritable && mayRunEntity(acting, entity),
+    (entity: DnD5eEntity) => isWritable && !entity.inReserve && mayRunEntity(acting, entity),
     [isWritable, acting]
   );
   // Damage and healing: the GM, or during the fight any player with a combatant in play.
   const canAdjustHpOf = useCallback(
-    (entity: DnD5eEntity) => isWritable && mayAdjustHp(acting, allEntities ?? [], entity),
+    (entity: DnD5eEntity) => isWritable && !entity.inReserve && mayAdjustHp(acting, allEntities ?? [], entity),
     [isWritable, acting, allEntities]
   );
   // A player who may not deal damage (an observer, or outside the fight) gets no HP controls at all.
@@ -107,16 +111,13 @@ export function useLiveEncounterController({
   const [addHidden, setAddHidden] = useState(false);
   // Everything below draws from this list, so a hidden entity never reaches a player's screen.
   const visibleEntities = useMemo(
-    () => encounter?.entities.filter((entity) => isVisibleTo(viewer, entity)) ?? [],
+    () => encounter?.entities.filter((entity) => !entity.inReserve && isVisibleTo(viewer, entity)) ?? [],
     [encounter?.entities, viewer]
   );
 
   const [userSelectedEntityId, setUserSelectedEntityId] = useState<number | undefined>();
   const [isPinned, setIsPinned] = useState(false);
-  // Tracks the round+turn at which the user last clicked a row.
-  // The peek expires when either value changes, so wrap-around to the same
-  // turn index in a later round does not falsely reactivate the peek.
-  const [peekAt, setPeekAt] = useState<{ round: number; turn: number } | undefined>();
+  const [peekAt, setPeekAt] = useState<string>();
   const [confirmingReset, setConfirmingReset] = useState(false);
 
   const orderedEntities = useOrderedEntities(
@@ -133,25 +134,47 @@ export function useLiveEncounterController({
     [orderedEntities, graveEntities]
   );
 
-  // Nobody holds the turn before combat starts or after it ends.
-  const activeEntity = isRunning
-    ? encounter?.entities.find((entity) => entity.instanceId === encounter.initiativeOrder[encounter.currentTurn])
-    : undefined;
-  const currentTurnIndex = encounter?.currentTurn;
-  const currentRound = encounter?.currentRound;
-  const sourceScope = `${encounterId}:${currentUser?.id}:${phase}:${currentRound}:${currentTurnIndex}:${activeEntity?.instanceId}`;
+  // Resolve both occurrences before filtering. A hidden representative can share
+  // its slot with visible members, and the scheduled successor can be an insert.
+  const board = useMemo(() => isRunning && encounter
+    ? rosterState({ ...encounter, entityStates: encounter.entities }) : undefined, [isRunning, encounter]);
+  const { active, next } = useMemo(() => {
+    if (!board) return {};
+    const slots = turnSlots(board);
+    const visible = new Map(orderedEntities.map(entity => [entity.instanceId, entity]));
+    const describe = (id: number | undefined) => {
+      if (id === undefined) return;
+      const slot = slots.find(candidate => candidate.memberIds.includes(id));
+      if (!slot) return;
+      const members = slot.memberIds.flatMap(memberId => visible.get(memberId) ?? []);
+      const group = isGm && board.roster.groups.find(candidate => `group:${candidate.id}` === slot.id);
+      const label = group ? group.name : members.map(memberName).join(", ") || "Hidden combatant";
+      return { slot, members, label };
+    };
+    return { active: describe(board.initiativeOrder[board.currentTurn]), next: describe(nextActorId(board)) };
+  }, [board, orderedEntities, isGm]);
+  const activeEntity = active?.members[0];
+  const activeTurnIndex = activeEntity && encounter ? encounter.initiativeOrder.indexOf(activeEntity.instanceId) : undefined;
+  const sourceScope = `${encounterId}:${currentUser?.id}:${phase}:${board?.currentRound}:${board?.turnGeneration}:${active?.slot.id}`;
   const [sourceOverride, setSourceOverride] = useState<{ scope: string; key: string }>();
   const sourceCombatants = orderedEntities.filter((entity) => canMutate || (isInPlay(entity) && acting.controls(entity)));
-  const autoCombatant = sourceCombatants.find((entity) => entity.instanceId === activeEntity?.instanceId)
-    ?? (isGm ? undefined : sourceCombatants[0]);
+  // The representative, roller, inspector and inline target have no claim to credit.
+  const eligible = new Set(sourceCombatants.map(entity => entity.instanceId));
+  const activeSources = active?.members.filter(entity => eligible.has(entity.instanceId)) ?? [];
+  // Preserve the player's off-turn default unless it would pick between group members.
+  const fallback = !isGm && !activeSources.length ? sourceCombatants[0] : undefined;
+  const fallbackGroup = fallback && board?.roster.groups.find(group => group.memberIds.includes(fallback.instanceId));
+  const ambiguous = activeSources.length > 1 ||
+    (fallbackGroup && fallbackGroup.memberIds.some(id => id !== fallback.instanceId && eligible.has(id)));
+  const autoCombatant = ambiguous ? undefined : activeSources[0] ?? fallback;
   const autoSource: CombatEventSource = autoCombatant
     ? { kind: "combatant", instanceId: autoCombatant.instanceId }
     : { kind: "unknown" };
   const sourceOptions: SourceOption[] = [
-    { key: "auto", label: isGm ? "Current Turn (Auto)" : "Automatic", source: autoSource },
+    { key: "auto", label: ambiguous ? "Automatic (no credit)" : isGm ? "Current Turn (Auto)" : "Automatic", source: autoSource },
     ...sourceCombatants.map((entity): SourceOption => ({
       key: String(entity.instanceId),
-      label: entity.displayName ?? entity.name,
+      label: memberName(entity),
       source: { kind: "combatant", instanceId: entity.instanceId },
     })),
     ...(canMutate ? [
@@ -167,7 +190,7 @@ export function useLiveEncounterController({
   const actionSource = selectedSource?.source ?? autoSource;
   const actingAs = sourceKey === "auto"
     ? autoCombatant
-      ? `${autoCombatant.displayName ?? autoCombatant.name}${autoCombatant === activeEntity ? " (Turn)" : ""}`
+      ? `${memberName(autoCombatant)}${activeSources.includes(autoCombatant) ? " (Turn)" : ""}`
       : "Unattributed"
     : selectedSource?.label;
 
@@ -262,13 +285,8 @@ export function useLiveEncounterController({
   }
   const openStats = () => setStatsEncounterId(encounterId);
 
-  // Peek is valid only for the exact round+turn at which the user clicked.
-  // Using both values ensures wrap-around (same turn index, later round) doesn't
-  // falsely reactivate a stale peek.
-  const isPeekValid =
-    peekAt !== undefined &&
-    peekAt.round === currentRound &&
-    peekAt.turn === currentTurnIndex;
+  // An index can move during one turn or repeat after an undo.
+  const isPeekValid = peekAt === sourceScope;
   const pinnedEntityStillActive = selectableEntities.some((entity) => entity.instanceId === userSelectedEntityId);
   const effectiveIsPinned = isPinned && pinnedEntityStillActive;
   // Clear a lost selection before committing the render, so a later restoration
@@ -285,29 +303,21 @@ export function useLiveEncounterController({
   const selectedEntityId = useEntitySelection(
     selectableEntities,
     effectiveUserSelectedId,
-    activeEntity?.instanceId
+    active ? activeEntity?.instanceId ?? null : undefined
   );
 
   const selectedEntity = selectableEntities.find((entity) => entity.instanceId === selectedEntityId);
   const sideCardSheetable = isGm && selectedEntity !== undefined && quickSheet.openable.includes(selectedEntity);
-  const activeEntityName = !activeEntity
-    ? "No active entity"
-    : isVisibleTo(viewer, activeEntity)
-      ? activeEntity.displayName ?? activeEntity.name
-      : "Hidden combatant";
+  const activeEntityName = active?.label ?? "No active entity";
   const selectedEntityIsRedacted = selectedEntity !== undefined && hpDisplayForEntity(selectedEntity) !== "exact";
 
   const handleSelectEntity = useCallback((entityId: number) => {
     setUserSelectedEntityId(entityId);
     if (!effectiveIsPinned) {
       setIsPinned(false);
-      // Record the current round+turn so the peek expires when either changes.
-      if (currentTurnIndex !== undefined && currentRound !== undefined) {
-        setPeekAt({ round: currentRound, turn: currentTurnIndex });
-      }
+      setPeekAt(sourceScope);
     }
-    // If already pinned, clicking another row just moves the pin target.
-  }, [effectiveIsPinned, currentTurnIndex, currentRound]);
+  }, [effectiveIsPinned, sourceScope]);
 
   const handleTogglePin = useCallback(() => {
     if (!effectiveIsPinned) {
@@ -323,12 +333,11 @@ export function useLiveEncounterController({
     }
   }, [effectiveIsPinned, selectedEntityId]);
   const turn = useMemo(() => {
-    if (!isWritable || !encounter || encounter.phase !== "running") return null;
-    const state = rosterState({ ...encounter, entityStates: encounter.entities });
+    if (!isWritable || !encounter || !board) return null;
     const profiles = new Map(encounter.entities.map(entity => [entity.templateId, entity]));
-    const access = turnAccess(state, viewer, id => profiles.get(id));
-    return access?.eligible ? { state, controllers: access.controllers } : null;
-  }, [encounter, isWritable, viewer]);
+    const access = turnAccess(board, viewer, id => profiles.get(id));
+    return access?.eligible ? { state: board, controllers: access.controllers } : null;
+  }, [board, encounter, isWritable, viewer]);
   const canEndTurn = canMutate || !!turn;
   const history = useHistory({ userId: viewer.userId ?? 0, campaignId, encounterId }, !!turn && viewer.userId !== undefined);
   const run = history.first;
@@ -341,7 +350,7 @@ export function useLiveEncounterController({
     if (event.type !== "moveToGrave" && event.type !== "restoreFromGrave") return [];
     const entity = visibleEntities.find((candidate) => candidate.instanceId === event.values.targetId);
     if (!entity) return [];
-    const name = entity.displayName ?? entity.name;
+    const name = memberName(entity);
     return [`${name} ${event.type === "moveToGrave" ? "moved to the grave" : "returned to initiative"}.`];
   }).join(" ");
 
@@ -553,7 +562,7 @@ export function useLiveEncounterController({
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
     isBootstrapping, hasDataError, lifecycleError, commandError,
     isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    visibleEntities, orderedEntities, graveEntities, activeEntity, activeEntityName, deathAnnouncement,
+    visibleEntities, orderedEntities, graveEntities, activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, deathAnnouncement,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
     handleSelectEntity, handleTogglePin, canEndTurn, nextTurnDisabled, handleNextTurn,
     retryTurn: history.failed && turn ? history.retry : undefined,

@@ -27,14 +27,14 @@ export type QuickSheetEligibility = {
  * Which PC instances this viewer may open in the quick sheet on this board (surfaces U7).
  *
  * A player opens the visible PCs they control whose template is in their authorized My Characters
- * list; a GM opens every visible PC. Duplicate copies of one PC are separate instances that open the
+ * list; a GM opens every non-reserve PC. Duplicate copies of one PC are separate instances that open the
  * same durable sheet by template ID. Nothing here reads the private sheet.
  */
 export function quickSheetEligibility({
   viewer, isGm, visibleEntities, actionSource, authorizedTemplateIds, isHistory,
 }: QuickSheetEligibilityInput): QuickSheetEligibility {
   if (isHistory) return { openable: [], defaultInstanceId: undefined };
-  const pcs = visibleEntities.filter(entity => entity.role === "pc");
+  const pcs = visibleEntities.filter(entity => entity.role === "pc" && !entity.inReserve);
   const openable = isGm
     ? pcs
     : pcs.filter(entity => controlsEntity(viewer, entity) && (authorizedTemplateIds?.has(entity.templateId) ?? false));
