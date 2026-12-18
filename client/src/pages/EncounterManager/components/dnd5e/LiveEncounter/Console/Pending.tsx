@@ -8,7 +8,7 @@ import { saveRule, type SaveRow } from "./SaveGrid.js";
 import styles from "../TurnDock.module.css";
 
 export function saveRows(effects: EffectsState, due: PendingEffect[], members: DnD5eEntity[], gm: boolean,
-  exact: (member: DnD5eEntity) => boolean): SaveRow[] {
+  exact: (member: DnD5eEntity) => boolean, concentrationLoss?: boolean): SaveRow[] {
   const actors = new Map(members.map(m => [m.instanceId, m]));
   const stored = new Set(effects.pending.map(p => p.id));
   const apps = new Map(effects.applications.map(app => [app.id, app.snapshot.name]));
@@ -24,8 +24,9 @@ export function saveRows(effects: EffectsState, due: PendingEffect[], members: D
     const modifier = exact(member) && value !== undefined ? formatSignedValue(value) : undefined;
     const projected = !stored.has(id);
     // Projected IDs can be reused for a different recipient after an intervening edit.
-    const identity = JSON.stringify([prompt, projected, member.controllerRevision, label, modifier]);
-    return [{ prompt, label, identity, projected, modifier }];
+    const rule = saveRule(prompt, concentrationLoss);
+    const identity = JSON.stringify([prompt, projected, member.controllerRevision, label, modifier, rule]);
+    return [{ prompt, label, identity, projected, modifier, rule }];
   }).sort((a, b) => priority(a) - priority(b));
 }
 
@@ -45,9 +46,9 @@ export function Pending({ controller }: { controller: LiveEncounterController })
         : <span>Turn-end saves can be settled when the turn advances.</span>)}
     </div>
     {!saves.rows.length && <p>No pending saves</p>}
-    {saves.rows.map(({ prompt, label, projected }) => <p key={prompt.id}>
+    {saves.rows.map(({ prompt, label, projected, rule }) => <p key={prompt.id}>
       <strong>{projected ? "Turn end" : prompt.status === "deferred" ? "Deferred" : "Due"}</strong>
-      {" · "}{label} · {saveRule(prompt)}
+      {" · "}{label} · {rule}
     </p>)}
   </div>;
 }

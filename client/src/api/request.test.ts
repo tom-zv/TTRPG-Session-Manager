@@ -2,7 +2,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, test } from "vitest";
 import { CampaignApiError, archiveCampaign, listCampaigns, removeCampaignMember } from "src/api/campaignsApi.js";
 import { getCurrentUser, login, logout, registerUser } from "src/api/authApi.js";
-import { getUserPreferences, patchUserPreferences } from "src/api/userPreferencesApi.js";
+import { getUserPreferences, patchUserPreferences, preferenceSession } from "src/api/userPreferencesApi.js";
 import { getUsers } from "src/api/usersApi.js";
 import EncounterApi, { EncounterApiError } from "src/pages/EncounterManager/api/encounterApi.js";
 import EntityApi from "src/pages/EncounterManager/api/entityApi.js";
@@ -20,6 +20,11 @@ const badGateway = () => new HttpResponse("<html><body>Bad Gateway</body></html>
 
 afterEach(() => localStorage.clear());
 
+function session() {
+  localStorage.setItem("sessionToken", "opening");
+  return preferenceSession({ id: 1 }, "opening");
+}
+
 describe("an error answer without a JSON body shows the call's own text", () => {
   test("loading users", async () => {
     server.use(http.get("/api/users", badGateway));
@@ -28,12 +33,12 @@ describe("an error answer without a JSON body shows the call's own text", () => 
 
   test("loading preferences says load, not save", async () => {
     server.use(http.get("/api/users/me/preferences", badGateway));
-    await expect(getUserPreferences()).rejects.toThrow("Failed to load preferences");
+    await expect(getUserPreferences(session())).rejects.toThrow("Failed to load preferences");
   });
 
   test("saving preferences", async () => {
     server.use(http.patch("/api/users/me/preferences", badGateway));
-    await expect(patchUserPreferences({ encounterDefaults: {} } as never)).rejects.toThrow("Failed to save preferences");
+    await expect(patchUserPreferences(session(), { encounterDefaults: {} } as never)).rejects.toThrow("Failed to save preferences");
   });
 
   test("signing in", async () => {
@@ -61,7 +66,7 @@ describe("an error answer with a JSON message shows the server's message", () =>
       http.post("/api/auth/register", () => apiError(409, "Name taken")),
     );
     await expect(getUsers()).rejects.toThrow("GMs only");
-    await expect(getUserPreferences()).rejects.toThrow("Broken");
+    await expect(getUserPreferences(session())).rejects.toThrow("Broken");
     await expect(login({ username: "a", password: "b" })).rejects.toThrow("Wrong password");
     await expect(registerUser({ username: "a", password: "b" } as never)).rejects.toThrow("Name taken");
   });

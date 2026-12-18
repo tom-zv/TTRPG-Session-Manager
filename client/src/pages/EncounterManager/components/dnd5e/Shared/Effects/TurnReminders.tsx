@@ -16,7 +16,8 @@ function expiry(before: EffectsState, after: EffectsState, controller: LiveEncou
   const event = controller.lastOperation?.appliedEvents.find(e => e.type === "effectChange");
   if (event?.type !== "effectChange" || event.values.kind !== "turn") return [];
   const { results } = event.values;
-  const explicit = results.length ? resolveSaves({ ...before, pending: results.map(r => r.prompt) }, results)?.state : before;
+  const explicit = results.length ? resolveSaves({ ...before, pending: results.map(r => r.prompt) },
+    results, controller.board?.settings.automation.concentrationLoss)?.state : before;
   if (!explicit) return [];
   const surviving = new Set(after.applications.flatMap(a => a.recipients.map(r => r.id)));
   const names = new Map(controller.visibleEntities.map(m => [m.instanceId, memberLabel(m, true)]));

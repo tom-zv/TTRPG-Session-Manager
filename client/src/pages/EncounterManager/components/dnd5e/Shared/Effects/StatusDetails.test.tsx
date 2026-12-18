@@ -26,7 +26,8 @@ const encounter = {
 } as const;
 const scout: DnD5eEntityDetails = {
   templateId: 100, name: "Scout", role: "creature", controllerUserIds: [2], controllerRevision: 3,
-  conditionImmunities: [{ conditionName: "blinded", conditionNote: "while submerged" }],
+  conditionImmunities: [{ conditionName: "blinded", conditionNote: "while submerged" },
+    { conditionName: "incapacitated", conditionNote: "in sunlight" }],
   createdAt: "2026-01-01", source: "homebrew", imported: false, locallyEdited: false, ac: 15, hp: 10,
   speeds: { walk: 30 }, size: "medium", alignment: "neutral",
   abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
@@ -227,6 +228,21 @@ test("replacing manual concentration needs an explicit choice on the captured so
   expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ values: {
     type: "edit", applicationId: 1, revision: 1, overrides: { concentration: true }, concentration: "replace",
   } }] });
+});
+
+test.each([true, false])("restoring a target uses the application's frozen implications (%s)", async implied => {
+  const snapshot = fight();
+  snapshot.settings = { ...snapshot.settings, automation: { ...snapshot.settings.automation, impliedConditions: implied } };
+  apply(snapshot, { ...flash, preset: { name: "Shock", conditions: [{ name: "stunned" }] },
+    targets: [{ instanceId: 7, overrides: { suppress: ["stunned"] } }] });
+  snapshot.settings = { ...snapshot.settings, automation: { ...snapshot.settings.automation, impliedConditions: !implied } };
+  const { user } = await board(snapshot);
+  await user.click(button(/^Lookout 7 ·/));
+  await user.click(button(/Inspect Lookout 7 · Shock/));
+  await user.click(button("Edit target"));
+  expect(screen.queryByText(/Possible immunity/)).toBeNull();
+  await user.click(button(/Restore suppressed conditions/));
+  expect(!!screen.queryByText(/Possible immunity · Lookout 7 · incapacitated · in sunlight/)).toBe(implied);
 });
 
 test("after reload a suppressed namesake stays editable without presenting an active condition", async () => {

@@ -16,8 +16,7 @@ import {
   turnRunId,
 } from "shared/domain/encounters/dnd5e/view.js";
 import type { SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import { activeConditions, recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { warnings } from "../Shared/Effects/useEffectPicker.js";
+import { useImmunityFeedback } from "../Shared/Effects/immunity.js";
 import { saveRows } from "./Console/Pending.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -67,6 +66,8 @@ export function useLiveEncounterController({
   playerBoard,
 }: LiveEncounterProps) {
   const { currentUser } = useAuth();
+  const immunity = useImmunityFeedback(isGm && currentUser?.isGm && !playerBoard
+    ? `${currentUser.id}/${campaignId}/${encounterId}` : undefined);
   const {
     encounter,
     isLoading,
@@ -77,7 +78,7 @@ export function useLiveEncounterController({
     lastOperation,
     rejoin,
     actions,
-  } = useLiveEncounter(system, campaignId, encounterId, playerBoard?.details);
+  } = useLiveEncounter(system, campaignId, encounterId, playerBoard?.details, immunity.receive);
   const isPlayerBoard = playerBoard !== undefined;
   const isHistory = playerBoard?.history === true;
 
@@ -376,23 +377,8 @@ export function useLiveEncounterController({
   const [advancing, setAdvancing] = useState(false);
   const sendingTurn = useRef(false);
   const nextTurnDisabled = !token || advancing || history.failed;
-  // A player's accepted application has the same canonical operation as a GM's.
-  // Consult immunity notes only on the GM board, never in a request or reply.
-  const immunityWarning = useMemo(() => {
-    if (!isGm || isPlayerBoard || !encounter || encounter.settings.automation.immunityWarnings === false ||
-      lastOperation?.encounterId !== encounterId || lastOperation.version !== encounter.version) return;
-    const members = new Map(visibleEntities.map(member => [member.instanceId, member]));
-    const lines = lastOperation.appliedEvents.flatMap(event => {
-      if (event.type !== "effectChange" || (event.values.kind !== "manual" && event.values.kind !== "preset")) return [];
-      const { resolved, affectedIds } = event.values;
-      return resolved.applications.flatMap(app => app.recipients.flatMap(recipient => {
-        const member = members.get(recipient.instanceId);
-        if (!member || recipient.dormant || !affectedIds.includes(recipient.instanceId)) return [];
-        return warnings([member], [...activeConditions(recipientEffect(app, recipient))], isGm);
-      }));
-    });
-    return [...new Set(lines)].join(", ");
-  }, [isGm, isPlayerBoard, encounter, lastOperation, encounterId, visibleEntities]);
+  const immunityWarning = isWritable && encounter && encounter.settings.automation.immunityWarnings !== false
+    ? immunity.feedback(visibleEntities, encounter.version) : undefined;
   const deathAnnouncement = lastOperation?.appliedEvents.flatMap((event) => {
     if (event.type !== "moveToGrave" && event.type !== "restoreFromGrave") return [];
     const entity = visibleEntities.find((candidate) => candidate.instanceId === event.values.targetId);
@@ -406,7 +392,7 @@ export function useLiveEncounterController({
   const due = useMemo(() => board ? pendingForTurn(board) : [], [board]);
   const rows = useMemo(() => board?.effects && isWritable
     ? saveRows(board.effects, due, orderedEntities.filter(canControlEntity), isGm,
-      member => hpDisplayForEntity(member) === "exact") : [],
+      member => hpDisplayForEntity(member) === "exact", board.settings.automation.concentrationLoss) : [],
   [board, due, orderedEntities, canControlEntity, isGm, hpDisplayForEntity, isWritable]);
   const turnRows = rows.filter(row => row.prompt.status === "due");
   const version = encounter?.version ?? 0;

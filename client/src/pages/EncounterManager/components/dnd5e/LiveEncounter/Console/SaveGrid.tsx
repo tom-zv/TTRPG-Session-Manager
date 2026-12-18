@@ -9,6 +9,7 @@ import styles from "../TurnDock.module.css";
 export type SaveRow = {
   prompt: PendingEffect;
   label: string;
+  rule: string;
   modifier?: string;
   projected: boolean;
   identity: string;
@@ -27,8 +28,8 @@ type Props = {
   close: () => void;
 };
 
-export function saveRule({ save, reason }: PendingEffect) {
-  const result = reason === "concentration" ? "Failure ends concentration"
+export function saveRule({ save, reason }: PendingEffect, concentrationLoss = true) {
+  const result = reason === "concentration" ? (concentrationLoss ? "Failure ends concentration" : "Failure does not end concentration")
     : save.onSuccess === "endApplication" ? "Success ends the whole application"
     : save.onSuccess === "endRecipient" ? "Success ends this target’s effect" : "Manual result";
   return `${save.ability.toUpperCase()} DC ${save.dc ?? "manual"} · ${result}`;
@@ -96,7 +97,7 @@ export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit
       {tooMany && <p role="alert">Choose at most {PC_LIMITS.entries} checks.</p>}
       {[...groupChecks(rows)].map(([key, group]) => <section key={key}>
         <div className={styles.line}>
-          <strong>{saveRule(group[0].prompt)}</strong>
+          <strong>{group[0].rule}</strong>
           {isGm && group.length > 1 && <>
             <Button size="sm" disabled={busy} onClick={() => choose(group, "failure")}>All fail</Button>
             <Button size="sm" disabled={busy} onClick={() => choose(group, "success")}>All succeed</Button>

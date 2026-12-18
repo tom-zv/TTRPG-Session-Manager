@@ -4,7 +4,7 @@ import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
 import { effectSlice, projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { finishBoundary, pendingForTurn, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
+import { afterDamage, finishBoundary, pendingForTurn, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
@@ -28,18 +28,19 @@ const encounter = {
 } as const;
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-async function openBoard(boundary: "start" | "end" | "none", gm = true, duplicate = false, expire = false) {
+async function openBoard(boundary: "start" | "end" | "none", gm = true, duplicate = false, expire = false, concentration = false) {
   installLayoutApis();
   installMatchMedia(1440);
   const board = normalizeDnD5eEncounterState(state(8, { id: 7, version: 3 }));
   const save = { ability: "wis", dc: { kind: "fixed", value: 15 }, boundary: boundary === "none" ? "end" : boundary, anchor: "source",
     onSuccess: "endRecipient", onFailure: "continue" } as const;
   const effects = changeEffects(board.effects!, board, {
-    type: "apply", source: 0, preset: { name: "Binding", saves: boundary === "none" ? [] : duplicate ? [save, save] : [save],
+    type: "apply", source: 0, preset: { name: "Binding", concentration, saves: boundary === "none" ? [] : duplicate ? [save, save] : [save],
       duration: expire ? { kind: "nextTurn", anchor: { instanceId: 1 }, boundary: "start" } : undefined },
     targets: board.entityStates.slice(0, 6).map(({ instanceId }) => ({ instanceId })),
   })!;
   projectBoard(board, triggerBoundary(effects, { board, boundary: "start", slot: currentSlot(board)! }, board));
+  if (concentration) projectBoard(board, afterDamage(board.effects!, 0, 4, false));
   const entities = board.entityStates.map(({ instanceId, templateId }) => ({
     templateId, name: "Scout " + instanceId, role: "creature", controllerUserIds: instanceId ? [] : [2],
     controllerRevision: 3, hp: 10, ac: 15, speeds: { walk: 30 }, saves: instanceId ? {} : { wis: "+5" },
@@ -139,6 +140,51 @@ test("a player's partial turn includes the entire expected set without exposing 
     pendingIds: due.map(p => String(p.id)), defer: true,
     resolutions: [{ pendingId: due[0].id, revision: 1, outcome: "failure" }],
   } }] }]);
+});
+
+test.each([true, false])("a pending check shows the current loss policy for direct resolution (GM %s)", async gm => {
+  const { board, queryClient, user, requests } = await openBoard("none", gm, false, false, true);
+  await user.click(button("1 pending"));
+  expect(screen.getByText(/Failure ends concentration/)).toBeVisible();
+  await user.click(button("Resolve saves"));
+  await user.click(button("Fail"));
+  const updated = structuredClone(board);
+  updated.version++;
+  updated.settings = { ...updated.settings, automation: { ...updated.settings.automation, concentrationLoss: false } };
+  act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
+  await screen.findByRole("alert");
+  expect(screen.getByRole("dialog")).toHaveTextContent("Failure does not end concentration");
+  expect(document.body).not.toHaveTextContent("Failure ends concentration");
+  await user.click(button("Review changes"));
+  await user.click(button("Fail"));
+  await user.click(button("Resolve selected"));
+  expect(requests()).toMatchObject([{ baseVersion: 4, requestedEvents: [{ type: "effect", values: {
+    type: "resolve", resolutions: [{ outcome: "failure" }],
+  } }] }]);
+});
+
+test("failure with loss off does not hide expiry at the incoming boundary", async () => {
+  const { board, queryClient } = await openBoard("none", true, false, true, true);
+  const updated = structuredClone(board);
+  updated.settings = { ...updated.settings, automation: { ...updated.settings.automation, concentrationLoss: false } };
+  updated.version++;
+  act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
+  await waitFor(() => expect(button(/Next Turn/)).toBeEnabled());
+  const [end, start] = scheduledBoundaries(updated, { type: "advance" });
+  const [check] = pendingForTurn(updated);
+  const finished = finishBoundary(updated.effects!, end, [String(check.id)], [
+    { pendingId: check.id, revision: 1, outcome: "failure" },
+  ], false)!;
+  const after = triggerBoundary(finished.state, start, start.board);
+  const keys = { applications: [1], pending: [check.id], manualConcentration: [], fallenProne: [], legacy: [] };
+  act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
+    encounterId: 7, version: 5, operationId: "turn", appliedEvents: [
+      { type: "nextTurn", values: {} },
+      { type: "effectChange", values: { kind: "turn", keys, resolved: effectSlice(after, keys),
+        nextId: after.nextId, results: finished.results, affectedIds: [0, 1, 2, 3, 4, 5], references: [0] } },
+    ],
+  }));
+  expect(await screen.findByText(/Expired · Binding #1 ×6/, { selector: "span" })).toBeVisible();
 });
 
 test("grouped expiry after a turn excludes the target whose successful save ended the effect", async () => {

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectRules } from "shared/DTO/effects/types.js";
+import { activeConditions } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { STANDARD_CONDITIONS } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -90,7 +91,10 @@ export function StatusPicker({ board, targets }: Props) {
         const name = titleCase(code);
         const exhaustion = code === "exhaustion";
         const active = recipients.filter(m => exhaustion ? m.exhaustion : m.conditions?.some(c => c.name.toLowerCase() === code));
-        const warning = warnings(recipients, [code], viewer.isGm);
+        const custom = { name, conditions: [{ name: code }] };
+        const preview = resolveEffectSnapshot(custom);
+        const warning = preview.ok
+          ? warnings(recipients, [...activeConditions(preview.value, board.impliedConditions)], viewer.isGm) : [];
         return <button key={code} type="button" aria-pressed={active.length > 0} aria-label={name}
           title={CONDITION_REMINDERS[code]} aria-description={CONDITION_REMINDERS[code]}
           disabled={disabled || (exhaustion && (!viewer.isGm || ids.length !== 1 || level > 6))}
@@ -100,7 +104,6 @@ export function StatusPicker({ board, targets }: Props) {
               else exhaust();
               return;
             }
-            const custom = { name, conditions: [{ name: code }] };
             if (warning.length || active.length) {
               setEditor({ ...editor, tab: "Effects", quickName: undefined, pick: { custom, overrides: {} } });
               return;
@@ -214,8 +217,9 @@ function Review({ board, targets, pick, choose, actor, recipients, disabled, wri
   const missingDC = saves.some(save => save.dc === null);
   const needsChoice = snapshot?.concentration && (!actor || actor.isConcentrating);
   const duration = snapshot?.duration;
-  const imposed = snapshot?.conditions.filter(c => !snapshot.suppress.includes(c.name)) ?? [];
-  const warning = warnings(recipients, imposed.map(c => c.name), viewer.isGm);
+  const activeNames = snapshot && activeConditions(snapshot, board.impliedConditions);
+  const imposed = snapshot?.conditions.filter(c => activeNames?.has(c.name)) ?? [];
+  const warning = activeNames ? warnings(recipients, [...activeNames], viewer.isGm) : [];
   const manualDC = !!custom && overrides.saves?.some(s => s.dc.kind !== "manual" && s.dc.kind !== "fixed");
   const missingSource = !actor && (saves.some(save => save.anchor === "source")
     || (duration && duration.kind !== "manual" && duration.anchor === "source"));

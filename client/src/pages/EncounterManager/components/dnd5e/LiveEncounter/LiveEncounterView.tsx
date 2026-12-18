@@ -217,8 +217,8 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
         )}
 
         {gmBoard && controller.immunityWarning && (
-          <p role="status" className={styles.liveMessageStatus} key={controller.lastOperation?.version}>
-            Possible immunity · {controller.immunityWarning}
+          <p role="status" className={styles.liveMessageStatus} key={controller.immunityWarning.version}>
+            Possible immunity · {controller.immunityWarning.text}
           </p>
         )}
 

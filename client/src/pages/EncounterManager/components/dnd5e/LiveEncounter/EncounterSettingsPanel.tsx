@@ -8,7 +8,8 @@ import { CampaignApiError, getCampaignAutomation, updateCampaignAutomation } fro
 import { Button } from "src/components/Button/Button.js";
 import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
 import { overlappingWrites } from "src/api/query/overlappingWrites.js";
-import { saveUserPreferences } from "src/api/userPreferencesApi.js";
+import { useAuth } from "src/app/contexts/AuthContext.js";
+import { preferenceSession, saveUserPreferences } from "src/api/userPreferencesApi.js";
 import type { DnD5eEncounterActions } from "../../../services/dnd5e/DnD5eEncounterActions.js";
 import { ToggleSwitch } from "../Shared/ToggleSwitch/ToggleSwitch.js";
 import styles from "./EncounterSettingsPanel.module.css";
@@ -22,6 +23,7 @@ export function EncounterSettingsPanel({ settings, actions, canMutate, userId, c
   canMutate: boolean;
 }) {
   const client = useQueryClient();
+  const { currentUser, sessionToken } = useAuth();
   const popoverId = useId();
   const anchorRef = useRef<HTMLDivElement>(null);
   const gearRef = useRef<HTMLButtonElement>(null);
@@ -53,7 +55,8 @@ export function EncounterSettingsPanel({ settings, actions, canMutate, userId, c
     setMessage("");
     try {
       const { visibility, automation: { zeroHpTransfer } } = settings;
-      await saveUserPreferences(client, userId, { encounterDefaults: { dnd5e: { visibility, automation: { zeroHpTransfer } } } });
+      if (currentUser?.id !== userId || !sessionToken) throw new Error("Session changed. Reload before editing preferences.");
+      await saveUserPreferences(client, preferenceSession(currentUser, sessionToken), { encounterDefaults: { dnd5e: { visibility, automation: { zeroHpTransfer } } } });
       setMessage("Saved for new encounters.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save defaults.");

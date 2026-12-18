@@ -76,6 +76,7 @@ export function useEffectPicker(controller: LiveEncounterController) {
   return {
     targets, editor, setEditor, open, selected: controller.selectedEntity, members: controller.visibleEntities,
     actors: sourceCombatants, effects: encounter?.effects,
+    impliedConditions: encounter?.settings.automation.impliedConditions !== false,
     viewer: { userId, isGm, campaignId },
   };
 }

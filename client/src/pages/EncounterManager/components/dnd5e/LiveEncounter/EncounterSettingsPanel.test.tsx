@@ -3,7 +3,7 @@ import { http } from "msw";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { useQuery } from "@tanstack/react-query";
-import { getUserPreferences, saveUserPreferences } from "src/api/userPreferencesApi.js";
+import { preferenceSession, preferencesQuery, saveUserPreferences } from "src/api/userPreferencesApi.js";
 import { renderWithProviders, renderHookWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { CAMPAIGN_KEYS, USER_KEYS } from "src/api/query/keys.js";
 import { userEvent } from "@testing-library/user-event";
@@ -13,7 +13,7 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { effectSlice } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
-import { state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { damage, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { LiveEncounter } from "./LiveEncounterView.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
@@ -34,7 +34,7 @@ function setup() {
         canMutate
       />
       <button type="button">Elsewhere</button>
-    </>,
+    </>, { user: testUser({ id: 2 }) },
   );
   const gear = screen.getByRole("button", { name: "Encounter settings" });
   return { user, gear, queryClient };
@@ -132,8 +132,23 @@ test("saving personal defaults excludes live automation and updates only the ses
   await user.click(screen.getByRole("button", { name: "Save as my defaults" }));
   await screen.findByText(/Saved for new encounters/);
   expect(body).toEqual(personal);
-  expect(queryClient.getQueryData(USER_KEYS.preferences(2))).toEqual(preferences);
-  expect(queryClient.getQueryData(USER_KEYS.preferences(3))).toBeUndefined();
+  expect(queryClient.getQueriesData({ queryKey: USER_KEYS.preferences(2) }).map(([, data]) => data)).toEqual([preferences]);
+  expect(queryClient.getQueriesData({ queryKey: USER_KEYS.preferences(3) })).toEqual([]);
+});
+
+test("a second tab signing in cannot redirect an open personal defaults save", async () => {
+  const tokens: string[] = [];
+  server.use(http.patch("/api/users/me/preferences", ({ request }) => {
+    tokens.push(request.headers.get("Authorization")!);
+    return json({ preferences: { feedback: { sound: true } } });
+  }));
+  const { user, gear, queryClient } = setup();
+  await user.click(gear);
+  localStorage.setItem("sessionToken", "second-tab");
+  await user.click(screen.getByRole("button", { name: "Save as my defaults" }));
+  await screen.findByText(/session changed/i);
+  expect(tokens).toEqual([]);
+  expect(queryClient.getQueriesData({ queryKey: USER_KEYS.preferences(2) })).toEqual([]);
 });
 
 test("a late feedback answer cannot roll back another accepted preference", async () => {
@@ -154,30 +169,31 @@ test("a late feedback answer cannot roll back another accepted preference", asyn
       return json({ preferences: answer });
     }),
   );
-  const { queryClient, result } = renderHookWithProviders(() => useQuery({
-    queryKey: USER_KEYS.preferences(2), queryFn: ({ signal }) => getUserPreferences(signal),
-  }));
+  localStorage.setItem("sessionToken", "opening");
+  const session = preferenceSession(testUser({ id: 2 }), "opening");
+  const { queryClient, result } = renderHookWithProviders(() => useQuery(preferencesQuery(session)));
   await waitFor(() => expect(result.current.data).toEqual({ feedback: {} }));
-  const first = saveUserPreferences(queryClient, 2, { feedback: { sound: true } });
+  const first = saveUserPreferences(queryClient, session, { feedback: { sound: true } });
   await started.promise;
-  await saveUserPreferences(queryClient, 2, { feedback: { vibration: true } });
+  await saveUserPreferences(queryClient, session, { feedback: { vibration: true } });
   release.resolve();
   await first;
   await waitFor(() => expect(result.current.data).toEqual({ feedback: { sound: true, vibration: true } }));
 });
 
-test.each([[true, true], [true, false], [false, true]])(
-  "an accepted condition warns only the enabled GM board (GM %s, warnings %s)", async (gm, enabled) => {
+test.each([[true, true, true], [true, false, true], [false, true, true], [true, true, false]])(
+  "buffered applications warn only the enabled GM for active implications (GM %s, warnings %s, implied %s)",
+  async (gm, enabled, impliedConditions) => {
     installLayoutApis();
     installMatchMedia(1440);
     const details = { id: 12, campaignId: 1, name: "Ford", system: "dnd5e", status: "active",
       description: "", location: "", difficulty: "", createdAt: "2026-11-01" } as const;
     const board = normalizeDnD5eEncounterState(state(1, {
-      settings: resolveEncounterSettings({ automation: { immunityWarnings: enabled } }),
+      settings: resolveEncounterSettings({ automation: { immunityWarnings: enabled, impliedConditions } }),
     }));
     const scout = { templateId: 100, name: "Scout", role: "creature", controllerUserIds: [2], controllerRevision: 1,
       hp: 10, ac: 15, speeds: { walk: 30 }, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 8, cha: 10 },
-      conditionImmunities: [{ conditionName: "stunned", conditionNote: "while submerged" }] };
+      conditionImmunities: [{ conditionName: "incapacitated", conditionNote: "while submerged" }] };
     server.use(
       http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [details] })),
       http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout] })),
@@ -196,13 +212,49 @@ test.each([[true, true], [true, false], [false, true]])(
     const applied = changeEffects(board.effects!, board, { type: "apply", source: "manual",
       targets: [{ instanceId: 0 }], preset: { name: "Stunned", conditions: [{ name: "stunned" }] } })!;
     const keys = { applications: [1], pending: [], manualConcentration: [], fallenProne: [], legacy: [] };
-    act(() => socket.serverEmit("encounter:operation", {
+    const operation = {
       encounterId: 12, version: 1, operationId: "apply", appliedEvents: [
         { type: "effectChange", values: { kind: "manual", keys, resolved: effectSlice(applied, keys),
           nextId: applied.nextId, affectedIds: [0], references: [] } },
       ],
-    }));
+    };
+    const hit = (version: number) => ({ encounterId: 12, version, operationId: "hit-" + version,
+      appliedEvents: [damage(0, 1)] });
+    act(() => {
+      socket.serverEmit("encounter:operation", hit(2));
+      socket.serverEmit("encounter:operation", operation);
+    });
     await screen.findByLabelText(/Inspect Scout · Stunned/);
-    expect(!!screen.queryByText(/Possible immunity · Scout · stunned · while submerged/)).toBe(gm && enabled);
+    const warning = /Possible immunity · Scout · incapacitated · while submerged/;
+    const shouldWarn = gm && enabled && impliedConditions;
+    expect(!!screen.queryByText(warning)).toBe(shouldWarn);
+    expect(document.body.textContent?.includes("while submerged")).toBe(gm);
+    if (!shouldWarn) return;
+    const status = screen.getByText(warning);
+    act(() => {
+      socket.serverEmit("encounter:operation", operation);
+      socket.serverEmit("encounter:operation", hit(3));
+    });
+    await waitFor(() => expect(document.body).toHaveTextContent(/HP8\/\s*10/));
+    expect(screen.getByText(warning)).toBe(status);
+    const again = changeEffects(applied, board, { type: "apply", source: "manual",
+      targets: [{ instanceId: 0 }], preset: { name: "Stunned", conditions: [{ name: "stunned" }] } })!;
+    const nextKeys = { ...keys, applications: [applied.nextId] };
+    act(() => socket.serverEmit("encounter:operation", {
+      encounterId: 12, version: 4, operationId: "another", appliedEvents: [
+        { type: "effectChange", values: { kind: "manual", keys: nextKeys, resolved: effectSlice(again, nextKeys),
+          nextId: again.nextId, affectedIds: [0], references: [] } },
+      ],
+    }));
+    await waitFor(() => expect(screen.getByText(warning)).not.toBe(status));
+    const toggle = (version: number, immunityWarnings: boolean) => socket.serverEmit("encounter:operation", {
+      encounterId: 12, version, operationId: "settings-" + version, appliedEvents: [
+        { type: "updateEncounterSettings", values: { patch: { automation: { immunityWarnings } } } },
+      ],
+    });
+    act(() => { toggle(5, false); toggle(6, true); });
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    act(() => socket.serverEmit("encounter:operation", operation));
+    expect(screen.queryByText(warning)).toBeNull();
   },
 );

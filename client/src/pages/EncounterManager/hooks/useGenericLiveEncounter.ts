@@ -30,6 +30,8 @@ export interface LiveEncounterConfig<
   TActions extends EncounterActions<TState, TEvent>
 > {
   system: T;
+  /** Called once per applied operation, or without an operation on a replacing snapshot. */
+  onLiveChange?: (state: TState, operation?: EncounterOperation<TEvent>) => void;
   /** Bring the cached entity templates of this state up to date; all of them, or just one. */
   refreshTemplates?: (queryClient: QueryClient, encounterState: TState, templateId?: number) => Promise<void>;
   /**
@@ -115,6 +117,7 @@ export function useGenericLiveEncounter<
     refreshTemplates,
     afterStateChange,
     afterDetachedRequest,
+    onLiveChange,
   } = config;
 
   const { encounter, isLoading } = useComposedEncounter(encounterId, campaignId, details);
@@ -302,6 +305,7 @@ export function useGenericLiveEncounter<
       }
       awaiting.clear();
       queryClient.setQueryData<{ encounterState: TState }>(stateKey, { encounterState });
+      onLiveChange?.(encounterState);
       // A join or resync may skip operations that changed the combat log.
       invalidateStats(encounterState.phase);
       // Or operations that released PCs, which a later one may hide (a reset after a Start).
@@ -327,7 +331,10 @@ export function useGenericLiveEncounter<
         const requestId = operation.causedByRequestId;
         if (requestId !== undefined && !awaiting.delete(requestId) && sent.has(requestId)) applied.add(requestId);
         const after = getState();
-        if (before && after && after !== before) reportRefresh(afterStateChange?.(queryClient, before, after));
+        if (before && after && after !== before) {
+          reportRefresh(afterStateChange?.(queryClient, before, after));
+          onLiveChange?.(after, operation);
+        }
         // The encounter list shows a status derived from the phase.
         const phaseAfter = after?.phase;
         if (phaseAfter !== phaseBefore) {
@@ -466,7 +473,7 @@ export function useGenericLiveEncounter<
       // Without a session nothing keeps the cached state current, so it must not be shown again.
       queryClient.removeQueries({ queryKey: stateKey, exact: true });
     };
-  }, [encounterId, campaignId, isGm, userId, queryClient, queryKeys, refreshTemplates, afterStateChange, afterDetachedRequest]);
+  }, [encounterId, campaignId, isGm, userId, queryClient, queryKeys, refreshTemplates, afterStateChange, afterDetachedRequest, onLiveChange]);
 
   return {
     encounter,

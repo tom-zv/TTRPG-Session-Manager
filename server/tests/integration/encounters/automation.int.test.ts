@@ -81,6 +81,28 @@ test("new encounters combine two scopes, live overrides survive reset and a play
   expect((await stored()).settings).toEqual({ ...settings, automation: { ...settings.automation, immunityWarnings: true } });
 });
 
+test("a direct failure uses the new loss policy and records the dependency even when the link survives", async () => {
+  const { gm, start, stored } = await table();
+  await start();
+  await gm.send(change({ concentrationLoss: true, concentrationChecks: true }));
+  await gm.send({ type: "effect", values: { type: "apply", source: 0, targets: [{ instanceId: 1 }],
+    preset: { name: "Ward", concentration: true } } });
+  await gm.send(damage(0, 1));
+  const [check] = gm.state.effects!.pending;
+  await gm.send(change({ concentrationLoss: false }));
+  await gm.send({ type: "effect", values: { type: "resolve", resolutions: [
+    { pendingId: check.id, revision: check.revision, outcome: "failure" },
+  ] } });
+  const result = await stored();
+  expect(result.effects!.pending).toEqual([]);
+  expect(result.entityStates[0].isConcentrating).toBe(true);
+  const run = await actionModel.currentRun(result.id, dnd5ePool);
+  const actions = await actionModel.listAfter(run!, 0, dnd5ePool);
+  const effects = actions.filter(a => a.appliedEvents[0].type === "effectChange");
+  expect(effects).toHaveLength(2);
+  for (const action of effects) expect(action.readKeys).toContain("settings:automation");
+});
+
 test("disabled boundaries pause clocks and recurring saves without losing overrides or already due checks", async () => {
   const { gm, start, stored, turn, submit } = await table();
   await gm.send({ type: "effect", values: { type: "apply", source: 0,

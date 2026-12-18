@@ -16,7 +16,7 @@ import { corePool, dnd5ePool, withTransaction } from "src/db.js";
 import { prepareReversal } from "src/services/encounters/dnd5e/history/commitReversal.js";
 import type { ReversalPreview } from "src/services/encounters/dnd5e/history/planReversal.js";
 import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
-import { addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
+import { addEntity, damage, encounterRequest, removeEntity, turnRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 
@@ -226,4 +226,30 @@ test("Undo suppresses all hit rows and stale edits, redo preserves each GM corre
       enemySummary: { totalDamageTaken: 1, totalKilled: 0 }, attribution: { totalDamageEvents: 1 },
     });
   }
+});
+
+test("a turn that skipped expiry blocks selective undo, but its suffix rewinds without spending the clock", async () => {
+  const f = await setup();
+  const wolf = await f.combatant("creature");
+  await f.apply(addEntity(wolf), addEntity(wolf));
+  await f.apply({ type: "effect", values: { type: "apply", source: "manual",
+    targets: [{ instanceId: 0 }], preset: { name: "Ward",
+      duration: { kind: "nextTurn", anchor: "target", boundary: "end" } } } });
+  await f.apply(start);
+  const before = await f.stored();
+  expect(before.effects?.applications[0].recipients[0].clock).toMatchObject({ waitingForStart: false, remaining: 1 });
+  const disable = await f.apply({ type: "updateEncounterSettings", values: { patch: { automation: { expiry: false } } } });
+  const advance = await f.apply(turnRequest(await f.stored(), (await f.history())[0].runId));
+  const after = await f.stored();
+  expect(after.currentTurn).not.toBe(before.currentTurn);
+  expect(after.effects).toEqual(before.effects);
+  await expect(f.reverse(await f.preview("undo", disable))).rejects.toThrow("dependency");
+  expect(await f.stored()).toEqual(after);
+
+  await f.reverse(await f.preview("rewind", disable, advance));
+  const restored = await f.stored();
+  expect(restored).toEqual({ ...before, version: after.version + 1, turnGeneration: restored.turnGeneration });
+  expect(restored.turnGeneration).toBeGreaterThan(after.turnGeneration!);
+  await f.apply(turnRequest(restored, (await f.history())[0].runId));
+  expect((await f.stored()).effects?.applications).toEqual([]);
 });

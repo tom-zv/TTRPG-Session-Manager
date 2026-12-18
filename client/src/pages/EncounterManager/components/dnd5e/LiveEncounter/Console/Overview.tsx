@@ -6,7 +6,6 @@ import { getVitalStatus, VITAL_STATUS_LABEL } from "../../Shared/DnD5eEntityRow/
 import { memberLabel } from "../../Shared/Effects/useEffectPicker.js";
 import { StatusBadges } from "../../Shared/Effects/StatusBadges.js";
 import type { LiveEncounterController } from "../useLiveEncounterController.js";
-import { saveRule } from "./SaveGrid.js";
 import styles from "../TurnDock.module.css";
 
 export function Overview({ controller }: { controller: LiveEncounterController }) {
@@ -31,8 +30,8 @@ export function Overview({ controller }: { controller: LiveEncounterController }
   });
   return <div className={styles.checks}>
     {!!saves.rows.length && <section><h3>Saves</h3>
-      {saves.rows.map(({ prompt, projected, label }) => <p key={prompt.id}>
-        {projected ? "Turn end" : prompt.status} · {label} · {saveRule(prompt)}
+      {saves.rows.map(({ prompt, projected, label, rule }) => <p key={prompt.id}>
+        {projected ? "Turn end" : prompt.status} · {label} · {rule}
       </p>)}
     </section>}
     {!!concentrating.length && <section><h3>Concentration</h3>
