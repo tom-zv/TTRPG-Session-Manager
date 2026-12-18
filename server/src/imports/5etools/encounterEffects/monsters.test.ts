@@ -40,7 +40,7 @@ test("same-name bites stay on their own parent across reorder and an unreviewed 
 
 test("petrification replaces restraint and stops the retry while a drone success grants immunity", () => {
   const ray = "Beholder — Eye Rays — 8: Petrification Ray";
-  expect(apply(ray)).toMatchObject({ conditions: [{ name: "restrained" }],
+  expect(apply(ray)).toMatchObject({ description: "CON DC 16", conditions: [{ name: "restrained" }],
     saves: [{ dc: 16, ability: "con", anchor: "target", boundary: "end", onFailure: "manual" }] });
   expect(apply(ray, "second-failure")).toMatchObject({ conditions: [{ name: "petrified" }],
     saves: [], duration: { kind: "manual" } });

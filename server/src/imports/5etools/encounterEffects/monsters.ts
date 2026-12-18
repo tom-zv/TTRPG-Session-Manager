@@ -19,6 +19,9 @@ export const buildPack: BuildPack = () => {
   const effects: EffectPack["effects"] = [];
   for (const decision of monsterDecisions) {
     const { id: candidateId, label, tracks, excluded } = decision;
+    // The authored label includes the monster and any named parent ability.
+    // Keep library keys distinct from the opaque catalog links.
+    const abilityKey = slug(label);
     const outcomes: Outcome[] = [];
     const sources = [{ candidateId }];
     if (excluded) outcomes.push({ key: "base", excluded });
@@ -27,10 +30,11 @@ export const buildPack: BuildPack = () => {
       const variants = others.map(({ name, rules }) => ({
         key: slug(name), name, rules: { reference: name, concentration: false, saves: [], conditions: [], ...rules },
       }));
-      effects.push({ key: candidateId, preset: { name: label, category: "Monster", sources,
-        reference: base.name, ...base.rules, ...(variants.length && { variants }) } });
-      outcomes.push({ key: slug(base.name), effectKey: candidateId }, ...variants.map(({ key }) =>
-        ({ key, effectKey: candidateId, variantKey: key })));
+      effects.push({ key: abilityKey, preset: { name: label, category: "Monster", sources,
+        ...(decision.save && { description: decision.save }), reference: base.name, ...base.rules,
+        ...(variants.length && { variants }) } });
+      outcomes.push({ key: slug(base.name), effectKey: abilityKey }, ...variants.map(({ key }) =>
+        ({ key, effectKey: abilityKey, variantKey: key })));
     }
     for (const cast of decision.spells ?? []) {
       const spell = spells.get(cast.name);
@@ -41,13 +45,14 @@ export const buildPack: BuildPack = () => {
         continue;
       }
       if (!spell.rules) throw new Error("Missing rules for " + cast.name);
-      const effectKey = candidateId + "/" + key;
+      const effectKey = abilityKey + "-" + key;
       const rules = fixedSaves(spell.rules, decision.dc);
       if (cast.day) rules.duration = minutes(1440);
       if (cast.name === "dominate person" && cast.level === 8) rules.duration = minutes(480);
       if (cast.name === "shapechange") rules.concentration = false;
       if (cast.name === "shapechange" || cast.name === "wish" || cast.name === "charm person" && cast.day) {
-        rules.reminders = remind(cast.guidance!).reminders;
+        if (!cast.guidance) throw new Error("Missing casting exception for " + label);
+        rules.reminders = remind(cast.guidance).reminders;
       }
       const variants = (spell.modes ?? []).filter(mode => !mode.name.startsWith("Slot ")).map(mode =>
         ({ name: mode.name, key: slug(mode.name), rules: fixedSaves(mode.rules, decision.dc) }));
