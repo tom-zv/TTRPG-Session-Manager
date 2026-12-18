@@ -190,6 +190,14 @@ export interface ChoiceKey {
 const choiceWhere = "user_id = ? AND campaign_id = ? AND entity_id = ? AND effect_id = ?";
 const choiceValues = (key: ChoiceKey) => [key.userId, key.campaignId, key.entityId, key.effectId];
 
+export async function readActorChoices(db: PoolConnection, { userId, campaignId, entityId }: Omit<ChoiceKey, "effectId">) {
+  const [rows] = await db.execute<(RowDataPacket & { effect_id: number; settings: EffectChoice })[]>(
+    "SELECT effect_id, settings FROM dnd5e.effect_choices WHERE user_id = ? AND campaign_id = ? AND entity_id = ?",
+    [userId, campaignId, entityId],
+  );
+  return new Map(rows.map(row => [row.effect_id, row.settings]));
+}
+
 export async function readChoice(db: PoolConnection, key: ChoiceKey): Promise<EffectChoice | null> {
   const [rows] = await db.execute<RowDataPacket[]>(
     `SELECT settings FROM dnd5e.effect_choices WHERE ${choiceWhere}`, choiceValues(key),

@@ -62,6 +62,12 @@ async function list(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
+async function suggestions(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await service.suggestEffects(viewer(req), id(req.params.entityId)));
+  } catch (error) { next(error); }
+}
+
 async function detail(req: Request, res: Response, next: NextFunction) {
   try {
     res.json(await service.getEffect(viewer(req), id(req.params.id)));
@@ -149,4 +155,4 @@ async function setChoice(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
-export default { list, detail, create, edit, duplicate, share, visibility, campaigns, reset, remove, getChoice, setChoice };
+export default { list, suggestions, detail, create, edit, duplicate, share, visibility, campaigns, reset, remove, getChoice, setChoice };

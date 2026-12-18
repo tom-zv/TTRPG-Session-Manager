@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection } from "mysql2/promise";
-import { isProtectedEffectField, sourceProjection, type EffectChoice, type EffectEditInput } from "shared/DTO/effects/library.js";
+import { isProtectedEffectField, sourceProjection, type EffectChoice, type EffectEditInput, type EffectSuggestion } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectSource } from "shared/DTO/effects/types.js";
 import { validateCampaignsInput, type CompendiumCampaignsInput, type CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
+import { effectContext } from "shared/domain/dnd5e/effects/suggestions.js";
+import { matches, matchSources, readSuggestionActor } from "./effectSuggestions.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
@@ -22,10 +24,6 @@ const missing = () => new NotFoundError("Effect not found.");
 
 async function checkAccess(db: PoolConnection, viewer: EffectAccess, lock: boolean) {
   if (viewer.campaignId !== null && !await model.hasCampaignAccess(db, viewer, lock)) throw missing();
-}
-
-function matches(source: EffectSource, binding: model.SourceBinding) {
-  return binding.candidateId === source.candidateId && binding.disambiguator === source.disambiguator;
 }
 
 async function visiblePreset(db: PoolConnection, viewer: EffectAccess, preset: EffectPreset, bindings: model.SourceBinding[] = []) {
@@ -52,6 +50,34 @@ export function listEffects(viewer: EffectAccess) {
     await checkAccess(db, viewer, false);
     const rows = await model.fetchEffects(db, viewer);
     return Promise.all(rows.map(row => present(db, viewer, row)));
+  });
+}
+
+export function suggestEffects(viewer: EffectAccess, entityId: number) {
+  return withReadSnapshot(dnd5ePool, async db => {
+    const { campaignId, userId, isGm } = viewer;
+    if (campaignId === null) throw new ValidationError("Select a campaign.");
+    await checkAccess(db, viewer, false);
+    const actor = await readSuggestionActor(db, { campaignId, userId, isGm }, entityId);
+    if (!actor) return [];
+    const choices = actor.monster && !isGm ? undefined : await model.readActorChoices(db, { userId, campaignId, entityId });
+    const suggestions: EffectSuggestion[] = [];
+    for (const row of await model.fetchEffects(db, viewer)) {
+      const choice = choices?.get(row.id);
+      if (choice?.hidden) continue;
+      const manual = choice?.added || choice?.pinned;
+      const bindings = row.metadata.sourceBindings;
+      if (!manual && !matchSources(actor, row.preset.sources, bindings).length) continue;
+      const effect = await present(db, viewer, row);
+      const matched = matchSources(actor, effect.preset.sources, bindings);
+      if (!manual && !matched.length) continue;
+      const result = resolveEffectSnapshot(effect.preset, {
+        variantKey: choice?.variantKey, overrides: choice?.overrides, context: effectContext(actor, matched),
+      });
+      suggestions.push({ effect, matchedSources: matched.map(match => match.source), choice,
+        snapshot: result.ok ? result.value : null });
+    }
+    return suggestions.sort((a, b) => Number(!!b.choice?.pinned) - Number(!!a.choice?.pinned));
   });
 }
 

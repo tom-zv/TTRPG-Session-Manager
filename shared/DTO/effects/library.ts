@@ -1,5 +1,5 @@
 import type { CompendiumCampaignsInput, CompendiumGmState, CompendiumVisibilityInput } from "../../domain/compendiumScope.js";
-import type { EffectOverrides, EffectPreset } from "./types.js";
+import type { EffectOverrides, EffectPreset, EffectSnapshot, EffectSource } from "./types.js";
 
 export interface LibraryEffect {
   id: number;
@@ -22,6 +22,15 @@ export interface EffectChoice {
   added?: boolean;
   variantKey?: string;
   overrides?: EffectOverrides;
+}
+
+/** Private preview for the requesting viewer. Never copy it to encounter state. */
+export interface EffectSuggestion {
+  effect: LibraryEffect;
+  matchedSources: EffectSource[];
+  choice?: EffectChoice;
+  /** Null if stored defaults no longer fit the current preset. */
+  snapshot: EffectSnapshot | null;
 }
 
 /** Links authored against this installation. Imported candidates keep their opaque inventory identity. */
