@@ -207,10 +207,12 @@ test("A stale source instance or profile leaves damage intact with unknown attri
   const engine = new RecordingEncounterEngine(encounterState(), async ids =>
     ids.filter(id => id === 100).map(id => combatProfile(id)));
 
-  await engine.dispatch(encounterRequest([1, 99].map(instanceId => ({
-    type: "damage",
-    values: { targetId: 0, amount: 2, source: { kind: "combatant", instanceId } },
-  }))), gm);
+  for (const instanceId of [1, 99]) {
+    await engine.dispatch(encounterRequest([{
+      type: "damage",
+      values: { targetId: 0, amount: 2, source: { kind: "combatant", instanceId } },
+    }]), gm);
+  }
 
   expect(engine.snapshot().entityStates[0].currentHp).toBe(6);
   expect(engine.combatEvents).toMatchObject([
