@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { compilePacks, familyOf, indexInventory } from "./compile.js";
 import { scanInventory } from "./inventory.js";
 import { families, type BuildPack, type Family, type Inventory } from "./packTypes.js";
@@ -13,9 +14,22 @@ export async function loadPacks(args: string[], inventory: Inventory) {
   };
 
   if (args.length === 1 && args[0] === "--strict") {
-    const { registry } = await import("./registry.js");
-    const packs = families.flatMap(family => registry[family] ? [build(family, registry[family])] : []);
-    return compilePacks(inventory, packs);
+    const { registry, reviewed, coreRef, coreIdDigest, unavailableGroups } = await import("./registry.js");
+    const packs = families.map(family => build(family, registry[family]));
+    const compiled = compilePacks(inventory, packs);
+    const { report } = compiled;
+    if (report.ref !== coreRef) report.errors.push(`Unexpected core reference: ${report.ref}`);
+    if (report.idDigest !== coreIdDigest) report.errors.push(`Candidate identity drift: ${report.idDigest}`);
+    if (!isDeepStrictEqual(report.missingSources, unavailableGroups)) {
+      report.errors.push("Unavailable core sources changed");
+    }
+    for (const { family, revision, candidates, effects, mapped, exclusions } of report.families) {
+      const actual = { revision, candidates, effects, mapped, excluded: exclusions.length };
+      if (!isDeepStrictEqual(actual, reviewed[family])) {
+        report.errors.push(`${family}: expected reviewed partition ${JSON.stringify(reviewed[family])}`);
+      }
+    }
+    return compiled;
   }
   const family = families.find(name => name === args[1]);
   if (args[0] !== "--family" || !family || !(args.length === 2 || (args.length === 4 && args[2] === "--module" && args[3]))) {
