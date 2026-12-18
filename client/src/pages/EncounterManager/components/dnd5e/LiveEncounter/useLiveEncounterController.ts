@@ -16,6 +16,8 @@ import {
   turnRunId,
 } from "shared/domain/encounters/dnd5e/view.js";
 import type { SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { activeConditions, recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { warnings } from "../Shared/Effects/useEffectPicker.js";
 import { saveRows } from "./Console/Pending.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -374,6 +376,23 @@ export function useLiveEncounterController({
   const [advancing, setAdvancing] = useState(false);
   const sendingTurn = useRef(false);
   const nextTurnDisabled = !token || advancing || history.failed;
+  // A player's accepted application has the same canonical operation as a GM's.
+  // Consult immunity notes only on the GM board, never in a request or reply.
+  const immunityWarning = useMemo(() => {
+    if (!isGm || isPlayerBoard || !encounter || encounter.settings.automation.immunityWarnings === false ||
+      lastOperation?.encounterId !== encounterId || lastOperation.version !== encounter.version) return;
+    const members = new Map(visibleEntities.map(member => [member.instanceId, member]));
+    const lines = lastOperation.appliedEvents.flatMap(event => {
+      if (event.type !== "effectChange" || (event.values.kind !== "manual" && event.values.kind !== "preset")) return [];
+      const { resolved, affectedIds } = event.values;
+      return resolved.applications.flatMap(app => app.recipients.flatMap(recipient => {
+        const member = members.get(recipient.instanceId);
+        if (!member || recipient.dormant || !affectedIds.includes(recipient.instanceId)) return [];
+        return warnings([member], [...activeConditions(recipientEffect(app, recipient))], isGm);
+      }));
+    });
+    return [...new Set(lines)].join(", ");
+  }, [isGm, isPlayerBoard, encounter, lastOperation, encounterId, visibleEntities]);
   const deathAnnouncement = lastOperation?.appliedEvents.flatMap((event) => {
     if (event.type !== "moveToGrave" && event.type !== "restoreFromGrave") return [];
     const entity = visibleEntities.find((candidate) => candidate.instanceId === event.values.targetId);
@@ -653,7 +672,7 @@ export function useLiveEncounterController({
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
     isBootstrapping, hasDataError, lifecycleError, commandError,
     isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    targets, saves, board, lastOperation, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities, activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, deathAnnouncement,
+    targets, saves, board, lastOperation, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities, activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
     handleSelectEntity, handleTogglePin, canEndTurn, nextTurnDisabled, handleNextTurn,
     retryTurn: history.failed && turn ? history.retry : undefined,

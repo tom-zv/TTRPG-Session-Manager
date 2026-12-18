@@ -43,6 +43,9 @@
   right: 0;
   z-index: var(--z-dropdown);
   width: min(22rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 10rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
@@ -120,4 +123,15 @@
 .selectHelp {
   color: var(--text-secondary);
   line-height: 1.35;
+}
+
+.scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.scope [aria-pressed="true"] {
+  border-color: var(--encounter-selected);
+  color: var(--encounter-selected);
 }

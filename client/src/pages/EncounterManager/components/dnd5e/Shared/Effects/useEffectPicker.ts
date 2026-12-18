@@ -53,7 +53,11 @@ export function useEffectPicker(controller: LiveEncounterController) {
     members: player ? orderedEntities.filter(canAdjustHpOf) : undefined,
     phase: encounter?.phase, version: encounter?.version ?? 0, actions, actionSource, heading: headingRef,
   });
-  const targets = controller.targets ?? (player ? playerTargets : undefined);
+  const selection = controller.targets ?? (player ? playerTargets : undefined);
+  // Both application and inspector previews use these targets. Keep the full templates elsewhere.
+  const targets = selection && encounter?.settings.automation.immunityWarnings === false
+    ? { ...selection, members: selection.members.map(member => ({ ...member, conditionImmunities: undefined })) }
+    : selection;
   const [editor, setEditor] = useState<Editor>({ tab: "Conditions", source: "manual", search: "" });
   const open = (row?: number) => {
     if (!targets || targets.draft) return;

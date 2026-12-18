@@ -131,8 +131,9 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
               </button>
             )}
             {(!gmBoard || !isRunning) && statsButton}
-            {isGm && encounter && actions && (
-              <EncounterSettingsPanel settings={encounter.settings} actions={actions} canMutate={canMutate} />
+            {gmBoard && currentUser && encounter && actions && (
+              <EncounterSettingsPanel key={`${currentUser.id}/${campaignId}/${encounterId}`}
+                userId={currentUser.id} campaignId={campaignId} settings={encounter.settings} actions={actions} canMutate={canMutate} />
             )}
             {canMutate && encounter && actions && (
               <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={openPicker}>
@@ -212,6 +213,12 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
         {commandError && (
           <p role="alert" className={styles.liveMessageError}>
             Action failed: {commandError}
+          </p>
+        )}
+
+        {gmBoard && controller.immunityWarning && (
+          <p role="status" className={styles.liveMessageStatus} key={controller.lastOperation?.version}>
+            Possible immunity · {controller.immunityWarning}
           </p>
         )}
 
