@@ -34,7 +34,10 @@ export function indexHistory(run: ActionRun, version: number, history: readonly 
 }
 
 function dependsOn(later: ActionRecord, writes: ReadonlySet<string>) {
-  return later.readKeys.some(key => writes.has(key)) || later.writeKeys.some(key => writes.has(key));
+  // Placement reads all links for a member. Two changes to that set can still
+  // be independent. Application and recipient keys protect the individual links.
+  return later.readKeys.some(key => writes.has(key)) ||
+    later.writeKeys.some(key => writes.has(key) && !key.startsWith("linkEdit:") && !key.startsWith("dormant:"));
 }
 
 /** Reversal rows toggle originals, they aren't additional combat effects.

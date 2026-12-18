@@ -237,23 +237,65 @@ const ward = effect({ type: "apply", source: 1, targets: [{ instanceId: 2 }],
 const automatic = { type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } } as const;
 
 test("A player can correct a multi-hit burial only while its concentration recipients remain visible", async () => {
-  const { gm, players, stored, correction, one, history, refuse } = await table();
+  const { gm, players, stored, correction, one, history, refuse, scout, assign } = await table();
   await gm.send(automatic);
   const [a] = await players();
   await gm.send(ward);
   const before = await stored();
-  await a.send([damage(1, 10), damage(0, 2)]);
+  await a.send([damage(1, 10), damage(0, 2)], before.version - 1);
   const hit = await stored();
   expect(hit.entityStates[1].inGrave).toBe(true);
   expect(hit.effects?.applications).toEqual([]);
   await a.send(await correction(hit.version, one.token));
   expect((await stored()).entityStates).toEqual(before.entityStates);
+  const redo = await correction(hit.version, one.token);
+  await assign(scout, []);
+  await refuse(a, redo);
+  await assign(scout, [one.user.id]);
   await a.send(await correction(hit.version, one.token));
   expect((await stored()).entityStates).toEqual(hit.entityStates);
   const saved = await correction(hit.version, one.token);
   await gm.send({ type: "setHidden", values: { targetId: 2, hidden: true } });
   expect((await history(one.token)).entries.map(row => row.version)).not.toContain(hit.version);
   await refuse(a, { type: "history", values: { ...saved.values, version: (await stored()).version } });
+});
+
+test.each(["burial", "parking"])("Ending concentration cannot be undone across an empty %s", async placement => {
+  const { gm, stored, correction, history, roster, refuse } = await table();
+  await gm.send(automatic);
+  await gm.send(start);
+  await gm.send(ward);
+  await gm.send(effect({ type: "endConcentration", instanceId: 1 }));
+  const end = (await stored()).version;
+  const saved = await correction(end);
+  await gm.send(placement === "burial" ? damage(1, 10) : roster({ type: "park", memberIds: [1] }));
+  const after = await stored();
+  expect(after.entityStates[1].isConcentrating).toBe(false);
+  await refuse(gm, { type: "history", values: { ...saved.values, version: after.version } });
+  expect((await history()).entries.find(row => row.version === end)?.correction).toMatchObject({
+    ok: false, reason: "dependency",
+  });
+  await gm.send(await correction(after.version));
+  await gm.send(await correction(end));
+  expect((await stored()).entityStates[1].isConcentrating).toBe(true);
+  expect((await history()).entries.find(row => row.version === after.version)?.correction).toMatchObject({
+    ok: false, reason: "dependency",
+  });
+});
+
+test.each([1, 2])("Deploying member %i would have activated a removed dormant link", async instanceId => {
+  const { gm, stored, history, roster } = await table();
+  await gm.send(roster({ type: "park", memberIds: [instanceId] }));
+  await gm.send(effect({ type: "apply", source: 1, targets: [{ instanceId: 2 }], preset: { name: "Fog" } }));
+  await gm.send(start);
+  const app = (await stored()).effects!.applications[0];
+  expect(app.recipients[0].dormant).toBe(true);
+  await gm.send(effect({ type: "remove", applicationId: app.id, revision: app.revision }));
+  const removal = (await stored()).version;
+  await gm.send(roster({ type: "deploy", memberIds: [instanceId], timing: "actNext", hidden: false }));
+  expect((await history()).entries.find(row => row.version === removal)?.correction).toMatchObject({
+    ok: false, reason: "dependency",
+  });
 });
 
 test("Reusing an application revision after undo cannot authorize an edit from an older board", async () => {
@@ -282,4 +324,46 @@ test("Reusing an application revision after undo cannot authorize an edit from a
   await refuse(a, edit(0));
   await a.send(remove, (await stored()).version);
   expect((await stored()).effects!.applications).toEqual([]);
+});
+
+test("Separate source edits on one recipient can be undone and redone independently", async () => {
+  const { gm, stored, correction } = await table();
+  await gm.send(start);
+  await gm.send(flash(2));
+  await gm.send(flash(2));
+  const [first, second] = (await stored()).effects!.applications;
+  await gm.send(effect({ type: "edit", applicationId: first.id, revision: first.revision, source: 0 }));
+  const edit = (await stored()).version;
+  await gm.send(effect({ type: "edit", applicationId: second.id, revision: second.revision, source: 1 }));
+  const both = (await stored()).effects!;
+  await gm.send(await correction(edit));
+  expect((await stored()).effects!.applications).toEqual([first, both.applications[1]]);
+  await gm.send(await correction(edit));
+  expect((await stored()).effects).toEqual(both);
+
+  // Each removal loses a link to the same member. Only removing that member
+  // should prevent us from restoring one of the two applications.
+  for (const app of both.applications) {
+    await gm.send(effect({ type: "remove", applicationId: app.id, revision: app.revision }));
+  }
+  const firstRemoval = (await stored()).version - 1;
+  await gm.send(await correction(firstRemoval));
+  expect((await stored()).effects!.applications).toEqual([both.applications[0]]);
+  await gm.send(await correction(firstRemoval));
+  expect((await stored()).effects!.applications).toEqual([]);
+});
+
+test.each([1, 2, 3])("Removing former source, recipient or anchor %i blocks restoring the link", async id => {
+  const { gm, stored, history } = await table();
+  await gm.send(start);
+  await gm.send(effect({ type: "apply", source: 1, targets: [{ instanceId: 2 }], preset: {
+    name: "Fog", duration: { kind: "rounds", anchor: { instanceId: 3 }, count: 3, boundary: "start" },
+  } }));
+  const app = (await stored()).effects!.applications[0];
+  await gm.send(effect({ type: "remove", applicationId: app.id, revision: app.revision }));
+  const removal = (await stored()).version;
+  await gm.send(removeEntity(id));
+  expect((await history()).entries.find(row => row.version === removal)?.correction).toMatchObject({
+    ok: false, reason: "dependency",
+  });
 });

@@ -1,4 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
+import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
@@ -54,6 +56,16 @@ function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState)
   return changes;
 }
 
+function linkedMembers(app: EffectApplication) {
+  const ids = new Set(effectAnchors(app.snapshot));
+  if (typeof app.source === "number") ids.add(app.source);
+  for (const recipient of app.recipients) {
+    ids.add(recipient.instanceId);
+    for (const anchor of effectAnchors(recipient.overrides)) ids.add(anchor);
+  }
+  return ids;
+}
+
 /** Dependencies come from the steps, including reads that produced no net change.
  * Only the final difference is a restore patch. */
 function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, read: Set<string>, write: Set<string>) {
@@ -82,6 +94,8 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         write.add(`hidden:${id}`);
         break;
       case "moveToGrave": case "restoreFromGrave":
+        // Placement checks even an empty graph for links to end or activate.
+        read.add(event.type === "moveToGrave" ? `concentration:${id}` : `dormant:${id}`);
         write.add(`grave:${id}`);
         break;
     }
@@ -104,13 +118,22 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       for (const fact of state.effects?.legacy ?? []) {
         if (keys.legacy.includes(fact.id)) write.add(`conditions:${fact.instanceId}`);
       }
-      // Removing a link permits later removal of its former actor. Restoring
-      // the link across that removal would leave a dangling source or target.
-      if (state.effects?.applications.some(a => keys.applications.includes(a.id))) {
-        for (const id of [...affectedIds, ...event.values.references]) write.add(`linkEdit:${id}`);
+      const previous = (state.effects?.applications ?? []).filter(a => keys.applications.includes(a.id));
+      for (const app of previous) {
+        // An inverse may restore a former endpoint only until that member is removed.
+        const next = resolved.applications.find(candidate => candidate.id === app.id);
+        const retained = next && linkedMembers(next);
+        for (const id of linkedMembers(app)) {
+          if (!retained?.has(id)) write.add(`linkEdit:${id}`);
+        }
+        // A missing dormant recipient produces no delta when either side deploys.
+        for (const recipient of app.recipients) {
+          if (!recipient.dormant) continue;
+          write.add(`dormant:${recipient.instanceId}`);
+          if (typeof app.source === "number") write.add(`dormant:${app.source}`);
+        }
       }
-      for (const app of [...(state.effects?.applications ?? []).filter(a => keys.applications.includes(a.id)),
-        ...resolved.applications]) {
+      for (const app of [...previous, ...resolved.applications]) {
         if (app.clock || app.recipients.some(r => r.clock)) read.add("turn");
         if (typeof app.source === "number" && app.recipients.some(r => r.overrides.concentration ?? app.snapshot.concentration)) {
           read.add(`conditions:${app.source}`);
@@ -150,6 +173,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       }
       if (change.type === "park" || change.type === "deploy") {
         for (const id of change.memberIds) {
+          read.add(change.type === "park" ? `concentration:${id}` : `dormant:${id}`);
           write.add(`reserve:${id}`);
           if (change.type === "deploy") write.add(`hidden:${id}`);
         }
@@ -173,6 +197,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       read.add(`conditions:${id}`);
       read.add(`metadata:${id}`);
       read.add(`exhaustion:${id}`);
+      read.add(`concentration:${id}`);
       read.add(`linkEdit:${id}`);
       write.add(`entity:${id}`);
       if (entity) write.add(`copies:${entity.templateId}`);
