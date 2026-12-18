@@ -269,3 +269,77 @@ test("a GM editing temp HP after combat keeps the opening version through blur a
     { type: "setTempHp", values: { targetId: 0, tempHp: 0 } },
   ] });
 });
+
+test.each([false, true])("losing a unique template preserves the draft and checks eligibility (targeted: %s)", async targeted => {
+  const user = await board();
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Damage"));
+  await user.keyboard("3");
+  if (targeted) await user.selectOptions(screen.getByLabelText("Add recipient"), "Seren");
+  deliver(1, { type: "removeEntity", values: { instanceId: 0 } });
+  await screen.findByLabelText(/group Scouts/);
+  expect(amount()).toHaveValue(3);
+  expect(button("Target group Scouts")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByText(/No longer eligible: #0/) !== null).toBe(targeted);
+  expect(screen.getByRole("button", { name: "Apply" })).toHaveProperty("disabled", targeted);
+  if (targeted) {
+    await user.click(button("Remove unavailable"));
+  }
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [4, 7, 8].map(targetId =>
+    ({ type: "damage", values: { targetId, amount: 3 } })) });
+  expect(button("Select group Scouts")).toHaveAttribute("aria-pressed", "true");
+});
+
+test.each([
+  { label: "Environment / Hazard", change: "none", source: { kind: "environment" } },
+  { label: "Unattributed", change: "none", source: { kind: "unknown" } },
+  { label: "Environment / Hazard", change: "turn", source: { kind: "combatant", instanceId: 0 } },
+  { label: "Unattributed", change: "manual", source: { kind: "combatant", instanceId: 7 } },
+])("a reviewed retry revalidates $label credit on reconnect (change: $change)", async ({ label, change, source }) => {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  const user = await board(snapshot);
+  await user.click(acting());
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: label }));
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Damage"));
+  await user.keyboard("3");
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  await user.click(button("Apply"));
+  await screen.findByText(/Review before retrying/);
+  act(() => socket().serverDisconnect());
+  if (change === "turn") {
+    snapshot.version++;
+    snapshot.turnGeneration = 12;
+  }
+  act(() => socket().serverConnect());
+  await screen.findByLabelText("Target amount");
+  if (change === "manual") {
+    await user.click(acting());
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 7" }));
+  }
+  socket().autoAck("encounter:request", () => ({ success: true }));
+  await user.click(button("Use current board"));
+  await user.click(button("Apply"));
+  expect(requests()).toHaveLength(2);
+  expect(request()).toMatchObject({ requestedEvents: [4, 7, 8].map(targetId =>
+    ({ type: "damage", values: { targetId, amount: 3, source } })) });
+});
+
+test("a changed phase on rejoin discards the previous selection and damage draft", async () => {
+  const snapshot = fight();
+  const user = await board(snapshot);
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Damage"));
+  await user.keyboard("3");
+  act(() => socket().serverDisconnect());
+  snapshot.version++;
+  snapshot.phase = "ended";
+  act(() => socket().serverConnect());
+  await screen.findByText(/Combat has ended/);
+  expect(screen.queryByLabelText("Target amount")).toBeNull();
+  expect(screen.queryByLabelText("Board selection")).toBeNull();
+  expect(screen.queryByLabelText("Select group Scouts")).toBeNull();
+  expect(requests()).toHaveLength(0);
+});

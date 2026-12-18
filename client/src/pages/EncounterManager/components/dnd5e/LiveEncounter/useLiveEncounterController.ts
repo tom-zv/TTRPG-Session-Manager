@@ -156,7 +156,9 @@ export function useLiveEncounterController({
   }, [board, orderedEntities, isGm]);
   const activeEntity = active?.members[0];
   const activeTurnIndex = activeEntity && encounter ? encounter.initiativeOrder.indexOf(activeEntity.instanceId) : undefined;
-  const sourceScope = `${encounterId}:${currentUser?.id}:${phase}:${board?.currentRound}:${board?.turnGeneration}:${active?.slot.id}`;
+  const boardScope = `${currentUser?.id}/${campaignId}/${encounterId}/${isGm}/${isPlayerBoard}/${isHistory}/${encounterEnded}`;
+  const boardResolved = !!encounter && !isBootstrapping;
+  const sourceScope = `${boardScope}:${phase}:${board?.currentRound}:${board?.turnGeneration}:${active?.slot.id}`;
   const [sourceOverride, setSourceOverride] = useState<{ scope: string; key: string }>();
   const sourceCombatants = orderedEntities.filter((entity) => canMutate || (isInPlay(entity) && acting.controls(entity)));
   // The representative, roller, inspector and inline target have no claim to credit.
@@ -186,7 +188,10 @@ export function useLiveEncounterController({
   const selectedSource = sourceOverride?.scope === sourceScope
     ? sourceOptions.find((option) => option.key === sourceOverride.key)
     : undefined;
-  if (sourceOverride && !selectedSource) setSourceOverride(undefined);
+  // A disconnected GM temporarily has no GM options. Validate credit on the resolved turn.
+  if (sourceOverride && !selectedSource && (boardResolved || !sourceOverride.scope.startsWith(`${boardScope}:`))) {
+    setSourceOverride(undefined);
+  }
   const sourceKey = selectedSource?.key ?? "auto";
   const actionSource = selectedSource?.source ?? autoSource;
   const actingAs = sourceKey === "auto"
@@ -227,11 +232,10 @@ export function useLiveEncounterController({
     : quickSheet.openable.find((entity) => entity.instanceId === sheetRoute.requestedId);
   const { foreign: foreignSheet, requestedId: requestedSheetId, close: closeSheet, discard: discardSheet } = sheetRoute;
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const gmWorkspace = isGm && !isPlayerBoard && !encounterEnded;
-  const targetingEnabled = gmWorkspace && canMutate;
+  const targetingEnabled = canMutate && !isPlayerBoard && boardResolved;
   const combatTargets = useCombatTargets({
-    scope: `${currentUser?.id}/${campaignId}/${encounterId}/${phase}/${gmWorkspace}`,
-    phase,
+    scope: boardScope,
+    phase: boardResolved ? phase : undefined,
     members: targetingEnabled ? orderedEntities.filter(canAdjustHpOf) : undefined,
     version: encounter?.version ?? 0,
     actions, actionSource,

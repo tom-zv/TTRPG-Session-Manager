@@ -33,12 +33,13 @@ const empty: Selection = { ids: [] };
 export function useCombatTargets({ scope, phase, members, version, actions, actionSource, guardedDamageTargetId, heading }: Options) {
   const [board, setBoard] = useState(empty);
   const [draft, setDraft] = useState<Draft>();
-  const [previousScope, setPreviousScope] = useState(scope);
+  const [previous, setPrevious] = useState({ scope, phase });
   const trigger = useRef<HTMLElement | null>(null);
   const eligible = new Map(members?.map(member => [member.instanceId, member]));
   const selected = board.ids.filter(id => eligible.has(id));
-  if (previousScope !== scope) {
-    setPreviousScope(scope);
+  // A new template set can temporarily hide the phase and roster of the same board.
+  if (previous.scope !== scope || (phase !== undefined && previous.phase !== phase)) {
+    setPrevious({ scope, phase });
     setBoard(empty);
     setDraft(undefined);
   } else if (members && selected.length !== board.ids.length) {
@@ -105,7 +106,8 @@ export function useCombatTargets({ scope, phase, members, version, actions, acti
   }
 
   return {
-    scope, phase, members: members ?? [], selected, ids, draft, missing, version, actions, actionSource, guardedDamageTargetId,
+    scope: `${scope}/${phase}`, phase, members: members ?? [], selected, ids, draft, missing,
+    version, actions, actionSource, guardedDamageTargetId,
     toggle, replace, begin, submit, editTempHp,
     edit: (patch: Pick<Draft, "roller"> | Pick<Draft, "input">) => {
       if (draft && !draft.pending) setDraft({ ...draft, ...patch });
