@@ -386,14 +386,25 @@ export function useLiveEncounterController({
   [board, due, orderedEntities, canControlEntity, isGm, hpDisplayForEntity, isWritable]);
   const turnRows = rows.filter(row => row.prompt.status === "due");
   const version = encounter?.version ?? 0;
-  const grant = JSON.stringify([boardScope, token, turn?.controllers]);
-  const [reviewing, setReviewing] = useState<{ grant: string; version: number; edited: boolean }>();
-  if (reviewing && (reviewing.grant !== grant || !turnRows.length || !isLifecycleReady ||
-    (!reviewing.edited && reviewing.version !== version))) setReviewing(undefined);
+  const storedRows = rows.filter(row => !row.projected);
+  const grant = JSON.stringify([token, turn?.controllers]);
+  const [reviewing, setReviewing] = useState<{
+    scope: string; runId?: string | null; grant?: string; version: number; edited: boolean;
+  }>();
+  const advance = reviewing?.grant !== undefined;
+  const reviewRows = advance ? turnRows : storedRows;
+  const suspended = isLoading && !encounter;
+  if (reviewing) {
+    const scopeLost = !isWritable || reviewing.scope !== boardScope ||
+      (reviewing.runId !== undefined && reviewing.runId !== run?.runId);
+    const turnLost = advance && (history.failed || reviewing.grant !== grant ||
+      (!reviewing.edited && reviewing.version !== version));
+    if (scopeLost || (!suspended && (turnLost || !reviewRows.length))) setReviewing(undefined);
+  }
 
   const submit = async (advance: boolean, results: SaveResolution[]) => {
     if (!board || !isWritable || !actions || sendingTurn.current || advancing) return false;
-    const eligible = advance ? turnRows : rows.filter(row => !row.projected);
+    const eligible = advance ? turnRows : storedRows;
     if (results.some(r => !eligible.some(({ prompt }) => prompt.id === r.pendingId && prompt.revision === r.revision))) {
       return false;
     }
@@ -419,22 +430,25 @@ export function useLiveEncounterController({
     }
   };
 
+  const openReview = (turnGrant?: string) => {
+    if (!reviewing && !advancing && isWritable && board) {
+      setReviewing({ scope: boardScope, runId: run?.runId, grant: turnGrant, version, edited: false });
+    }
+  };
   const requestTurn = () => {
     if (nextTurnDisabled || reviewing) return;
-    if (turnRows.length) setReviewing({ grant, version, edited: false });
+    if (turnRows.length) openReview(grant);
     else void submit(true, []);
   };
-  const handleNextTurn = {
-    request: requestTurn,
-    review: reviewing && !history.failed ? {
-      rows: turnRows, version, isGm, busy: advancing, advance: true,
-      onEdit: () => setReviewing(current => current && !current.edited ? { ...current, edited: true } : current),
-      submit: (results: SaveResolution[]) => submit(true, results),
-      close: () => setReviewing(current => current === reviewing ? undefined : current),
-    } : undefined,
+  const review = reviewing && {
+    rows: reviewRows, version, isGm, busy: advancing, advance, suspended,
+    onEdit: () => setReviewing(current => current && !current.edited ? { ...current, edited: true } : current),
+    submit: (results: SaveResolution[]) => submit(advance, results),
+    close: () => setReviewing(current => current === reviewing ? undefined : current),
   };
+  const handleNextTurn = { request: requestTurn, review: advance ? review : undefined };
   const saves = {
-    rows, version, busy: advancing, resolve: (results: SaveResolution[]) => submit(false, results),
+    rows, version, busy: advancing, open: () => openReview(), review: advance ? undefined : review,
   };
 
   const handleAddEntity = (templateId: number, name: string, hp: number) => {
@@ -535,8 +549,8 @@ export function useLiveEncounterController({
               bindings: [{ key: "t" }],
               label: "Next turn",
               section: "view" as const,
-              action: () => {
-                requestTurn();
+              action: (event: KeyboardEvent) => {
+                if (!event.repeat) requestTurn();
               },
             },
           ]

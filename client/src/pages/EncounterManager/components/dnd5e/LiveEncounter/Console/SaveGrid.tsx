@@ -20,7 +20,8 @@ type Props = {
   version: number;
   isGm: boolean;
   busy: boolean;
-  advance?: boolean;
+  advance: boolean;
+  suspended: boolean;
   onEdit?: () => void;
   submit: (resolutions: SaveResolution[]) => Promise<boolean>;
   close: () => void;
@@ -45,14 +46,20 @@ function groupChecks(rows: SaveRow[]) {
   return groups;
 }
 
-export function SaveGrid({ rows, version, isGm, busy, advance, onEdit, submit, close }: Props) {
+export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit, submit, close }: Props) {
   const cancel = useRef<HTMLButtonElement>(null);
   const [picks, setPicks] = useState(new Map<string, Outcome>());
-  const [review, setReview] = useState({ version, identities: rows.map(r => r.identity) });
+  const [review, setReview] = useState({ version, identities: rows.map(r => r.identity), suspended: false });
   const [refused, setRefused] = useState(false);
+  // A missing template map is not an empty set of checks. Hide the entire dialog
+  // until we can compare the draft with the newly authorized rows.
+  if (suspended) {
+    if (!review.suspended) setReview({ ...review, suspended: true });
+    return null;
+  }
   const identities = new Set(rows.map(r => r.identity));
   const gone = review.identities.filter(key => !identities.has(key)).length;
-  const stale = refused || version !== review.version || !!gone || identities.size !== review.identities.length;
+  const stale = review.suspended || refused || version !== review.version || !!gone || identities.size !== review.identities.length;
   // Retire invalid choices even if a later undo brings back an old revision.
   if (Array.from(picks.keys()).some(key => !identities.has(key))) {
     setPicks(new Map([...picks].filter(([key]) => identities.has(key))));
@@ -82,7 +89,7 @@ export function SaveGrid({ rows, version, isGm, busy, advance, onEdit, submit, c
         {refused ? "Request refused. Check the refreshed board." : "Board changed. Review the current checks."}
         {!!gone && ` ${gone} resolved, changed or no longer available. Unchanged choices kept.`}
         <Button size="sm" disabled={busy} onClick={() => {
-          setReview({ version, identities: [...identities] });
+          setReview({ version, identities: [...identities], suspended: false });
           setRefused(false);
         }}>Review changes</Button>
       </div>}

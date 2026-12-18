@@ -5,6 +5,7 @@ import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { ToggleSwitch } from "../Shared/ToggleSwitch/ToggleSwitch.js";
 import { TurnDock } from "./TurnDock.js";
 import { Overview } from "./Console/Overview.js";
+import { SaveGrid } from "./Console/SaveGrid.js";
 import { Pending } from "./Console/Pending.js";
 import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { Console } from "./Console/Console.js";
@@ -61,6 +62,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
   } = controller;
   const sideCardSheetable = selectedEntity !== undefined && controller.sideCardSheetable;
 
+  const saveReview = handleNextTurn.review ?? controller.saves.review;
   const gmBoard = isGm && !isPlayerBoard;
   const effectBoard = useEffectPicker(controller);
   const { targets } = effectBoard;
@@ -75,7 +77,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
         activeEntityName={activeEntityName}
         nextEntityName={controller.nextEntityName}
         correction={gmBoard ? <><span ref={setTurnSlot} style={{ display: "contents" }} />{statsButton}</> : undefined}
-        onNextTurn={canEndTurn ? handleNextTurn : undefined}
+        onNextTurn={canEndTurn ? handleNextTurn.request : undefined}
         retry={controller.retryTurn}
         disabled={nextTurnDisabled}
         canMutate={canMutate}
@@ -96,6 +98,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
   return (
     <EncounterCampaignId.Provider value={campaignId}>
     <EffectBoard value={effectBoard}>
+    {saveReview && <SaveGrid {...saveReview} />}
     <div className="page-container">
       <div data-gm-board={gmBoard || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>

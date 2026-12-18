@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
@@ -15,6 +15,7 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { ENTITY_KEYS } from "../../../../api/dnd5e/entities/query/keys.js";
 import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
 import { LiveEncounter } from "../LiveEncounterView.js";
 
@@ -27,14 +28,14 @@ const encounter = {
 } as const;
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-async function openBoard(boundary: "start" | "end", gm = true, duplicate = false, expire = false) {
+async function openBoard(boundary: "start" | "end" | "none", gm = true, duplicate = false, expire = false) {
   installLayoutApis();
   installMatchMedia(1440);
   const board = normalizeDnD5eEncounterState(state(8, { id: 7, version: 3 }));
-  const save = { ability: "wis", dc: { kind: "fixed", value: 15 }, boundary, anchor: "source",
+  const save = { ability: "wis", dc: { kind: "fixed", value: 15 }, boundary: boundary === "none" ? "end" : boundary, anchor: "source",
     onSuccess: "endRecipient", onFailure: "continue" } as const;
   const effects = changeEffects(board.effects!, board, {
-    type: "apply", source: 0, preset: { name: "Binding", saves: duplicate ? [save, save] : [save],
+    type: "apply", source: 0, preset: { name: "Binding", saves: boundary === "none" ? [] : duplicate ? [save, save] : [save],
       duration: expire ? { kind: "nextTurn", anchor: { instanceId: 1 }, boundary: "start" } : undefined },
     targets: board.entityStates.slice(0, 6).map(({ instanceId }) => ({ instanceId })),
   })!;
@@ -182,4 +183,82 @@ test("a refused batch rejoins once without resubmitting and preserves unchanged 
   expect(requests()[1]).toMatchObject({ baseVersion: 3, requestedEvents: [{ type: "effect", values: {
     type: "resolve", resolutions: Array.from({ length: 6 }, () => ({ outcome: "failure" })),
   } }] });
+});
+
+async function removeUnrelatedActor({ entities, queryClient, user, requests }: Awaited<ReturnType<typeof openBoard>>) {
+  const load = Promise.withResolvers<void>();
+  queryClient.removeQueries({ queryKey: ENTITY_KEYS.template(entities[0].templateId) });
+  server.use(http.post("/api/dnd5e/entities/batch", async () => {
+    await load.promise;
+    return json({ entities });
+  }));
+  act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
+    encounterId: 7, version: 4, operationId: "remove",
+    appliedEvents: [{ type: "removeEntity", values: { instanceId: 7 } }],
+  }));
+  try {
+    expect(await screen.findByText("Connecting to encounter...")).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body).not.toHaveTextContent(/Binding|check #/);
+    await user.keyboard("t");
+    expect(requests()).toHaveLength(0);
+  } finally {
+    load.resolve();
+  }
+}
+
+test.each(["Pending", "Next Turn"])("%s hides the draft during template loading and restores unchanged picks for review", async mode => {
+  const session = await openBoard("start");
+  const { user, requests, board } = session;
+  const advance = mode === "Next Turn";
+  if (!advance) await user.click(button("6 pending"));
+  await user.click(button(advance ? /Next Turn/ : "Resolve saves"));
+  await user.click(button("All fail"));
+
+  await removeUnrelatedActor(session);
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getAllByRole("button", { name: "Fail", pressed: true })).toHaveLength(6);
+  const submit = button(advance ? "Resolve and advance" : "Resolve selected");
+  expect(submit).toBeDisabled();
+  await user.click(button("Review changes"));
+  await user.click(submit);
+  expect(requests()).toMatchObject([{ baseVersion: 4, requestedEvents: [{
+    type: advance ? "advanceTurn" : "effect",
+    values: { resolutions: board.effects!.pending.map(p => ({ pendingId: p.id, revision: 1, outcome: "failure" })) },
+  }] }]);
+});
+
+test("a controller change during loading retires the turn draft even if the GM still sees every check", async () => {
+  const session = await openBoard("start");
+  await session.user.click(button(/Next Turn/));
+  await session.user.click(button("All fail"));
+  session.entities[0].controllerRevision++;
+  await removeUnrelatedActor(session);
+  expect(await screen.findByRole("button", { name: "6 pending" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await session.user.click(button(/Next Turn/));
+  expect(screen.getByRole("dialog")).toHaveTextContent("0 of 6 selected");
+  expect(session.requests()).toHaveLength(0);
+});
+
+test.each(["double click", "held T"])("%s cannot advance twice after fast acceptance, but a fresh gesture can", async mode => {
+  const { requests } = await openBoard("none");
+  const activate = (repeat: boolean) => {
+    if (mode === "double click") fireEvent.click(button(/Next Turn/), { detail: repeat ? 2 : 1 });
+    else fireEvent.keyDown(document, { key: "t", repeat });
+  };
+  activate(false);
+  await waitFor(() => expect(requests()).toMatchObject([{ baseVersion: 3 }]));
+  act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
+    encounterId: 7, version: 4, operationId: "turn",
+    appliedEvents: [{ type: "nextTurn", values: {} }],
+  }));
+  expect(await screen.findByText("Current turn: Scout 1")).toBeVisible();
+  await waitFor(() => expect(button(/Next Turn/)).toBeEnabled());
+  activate(true);
+  expect(requests()).toHaveLength(1);
+  activate(false);
+  await waitFor(() => expect(requests()).toMatchObject([{ baseVersion: 3 }, {
+    baseVersion: 4, requestedEvents: [{ type: "advanceTurn", values: { token: { turnGeneration: 1 } } }],
+  }]));
 });

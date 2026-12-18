@@ -1,11 +1,10 @@
-import { useState } from "react";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { Button } from "src/components/Button/Button.js";
 import { calcMod, formatSignedValue } from "../../Shared/dnd5eUtils.js";
 import { memberLabel } from "../../Shared/Effects/useEffectPicker.js";
 import type { LiveEncounterController } from "../useLiveEncounterController.js";
-import { SaveGrid, saveRule, type SaveRow } from "./SaveGrid.js";
+import { saveRule, type SaveRow } from "./SaveGrid.js";
 import styles from "../TurnDock.module.css";
 
 export function saveRows(effects: EffectsState, due: PendingEffect[], members: DnD5eEntity[], gm: boolean,
@@ -35,20 +34,16 @@ function priority({ prompt }: SaveRow) {
 }
 
 export function Pending({ controller }: { controller: LiveEncounterController }) {
-  const { saves, isGm, handleNextTurn, nextTurnDisabled, canEndTurn } = controller;
-  const [opening, setOpening] = useState<object>();
-  const stored = saves.rows.filter(row => !row.projected);
-  if (opening && !stored.length) setOpening(undefined);
+  const { saves, handleNextTurn, nextTurnDisabled, canEndTurn } = controller;
+  const stored = saves.rows.some(row => !row.projected);
   const projected = saves.rows.some(row => row.projected);
   return <div className={styles.checks}>
     <div className={styles.line}>
-      {!!stored.length && <Button size="sm" disabled={saves.busy} onClick={() => setOpening({})}>Resolve saves</Button>}
+      {stored && <Button size="sm" disabled={saves.busy} onClick={saves.open}>Resolve saves</Button>}
       {projected && (canEndTurn
         ? <Button size="sm" disabled={nextTurnDisabled} onClick={handleNextTurn.request}>Review turn end</Button>
         : <span>Turn-end saves can be settled when the turn advances.</span>)}
     </div>
-    {opening && !!stored.length && <SaveGrid rows={stored} version={saves.version} busy={saves.busy}
-      isGm={isGm} submit={saves.resolve} close={() => setOpening(current => current === opening ? undefined : current)} />}
     {!saves.rows.length && <p>No pending saves</p>}
     {saves.rows.map(({ prompt, label, projected }) => <p key={prompt.id}>
       <strong>{projected ? "Turn end" : prompt.status === "deferred" ? "Deferred" : "Due"}</strong>
