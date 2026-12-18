@@ -222,3 +222,82 @@
     transition: none;
   }
 }
+
+.reminders {
+  flex: none;
+  max-height: 8rem;
+  overflow: auto;
+  margin-bottom: var(--spacing-sm);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.reminders summary {
+  display: flex;
+  gap: var(--spacing-sm);
+  cursor: pointer;
+}
+
+.reminders summary::before {
+  content: "▸ Reminders";
+  white-space: nowrap;
+  color: var(--accent-primary);
+}
+
+.reminders summary span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.reminders[open] summary::before {
+  content: "▾ Reminders";
+}
+
+.reminders[open] summary span {
+  display: none;
+}
+
+.saveDialog {
+  width: 48rem;
+}
+
+.checks {
+  display: grid;
+  gap: var(--spacing-sm);
+  overflow-wrap: anywhere;
+}
+
+.line,
+.saveFooter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) 0;
+  border-bottom: 1px solid var(--border-color);
+  font-size: var(--fs-sm);
+}
+
+.line > span,
+.line > strong {
+  flex: 1 1 12rem;
+}
+
+.line small {
+  color: var(--text-secondary);
+}
+
+.line button[aria-pressed="true"] {
+  color: var(--text-on-accent);
+  background: var(--accent-primary);
+}
+
+.saveFooter {
+  position: sticky;
+  bottom: 0;
+  justify-content: flex-end;
+  background: var(--surface-popover);
+}

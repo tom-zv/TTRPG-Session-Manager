@@ -1,0 +1,183 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { afterEach, expect, test, vi } from "vitest";
+import { effectSlice, projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { finishBoundary, pendingForTurn, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
+import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
+import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
+import { state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
+import { LiveEncounter } from "../LiveEncounterView.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+afterEach(() => resetFakeSockets());
+
+const encounter = {
+  id: 7, campaignId: 1, name: "Ford", system: "dnd5e", status: "active",
+  description: "", location: "", difficulty: "", createdAt: "2026-11-01",
+} as const;
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
+async function openBoard(boundary: "start" | "end", gm = true, duplicate = false, expire = false) {
+  installLayoutApis();
+  installMatchMedia(1440);
+  const board = normalizeDnD5eEncounterState(state(8, { id: 7, version: 3 }));
+  const save = { ability: "wis", dc: { kind: "fixed", value: 15 }, boundary, anchor: "source",
+    onSuccess: "endRecipient", onFailure: "continue" } as const;
+  const effects = changeEffects(board.effects!, board, {
+    type: "apply", source: 0, preset: { name: "Binding", saves: duplicate ? [save, save] : [save],
+      duration: expire ? { kind: "nextTurn", anchor: { instanceId: 1 }, boundary: "start" } : undefined },
+    targets: board.entityStates.slice(0, 6).map(({ instanceId }) => ({ instanceId })),
+  })!;
+  projectBoard(board, triggerBoundary(effects, { board, boundary: "start", slot: currentSlot(board)! }, board));
+  const entities = board.entityStates.map(({ instanceId, templateId }) => ({
+    templateId, name: "Scout " + instanceId, role: "creature", controllerUserIds: instanceId ? [] : [2],
+    controllerRevision: 3, hp: 10, ac: 15, speeds: { walk: 30 }, saves: instanceId ? {} : { wis: "+5" },
+    abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 8, cha: 10 },
+  }));
+  server.use(
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities })),
+    http.get("/api/dnd5e/encounters/7/history", () => json({
+      encounterId: 7, version: board.version, phase: "running", runId: "fight", entries: [], nextCursor: null,
+    })),
+  );
+  const socket = fakeSocket("/encounter");
+  socket.autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(board) }));
+  socket.autoAck("encounter:leave", () => ({ success: true }));
+  socket.autoAck("encounter:request", () => ({ success: true }));
+  const { queryClient } = renderWithProviders(
+    <KeyboardShortcutsProvider>
+      <LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm={gm}
+        playerBoard={gm ? undefined : { details: encounter }} />
+    </KeyboardShortcutsProvider>,
+    { route: gm ? "/encounter-manager/1/7" : "/encounter-manager/1", campaigns: [testCampaign({ id: 1 })],
+      user: testUser({ id: gm ? 1 : 2, isGm: gm }) },
+  );
+  await waitFor(() => expect(button(gm ? /Next Turn/ : "End My Turn")).toBeEnabled());
+  return { user: userEvent.setup(), board, entities, queryClient,
+    requests: () => socket.emitsOf("encounter:request").map(args => args[0]) };
+}
+
+test("six outgoing saves use one reviewed turn, with two successes overriding all fail", async () => {
+  const { board, user, requests } = await openBoard("end");
+  expect(button("6 pending")).toBeVisible();
+  await user.keyboard("t");
+  await user.click(button("All fail"));
+  const checks = screen.getAllByRole("group", { name: /Binding · #1 · check #/ });
+  expect(checks).toHaveLength(6);
+  expect(checks[0]).toHaveTextContent("+5");
+  expect(checks[1]).toHaveTextContent("-1");
+  for (const i of [1, 4]) await user.click(within(checks[i]).getByRole("button", { name: "Succeed" }));
+  await user.click(button("Resolve and advance"));
+  const due = pendingForTurn(board);
+  expect(requests()).toMatchObject([{ baseVersion: 3, requestedEvents: [{ type: "advanceTurn", values: {
+    pendingIds: due.map(p => String(p.id)), defer: false,
+    resolutions: due.map((p, i) => ({ pendingId: p.id, revision: 1, outcome: [1, 4].includes(i) ? "success" : "failure" })),
+  } }] }]);
+});
+
+test("a competing save retires only its pick and requires review before advancing on the new version", async () => {
+  const { board, user, requests, queryClient } = await openBoard("start");
+  await user.click(button(/Next Turn/));
+  await user.click(button("All succeed"));
+  const [first, ...remaining] = board.effects!.pending;
+  const updated = { ...board, version: 4 };
+  projectBoard(updated, resolveSaves(board.effects!, [{ pendingId: first.id, revision: 1, outcome: "success" }])!.state);
+  act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
+  expect(await screen.findByRole("alert")).toHaveTextContent(/1 resolved/);
+  expect(button("Resolve and advance")).toBeDisabled();
+  expect(screen.getAllByRole("button", { name: "Succeed", pressed: true })).toHaveLength(5);
+  await user.click(button("Review changes"));
+  await user.click(screen.getAllByRole("button", { name: "Succeed" })[0]);
+  await user.click(button("Resolve, defer rest and advance"));
+  expect(requests()).toMatchObject([{ baseVersion: 4, requestedEvents: [{ values: {
+    pendingIds: remaining.map(p => String(p.id)), defer: true,
+    resolutions: remaining.slice(1).map(p => ({ pendingId: p.id, revision: 1, outcome: "success" })),
+  } }] }]);
+});
+
+test("a player sees only controlled checks, resolves a specific duplicate and loses access with control", async () => {
+  const { board, user, requests, queryClient, entities } = await openBoard("start", false, true);
+  await user.click(button("2 pending"));
+  await user.click(button("Resolve saves"));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).not.toHaveTextContent(/Scout 1|\+5|All fail/);
+  const second = board.effects!.pending[1];
+  await user.click(within(screen.getByRole("group", { name: new RegExp("Binding · #1 · check #" + second.id + "$") }))
+    .getByRole("button", { name: "Succeed" }));
+  await user.click(button("Resolve selected"));
+  expect(requests()).toMatchObject([{ baseVersion: 3, requestedEvents: [{ type: "effect", values: {
+    type: "resolve", resolutions: [{ pendingId: second.id, revision: 1, outcome: "success" }],
+  } }] }]);
+  await user.click(button("Resolve saves"));
+  act(() => { queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
+    Object.fromEntries(entities.map(m => [m.templateId, { ...m, controllerUserIds: [], controllerRevision: 4 }]))); });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByRole("button", { name: /pending/i })).toBeNull();
+  expect(document.body).not.toHaveTextContent(/check #/);
+});
+
+test("a player's partial turn includes the entire expected set without exposing other actors' prompts", async () => {
+  const { board, user, requests } = await openBoard("end", false);
+  await user.click(button("End My Turn"));
+  expect(screen.getByRole("dialog")).toHaveTextContent("0 of 1");
+  await user.click(button("Fail"));
+  await user.click(button("Resolve and advance"));
+  const due = pendingForTurn(board);
+  expect(requests()).toMatchObject([{ baseVersion: 3, requestedEvents: [{ type: "advanceTurn", values: {
+    pendingIds: due.map(p => String(p.id)), defer: true,
+    resolutions: [{ pendingId: due[0].id, revision: 1, outcome: "failure" }],
+  } }] }]);
+});
+
+test("grouped expiry after a turn excludes the target whose successful save ended the effect", async () => {
+  const { board } = await openBoard("end", true, false, true);
+  const [end, start] = scheduledBoundaries(board, { type: "advance" });
+  const due = pendingForTurn(board);
+  const finished = finishBoundary(board.effects!, end, due.map(p => String(p.id)), [
+    { pendingId: due[0].id, revision: 1, outcome: "success" },
+  ], true)!;
+  const after = triggerBoundary(finished.state, start, start.board);
+  const keys = { applications: [1], pending: [], manualConcentration: [], fallenProne: [], legacy: [] };
+  act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
+    encounterId: 7, version: 4, operationId: "turn", appliedEvents: [
+      { type: "nextTurn", values: {} },
+      { type: "effectChange", values: { kind: "turn", keys, resolved: effectSlice(after, keys),
+        nextId: after.nextId, results: finished.results, affectedIds: [0, 1, 2, 3, 4, 5], references: [0] } },
+    ],
+  }));
+  expect(await screen.findByText(/Expired · Binding #1 ×5/, { selector: "span" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /pending/i })).toBeNull();
+});
+
+test("a refused batch rejoins once without resubmitting and preserves unchanged picks for explicit review", async () => {
+  const { user, requests } = await openBoard("start");
+  const socket = fakeSocket("/encounter");
+  const joins = socket.emitsOf("encounter:join").length;
+  socket.autoAck("encounter:request", () => ({ success: false, error: "Conflict" }));
+  await user.click(button("6 pending"));
+  await user.click(button("Resolve saves"));
+  await user.click(button("All fail"));
+  await user.click(button("Resolve selected"));
+  await waitFor(() => expect(socket.emitsOf("encounter:join")).toHaveLength(joins + 1));
+  expect(await screen.findByRole("button", { name: "Review changes" })).toBeEnabled();
+  expect(button("Resolve selected")).toBeDisabled();
+  expect(requests()).toHaveLength(1);
+  socket.autoAck("encounter:request", () => ({ success: true }));
+  await user.click(button("Review changes"));
+  await user.click(button("Resolve selected"));
+  expect(requests()).toHaveLength(2);
+  expect(requests()[1]).toMatchObject({ baseVersion: 3, requestedEvents: [{ type: "effect", values: {
+    type: "resolve", resolutions: Array.from({ length: 6 }, () => ({ outcome: "failure" })),
+  } }] });
+});

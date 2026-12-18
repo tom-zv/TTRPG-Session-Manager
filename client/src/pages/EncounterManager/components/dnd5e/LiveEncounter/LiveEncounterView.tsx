@@ -4,6 +4,9 @@ import { GiWarlockEye } from "react-icons/gi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { ToggleSwitch } from "../Shared/ToggleSwitch/ToggleSwitch.js";
 import { TurnDock } from "./TurnDock.js";
+import { Overview } from "./Console/Overview.js";
+import { Pending } from "./Console/Pending.js";
+import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { Console } from "./Console/Console.js";
 import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
 import { EncounterSettingsPanel } from "./EncounterSettingsPanel.js";
@@ -66,25 +69,28 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
     <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
   );
   const turnDock = isRunning && encounter && (
-    <TurnDock
-      currentRound={encounter.currentRound}
-      activeEntityName={activeEntityName}
-      nextEntityName={controller.nextEntityName}
-      correction={gmBoard ? <><span ref={setTurnSlot} style={{ display: "contents" }} />{statsButton}</> : undefined}
-      onNextTurn={canEndTurn ? handleNextTurn : undefined}
-      retry={controller.retryTurn}
-      disabled={nextTurnDisabled}
-      canMutate={canMutate}
-      sourceSelector={canMutate || (isWritable && sourceCombatants.length > 1)
-        ? {
-          scope: sourceScope,
-          label: actingAs ?? "Unattributed",
-          options: sourceOptions,
-          selectedKey: sourceKey,
-          onSelect: (key) => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
-        }
-        : undefined}
-    />
+    <>
+      <TurnDock
+        currentRound={encounter.currentRound}
+        activeEntityName={activeEntityName}
+        nextEntityName={controller.nextEntityName}
+        correction={gmBoard ? <><span ref={setTurnSlot} style={{ display: "contents" }} />{statsButton}</> : undefined}
+        onNextTurn={canEndTurn ? handleNextTurn : undefined}
+        retry={controller.retryTurn}
+        disabled={nextTurnDisabled}
+        canMutate={canMutate}
+        sourceSelector={canMutate || (isWritable && sourceCombatants.length > 1)
+          ? {
+            scope: sourceScope,
+            label: actingAs ?? "Unattributed",
+            options: sourceOptions,
+            selectedKey: sourceKey,
+            onSelect: (key) => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
+          }
+          : undefined}
+      />
+      <TurnReminders key={encounterId} controller={controller} />
+    </>
   );
 
   return (
@@ -291,6 +297,11 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                     {currentUser && !encounterEnded && (isRunning || phase === "ended") && (
                       <Console key={`${currentUser.id}/${campaignId}/${encounterId}`} userId={currentUser.id}
                         campaignId={campaignId} encounterId={encounterId} isGm={gmBoard} turnSlot={turnSlot}
+                        pendingCount={controller.saves.rows.length}
+                        slots={isRunning && isWritable ? {
+                          Pending: (gmBoard || controller.saves.rows.length > 0) && <Pending controller={controller} />,
+                          Overview: gmBoard && <Overview controller={controller} />,
+                        } : undefined}
                         version={encounter?.version} confirm={isRunning && isWritable && actions
                           ? preview => actions.history.confirm(preview) : undefined} />
                     )}

@@ -86,7 +86,8 @@ export function Console({ slots = {}, pendingCount, isGm = true, turnSlot, versi
           <button key={name} type="button" aria-pressed={name === active}
             onClick={() => setPrefs({ ...prefs, tab: name })}>{name}</button>
         ))}
-        {!!pendingCount && <span>{pendingCount} pending</span>}
+        {!!pendingCount && slots.Pending && <button type="button"
+          onClick={() => setPrefs({ ...prefs, expanded: true, tab: "Pending" })}>{pendingCount} pending</button>}
         {expanded && <button type="button" className={styles.size}
           onClick={() => setPrefs({ ...prefs, height: height === 200 ? 320 : 200 })}>
           {height === 200 ? "Taller" : "Shorter"}
