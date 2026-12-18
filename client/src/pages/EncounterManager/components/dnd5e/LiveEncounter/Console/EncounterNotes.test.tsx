@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { expect, test } from "vitest";
@@ -34,7 +34,9 @@ test("a stale draft survives a reread and requires deliberate replacement before
   renderWithProviders(<EncounterNotes {...scope} />);
   const field = await screen.findByRole("textbox");
   expect(writes).toEqual([]);
-  await user.type(field, "Ambush");
+  fireEvent.change(field, { target: { value: "A" } });
+  expect(field).toHaveValue("A");
+  await user.type(field, "mbush");
   await user.click(await button("Save notes"));
   expect(await screen.findByText("Other GM")).toBeVisible();
   expect(field).toHaveValue("Ambush");

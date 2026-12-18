@@ -311,7 +311,8 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                         campaignId={campaignId} encounterId={encounterId} isGm={gmBoard} turnSlot={turnSlot}
                         pendingCount={controller.saves.rows.length}
                         slots={{
-                          Notes: gmBoard && isWritable && <EncounterNotes userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} />,
+                          Notes: gmBoard && isWritable && <EncounterNotes
+                            userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} />,
                           ...(isRunning && isWritable ? {
                             Pending: controller.saves.rows.length > 0 && <Pending controller={controller} />,
                             Overview: gmBoard && <Overview controller={controller} />,

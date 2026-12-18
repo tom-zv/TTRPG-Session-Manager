@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CompositionDefinition, CompositionDuplicate, CompositionEdit, EncounterComposition, EncounterNotes } from "shared/DTO/encounterLibrary.js";
 import type { SaveRosterSelection } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
@@ -106,11 +107,10 @@ export function useEncounterNotes(userId: number, campaignId: number, encounterI
     queryKey, queryFn: ({ signal }) => requestJson<EncounterNotes>(url, "Could not read notes.", { signal }),
     refetchOnMount: "always", retry: false, gcTime: 0,
   });
-  const { data: draft } = useQuery({
-    queryKey: draftKey, queryFn: skipToken, initialData: () => readDraft(key), gcTime: Infinity,
-  });
+  // Controlled input must update synchronously. Query notifications can arrive after the next keystroke.
+  const [draft, setDraft] = useState(() => client.getQueryData<EncounterNotes | null>(draftKey) ?? readDraft(key));
   function edit(next: EncounterNotes | null) {
-    client.setQueryData(draftKey, next);
+    setDraft(client.setQueryData<EncounterNotes | null>(draftKey, next) ?? null);
     try {
       if (next) sessionStorage.setItem(key, JSON.stringify(next));
       else sessionStorage.removeItem(key);
