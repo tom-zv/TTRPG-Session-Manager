@@ -9,7 +9,7 @@ const label = (member: DnD5eEntity) => member.privateLabel || member.displayName
 export function TargetToggle({ targets, member, tile }: { targets: CombatTargets; member: DnD5eEntity; tile?: boolean }) {
   const checked = targets.ids.includes(member.instanceId);
   return (
-    <button type="button" className={styles.toggle} aria-pressed={checked}
+    <button type="button" className={styles.toggle} role="checkbox" aria-checked={checked}
       data-visible={!!targets.draft || targets.selected.length > 0 || undefined}
       aria-label={`${targets.draft ? "Target" : "Select"}${tile ? " tile" : ""} ${label(member)}`}
       disabled={targets.draft?.pending}

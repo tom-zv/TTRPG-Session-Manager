@@ -93,7 +93,7 @@ test("cancel and apply restore the original three picks and focus, guarding only
     await user.keyboard("{Enter}");
     expect(amount()).toHaveFocus();
     await user.keyboard("3");
-    await user.click(button("Target tile Lookout 8"));
+    await user.click(screen.getByRole("checkbox", { name: "Target tile Lookout 8" }));
     await user.selectOptions(screen.getByLabelText("Add recipient"), "Seren");
   }
   await swapRecipient();
@@ -111,10 +111,10 @@ test("cancel and apply restore the original three picks and focus, guarding only
   ] });
   expect(open).toHaveFocus();
   expect(button("Select group Scouts")).toHaveAttribute("aria-pressed", "true");
-  expect(button("Select Seren")).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("checkbox", { name: "Select Seren" })).toHaveAttribute("aria-checked", "false");
   await user.click(open);
   expect(amount()).toHaveValue(null);
-  expect(button("Target tile Lookout 8")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("checkbox", { name: "Target tile Lookout 8" })).toHaveAttribute("aria-checked", "true");
   await user.click(button("Cancel"));
   await user.keyboard("{Escape}");
   expect(screen.queryByLabelText("Board selection")).toBeNull();
@@ -125,7 +125,7 @@ test("an outside row starts alone, and selecting recipients never changes the pi
   await user.keyboard("p");
   await user.click(acting());
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 8" }));
-  await user.click(button("Select Seren"));
+  await user.click(screen.getByRole("checkbox", { name: "Select Seren" }));
   await user.click(screen.getByRole("button", { name: /^Lookout 7 ·/ }));
   button("Heal Lookout 7").focus();
   await user.keyboard("{Enter}");
@@ -142,7 +142,7 @@ test("an outside row starts alone, and selecting recipients never changes the pi
 test.each(["park", "remove"])("a live %s of the last recipient blocks the whole gesture", async change => {
   const user = await board();
   await user.click(button("Individuals"));
-  await user.click(button("Select Lookout 4"));
+  await user.click(screen.getByRole("checkbox", { name: "Select Lookout 4" }));
   await user.keyboard("{Shift>}");
   await user.click(screen.getByRole("heading", { name: "Lookout 8" }));
   await user.keyboard("{/Shift}");
@@ -162,7 +162,7 @@ test.each(["park", "remove"])("a live %s of the last recipient blocks the whole 
 
 test("a zero temp edit requires review after a live change and preserves the amount on rejection", async () => {
   const user = await board();
-  await user.click(button("Select Seren"));
+  await user.click(screen.getByRole("checkbox", { name: "Select Seren" }));
   await user.click(button("Temp HP"));
   await user.keyboard("0");
   deliver(1, { type: "setTempHp", values: { targetId: 0, tempHp: 8 } });
