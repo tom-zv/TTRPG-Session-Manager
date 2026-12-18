@@ -15,6 +15,7 @@ type EntityHpStatsProps = {
   hpDisplay?: HpDisplay;
   onMaxHpChange: (value: number) => void;
   onCurrentHpChange: (value: number) => void;
+  tempEditScope?: string;
   onTempHpChange?: (value: number) => void;
 };
 
@@ -26,6 +27,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
   hpDisplay = "exact",
   onMaxHpChange,
   onCurrentHpChange,
+  tempEditScope,
   onTempHpChange,
 }) => {
   if (hpDisplay === "hidden") return null;
@@ -122,6 +124,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
           <span className={styles.statLabel}>Temp</span>
           {editTempHp ? (
             <EditableField
+              key={tempEditScope}
               aria-label="Temporary HP"
               type="number"
               wholeNumber

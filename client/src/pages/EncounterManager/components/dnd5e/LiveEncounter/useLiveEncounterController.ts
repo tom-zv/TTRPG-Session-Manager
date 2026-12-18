@@ -227,10 +227,11 @@ export function useLiveEncounterController({
     : quickSheet.openable.find((entity) => entity.instanceId === sheetRoute.requestedId);
   const { foreign: foreignSheet, requestedId: requestedSheetId, close: closeSheet, discard: discardSheet } = sheetRoute;
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const gmWorkspace = isGm && !isPlayerBoard && !encounterEnded && (phase === "setup" || isRunning);
+  const gmWorkspace = isGm && !isPlayerBoard && !encounterEnded;
   const targetingEnabled = gmWorkspace && canMutate;
   const combatTargets = useCombatTargets({
     scope: `${currentUser?.id}/${campaignId}/${encounterId}/${phase}/${gmWorkspace}`,
+    phase,
     members: targetingEnabled ? orderedEntities.filter(canAdjustHpOf) : undefined,
     version: encounter?.version ?? 0,
     actions, actionSource,

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterActions } from "../services/dnd5e/DnD5eEncounterActions.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
@@ -16,6 +17,7 @@ type Draft = Selection & {
 
 type Options = {
   scope: string;
+  phase?: EncounterPhase;
   members?: DnD5eEntity[];
   version: number;
   actions?: DnD5eEncounterActions;
@@ -28,7 +30,7 @@ const empty: Selection = { ids: [] };
 
 /** The board and the picker each own their IDs and range anchor. Keep missing draft IDs
  * until explicit review so a roster change cannot turn Apply into a partial action. */
-export function useCombatTargets({ scope, members, version, actions, actionSource, guardedDamageTargetId, heading }: Options) {
+export function useCombatTargets({ scope, phase, members, version, actions, actionSource, guardedDamageTargetId, heading }: Options) {
   const [board, setBoard] = useState(empty);
   const [draft, setDraft] = useState<Draft>();
   const [previousScope, setPreviousScope] = useState(scope);
@@ -103,7 +105,7 @@ export function useCombatTargets({ scope, members, version, actions, actionSourc
   }
 
   return {
-    members: members ?? [], selected, ids, draft, missing, version, actions, actionSource, guardedDamageTargetId,
+    scope, phase, members: members ?? [], selected, ids, draft, missing, version, actions, actionSource, guardedDamageTargetId,
     toggle, replace, begin, submit, editTempHp,
     edit: (patch: Pick<Draft, "roller"> | Pick<Draft, "input">) => {
       if (draft && !draft.pending) setDraft({ ...draft, ...patch });

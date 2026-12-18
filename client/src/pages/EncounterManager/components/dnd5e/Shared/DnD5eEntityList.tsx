@@ -41,7 +41,7 @@ type EntityListProps = {
 
 const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   entities,
-  targets,
+  targets: boardTargets,
   groups,
   rosterVersion,
   initiativeOrder,
@@ -71,6 +71,8 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
 
   const orderedEntities = useOrderedEntities(entities, initiativeOrder);
 
+  // The ended GM board still edits temporary HP, but has no persistent selection.
+  const targets = boardTargets?.phase === "ended" && !boardTargets.draft ? undefined : boardTargets;
   const slots = React.useMemo(() => rosterSlots(orderedEntities, canMutate ? groups : undefined),
     [orderedEntities, canMutate, groups]);
 
@@ -94,6 +96,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
               <DnD5eEntityRow
                 key={entity.instanceId}
                 targets={targets}
+                tempEditor={boardTargets}
                 entity={entity}
                 isActive={active}
                 roster={roster}

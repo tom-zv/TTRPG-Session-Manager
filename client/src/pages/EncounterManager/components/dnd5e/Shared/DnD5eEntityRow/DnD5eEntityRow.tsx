@@ -26,6 +26,7 @@ type DnD5eEntityRowProps = {
   entity: DnD5eEntity;
   roster?: RosterContext;
   targets?: CombatTargets;
+  tempEditor?: Pick<CombatTargets, "scope" | "version" | "editTempHp">;
   isActive: boolean;
   isSelected?: boolean;
   mode: "edit" | "live";
@@ -52,6 +53,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   entity,
   roster,
   targets,
+  tempEditor,
   isActive,
   isSelected = false,
   mode,
@@ -113,14 +115,14 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
     actions.hp.setCurrentHp(entity.instanceId, newCurrentHp);
   }, [actions.hp, entity.instanceId]);
 
-  const tempVersion = useRef(targets?.version);
+  const tempVersion = useRef(tempEditor?.version);
   const handleTempHpChange = useCallback((value: number) => {
-    if (targets && tempVersion.current !== undefined) {
-      targets.editTempHp(entity.instanceId, value, tempVersion.current);
+    if (canMutate) {
+      if (tempVersion.current !== undefined) tempEditor?.editTempHp(entity.instanceId, value, tempVersion.current);
       return;
     }
     actions.hp.setTempHp(actionSource, entity.instanceId, value);
-  }, [actions.hp, entity.instanceId, actionSource, targets]);
+  }, [actions.hp, entity.instanceId, actionSource, canMutate, tempEditor]);
 
   const handleDeathSavesChange = useCallback((successes: number, failures: number) => {
     actions.combat.setDeathSaves(entity.instanceId, successes, failures);
@@ -257,7 +259,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
       </div>
 
       <div className={styles.entityRowContent} inert={!!targets?.draft}
-        onFocusCapture={() => { tempVersion.current = targets?.version; }}>
+        onFocusCapture={() => { tempVersion.current = tempEditor?.version; }}>
         <EntityHpStats
           entity={entity}
           mode={mode}
@@ -266,7 +268,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           hpDisplay={hpDisplay}
           onMaxHpChange={handleMaxHpChange}
           onCurrentHpChange={handleCurrentHpChange}
-          onTempHpChange={handleTempHpChange}
+          tempEditScope={tempEditor?.scope}
+          onTempHpChange={canMutate && !tempEditor ? undefined : handleTempHpChange}
         />
 
         {hasConditions && (

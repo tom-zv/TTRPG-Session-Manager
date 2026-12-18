@@ -238,3 +238,34 @@ test("holding Enter through acknowledgement and row focus return sends only one 
   await user.keyboard("{Enter}");
   expect(requests()).toHaveLength(2);
 });
+
+test.each(["{Enter}", "{Tab}"])("ending combat cancels a focused temp clear before %s", async key => {
+  const user = await board();
+  await user.click(screen.getAllByRole("button", { name: "Temporary HP: 0" })[0]);
+  await user.keyboard("0");
+  deliver(1, { type: "setTempHp", values: { targetId: 0, tempHp: 9 } });
+  deliver(2, { type: "endCombat", values: {} });
+  await screen.findByText(/Combat has ended/);
+  await user.keyboard(key);
+  expect(requests()).toHaveLength(0);
+  expect(button("Temporary HP: 9")).toBeVisible();
+  expect(screen.queryByLabelText("Target amount")).toBeNull();
+});
+
+test("a GM editing temp HP after combat keeps the opening version through blur and review", async () => {
+  const user = await board();
+  deliver(1, { type: "endCombat", values: {} });
+  await screen.findByText(/Combat has ended/);
+  await user.click(screen.getAllByRole("button", { name: "Temporary HP: 0" })[0]);
+  await user.keyboard("0");
+  deliver(2, { type: "setTempHp", values: { targetId: 0, tempHp: 9 } });
+  await user.tab();
+  expect(requests()).toHaveLength(0);
+  await screen.findByText(/Board changed/);
+  expect(amount()).toHaveValue(0);
+  await user.click(button("Use current board"));
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ baseVersion: 2, requestedEvents: [
+    { type: "setTempHp", values: { targetId: 0, tempHp: 0 } },
+  ] });
+});
