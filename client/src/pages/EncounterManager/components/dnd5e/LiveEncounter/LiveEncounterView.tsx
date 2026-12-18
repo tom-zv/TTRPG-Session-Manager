@@ -2,6 +2,8 @@ import type React from "react";
 import { useState } from "react";
 import { GiWarlockEye } from "react-icons/gi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
+import { PrepOverview } from "../Shared/Prep/PrepOverview.js";
+import { Reserves } from "./Console/Reserves.js";
 import { InitiativeEditor } from "../Shared/Prep/InitiativeEditor.js";
 import { TurnDock } from "./TurnDock.js";
 import { Overview } from "./Console/Overview.js";
@@ -146,6 +148,11 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
               >
                 + Add party
               </button>
+            )}
+
+            {gmBoard && canMutate && encounter && actions && currentUser && phase === "setup" && (
+              <PrepOverview key={encounterId} encounter={encounter} userId={currentUser.id}
+                apply={(version, command) => actions.roster.apply(version, command)} />
             )}
             {canMutate && encounter && actions && phase === "setup" && (
               <InitiativeEditor encounter={encounter} actions={actions} disabled={isBootstrapping} />
@@ -292,6 +299,8 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                         slots={isRunning && isWritable ? {
                           Pending: (gmBoard || controller.saves.rows.length > 0) && <Pending controller={controller} />,
                           Overview: gmBoard && <Overview controller={controller} />,
+                          Reserves: gmBoard && actions && encounter && <Reserves encounter={encounter}
+                            apply={(version, command) => actions.roster.apply(version, command)} />,
                         } : undefined}
                         version={encounter?.version} confirm={isRunning && isWritable && actions
                           ? preview => actions.history.confirm(preview) : undefined} />
