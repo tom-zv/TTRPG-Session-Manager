@@ -16,6 +16,11 @@ export interface MonsterDecision {
   dc?: number;
 }
 
+const dryadCharm = { name: "charm monster", day: true, guidance: "End on recast or harm by caster or allies." };
+const archHagDC = 22;
+const covenMagic = ["augury", "find familiar", "identify", "locate object", "scrying", "unseen servant"]
+  .map(name => ({ name, guidance: "Requires two hag allies within 30 feet. Mark this spell used until long rest." }));
+
 const owner = "Stat block or form. Use the individual abilities below it.";
 const passive = "Passive rule, automatic trigger or resource without a separate applied effect.";
 const instant = "Resolve damage, movement, recovery or the immediate roll now.";
@@ -854,12 +859,12 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|arch-hag/legendary/hag's%20swipe", label: "Arch-hag — Hag's Swipe", excluded: instant },
   { id: "2024|xmm|monster|arch-hag/legendary/malicious%20magic", label: "Arch-hag — Malicious Magic", tracks: [
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
-  ], spells: [{ name: "dimension door" }, { name: "hypnotic pattern" }], dc: 19 },
-  { id: "2024|xmm|monster|arch-hag/spellcasting/coven%20magic", label: "Arch-hag — Coven Magic", spells: [{ name: "augury", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "find familiar", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "identify", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "locate object", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "scrying", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "unseen servant", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }], dc: 19 },
-  { id: "2024|xmm|monster|arch-hag/spellcasting/spellcasting", label: "Arch-hag — Spellcasting", spells: [{ name: "detect thoughts" }, { name: "dimension door" }, { name: "dispel magic" }, { name: "hypnotic pattern" }, { name: "mass suggestion" }, { name: "modify memory" }, { name: "plane shift" }], dc: 22 },
-  { id: "2024|xmm|monster|arch-hag/spellcasting/tongue%20twister", label: "Arch-hag — Tongue Twister", tracks: [
+  ], spells: [{ name: "dimension door" }, { name: "hypnotic pattern" }], dc: archHagDC },
+  { id: "2024|xmm|monster|arch-hag/spellcasting/coven%20magic", label: "Arch-hag — Coven Magic", spells: covenMagic, dc: 19 },
+  { id: "2024|xmm|monster|arch-hag/spellcasting/spellcasting", label: "Arch-hag — Spellcasting", spells: [{ name: "detect thoughts" }, { name: "dimension door" }, { name: "dispel magic" }, { name: "hypnotic pattern" }, { name: "mass suggestion" }, { name: "modify memory" }, { name: "plane shift" }], dc: archHagDC },
+  { id: "2024|xmm|monster|arch-hag/spellcasting/tongue%20twister", label: "Arch-hag — Tongue Twister", save: "CON DC " + archHagDC, tracks: [
     track("Curse", targetEnd, "Failed Counterspell save. Block verbal components and reverse spoken intent."),
-  ], spells: [{ name: "counterspell" }], dc: 19 },
+  ], spells: [{ name: "counterspell" }], dc: archHagDC },
   { id: "2024|xmm|monster|arch-hag/trait/legendary%20resistance%20(4%2Fday%2C%20or%205%2Fday%20in%20lair)", label: "Arch-hag — Legendary Resistance (4/Day, or 5/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|arch-hag/trait/magic%20resistance", label: "Arch-hag — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|arch-hag/trait/spiteful%20escape", label: "Arch-hag — Spiteful Escape", tracks: [
@@ -1658,11 +1663,11 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|druid/action/vine%20staff", label: "Druid — Vine Staff", excluded: instant },
   { id: "2024|xmm|monster|druid/spellcasting/spellcasting", label: "Druid — Spellcasting", spells: [{ name: "druidcraft" }, { name: "speak with animals" }, { name: "entangle" }, { name: "thunderwave" }, { name: "animal messenger" }, { name: "longstrider" }, { name: "moonbeam" }], dc: 13 },
   { id: "2024|xmm|monster|dryad", label: "Dryad", excluded: owner },
-  { id: "2024|xmm|monster|dryad/action/multiattack", label: "Dryad — Multiattack", spells: [{ name: "charm monster" }], dc: 14 },
+  { id: "2024|xmm|monster|dryad/action/multiattack", label: "Dryad — Multiattack", spells: [dryadCharm], dc: 14 },
   { id: "2024|xmm|monster|dryad/action/thorn%20burst", label: "Dryad — Thorn Burst", excluded: instant },
   { id: "2024|xmm|monster|dryad/action/vine%20lash", label: "Dryad — Vine Lash", excluded: instant },
   { id: "2024|xmm|monster|dryad/bonus/tree%20stride", label: "Dryad — Tree Stride", excluded: instant },
-  { id: "2024|xmm|monster|dryad/spellcasting/spellcasting", label: "Dryad — Spellcasting", spells: [{ name: "animal friendship" }, { name: "charm monster", day: true, guidance: "End on recast or harm by caster or allies." }, { name: "druidcraft" }, { name: "entangle" }, { name: "pass without trace" }], dc: 14 },
+  { id: "2024|xmm|monster|dryad/spellcasting/spellcasting", label: "Dryad — Spellcasting", spells: [{ name: "animal friendship" }, dryadCharm, { name: "druidcraft" }, { name: "entangle" }, { name: "pass without trace" }], dc: 14 },
   { id: "2024|xmm|monster|dryad/trait/magic%20resistance", label: "Dryad — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|dryad/trait/speak%20with%20beasts%20and%20plants", label: "Dryad — Speak with Beasts and Plants", excluded: passive },
   { id: "2024|xmm|monster|dust%20mephit", label: "Dust Mephit", excluded: owner },
@@ -2291,7 +2296,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|green%20hag", label: "Green Hag", excluded: owner },
   { id: "2024|xmm|monster|green%20hag/action/claw", label: "Green Hag — Claw", excluded: instant },
   { id: "2024|xmm|monster|green%20hag/action/multiattack", label: "Green Hag — Multiattack", excluded: linked },
-  { id: "2024|xmm|monster|green%20hag/spellcasting/coven%20magic", label: "Green Hag — Coven Magic", spells: [{ name: "augury" }, { name: "find familiar" }, { name: "identify" }, { name: "locate object" }, { name: "scrying" }, { name: "unseen servant" }], dc: 11 },
+  { id: "2024|xmm|monster|green%20hag/spellcasting/coven%20magic", label: "Green Hag — Coven Magic", spells: covenMagic, dc: 11 },
   { id: "2024|xmm|monster|green%20hag/spellcasting/spellcasting", label: "Green Hag — Spellcasting", spells: [{ name: "dancing lights" }, { name: "disguise self", day: true }, { name: "invisibility", guidance: "Caster only." }, { name: "minor illusion" }, { name: "ray of sickness", level: 3 }], dc: 12 },
   { id: "2024|xmm|monster|green%20hag/trait/amphibious", label: "Green Hag — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|green%20hag/trait/mimicry", label: "Green Hag — Mimicry", excluded: passive },
@@ -2976,7 +2981,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|night%20hag/bonus/shape-shift", label: "Night Hag — Shape-Shift", tracks: [
     track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
   ] },
-  { id: "2024|xmm|monster|night%20hag/spellcasting/coven%20magic", label: "Night Hag — Coven Magic", spells: [{ name: "augury", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "find familiar", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "identify", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "locate object", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "scrying", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "unseen servant", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }], dc: 14 },
+  { id: "2024|xmm|monster|night%20hag/spellcasting/coven%20magic", label: "Night Hag — Coven Magic", spells: covenMagic, dc: 14 },
   { id: "2024|xmm|monster|night%20hag/spellcasting/nightmare%20haunting%20(1%2Fday%3B%20requires%20soul%20bag)", label: "Night Hag — Nightmare Haunting (1/Day; Requires Soul Bag)", tracks: [
     track("Nightmare injury", manual, "After dream damage reduce the sleeper’s maximum HP. On death track the trapped soul until released."),
   ], spells: [{ name: "dream", guidance: "Hag alone is messenger. Check sight across planes, Magic Circle and Protection from Evil and Good before applying." }], dc: 14 },
@@ -3462,7 +3467,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|sea%20hag", label: "Sea Hag", excluded: owner },
   { id: "2024|xmm|monster|sea%20hag/action/claw", label: "Sea Hag — Claw", excluded: instant },
   { id: "2024|xmm|monster|sea%20hag/action/death%20glare%20%7B%40recharge%205%7D", label: "Sea Hag — Death Glare", excluded: instant },
-  { id: "2024|xmm|monster|sea%20hag/spellcasting/coven%20magic", label: "Sea Hag — Coven Magic", spells: [{ name: "augury", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "find familiar", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "identify", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "locate object", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "scrying", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }, { name: "unseen servant", guidance: "Requires two nearby hag allies. Mark this spell used until long rest." }], dc: 11 },
+  { id: "2024|xmm|monster|sea%20hag/spellcasting/coven%20magic", label: "Sea Hag — Coven Magic", spells: covenMagic, dc: 11 },
   { id: "2024|xmm|monster|sea%20hag/spellcasting/illusory%20appearance", label: "Sea Hag — Illusory Appearance", spells: [{ name: "disguise self", day: true }], dc: 13 },
   { id: "2024|xmm|monster|sea%20hag/trait/amphibious", label: "Sea Hag — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|sea%20hag/trait/vile%20appearance", label: "Sea Hag — Vile Appearance", save: "WIS DC 11", tracks: [

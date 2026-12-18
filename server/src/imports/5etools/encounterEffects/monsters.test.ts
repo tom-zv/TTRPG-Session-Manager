@@ -82,3 +82,28 @@ test("monster-specific casts preserve prescribed level, exits and the actual Dre
   expect(apply(hag).reminders?.[0].text).toContain("maximum HP");
   expect(pack.effects.filter(entry => entry.preset.name.startsWith(hag))).toHaveLength(2);
 });
+
+test("Dryad Multiattack uses the same day-long charm and recast exit as Spellcasting", () => {
+  for (const action of ["Multiattack", "Spellcasting"]) {
+    expect(apply("Dryad — " + action + " — Charm Monster")).toMatchObject({
+      duration: { count: 14400 }, concentration: false, description: expect.stringContaining("DC 14"),
+      reminders: [{ text: expect.stringMatching(/recast.*harm/i) }],
+    });
+  }
+});
+
+test("Arch-hag actions use Spellcasting while each coven keeps its own save and reuse rule", () => {
+  for (const action of ["Malicious Magic", "Spellcasting"]) {
+    expect(apply("Arch-hag — " + action + " — Hypnotic Pattern")).toMatchObject({
+      description: "Save DC 22", concentration: true, duration: { count: 10 },
+    });
+  }
+  expect(apply("Arch-hag — Tongue Twister")).toMatchObject({
+    description: "CON DC 22", duration: { anchor: "target", boundary: "end" }, saves: [],
+  });
+  for (const [hag, dc] of [["Arch-hag", 19], ["Green Hag", 11]]) {
+    expect(apply(hag + " — Coven Magic — Scrying").description).toMatch(new RegExp("DC " + dc + ".*long rest", "i"));
+  }
+  expect(apply("Adult Blue Dragon — Cloaked Flight — Invisibility").description).toContain("Caster only");
+  expect(apply("Adult Blue Dragon — Spellcasting — Invisibility").description).toBe("Save DC 18");
+});

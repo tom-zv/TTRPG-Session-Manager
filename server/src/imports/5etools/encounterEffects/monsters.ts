@@ -50,7 +50,7 @@ export const buildPack: BuildPack = () => {
       if (cast.day) rules.duration = minutes(1440);
       if (cast.name === "dominate person" && cast.level === 8) rules.duration = minutes(480);
       if (cast.name === "shapechange") rules.concentration = false;
-      if (cast.name === "shapechange" || cast.name === "wish" || cast.name === "charm person" && cast.day) {
+      if (cast.name === "shapechange" || cast.name === "wish" || (cast.name === "charm person" || cast.name === "charm monster") && cast.day) {
         if (!cast.guidance) throw new Error("Missing casting exception for " + label);
         rules.reminders = remind(cast.guidance).reminders;
       }
