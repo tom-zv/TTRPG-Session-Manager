@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
@@ -6,12 +6,12 @@ import styles from "./TargetBar.module.css";
 
 const label = (member: DnD5eEntity) => member.privateLabel || member.displayName || member.name;
 
-export function TargetToggle({ targets, member }: { targets: CombatTargets; member: DnD5eEntity }) {
+export function TargetToggle({ targets, member, tile }: { targets: CombatTargets; member: DnD5eEntity; tile?: boolean }) {
   const checked = targets.ids.includes(member.instanceId);
   return (
     <button type="button" className={styles.toggle} aria-pressed={checked}
       data-visible={!!targets.draft || targets.selected.length > 0 || undefined}
-      aria-label={`${targets.draft ? "Target" : "Select"} ${label(member)}`}
+      aria-label={`${targets.draft ? "Target" : "Select"}${tile ? " tile" : ""} ${label(member)}`}
       disabled={targets.draft?.pending}
       onClick={event => targets.toggle(member.instanceId, event.shiftKey)}>
       {checked ? "✓" : "○"}
@@ -69,8 +69,6 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
 
 function TargetEditor({ targets, action }: { targets: CombatTargets; action: keyof typeof titles }) {
   const { ids, missing, draft, members, actions, actionSource, guardedDamageTargetId } = targets;
-  const [input, setInput] = useState(String(draft?.amount ?? ""));
-  const [roller, setRoller] = useState(ids[0]);
   const field = useRef<HTMLInputElement>(null);
   const apply = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -80,6 +78,7 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
   }, []);
 
   if (!draft || !actions) return null;
+  const { input, roller } = draft;
   const hp = action === "damage" || action === "heal" || action === "setTempHp";
   const amount = Number(input);
   const invalidAmount = hp && (!input.trim() || !Number.isInteger(amount) || amount < (action === "setTempHp" ? 0 : 1)
@@ -88,7 +87,7 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
   const review = stale || draft.failed || missing.length > 0;
   const limit = action === "hide" || action === "reveal" ? 100 : 500;
   const recipients = members.filter(member => ids.includes(member.instanceId));
-  const rollerId = ids.includes(roller) ? roller : ids[0];
+  const rollerId = roller !== undefined && ids.includes(roller) ? roller : ids[0];
   const invalid = review || invalidAmount || !ids.length || ids.length > limit || draft.pending
     || (action === "group" && (!input.trim() || ids.length < 2));
 
@@ -111,13 +110,13 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
     }}>
       <strong aria-live="polite">{titles[action]} · {ids.length} targets</strong>
       {hp && <input aria-label="Target amount" ref={field} type="number" min={action === "setTempHp" ? 0 : 1}
-        max={2_147_483_647} placeholder="Amount" value={input} onChange={event => setInput(event.target.value)}
+        max={2_147_483_647} placeholder="Amount" value={input} onChange={event => targets.edit({ input: event.target.value })}
         disabled={draft.pending} aria-invalid={!!input && invalidAmount} />}
       {action === "group" && <>
         <input aria-label="Group name" ref={field} placeholder="Group name" value={input} maxLength={PC_LIMITS.label}
-          onChange={event => setInput(event.target.value)} disabled={draft.pending} />
+          onChange={event => targets.edit({ input: event.target.value })} disabled={draft.pending} />
         <select aria-label="Initiative roller" value={rollerId ?? ""} disabled={draft.pending}
-          onChange={event => setRoller(Number(event.target.value))}>
+          onChange={event => targets.edit({ roller: Number(event.target.value) })}>
           {recipients.map(member => <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
         </select>
       </>}

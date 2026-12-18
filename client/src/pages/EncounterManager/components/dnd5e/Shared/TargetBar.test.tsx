@@ -1,0 +1,221 @@
+import { act, screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { afterEach, expect, test, vi } from "vitest";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { LiveEncounter } from "../LiveEncounter/LiveEncounterView.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+
+const campaign = testCampaign({ id: 1 });
+const encounter = {
+  id: 7, campaignId: 1, name: "Ford", system: "dnd5e", status: "active",
+  description: "", location: "", difficulty: "", createdAt: "2026-11-01",
+} as const;
+const scout: DnD5eEntityDetails = {
+  templateId: 100, name: "Scout", role: "creature", controllerUserIds: [2], controllerRevision: 3,
+  createdAt: "2026-01-01", source: "homebrew", imported: false, locallyEdited: false, ac: 15, hp: 10,
+  speeds: { walk: 30 }, size: "medium", alignment: "neutral",
+  abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+};
+const seren = { ...scout, name: "Seren", templateId: 101, controllerUserIds: [] };
+const copy = (id: number) => entity({
+  instanceId: id, copyNumber: id, displayName: `Scout ${id}`, displayNameSource: "automatic",
+  privateLabel: `Lookout ${id}`, affiliation: "enemy", inReserve: id === 5,
+});
+const fight = () => state(9, {
+  id: 7, currentTurn: 1, turnGeneration: 10, initiativeOrder: [0, 4, 7, 8],
+  entityStates: [
+    entity({ instanceId: 0, templateId: 101 }), copy(4), copy(5), copy(7), copy(8),
+  ],
+  roster: {
+    version: 1, nextGroupId: 2, lastCopyNumber: { 100: 8, 101: 1 },
+    groups: [{ id: 1, memberIds: [4, 7, 8], name: "Scouts", initiative: 20, initiativeEntered: true, rollerId: 7 }],
+    schedule: { actNext: [], remaining: [] },
+  },
+});
+const socket = () => fakeSocket("/encounter");
+const request = () => socket().emitsOf("encounter:request").at(-1)?.[0];
+function deliver(version: number, event: DnD5eEncounterEvent) {
+  act(() => socket().serverEmit("encounter:operation", {
+    encounterId: 7, operationId: `op-${version}`, version, createdAt: encounter.createdAt, appliedEvents: [event],
+  }));
+}
+afterEach(() => resetFakeSockets());
+
+async function board(snapshot = fight()) {
+  installLayoutApis();
+  installMatchMedia(1440);
+  server.use(
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, seren] })),
+    http.get("/api/dnd5e/encounters/7/history", () => json({
+      encounterId: 7, version: snapshot.version, phase: "running", runId: "fight", entries: [], nextCursor: null,
+    })),
+  );
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
+  socket().autoAck("encounter:leave", () => ({ success: true }));
+  socket().autoAck("encounter:request", () => ({ success: true }));
+  renderWithProviders(
+    <KeyboardShortcutsProvider>
+      <LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm />
+    </KeyboardShortcutsProvider>,
+    { route: "/encounter-manager/1/7", campaigns: [campaign],
+      user: testUser({ id: 1, isGm: true }) },
+  );
+  await screen.findByLabelText("Select group Scouts");
+  return userEvent.setup();
+}
+
+const inspector = () => within(screen.getByRole("complementary", { name: "Stat block" }));
+const acting = () => screen.getByRole("button", { name: /Acting as:/ });
+
+const button = (name: string) => screen.getByRole("button", { name });
+const amount = () => screen.getByLabelText("Target amount");
+const requests = () => socket().emitsOf("encounter:request");
+
+test("cancel and apply restore the original three picks and focus, guarding only automatic self-damage", async () => {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  const user = await board(snapshot);
+  await user.click(button("Select group Scouts"));
+  const open = button("Damage");
+  async function swapRecipient() {
+    open.focus();
+    await user.keyboard("{Enter}");
+    expect(amount()).toHaveFocus();
+    await user.keyboard("3");
+    await user.click(button("Target tile Lookout 8"));
+    await user.selectOptions(screen.getByLabelText("Add recipient"), "Seren");
+  }
+  await swapRecipient();
+  await user.keyboard("{Escape}");
+  expect(requests()).toHaveLength(0);
+  expect(open).toHaveFocus();
+  await swapRecipient();
+  await user.click(button("Apply"));
+  expect(requests()).toHaveLength(1);
+  const source = { kind: "combatant", instanceId: 0 };
+  expect(request()).toMatchObject({ requestedEvents: [
+    { type: "damage", values: { targetId: 4, amount: 3, source } },
+    { type: "damage", values: { targetId: 7, amount: 3, source } },
+    { type: "damage", values: { targetId: 0, amount: 3, source: { kind: "unknown" } } },
+  ] });
+  expect(open).toHaveFocus();
+  expect(button("Select group Scouts")).toHaveAttribute("aria-pressed", "true");
+  expect(button("Select Seren")).toHaveAttribute("aria-pressed", "false");
+  await user.click(open);
+  expect(amount()).toHaveValue(null);
+  expect(button("Target tile Lookout 8")).toHaveAttribute("aria-pressed", "true");
+  await user.click(button("Cancel"));
+  await user.keyboard("{Escape}");
+  expect(screen.queryByLabelText("Board selection")).toBeNull();
+});
+
+test("an outside row starts alone, and selecting recipients never changes the pin or acting member", async () => {
+  const user = await board();
+  await user.keyboard("p");
+  await user.click(acting());
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 8" }));
+  await user.click(button("Select Seren"));
+  await user.click(screen.getByRole("button", { name: /^Lookout 7 ·/ }));
+  button("Heal Lookout 7").focus();
+  await user.keyboard("{Enter}");
+  expect(screen.queryByLabelText("Remove Seren from targets")).toBeNull();
+  await user.click(screen.getByRole("button", { name: /^Lookout 8 ·/ }));
+  expect(inspector().getByText("Lookout 4")).toBeVisible();
+  await user.click(button("Apply"));
+  const source = { kind: "combatant", instanceId: 8 };
+  expect(request()).toMatchObject({ requestedEvents: [7, 8].map(targetId =>
+    ({ type: "heal", values: { targetId, amount: 5, source } })) });
+  expect(button("Heal Lookout 7")).toHaveFocus();
+});
+
+test.each(["park", "remove"])("a live %s of the last recipient blocks the whole gesture", async change => {
+  const user = await board();
+  await user.click(button("Individuals"));
+  await user.click(button("Select Lookout 4"));
+  await user.keyboard("{Shift>}");
+  await user.click(screen.getByRole("heading", { name: "Lookout 8" }));
+  await user.keyboard("{/Shift}");
+  await user.click(button("Deal damage to Lookout 7"));
+  expect(screen.getByText(/3 targets/)).toBeVisible();
+  deliver(1, change === "park" ? { type: "rosterChange", values: { type: "park", memberIds: [8] } }
+    : { type: "removeEntity", values: { instanceId: 8 } });
+  await screen.findByText(/No longer eligible/);
+  expect(button("Apply")).toBeDisabled();
+  await user.click(button("Apply"));
+  expect(requests()).toHaveLength(0);
+  await user.click(button("Remove unavailable"));
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [4, 7].map(targetId =>
+    ({ type: "damage", values: { targetId, source: { kind: "unknown" } } })) });
+});
+
+test("a zero temp edit requires review after a live change and preserves the amount on rejection", async () => {
+  const user = await board();
+  await user.click(button("Select Seren"));
+  await user.click(button("Temp HP"));
+  await user.keyboard("0");
+  deliver(1, { type: "setTempHp", values: { targetId: 0, tempHp: 8 } });
+  await screen.findByText(/Board changed/);
+  expect(button("Apply")).toBeDisabled();
+  expect(requests()).toHaveLength(0);
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  await user.click(button("Use current board"));
+  await user.click(button("Apply"));
+  await screen.findByText(/Review before retrying/);
+  expect(amount()).toHaveValue(0);
+  expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [
+    { type: "setTempHp", values: { targetId: 0, tempHp: 0, source: { kind: "unknown" } } },
+  ] });
+  expect(button("Apply")).toBeDisabled();
+  act(() => socket().serverDisconnect());
+  act(() => socket().serverConnect());
+  expect(await screen.findByLabelText("Target amount")).toHaveValue(0);
+  expect(requests()).toHaveLength(1);
+});
+
+test("an inline clear started before another temp grant cannot overwrite it", async () => {
+  const user = await board();
+  await user.click(screen.getAllByRole("button", { name: "Temporary HP: 0" })[0]);
+  const input = screen.getByRole("textbox", { name: "Temporary HP" });
+  await user.clear(input);
+  await user.keyboard("0");
+  deliver(1, { type: "setTempHp", values: { targetId: 0, tempHp: 9 } });
+  expect(input).toHaveFocus();
+  await user.keyboard("{Enter}");
+  await screen.findByText(/Board changed/);
+  expect(amount()).toHaveValue(0);
+  expect(requests()).toHaveLength(0);
+});
+
+test("a summary group shortcut and Ctrl-pick produce one versioned roster gesture", async () => {
+  const user = await board();
+  await user.click(button("Summary"));
+  expect(screen.queryByLabelText("Heal Lookout 4")).toBeNull();
+  await user.click(button("Select group Scouts"));
+  await user.keyboard("{Control>}");
+  await user.click(screen.getByRole("heading", { name: "Seren" }));
+  await user.keyboard("{/Control}");
+  await user.selectOptions(screen.getByLabelText("Member actions"), "Hide");
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [4, 7, 8, 0].map(instanceId =>
+    ({ type: "roster", values: { expectedVersion: 0, command: { type: "edit", hidden: true, instanceId } } })) });
+  await user.selectOptions(screen.getByLabelText("Member actions"), "Create group");
+  expect(screen.getByLabelText("Group name")).toHaveFocus();
+  await user.keyboard("Watch");
+  await user.selectOptions(screen.getByLabelText("Initiative roller"), "Seren");
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "roster", values: {
+    expectedVersion: 0, command: { type: "group", name: "Watch", memberIds: [4, 7, 8, 0], rollerId: 0 },
+  } }] });
+});

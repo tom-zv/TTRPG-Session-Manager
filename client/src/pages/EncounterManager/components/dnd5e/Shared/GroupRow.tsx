@@ -75,7 +75,7 @@ export function GroupRow({ group, members, active, targets, selectedId, pinned, 
             return (
               <div key={member.instanceId} className={targetStyles.tile}
                 data-targeted={targets?.draft && selected || undefined} data-checked={!targets?.draft && selected || undefined}>
-              {targets && <TargetToggle targets={targets} member={member} />}
+              {targets && <TargetToggle targets={targets} member={member} tile />}
               <button type="button" title={label} aria-label={label}
                 data-entity-instance-id={member === target ? undefined : member.instanceId}
                 aria-pressed={member === target} onClick={event => {

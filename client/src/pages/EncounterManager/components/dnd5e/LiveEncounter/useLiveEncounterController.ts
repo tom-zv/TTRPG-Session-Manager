@@ -227,10 +227,11 @@ export function useLiveEncounterController({
     : quickSheet.openable.find((entity) => entity.instanceId === sheetRoute.requestedId);
   const { foreign: foreignSheet, requestedId: requestedSheetId, close: closeSheet, discard: discardSheet } = sheetRoute;
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const targetingEnabled = canMutate && !isPlayerBoard && (phase === "setup" || isRunning);
+  const gmWorkspace = isGm && !isPlayerBoard && !encounterEnded && (phase === "setup" || isRunning);
+  const targetingEnabled = gmWorkspace && canMutate;
   const combatTargets = useCombatTargets({
-    scope: `${currentUser?.id}/${campaignId}/${encounterId}/${phase}/${targetingEnabled}`,
-    members: targetingEnabled ? orderedEntities.filter(canAdjustHpOf) : [],
+    scope: `${currentUser?.id}/${campaignId}/${encounterId}/${phase}/${gmWorkspace}`,
+    members: targetingEnabled ? orderedEntities.filter(canAdjustHpOf) : undefined,
     version: encounter?.version ?? 0,
     actions, actionSource,
     guardedDamageTargetId: canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined,
@@ -472,7 +473,7 @@ export function useLiveEncounterController({
             action: targets.cancel,
           }]
         : []),
-      ...(canMutate && isRunning && !nextTurnDisabled
+      ...(!targeting && canMutate && isRunning && !nextTurnDisabled
         ? [
             {
               id: "enc-next-turn",
@@ -541,7 +542,7 @@ export function useLiveEncounterController({
             },
           ]
         : []),
-      ...(canMutate && encounter && actions
+      ...(!targeting && canMutate && encounter && actions
         ? [
             {
               id: "enc-add-entity",

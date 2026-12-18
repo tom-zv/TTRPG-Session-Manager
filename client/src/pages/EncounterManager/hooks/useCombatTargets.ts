@@ -8,14 +8,15 @@ type Selection = { ids: number[]; anchor?: number };
 type Draft = Selection & {
   action: Action;
   version: number;
-  amount?: number;
+  input: string;
+  roller?: number;
   pending?: boolean;
   failed?: boolean;
 };
 
 type Options = {
   scope: string;
-  members: DnD5eEntity[];
+  members?: DnD5eEntity[];
   version: number;
   actions?: DnD5eEncounterActions;
   actionSource: CombatEventSource;
@@ -32,13 +33,13 @@ export function useCombatTargets({ scope, members, version, actions, actionSourc
   const [draft, setDraft] = useState<Draft>();
   const [previousScope, setPreviousScope] = useState(scope);
   const trigger = useRef<HTMLElement | null>(null);
-  const eligible = new Map(members.map(member => [member.instanceId, member]));
+  const eligible = new Map(members?.map(member => [member.instanceId, member]));
   const selected = board.ids.filter(id => eligible.has(id));
   if (previousScope !== scope) {
     setPreviousScope(scope);
     setBoard(empty);
     setDraft(undefined);
-  } else if (selected.length !== board.ids.length) {
+  } else if (members && selected.length !== board.ids.length) {
     setBoard({ ids: selected });
   }
 
@@ -75,7 +76,7 @@ export function useCombatTargets({ scope, members, version, actions, actionSourc
     if (draft || (rowId !== undefined && !eligible.has(rowId))) return;
     const initial = rowId !== undefined && !selected.includes(rowId) ? [rowId] : selected;
     trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setDraft({ action, amount, version: openingVersion, ids: initial, anchor: rowId ?? initial.at(-1) });
+    setDraft({ action, input: String(amount ?? ""), roller: initial[0], version: openingVersion, ids: initial, anchor: rowId ?? initial.at(-1) });
   }
 
   // A late acknowledgement must never close a newer draft on another board.
@@ -94,7 +95,7 @@ export function useCombatTargets({ scope, members, version, actions, actionSourc
       return;
     }
     // Preserve the inline single-edit shortcut, but reopen a rejected edit for review.
-    const pending: Draft = { action: "setTempHp", amount: tempHp, version: openingVersion, ids: [id], pending: true };
+    const pending: Draft = { action: "setTempHp", input: String(tempHp), version: openingVersion, ids: [id], pending: true };
     setDraft(pending);
     void actions.hp.applyBatch([id], { type: "setTempHp", actionSource, tempHp, expectedVersion: openingVersion })
       .then(applied => setDraft(value => value !== pending ? value : applied ? undefined :
@@ -102,8 +103,11 @@ export function useCombatTargets({ scope, members, version, actions, actionSourc
   }
 
   return {
-    members, selected, ids, draft, missing, version, actions, actionSource, guardedDamageTargetId,
+    members: members ?? [], selected, ids, draft, missing, version, actions, actionSource, guardedDamageTargetId,
     toggle, replace, begin, submit, editTempHp,
+    edit: (patch: Pick<Draft, "roller"> | Pick<Draft, "input">) => {
+      if (draft && !draft.pending) setDraft({ ...draft, ...patch });
+    },
     cancel: () => {
       if (!draft) setBoard(empty);
       else if (!draft.pending) setDraft(undefined);
