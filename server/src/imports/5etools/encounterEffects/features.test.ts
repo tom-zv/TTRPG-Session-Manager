@@ -104,3 +104,15 @@ test("Frost ancestry receives its nested slow while Hill ancestry only gets the 
   expect(slow.sources.some(link => link.candidateId.includes("hill%20giant"))).toBe(false);
   expect(apply("Hill's Tumble").conditions).toEqual([{ name: "prone" }]);
 });
+
+test("surge spells keep their individual durations without taking concentration", () => {
+  expect(apply("Wild Magic Surge", "57-60-confusion", 16)).toMatchObject({
+    concentration: false, duration: { count: 10 }, saves: [{ ability: "wis", dc: 16 }],
+  });
+  expect(apply("Wild Magic Surge", "57-60-fly")).toMatchObject({ concentration: false, duration: { count: 100 } });
+  expect(apply("Wild Magic Surge", "57-60-fog-cloud")).toMatchObject({ concentration: false, duration: { count: 600 } });
+  expect(apply("Wild Magic Surge", "57-60-grease").conditions).toEqual([]);
+  expect(apply("Wild Magic Surge", "57-60-grease-knockdown")).toMatchObject({
+    conditions: [{ name: "prone" }], duration: { kind: "manual" },
+  });
+});
