@@ -98,6 +98,12 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
     if (event.type === "effectChange") {
       if (event.values.kind !== "manual" || action.appliedEvents.length !== 1 ||
           !mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, event.values)) return false;
+      // Only a new preset requires control of its caster. Existing applications
+      // can be edited by any participant, even when the edit changes the source.
+      for (const app of event.values.resolved.applications) {
+        if (app.preset && typeof app.source === "number" &&
+            !before.effects?.applications.some(existing => existing.id === app.id) && !controls(app.source)) return false;
+      }
       continue;
     }
     if (event.type === "nextTurn") {
