@@ -149,6 +149,10 @@ function validEffect(command: Record<string, unknown>) {
     case "remove":
       return application && only("applicationId", "revision", "recipientId") &&
         (recipientId === undefined || rosterId(recipientId));
+    case "exhaustion":
+      return only("instanceId", "level", "confirmed") && rosterId(command.instanceId) &&
+        id(command.level) && command.level <= PC_LIMITS.exhaustion &&
+        (command.confirmed === true || (command.confirmed === undefined && command.level < PC_LIMITS.exhaustion));
     case "stand": case "endConcentration": return only("instanceId") && rosterId(command.instanceId);
     case "removeLegacy": return only("id") && rosterId(command.id);
     default: return false;

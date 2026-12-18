@@ -77,3 +77,33 @@ test("A roster transition uses the current draft and leaves later edits replayab
   expect(query.getQueryData(key)).toMatchObject({ encounterState: { version: 1 } });
   query.clear();
 });
+
+test("A graph-only effect survives a later same-operation hit and carry seed in the cache", () => {
+  const query = new QueryClient();
+  const cache = new DnD5eLocalStateManager(query);
+  const stored = state(2);
+  stored.entityStates[1].conditions = [{ name: "Fog", startedOnRound: 1, duration: 3 }];
+  const board = normalize(stored);
+  const key = ENCOUNTER_KEYS.state(board.id);
+  query.setQueryData(key, { encounterState: board });
+  const change: DnD5eEncounterEvent = { type: "effectChange", values: {
+    kind: "manual", nextId: 4, affectedIds: [0], references: [],
+    keys: { applications: [2], fallenProne: [], pending: [], manualConcentration: [], legacy: [] },
+    resolved: { fallenProne: [], pending: [], manualConcentration: [], legacy: [], applications: [{
+      id: 2, revision: 1, source: "manual", recipients: [{ id: 3, instanceId: 0, overrides: {} }], clock: null,
+      snapshot: { name: "Ward", duration: { kind: "manual" }, saves: [], sources: [], conditions: [],
+        implications: [], suppress: [], concentration: false },
+    }] },
+  } };
+  cache.applyOperation(board.id, [change], 1);
+  cache.applyOperation(board.id, [damage(1, 2), { type: "seedPcVitals", values: {
+    targetId: 0, carryRevision: 3, vitals: { maxHp: 10, currentHp: 8, tempHp: 0, exhaustion: 1, conditions: [] },
+  } }, damage(0, 3)], 2);
+  expect(query.getQueryData(key)).toMatchObject({ encounterState: {
+    effects: { nextId: 4, applications: [{ id: 2, snapshot: { name: "Ward" } }] },
+    entityStates: [{ currentHp: 5, exhaustion: 1 }, { currentHp: 8, conditions: [{ name: "Fog", startedOnRound: 1 }] }],
+  } });
+  expect(board.entityStates[0].currentHp).toBe(10);
+  expect(board.effects?.applications).toEqual([]);
+  query.clear();
+});

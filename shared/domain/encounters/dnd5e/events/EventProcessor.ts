@@ -1,16 +1,19 @@
 import { projectBoard, replaceEffects } from "../combat/applicationEvents.js";
 import { normalizeEffects } from "../combat/legacyConditions.js";
-import { rosterState } from "../combat/rosterReplay.js";
 import { DnD5eEncounterState } from "../encounter.js";
 import { DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterEvent, EntityEvent, isEntityEvent } from "./types.js";
-import { replayRosterChange } from "../combat/rosterReplay.js";
+import { replayRosterChange, rosterState } from "../combat/rosterReplay.js";
 import { EntityHandlers, GlobalHandlers } from "./modules/index.js";
 
 export class DnD5eEventProcessor {
   static applyEvent(encounter: DnD5eEncounterState, event: DnD5eEncounterEvent): void {
     if (event.type === "effect") throw new Error("Effect requests must be expanded by the server");
     if (event.type === "effectChange") {
+      if (event.values.kind === "exhaustion") {
+        DnD5eEventProcessor.findEntity(encounter, event.values.affectedIds[0]).exhaustion = event.values.level;
+        return;
+      }
       const { keys, resolved, nextId } = event.values;
       const current = encounter.effects ?? normalizeEffects(rosterState(encounter));
       return projectBoard(encounter, replaceEffects(current, keys, resolved, nextId));
@@ -38,8 +41,10 @@ export class DnD5eEventProcessor {
 
       handler(encounter, event as Extract<DnD5eEncounterEvent, { type: typeof event.type }>);
       if (event.type === "resetEncounter") {
+        // A stale edit from the previous run must not identify a new application.
+        const nextId = encounter.effects?.nextId ?? 1;
         delete encounter.effects;
-        encounter.effects = normalizeEffects(rosterState(encounter));
+        encounter.effects = { ...normalizeEffects(rosterState(encounter)), nextId };
       }
     }
   }

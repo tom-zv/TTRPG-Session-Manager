@@ -249,7 +249,7 @@ test("Reset from every phase returns everyone at full HP to setup and clears com
     apply(s, bury(0)); const before = structuredClone(s);
     apply(s, { type: 'resetEncounter', values: {} });
     expect(s).toEqual({ ...before, phase: 'setup', currentRound: 0, currentTurn: 0, initiativeOrder: [0, 1],
-      effects: normalize(state(0)).effects,
+      effects: { ...normalize(state(0)).effects, nextId: before.effects?.nextId },
       roster: { ...before.roster, schedule: { actNext: [], remaining: [] } },
       entityStates: before.entityStates.map(e => ({ ...e, inGrave: false, initiative: 0, initiativeEntered: false, currentHp: 10, tempHp: 0,
         deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false, conditions: [] })) });
@@ -430,4 +430,20 @@ test("A reserve cannot grant player actions, be targeted or enter initiative on 
   expect(nextActorId(board)).toBe(3);
   apply(board, nextTurn);
   expect(actor(board)).toBe(3);
+});
+
+test("A GM legacy edit after reloading an old timed condition keeps its original clock and custom sheet tag", () => {
+  const saved = state(1, { currentRound: 5 });
+  const fog = { name: "Fog", duration: 4, startedOnRound: 3 };
+  const scar = { id: "scar" as PcConditionId, name: "Moon scar" };
+  saved.entityStates[0].conditions = [fog, { name: scar.name, duration: null, startedOnRound: null, carry: scar }];
+  const board = normalize(saved);
+  const previous = structuredClone(board.effects!.legacy);
+  apply(board, { type: "setConditions", values: { targetId: 0, conditions: [
+    { ...fog, startedOnRound: null }, { name: "Dazed", duration: 1, startedOnRound: null },
+  ] } });
+  const reloaded = normalize(JSON.parse(JSON.stringify(board)));
+  expect(reloaded.effects?.legacy.slice(0, 2)).toEqual(previous);
+  expect(reloaded.effects?.legacy[0].clock?.remaining).toBe(2);
+  expect(reloaded.entityStates[0].conditions).toMatchObject([fog, { carry: scar }, { name: "Dazed", startedOnRound: 5 }]);
 });

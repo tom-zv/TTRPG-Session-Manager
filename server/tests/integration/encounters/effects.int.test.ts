@@ -1,0 +1,232 @@
+import { expect, test } from "vitest";
+import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { PcCondition, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import { dnd5ePool } from "src/db.js";
+import { addEntity, damage, removeEntity } from "../../fixtures/encounters.js";
+import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
+import { asToken, createHttpAgent } from "../../support/http.js";
+import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
+import { emitWithAck, startSocketServer } from "../../support/socket.js";
+
+const effect = (values: ApplicationIntent): DnD5eEncounterEvent => ({ type: "effect", values });
+const flash = (instanceId: number) => effect({
+  type: "apply", source: "manual", targets: [{ instanceId }],
+  preset: { name: "Flash", conditions: [{ name: "blinded" }] },
+});
+const start = { type: "startCombat", values: {} } as const;
+const blind = { id: "eyes" as PcCondition["id"], name: "Blinded" };
+
+async function table() {
+  const http = createHttpAgent();
+  const host = await createGm();
+  const one = await createPlayer();
+  const two = await createPlayer();
+  const campaign = await createCampaign(host.user, { members: [one.user, two.user] });
+  const id = await encounterService.insertEncounter("dnd5e", {
+    system_id: await encounterService.getSystemId("dnd5e"), campaign_id: campaign.id, name: "Ford", gm_notes: [],
+  }, host.user);
+  async function create(name: string, role: "pc" | "creature", userIds: number[]) {
+    const response = await asToken(http.post("/api/dnd5e/entities"), host.token)
+      .send({ data: { name, role, hp: 10 }, placement: { campaignIds: null, hidden: false } }).expect(201);
+    const template = (response.body as { entity: DnD5eEntityDetails }).entity.templateId;
+    if (userIds.length) await assign(template, userIds);
+    return template;
+  }
+  function assign(template: number, userIds: number[]) {
+    return asToken(http.put(`/api/dnd5e/entities/${template}/controllers`), host.token).send({ userIds }).expect(200);
+  }
+  const scout = await create("Scout", "pc", [one.user.id]);
+  const archer = await create("Archer", "creature", [two.user.id]);
+  const guard = await create("Guard", "creature", []);
+  const server = await startSocketServer();
+  const connect = async (token: string) => scriptedEncounterClient(await server.connect("/encounter", token), id, "Table");
+  const gm = await connect(host.token);
+  await gm.send([addEntity(scout), addEntity(archer), addEntity(guard), addEntity(guard),
+    { type: "setHidden", values: { targetId: 3, hidden: true } }]);
+  async function players() {
+    await gm.send(start);
+    return [await connect(one.token), await connect(two.token)] as const;
+  }
+  const stored = async () => (await snapshots.getSnapshot(id))!;
+  const journal = async () => actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool);
+  const roster = (command: RosterRequest): DnD5eEncounterEvent =>
+    ({ type: "roster", values: { expectedVersion: gm.state.version, command } });
+  async function refuse(client: typeof gm, ...requestedEvents: unknown[]) {
+    const before = await stored();
+    const ack = await emitWithAck(client.socket, "encounter:request", {
+      encounterId: id, baseVersion: before.version, requestId: crypto.randomUUID(), requestedEvents,
+    });
+    expect(ack, JSON.stringify(requestedEvents)).toMatchObject({ success: false });
+    expect(await stored()).toEqual(before);
+  }
+  const history = async (token = host.token) =>
+    (await asToken(http.get(`/api/dnd5e/encounters/${id}/history`), token).expect(200)).body as EncounterHistory;
+  async function correction(version: number, token = host.token): Promise<DnD5eEncounterEvent> {
+    const offer = (await history(token)).entries.find(entry => entry.version === version)?.correction;
+    if (!offer?.ok) throw new Error(`Unavailable correction for ${version}: ${offer?.reason}`);
+    return { type: "history", values: offer.preview };
+  }
+  const path = (suffix = "") => `/api/dnd5e/entities/${scout}/pc-sheet${suffix}?campaignId=${campaign.id}`;
+  const sheet = async () => (await asToken(http.get(path()), host.token).expect(200)).body as PcSheet;
+  const set = async (body: object) => asToken(http.post(path("/commands")), host.token)
+    .send({ ...body, expected: (await sheet()).revisions }).expect(200);
+  return { gm, players, stored, journal, roster, refuse, history, correction, sheet, set, one, scout, assign };
+}
+
+test("Independent players stack on one target, reconnect and correct across unrelated actions with current grants", async () => {
+  const { gm, players, stored, journal, correction, one, scout, assign, refuse } = await table();
+  const [a, b] = await players();
+  const opening = a.state.version;
+  await Promise.all([a.send(flash(2), opening), b.send(flash(2), opening)]);
+  await gm.waitForVersion(opening + 2);
+  a.socket.disconnect();
+  await a.reconnect();
+  const saved = await stored();
+  expect(saved).toEqual(a.state);
+  expect(saved.effects?.applications).toHaveLength(2);
+  expect(saved.entityStates[2].conditions).toEqual([{ name: "blinded", duration: null, startedOnRound: null }]);
+  const actions = (await journal()).slice(1);
+  expect(actions.map(row => row.appliedEvents.map(e => e.type))).toEqual([["effectChange"], ["effectChange"]]);
+  const mine = actions.find(row => row.actorUserId === one.user.id)!;
+  await gm.send(flash(1));
+  const later = await stored();
+  await a.send(await correction(mine.version, one.token));
+  const undone = await stored();
+  expect(undone.effects?.nextId).toBe(later.effects?.nextId);
+  const other = actions.findIndex(row => row !== mine);
+  expect(undone.effects?.applications).toEqual([saved.effects!.applications[other], later.effects!.applications[2]]);
+  expect(undone.entityStates[2].conditions).toEqual(saved.entityStates[2].conditions);
+  await a.send(await correction(mine.version, one.token));
+  expect((await stored()).effects).toEqual(later.effects);
+  const stale = await correction(mine.version, one.token);
+  await assign(scout, []);
+  await refuse(a, stale);
+  await refuse(a, flash(2));
+});
+
+test("Hidden recipients, forged authority, unsupported variants and mixed commands leave no partial action", async () => {
+  const { gm, players, stored, history, refuse, journal, one } = await table();
+  const [a] = await players();
+  const cast = { type: "apply" as const, source: 0, targets: [{ instanceId: 2 }, { instanceId: 3 }],
+    preset: { name: "Bind", conditions: [{ name: "restrained" as const }] } };
+  const raw = (values: unknown) => ({ type: "effect", values });
+  const legacy = { type: "setConditions", values: { targetId: 2, conditions: [] } };
+  await refuse(a, legacy);
+  await refuse(a, effect({ type: "exhaustion", instanceId: 2, level: 1 }));
+  await refuse(a, raw(cast));
+  await refuse(a, raw({ ...cast, source: 3, targets: [{ instanceId: 2 }] }));
+  await refuse(a, damage(2, 2), flash(2));
+  await refuse(gm, raw({ ...cast, targets: [{ instanceId: 2 }, { instanceId: 2 }] }));
+  await refuse(gm, raw({ ...cast, source: "unknown" }));
+  await refuse(gm, raw({ ...cast, preset: { name: "Fake", conditions: [{ name: "exhaustion" }] } }));
+  await refuse(gm, raw({ ...cast, origin: { id: 1, revision: 1 } }));
+  await refuse(gm, raw({ ...cast, exhaustion: 6 }));
+  await refuse(gm, raw({ type: "preset", presetId: 1, revision: 1, source: 0, targets: cast.targets }));
+  await refuse(gm, raw({ type: "resolve", pendingId: 1, revision: 1, outcome: "success" }));
+  await gm.send(effect(cast));
+  const saved = await stored();
+  const app = saved.effects!.applications[0];
+  const base = { revision: app.revision, applicationId: app.id };
+  const remove = effect({ type: "remove", ...base });
+  await refuse(gm, legacy);
+  await refuse(a, remove);
+  await refuse(a, effect({ type: "remove", ...base, recipientId: app.recipients[1].id }));
+  await refuse(gm, (await journal()).at(-1)!.appliedEvents[0]);
+  await a.send(effect({ type: "suppress", ...base, recipientId: app.recipients[0].id, condition: "restrained" }));
+  await refuse(gm, remove);
+  const edited = await stored();
+  expect(edited.entityStates[2].conditions).toEqual([]);
+  expect(edited.entityStates[3].conditions).toMatchObject([{ name: "restrained" }]);
+  const visible = (await history(one.token)).entries;
+  expect(visible.map(e => e.version)).not.toContain(saved.version);
+  expect(visible.find(e => e.version === edited.version)?.affected).toMatchObject([{ instanceId: 2 }]);
+  expect(await journal()).toHaveLength(3);
+  await gm.send({ type: "setHidden", values: { targetId: 0, hidden: true } });
+  expect((await history(one.token)).entries.map(e => e.version)).not.toContain(edited.version);
+  await gm.send({ type: "setHidden", values: { targetId: 0, hidden: false } });
+  await gm.send({ type: "setHidden", values: { targetId: 3, hidden: false } });
+  expect((await history(one.token)).entries.map(e => e.version)).not.toContain(saved.version);
+});
+
+test("Sheet refresh keeps staged and lasting blindness independent through Start, End and Reset", async () => {
+  const { gm, stored, refuse, sheet, set } = await table();
+  await gm.send(flash(0));
+  await set({ kind: "setConditions", conditions: [blind] });
+  await set({ kind: "setExhaustion", level: 2 });
+  await gm.send(start);
+  const running = await stored();
+  expect(running.entityStates[0]).toMatchObject({ exhaustion: 2, conditions: [{ carry: blind }, { name: "blinded" }] });
+  expect(running).toEqual(gm.state);
+  await refuse(gm, effect({ type: "removeLegacy", id: running.effects!.legacy[0].id }));
+  await refuse(gm, { type: "setConditions", values: { targetId: 1, conditions: [
+    { name: blind.name, duration: null, startedOnRound: null, carry: blind },
+  ] } });
+  await refuse(gm, effect({ type: "exhaustion", instanceId: 0, level: 6 }));
+  await gm.send(effect({ type: "exhaustion", instanceId: 0, level: 6, confirmed: true }));
+  expect((await stored()).entityStates[0]).toMatchObject({ exhaustion: 6, inGrave: false });
+  await gm.send(effect({ type: "exhaustion", instanceId: 0, level: 3 }));
+  await gm.send([damage(0, 3), { type: "endCombat", values: {} }]);
+  expect((await sheet()).vitals).toMatchObject({ currentHp: 7, exhaustion: 3, conditions: [blind] });
+  expect((await stored()).effects).toEqual(running.effects);
+  await refuse(gm, flash(0));
+  await gm.send({ type: "resetEncounter", values: {} });
+  const reset = await stored();
+  expect(reset.effects).toMatchObject({ applications: [], fallenProne: [], pending: [], manualConcentration: [] });
+  expect(reset.entityStates[0]).toMatchObject({ exhaustion: 3, conditions: [{ carry: blind }] });
+});
+
+test("A dormant source activates once on deployment and parking ends concentration with reversible consequences", async () => {
+  const { gm, stored, roster, correction, refuse } = await table();
+  await gm.send(roster({ type: "park", memberIds: [1] }));
+  await gm.send(effect({ type: "apply", source: 1, targets: [{ instanceId: 2 }], preset: {
+    name: "Sleep", concentration: true, conditions: [{ name: "unconscious" }],
+    duration: { kind: "rounds", anchor: "source", count: 3, boundary: "start" },
+  } }));
+  await gm.send(start);
+  const staged = await stored();
+  expect(staged.effects?.applications[0].recipients[0].dormant).toBe(true);
+  expect(staged.entityStates[2].conditions).toEqual([]);
+  await gm.send(roster({ type: "deploy", memberIds: [1], timing: "actNext", hidden: true }));
+  const live = await stored();
+  expect(live.entityStates[1].isConcentrating).toBe(true);
+  expect(live.effects?.fallenProne).toEqual([2]);
+  expect(live).toEqual(gm.state);
+  await refuse(gm, removeEntity(1));
+  await gm.send(roster({ type: "park", memberIds: [1] }));
+  const parked = await stored();
+  expect(parked.effects?.applications).toEqual([]);
+  expect(parked.entityStates[2].conditions).toMatchObject([{ name: "prone" }]);
+  await gm.send(await correction(parked.version));
+  expect((await stored()).effects).toEqual(live.effects);
+  const app = live.effects!.applications[0];
+  await gm.send(effect({ type: "edit", applicationId: app.id, revision: app.revision, source: 0 }));
+  await gm.send(removeEntity(1));
+  const surviving = (await stored()).effects!.applications[0];
+  expect(surviving).toMatchObject({ source: 0, clock: { ...app.clock, instanceId: 0 } });
+});
+
+test("A targeted edit cannot end concentration on a hidden peer and an automatic burial restores all links on undo", async () => {
+  const { gm, players, stored, refuse, correction } = await table();
+  const [a] = await players();
+  await gm.send(effect({ type: "apply", source: 1, targets: [{ instanceId: 1 }, { instanceId: 3 }],
+    preset: { name: "Ward", concentration: true } }));
+  const app = (await stored()).effects!.applications[0];
+  await refuse(a, effect({ type: "recipient", applicationId: app.id, revision: app.revision,
+    recipientId: app.recipients[0].id, overrides: { conditions: [{ name: "stunned" }] } }));
+  await gm.send({ type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } });
+  await gm.send(damage(1, 10));
+  const buried = await stored();
+  expect(buried.entityStates[1].inGrave).toBe(true);
+  expect(buried.effects?.applications).toEqual([]);
+  await gm.send(await correction(buried.version));
+  const restored = await stored();
+  expect(restored.effects?.applications).toEqual([app]);
+  expect(restored.entityStates[1]).toMatchObject({ currentHp: 10, inGrave: false, isConcentrating: true });
+});

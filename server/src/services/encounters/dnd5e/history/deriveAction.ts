@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { deriveCombatEventsFromStep, type DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
@@ -67,11 +68,15 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         read.add("settings:automation");
         break;
       case "setConditions":
+        if (event.values.exhaustion !== undefined) write.add(`exhaustion:${id}`);
         if (event.values.conditions.some(condition => condition.duration !== null)) read.add("turn");
         write.add(`conditions:${id}`);
         break;
       case "seedPcVitals":
-        if (event.values.vitals) write.add(`conditions:${id}`);
+        if (event.values.vitals) {
+          write.add(`conditions:${id}`);
+          write.add(`exhaustion:${id}`);
+        }
         break;
       case "setHidden":
         write.add(`hidden:${id}`);
@@ -83,6 +88,10 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
   }
   switch (event.type) {
     case "effectChange": {
+      if (event.values.kind === "exhaustion") {
+        write.add(`exhaustion:${event.values.affectedIds[0]}`);
+        break;
+      }
       const { keys, affectedIds, resolved } = event.values;
       for (const id of keys.applications) {
         read.add(`application:${id}`);
@@ -91,12 +100,14 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       for (const id of keys.pending) write.add(`pending:${id}`);
       for (const id of keys.legacy) write.add(`legacy:${id}`);
       for (const id of keys.manualConcentration) write.add(`concentration:${id}`);
-      for (const id of affectedIds) {
-        // Imposed conditions can cause a fall or end concentration even if
-        // another independent cause keeps the compatibility badge visible.
-        read.add(`conditions:${id}`);
-        write.add(`conditions:${id}`);
-        read.add(`concentration:${id}`);
+      for (const id of keys.fallenProne) write.add(`conditions:${id}`);
+      for (const fact of state.effects?.legacy ?? []) {
+        if (keys.legacy.includes(fact.id)) write.add(`conditions:${fact.instanceId}`);
+      }
+      // Removing a link permits later removal of its former actor. Restoring
+      // the link across that removal would leave a dangling source or target.
+      if (state.effects?.applications.some(a => keys.applications.includes(a.id))) {
+        for (const id of [...affectedIds, ...event.values.references]) write.add(`linkEdit:${id}`);
       }
       for (const app of [...(state.effects?.applications ?? []).filter(a => keys.applications.includes(a.id)),
         ...resolved.applications]) {
@@ -107,7 +118,16 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
           write.add(`concentration:${app.source}`);
         }
         for (const r of app.recipients) {
-          if (affectedIds.includes(r.instanceId)) write.add(`recipient:${r.id}`);
+          if (!affectedIds.includes(r.instanceId)) continue;
+          write.add(`recipient:${r.id}`);
+          // Only causes of incapacitation (including unconsciousness) interact
+          // with concentration and falls. Independent applications can stack.
+          const effect = recipientEffect(app, r);
+          if (effect.conditions.some(c => c.name === "incapacitated") ||
+              effect.implications.some(edge => edge.child === "incapacitated")) {
+            read.add(`concentration:${r.instanceId}`);
+            write.add(`conditions:${r.instanceId}`);
+          }
         }
       }
       break;
@@ -152,6 +172,8 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       read.add(`vitals:${id}`);
       read.add(`conditions:${id}`);
       read.add(`metadata:${id}`);
+      read.add(`exhaustion:${id}`);
+      read.add(`linkEdit:${id}`);
       write.add(`entity:${id}`);
       if (entity) write.add(`copies:${entity.templateId}`);
       break;

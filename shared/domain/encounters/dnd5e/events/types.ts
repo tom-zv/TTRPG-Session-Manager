@@ -33,9 +33,10 @@ export type DnD5eEncounterEvent =
   // Request only. The server expands these before replay.
   | GlobalEventBase<'addParty', Record<string, never>>
   | GlobalEventBase<'effect', ApplicationIntent>
-  | GlobalEventBase<'effectChange', ApplicationReplay>
   | GlobalEventBase<'history', HistoryPreview>
   | GlobalEventBase<'roster', { expectedVersion: number; command: RosterRequest }>
+  // Replay only. Resolved applications include server-assigned identities and cascades.
+  | GlobalEventBase<'effectChange', ApplicationReplay>
   // Replay only. The processor passes resolved changes to the shared roster transition.
   | GlobalEventBase<'rosterChange', ResolvedRosterChange>
   // Replay only. The server derives the changes from locked history.

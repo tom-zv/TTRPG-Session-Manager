@@ -9,19 +9,22 @@ export type ManualEffect = Exclude<EffectChange, { type: "apply" }>
 
 /** Only manual changes are enabled until the library and pending checks are available. */
 export type ApplicationIntent = ManualEffect
+  | { type: "exhaustion"; instanceId: number; level: number; confirmed?: true }
   | (Omit<Apply, "type"> & { type: "preset"; presetId: number; revision: number; variantKey?: string })
   | { type: "resolve"; pendingId: number; revision: number; outcome: "success" | "failure" | "defer" | "dismiss" };
 
 export type EffectSlice = Omit<EffectsState, "version" | "nextId">;
 export type EffectKeys = Record<keyof EffectSlice, number[]>;
 
-export type ApplicationReplay = {
+export type GraphReplay = {
   keys: EffectKeys;
   resolved: EffectSlice;
   nextId: number;
   affectedIds: number[];
   references: number[];
 } & ({ kind: "manual" | "placement" | "preset" } | { kind: "resolution"; pendingId: number });
+
+export type ApplicationReplay = GraphReplay | { kind: "exhaustion"; affectedIds: [number]; references: []; level: number };
 
 export function effectAnchors(rules: Pick<EffectRules<unknown>, "duration" | "saves">) {
   const { duration, saves = [] } = rules;
