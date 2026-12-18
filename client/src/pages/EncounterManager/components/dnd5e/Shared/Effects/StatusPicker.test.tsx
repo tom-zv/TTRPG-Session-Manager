@@ -1,3 +1,5 @@
+import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
 import { act, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
@@ -211,4 +213,87 @@ test("a vanished target stays in review until explicitly removed without resetti
   expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ values: {
     type: "apply", preset: { name: "Moonlit" }, targets: [{ instanceId: 4 }, { instanceId: 7 }],
   } }] });
+});
+
+const repeat = { ability: "wis", boundary: "end", anchor: "target", onSuccess: "endRecipient", onFailure: "continue" } as const;
+
+test.each([true, false])("pending save inspection follows current control (GM %s)", async gm => {
+  const snapshot = fight();
+  snapshot.entityStates[0].conditions = [{ name: "prone", duration: null, startedOnRound: null }];
+  snapshot.effects = {
+    version: 1, nextId: 6, applications: [], legacy: [], manualConcentration: [], fallenProne: [],
+    pending: [{ id: 5, occurrenceId: 4, applicationId: 2, recipientId: 3, revision: 1,
+      instanceId: 0, reason: "repeat", status: "due", save: { ...repeat, dc: 17 } }],
+  };
+  const { user, queryClient } = await board(gm, snapshot);
+  const control = (controllerUserIds: number[], controllerRevision: number) =>
+    act(() => { queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
+      { 100: scout, 101: { ...seren, controllerUserIds, controllerRevision } }); });
+  expect(button(gm ? "Inspect Seren · Pending save, Prone" : "Inspect Seren · Prone"))
+    .toHaveTextContent(gm ? "+1" : "Prone");
+  control([2], 4);
+  const inspect = await screen.findByLabelText("Inspect Seren · Pending save, Prone");
+  expect(inspect.title).toContain("Pending save");
+  expect(inspect).toHaveTextContent("+1");
+  await user.click(inspect);
+  expect(within(screen.getByRole("dialog")).getByText("Pending save")).toBeInTheDocument();
+  control([], 5);
+  await screen.findByLabelText(gm ? "Inspect Seren · Pending save, Prone" : "Inspect Seren · Prone");
+  expect(inspect.title.includes("Pending save")).toBe(gm);
+  expect(inspect).toHaveTextContent(gm ? "+1" : "Prone");
+  expect(!!screen.queryByText("Pending save")).toBe(gm);
+});
+
+test.each(["library", "suggestion", "variant"])("%s applies the reviewed DC even when the actor differs from fallback", async path => {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  const { user } = await board(true, snapshot);
+  const saves = [{ ...repeat, dc: { kind: "sourceDC", fallback: 12 } }];
+  const effect = { ...bless, preset: { name: "Sleep", sources: [{ candidateId: "local:item:7" }],
+    saves, variants: [{ key: "deep", name: "Deep", rules: { saves } }] } };
+  server.use(
+    http.get("/api/dnd5e/effects", () => json([effect])),
+    http.get("/api/dnd5e/effects/suggestions/101", () => json(path === "library" ? [] :
+      [{ effect, snapshot: { saves: [{ ...repeat, dc: 17 }] } }])),
+  );
+  await user.click(button("Conditions and effects for Seren"));
+  await user.click(button("Effects"));
+  if (path !== "library") await screen.findByText("Suggested");
+  await user.click((await screen.findAllByText("Sleep"))[0]);
+  if (path === "variant") await user.selectOptions(screen.getByLabelText("Variant"), "deep");
+  const field = screen.getByLabelText("WIS DC");
+  expect(field).toHaveValue(path === "suggestion" ? 17 : null);
+  expect(button("Apply")).toHaveProperty("disabled", path !== "suggestion");
+  if (path !== "suggestion") {
+    field.focus();
+    await user.keyboard("15");
+  }
+  const dc = path === "suggestion" ? 17 : 15;
+  expect(field).toHaveValue(dc);
+  await user.click(button("Apply"));
+  const { requestedEvents: [{ values }] } = request() as { requestedEvents: { values: {
+    variantKey?: string; overrides: unknown;
+  } }[] };
+  expect(values).toMatchObject({ source: 0, presetId: 42, overrides: { saves: [{ dc: { kind: "fixed", value: dc } }] } });
+  expect(values.variantKey).toBe(path === "variant" ? "deep" : undefined);
+  expect(resolveEffectSnapshot(effect.preset, { ...values, context: { sourceDC: 17 } }))
+    .toMatchObject({ ok: true, value: { saves: [{ dc }] } });
+});
+
+test.each(["hide", "park"])("%s keeps unavailable player targets private until removed", async change => {
+  const { user } = await board(false);
+  await user.click(button("Conditions and effects for Scout 1"));
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "7");
+  act(() => socket().serverEmit("encounter:operation", {
+    encounterId: 7, operationId: "op-1", version: 1, createdAt: encounter.createdAt,
+    appliedEvents: [change === "park" ? { type: "rosterChange", values: { type: "park", memberIds: [4] } }
+      : { type: "setHidden", values: { targetId: 4, hidden: true } }],
+  }));
+  await screen.findByText("Remove unavailable");
+  expect(screen.getByLabelText("Effect targets")).not.toHaveTextContent(/#4|Lookout/);
+  expect(button("Prone")).toBeDisabled();
+  expect(requests()).toHaveLength(0);
+  await user.click(button("Remove unavailable"));
+  await user.click(button("Prone"));
+  expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ values: { targets: [{ instanceId: 7 }] } }] });
 });

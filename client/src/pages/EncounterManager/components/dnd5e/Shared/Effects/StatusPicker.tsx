@@ -79,7 +79,8 @@ export function StatusPicker({ board, targets }: Props) {
     {ids.length > 500 && <p role="alert">Choose at most 500 targets.</p>}
     {review && !draft.pending && <div role="alert">
       {draft.failed && editor.quickName && <span>{editor.quickName} was not applied. </span>}
-      {missing.length ? `No longer eligible: ${missing.map(id => "#" + id).join(", ")}`
+      {missing.length ? !viewer.isGm ? "Some targets are no longer available."
+        : `No longer eligible: ${missing.map(id => "#" + id).join(", ")}`
         : draft.failed ? "Action failed. Review before retrying." : "Board changed. Review before applying."}
       <button type="button" onClick={() => {
         if (editor.pick?.concentration === "replace") {
@@ -181,10 +182,14 @@ function Review({ board, targets, pick, choose, actor, recipients, disabled, wri
   const resolved = resolveEffectSnapshot(preset, { variantKey, overrides });
   const snapshot = resolved.ok ? resolved.value : undefined;
   const invalidDefaults = suggestion?.snapshot === null && !pick.usePresetDefaults;
+  const base = { ...preset, ...preset.variants?.find(v => v.key === variantKey)?.rules };
+  const rules = overrides.saves ?? base.saves;
   // Only the original character choice has a server-resolved preview. Edited saves require fresh input.
-  const saves = suggestion?.snapshot && !pick.usePresetDefaults
+  const preview = suggestion?.snapshot && !pick.usePresetDefaults
     && overrides.saves === suggestion.choice?.overrides?.saves && variantKey === suggestion.choice?.variantKey
-    ? suggestion.snapshot.saves : snapshot?.saves ?? [];
+    ? suggestion.snapshot.saves : undefined;
+  const saves = preview ?? snapshot?.saves.map((save, index) =>
+    actor && rules?.[index]?.dc.kind !== "fixed" ? { ...save, dc: null } : save) ?? [];
   const missingDC = saves.some(save => save.dc === null);
   const needsChoice = snapshot?.concentration && (!actor || actor.isConcentrating);
   const duration = snapshot?.duration;
@@ -193,7 +198,6 @@ function Review({ board, targets, pick, choose, actor, recipients, disabled, wri
   const manualDC = !!custom && overrides.saves?.some(s => s.dc.kind !== "manual" && s.dc.kind !== "fixed");
   const invalid = !snapshot || manualDC || invalidDefaults || missingDC || (needsChoice && !concentration)
     || snapshot.conditions.some(c => c.name === "exhaustion");
-  const base = { ...preset, ...preset.variants?.find(v => v.key === variantKey)?.rules };
   const change = (patch: EffectRules) => choose({ ...pick, concentration: undefined, overrides: { ...overrides, ...patch } });
   const active = recipients.filter(m => m.conditions?.some(c => c.name.toLowerCase() === preset.name.toLowerCase())
     || board.effects?.applications.some(a => (installed ? a.preset?.id === installed.id : a.snapshot.name === preset.name)
@@ -234,8 +238,12 @@ function Review({ board, targets, pick, choose, actor, recipients, disabled, wri
     <div className={styles.line}>
       <button type="button" className="btn btn-primary" disabled={disabled || invalid} onClick={() => {
         void targets.submit((ids, version) => {
+          // Freeze the reviewed actor values even if character data changes before the command arrives.
+          const reviewed = preview?.length ? { ...overrides, saves: preview.map(save => ({
+            ...save, dc: { kind: "fixed" as const, value: save.dc! },
+          })) } : overrides;
           const common = { source, targets: ids.map(instanceId => ({ instanceId })),
-            concentration: needsChoice ? concentration : undefined, overrides };
+            concentration: needsChoice ? concentration : undefined, overrides: reviewed };
           return targets.actions!.effects.apply(version, installed
             ? { ...common, type: "preset", presetId: installed.id, revision: installed.revision, variantKey }
             : { ...common, type: "apply", preset: custom! });

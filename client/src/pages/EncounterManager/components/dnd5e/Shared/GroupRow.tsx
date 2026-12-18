@@ -72,7 +72,7 @@ export function GroupRow({ group, members, active, targets, selectedId, pinned, 
         <div className={styles.tiles}>
           {members.map(member => {
             const name = member.privateLabel || member.displayName || member.name;
-            const conditions = statusEntries(member, board?.effects).map(entry => entry.name).join(", ");
+            const conditions = statusEntries(member, board).map(entry => entry.name).join(", ");
             const label = [name, member.hidden && "Hidden", `${member.currentHp}/${member.maxHp} HP`, conditions].filter(Boolean).join(" · ");
             const selected = targets?.ids.includes(member.instanceId);
             return (

@@ -1,20 +1,21 @@
 import { useContext, useRef, useState } from "react";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EffectIcon } from "src/pages/Compendium/components/effects/EffectEditor.js";
-import { EffectBoard } from "./useEffectPicker.js";
+import { EffectBoard, type useEffectPicker } from "./useEffectPicker.js";
 import styles from "./StatusPicker.module.css";
 
 export const titleCase = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 export const memberLabel = (member: DnD5eEntity, gm: boolean) =>
   (gm && member.privateLabel) || member.displayName || member.name;
 
-export function statusEntries(member: DnD5eEntity, effects?: EffectsState) {
+export function statusEntries(member: DnD5eEntity, board: ReturnType<typeof useEffectPicker> | null) {
+  const effects = board?.effects;
   const projection = effects && projectEffects(effects, member.instanceId);
   const entries = new Map<string, {
     name: string; code?: string; glyph?: string; tint?: string; details: string[]; count: number;
@@ -26,7 +27,9 @@ export function statusEntries(member: DnD5eEntity, effects?: EffectsState) {
     if (details) entry.details.push(details);
     entries.set(key, entry);
   };
-  if (effects?.pending.some(p => p.instanceId === member.instanceId)) add("Pending save", "", undefined, "hourglass");
+  if (board && controlsEntity(board.viewer, member) && effects?.pending.some(p => p.instanceId === member.instanceId)) {
+    add("Pending save", "", undefined, "hourglass");
+  }
   if (member.isConcentrating) add("Concentrating", "", undefined, "eye");
   if (member.exhaustion) add("Exhaustion " + member.exhaustion, "", "exhaustion");
   for (const condition of member.conditions ?? []) {
@@ -52,7 +55,7 @@ export function StatusBadges({ member, className }: { member: DnD5eEntity; class
   const board = useContext(EffectBoard);
   const [show, setShow] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const entries = statusEntries(member, board?.effects);
+  const entries = statusEntries(member, board);
   const name = memberLabel(member, !!board?.viewer.isGm);
   const available = board?.targets?.phase !== "ended" && board?.targets?.members.some(m => m.instanceId === member.instanceId);
   if (!entries.length && !available) return null;
