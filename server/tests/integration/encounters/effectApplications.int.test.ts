@@ -16,6 +16,7 @@ import { dnd5ePool, withTransaction } from "src/db.js";
 import { EffectActions } from "../../../../client/src/pages/EncounterManager/services/dnd5e/Actions/EffectActions.js";
 import { addEntity, damage } from "../../fixtures/encounters.js";
 import { createCompendium } from "../../support/compendium.js";
+import { createPlayer } from "../../support/factories.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
@@ -54,6 +55,10 @@ async function table() {
   }
   const stored = async () => (await snapshots.getSnapshot(id))!;
   const journal = async () => actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool);
+  async function correction(version: number) {
+    const history = (await send("get", `/encounters/${id}/history`, undefined, player.token).expect(200)).body as EncounterHistory;
+    return history.entries.find(entry => entry.version === version)?.correction;
+  }
   async function refuse(client: typeof host, values: unknown) {
     const before = await stored();
     const length = (await journal()).length;
@@ -64,11 +69,11 @@ async function table() {
     expect(await stored()).toEqual(before);
     expect(await journal()).toHaveLength(length);
   }
-  return { ...fixture, id, scope, pc, guard, assign, host, start, sheet, stored, journal, refuse };
+  return { ...fixture, id, scope, pc, guard, assign, host, start, sheet, stored, journal, correction, refuse };
 }
 
 test("One three-person application keeps the chosen rules across library changes, reconnect and player correction", async () => {
-  const { id, scope, send, player, host, start, stored, journal, refuse } = await table();
+  const { id, scope, send, host, start, stored, journal, correction, refuse } = await table();
   const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
     importKey: "pack:ward", importRevision: "v7", preset: ward,
   }));
@@ -108,8 +113,7 @@ test("One three-person application keeps the chosen rules across library changes
   expect(client.state).toEqual(saved);
 
   async function correct() {
-    const history = (await send("get", `/encounters/${id}/history`, undefined, player.token).expect(200)).body as EncounterHistory;
-    const offer = history.entries.find(entry => entry.version === action.version)?.correction;
+    const offer = await correction(action.version);
     if (!offer?.ok) throw new Error("No correction offered");
     await client.send({ type: "history", values: offer.preview });
   }
@@ -122,6 +126,37 @@ test("One three-person application keeps the chosen rules across library changes
   expect((await stored()).effects).toEqual(saved.effects);
   expect(await actions.apply(client.state.version, remove)).toBe(true);
   expect((await stored()).effects!.applications).toEqual([]);
+});
+
+test("Reassigning the caster invalidates an open Redo even when the player still controls the recipient", async () => {
+  const { id, player, pc, guard, assign, start, correction, stored, journal } = await table();
+  const other = await createPlayer();
+  await assign(guard, [player.user.id]);
+  const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey: "pack:ward", importRevision: "v7", preset: ward,
+  }));
+  const client = await start();
+  await client.send(effect({ type: "preset", source: 0, presetId, revision: 1, variantKey: "area", targets: [targets[1]] }));
+  const applied = await stored();
+  expect(applied.entityStates[0].isConcentrating).toBe(true);
+  const undo = await correction(applied.version);
+  if (!undo?.ok) throw new Error("No undo offered");
+  await client.send({ type: "history", values: undo.preview });
+  const redo = await correction(applied.version);
+  if (!redo?.ok) throw new Error("No redo offered");
+  const before = await stored();
+  const history = await journal();
+  expect(before.entityStates[0].isConcentrating).toBe(false);
+
+  await assign(pc, [other.user.id]);
+  const ack = await emitWithAck(client.socket, "encounter:request", {
+    encounterId: id, baseVersion: before.version, requestId: crypto.randomUUID(),
+    requestedEvents: [{ type: "history", values: redo.preview }],
+  });
+  expect(ack).toMatchObject({ success: false });
+  expect(await stored()).toEqual(before);
+  expect(await journal()).toEqual(history);
+  expect(await correction(applied.version)).toEqual({ ok: false, reason: "unavailable" });
 });
 
 test("A linked application rechecks the acting PC's grant and control, freezes DCs and never spends a slot", async () => {

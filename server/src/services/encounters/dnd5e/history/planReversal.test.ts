@@ -1,4 +1,5 @@
-import { replayRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { replayRosterChange, rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { advanceTurn, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { expect, test } from "vitest";
@@ -7,6 +8,7 @@ import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/Event
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { addEntity, combatProfile, damage, encounterEntity, encounterState, removeEntity } from "../../../../../tests/fixtures/encounters.js";
 import type { ActionRecord, ActionReversal, PcAuthorityFact } from "./actionRecord.js";
+import { effectDelta } from "../dnd5eRequestExecutor.js";
 import { deriveAction } from "./deriveAction.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
 
@@ -171,6 +173,54 @@ test("Only the original player with live membership and control can correct thei
   context.viewer = player;
   profilesByTemplateId.set(100, combatProfile(100));
   expect(planReversal(context, undo)).toMatchObject({ ok: false, reason: "forbidden" });
+});
+
+function effectTable() {
+  const board = table();
+  const { context, profilesByTemplateId, record } = board;
+  profilesByTemplateId.set(101, combatProfile(101, { controllerUserIds: [7] }));
+  function change(command: EffectChange) {
+    const previous = context.state.effects!;
+    const nextEffects = changeEffects(previous, rosterState(context.state), command)!;
+    const { keys, after, nextId } = effectDelta(previous, nextEffects)!;
+    return record({ type: "effectChange", values: {
+      kind: "manual", keys, resolved: after, nextId, affectedIds: [1], references: [0],
+    } });
+  }
+  const apply = { type: "apply", source: 0, preset: { name: "Ward" }, targets: [{ instanceId: 1 }] } satisfies EffectChange;
+  const origin = { id: 17, revision: 1 };
+  return { ...board, change, apply, origin };
+}
+
+test.each(["undo", "redo"] as const)("A player needs current control of the preset source for %s", kind => {
+  const { context, profilesByTemplateId, change, apply, origin, commit, preview } = effectTable();
+  const gm = context.viewer;
+  context.viewer = player;
+  const action = change({ ...apply, origin });
+  if (kind === "redo") commit(preview("undo", action));
+  const offered = preview(kind, action);
+
+  profilesByTemplateId.set(100, combatProfile(100, { role: "pc", controllerUserIds: [8] }));
+  expect(previewReversal(context, kind, action.operationId)).toMatchObject({ ok: false, reason: "forbidden" });
+  expect(planReversal(context, offered)).toMatchObject({ ok: false, reason: "forbidden" });
+  context.viewer = gm;
+  commit(preview(kind, action));
+  expect(context.state.effects!.applications).toHaveLength(kind === "redo" ? 1 : 0);
+});
+
+test("A participant can correct edits to another caster's preset and manual effects from that caster", () => {
+  const { context, profilesByTemplateId, change, apply, origin, commit, preview } = effectTable();
+  profilesByTemplateId.set(100, combatProfile(100, { role: "pc", controllerUserIds: [8] }));
+  change({ ...apply, origin });
+  const app = context.state.effects!.applications[0];
+  context.viewer = player;
+  const edit = change({ type: "edit", applicationId: app.id, revision: app.revision, overrides: { reference: "Updated" } });
+  commit(preview("undo", edit));
+  commit(preview("redo", edit));
+  expect(context.state.effects!.applications[0].snapshot.reference).toBe("Updated");
+  const manual = change(apply);
+  commit(preview("undo", manual));
+  expect(context.state.effects!.applications).toHaveLength(1);
 });
 
 test("A player needs the original turn actor and cannot reverse an older turn", () => {
