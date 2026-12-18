@@ -97,3 +97,40 @@ test("a losing edit survives a disconnect, pauses writes and clears when GM acce
   rerender(view(false));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+test("one GM gear follows confirmed settings through setup updates and combat", async () => {
+  server.use(http.get("/api/dnd5e/encounters/12/history", () => json({
+    encounterId: 12, version: 7, phase: "running", runId: "fight", entries: [], nextCursor: null,
+  })));
+  const { user, rerender } = await openLibrary();
+  const gear = () => screen.getByRole("button", { name: "Encounter settings" });
+  const expiry = () => screen.getByRole("switch", { name: /Expiry/ });
+  const confirmExpiry = (version: number, enabled: boolean) => {
+    act(() => socket().serverEmit("encounter:operation", {
+      encounterId: 12, version, operationId: "settings-" + version,
+      appliedEvents: [{ type: "updateEncounterSettings", values: { patch: { automation: { expiry: enabled } } } }],
+    }));
+  };
+  await user.click(await button("Edit"));
+  await user.type(screen.getByLabelText("Composition name"), " draft");
+  confirmExpiry(4, false);
+  expect(screen.getByLabelText("Composition name")).toHaveValue("Patrol draft");
+  await user.keyboard("{Escape}");
+  await user.click(gear());
+  expect(expiry()).not.toBeChecked();
+  confirmExpiry(5, true);
+  expect(gear()).toHaveAttribute("aria-expanded", "true");
+  expect(expiry()).toBeChecked();
+  confirmExpiry(6, false);
+  expect(expiry()).not.toBeChecked();
+  await user.click(gear());
+  act(() => socket().serverEmit("encounter:operation", {
+    encounterId: 12, version: 7, operationId: "start", appliedEvents: [{ type: "startCombat", values: {} }],
+  }));
+  expect(screen.queryByRole("button", { name: "Encounter library" })).toBeNull();
+  await user.click(gear());
+  expect(expiry()).not.toBeChecked();
+  rerender(view(false));
+  expect(screen.queryByRole("button", { name: "Encounter settings" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Encounter settings" })).toBeNull();
+});

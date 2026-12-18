@@ -132,7 +132,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
             )}
             {(!gmBoard || !isRunning) && statsButton}
             {gmBoard && currentUser && encounter && actions && (
-              <EncounterSettingsPanel key={`${currentUser.id}/${campaignId}/${encounterId}`}
+              <EncounterSettingsPanel key={`settings/${currentUser.id}/${campaignId}/${encounterId}`}
                 userId={currentUser.id} campaignId={campaignId} settings={encounter.settings} actions={actions} canMutate={canMutate} />
             )}
             {canMutate && encounter && actions && (
@@ -153,7 +153,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
             )}
 
             {gmBoard && currentUser && actions && !encounterEnded && !hasDataError && (!phase || phase === "setup") && (
-              <SetupLibrary key={currentUser.id + "/" + campaignId + "/" + encounterId}
+              <SetupLibrary key={`library/${currentUser.id}/${campaignId}/${encounterId}`}
                 campaignId={campaignId} userId={currentUser.id} encounter={encounter}
                 prep={actions.prep} disabled={!canMutate || isBootstrapping} />
             )}
