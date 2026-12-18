@@ -1,0 +1,66 @@
+import { screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { expect, test } from "vitest";
+import { apiError, json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders } from "src/test/render.js";
+import { EncounterNotes } from "./EncounterNotes.js";
+
+const scope = { userId: 1, campaignId: 2, encounterId: 3 };
+const url = "/api/dnd5e/encounters/library/notes/:id";
+const button = (name: string) => screen.findByRole("button", { name });
+
+test("a stale draft survives a reread and requires deliberate replacement before a revisioned clear", async () => {
+  const user = userEvent.setup();
+  let saved = { revision: 0, text: "" };
+  const writes: unknown[] = [];
+  server.use(
+    http.get(url, ({ request }) => {
+      expect(new URL(request.url).search).toBe("?campaignId=2");
+      return json(saved);
+    }),
+    http.put(url, async ({ request }) => {
+      expect(new URL(request.url).search).toBe("?campaignId=2");
+      writes.push(await request.json());
+      if (writes.length === 1) {
+        saved = { revision: 1, text: "Other GM" };
+        return apiError(409, "Notes changed.");
+      }
+      saved = { revision: saved.revision + 1, text: writes.length === 2 ? "Ambush" : "" };
+      return json(saved);
+    }),
+  );
+  renderWithProviders(<EncounterNotes {...scope} />);
+  const field = await screen.findByRole("textbox");
+  expect(writes).toEqual([]);
+  await user.type(field, "Ambush");
+  await user.click(await button("Save notes"));
+  expect(await screen.findByText("Other GM")).toBeVisible();
+  expect(field).toHaveValue("Ambush");
+  expect(writes).toEqual([{ revision: 0, text: "Ambush" }]);
+  await user.click(await button("Replace saved notes"));
+  await screen.findByText("Notes saved");
+  await user.clear(field);
+  await user.click(await button("Save notes"));
+  await screen.findByText("Notes saved");
+  expect(writes.slice(1)).toEqual([{ revision: 1, text: "Ambush" }, { revision: 2, text: "" }]);
+  expect(field).toHaveValue("");
+});
+
+test("a draft survives leaving the board and reload only for its GM, campaign and encounter", async () => {
+  server.use(http.get(url, () => json({ revision: 1, text: "Saved" })));
+  const user = userEvent.setup();
+  const first = renderWithProviders(<EncounterNotes {...scope} />);
+  await user.type(await screen.findByRole("textbox"), " secret");
+  first.unmount();
+  for (const change of [{ userId: 2 }, { campaignId: 3 }, { encounterId: 4 }]) {
+    const next = renderWithProviders(<EncounterNotes {...scope} {...change} />);
+    expect(await screen.findByRole("textbox")).toHaveValue("Saved");
+    next.unmount();
+  }
+  renderWithProviders(<EncounterNotes {...scope} />);
+  expect(await screen.findByRole("textbox")).toHaveValue("Saved secret");
+  await user.click(await button("Discard draft"));
+  expect(screen.getByRole("textbox")).toHaveValue("Saved");
+});

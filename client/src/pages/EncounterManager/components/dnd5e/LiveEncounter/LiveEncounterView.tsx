@@ -11,6 +11,7 @@ import { SaveGrid } from "./Console/SaveGrid.js";
 import { Pending } from "./Console/Pending.js";
 import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { Console } from "./Console/Console.js";
+import { EncounterNotes } from "./Console/EncounterNotes.js";
 import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
 import { EncounterSettingsPanel } from "./EncounterSettingsPanel.js";
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
@@ -101,7 +102,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
   return (
     <EncounterCampaignId.Provider value={campaignId}>
     <EffectBoard value={effectBoard}>
-    {saveReview && <SaveGrid {...saveReview} />}
+    {phase !== "ended" && saveReview && <SaveGrid {...saveReview} />}
     <div className="page-container">
       <div data-gm-board={gmBoard || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>
@@ -135,7 +136,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
               <EncounterSettingsPanel key={`settings/${currentUser.id}/${campaignId}/${encounterId}`}
                 alignStart={phase === "setup" && canMutate} userId={currentUser.id} campaignId={campaignId} settings={encounter.settings} actions={actions} canMutate={canMutate} />
             )}
-            {canMutate && encounter && actions && (
+            {canMutate && phase !== "ended" && encounter && actions && (
               <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={openPicker}>
                 + Add Entity
               </button>
@@ -309,12 +310,15 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                       <Console key={`${currentUser.id}/${campaignId}/${encounterId}`} userId={currentUser.id}
                         campaignId={campaignId} encounterId={encounterId} isGm={gmBoard} turnSlot={turnSlot}
                         pendingCount={controller.saves.rows.length}
-                        slots={isRunning && isWritable ? {
-                          Pending: (gmBoard || controller.saves.rows.length > 0) && <Pending controller={controller} />,
-                          Overview: gmBoard && <Overview controller={controller} />,
-                          Reserves: gmBoard && actions && encounter && <Reserves encounter={encounter}
-                            apply={(version, command) => actions.roster.apply(version, command)} />,
-                        } : undefined}
+                        slots={{
+                          Notes: gmBoard && isWritable && <EncounterNotes userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} />,
+                          ...(isRunning && isWritable ? {
+                            Pending: controller.saves.rows.length > 0 && <Pending controller={controller} />,
+                            Overview: gmBoard && <Overview controller={controller} />,
+                            Reserves: gmBoard && actions && encounter && <Reserves encounter={encounter}
+                              apply={(version, command) => actions.roster.apply(version, command)} />,
+                          } : {}),
+                        }}
                         version={encounter?.version} confirm={isRunning && isWritable && actions
                           ? preview => actions.history.confirm(preview) : undefined} />
                     )}
@@ -421,7 +425,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
             onClose={() => setStatsEncounterId(null)}
           />
         )}
-        {pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
+        {phase !== "ended" && pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
           <Dialog isOpen title="Add Entity to Encounter" onClose={closePicker}>
             <Builder prep={actions.prep} campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
               disabled={!canMutate || isBootstrapping || !encounter} close={closePicker}

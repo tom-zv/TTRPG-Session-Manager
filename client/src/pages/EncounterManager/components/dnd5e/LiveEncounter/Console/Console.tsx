@@ -49,6 +49,7 @@ export function Console({ slots = {}, pendingCount, isGm = true, turnSlot, versi
   }, [key, expanded, height, active]);
 
   const [review, setReview] = useState<(Review & { version: number }) | null>(null);
+  if (review && !confirm) setReview(null);
   const { first, entries: rows, failed, retry, hasOlder, busy, loadOlder, refresh, refreshing } = useHistory(scope, isGm || expanded);
   const entries = !isGm && refreshing ? undefined : rows;
   const writable = confirm && first?.phase === "running" && first.version === version;

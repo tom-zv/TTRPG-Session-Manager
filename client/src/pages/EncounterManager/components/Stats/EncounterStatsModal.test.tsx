@@ -230,6 +230,12 @@ test("an open GM drawer updates after a committed hit and corrections refresh en
   expect(dialog.getByRole("checkbox", { name: "Unattributed damage only" })).toBeChecked();
   expect(within(dialog.getByRole("table", { name: "Combat events" })).getByText("7 of 7 HP")).toBeInTheDocument();
 
+  snapshot.phase = "ended";
+  broadcast(2, { type: "endCombat", values: {} });
+  await screen.findByText(/Combat has ended/);
+  expect(screen.queryByRole("button", { name: /Add Entity|End combat|Next Turn/, hidden: true })).toBeNull();
+  expect(screen.getByRole("button", { name: "reset", hidden: true })).toBeEnabled();
+
   for (const key of campaignKeys) queryClient.setQueryData(key, "cached");
   await user.selectOptions(dialog.getByRole("combobox", { name: /Source for damage to Goblin/ }), "0");
   await waitFor(() => expect(dialog.getByText("No unattributed damage.")).toBeInTheDocument());
@@ -273,11 +279,18 @@ test("a single-PC player attributes their self-damage even on another turn and g
     }),
   );
   const { queryClient } = renderBoard(player);
+  const notesReads: string[] = [];
+  server.use(http.get("/api/dnd5e/encounters/library/notes/:id", ({ request }) => {
+    notesReads.push(request.url);
+    return json({ revision: 1, text: "private" });
+  }));
   await screen.findByRole("button", { name: "Deal damage to Aria" });
   expect(screen.queryByRole("button", { name: /Acting as:|Stats & Log/ })).not.toBeInTheDocument();
   await user.click(damage("Aria"));
   expect(lastCommand()).toEqual({ type: "damage", values: { targetId: 0, amount: 5, source: { kind: "combatant", instanceId: 0 } } });
   expect(statsReads).toBe(0);
+  await user.click(screen.getByRole("button", { name: "Activity" }));
+  expect(screen.queryByRole("button", { name: "Notes" })).toBeNull();
 
   snapshot = { ...snapshot, phase: "ended" };
   events = [hit, { ...hit, id: 32, isVoided: true }];
@@ -295,4 +308,5 @@ test("a single-PC player attributes their self-damage even on another turn and g
   expect(screen.queryByRole("button", { name: "Stats & Log" })).not.toBeInTheDocument();
   expect(queryClient.getQueryData(ENCOUNTER_KEYS.statsForUser(encounter.id, player.id))).toBeUndefined();
   expect(statsReads).toBe(1);
+  expect(notesReads).toEqual([]);
 });

@@ -203,3 +203,15 @@
   padding-top: 2.5rem;
   overflow-wrap: anywhere;
 }
+
+.notes {
+  display: block;
+  width: 100%;
+  min-height: 6em;
+  margin-bottom: var(--spacing-sm);
+  resize: vertical;
+}
+
+.savedNotes {
+  white-space: pre-wrap;
+}

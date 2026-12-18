@@ -167,3 +167,18 @@ test("collapsed redo follows the latest undo even when the original hit was olde
   await user.click(await button("Confirm redo"));
   expect(confirm.mock.calls).toEqual([[older]]);
 });
+
+test("losing write access retires the open review even if the same version reconnects", async () => {
+  server.use(http.get(url, () => json(page(hit))));
+  const user = userEvent.setup();
+  const confirm = vi.fn(async () => true);
+  const { rerender } = renderWithProviders(<Console {...scope} confirm={confirm} />);
+  await user.click(await button("Undo"));
+  expect(await button("Confirm undo")).toBeEnabled();
+  rerender(<Console {...scope} />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  rerender(<Console {...scope} confirm={confirm} />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await button("Undo")).toBeEnabled();
+  expect(confirm).not.toHaveBeenCalled();
+});

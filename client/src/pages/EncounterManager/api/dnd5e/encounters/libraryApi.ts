@@ -1,5 +1,5 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CompositionDefinition, CompositionDuplicate, CompositionEdit, EncounterComposition } from "shared/DTO/encounterLibrary.js";
+import type { CompositionDefinition, CompositionDuplicate, CompositionEdit, EncounterComposition, EncounterNotes } from "shared/DTO/encounterLibrary.js";
 import type { SaveRosterSelection } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { overlappingWrites } from "src/api/query/overlappingWrites.js";
 import { inCampaign, readFailure, requestJson } from "src/api/request.js";
@@ -82,4 +82,52 @@ export function usePendingComposition(userId: number, campaignId: number) {
     return true;
   }
   return { pending: data, remember };
+}
+
+const beginNotesWrite = overlappingWrites();
+
+function readDraft(key: string): EncounterNotes | null {
+  try {
+    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    if (value && typeof value === "object" && "text" in value && typeof value.text === "string"
+      && "revision" in value && typeof value.revision === "number" && Number.isSafeInteger(value.revision)
+      && value.revision >= 0) return { text: value.text, revision: value.revision };
+  } catch { /* The query cache still covers this visit. */ }
+  return null;
+}
+
+export function useEncounterNotes(userId: number, campaignId: number, encounterId: number) {
+  const client = useQueryClient();
+  const url = inCampaign(base + "/notes/" + encounterId, campaignId);
+  const queryKey = ["encounterNotes", userId, url] as const;
+  const draftKey = ["encounterNotesDraft", userId, campaignId, encounterId] as const;
+  const key = draftKey.join(".");
+  const saved = useQuery({
+    queryKey, queryFn: ({ signal }) => requestJson<EncounterNotes>(url, "Could not read notes.", { signal }),
+    refetchOnMount: "always", retry: false, gcTime: 0,
+  });
+  const { data: draft } = useQuery({
+    queryKey: draftKey, queryFn: skipToken, initialData: () => readDraft(key), gcTime: Infinity,
+  });
+  function edit(next: EncounterNotes | null) {
+    client.setQueryData(draftKey, next);
+    try {
+      if (next) sessionStorage.setItem(key, JSON.stringify(next));
+      else sessionStorage.removeItem(key);
+    } catch { /* Storage may be disabled. */ }
+  }
+  const save = useMutation({
+    onMutate: () => beginNotesWrite(client, encounterId),
+    mutationFn: ({ input, revision }: { input: EncounterNotes; revision: number }) => requestJson<EncounterNotes>(url, "Could not save notes.",
+      { method: "PUT", body: JSON.stringify({ text: input.text, revision }) }),
+    onSuccess: (_result, { input }) => {
+      // A remounted editor may already have a different draft.
+      if (client.getQueryData(draftKey) === input) edit(null);
+    },
+    onSettled: (_result, _error, _input, pending) => {
+      pending?.finish();
+      return client.invalidateQueries({ queryKey });
+    },
+  });
+  return { saved, draft, edit, save };
 }
