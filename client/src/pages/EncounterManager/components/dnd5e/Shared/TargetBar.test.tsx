@@ -423,20 +423,30 @@ test("ending combat closes Add Entity and disarms its shortcut until reset", asy
   expect(picker()).toBeVisible();
 });
 
-test.each(["direct", "rejoin"])("a %s reset retires staged copies even without observing End", async mode => {
+async function stageScout() {
   server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [scout, seren] })));
   const snapshot = fight();
   const user = await board(snapshot);
   await user.keyboard("a");
   const picker = screen.getByRole("dialog", { name: "Add Entity to Encounter" });
   await user.click(await within(picker).findByRole("button", { name: /Scout/ }));
+  return { user, picker, snapshot };
+}
+
+test("a running reconnect keeps the staged copy ready for editing", async () => {
+  const { picker } = await stageScout();
   const quantity = within(picker).getByLabelText("Quantity");
+  act(() => socket().serverDisconnect());
+  await waitFor(() => expect(quantity).toBeDisabled());
+  act(() => socket().serverConnect());
+  await waitFor(() => expect(quantity).toBeEnabled());
+  expect(quantity).toBeVisible();
+  expect(requests()).toHaveLength(0);
+});
+
+test.each(["direct", "rejoin"])("a %s reset retires staged copies even without observing End", async mode => {
+  const { user, picker, snapshot } = await stageScout();
   if (mode === "rejoin") {
-    act(() => socket().serverDisconnect());
-    await waitFor(() => expect(quantity).toBeDisabled());
-    act(() => socket().serverConnect());
-    await waitFor(() => expect(quantity).toBeEnabled());
-    expect(quantity).toBeVisible();
     act(() => socket().serverDisconnect());
     snapshot.phase = "setup";
     snapshot.version += 2;
