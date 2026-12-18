@@ -90,9 +90,9 @@ export function projectEffects(state: EffectsState, instanceId: number, tracking
   }
   if (state.fallenProne.includes(instanceId)) add("prone", "fall");
   for (const app of state.applications) {
-    if (app.source === instanceId && concentrates(app)) isConcentrating = true;
+    if (app.source === instanceId && app.recipients.some(r => !r.dormant && linked(app, r))) isConcentrating = true;
     for (const recipient of app.recipients) {
-      if (recipient.instanceId !== instanceId) continue;
+      if (recipient.dormant || recipient.instanceId !== instanceId) continue;
       const snapshot = recipientEffect(app, recipient);
       const clock = recipient.clock === undefined ? app.clock : recipient.clock;
       const cause = { applicationId: app.id, recipientId: recipient.id };
@@ -138,18 +138,27 @@ function prune(state: EffectsState) {
 
 /** Evaluate the transition once before cascading concentration loss. No retrospective legacy triggers. */
 function transitions(before: EffectsState, draft: EffectsState, board: RosterState, tracking: Tracking,
-  activated: ReadonlySet<number> = new Set()) {
+  starting = false) {
   if (board.phase === "running") {
+    const active = new Set(board.entityStates.filter(row => !row.inReserve && !row.inGrave).map(row => row.instanceId));
+    // Setup previews include applications. Only legacy and sheet facts were already in force.
+    const prior = starting ? { ...before, applications: [] } : before;
+    for (const app of draft.applications) {
+      const ready = typeof app.source !== "number" || active.has(app.source);
+      for (const recipient of app.recipients) {
+        if (!starting && !recipient.dormant) continue;
+        if (ready && active.has(recipient.instanceId)) delete recipient.dormant;
+        else recipient.dormant = true;
+      }
+    }
     const lost = [];
-    for (const row of board.entityStates) {
-      if (row.inReserve || row.inGrave) continue;
-      const id = row.instanceId;
-      const old = projectEffects(before, id, tracking);
+    for (const id of active) {
+      const old = projectEffects(prior, id, tracking);
       const next = projectEffects(draft, id, tracking);
-      if (tracking.implied !== false && (!old.badges.has("unconscious") || activated.has(id)) && next.badges.has("unconscious")
+      if (tracking.implied !== false && !old.badges.has("unconscious") && next.badges.has("unconscious")
         && !draft.fallenProne.includes(id)) draft.fallenProne.push(id);
       if (tracking.concentrationLoss !== false && next.isConcentrating && next.badges.has("incapacitated")
-        && (!old.badges.has("incapacitated") || !old.isConcentrating || activated.has(id))) lost.push(id);
+        && (!old.badges.has("incapacitated") || !old.isConcentrating)) lost.push(id);
     }
     for (const id of lost) endConcentration(draft, id);
   }
@@ -192,7 +201,8 @@ function recipientClock(app: EffectApplication, recipient: EffectRecipient, boar
   return duration.kind === "manual" || !!recipient.clock;
 }
 
-function concentrationChoice(state: EffectsState, app: EffectApplication, choice?: ConcentrationChoice) {
+function concentrationChoice(state: EffectsState, app: EffectApplication,
+  available: (id: number) => boolean, choice?: ConcentrationChoice) {
   if (choice === "cancel") return false;
   if (choice === "without") {
     app.snapshot.concentration = false;
@@ -200,7 +210,7 @@ function concentrationChoice(state: EffectsState, app: EffectApplication, choice
   }
   if (!concentrates(app)) return true;
   const source = app.source;
-  if (typeof source !== "number") return false;
+  if (typeof source !== "number" || !available(source)) return false;
   const conflict = state.manualConcentration.includes(source)
     || state.applications.some(other => other.id !== app.id && other.source === source && concentrates(other));
   if (!conflict) return true;
@@ -229,7 +239,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
         overrides: structuredClone(target.overrides ?? {}) })),
     };
     if (!configureClocks(app, board, true, context)) return null;
-    if (!concentrationChoice(draft, app, change.concentration)) return null;
+    if (!concentrationChoice(draft, app, available, change.concentration)) return null;
     draft.applications.push(app);
   } else if (change.type === "endConcentration") {
     if (!projectEffects(state, change.instanceId).isConcentrating) return null;
@@ -254,7 +264,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
         app.source = change.source;
       }
       if (!configureClocks(app, board, !!(change.refresh || change.overrides?.duration))) return null;
-      if (!concentrationChoice(draft, app, change.concentration)) return null;
+      if (!concentrationChoice(draft, app, available, change.concentration)) return null;
     } else if (change.type === "remove" && change.recipientId === undefined) {
       app.recipients = [];
     } else {
@@ -272,7 +282,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
         if (r.overrides.saves) r.overrides.saves = fixedSaves(effect.saves);
         if (change.type === "recipient" && (change.refresh || change.overrides.duration)
           && !recipientClock(app, r, board)) return null;
-        if (!concentrationChoice(draft, app)) return null;
+        if (!concentrationChoice(draft, app, available)) return null;
       }
     }
   }
@@ -285,17 +295,15 @@ export function reconcileEffects(state: EffectsState, before: RosterState, after
   tracking: Tracking = {}): EffectsState {
   if (after.phase !== "running") return state;
   const draft = structuredClone(state);
-  const activated = new Set<number>();
   const active = new Set<number>();
   for (const row of after.entityStates) {
     const id = row.instanceId;
     const previous = before.entityStates.find(m => m.instanceId === id);
     if (row.inGrave || row.inReserve) {
-      if (previous && !previous.inGrave && !previous.inReserve) endConcentration(draft, id);
+      if (before.phase === "running" && previous && !previous.inGrave && !previous.inReserve) endConcentration(draft, id);
       continue;
     }
     active.add(id);
-    if (before.phase === "setup" || previous?.inReserve) activated.add(id);
   }
   const members = new Set(after.entityStates.map(m => m.instanceId));
   draft.pending = draft.pending.filter(p => active.has(p.instanceId));
@@ -309,7 +317,7 @@ export function reconcileEffects(state: EffectsState, before: RosterState, after
       app.revision++;
     }
   }
-  return transitions(state, draft, after, tracking, activated);
+  return transitions(state, draft, after, tracking, before.phase === "setup");
 }
 
 /** Spend one accepted boundary. Split a shared clock only when a parked recipient would
@@ -320,11 +328,11 @@ export function expireEffects(state: EffectsState, event: TurnBoundary): Effects
   for (const app of draft.applications) {
     if (typeof app.source === "number" && parked.has(app.source)) continue;
     const shared = app.clock;
-    const running = app.recipients.some(r => r.clock === undefined && !parked.has(r.instanceId));
+    const running = app.recipients.some(r => !r.dormant && r.clock === undefined && !parked.has(r.instanceId));
     const next = shared && running ? tickClock(shared, event) : shared;
     let changed = false;
     app.recipients = app.recipients.filter(r => {
-      if (parked.has(r.instanceId)) {
+      if (r.dormant || parked.has(r.instanceId)) {
         if (shared && next !== shared && r.clock === undefined) r.clock = shared;
         return true;
       }

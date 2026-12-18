@@ -7,6 +7,8 @@ export type ApplicationSource = number | "manual" | "environment";
 export interface EffectRecipient {
   readonly id: number;
   instanceId: number;
+  /** At Start, wait for both participants to enter play. Parking a live effect only freezes it. */
+  dormant?: true;
   /** Explicit edits only, with dynamic DCs frozen at the time of the edit. */
   overrides: EffectOverrides;
   /** Absent inherits the shared clock. Null explicitly selects manual duration. */

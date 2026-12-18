@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import type { PcCondition } from "shared/DTO/pcSheets/types.js";
 import { state } from "../testSupport.js";
-import { changeEffects, expireEffects, projectEffects } from "./applications.js";
+import { changeEffects, expireEffects, projectEffects, reconcileEffects } from "./applications.js";
 import { normalizeEffects, seedEffectCarry } from "./legacyConditions.js";
-import { normalizeRoster } from "./roster.js";
+import { applyRosterChange, normalizeRoster } from "./roster.js";
 import { scheduledBoundaries } from "./timing.js";
 
 test("a sheet reseed preserves temporary blindness and a custom lasting tag without duplicating the projection on reload", () => {
@@ -49,4 +49,31 @@ test("only sound legacy timing counts down, without assigning an owner or firing
   expect(projection.effects).toEqual([]);
   expect(projection.badges.has("prone")).toBe(false);
   expect(advanced.pending).toEqual([]);
+});
+
+test("deploying a legacy unconscious actor does not cause a new fall", () => {
+  const running = normalizeRoster(state(2));
+  running.entityStates[0].conditions = [{ name: "Unconscious", duration: null, startedOnRound: null }];
+  const parked = applyRosterChange(running, { type: "park", memberIds: [0] })!;
+  const effects = reconcileEffects(normalizeEffects(running), running, parked);
+  const deployed = applyRosterChange(parked, { type: "deploy", memberIds: [0], timing: "actNext", hidden: false })!;
+  const restored = reconcileEffects(effects, parked, deployed);
+  expect([...projectEffects(restored, 0).badges.keys()]).toEqual(["unconscious"]);
+});
+
+test("Start activates staged Sleep without replaying legacy or sheet conditions", () => {
+  const setup = normalizeRoster(state(3, { phase: "setup", currentRound: 0 }));
+  setup.entityStates[0].conditions = [{ name: "Incapacitated", duration: null, startedOnRound: null }];
+  setup.entityStates[0].isConcentrating = true;
+  setup.entityStates[2].isConcentrating = true;
+  const staged = changeEffects(normalizeEffects(setup), setup, {
+    type: "apply", source: "environment", targets: [{ instanceId: 2 }],
+    preset: { name: "Sleep", conditions: [{ name: "unconscious" }] },
+  })!;
+  const seeded = seedEffectCarry(staged, 1, [{ id: "old" as PcCondition["id"], name: "Unconscious" }]);
+  const active = reconcileEffects(seeded, setup, normalizeRoster(state(3)));
+  expect(projectEffects(active, 0).isConcentrating).toBe(true);
+  expect(projectEffects(active, 1).badges.has("prone")).toBe(false);
+  expect(projectEffects(active, 2).badges.has("prone")).toBe(true);
+  expect(projectEffects(active, 2).isConcentrating).toBe(false);
 });

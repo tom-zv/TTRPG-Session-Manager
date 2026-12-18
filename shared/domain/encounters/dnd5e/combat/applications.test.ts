@@ -188,3 +188,41 @@ test("parking the current target freezes its end clock and dismissal removes onl
   expect(finished.pending).toEqual([]);
   expect(projectEffects(finished, 0).effects[0].remaining).toBe(1);
 });
+
+test("neither an application nor a recipient edit can start concentration for an absent caster", () => {
+  const applied = changeEffects(empty, board, { ...cast, preset: { name: "Ward" } })!;
+  const app = applied.applications[0];
+  const edit = { applicationId: app.id, revision: app.revision, overrides: { concentration: true } };
+  for (const absent of [
+    applyRosterChange(board, { type: "park", memberIds: [0] })!,
+    applyRosterChange(board, { type: "bury", instanceId: 0 })!,
+  ]) {
+    const effects = reconcileEffects(applied, board, absent);
+    expect(changeEffects(effects, absent, { type: "edit", ...edit })).toBeNull();
+    expect(changeEffects(effects, absent, { type: "recipient", ...edit, recipientId: app.recipients[0].id })).toBeNull();
+    const reassigned = changeEffects(effects, absent, { type: "edit", ...edit, source: 2 })!;
+    expect(projectEffects(reassigned, 2).isConcentrating).toBe(true);
+    const restored = reconcileEffects(effects, absent, board);
+    expect(projectEffects(restored, 0).isConcentrating).toBe(false);
+    expect(projectEffects(restored, 1).effects[0].snapshot.name).toBe("Ward");
+  }
+});
+
+test("a reserve caster's staged Sleep waits for deployment before affecting an active target", () => {
+  const setup = applyRosterChange(normalizeRoster(state(3, { phase: "setup", currentRound: 0 })),
+    { type: "park", memberIds: [0] })!;
+  const running = applyRosterChange(normalizeRoster(state(3)), { type: "park", memberIds: [0] })!;
+  const staged = changeEffects(normalizeEffects(setup), setup, {
+    ...cast, targets: [target], preset: { name: "Sleep", concentration: true, conditions: [{ name: "unconscious" }] },
+  })!;
+  const started = reconcileEffects(staged, setup, running);
+  expect(projectEffects(started, 0).isConcentrating).toBe(false);
+  expect(projectEffects(started, 1).badges.size).toBe(0);
+  const reloaded = normalizeEffects(JSON.parse(JSON.stringify({ ...running, effects: started })));
+  const deployed = applyRosterChange(running, { type: "deploy", memberIds: [0], hidden: true, timing: "actNext" })!;
+  const active = reconcileEffects(reloaded, running, deployed);
+  expect(projectEffects(active, 0).isConcentrating).toBe(true);
+  expect(new Set(projectEffects(active, 1).badges.keys())).toEqual(new Set(["prone", "unconscious", "incapacitated"]));
+  const ended = reconcileEffects(active, deployed, running);
+  expect([...projectEffects(ended, 1).badges.keys()]).toEqual(["prone"]);
+});
