@@ -151,3 +151,18 @@ test("An accepted advance replays as an empty nextTurn, but missing or spent gra
   expect(currentSlot(grouped)?.id).toBe(token.slotId);
   expect(advanceTurn(grouped, "run", token)).toBeNull();
 });
+
+test("A new member inherits a spent group's turn even after the group moves below the cursor", () => {
+  let board = encounter(18, 10, 7);
+  board = applyRosterChange(board, { type: "group", memberIds: [0], rollerId: 0, name: "Scouts" })!;
+  board = next(board);
+  board = applyRosterChange(board, { type: "initiative", instanceId: 0, initiative: 8 })!;
+  DnD5eEventProcessor.applyEvent(board, { type: "rosterChange", values: {
+    type: "add", member: entity({ initiative: 0 }), name: "Scout", partyMember: false, groupId: 1,
+  } });
+  expect(scheduledSuccessor(board)?.initiative).toBe(7);
+  board = next(normalizeRoster(board));
+  expect([board.currentRound, currentSlot(board)?.initiative]).toEqual([1, 7]);
+  board = next(next(board));
+  expect([board.currentRound, currentSlot(board)?.memberIds]).toEqual([2, [0, 3]]);
+});

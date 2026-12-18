@@ -300,7 +300,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     if (event.type === "rosterChange") {
       const change = event.values;
       if (change.type === "edit") return observe(find(change.instanceId));
-      if (change.type === "add") return;
+      if (change.type === "add" && change.groupId === undefined) return;
       if ("groupId" in change) groupId = change.groupId;
       if ("instanceId" in change) ids.add(change.instanceId);
       if ("memberIds" in change) for (const id of change.memberIds ?? []) ids.add(id);

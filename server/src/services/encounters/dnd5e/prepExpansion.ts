@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { rollPrepHp, rollPrepInitiative } from "shared/domain/encounters/dnd5e/combat/prep.js";
+import { rollNpcInitiative, rollPrepHp, rollPrepInitiative } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { PrepCommand, PrepPick, ResolvedRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -91,12 +91,6 @@ export async function expandPrep(
     }
   }
 
-  function initiative(instanceId: number, choice: number | "missing" | "reroll") {
-    const total = typeof choice === "number" ? choice : rollPrepInitiative(draft, instanceId, templates, choice, rollDie);
-    if (total === null) throw new Error("Enter initiative manually or choose an available NPC roller");
-    apply({ type: "initiative", instanceId, initiative: total });
-  }
-
   const seen = new Set<number>();
   for (const { instanceId, roll } of rolls) {
     const target = draft.entityStates.find(member => member.instanceId === instanceId);
@@ -110,53 +104,69 @@ export async function expandPrep(
         templates.get(member.templateId)?.role === "pc");
       if (hasPc) continue;
     }
-    initiative(instanceId, roll);
+    const total = rollPrepInitiative(draft, instanceId, templates, roll, rollDie);
+    if (total === null) throw new Error("Enter initiative manually or choose an available NPC roller");
+    apply({ type: "initiative", instanceId, initiative: total });
   }
 
-  // Allocate every copy before resolving mixed groups. A pick can refer only to a
-  // preceding new group or to a group already present on the opening board.
-  const picks: { pick: PrepPick; memberIds: number[] }[] = [];
+  // Plan copies in allocation order. A nominated roller may be in a later pick.
+  // Resolve totals before the first add so zero never acts as a provisional slot.
+  const copies: { pick: PrepPick; member: ReturnType<typeof makeEntityStateful>; entered: boolean }[] = [];
+  const picks: { pick: PrepPick; members: typeof copies }[] = [];
   for (const pick of additions) {
-    const { templateId, group, affiliation, privateLabel } = pick;
+    const { templateId, group } = pick;
     const template = templates.get(templateId);
     if (!template) throw new Error("Unavailable roster template");
     if (template.role === "pc" && pick.hp !== undefined && pick.hp !== "average") throw new Error("PCs use carried HP");
     if (group && group.kind !== "new" && pick.initiative !== undefined) throw new Error("Joining copies inherit initiative");
-    const memberIds: number[] = [];
     if (group?.kind === "existing" && !draft.roster.groups.some(entry => entry.id === group.groupId)) {
       throw new Error("Unavailable group");
     }
     if (group?.kind === "same" && picks[group.pickIndex]?.pick.group?.kind !== "new") throw new Error("Unavailable group");
+    const members: typeof copies = [];
     for (let i = 0; i < (pick.quantity ?? 1); i++) {
       const hp = pick.hp === "roll" ? rollPrepHp(template, rollDie) : typeof pick.hp === "number" ? pick.hp : template.hp;
       if (hp === null) throw new Error("Unsupported HP formula. Choose average or enter HP manually");
-      const instanceId = draft.nextInstanceId;
+      const instanceId = draft.nextInstanceId + copies.length;
       const member = makeEntityStateful(templateId, instanceId, hp, pick.displayName?.trim(), pick.hidden);
-      apply({ type: "add", member, name: template.name, partyMember: template.partyMember, inReserve: pick.inReserve });
-      if (affiliation || privateLabel) apply({ type: "edit", instanceId, affiliation, privateLabel });
-      memberIds.push(instanceId);
+      const copy = { pick, member, entered: false };
+      members.push(copy);
+      copies.push(copy);
     }
-    if (group?.kind === "same") picks[group.pickIndex].memberIds.push(...memberIds);
-    picks.push({ pick, memberIds });
+    if (group?.kind === "same") picks[group.pickIndex].members.push(...members);
+    picks.push({ pick, members });
   }
-  for (const { pick, memberIds } of picks) {
-    const { group } = pick;
-    if (group?.kind === "same") continue;
-    if (group?.kind === "existing") {
-      apply({ type: "join", groupId: group.groupId, memberIds });
-      continue;
-    }
+
+  const groups: Extract<ResolvedRosterChange, { type: "group" }>[] = [];
+  for (const { pick, members } of picks) {
+    const { group, initiative } = pick;
+    if (group && group.kind !== "new") continue;
+    const roller = group && members[group.rollerIndex ?? 0];
     if (group) {
-      const rollerId = memberIds[group.rollerIndex ?? 0];
-      if (rollerId === undefined) throw new Error("Choose a rolling member of this group");
-      apply({ type: "group", name: group.name, memberIds, rollerId });
+      if (!roller) throw new Error("Choose a rolling member of this group");
+      groups.push({ type: "group", name: group.name, memberIds: members.map(copy => copy.member.instanceId),
+        rollerId: roller.member.instanceId });
     }
-    if (pick.initiative !== undefined) {
-      for (const id of group ? [memberIds[0]] : memberIds) {
-        initiative(id, pick.initiative === "roll" ? "reroll" : pick.initiative);
+    if (initiative === undefined) continue;
+    for (const slot of group ? [members] : members.map(copy => [copy])) {
+      const total = initiative === "roll"
+        ? rollNpcInitiative(templates.get((roller ?? slot[0]).member.templateId), rollDie) : initiative;
+      if (total === null) throw new Error("Enter initiative manually or choose an available NPC roller");
+      for (const copy of slot) {
+        copy.member.initiative = total;
+        copy.entered = true;
       }
     }
   }
+
+  for (const { pick, member, entered } of copies) {
+    const { group, affiliation, privateLabel, inReserve } = pick;
+    const { name, partyMember } = templates.get(pick.templateId)!;
+    apply({ type: "add", member, name, partyMember, inReserve, initiativeEntered: entered,
+      groupId: group?.kind === "existing" ? group.groupId : undefined });
+    if (affiliation || privateLabel) apply({ type: "edit", instanceId: member.instanceId, affiliation, privateLabel });
+  }
+  for (const group of groups) apply(group);
   if (!events.length) throw new Error("No missing NPC initiative");
   return events;
 }

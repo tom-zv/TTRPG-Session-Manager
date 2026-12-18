@@ -47,7 +47,13 @@ export function rollPrepInitiative(
       if (!role || role === "pc") return null;
     }
   }
-  const template = templates.get(roller.templateId);
+  return rollNpcInitiative(templates.get(roller.templateId), rollDie);
+}
+
+export function rollNpcInitiative(
+  template: Pick<EncounterPrepTemplate, "role" | "dexterity"> | undefined,
+  rollDie: RollDie,
+): number | null {
   if (!template || template.role === "pc" || template.dexterity === null) return null;
   return die(20, rollDie) + Math.floor((template.dexterity - 10) / 2);
 }

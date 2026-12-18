@@ -148,6 +148,10 @@ test("A failed pick discards its PC claim, and release prevents restoring a park
   await refuse(gm, add);
   await asToken(http.put(`/api/campaigns/${campaign.id}/party/${pc}`), host.token).expect(200);
   await refuse(gm, add, roster({ type: "add", templateId: guard, hp: "roll" }));
+  // This mixed reserve group fails after the active PC has already been seeded.
+  await refuse(gm, add,
+    roster({ type: "add", templateId: guard, inReserve: true, group: { kind: "new", name: "Staged" } }),
+    roster({ type: "add", templateId: guard, group: { kind: "same", pickIndex: 1 } }));
   expect(await binding()).toBeNull();
   expect(await stored()).toEqual(before);
   expect(await journal()).toHaveLength(1);
@@ -294,4 +298,77 @@ test("Ordered deployments activate staged Sleep once, preserve old Unconscious a
   await gm.send(removeEntity(1));
   await peer.waitForVersion(gm.state.version);
   expect(peer.state).toEqual(await stored());
+});
+
+test.each([
+  { acting: 10, waiting: 7, initiative: 18, quantity: 1 },
+  { acting: 2, waiting: 1, initiative: "roll", quantity: 2 },
+] as const)("A fresh $initiative slot above $acting waits through replay and correction", async ({
+  acting, waiting, initiative, quantity,
+}) => {
+  const { gm, player, guard, archer, prep, start, stored, correct, advance } = await table();
+  await prep.add(gm.state.version, [{ templateId: guard, initiative: acting }, { templateId: guard, initiative: waiting }]);
+  await start();
+  const peer = await player();
+  // Even a natural 1 plus the archer's Dexterity modifier beats 2.
+  await prep.add(gm.state.version, [{ templateId: archer, initiative, quantity,
+    group: quantity > 1 ? { kind: "new", name: "Archers" } : undefined }]);
+  const added = await stored();
+  const total = added.entityStates[2].initiative;
+  expect(total).toBeGreaterThan(acting);
+  expect(scheduledSuccessor(added)?.initiative).toBe(waiting);
+  await peer.waitForVersion(added.version);
+  expect(peer.state).toEqual(added);
+  await correct(added.version);
+  expect((await stored()).entityStates).toHaveLength(2);
+  await correct(added.version);
+  const restored = await stored();
+  expect(restored.roster).toEqual(added.roster);
+  expect(restored.entityStates).toEqual(added.entityStates);
+  await advance();
+  expect(currentSlot(await stored())?.initiative).toBe(waiting);
+  await advance();
+  const wrapped = await stored();
+  expect([wrapped.currentRound, currentSlot(wrapped)?.initiative]).toEqual([2, total]);
+  await peer.waitForVersion(wrapped.version);
+  expect(peer.state).toEqual(wrapped);
+});
+
+test("Joining the next group preserves its insertion once and joining it after it acts grants no extra turn", async () => {
+  const { gm, player, guard, archer, prep, roster, start, stored, correct, advance, refuse } = await table();
+  await prep.add(gm.state.version, [
+    { templateId: guard, initiative: -1 }, { templateId: guard, initiative: -3 },
+    { templateId: archer, initiative: 18, inReserve: true, group: { kind: "new", name: "Archers" } },
+  ]);
+  await start();
+  const peer = await player();
+  await gm.send(roster(deploy([2], "actNext")));
+  const opening = await stored();
+  const forged = { type: "add", templateId: guard, groupId: 1 } as const;
+  await refuse(gm, roster(forged));
+  expect(await stored()).toEqual(opening);
+  const group = { kind: "existing", groupId: opening.roster.groups[0].id } as const;
+  await prep.add(gm.state.version, [{ templateId: guard, group }, { templateId: guard, initiative: -2 }]);
+  const joined = await stored();
+  expect(scheduledSuccessor(joined)?.memberIds).toEqual([2, 3]);
+  await peer.waitForVersion(joined.version);
+  expect(peer.state).toEqual(joined);
+  await correct(joined.version);
+  expect((await stored()).roster.schedule).toEqual(opening.roster.schedule);
+  await correct(joined.version);
+  peer.socket.disconnect();
+  await peer.reconnect();
+  expect(peer.state).toEqual(await stored());
+  expect(rosterState(peer.state).roster).toEqual(joined.roster);
+  await advance();
+  expect(currentSlot(await stored())?.memberIds).toEqual([2, 3]);
+  await advance();
+  expect(currentSlot(await stored())?.initiative).toBe(-2);
+  await gm.send(roster({ type: "initiative", instanceId: 2, initiative: -2.5 }));
+  await prep.add(gm.state.version, [{ templateId: guard, group }]);
+  await advance();
+  const tail = await stored();
+  expect([tail.currentRound, currentSlot(tail)?.initiative]).toEqual([1, -3]);
+  await peer.waitForVersion(tail.version);
+  expect(peer.state).toEqual(tail);
 });

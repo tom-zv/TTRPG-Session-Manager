@@ -30,4 +30,10 @@ export type RosterRequest =
   | PrepCommand
   | Extract<RosterChange, { type: "edit" | "initiative" | "group" | "join" | "split" | "editGroup" | "order" | "park" | "deploy" }>;
 
-export type ResolvedRosterChange = Exclude<RosterChange, { type: "remove" | "bury" | "restore" }>;
+/** A fresh copy may enter an existing group directly. Only resolved events
+ * carry this destination, never an ordinary add request. */
+export type RosterEdit =
+  | (Extract<RosterChange, { type: "add" }> & { groupId?: number })
+  | Exclude<RosterChange, { type: "add" }>;
+
+export type ResolvedRosterChange = Exclude<RosterEdit, { type: "remove" | "bury" | "restore" }>;
