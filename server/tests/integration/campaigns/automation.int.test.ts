@@ -57,7 +57,8 @@ test("concurrent feedback and GM writes merge only the submitted leaves", async 
     patch({ feedback: { sound: false, keepAwake: true } }),
     patch({ encounterDefaults: { dnd5e: { automation: { zeroHpTransfer: "manual" } } } }),
   ]);
-  await asToken(http.get(preferences), gm.token).expect(200, { preferences: {
+  const saved = await asToken(http.get(preferences), gm.token).expect(200);
+  expect(saved.body).toEqual({ preferences: {
     feedback: { sound: false, vibration: true, keepAwake: true },
     encounterDefaults: { dnd5e: { ...defaults.dnd5e, automation: { zeroHpTransfer: "manual" } } },
   } });
@@ -85,7 +86,8 @@ test("campaign defaults require a GM, an active campaign and a valid patch bound
   await asToken(http.get(path(id)), gm.token).expect(404);
   await asToken(http.patch(path(id)), gm.token).send(edit).expect(409);
   await asToken(http.post(`/api/campaigns/${id}/restore`), gm.token).expect(200);
-  await asToken(http.get(path(id)), gm.token).expect(200, initial(id));
+  const restored = await asToken(http.get(path(id)), gm.token).expect(200);
+  expect(restored.body).toEqual(initial(id));
 });
 
 test("one GM wins the first save, a stale edit cannot overwrite it, and the next revision preserves siblings", async () => {
@@ -138,13 +140,15 @@ test("changing campaign automation keeps an existing hit and replays its origina
   expect(await snapshots.getSnapshot(id)).toEqual(hit);
   const fresh = await join();
   expect(fresh.state).toEqual(hit);
-  for (const kind of ["undo", "redo"]) {
+  async function correct(kind: "undo" | "redo") {
     const correction = (await history()).entries.find(entry => entry.version === hit.version)?.correction;
     if (!correction?.ok) throw new Error(`Unavailable ${kind}`);
     expect(correction.preview.kind).toBe(kind);
     await fresh.send({ type: "history", values: correction.preview });
-    if (kind === "undo") expect(fresh.state.effects?.pending).toEqual([]);
   }
+  await correct("undo");
+  expect(fresh.state.effects?.pending).toEqual([]);
+  await correct("redo");
   expect(fresh.state.effects).toEqual(hit.effects);
   expect(await snapshots.getSnapshot(id)).toEqual(fresh.state);
 });
