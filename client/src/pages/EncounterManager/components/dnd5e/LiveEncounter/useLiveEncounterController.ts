@@ -154,7 +154,10 @@ export function useLiveEncounterController({
       if (!slot) return;
       const members = slot.memberIds.flatMap(memberId => visible.get(memberId) ?? []);
       const group = isGm && board.roster.groups.find(candidate => `group:${candidate.id}` === slot.id);
-      const label = group ? group.name : members.map(memberName).join(", ") || "Hidden combatant";
+      const names = members.map(memberName).join(", ") || "Hidden combatant";
+      // Partial deployments keep the original group name on both slots.
+      const duplicate = group && board.roster.groups.some(other => other.id !== group.id && other.name === group.name);
+      const label = duplicate ? `${group.name} · ${names}` : group ? group.name : names;
       return { slot, members, label };
     };
     return { active: describe(board.initiativeOrder[board.currentTurn]), next: describe(nextActorId(board)) };
