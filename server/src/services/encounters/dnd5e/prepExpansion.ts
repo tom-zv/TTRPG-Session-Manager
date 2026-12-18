@@ -7,6 +7,8 @@ import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTy
 import { rollNpcInitiative, rollPrepHp, rollPrepInitiative } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { PrepCommand, PrepPick, ResolvedRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
+import { triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/modules/global.js";
@@ -249,6 +251,10 @@ export async function expandComposition(db: SqlExecutor, state: DnD5eEncounterSt
   const added = draft.entityStates.slice(state.entityStates.length);
   const keys = new Map(data.members.map(({ key }, index) => [key, added[index].instanceId]));
   const before = normalizeEffects(draft);
-  const after = await startingEffects(db, user, draft, keys, data.effects, before);
+  let after = await startingEffects(db, user, draft, keys, data.effects, before);
+  // Only the finished slot can start a turn, after all groups, PC seeds and effects are in place.
+  for (const boundary of scheduledBoundaries(rosterState(state), { type: "roster", after: draft })) {
+    after = triggerBoundary(after, boundary, draft);
+  }
   return { events, effects: { before, after } };
 }

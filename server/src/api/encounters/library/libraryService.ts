@@ -264,8 +264,11 @@ async function saveSelection(db: PoolConnection, user: User, campaignId: number 
       if (!template) throw missing();
       const { templateId, templateName, role } = template;
       const { displayName, displayNameSource, hidden, inReserve, affiliation, privateLabel } = member;
+      // Match player numbering on legacy boards that predate name provenance.
+      const automatic = displayNameSource === "automatic" ||
+        (displayNameSource === undefined && displayName === `${templateName} ${member.copyNumber}`);
       members.push({ key: keys.get(id)!, templateId, templateName, role, groupKey, hidden, inReserve, affiliation,
-        privateLabel, displayName: displayNameSource === "automatic" ? undefined : displayName,
+        privateLabel, displayName: automatic ? undefined : displayName,
         initiative: !group && includeInitiative && member.initiativeEntered ? member.initiative : undefined });
     }
   }

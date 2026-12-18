@@ -5,14 +5,14 @@ import { localEffectCandidate, type LibraryEffect } from "shared/DTO/effects/lib
 import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { RosterRequest, SaveRosterSelection } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
-import { scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { currentSlot, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { insertComposition } from "src/api/encounters/library/libraryModel.js";
 import { readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool } from "src/db.js";
 import { PrepActions } from "../../../../client/src/pages/EncounterManager/services/dnd5e/Actions/PrepActions.js";
-import { damage, removeEntity } from "../../fixtures/encounters.js";
+import { damage, encounterEntity, encounterState, removeEntity } from "../../fixtures/encounters.js";
 import { createCompendium } from "../../support/compendium.js";
 import { createCampaign } from "../../support/factories.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
@@ -175,6 +175,92 @@ test("A versioned selection saves only authored setup, and a renamed template le
   expect(restored.effects!.applications).toMatchObject([{ source: 1, recipients: [{ instanceId: 0 }] }]);
   const list = (await send("get", `/encounters/summaries?campaignId=${campaign.id}`).expect(200)).body;
   expect(list.encounters).toHaveLength(2);
+});
+
+test("Reusing a legacy selection renumbers hidden and visible copies but keeps explicit numbered names", async () => {
+  const { scout: { templateId }, create, join, save } = await table();
+  const id = await create();
+  await snapshots.saveSnapshot(id, encounterState([
+    encounterEntity(0, { templateId, displayName: "Scout 1", hidden: true }),
+    encounterEntity(1, { templateId, displayName: "Scout 2" }),
+    encounterEntity(2, { templateId, displayName: "Scout 3", displayNameSource: "explicit" }),
+  ], { id, phase: "setup" }));
+  const saved = await save({ kind: "squad", name: "Scouts", selection: {
+    encounterId: id, expectedVersion: 0,
+    members: [{ key: "a", instanceId: 0 }, { key: "b", instanceId: 1 }, { key: "c", instanceId: 2 }],
+  } });
+  expect(saved.members.map(member => member.displayName)).toEqual([undefined, undefined, "Scout 3"]);
+  const host = await join(await create());
+  expect(await host.prep.applyComposition(0, saved)).toBe(true);
+  expect(await host.prep.applyComposition(1, saved)).toBe(true);
+  const copies = (await host.stored()).entityStates;
+  expect(copies.filter(member => !member.hidden).map(member => [member.displayName, member.displayNameSource]))
+    .toEqual([["Scout 2", "automatic"], ["Scout 3", "explicit"], ["Scout 5", "automatic"], ["Scout 3", "explicit"]]);
+});
+
+const alarm: StartingEffect = { type: "manual", name: "Alarm", source: "environment", targets: [{ key: "a" }],
+  overrides: {
+    duration: { kind: "nextTurn", anchor: "target", boundary: "end" },
+    saves: [{ anchor: "target", boundary: "start", ability: "wis", dc: { kind: "fixed", value: 12 },
+      onSuccess: "endRecipient", onFailure: "continue" }],
+  } };
+
+test("The first reinforcement starts its turn once through replay and correction, and later arrivals wait", async () => {
+  const { scout, squad, create, join, save, player } = await table();
+  const saved = await save({ ...squad, effects: [alarm] });
+  const host = await join(await create());
+  await host.prep.add(0, [{ templateId: scout.templateId }]);
+  await host.start();
+  await host.send(roster(2, { type: "park", memberIds: [0] }));
+  const peer = await join(host.id, player.token);
+  expect(currentSlot(await host.stored())).toBeUndefined();
+  expect(await host.prep.applyComposition(3, saved)).toBe(true);
+  const first = await host.stored();
+  expect(currentSlot(first)?.memberIds).toEqual([1]);
+  const effects = first.effects!;
+  expect(effects.pending).toMatchObject([{ instanceId: 1, status: "due", save: { ability: "wis", dc: 12 } }]);
+  expect(effects.nextId).toBeGreaterThan(effects.pending[0].id);
+  expect(effects.applications[0].recipients[0].clock).toMatchObject({ waitingForStart: false, remaining: 1 });
+  await peer.waitForVersion(4);
+  expect(peer.state).toEqual(first);
+  peer.socket.disconnect();
+  await peer.reconnect();
+  expect(peer.state).toEqual(first);
+  await host.correct(4);
+  const undone = await host.stored();
+  expect(currentSlot(undone)).toBeUndefined();
+  expect(undone.effects).toMatchObject({ pending: [], applications: [], nextId: effects.nextId });
+  await host.correct(4);
+  expect((await host.stored()).effects).toEqual(effects);
+  expect(await host.prep.applyComposition(6, saved)).toBe(true);
+  const second = await host.stored();
+  expect(currentSlot(second)?.memberIds).toEqual([1]);
+  expect(second.effects!.pending).toEqual(effects.pending);
+  expect(second.effects!.applications[1].recipients[0].clock).toMatchObject({ waitingForStart: true });
+  await peer.waitForVersion(7);
+  expect(peer.applied).toEqual([4, 5, 6, 7]);
+  expect(peer.state).toEqual(second);
+});
+
+test("A shared incoming turn triggers both members together after the PC seed and group placement", async () => {
+  const { scout, member, squad, create, join, save } = await table();
+  const pc = await member("b", "Elara", "pc");
+  const saved = await save({ ...squad, members: [{ ...scout, groupKey: "g" }, { ...pc, groupKey: "g" }],
+    groups: [{ key: "g", name: "Team", rollerKey: "a" }],
+    effects: [{ ...alarm, targets: [{ key: "a" }, { key: "b" }] }] });
+  const host = await join(await create());
+  await host.prep.add(0, [{ templateId: scout.templateId }]);
+  await host.start();
+  await host.send(roster(2, { type: "park", memberIds: [0] }));
+  expect(await host.prep.applyComposition(3, saved)).toBe(true);
+  const board = await host.stored();
+  expect(currentSlot(board)?.memberIds).toEqual([1, 2]);
+  const prompts = board.effects!.pending;
+  expect(prompts.map(prompt => prompt.instanceId)).toEqual([1, 2]);
+  expect(prompts[0].occurrenceId).toBe(prompts[1].occurrenceId);
+  expect((await host.journal()).at(-1)!.appliedEvents.map(event => event.type))
+    .toEqual(["rosterChange", "rosterChange", "seedPcVitals", "rosterChange", "effectChange"]);
+  expect(await host.correction(4)).toMatchObject({ ok: false, reason: "handoff" });
 });
 
 test("The destination cannot substitute for stored scope, revision or an approved source", async () => {
