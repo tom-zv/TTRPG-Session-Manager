@@ -1,4 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
+import { EffectBoard } from "./Effects/useEffectPicker.js";
+import { statusEntries } from "./Effects/StatusBadges.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
@@ -37,6 +39,7 @@ type Props = {
 };
 
 export function GroupRow({ group, members, active, targets, selectedId, pinned, onSelect, renderRow }: Props) {
+  const board = useContext(EffectBoard);
   const [view, setView] = useState<"Tiles" | "Summary" | "Individuals">("Tiles");
   const [picked, setPicked] = useState<number>();
   const inspected = members.find(member => member.instanceId === selectedId);
@@ -69,7 +72,7 @@ export function GroupRow({ group, members, active, targets, selectedId, pinned, 
         <div className={styles.tiles}>
           {members.map(member => {
             const name = member.privateLabel || member.displayName || member.name;
-            const conditions = member.conditions?.map(condition => condition.name).join(", ");
+            const conditions = statusEntries(member, board?.effects).map(entry => entry.name).join(", ");
             const label = [name, member.hidden && "Hidden", `${member.currentHp}/${member.maxHp} HP`, conditions].filter(Boolean).join(" · ");
             const selected = targets?.ids.includes(member.instanceId);
             return (

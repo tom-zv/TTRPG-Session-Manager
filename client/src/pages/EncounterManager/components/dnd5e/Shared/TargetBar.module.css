@@ -6,6 +6,8 @@
 }
 
 .bar {
+  /* Opening selection must leave adjacent row hit areas in place. */
+  order: 1;
   flex: none;
   flex-wrap: wrap;
   padding: 4px;

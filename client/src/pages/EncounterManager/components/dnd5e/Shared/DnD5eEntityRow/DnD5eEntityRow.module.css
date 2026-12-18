@@ -408,15 +408,10 @@
 }
 
 .entityConditions {
-  padding: 0.3rem 0.5rem;
-  background: rgba(var(--danger-rgb), 0.1);
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-xs);
-  color: var(--danger);
-  border-left: 3px solid var(--danger);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 2px;
 }
 
 .entityConditions strong {
@@ -891,7 +886,7 @@
 @media (min-width: 901px) {
   .gmRow {
     display: grid;
-    grid-template-columns: 36px minmax(100px, 1fr) 206px minmax(24px, 0.5fr) auto auto;
+    grid-template-columns: 36px minmax(65px, 1fr) 206px minmax(54px, 0.5fr) auto auto;
     align-items: center;
     gap: 4px;
     padding: 4px 5px 4px 31px;

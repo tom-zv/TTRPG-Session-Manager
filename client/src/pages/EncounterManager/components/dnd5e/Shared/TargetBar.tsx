@@ -1,19 +1,22 @@
-import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useContext, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { AmountField } from "./AmountField.js";
 import { parseAmount } from "./amount.js";
+import { EffectBoard } from "./Effects/useEffectPicker.js";
+import { StatusPicker } from "./Effects/StatusPicker.js";
 import styles from "./TargetBar.module.css";
 
 const label = (member: DnD5eEntity) => member.privateLabel || member.displayName || member.name;
 
 export function TargetToggle({ targets, member, tile }: { targets: CombatTargets; member: DnD5eEntity; tile?: boolean }) {
+  const board = useContext(EffectBoard);
   const checked = targets.ids.includes(member.instanceId);
   return (
     <button type="button" className={styles.toggle} role="checkbox" aria-checked={checked}
       data-visible={!!targets.draft || targets.selected.length > 0 || undefined}
-      aria-label={`${targets.draft ? "Target" : "Select"}${tile ? " tile" : ""} ${label(member)}`}
+      aria-label={`${targets.draft ? "Target" : "Select"}${tile ? " tile" : ""} ${board && !board.viewer.isGm ? member.displayName || member.name : label(member)}`}
       disabled={targets.draft?.pending}
       onClick={event => targets.toggle(member.instanceId, event.shiftKey)}>
       {checked ? "✓" : "○"}
@@ -50,15 +53,18 @@ function preventRepeatedEnter(event: KeyboardEvent) {
 
 export function TargetBar({ targets, running }: { targets: CombatTargets; running: boolean }) {
   const { selected, draft } = targets;
+  const board = useContext(EffectBoard);
+  const gm = board?.viewer.isGm ?? true;
   if (!selected.length && !draft) return null;
   return (
     <>
       <div className={styles.bar} hidden={!!draft} role="group" aria-label="Board selection" onKeyDown={preventRepeatedEnter}>
         <strong>{selected.length} selected</strong>
         <Shortcuts targets={targets} />
-        {running && (["damage", "heal", "setTempHp"] as const).map(action =>
+        {gm && running && (["damage", "heal", "setTempHp"] as const).map(action =>
           <button type="button" key={action} onClick={() => targets.begin(action)}>{titles[action]}</button>)}
-        <select value="" aria-label="Member actions" onChange={event => {
+        {board && <button type="button" onClick={() => board.open()}>Conditions &amp; effects</button>}
+        {gm && <select value="" aria-label="Member actions" onChange={event => {
           const action = event.target.value;
           if (action === "group" || action === "split" || action === "hide" || action === "reveal") targets.begin(action);
         }}>
@@ -66,8 +72,10 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
           {(["group", "split", "hide", "reveal"] as const).map(action =>
             <option value={action} key={action}>{titles[action]}</option>)}
         </select>
+        }
         <button type="button" onClick={targets.cancel}>Clear</button>
       </div>
+      {board && draft?.action === "effect" && <StatusPicker key={targets.scope} board={board} targets={targets} />}
       {draft && draft.action !== "effect" && <TargetEditor targets={targets} action={draft.action} />}
     </>
   );

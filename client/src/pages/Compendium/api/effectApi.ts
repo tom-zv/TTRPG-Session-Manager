@@ -1,6 +1,6 @@
 import type {
   EffectCampaignsInput, EffectDuplicateInput, EffectEditInput, EffectRevision,
-  EffectShareInput, EffectVisibilityInput, LibraryEffect,
+  EffectShareInput, EffectSuggestion, EffectVisibilityInput, LibraryEffect,
 } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { inCampaign, readFailure, requestJson } from "src/api/request.js";
@@ -51,3 +51,7 @@ async function effectFailure(response: Response, fallback: string) {
   const revision = body.currentRevision ?? body.revision;
   return new EffectConflict(message, typeof revision === "number" ? revision : undefined);
 }
+
+export const listEffectSuggestions = (campaignId: number, entityId: number, signal: AbortSignal) =>
+  requestJson<EffectSuggestion[]>(inCampaign(`${base}/suggestions/${entityId}`, campaignId),
+    "Could not load suggestions.", { signal });

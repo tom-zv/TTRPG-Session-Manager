@@ -1,0 +1,157 @@
+import { screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { afterEach, expect, test, vi } from "vitest";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { LiveEncounter } from "../../LiveEncounter/LiveEncounterView.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+
+const campaign = testCampaign({ id: 1 });
+const encounter = {
+  id: 7, campaignId: 1, name: "Ford", system: "dnd5e", status: "active",
+  description: "", location: "", difficulty: "", createdAt: "2026-11-01",
+} as const;
+const scout: DnD5eEntityDetails = {
+  templateId: 100, name: "Scout", role: "creature", controllerUserIds: [2], controllerRevision: 3,
+  conditionImmunities: [{ conditionName: "blinded", conditionNote: "while submerged" }],
+  createdAt: "2026-01-01", source: "homebrew", imported: false, locallyEdited: false, ac: 15, hp: 10,
+  speeds: { walk: 30 }, size: "medium", alignment: "neutral",
+  abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+};
+const seren = { ...scout, name: "Seren", templateId: 101, controllerUserIds: [] };
+const copy = (id: number) => entity({
+  instanceId: id, copyNumber: id, displayName: `Scout ${id}`, displayNameSource: "automatic",
+  privateLabel: `Lookout ${id}`, affiliation: "enemy", inReserve: id === 5,
+});
+const fight = () => state(9, {
+  id: 7, currentTurn: 1, turnGeneration: 10, initiativeOrder: [0, 4, 7, 8],
+  entityStates: [
+    entity({ instanceId: 0, templateId: 101 }), copy(4), copy(5), copy(7), copy(8),
+  ],
+  roster: {
+    version: 1, nextGroupId: 2, lastCopyNumber: { 100: 8, 101: 1 },
+    groups: [{ id: 1, memberIds: [4, 7, 8], name: "Scouts", initiative: 20, initiativeEntered: true, rollerId: 7 }],
+    schedule: { actNext: [], remaining: [] },
+  },
+});
+const socket = () => fakeSocket("/encounter");
+const request = () => socket().emitsOf("encounter:request").at(-1)?.[0];
+afterEach(() => resetFakeSockets());
+
+async function board(gm = true, snapshot = fight()) {
+  installLayoutApis();
+  installMatchMedia(1440);
+  server.use(
+    http.get("/api/dnd5e/effects", () => json([bless])),
+    http.get("/api/dnd5e/effects/suggestions/:id", () => json([])),
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, seren] })),
+    http.get("/api/dnd5e/encounters/7/history", () => json({
+      encounterId: 7, version: snapshot.version, phase: "running", runId: "fight", entries: [], nextCursor: null,
+    })),
+  );
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
+  socket().autoAck("encounter:leave", () => ({ success: true }));
+  socket().autoAck("encounter:request", () => ({ success: true }));
+  renderWithProviders(
+    <KeyboardShortcutsProvider>
+      <LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm={gm} playerBoard={gm ? undefined : { details: encounter }} />
+    </KeyboardShortcutsProvider>,
+    { route: "/encounter-manager/1/7", campaigns: [campaign],
+      user: testUser({ id: gm ? 1 : 2, isGm: gm }) },
+  );
+  await screen.findByLabelText("Conditions and effects for Seren");
+  return userEvent.setup();
+}
+
+const bless = { id: 42, revision: 3, origin: "personal", preset: { name: "Bless" } };
+const button = (name: string) => screen.getByRole("button", { name });
+const requests = () => socket().emitsOf("encounter:request");
+
+test("Prone takes two clicks, then a reviewed Bless uses only the three draft recipients", async () => {
+  const user = await board();
+  const trigger = button("Conditions and effects for Seren");
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  expect(within(screen.getByLabelText("Effect targets")).getAllByRole("button", { pressed: false })).toHaveLength(16);
+  await user.click(button("Prone"));
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "effect", values: {
+    type: "apply", preset: { conditions: [{ name: "prone" }] }, targets: [{ instanceId: 0 }],
+  } }] });
+  expect(trigger).toHaveFocus();
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Conditions & effects"));
+  await user.click(button("Remove Lookout 7 from targets"));
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "0");
+  await user.click(button("Effects"));
+  await user.click(await screen.findByText("Bless"));
+  await user.click(button("Apply"));
+  expect(requests()).toHaveLength(2);
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "effect", values: {
+    type: "preset", presetId: 42, revision: 3, targets: [{ instanceId: 4 }, { instanceId: 8 }, { instanceId: 0 }],
+  } }] });
+  expect(button("Select group Scouts")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a GM can include the warned member and review a refusal without losing edits", async () => {
+  const user = await board();
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Conditions & effects"));
+  await user.click(button("Blinded"));
+  expect(screen.getByText(/Possible immunity/)).toHaveTextContent("Lookout 7 · blinded · while submerged");
+  screen.getByLabelText("Effect name").focus();
+  await user.keyboard("{End} at dusk");
+  await user.click(button("Apply"));
+  await screen.findByText(/Review before retrying/);
+  expect(screen.getByLabelText("Effect name")).toHaveValue("Blinded at dusk");
+  expect(button("Apply")).toBeDisabled();
+  expect(requests()).toHaveLength(1);
+  expect(request()).toMatchObject({ requestedEvents: [{ values: {
+    targets: [{ instanceId: 4 }, { instanceId: 7 }, { instanceId: 8 }],
+  } }] });
+});
+
+test("a participating player sees neither immunity nor GM actions, even after rejection", async () => {
+  const user = await board(false);
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  await user.click(screen.getByLabelText("Select Scout 1"));
+  expect(screen.queryByLabelText("Member actions")).toBeNull();
+  await user.click(button("Conditions & effects"));
+  await user.click(button("Blinded"));
+  await screen.findByText(/Review before retrying/);
+  expect(screen.queryByText(/immunity|submerged/i)).toBeNull();
+  expect(requests()).toHaveLength(1);
+});
+
+test("suggestions follow the actor, preserving the reviewed variant and requiring missing DCs", async () => {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  const user = await board(true, snapshot);
+  const save = { ability: "wis", dc: { kind: "manual" }, boundary: "end", anchor: "target",
+    onSuccess: "endRecipient", onFailure: "continue" };
+  const effect = { ...bless, preset: { name: "Sleep", variants: [{ key: "deep", name: "Deep", rules: { saves: [save] } }] } };
+  server.use(http.get("/api/dnd5e/effects/suggestions/101", ({ request }) =>
+    json(new URL(request.url).searchParams.get("campaignId") === "1" ? [{ effect, matchedSources: [],
+      choice: { variantKey: "deep", overrides: { concentration: false } }, snapshot: { saves: [{ ...save, dc: null }] } }] : [])));
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Conditions & effects"));
+  await user.click(button("Effects"));
+  await user.click(await screen.findByText("Sleep"));
+  expect(button("Apply")).toBeDisabled();
+  screen.getByLabelText("WIS DC").focus();
+  await user.keyboard("14");
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ values: {
+    source: 0, presetId: 42, revision: 3, variantKey: "deep",
+    overrides: { concentration: false, saves: [{ dc: { kind: "fixed", value: 14 } }] },
+  } }] });
+});

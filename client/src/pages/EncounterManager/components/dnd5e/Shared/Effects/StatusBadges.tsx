@@ -1,0 +1,80 @@
+import { useContext, useRef, useState } from "react";
+import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
+import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
+import Dialog from "src/components/Dialog/Dialog.js";
+import { EffectIcon } from "src/pages/Compendium/components/effects/EffectEditor.js";
+import { EffectBoard } from "./useEffectPicker.js";
+import styles from "./StatusPicker.module.css";
+
+export const titleCase = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+export const memberLabel = (member: DnD5eEntity, gm: boolean) =>
+  (gm && member.privateLabel) || member.displayName || member.name;
+
+export function statusEntries(member: DnD5eEntity, effects?: EffectsState) {
+  const projection = effects && projectEffects(effects, member.instanceId);
+  const entries = new Map<string, {
+    name: string; code?: string; glyph?: string; tint?: string; details: string[]; count: number;
+  }>();
+  const add = (name: string, details: string, code?: string, glyph?: string, tint?: string) => {
+    const key = code ?? "effect:" + name;
+    const entry = entries.get(key) ?? { name, code, glyph, tint, details: [], count: 0 };
+    entry.count++;
+    if (details) entry.details.push(details);
+    entries.set(key, entry);
+  };
+  if (effects?.pending.some(p => p.instanceId === member.instanceId)) add("Pending save", "", undefined, "hourglass");
+  if (member.isConcentrating) add("Concentrating", "", undefined, "eye");
+  if (member.exhaustion) add("Exhaustion " + member.exhaustion, "", "exhaustion");
+  for (const condition of member.conditions ?? []) {
+    const code = condition.name.toLowerCase();
+    add(isStandardCondition(code) ? titleCase(code) : condition.name, "", code);
+  }
+  for (const [code, causes] of projection?.badges ?? []) {
+    const entry = entries.get(code);
+    if (entry) entry.count = causes.length;
+  }
+  for (const { snapshot, remaining } of projection?.effects ?? []) {
+    const detail = [snapshot.variant?.name, remaining !== null && `${remaining} remaining`,
+      ...snapshot.reminders?.map(r => r.text) ?? [], snapshot.reference].filter(Boolean).join(" · ");
+    const code = snapshot.name.toLowerCase();
+    if (snapshot.conditions.some(c => c.name === code) && entries.has(code)) {
+      if (detail) entries.get(code)!.details.push(detail);
+    } else add(snapshot.name, detail, undefined, snapshot.glyph, snapshot.tint);
+  }
+  return [...entries.values()];
+}
+
+export function StatusBadges({ member, className }: { member: DnD5eEntity; className: string }) {
+  const board = useContext(EffectBoard);
+  const [show, setShow] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const entries = statusEntries(member, board?.effects);
+  const name = memberLabel(member, !!board?.viewer.isGm);
+  const available = board?.targets?.phase !== "ended" && board?.targets?.members.some(m => m.instanceId === member.instanceId);
+  if (!entries.length && !available) return null;
+  const summary = entries.map(e => e.name + (e.count > 1 ? " ×" + e.count : "")).join(", ");
+  const first = entries[0];
+  return <div className={className}>
+    {first && <button type="button" ref={trigger} className={styles.badges} aria-label={`Inspect ${name} · ${summary}`}
+      title={entries.map(e => [e.name, isStandardCondition(e.code) && CONDITION_REMINDERS[e.code], ...e.details].filter(Boolean).join(" · ")).join("\n")}
+      onClick={() => setShow(true)}>
+      {isStandardCondition(first.code) ? <ConditionIcon code={first.code} decorative />
+        : <span className={styles.round}><EffectIcon glyph={first.glyph} tint={first.tint} /></span>}
+      {entries.length > 1 ? "+" + (entries.length - 1) : first.count > 1 ? "×" + first.count : <span>{first.name}</span>}
+    </button>}
+    {available && <button type="button" className={styles.open} aria-label={`Conditions and effects for ${name}`}
+      title="Conditions and effects" onKeyDown={e => { if (e.key === "Enter" && e.repeat) e.preventDefault(); }}
+      onClick={() => board?.open(member.instanceId)}>＋</button>}
+    {show && <Dialog isOpen title={name} onClose={() => setShow(false)} returnFocusRef={trigger}>
+      <div className={styles.details}>{entries.map(entry => <section key={entry.code ?? "effect:" + entry.name}>
+        <strong>{entry.name}{entry.count > 1 && " ×" + entry.count}</strong>
+        {isStandardCondition(entry.code) && <p><ConditionIcon code={entry.code} size={40} decorative /> {CONDITION_REMINDERS[entry.code]}</p>}
+        {entry.details.map((detail, index) => <p key={index}>{detail}</p>)}
+      </section>)}</div>
+    </Dialog>}
+  </div>;
+}

@@ -1,3 +1,4 @@
+import { StatusBadges } from "../Effects/StatusBadges.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import React, { useCallback, useRef, useState } from "react";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -141,8 +142,6 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   const showDeathSaves = vitalStatus === "dying" || vitalStatus === "stable" || vitalStatus === "dead";
   const secondaryActionsId = `entity-secondary-actions-${entity.instanceId}`;
 
-  const conditionNames = entity.conditions?.map((condition) => condition.name).join(", ");
-  const hasConditions = Boolean(conditionNames);
 
   const rowClassName = [
     styles.entityRow,
@@ -270,15 +269,11 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           onTempHpChange={canMutate && !tempEditor ? undefined : handleTempHpChange}
         />
 
-        {hasConditions && (
-          <div className={styles.entityConditions} title={conditionNames}>
-            <strong>Conditions:</strong> {conditionNames}
-          </div>
-        )}
+        <StatusBadges member={entity} className={styles.entityConditions} />
 
         {isLive && !readOnly && (
           <EntityRowLiveActions
-            targets={targets}
+            targets={canMutate ? targets : undefined}
             entity={canMutate && entity.privateLabel ? { ...entity, displayName: entity.privateLabel } : entity}
             canMutate={canMutate}
             canAdjustHp={canAdjustHp}
