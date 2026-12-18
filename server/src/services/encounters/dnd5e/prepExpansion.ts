@@ -1,4 +1,9 @@
 import { randomInt } from "node:crypto";
+import type { CompositionDefinition, StartingEffect } from "shared/DTO/encounterLibrary.js";
+import { changeEffects, reconcileEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { rollNpcInitiative, rollPrepHp, rollPrepInitiative } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { PrepCommand, PrepPick, ResolvedRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
@@ -7,6 +12,8 @@ import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/Event
 import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/modules/global.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
+import type { UserDB } from "src/api/users/types.js";
 import { readPrepTemplates } from "src/api/encounters/dnd5e/prepModel.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import type { SqlExecutor } from "src/db.js";
@@ -66,6 +73,13 @@ export async function expandPrep(
   db: SqlExecutor, state: DnD5eEncounterState, commands: readonly PrepCommand[], authority: PcEncounterAuthority,
   rollDie: (sides: number) => number = sides => randomInt(1, sides + 1),
 ): Promise<DnD5eEncounterEvent[]> {
+  return (await planPrep(db, state, commands, authority, rollDie)).events;
+}
+
+async function planPrep(
+  db: SqlExecutor, state: DnD5eEncounterState, commands: readonly PrepCommand[], authority: PcEncounterAuthority,
+  rollDie: (sides: number) => number,
+) {
   if (!commands.length || commands.length > 100 || !commands.every(isPrepCommand)) throw new Error("Invalid prep batch");
   const additions = commands.filter(command => command.type === "add");
   const rolls = commands.filter(command => command.type === "initiative");
@@ -168,5 +182,73 @@ export async function expandPrep(
   }
   for (const group of groups) apply(group);
   if (!events.length) throw new Error("No missing NPC initiative");
-  return events;
+  return { events, draft };
+}
+
+function compositionPicks({ members, groups }: CompositionDefinition): PrepCommand[] {
+  const founders = new Map<string, number>();
+  return members.map(({ key: _key, templateName: _name, role: _role, groupKey, ...pick }, index) => {
+    if (!groupKey) return { type: "add", ...pick };
+    const pickIndex = founders.get(groupKey);
+    if (pickIndex !== undefined) return { type: "add", ...pick, group: { kind: "same", pickIndex } };
+    founders.set(groupKey, index);
+    const group = groups!.find(entry => entry.key === groupKey)!;
+    const rollerIndex = members.filter(member => member.groupKey === groupKey)
+      .findIndex(member => member.key === group.rollerKey);
+    return { type: "add", ...pick, initiative: group.initiative, group: { kind: "new", name: group.name, rollerIndex } };
+  });
+}
+
+/** Stage only this set of new members. Replaying Start on the entire board
+ * would wake parked applications and repeat falls on unrelated combatants. */
+async function startingEffects(db: SqlExecutor, user: UserDB, board: RosterState,
+  keys: Map<string, number>, effects: StartingEffect[], previous: EffectsState) {
+  const ids = new Set(keys.values());
+  const local = { ...board, entityStates: board.entityStates.filter(member => ids.has(member.instanceId)) };
+  const setup = { ...local, phase: "setup" as const };
+  let staged: EffectsState = { version: 1, nextId: previous.nextId, applications: [], fallenProne: [],
+    legacy: previous.legacy.filter(entry => ids.has(entry.instanceId)), manualConcentration: [], pending: [] };
+  for (const effect of effects) {
+    const source = typeof effect.source === "object" ? keys.get(effect.source.key)! : effect.source;
+    const targets = effect.targets.map(({ key, overrides }) => ({ instanceId: keys.get(key)!, overrides }));
+    const values = { source, targets, overrides: effect.overrides };
+    const actor = local.entityStates.find(member => member.instanceId === source);
+    const resolved = effect.type === "preset"
+      ? await resolvePreset(db, board.id, user, { ...effect, ...values }, actor?.templateId)
+      : { change: { type: "apply" as const, preset: { name: effect.name }, ...values } };
+    const next = changeEffects(staged, setup, resolved.change, resolved.context);
+    if (!next) throw new Error("Review the starting effects");
+    staged = next;
+  }
+  if (board.phase === "running") {
+    // Setup clocks start relative to round one. Reinforcements arrive this round.
+    for (const app of staged.applications) {
+      for (const clock of [app.clock, ...app.recipients.map(recipient => recipient.clock)]) {
+        if (clock) clock.firstRound += board.currentRound - 1;
+      }
+    }
+    const active = reconcileEffects(staged, setup, local);
+    if (active.applications.some((app, index) => app.revision !== staged.applications[index].revision) ||
+        active.applications.length !== staged.applications.length) throw new Error("Review starting concentration");
+    staged = active;
+  }
+  return { ...previous, nextId: staged.nextId, applications: [...previous.applications, ...staged.applications],
+    fallenProne: [...previous.fallenProne, ...staged.fallenProne] };
+}
+
+export async function expandComposition(db: SqlExecutor, state: DnD5eEncounterState, user: UserDB,
+  data: CompositionDefinition, authority: PcEncounterAuthority) {
+  if (state.phase === "ended" || data.members.some(member => member.role === "pc" &&
+    state.entityStates.some(existing => existing.templateId === member.templateId))) {
+    throw new Error("Review the destination roster");
+  }
+  const { events, draft } = await planPrep(db, state, compositionPicks(data), authority, sides => randomInt(1, sides + 1));
+  if (!data.effects?.length) return { events };
+  // One pick per member, in allocation order. Use actual allocated identities,
+  // including gaps retained after a removal or undo.
+  const added = draft.entityStates.slice(state.entityStates.length);
+  const keys = new Map(data.members.map(({ key }, index) => [key, added[index].instanceId]));
+  const before = normalizeEffects(draft);
+  const after = await startingEffects(db, user, draft, keys, data.effects, before);
+  return { events, effects: { before, after } };
 }

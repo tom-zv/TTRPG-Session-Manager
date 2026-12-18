@@ -1,4 +1,16 @@
+import type { CompositionDefinition } from "shared/DTO/encounterLibrary.js";
 import type { Affiliation, RosterChange } from "./rosterTypes.js";
+
+/** POST to the GM library. Only authored starting effects use these local keys.
+ * The server reads labels, placement and groups from the indicated board version. */
+export interface SaveRosterSelection extends Omit<CompositionDefinition, "members" | "groups"> {
+  selection: {
+    encounterId: number;
+    expectedVersion: number;
+    members: { instanceId: number; key: string }[];
+    includeInitiative?: boolean;
+  };
+}
 
 /** Without a group, each copy has its own turn. A new group may span several picks.
  * Both indices are zero-based. The roller index counts copies in the finished group. */
@@ -21,6 +33,7 @@ export interface PrepPick {
 /** A roll targets one slot by any member. Null means no client-supplied total.
  * Only a plain initiative command without a roll clears an entry. */
 export type PrepCommand =
+  | { type: "applyComposition"; id: number; revision: number }
   | ({ type: "add" } & PrepPick)
   | { type: "initiative"; instanceId: number; initiative: null; roll: "missing" | "reroll" };
 

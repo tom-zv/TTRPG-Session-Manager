@@ -1,9 +1,30 @@
+import type { EncounterComposition } from "shared/DTO/encounterLibrary.js";
 import type { PrepCommand, PrepPick } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 
+type CompositionRef = Pick<EncounterComposition, "id" | "revision">;
+
 export class PrepActions {
   constructor(private send: (version: number, commands: PrepCommand[]) => Promise<boolean>) {}
+
+  applyComposition(openingVersion: number, { id, revision }: CompositionRef): Promise<boolean> {
+    return this.send(openingVersion, [{ type: "applyComposition", id, revision }]);
+  }
+
+  /** Keep the normal create result even on a failed join or lost acknowledgement.
+   * Rejoin this ID and retry at version zero only if it is still untouched. */
+  static async createFromComposition(
+    reference: CompositionRef, create: () => Promise<number>, join: (id: number) => Promise<PrepActions>,
+  ) {
+    const encounterId = await create();
+    try {
+      const prep = await join(encounterId);
+      return { encounterId, applied: await prep.applyComposition(0, reference) };
+    } catch {
+      return { encounterId, applied: false };
+    }
+  }
 
   add(openingVersion: number, picks: readonly PrepPick[]): Promise<boolean> {
     return this.send(openingVersion, picks.map(pick => ({ ...pick, type: "add", quantity: pick.quantity ?? 1 })));

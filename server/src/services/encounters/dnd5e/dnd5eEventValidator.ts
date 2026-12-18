@@ -197,8 +197,15 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
   const values = e.values as Record<string, unknown>;
   switch (e.type) {
     case "effect": return Object.keys(e).length === 2 && validEffect(values);
-    case "roster": return Object.keys(e).length === 2 && Object.keys(values).length === 2 &&
-      rosterId(values.expectedVersion) && (isOrdinaryRosterCommand(values.command) || isPrepCommand(values.command));
+    case "roster": {
+      const { command } = values;
+      if (Object.keys(e).length !== 2 || Object.keys(values).length !== 2 || !rosterId(values.expectedVersion)) return false;
+      if (record(command) && command.type === "applyComposition") {
+        return Object.keys(command).length === 3 && isCompendiumId(command.id) &&
+          rosterId(command.revision) && command.revision !== 0;
+      }
+      return isOrdinaryRosterCommand(command) || isPrepCommand(command);
+    }
     case "advanceTurn": {
       const { token, controllers, pendingIds, defer } = values;
       if (!token || typeof token !== "object" || Array.isArray(token)) return false;
