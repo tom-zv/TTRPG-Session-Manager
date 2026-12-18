@@ -11,8 +11,8 @@ import { useEffectWrite } from "src/pages/Compendium/api/query/useEffectQueries.
 import { EffectIcon } from "src/pages/Compendium/components/effects/EffectEditor.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
-import { memberLabel, titleCase } from "./StatusBadges.js";
-import { usePickerLibrary, type EffectPick, type useEffectPicker } from "./useEffectPicker.js";
+import { StatusBadges, titleCase } from "./StatusBadges.js";
+import { memberLabel, usePickerLibrary, type EffectPick, type useEffectPicker } from "./useEffectPicker.js";
 import styles from "./StatusPicker.module.css";
 
 type Props = { board: ReturnType<typeof useEffectPicker>; targets: CombatTargets };
@@ -122,6 +122,9 @@ export function StatusPicker({ board, targets }: Props) {
     <details><summary>Condition reminders</summary>
       {STANDARD_CONDITIONS.map(code => <p key={code}><strong>{titleCase(code)}</strong> · {CONDITION_REMINDERS[code]}</p>)}
     </details></> : <Effects board={board} targets={targets} actor={actor} recipients={recipients} disabled={disabled} />}
+    <div className={styles.line}>
+      {recipients.map(m => <StatusBadges key={m.instanceId} member={m} manage={`Manage ${label(m)}`} />)}
+    </div>
     {lethal !== undefined && <ConfirmDialog isOpen title="Lethal exhaustion?"
       message="Level six causes death. Apply this level?" danger confirmLabel="Apply level six"
       onCancel={() => setLethal(undefined)} onConfirm={() => {
@@ -196,7 +199,9 @@ function Review({ board, targets, pick, choose, actor, recipients, disabled, wri
   const imposed = snapshot?.conditions.filter(c => !snapshot.suppress.includes(c.name)) ?? [];
   const warning = warnings(recipients, imposed.map(c => c.name), viewer.isGm);
   const manualDC = !!custom && overrides.saves?.some(s => s.dc.kind !== "manual" && s.dc.kind !== "fixed");
-  const invalid = !snapshot || manualDC || invalidDefaults || missingDC || (needsChoice && !concentration)
+  const missingSource = !actor && (saves.some(save => save.anchor === "source")
+    || (duration && duration.kind !== "manual" && duration.anchor === "source"));
+  const invalid = missingSource || !snapshot || manualDC || invalidDefaults || missingDC || (needsChoice && !concentration)
     || snapshot.conditions.some(c => c.name === "exhaustion");
   const change = (patch: EffectRules) => choose({ ...pick, concentration: undefined, overrides: { ...overrides, ...patch } });
   const active = recipients.filter(m => m.conditions?.some(c => c.name.toLowerCase() === preset.name.toLowerCase())
@@ -233,7 +238,7 @@ function Review({ board, targets, pick, choose, actor, recipients, disabled, wri
         onClick={() => choose({ ...pick, concentration: "without" })}>Apply without concentration</button>
     </div>}
     {warning.length > 0 && <p role="alert">Possible immunity · {warning.join(", ")}</p>}
-    {invalid && !invalidDefaults && <p>{manualDC ? "Use a fixed DC for a one-off." : missingDC ? "Enter a save DC." : needsChoice ? "Choose concentration." :
+    {invalid && !invalidDefaults && <p>{missingSource ? "Choose a source combatant or change the turn timing." : manualDC ? "Use a fixed DC for a one-off." : missingDC ? "Enter a save DC." : needsChoice ? "Choose concentration." :
       snapshot ? "Use the Exhaustion control separately." : "Review the name and tracking fields."}</p>}
     <div className={styles.line}>
       <button type="button" className="btn btn-primary" disabled={disabled || invalid} onClick={() => {

@@ -28,7 +28,11 @@ type Editor = {
   quickName?: string;
 };
 
-export const EffectBoard = createContext<ReturnType<typeof useEffectPicker> | null>(null);
+export type Board = ReturnType<typeof useEffectPicker>;
+export const EffectBoard = createContext<Board | null>(null);
+
+export const memberLabel = (member: DnD5eEntity, gm: boolean) =>
+  (gm && member.privateLabel) || member.displayName || member.name;
 
 // Keep the editor beside the board draft during transient roster/template reloads.
 export function useEffectPicker(controller: LiveEncounterController) {
@@ -58,7 +62,8 @@ export function useEffectPicker(controller: LiveEncounterController) {
     }] : [],
   });
   return {
-    targets, editor, setEditor, open, actors: sourceCombatants, effects: encounter?.effects,
+    targets, editor, setEditor, open, selected: controller.selectedEntity, members: controller.visibleEntities,
+    actors: sourceCombatants, effects: encounter?.effects,
     viewer: { userId, isGm, campaignId },
   };
 }

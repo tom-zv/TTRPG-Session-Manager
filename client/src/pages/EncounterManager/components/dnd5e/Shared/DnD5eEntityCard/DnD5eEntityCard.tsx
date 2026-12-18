@@ -1,3 +1,5 @@
+import { StatusBadges, statusEntries } from "../Effects/StatusBadges.js";
+import { EffectBoard } from "../Effects/useEffectPicker.js";
 import React from "react";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -25,10 +27,19 @@ const DnD5eEntityCardComponent: React.FC<DnD5eEntityCardProps> = ({
 }) => {
   const cardClassName = `${styles.entityCard}${className ? " " + className : ""}`;
 
+  const board = React.useContext(EffectBoard);
+  const selected = board?.selected;
+  const status = selected && board && statusEntries(selected, board).map(entry => entry.name).join(", ");
+  const inspection = selected && board && (status || board.targets) && (
+    <StatusBadges key={selected.instanceId} member={selected} className={styles.inspection}
+      manage={status ? "Manage · " + status : "Manage conditions and effects"} />
+  );
+
   if (redactedName !== undefined) {
     return (
       <div className={cardClassName}>
         <p><strong>{redactedName}</strong></p>
+        {inspection}
         <p>Only the GM sees the details of this entity.</p>
       </div>
     );
@@ -44,6 +55,7 @@ const DnD5eEntityCardComponent: React.FC<DnD5eEntityCardProps> = ({
   return (
     <div className={cardClassName} data-layout={fillsWideCard(entity) ? "wide" : undefined}>
       <EntityHeader entity={entity} />
+      {inspection}
       <div className={styles.cardBody}>
         <StatSummary entity={entity} />
         <AbilityGrid entity={entity} />

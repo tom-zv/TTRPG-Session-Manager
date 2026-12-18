@@ -7,13 +7,12 @@ import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EffectIcon } from "src/pages/Compendium/components/effects/EffectEditor.js";
-import { EffectBoard, type useEffectPicker } from "./useEffectPicker.js";
+import { StatusDetails } from "./StatusDetails.js";
+import details from "./StatusDetails.module.css";
+import { memberLabel, EffectBoard, type useEffectPicker } from "./useEffectPicker.js";
 import styles from "./StatusPicker.module.css";
 
 export const titleCase = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
-export const memberLabel = (member: DnD5eEntity, gm: boolean) =>
-  (gm && member.privateLabel) || member.displayName || member.name;
-
 export function statusEntries(member: DnD5eEntity, board: ReturnType<typeof useEffectPicker> | null) {
   const effects = board?.effects;
   const projection = effects && projectEffects(effects, member.instanceId);
@@ -51,33 +50,39 @@ export function statusEntries(member: DnD5eEntity, board: ReturnType<typeof useE
   return [...entries.values()];
 }
 
-export function StatusBadges({ member, className }: { member: DnD5eEntity; className: string }) {
+export function StatusBadges({ member, className, manage }: {
+  member: DnD5eEntity; className?: string; manage?: string;
+}) {
   const board = useContext(EffectBoard);
-  const [show, setShow] = useState(false);
+  const [opened, setOpened] = useState<number>();
+  const close = () => setOpened(undefined);
   const trigger = useRef<HTMLButtonElement>(null);
   const entries = statusEntries(member, board);
   const name = memberLabel(member, !!board?.viewer.isGm);
   const available = board?.targets?.phase !== "ended" && board?.targets?.members.some(m => m.instanceId === member.instanceId);
-  if (!entries.length && !available) return null;
+  if (!entries.length && !available && !manage) return null;
   const summary = entries.map(e => e.name + (e.count > 1 ? " ×" + e.count : "")).join(", ");
   const first = entries[0];
   return <div className={className}>
-    {first && <button type="button" ref={trigger} className={styles.badges} aria-label={`Inspect ${name} · ${summary}`}
+    {manage ? <button type="button" ref={trigger} className="btn btn-sm btn-secondary"
+      onClick={() => setOpened(member.instanceId)}>{manage}</button> : first && <button type="button" ref={trigger} className={styles.badges} aria-label={`Inspect ${name} · ${summary}`}
       title={entries.map(e => [e.name, isStandardCondition(e.code) && CONDITION_REMINDERS[e.code], ...e.details].filter(Boolean).join(" · ")).join("\n")}
-      onClick={() => setShow(true)}>
+      onClick={() => setOpened(member.instanceId)}>
       {isStandardCondition(first.code) ? <ConditionIcon code={first.code} decorative />
         : <span className={styles.round}><EffectIcon glyph={first.glyph} tint={first.tint} /></span>}
       {entries.length > 1 ? "+" + (entries.length - 1) : first.count > 1 ? "×" + first.count : <span>{first.name}</span>}
     </button>}
-    {available && <button type="button" className={styles.open} aria-label={`Conditions and effects for ${name}`}
+    {!manage && available && <button type="button" className={styles.open} aria-label={`Conditions and effects for ${name}`}
       title="Conditions and effects" onKeyDown={e => { if (e.key === "Enter" && e.repeat) e.preventDefault(); }}
       onClick={() => board?.open(member.instanceId)}>＋</button>}
-    {show && <Dialog isOpen title={name} onClose={() => setShow(false)} returnFocusRef={trigger}>
+    {opened === member.instanceId && <Dialog isOpen title={name} onClose={close} returnFocusRef={trigger} className={details.dialog}>
       <div className={styles.details}>{entries.map(entry => <section key={entry.code ?? "effect:" + entry.name}>
         <strong>{entry.name}{entry.count > 1 && " ×" + entry.count}</strong>
         {isStandardCondition(entry.code) && <p><ConditionIcon code={entry.code} size={40} decorative /> {CONDITION_REMINDERS[entry.code]}</p>}
-        {entry.details.map((detail, index) => <p key={index}>{detail}</p>)}
-      </section>)}</div>
+        {!board && entry.details.map((detail, index) => <p key={index}>{detail}</p>)}
+      </section>)}
+      {board && <StatusDetails key={board.targets?.scope} board={board} member={member} close={close} />}
+      </div>
     </Dialog>}
   </div>;
 }

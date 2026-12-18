@@ -1,3 +1,4 @@
+import { EffectBoard } from "../Effects/useEffectPicker.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { Affiliation } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -40,6 +41,7 @@ export const EntityRowSecondaryActions: React.FC<EntityRowSecondaryActionsProps>
   triggerRef,
   onClose,
 }) => {
+  const board = React.useContext(EffectBoard);
   const entityName = entity.privateLabel || entity.displayName || entity.name;
   const [openedVersion] = React.useState(roster?.version);
   const hasTemplateOptions = entity.role === "npc" || entity.role === "pc";
@@ -74,7 +76,8 @@ export const EntityRowSecondaryActions: React.FC<EntityRowSecondaryActionsProps>
         >
           {entity.hidden ? "Reveal to players" : "Hide from players"}
         </RowTrayItem>
-        <RowTrayItem icon={<FiTag />} disabled badge="Soon">
+        <RowTrayItem icon={<FiTag />} disabled={!board?.targets || !!board.targets.draft}
+          onClick={() => runAndClose(() => board?.open(entity.instanceId))}>
           Conditions
         </RowTrayItem>
       </RowTraySection>

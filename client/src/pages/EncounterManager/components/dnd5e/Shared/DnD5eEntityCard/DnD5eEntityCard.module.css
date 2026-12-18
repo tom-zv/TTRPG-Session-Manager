@@ -389,3 +389,16 @@
     padding: 3px 2px;
   }
 }
+
+.inspection {
+  margin-block: var(--spacing-xs);
+}
+
+.inspection button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
