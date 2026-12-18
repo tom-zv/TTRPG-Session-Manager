@@ -1,6 +1,7 @@
 // Query keys for app-wide data
 export const USER_KEYS = {
   all: ['users'] as const,
+  preferences: (userId: number) => [...USER_KEYS.all, userId, 'preferences'] as const,
   list: () => [...USER_KEYS.all, 'list'] as const,
 };
 
@@ -9,6 +10,7 @@ export const USER_KEYS = {
 export const CAMPAIGN_KEYS = {
   all: ['campaigns'] as const,
   list: (userId: number) => [...CAMPAIGN_KEYS.all, userId, 'list'] as const,
+  automation: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'automation', campaignId] as const,
   /** A player's campaigns to join. */
   joinable: (userId: number) => [...CAMPAIGN_KEYS.all, userId, 'joinable'] as const,
   members: (userId: number, campaignId: number) => [...CAMPAIGN_KEYS.all, userId, 'members', campaignId] as const,

@@ -1,3 +1,4 @@
+import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { QueryClient } from "@tanstack/react-query";
 import { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import { DnD5eEncounter, DnD5eEncounterDetails, DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -29,7 +30,8 @@ export const useLiveEncounter = (
   system: SystemType,
   campaignId: number,
   encounterId: number,
-  details?: DnD5eEncounterDetails
+  details?: DnD5eEncounterDetails,
+  onLiveChange?: (state: DnD5eEncounterState, operation?: EncounterOperation<DnD5eEncounterEvent>) => void,
 ) => {
   switch (system) {
     case "dnd5e":
@@ -41,6 +43,7 @@ export const useLiveEncounter = (
         DnD5eEncounterActions
       >(encounterId, campaignId, {
         system: "dnd5e",
+        onLiveChange,
         queryKeys: ENCOUNTER_KEYS,
         useComposedEncounter: useComposedDnD5eEncounter,
         createActions: DnD5eEncounterActions.create,

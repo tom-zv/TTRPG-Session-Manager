@@ -13,6 +13,7 @@ import { advanceTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js"
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { SqlExecutor } from "src/db.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
+import { openComposition } from "src/api/encounters/library/libraryService.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
 import { prepareReversal } from "./history/commitReversal.js";
@@ -22,7 +23,7 @@ import type { RosterRequest, ResolvedRosterChange } from "shared/domain/encounte
 import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/modules/global.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { isOrdinaryRosterCommand, validateDnD5eEvent } from "./dnd5eEventValidator.js";
-import { expandPrep, isPrepCommand } from "./prepExpansion.js";
+import { expandComposition, expandPrep, isPrepCommand } from "./prepExpansion.js";
 import { authorizeDnD5eEvent } from "./dnd5eEventAuth.js";
 import { controlsEntity, hpDisplayFor, isInPlay, turnAccess, turnRunId } from "shared/domain/encounters/dnd5e/view.js";
 import { UserDB } from "src/api/users/types.js";
@@ -226,6 +227,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 }
             }
         }
+        const application = commands.find(command => command.type === "applyComposition");
+        let composition;
+        if (application) {
+            if (!this.transaction || commands.length !== 1 || baseVersion !== this.state.version) {
+                throw new Error("Apply one composition to the current roster");
+            }
+            composition = await openComposition(this.transaction, user, this.state.id, application.id, application.revision);
+            for (const id of composition.ids) references.add(id);
+        }
         const instanceIds = new Set<number>();
         const addParty = this.isGm && events.some(event => event.type === "addParty");
         if (addParty || (!prep && commands.some(command => command.type === "add"))) {
@@ -260,7 +270,17 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (references.size && !await this.canUseTemplates?.(references)) throw new Error("Unavailable roster template");
         const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
-        if (prep) {
+        if (composition) {
+            if (!this.transaction || !this.pcAuthority) throw new Error("Missing composition authority");
+            const data = await composition.resolve();
+            const { events, effects } = await expandComposition(this.transaction, this.state, user, data, this.pcAuthority);
+            if (effects) {
+                const values = effectReplay(effects.before, effects.after);
+                if (!values) throw new Error("Missing starting effects");
+                events.push({ type: "effectChange", values });
+            }
+            this.prep = events;
+        } else if (prep) {
             if (!this.transaction || !this.pcAuthority || !commands.every(isPrepCommand)) {
                 throw new Error("Prepare copies or roll initiative in a separate request");
             }
@@ -271,7 +291,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (command.type === "resolve") {
                 const effects = normalizeEffects(rosterState(this.state));
                 const choices = "resolutions" in command ? command.resolutions : [command];
-                const resolved = resolveSaves(effects, choices);
+                const resolved = resolveSaves(effects, choices, this.state.settings.automation.concentrationLoss);
                 const replay = resolved && effectReplay(effects, resolved.state, undefined, resolved.results);
                 if (this.state.phase !== "running" || !replay || !resolved) throw new Error("Review the current saves");
                 this.effect = { ...replay, kind: "resolution", results: resolved.results };
@@ -446,7 +466,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         } else if (entity && !entity.inGrave && (event.type === "damage" || event.type === "setCurrentHp" ||
             event.type === "setHp" || event.type === "setDeathSaves" || event.type === "setConditions")) {
             const incapacitated = event.type === "setConditions" && event.values.conditions.some(c =>
-                ["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"].includes(c.name.toLowerCase()));
+                c.name.toLowerCase() === "incapacitated" || (this.state.settings.automation.impliedConditions !== false &&
+                    ["paralyzed", "petrified", "stunned", "unconscious"].includes(c.name.toLowerCase())));
             this.checkConcentration(entity.instanceId, event.type === "damage" ? event.values.amount : 0,
                 entity.currentHp === 0 || incapacitated, applied);
         }
@@ -490,7 +511,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     private checkConcentration(id: number, damage: number, down: boolean, applied: DnD5eEncounterEvent[]) {
         const effects = this.state.effects;
         if (this.state.phase !== "running" || !effects) return;
-        const values = effectReplay(effects, afterDamage(effects, id, damage, down));
+        const values = effectReplay(effects, afterDamage(effects, id, damage, down, this.state.settings.automation));
         if (values) this.applyEffects({ ...values, kind: "hit" }, applied);
     }
 
@@ -502,6 +523,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     private resolveRoster(command: RosterRequest): ResolvedRosterChange {
+        if (command.type === "applyComposition") throw new Error("Missing resolved composition");
         if (command.type === "split" && !command.memberIds.every(id =>
             this.state.roster?.groups.some(group => group.memberIds.includes(id)))) {
             throw new Error("Only grouped members can split");

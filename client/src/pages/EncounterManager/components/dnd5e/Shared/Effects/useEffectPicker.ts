@@ -10,6 +10,7 @@ import { useCombatTargets } from "../../../../hooks/useCombatTargets.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 
 export type EffectPick = {
+  actorScope?: string;
   installed?: LibraryEffect;
   suggestion?: EffectSuggestion;
   variantKey?: string;
@@ -52,7 +53,11 @@ export function useEffectPicker(controller: LiveEncounterController) {
     members: player ? orderedEntities.filter(canAdjustHpOf) : undefined,
     phase: encounter?.phase, version: encounter?.version ?? 0, actions, actionSource, heading: headingRef,
   });
-  const targets = controller.targets ?? (player ? playerTargets : undefined);
+  const selection = controller.targets ?? (player ? playerTargets : undefined);
+  // Both application and inspector previews use these targets. Keep the full templates elsewhere.
+  const targets = selection && encounter?.settings.automation.immunityWarnings === false
+    ? { ...selection, members: selection.members.map(member => ({ ...member, conditionImmunities: undefined })) }
+    : selection;
   const [editor, setEditor] = useState<Editor>({ tab: "Conditions", source: "manual", search: "" });
   const open = (row?: number) => {
     if (!targets || targets.draft) return;
@@ -71,30 +76,59 @@ export function useEffectPicker(controller: LiveEncounterController) {
   return {
     targets, editor, setEditor, open, selected: controller.selectedEntity, members: controller.visibleEntities,
     actors: sourceCombatants, effects: encounter?.effects,
+    impliedConditions: encounter?.settings.automation.impliedConditions !== false,
     viewer: { userId, isGm, campaignId },
   };
 }
 
+let nextRead = 0;
+
 export function usePickerLibrary(board: ReturnType<typeof useEffectPicker>, actor?: DnD5eEntity) {
   const { viewer } = board;
   const list = useEffects(viewer);
-  const suggestions = useEffectSuggestions(viewer, actor?.templateId, actor?.controllerRevision);
-  const { refetch } = suggestions;
+  const { refetch: refreshList } = list;
+  const [watch, setWatch] = useState(0);
+  const [read, setRead] = useState<number | "denied">();
   const { campaignId } = viewer;
   const entityId = actor?.templateId;
   const pc = actor?.role === "pc";
+  // Each admitted read must be independent of any GET still in flight before the signal.
+  const ready = !pc || typeof read === "number";
+  const suggestions = useEffectSuggestions(viewer, entityId, actor?.controllerRevision, pc ? read : 0);
   useEffect(() => {
     if (!pc || entityId === undefined) return;
+    let replacing = false;
     return subscribePcSheetUpdates({ campaignId, entityId }, {
-      refresh: () => refetch(), onReadyChange: () => {},
-      onUnavailable: () => void refetch(), onError: () => void refetch(),
+      refresh: async reason => {
+        // Revocation drops the watch and sends one last sheet signal. An empty list alone
+        // cannot distinguish revoked access from a character with no matching effects.
+        if (reason === "sheet") {
+          replacing = true;
+          setRead(undefined);
+          setWatch(previous => previous + 1);
+          void refreshList();
+        }
+      },
+      onReadyChange: admitted => {
+        if (!replacing) setRead(admitted ? ++nextRead : undefined);
+      },
+      onUnavailable: () => setRead("denied"), onError: () => setRead(undefined),
     });
-  }, [campaignId, entityId, pc, refetch, viewer.userId, viewer.isGm]);
+  }, [campaignId, entityId, pc, watch, refreshList, viewer.userId, viewer.isGm]);
+  const authorized = !!actor && ready && suggestions.isFetchedAfterMount && suggestions.isSuccess
+    && suggestions.fetchStatus === "idle";
+  const libraryReady = list.isFetchedAfterMount && list.isSuccess && list.fetchStatus === "idle";
   return {
-    library: list.isSuccess && !list.isFetching ? list.data : [],
-    suggested: actor && suggestions.isSuccess && !suggestions.isFetching ? suggestions.data : [],
+    authorized: authorized && libraryReady,
+    draftLibrary: read === "denied" ? undefined : list.data,
+    library: libraryReady ? list.data : [],
+    suggested: authorized ? suggestions.data : [],
     loading: list.isFetching || suggestions.isFetching,
     failed: list.isError,
-    refresh: () => { void list.refetch(); if (actor) void suggestions.refetch(); },
+    refresh: () => {
+      void list.refetch();
+      if (pc && !ready) setWatch(previous => previous + 1);
+      else if (actor) void suggestions.refetch();
+    },
   };
 }

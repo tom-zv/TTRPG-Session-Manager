@@ -24,7 +24,8 @@ const encounter = {
 } as const;
 const scout: DnD5eEntityDetails = {
   templateId: 100, name: "Scout", role: "creature", controllerUserIds: [2], controllerRevision: 3,
-  conditionImmunities: [{ conditionName: "blinded", conditionNote: "while submerged" }],
+  conditionImmunities: [{ conditionName: "blinded", conditionNote: "while submerged" },
+    { conditionName: "incapacitated", conditionNote: "in sunlight" }],
   createdAt: "2026-01-01", source: "homebrew", imported: false, locallyEdited: false, ac: 15, hp: 10,
   speeds: { walk: 30 }, size: "medium", alignment: "neutral",
   abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
@@ -104,6 +105,20 @@ test("Prone takes two clicks, then a reviewed Bless uses only the three draft re
   expect(button("Select group Scouts")).toHaveAttribute("aria-pressed", "true");
 });
 
+test.each([true, false])("Stunned preflights implied immunity only when enabled (%s)", async enabled => {
+  const snapshot = fight();
+  snapshot.settings = { ...snapshot.settings, automation: { ...snapshot.settings.automation, impliedConditions: enabled } };
+  const { user } = await board(true, snapshot);
+  await user.click(button("Conditions and effects for Seren"));
+  await user.click(button("Stunned"));
+  expect(requests()).toHaveLength(enabled ? 0 : 1);
+  expect(!!screen.queryByText(/Possible immunity · Seren · incapacitated · in sunlight/)).toBe(enabled);
+  if (enabled) await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ values: {
+    type: "apply", preset: { conditions: [{ name: "stunned" }] }, targets: [{ instanceId: 0 }],
+  } }] });
+});
+
 test("a GM can include the warned member and review a refusal without losing edits", async () => {
   const { user } = await board();
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
@@ -134,6 +149,26 @@ test("a participating player sees neither immunity nor GM actions, even after re
   expect(screen.queryByText(/immunity|submerged/i)).toBeNull();
   expect(screen.getByText(/Blinded was not applied/)).toBeInTheDocument();
   expect(requests()).toHaveLength(1);
+});
+
+test("a preset with a suppressed parent does not warn for the inactive child", async () => {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  const { user } = await board(true, snapshot);
+  const effect = { ...bless, preset: { name: "Fog", conditions: [
+    { name: "restrained" }, { name: "blinded", dependsOn: "restrained" },
+  ] } };
+  server.use(http.get("/api/dnd5e/effects/suggestions/101", () => json([
+    { effect, choice: { overrides: { suppress: ["restrained"] } }, snapshot: { saves: [] } },
+  ])));
+  await user.click(button("Conditions and effects for Seren"));
+  await user.click(button("Effects"));
+  await user.click(await screen.findByText("Fog"));
+  expect(screen.queryByText(/Possible immunity/)).toBeNull();
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ values: {
+    type: "preset", overrides: { suppress: ["restrained"] },
+  } }] });
 });
 
 test("suggestions follow the actor, preserving the reviewed variant and requiring missing DCs", async () => {

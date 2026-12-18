@@ -67,6 +67,7 @@ test("A turn and a timed condition depend on the correct clock even across a rou
 
 test("A turn journals the unplayed slots but leaves the generation to the guard", () => {
   const { action } = record([{ type: "nextTurn", values: {} }]);
+  expect(action.readKeys).toContain("settings:automation");
   const board = action.changes.find(change => change.scope === "board")!;
   expect(board.before).toMatchObject({ roster: { schedule: { remaining: ["actor:1"] } } });
   expect(board.after).toMatchObject({ roster: { schedule: { remaining: [] } } });
@@ -84,6 +85,13 @@ test("Starting, leaving and ending a shared turn retain the hidden member alongs
     expect(action.participants).toContainEqual(expect.objectContaining({ instanceId: 1, hidden: true }));
     expect(action.readKeys).toEqual(expect.arrayContaining(["hidden:0", "hidden:1", "entity:1", "grave:1"]));
   }
+});
+
+test("leaving play without an effect delta still depends on automation, a label edit does not", () => {
+  expect(record([{ type: "rosterChange", values: { type: "park", memberIds: [0] } }]).action.readKeys)
+    .toContain("settings:automation");
+  expect(record([{ type: "rosterChange", values: { type: "edit", instanceId: 0, displayName: "Wolf" } }]).action.readKeys)
+    .not.toContain("settings:automation");
 });
 
 test("A parked attacker earns no GM damage credit but the history retains the placement read", () => {

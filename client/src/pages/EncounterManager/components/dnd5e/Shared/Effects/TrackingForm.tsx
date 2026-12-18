@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { EffectOverrides, EffectPreset, EffectSnapshot } from "shared/DTO/effects/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { effectAnchors, type ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import { linked, recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { activeConditions, linked, recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { ApplicationSource, EffectApplication, EffectRecipient } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { Button } from "src/components/Button/Button.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
@@ -43,11 +43,11 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
   const draft = preview(current, patch);
   const affected = recipient ? [recipient] : app.recipients;
   const effective = affected.map(r => recipient || !draft ? draft : preview(draft, r.overrides));
-  const warning = patch.conditions || patch.suppress ? effective.flatMap((rule, index) => {
+  const warning = effective.flatMap((rule, index) => {
     const target = members.find(m => m.instanceId === affected[index].instanceId);
-    return target && rule ? warnings([target], rule.conditions.filter(c => !rule.suppress.includes(c.name))
-      .map(c => c.name), board.viewer.isGm) : [];
-  }) : [];
+    return target && rule && !affected[index].dormant
+      ? warnings([target], [...activeConditions(rule, app.impliedConditions)], board.viewer.isGm) : [];
+  });
   const concentrating = effective.some(r => r?.concentration);
   const conflict = typeof source === "number" && (board.effects?.manualConcentration.includes(source)
     || board.effects?.applications.some(other => other.id !== app.id && other.source === source

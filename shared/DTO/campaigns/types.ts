@@ -1,4 +1,5 @@
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
+import type { ResolvedSettings } from "shared/domain/encounters/settings.js";
 import { DRIVE_URL_MAX_LENGTH } from "shared/domain/campaigns/driveLink.js";
 
 /**
@@ -27,6 +28,34 @@ export interface CampaignListResponse {
 /** Create, edit and, for a player, `PUT /api/campaigns/:id/membership` (join). */
 export interface CampaignResponse {
   campaign: CampaignDTO;
+}
+
+/** Defaults for new D&D encounters, independent of personal visibility and grave settings. */
+export const CAMPAIGN_AUTOMATION = {
+  automation: {
+    expiry: { type: "boolean", defaultValue: true, label: "Expiry", help: "End effects when their duration runs out." },
+    recurringSaves: { type: "boolean", defaultValue: true, label: "Recurring saves", help: "Prompt for repeat saves when due." },
+    concentrationChecks: { type: "boolean", defaultValue: true, label: "Concentration checks", help: "Prompt after qualifying damage." },
+    concentrationLoss: { type: "boolean", defaultValue: true, label: "Concentration loss", help: "End concentration when its source can no longer maintain it." },
+    impliedConditions: { type: "boolean", defaultValue: true, label: "Implied conditions", help: "Link conditions imposed by other conditions." },
+    immunityWarnings: { type: "boolean", defaultValue: true, label: "Immunity warnings", help: "Warn the GM when a target may be immune." },
+  },
+} as const;
+
+export type CampaignAutomation = ResolvedSettings<typeof CAMPAIGN_AUTOMATION>["automation"];
+
+/** GET and PATCH /api/campaigns/:id/automation (GM). */
+export interface CampaignAutomationDTO {
+  campaignId: number;
+  revision: number;
+  automation: CampaignAutomation;
+}
+
+/** Keep both the campaign and revision from the opening read. */
+export interface UpdateCampaignAutomationDTO {
+  campaignId: number;
+  expectedRevision: number;
+  automation: Partial<CampaignAutomation>;
 }
 
 /** `POST /api/campaigns` body (GM). */

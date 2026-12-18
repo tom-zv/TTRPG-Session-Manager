@@ -1,7 +1,6 @@
 import React, { useId, useRef, useState } from "react";
 import { FiChevronDown } from "react-icons/fi";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
-import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import styles from "./TurnDock.module.css";
@@ -12,12 +11,7 @@ type TurnDockProps = {
   nextEntityName?: string;
   correction?: React.ReactNode;
   /** Absent on a read-only board: no turn control is shown. */
-  onNextTurn?: (() => void) | {
-    request: () => void;
-    open: boolean;
-    confirm: () => void;
-    cancel: () => void;
-  };
+  onNextTurn?: () => void;
   retry?: () => void;
   disabled: boolean;
   canMutate: boolean;
@@ -47,7 +41,11 @@ export const TurnDock: React.FC<TurnDockProps> = ({
       {onNextTurn && (
         <button
           className={styles.nextTurnButton}
-          onClick={retry ?? (typeof onNextTurn === "function" ? onNextTurn : onNextTurn.request)}
+          onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
+          onClick={event => {
+            // The first click may have advanced to a new grant already.
+            if (event.detail <= 1) (retry ?? onNextTurn)();
+          }}
           disabled={disabled && !retry}
           aria-keyshortcuts={canMutate ? "t" : undefined}
           title={retry ? "Reload turn information" : canMutate ? "Advance to the next turn (t)" : "End your turn"}
@@ -55,16 +53,6 @@ export const TurnDock: React.FC<TurnDockProps> = ({
           <span>{retry ? "Retry loading turn" : canMutate ? "Next Turn" : "End My Turn"}</span>
           {canMutate && !disabled && <KeyHint keys={["T"]} variant="button" />}
         </button>
-      )}
-      {typeof onNextTurn === "object" && !disabled && !retry && (
-        <ConfirmDialog
-          isOpen={onNextTurn.open}
-          title="Defer pending saves?"
-          message="These saves will stay open for later. Advance to the next turn?"
-          confirmLabel="Defer and advance"
-          onConfirm={onNextTurn.confirm}
-          onCancel={onNextTurn.cancel}
-        />
       )}
     </div>
   );

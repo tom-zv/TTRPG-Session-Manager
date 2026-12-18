@@ -15,6 +15,9 @@ import {
   turnAccess,
   turnRunId,
 } from "shared/domain/encounters/dnd5e/view.js";
+import type { SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { useImmunityFeedback } from "../Shared/Effects/immunity.js";
+import { saveRows } from "./Console/Pending.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { nextActorId } from "shared/domain/encounters/dnd5e/initiative.js";
@@ -63,6 +66,8 @@ export function useLiveEncounterController({
   playerBoard,
 }: LiveEncounterProps) {
   const { currentUser } = useAuth();
+  const immunity = useImmunityFeedback(isGm && currentUser?.isGm && !playerBoard
+    ? `${currentUser.id}/${campaignId}/${encounterId}` : undefined);
   const {
     encounter,
     isLoading,
@@ -73,7 +78,7 @@ export function useLiveEncounterController({
     lastOperation,
     rejoin,
     actions,
-  } = useLiveEncounter(system, campaignId, encounterId, playerBoard?.details);
+  } = useLiveEncounter(system, campaignId, encounterId, playerBoard?.details, immunity.receive);
   const isPlayerBoard = playerBoard !== undefined;
   const isHistory = playerBoard?.history === true;
 
@@ -109,8 +114,10 @@ export function useLiveEncounterController({
   );
   // A player who may not deal damage (an observer, or outside the fight) gets no HP controls at all.
   const hideHpActions = isPlayerBoard && !(isWritable && isRunning && hasControlledCombatant(acting, allEntities ?? []));
-  const [isEntityPickerOpen, setIsEntityPickerOpen] = useState(false);
-  const [addHidden, setAddHidden] = useState(false);
+  // Two openings can share the same board while an earlier add is awaiting acknowledgement.
+  const [picker, setPicker] = useState<{ board: NonNullable<typeof encounter> }>();
+  const openPicker = () => { if (encounter) setPicker({ board: encounter }); };
+  const closePicker = () => setPicker(current => current === picker ? undefined : current);
   // Everything below draws from this list, so a hidden entity never reaches a player's screen.
   const visibleEntities = useMemo(
     () => encounter?.entities.filter((entity) => !entity.inReserve && isVisibleTo(viewer, entity)) ?? [],
@@ -150,7 +157,10 @@ export function useLiveEncounterController({
       if (!slot) return;
       const members = slot.memberIds.flatMap(memberId => visible.get(memberId) ?? []);
       const group = isGm && board.roster.groups.find(candidate => `group:${candidate.id}` === slot.id);
-      const label = group ? group.name : members.map(memberName).join(", ") || "Hidden combatant";
+      const names = members.map(memberName).join(", ") || "Hidden combatant";
+      // Partial deployments keep the original group name on both slots.
+      const duplicate = group && board.roster.groups.some(other => other.id !== group.id && other.name === group.name);
+      const label = duplicate ? `${group.name} · ${names}` : group ? group.name : names;
       return { slot, members, label };
     };
     return { active: describe(board.initiativeOrder[board.currentTurn]), next: describe(nextActorId(board)) };
@@ -367,6 +377,8 @@ export function useLiveEncounterController({
   const [advancing, setAdvancing] = useState(false);
   const sendingTurn = useRef(false);
   const nextTurnDisabled = !token || advancing || history.failed;
+  const immunityWarning = isWritable && encounter && encounter.settings.automation.immunityWarnings !== false
+    ? immunity.feedback(visibleEntities, encounter.version) : undefined;
   const deathAnnouncement = lastOperation?.appliedEvents.flatMap((event) => {
     if (event.type !== "moveToGrave" && event.type !== "restoreFromGrave") return [];
     const entity = visibleEntities.find((candidate) => candidate.instanceId === event.values.targetId);
@@ -375,35 +387,78 @@ export function useLiveEncounterController({
     return [`${name} ${event.type === "moveToGrave" ? "moved to the grave" : "returned to initiative"}.`];
   }).join(" ");
 
-  const pendingIds = useMemo(() => turn ? pendingForTurn(turn.state).map(p => String(p.id)) : [], [turn]);
-  const [reviewing, setReviewing] = useState<string>();
-  // Never transfer a confirmation to a changed occurrence, assignment or set of saves.
-  const grant = JSON.stringify([boardScope, turn?.state.version, token, turn?.controllers, pendingIds]);
-  const advance = async () => {
-    if (!turn || !token || nextTurnDisabled || !actions || sendingTurn.current) return;
-    setReviewing(undefined);
+  // Project on the complete roster. Only controlled checks may contribute to a
+  // player-facing label, count, dialog or explicit result.
+  const due = useMemo(() => board ? pendingForTurn(board) : [], [board]);
+  const rows = useMemo(() => board?.effects && isWritable
+    ? saveRows(board.effects, due, orderedEntities.filter(canControlEntity), isGm,
+      member => hpDisplayForEntity(member) === "exact", board.settings.automation.concentrationLoss) : [],
+  [board, due, orderedEntities, canControlEntity, isGm, hpDisplayForEntity, isWritable]);
+  const turnRows = rows.filter(row => row.prompt.status === "due");
+  const version = encounter?.version ?? 0;
+  const storedRows = rows.filter(row => !row.projected);
+  const grant = JSON.stringify([token, turn?.controllers]);
+  const [reviewing, setReviewing] = useState<{
+    scope: string; runId?: string | null; grant?: string; version: number; edited: boolean;
+  }>();
+  const advance = reviewing?.grant !== undefined;
+  const reviewRows = advance ? turnRows : storedRows;
+  const suspended = isLoading && !encounter;
+  if (reviewing) {
+    const scopeLost = !isWritable || reviewing.scope !== boardScope ||
+      (reviewing.runId !== undefined && reviewing.runId !== run?.runId);
+    const turnLost = advance && (history.failed || reviewing.grant !== grant ||
+      (!reviewing.edited && reviewing.version !== version));
+    if (scopeLost || (!suspended && (turnLost || !reviewRows.length))) setReviewing(undefined);
+  }
+
+  const submit = async (advance: boolean, results: SaveResolution[]) => {
+    if (!board || !isWritable || !actions || sendingTurn.current || advancing) return false;
+    const eligible = advance ? turnRows : storedRows;
+    if (results.some(r => !eligible.some(({ prompt }) => prompt.id === r.pendingId && prompt.revision === r.revision))) {
+      return false;
+    }
     sendingTurn.current = true;
     setAdvancing(true);
     try {
-      const accepted = await actions.effects.advance(turn.state.version, {
-        token, controllers: turn.controllers, pendingIds, defer: pendingIds.length > 0,
-      });
+      let accepted: boolean;
+      if (advance) {
+        if (!turn || !token || nextTurnDisabled) return false;
+        accepted = await actions.effects.advance(turn.state.version, {
+          token, controllers: turn.controllers, pendingIds: due.map(p => String(p.id)),
+          defer: results.length < due.length, ...(results.length ? { resolutions: results } : {}),
+        });
+      } else {
+        if (!results.length) return false;
+        accepted = await actions.effects.apply(version, { type: "resolve", resolutions: results });
+      }
       if (!accepted) await rejoin();
+      return accepted;
     } finally {
       sendingTurn.current = false;
       setAdvancing(false);
     }
   };
 
-  const requestTurn = () => pendingIds.length ? setReviewing(grant) : void advance();
-  const handleNextTurn = pendingIds.length ? {
-    request: requestTurn, open: reviewing === grant, confirm: advance, cancel: () => setReviewing(undefined),
-  } : requestTurn;
-
-  const handleAddEntity = (templateId: number, name: string, hp: number) => {
-    setIsEntityPickerOpen(false);
-    if (!canMutate || !actions) return;
-    actions.global.addEntity(templateId, name, hp, addHidden);
+  const openReview = (turnGrant?: string) => {
+    if (!reviewing && !advancing && isWritable && board) {
+      setReviewing({ scope: boardScope, runId: run?.runId, grant: turnGrant, version, edited: false });
+    }
+  };
+  const requestTurn = () => {
+    if (nextTurnDisabled || reviewing) return;
+    if (turnRows.length) openReview(grant);
+    else void submit(true, []);
+  };
+  const review = reviewing && {
+    rows: reviewRows, version, isGm, busy: advancing, advance, suspended,
+    onEdit: () => setReviewing(current => current && !current.edited ? { ...current, edited: true } : current),
+    submit: (results: SaveResolution[]) => submit(advance, results),
+    close: () => setReviewing(current => current === reviewing ? undefined : current),
+  };
+  const handleNextTurn = { request: requestTurn, review: advance ? review : undefined };
+  const saves = {
+    rows, version, busy: advancing, open: () => openReview(), review: advance ? undefined : review,
   };
 
   // The cached party is a preview. The command uses the current party and board on the server.
@@ -498,8 +553,8 @@ export function useLiveEncounterController({
               bindings: [{ key: "t" }],
               label: "Next turn",
               section: "view" as const,
-              action: () => {
-                requestTurn();
+              action: (event: KeyboardEvent) => {
+                if (!event.repeat) requestTurn();
               },
             },
           ]
@@ -567,9 +622,7 @@ export function useLiveEncounterController({
               bindings: [{ key: "a" }],
               label: "Add entity to encounter",
               section: "view" as const,
-              action: () => {
-                setIsEntityPickerOpen(true);
-              },
+              action: openPicker,
             },
           ]
         : []),
@@ -605,7 +658,7 @@ export function useLiveEncounterController({
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
     isBootstrapping, hasDataError, lifecycleError, commandError,
     isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    targets, visibleEntities, orderedEntities, graveEntities, activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, deathAnnouncement,
+    targets, saves, board, lastOperation, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities, activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
     handleSelectEntity, handleTogglePin, canEndTurn, nextTurnDisabled, handleNextTurn,
     retryTurn: history.failed && turn ? history.retry : undefined,
@@ -613,7 +666,7 @@ export function useLiveEncounterController({
     quickSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
-    isEntityPickerOpen, setIsEntityPickerOpen, addHidden, setAddHidden, handleAddEntity,
+    pickerBoard: picker?.board, openPicker, closePicker,
     addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
     confirmingReset, setConfirmingReset, handleResetEncounter,
     sideCardSheetable,

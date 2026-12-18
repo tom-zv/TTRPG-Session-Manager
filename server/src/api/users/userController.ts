@@ -1,6 +1,8 @@
 import { userToDto, userToSummaryDto } from "./userTransformer.js";
 import { UnauthorizedError, ValidationError } from "../HttpErrors.js";
 import userModel from "./userModel.js";
+import userService from "./userService.js";
+import type { UserPreferencesResponse } from "shared/DTO/users/types.js";
 import { validatePreferencesPatch } from "shared/domain/users/preferences.js";
 
 import { Request, Response, NextFunction } from "express";
@@ -35,19 +37,19 @@ export default {
   patchPreferences,
 }
 
-async function getPreferences(req: Request, res: Response, next: NextFunction) {
+async function getPreferences(req: Request, res: Response<UserPreferencesResponse>, next: NextFunction) {
   try {
     const user = (req as AuthRequest).userSession!.userDb;
-    res.json({ preferences: await userModel.getPreferences(user.id) });
+    res.json({ preferences: await userService.getPreferences(user) });
   } catch (error) { next(error); }
 }
 
-async function patchPreferences(req: Request, res: Response, next: NextFunction) {
+async function patchPreferences(req: Request, res: Response<UserPreferencesResponse>, next: NextFunction) {
   try {
     let patch;
     try { patch = validatePreferencesPatch(req.body); }
     catch (error) { throw new ValidationError((error as Error).message); }
     const user = (req as AuthRequest).userSession!.userDb;
-    res.json({ preferences: await userModel.patchPreferences(user.id, patch) });
+    res.json({ preferences: await userService.patchPreferences(user, patch) });
   } catch (error) { next(error); }
 }

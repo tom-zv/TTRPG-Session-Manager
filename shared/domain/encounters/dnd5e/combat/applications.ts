@@ -57,10 +57,10 @@ function resolveEdit({ implications: _implications, variant, suppress, ...preset
 export function recipientEffect(app: EffectApplication, recipient: EffectRecipient) {
   const effect = resolveEdit(app.snapshot, recipient.overrides);
   if (!effect) throw new Error("Invalid stored recipient overrides");
-  return effect;
+  return app.impliedConditions === false ? { ...effect, implications: [] } : effect;
 }
 
-function activeConditions(snapshot: EffectSnapshot, implied: boolean) {
+export function activeConditions(snapshot: EffectSnapshot, implied = true) {
   const active = new Set<StandardCondition>();
   // A dependency need not precede its child in an authored list.
   let previous = -1;
@@ -167,9 +167,11 @@ function transitions(before: EffectsState, draft: EffectsState, board: RosterSta
     for (const id of active) {
       const old = projectEffects(prior, id, tracking);
       const next = projectEffects(draft, id, tracking);
-      if (tracking.implied !== false && !old.badges.has("unconscious") && next.badges.has("unconscious")
-        && !draft.fallenProne.includes(id)) draft.fallenProne.push(id);
-      if (tracking.concentrationLoss !== false && next.isConcentrating && next.badges.has("incapacitated")
+      const fall = next.badges.get("unconscious")?.some(cause => cause !== "fall" && "applicationId" in cause &&
+        draft.applications.find(app => app.id === cause.applicationId)?.impliedConditions !== false);
+      if (fall && !old.badges.has("unconscious") && !draft.fallenProne.includes(id)) draft.fallenProne.push(id);
+      if ((tracking.concentrationLoss ?? board.settings.automation.concentrationLoss) !== false
+        && next.isConcentrating && next.badges.has("incapacitated")
         && (!old.badges.has("incapacitated") || !old.isConcentrating)) lost.push(id);
     }
     for (const id of lost) endConcentration(draft, id);
@@ -254,6 +256,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     const app: EffectApplication = {
       id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }),
       snapshot: base.value, clock: null,
+      ...((tracking.implied ?? board.settings.automation.impliedConditions) === false && { impliedConditions: false }),
       recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId,
         overrides: structuredClone(definedOverrides(target.overrides ?? {})) })),
     };
@@ -317,7 +320,8 @@ export function reconcileEffects(state: EffectsState, before: RosterState, after
     const id = row.instanceId;
     const previous = before.entityStates.find(m => m.instanceId === id);
     if (row.inGrave || row.inReserve) {
-      if (before.phase === "running" && previous && !previous.inGrave && !previous.inReserve) endConcentration(draft, id);
+      if (before.phase === "running" && previous && !previous.inGrave && !previous.inReserve &&
+        (tracking.concentrationLoss ?? after.settings.automation.concentrationLoss) !== false) endConcentration(draft, id);
       continue;
     }
     active.add(id);

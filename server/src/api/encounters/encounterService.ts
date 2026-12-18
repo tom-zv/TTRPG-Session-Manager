@@ -25,6 +25,7 @@ async function insertEncounter(system: SystemType, data: EncounterInsertData, cr
   await campaignService.assertCampaignAccess(creator, data.campaign_id);
   const creatorId = creator.id;
   const preferences = await userModel.getPreferences(creatorId);
+  const defaults = system === "dnd5e" ? await campaignService.getAutomation(data.campaign_id) : undefined;
   const insertId = await encounterModel.insertEncounter(data);
 
   if (!insertId) {
@@ -33,7 +34,7 @@ async function insertEncounter(system: SystemType, data: EncounterInsertData, cr
 
   switch (system) {
     case 'dnd5e':
-      await dnd5eEncounterService.createSnapshot(insertId, resolveEncounterSettings(preferences.encounterDefaults?.dnd5e));
+      await dnd5eEncounterService.createSnapshot(insertId, resolveEncounterSettings(preferences.encounterDefaults?.dnd5e), defaults?.automation);
       break;
     default:
       throw new Error(`Unsupported system: ${system}`);

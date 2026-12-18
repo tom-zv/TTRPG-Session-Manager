@@ -2,9 +2,16 @@ import type React from "react";
 import { useState } from "react";
 import { GiWarlockEye } from "react-icons/gi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
-import { ToggleSwitch } from "../Shared/ToggleSwitch/ToggleSwitch.js";
+import { PrepOverview } from "../Shared/Prep/PrepOverview.js";
+import { Reserves } from "./Console/Reserves.js";
+import { InitiativeEditor } from "../Shared/Prep/InitiativeEditor.js";
 import { TurnDock } from "./TurnDock.js";
+import { Overview } from "./Console/Overview.js";
+import { SaveGrid } from "./Console/SaveGrid.js";
+import { Pending } from "./Console/Pending.js";
+import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { Console } from "./Console/Console.js";
+import { EncounterNotes } from "./Console/EncounterNotes.js";
 import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
 import { EncounterSettingsPanel } from "./EncounterSettingsPanel.js";
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
@@ -21,7 +28,8 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { EntityPicker } from "../Shared/EntityPicker/EntityPicker.js";
+import { Builder } from "../Shared/Prep/Builder.js";
+import { SetupLibrary } from "../Shared/Prep/CompositionLibrary.js";
 import { QuickSheetPanel } from "./QuickSheet/QuickSheetPanel.js";
 import { useLiveEncounterController, type LiveEncounterController, type LiveEncounterProps } from "./useLiveEncounterController.js";
 
@@ -52,12 +60,13 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
     quickSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
-    isEntityPickerOpen, setIsEntityPickerOpen, addHidden, setAddHidden, handleAddEntity,
+    pickerBoard, openPicker, closePicker,
     addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
     confirmingReset, setConfirmingReset, handleResetEncounter,
   } = controller;
   const sideCardSheetable = selectedEntity !== undefined && controller.sideCardSheetable;
 
+  const saveReview = handleNextTurn.review ?? controller.saves.review;
   const gmBoard = isGm && !isPlayerBoard;
   const effectBoard = useEffectPicker(controller);
   const { targets } = effectBoard;
@@ -66,30 +75,34 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
     <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
   );
   const turnDock = isRunning && encounter && (
-    <TurnDock
-      currentRound={encounter.currentRound}
-      activeEntityName={activeEntityName}
-      nextEntityName={controller.nextEntityName}
-      correction={gmBoard ? <><span ref={setTurnSlot} style={{ display: "contents" }} />{statsButton}</> : undefined}
-      onNextTurn={canEndTurn ? handleNextTurn : undefined}
-      retry={controller.retryTurn}
-      disabled={nextTurnDisabled}
-      canMutate={canMutate}
-      sourceSelector={canMutate || (isWritable && sourceCombatants.length > 1)
-        ? {
-          scope: sourceScope,
-          label: actingAs ?? "Unattributed",
-          options: sourceOptions,
-          selectedKey: sourceKey,
-          onSelect: (key) => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
-        }
-        : undefined}
-    />
+    <>
+      <TurnDock
+        currentRound={encounter.currentRound}
+        activeEntityName={activeEntityName}
+        nextEntityName={controller.nextEntityName}
+        correction={gmBoard ? <><span ref={setTurnSlot} style={{ display: "contents" }} />{statsButton}</> : undefined}
+        onNextTurn={canEndTurn ? handleNextTurn.request : undefined}
+        retry={controller.retryTurn}
+        disabled={nextTurnDisabled}
+        canMutate={canMutate}
+        sourceSelector={canMutate || (isWritable && sourceCombatants.length > 1)
+          ? {
+            scope: sourceScope,
+            label: actingAs ?? "Unattributed",
+            options: sourceOptions,
+            selectedKey: sourceKey,
+            onSelect: (key) => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
+          }
+          : undefined}
+      />
+      <TurnReminders key={encounterId} controller={controller} />
+    </>
   );
 
   return (
     <EncounterCampaignId.Provider value={campaignId}>
     <EffectBoard value={effectBoard}>
+    {phase !== "ended" && saveReview && <SaveGrid {...saveReview} />}
     <div className="page-container">
       <div data-gm-board={gmBoard || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>
@@ -119,11 +132,12 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
               </button>
             )}
             {(!gmBoard || !isRunning) && statsButton}
-            {isGm && encounter && actions && (
-              <EncounterSettingsPanel settings={encounter.settings} actions={actions} canMutate={canMutate} />
+            {gmBoard && currentUser && encounter && actions && (
+              <EncounterSettingsPanel key={`settings/${currentUser.id}/${campaignId}/${encounterId}`}
+                alignStart={phase === "setup" && canMutate} userId={currentUser.id} campaignId={campaignId} settings={encounter.settings} actions={actions} canMutate={canMutate} />
             )}
-            {canMutate && encounter && actions && (
-              <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={() => setIsEntityPickerOpen(true)}>
+            {canMutate && phase !== "ended" && encounter && actions && (
+              <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={openPicker}>
                 + Add Entity
               </button>
             )}
@@ -138,20 +152,18 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                 + Add party
               </button>
             )}
+
+            {gmBoard && currentUser && actions && !encounterEnded && !hasDataError && (!phase || phase === "setup") && (
+              <SetupLibrary key={`library/${currentUser.id}/${campaignId}/${encounterId}`}
+                campaignId={campaignId} userId={currentUser.id} encounter={encounter}
+                prep={actions.prep} disabled={!canMutate || isBootstrapping} />
+            )}
+            {gmBoard && canMutate && encounter && actions && currentUser && phase === "setup" && (
+              <PrepOverview key={encounterId} encounter={encounter} userId={currentUser.id}
+                apply={(version, command) => actions.roster.apply(version, command)} />
+            )}
             {canMutate && encounter && actions && phase === "setup" && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => actions.global.startCombat()}
-                disabled={encounter.initiativeOrder.length === 0}
-                title={
-                  encounter.initiativeOrder.length === 0
-                    ? "Add at least one entity before starting combat"
-                    : "Begin round 1 with the current initiative order"
-                }
-              >
-                Start combat
-              </button>
+              <InitiativeEditor encounter={encounter} actions={actions} disabled={isBootstrapping} />
             )}
             {canMutate && actions && isRunning && (
               <button
@@ -202,6 +214,12 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
         {commandError && (
           <p role="alert" className={styles.liveMessageError}>
             Action failed: {commandError}
+          </p>
+        )}
+
+        {gmBoard && controller.immunityWarning && (
+          <p role="status" className={styles.liveMessageStatus} key={controller.immunityWarning.version}>
+            Possible immunity · {controller.immunityWarning.text}
           </p>
         )}
 
@@ -291,6 +309,17 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                     {currentUser && !encounterEnded && (isRunning || phase === "ended") && (
                       <Console key={`${currentUser.id}/${campaignId}/${encounterId}`} userId={currentUser.id}
                         campaignId={campaignId} encounterId={encounterId} isGm={gmBoard} turnSlot={turnSlot}
+                        pendingCount={controller.saves.rows.length}
+                        slots={{
+                          Notes: gmBoard && isWritable && <EncounterNotes
+                            userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} />,
+                          ...(isRunning && isWritable ? {
+                            Pending: controller.saves.rows.length > 0 && <Pending controller={controller} />,
+                            Overview: gmBoard && <Overview controller={controller} />,
+                            Reserves: gmBoard && actions && encounter && <Reserves encounter={encounter}
+                              apply={(version, command) => actions.roster.apply(version, command)} />,
+                          } : {}),
+                        }}
                         version={encounter?.version} confirm={isRunning && isWritable && actions
                           ? preview => actions.history.confirm(preview) : undefined} />
                     )}
@@ -397,24 +426,13 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
             onClose={() => setStatsEncounterId(null)}
           />
         )}
-        <Dialog
-          isOpen={isEntityPickerOpen}
-          onClose={() => setIsEntityPickerOpen(false)}
-          title="Add Entity to Encounter"
-        >
-          <ToggleSwitch
-            checked={addHidden}
-            onChange={setAddHidden}
-            label="Add hidden from players"
-            help="Players will not see the entity until you reveal it from its options."
-          />
-          <EntityPicker
-            campaignId={campaignId}
-            onSelect={handleAddEntity}
-            onCancel={() => setIsEntityPickerOpen(false)}
-            title="Select an entity to add"
-          />
-        </Dialog>
+        {phase !== "ended" && pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
+          <Dialog isOpen title="Add Entity to Encounter" onClose={closePicker}>
+            <Builder prep={actions.prep} campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
+              disabled={!canMutate || isBootstrapping || !encounter} close={closePicker}
+              add={(version, picks) => actions.prep.add(version, picks)} />
+          </Dialog>
+        )}
       </div>
     </div>
     </EffectBoard>

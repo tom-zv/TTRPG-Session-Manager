@@ -183,6 +183,25 @@ describe("released PCs read their carried HP again", () => {
   });
 });
 
+test("a snapshot overtaking buffered changes never delivers them as live feedback", async () => {
+  const live: number[] = [];
+  const receive = (_state: DnD5eEncounterState, operation?: EncounterOperation<DnD5eEncounterEvent>) => {
+    if (operation) live.push(operation.version);
+  };
+  const { result } = renderHookWithProviders(() => useLiveEncounter("dnd5e", CAMPAIGN_ID, board.id, undefined, receive),
+    { user: gm, sessionToken: "gm-token" });
+  await waitFor(() => expect(result.current.isLifecycleReady).toBe(true));
+  const hit = { type: "damage", values: { targetId: 0, amount: 1 } } satisfies DnD5eEncounterEvent;
+  const send = (version: number) => fakeSocket("/encounter").serverEmit("encounter:operation", operationAt(version, [hit]));
+  act(() => send(5));
+  joined = { ...joined, version: 5 };
+  await act(async () => { await result.current.rejoin(); });
+  await waitFor(() => expect(result.current.encounter?.version).toBe(5));
+  act(() => { send(5); send(7); send(6); send(6); });
+  await waitFor(() => expect(result.current.encounter?.version).toBe(7));
+  expect(live).toEqual([6, 7]);
+});
+
 describe("releases this session did not apply", () => {
   /** The board's state as the server holds it after Bram's copy was removed at v5. */
   const withoutBram = (phase: DnD5eEncounterState["phase"] = "running"): DnD5eEncounterState => ({

@@ -22,6 +22,8 @@ export interface EffectApplication {
   source: ApplicationSource;
   /** Selected variant and resolved values only. No library ownership or sharing data. */
   snapshot: EffectSnapshot;
+  /** Frozen on application. Older entries always included the standard implications. */
+  impliedConditions?: false;
   clock: EffectClock | null;
   recipients: EffectRecipient[];
 }

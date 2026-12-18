@@ -1,4 +1,6 @@
 import type {
+  CampaignAutomationDTO,
+  UpdateCampaignAutomationDTO,
   CampaignDTO,
   CampaignMemberDTO,
   CampaignMembersResponse,
@@ -27,6 +29,15 @@ async function campaignError(response: Response, fallback: string): Promise<Camp
 
 function request<T>(path: string, init: RequestInit, fallback: string): Promise<T> {
   return requestJson<T>(`/api/campaigns${path}`, fallback, init, campaignError);
+}
+
+export function getCampaignAutomation(id: number, signal?: AbortSignal) {
+  return request<CampaignAutomationDTO>(`/${id}/automation`, { signal }, "Failed to load campaign defaults");
+}
+
+export function updateCampaignAutomation(input: UpdateCampaignAutomationDTO) {
+  return request<CampaignAutomationDTO>(`/${input.campaignId}/automation`,
+    { method: "PATCH", body: JSON.stringify(input) }, "Failed to save campaign defaults");
 }
 
 /** Every campaign for a GM; the player's memberships otherwise. */

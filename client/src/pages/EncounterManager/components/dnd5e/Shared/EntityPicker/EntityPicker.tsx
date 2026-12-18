@@ -1,92 +1,49 @@
 import React, { useState, useMemo } from 'react';
-import { useDnD5eEntitySummaries } from 'src/pages/EncounterManager/api/dnd5e/entities/query/useDnD5eEntityQueries.js';
-import type { DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
+
+import type { EncounterPrepTemplate } from 'shared/DTO/encounterPrep.js';
 import styles from './EntityPicker.module.css';
 import { Badge, type BadgeTone } from 'src/components/Badge/Badge.js';
 
-const ROLE_TONE: Record<DnD5eEntitySummary['role'], BadgeTone> = { pc: 'accent', npc: 'warning', creature: 'danger' };
+const ROLE_TONE: Record<EncounterPrepTemplate['role'], BadgeTone> = { pc: 'accent', npc: 'warning', creature: 'danger' };
 
 interface EntityPickerProps {
-  /** The encounter's campaign: the picker offers the entities it has. */
-  campaignId: number;
-  onSelect: (templateId: number, name: string, hp: number) => void;
-  onCancel?: () => void;
-  excludeIds?: number[];
-  title?: string;
+  templates: EncounterPrepTemplate[];
+  recent: number[];
+  onSelect: (template: EncounterPrepTemplate) => void;
 }
 
-export const EntityPicker: React.FC<EntityPickerProps> = ({ 
-  campaignId,
-  onSelect, 
-  onCancel,
-  title = 'Select Entity'
-}) => {
+export const EntityPicker: React.FC<EntityPickerProps> = ({ templates, recent, onSelect }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<'all' | 'pc' | 'npc' | 'creature'>('all');
-  
-  const { data: entitySummaries, isLoading, error } = useDnD5eEntitySummaries(campaignId);
 
   const filteredEntities = useMemo(() => {
-    if (!entitySummaries) return [];
-    
-    return entitySummaries.filter(entity => {
-      
+    return templates.filter(entity => {
       // Filter by type
       if (selectedType !== 'all' && entity.role !== selectedType) return false;
-      
+
       // Filter by search query
       if (searchQuery.trim()) {
         const query = searchQuery.trim().toLowerCase();
         return entity.name.toLowerCase().includes(query);
       }
-      
+
       return true;
     });
-  }, [entitySummaries, selectedType, searchQuery]);
-
-  const handleSelect = (entity: DnD5eEntitySummary) => {
-    onSelect(entity.templateId, entity.name, entity.hp);
-  };
-
-  if (isLoading) {
-    return (
-      <div className={styles.entityPicker}>
-        <h2>{title}</h2>
-        <div className={styles.entityPickerLoading}>Loading entities...</div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className={styles.entityPicker}>
-        <h2>{title}</h2>
-        <div className={styles.entityPickerError}>
-          Error loading entities: {(error as Error).message}
-        </div>
-        {onCancel && (
-          <button type="button" onClick={onCancel} className="btn btn-secondary">
-            Close
-          </button>
-        )}
-      </div>
-    );
-  }
+  }, [templates, selectedType, searchQuery]);
 
   return (
     <div className={styles.entityPicker}>
-      <h2>{title}</h2>
-      
       <div className={styles.entityPickerFilters}>
         <input
           type="text"
+          aria-label="Search entities"
           placeholder="Search entities..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           className={styles.searchInput}
         />
-        
-        <select 
+
+        <select aria-label="Entity type"
           value={selectedType}
           onChange={(e) => setSelectedType(e.target.value as typeof selectedType)}
           className={styles.typeFilter}
@@ -98,6 +55,15 @@ export const EntityPicker: React.FC<EntityPickerProps> = ({
         </select>
       </div>
 
+      {recent.some(id => filteredEntities.some(entity => entity.templateId === id)) && (
+        <div className={styles.recents}>Recent
+          {recent.map(id => {
+            const entity = filteredEntities.find(entry => entry.templateId === id);
+            return entity && <button type="button" key={id} className="btn btn-secondary"
+              onClick={() => onSelect(entity)}>{entity.name}</button>;
+          })}
+        </div>
+      )}
       <div className={styles.entityPickerList}>
         {filteredEntities.length === 0 ? (
           <div className={styles.entityPickerEmpty}>
@@ -105,16 +71,16 @@ export const EntityPicker: React.FC<EntityPickerProps> = ({
           </div>
         ) : (
           filteredEntities.map(entity => (
-            <button 
+            <button
               key={entity.templateId}
               className={styles.entityPickerItem}
-              onClick={() => handleSelect(entity)}
+              onClick={() => onSelect(entity)}
               type="button"
             >
               <div className={styles.entityItemName}>{entity.name}</div>
               <div className={styles.entityItemDetails}>
                 <Badge tone={ROLE_TONE[entity.role]}>{entity.role.toUpperCase()}</Badge>
-                {entity.cr !== undefined && entity.cr !== "" && (
+                {entity.cr && (
                   <span className={styles.entityCr}>CR {entity.cr}</span>
                 )}
               </div>
@@ -123,13 +89,6 @@ export const EntityPicker: React.FC<EntityPickerProps> = ({
         )}
       </div>
 
-      {onCancel && (
-        <div className={styles.entityPickerActions}>
-          <button type="button" onClick={onCancel} className="btn btn-secondary">
-            Cancel
-          </button>
-        </div>
-      )}
     </div>
   );
 };

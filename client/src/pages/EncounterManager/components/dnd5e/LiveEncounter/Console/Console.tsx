@@ -49,6 +49,7 @@ export function Console({ slots = {}, pendingCount, isGm = true, turnSlot, versi
   }, [key, expanded, height, active]);
 
   const [review, setReview] = useState<(Review & { version: number }) | null>(null);
+  if (review && !confirm) setReview(null);
   const { first, entries: rows, failed, retry, hasOlder, busy, loadOlder, refresh, refreshing } = useHistory(scope, isGm || expanded);
   const entries = !isGm && refreshing ? undefined : rows;
   const writable = confirm && first?.phase === "running" && first.version === version;
@@ -86,7 +87,8 @@ export function Console({ slots = {}, pendingCount, isGm = true, turnSlot, versi
           <button key={name} type="button" aria-pressed={name === active}
             onClick={() => setPrefs({ ...prefs, tab: name })}>{name}</button>
         ))}
-        {!!pendingCount && <span>{pendingCount} pending</span>}
+        {!!pendingCount && slots.Pending && <button type="button"
+          onClick={() => setPrefs({ ...prefs, expanded: true, tab: "Pending" })}>{pendingCount} pending</button>}
         {expanded && <button type="button" className={styles.size}
           onClick={() => setPrefs({ ...prefs, height: height === 200 ? 320 : 200 })}>
           {height === 200 ? "Taller" : "Shorter"}

@@ -70,6 +70,10 @@ function linkedMembers(app: EffectApplication) {
 /** Dependencies come from the steps, including reads that produced no net change.
  * Only the final difference is a restore patch. */
 function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, read: Set<string>, write: Set<string>) {
+  // A disabled rule may leave no effect delta. Record the boundary itself
+  // as well as independent applications, edits and save resolutions.
+  if (isPlacement(event) || event.type === "nextTurn" ||
+      (event.type === "effectChange" && event.values.kind !== "exhaustion")) read.add("settings:automation");
   if (isEntityEvent(event)) {
     const id = event.values.targetId;
     if (isCombatRecordingEvent(event) || event.type === "moveToGrave" || event.type === "seedPcVitals") {
@@ -79,10 +83,11 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
     if (event.type === "damage" || event.type === "setCurrentHp" || event.type === "setHp" ||
         event.type === "setDeathSaves" || event.type === "setConditions") read.add(`concentration:${id}`);
     switch (event.type) {
-      case "damage": case "heal": case "setCurrentHp": case "setHp":
+      case "damage": case "heal": case "setCurrentHp": case "setHp": case "setDeathSaves":
         read.add("settings:automation");
         break;
       case "setConditions":
+        read.add("settings:automation");
         if (event.values.exhaustion !== undefined) write.add(`exhaustion:${id}`);
         if (event.values.conditions.some(condition => condition.duration !== null)) read.add("turn");
         write.add(`conditions:${id}`);

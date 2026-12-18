@@ -1,26 +1,9 @@
 .entityPicker {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  max-width: 600px;
+  gap: 0.5rem;
+  min-width: 0;
   margin: 0 auto;
-}
-
-.entityPicker h2 {
-  margin: 0 0 1rem;
-  color: var(--text-primary);
-}
-
-.entityPickerLoading {
-  padding: 2rem;
-  text-align: center;
-  color: var(--text-secondary);
-}
-
-.entityPickerError {
-  padding: 2rem;
-  text-align: center;
-  color: var(--danger-text);
 }
 
 .entityPickerFilters {
@@ -31,6 +14,7 @@
 
 .searchInput {
   flex: 1;
+  min-width: 0;
   padding: 0.625rem;
   border: 1px solid var(--border-color);
   border-radius: 4px;
@@ -60,7 +44,7 @@
 }
 
 .entityPickerList {
-  max-height: 400px;
+  max-height: 45vh;
   overflow-y: auto;
   border: 1px solid var(--border-color);
   border-radius: 4px;
@@ -75,7 +59,7 @@
 
 .entityPickerItem {
   width: 100%;
-  padding: 1rem;
+  padding: 0.6rem;
   border: none;
   border-bottom: 1px solid var(--border-color);
   background: transparent;
@@ -114,22 +98,10 @@
   color: var(--text-secondary);
 }
 
-.entityPickerActions {
+.recents {
   display: flex;
-  justify-content: flex-end;
-  margin-top: 0.5rem;
-}
-
-@media (max-width: 768px) {
-  .entityPicker {
-    max-width: 100%;
-  }
-
-  .entityPickerFilters {
-    flex-direction: column;
-  }
-
-  .entityPickerList {
-    max-height: 300px;
-  }
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: var(--fs-sm);
 }

@@ -1,13 +1,17 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { http } from "msw";
-import { describe, expect, test, vi } from "vitest";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { BoardLibrary } from "../dnd5e/Shared/Prep/CompositionLibrary.js";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders } from "src/test/render.js";
+import { renderWithProviders, testUser } from "src/test/render.js";
 import EncounterListView from "./EncounterListView.js";
+
+beforeEach(() => sessionStorage.clear());
 
 const campaign: CampaignDTO = { id: 11, name: "Ashes", description: "", driveUrl: null, archived: false };
 const ambush: DnD5eEncounterSummary = {
@@ -79,4 +83,123 @@ describe("deleting an encounter", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(deleted).toEqual([]);
   });
+});
+
+function servePatrol() {
+  server.use(
+    http.get("/api/dnd5e/encounters/library", () => json([{ id: 42, name: "Patrol", kind: "template", campaignId: 11,
+      revision: 3, changed: false, members: [{ key: "a", templateId: 9, templateName: "Scout", role: "creature" }] }])),
+    http.get("/api/dnd5e/encounters/prep", () => json({ templates: [{ templateId: 9, name: "Scout", role: "creature" }] })),
+    http.get("/api/dnd5e/effects", () => json([])),
+  );
+}
+
+test("a lost creation response offers refreshed IDs even for identically named encounters and never creates on resume", async () => {
+  const user = userEvent.setup();
+  servePatrol();
+  const onOpen = vi.fn();
+  const creates: unknown[] = [];
+  server.use(
+    http.post("/api/dnd5e/encounters", async ({ request }) => {
+      creates.push(await request.json());
+      return HttpResponse.error();
+    }),
+    http.get("/api/dnd5e/encounters/summaries", ({ request }) =>
+      json({ encounters: new URL(request.url).searchParams.get("campaignId") === "11"
+        ? [301, 302].map(id => ({ ...ambush, name: "Patrol", id })) : [] })),
+  );
+  const view = () => <EncounterListView system="dnd5e" campaign={campaign} setSystem={vi.fn()} onOpen={onOpen}
+    userId={91} encounterSummaries={[]} isGm showStats={false} />;
+  const { rerender } = renderWithProviders(view(), { user: testUser({ id: 91 }) });
+  await user.click(screen.getByRole("button", { name: "Encounter library" }));
+  await user.click(await screen.findByRole("button", { name: "Create encounter" }));
+  const create = await screen.findByRole("button", { name: "Create and review setup" });
+  await waitFor(() => expect(create).toBeEnabled());
+  await user.click(create);
+  await screen.findByRole("button", { name: /Check #301/ });
+  expect(onOpen).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: /Check #302/ }));
+  expect(onOpen).toHaveBeenCalledWith(302);
+  rerender(<></>);
+  rerender(view());
+  await user.click(screen.getByRole("button", { name: "Resume creation" }));
+  await user.click(await screen.findByRole("button", { name: "Rejoin encounter #302" }));
+  expect(onOpen.mock.calls).toEqual([[302], [302]]);
+  expect(creates).toEqual([{ campaignId: 11, data: expect.objectContaining({ name: "Patrol" }) }]);
+});
+
+test.each(["completed", "replaced", "applying"])("a late response cannot change the receipt after remount (%s, same revision)", async outcome => {
+  const user = userEvent.setup();
+  servePatrol();
+  const onOpen = vi.fn();
+  const post = Promise.withResolvers<void>();
+  const application = Promise.withResolvers<boolean>();
+  const applyComposition = vi.fn(() => application.promise);
+  const stored = () => sessionStorage.getItem("pendingComposition.91.11");
+  const button = (name: string | RegExp) => screen.findByRole("button", { name });
+  const list = <EncounterListView system="dnd5e" campaign={campaign} setSystem={vi.fn()} onOpen={onOpen}
+    userId={91} encounterSummaries={[]} isGm showStats={false} />;
+  const board = <BoardLibrary campaignId={11} userId={91} disabled={false} prep={{ applyComposition }}
+    encounter={{ ...ambush, ...state(0, { id: 301, phase: "setup" }), entities: [] }} />;
+  let created = 0;
+  server.use(
+    http.post("/api/dnd5e/encounters", async () => {
+      const insertId = 301 + created++;
+      if (insertId === 301 && outcome !== "applying") await post.promise;
+      return json({ insertId });
+    }),
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{ ...ambush, entityCount: 0 }] })),
+  );
+  async function start() {
+    await user.click(await button("Encounter library"));
+    await user.click(await button("Create encounter"));
+    const create = await button("Create and review setup");
+    await waitFor(() => expect(create).toBeEnabled());
+    await user.click(create);
+  }
+  const { rerender, queryClient } = renderWithProviders(list, { user: testUser({ id: 91 }) });
+  try {
+    await start();
+    if (outcome !== "applying") {
+      await screen.findByText(/Creating encounter/);
+      await user.keyboard("{Escape}");
+      rerender(<></>);
+      rerender(list);
+      await user.click(await button("Resume creation"));
+      await screen.findByText(/Creating encounter/);
+      await user.click(await button("Check campaign list"));
+      await user.click(await button(/Check #301/));
+    }
+    await waitFor(() => expect(onOpen.mock.calls).toEqual([[301]]));
+    rerender(board);
+    await user.click(await button("Apply to empty encounter"));
+    expect(applyComposition).toHaveBeenCalledWith(0, { id: 42, revision: 3 });
+    if (outcome === "applying") {
+      rerender(<></>);
+      rerender(board);
+      await user.click(await button("Keep current board"));
+    } else {
+      await act(async () => application.resolve(true));
+    }
+    await waitFor(() => expect(stored()).toBeNull());
+    rerender(list);
+    const completed = outcome === "completed";
+    const navigation = completed ? [[301]] : [[301], [302]];
+    if (!completed) await start();
+    await waitFor(() => expect(onOpen.mock.calls).toEqual(navigation));
+    await act(async () => {
+      application.resolve(true);
+      post.resolve();
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    });
+    rerender(<></>);
+    rerender(list);
+    expect(JSON.parse(stored() ?? "null")).toEqual(completed ? null : { id: 42, revision: 3, encounterId: 302 });
+    if (!completed) await user.click(await button("Resume creation"));
+    expect(await button(completed ? "Encounter library" : "Rejoin encounter #302")).toBeEnabled();
+    expect(onOpen.mock.calls).toEqual(navigation);
+  } finally {
+    post.resolve();
+    application.resolve(true);
+  }
 });
