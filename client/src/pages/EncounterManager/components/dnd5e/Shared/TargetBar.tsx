@@ -71,8 +71,7 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
           <option value="" disabled>Members…</option>
           {(["group", "split", "hide", "reveal"] as const).map(action =>
             <option value={action} key={action}>{titles[action]}</option>)}
-        </select>
-        }
+        </select>}
         <button type="button" onClick={targets.cancel}>Clear</button>
       </div>
       {board && draft?.action === "effect" && <StatusPicker key={targets.scope} board={board} targets={targets} />}

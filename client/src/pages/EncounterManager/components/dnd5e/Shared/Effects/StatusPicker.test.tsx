@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
@@ -10,6 +10,7 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { EFFECT_KEYS } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { LiveEncounter } from "../../LiveEncounter/LiveEncounterView.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -61,7 +62,7 @@ async function board(gm = true, snapshot = fight()) {
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
   socket().autoAck("encounter:leave", () => ({ success: true }));
   socket().autoAck("encounter:request", () => ({ success: true }));
-  renderWithProviders(
+  const { queryClient } = renderWithProviders(
     <KeyboardShortcutsProvider>
       <LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm={gm} playerBoard={gm ? undefined : { details: encounter }} />
     </KeyboardShortcutsProvider>,
@@ -69,7 +70,7 @@ async function board(gm = true, snapshot = fight()) {
       user: testUser({ id: gm ? 1 : 2, isGm: gm }) },
   );
   await screen.findByLabelText("Conditions and effects for Seren");
-  return userEvent.setup();
+  return { user: userEvent.setup(), queryClient };
 }
 
 const bless = { id: 42, revision: 3, origin: "personal", preset: { name: "Bless" } };
@@ -77,7 +78,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const requests = () => socket().emitsOf("encounter:request");
 
 test("Prone takes two clicks, then a reviewed Bless uses only the three draft recipients", async () => {
-  const user = await board();
+  const { user } = await board();
   const trigger = button("Conditions and effects for Seren");
   trigger.focus();
   await user.keyboard("{Enter}");
@@ -102,7 +103,7 @@ test("Prone takes two clicks, then a reviewed Bless uses only the three draft re
 });
 
 test("a GM can include the warned member and review a refusal without losing edits", async () => {
-  const user = await board();
+  const { user } = await board();
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
   await user.click(button("Select group Scouts"));
   await user.click(button("Conditions & effects"));
@@ -121,7 +122,7 @@ test("a GM can include the warned member and review a refusal without losing edi
 });
 
 test("a participating player sees neither immunity nor GM actions, even after rejection", async () => {
-  const user = await board(false);
+  const { user } = await board(false);
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
   await user.click(screen.getByLabelText("Select Scout 1"));
   expect(screen.queryByLabelText("Member actions")).toBeNull();
@@ -129,13 +130,14 @@ test("a participating player sees neither immunity nor GM actions, even after re
   await user.click(button("Blinded"));
   await screen.findByText(/Review before retrying/);
   expect(screen.queryByText(/immunity|submerged/i)).toBeNull();
+  expect(screen.getByText(/Blinded was not applied/)).toBeInTheDocument();
   expect(requests()).toHaveLength(1);
 });
 
 test("suggestions follow the actor, preserving the reviewed variant and requiring missing DCs", async () => {
   const snapshot = fight();
   snapshot.currentTurn = 0;
-  const user = await board(true, snapshot);
+  const { user } = await board(true, snapshot);
   const save = { ability: "wis", dc: { kind: "manual" }, boundary: "end", anchor: "target",
     onSuccess: "endRecipient", onFailure: "continue" };
   const effect = { ...bless, preset: { name: "Sleep", variants: [{ key: "deep", name: "Deep", rules: { saves: [save] } }] } };
@@ -153,5 +155,60 @@ test("suggestions follow the actor, preserving the reviewed variant and requirin
   expect(request()).toMatchObject({ requestedEvents: [{ values: {
     source: 0, presetId: 42, revision: 3, variantKey: "deep",
     overrides: { concentration: false, saves: [{ dc: { kind: "fixed", value: 14 } }] },
+  } }] });
+});
+
+test("losing a projected source at the same revision removes the preview and blocks the old command", async () => {
+  const { user, queryClient } = await board();
+  const linked = { ...bless, sourceLinks: [{ kind: "item", id: 7 }],
+    preset: { name: "Bless", sources: [{ candidateId: "local:item:7" }], reference: "Private folio" } };
+  server.use(http.get("/api/dnd5e/effects", () => json([linked])));
+  await user.click(button("Conditions and effects for Seren"));
+  await user.click(button("Effects"));
+  await user.click(await screen.findByText("Bless"));
+  expect(screen.getByPlaceholderText("Private folio")).toBeInTheDocument();
+  server.use(http.get("/api/dnd5e/effects", () => json([bless])));
+  await act(async () => { await queryClient.invalidateQueries({ queryKey: EFFECT_KEYS.all }); });
+  await screen.findByText(/Effect or source changed/);
+  expect(screen.queryByPlaceholderText("Private folio")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  expect(requests()).toHaveLength(0);
+});
+
+test("condition details preserve a long custom name and mark existing Prone before another application", async () => {
+  const snapshot = fight();
+  const name = "Unusually long name for a hand-entered magical effect on Seren";
+  snapshot.entityStates[0].conditions = [name, "prone"].map(condition => ({
+    name: condition, duration: null, startedOnRound: null,
+  }));
+  const { user } = await board(true, snapshot);
+  await user.click(button("Inspect Seren · " + name + ", Prone"));
+  expect(within(screen.getByRole("dialog")).getByText(name)).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await user.click(button("Conditions and effects for Seren"));
+  expect(button("Prone")).toHaveAttribute("aria-pressed", "true");
+  await user.click(button("Prone"));
+  expect(requests()).toHaveLength(0);
+  expect(button("Apply")).toBeEnabled();
+});
+
+test("a vanished target stays in review until explicitly removed without resetting the one-off", async () => {
+  const { user } = await board();
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Conditions & effects"));
+  await user.click(button("Effects"));
+  await user.click(button("One-off"));
+  screen.getByLabelText("Effect name").focus();
+  await user.keyboard("Moonlit");
+  act(() => socket().serverEmit("encounter:operation", {
+    encounterId: 7, operationId: "op-1", version: 1, createdAt: encounter.createdAt,
+    appliedEvents: [{ type: "rosterChange", values: { type: "park", memberIds: [8] } }],
+  }));
+  await screen.findByText(/No longer eligible: #8/);
+  expect(button("Apply")).toBeDisabled();
+  await user.click(button("Remove unavailable"));
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ values: {
+    type: "apply", preset: { name: "Moonlit" }, targets: [{ instanceId: 4 }, { instanceId: 7 }],
   } }] });
 });

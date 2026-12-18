@@ -9,12 +9,14 @@ import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdat
 import { useCombatTargets } from "../../../../hooks/useCombatTargets.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 
-export type Pick = {
+export type EffectPick = {
   installed?: LibraryEffect;
   suggestion?: EffectSuggestion;
   variantKey?: string;
   overrides: EffectOverrides;
   custom?: EffectPreset;
+  usePresetDefaults?: boolean;
+  saveName?: string;
   concentration?: "replace" | "without";
 };
 
@@ -22,7 +24,8 @@ type Editor = {
   tab: "Conditions" | "Effects";
   source: ApplicationSource;
   search: string;
-  pick?: Pick;
+  pick?: EffectPick;
+  quickName?: string;
 };
 
 export const EffectBoard = createContext<ReturnType<typeof useEffectPicker> | null>(null);
