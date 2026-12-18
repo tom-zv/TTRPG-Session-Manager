@@ -9,13 +9,13 @@ import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { dnd5ePool } from "src/db.js";
 import { DnD5eHpActions } from "../../../../client/src/pages/EncounterManager/services/dnd5e/Actions/HpActions.js";
-import { addEntity, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
+import { addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
-async function table() {
+async function table(guardCount = 2) {
   const http = createHttpAgent();
   const host = await createGm();
   const player = await createPlayer();
@@ -33,8 +33,9 @@ async function table() {
   await asToken(http.put(`/api/dnd5e/entities/${scout}/controllers`), host.token)
     .send({ userIds: [player.user.id] }).expect(200);
   const server = await startSocketServer();
-  const gm = await scriptedEncounterClient(await server.connect("/encounter", host.token), id, "GM");
-  await gm.send([addEntity(scout), addEntity(guard), addEntity(guard), { type: "startCombat", values: {} }]);
+  const joinGm = async () => scriptedEncounterClient(await server.connect("/encounter", host.token), id, "GM");
+  const gm = await joinGm();
+  await gm.send([addEntity(scout), ...Array.from({ length: guardCount }, () => addEntity(guard)), { type: "startCombat", values: {} }]);
   const member = await scriptedEncounterClient(await server.connect("/encounter", player.token), id, "Player");
   const path = `/api/dnd5e/encounters/${id}`;
   const history = async () => (await asToken(http.get(path + "/history"), host.token).expect(200)).body as EncounterHistory;
@@ -59,7 +60,7 @@ async function table() {
   const hit = (ids: number[]) => hp.applyBatch(ids, {
     type: "damage", amount: 3, actionSource: { kind: "combatant", instanceId: 0 }, guardedDamageTargetId: undefined,
   });
-  return { gm, member, saved, history, requests, operations, submit, hit };
+  return { gm, joinGm, member, saved, history, requests, operations, submit, hit };
 }
 
 test("two hits survive a missed broadcast, reconnect and same-ID retry as one reversible operation", async () => {
@@ -115,4 +116,49 @@ test.each(["removed", "hidden"] as const)("a %s second target refuses the whole 
   await member.reconnect();
   expect(member.state).toEqual(before.snapshot);
   expect(member.state.entityStates[1].currentHp).toBe(10);
+});
+
+test.each([2, 501])("raw player damage refuses %i hits with duplicate or excessive targets", async count => {
+  const { member, saved, operations, submit } = await table(count);
+  const before = await saved();
+  const hits = Array.from({ length: count }, (_, i) => damage(count === 2 ? 1 : i + 1, 3));
+  const request = encounterRequest(hits, { encounterId: member.state.id, baseVersion: member.state.version });
+  expect(await submit(request)).toMatchObject({ success: false });
+  expect(await saved()).toEqual(before);
+  expect(operations).toEqual([]);
+  expect(member.state).toEqual(before.snapshot);
+});
+
+test("a competing grant survives stale and unversioned clears, then a fresh clear commits once", async () => {
+  const { gm, joinGm, saved, operations } = await table();
+  const other = await joinGm();
+  const grant = (targetId: number, tempHp: number): DnD5eEncounterEvent => ({ type: "setTempHp", values: { targetId, tempHp } });
+  await gm.send(grant(1, 4));
+  await other.waitForVersion(2);
+  const encounterId = gm.state.id;
+  const clear = [grant(1, 0), grant(2, 0)];
+  const stale = encounterRequest(clear, { encounterId, baseVersion: gm.state.version });
+  const submit = (request: EncounterRequest) => emitWithAck(gm.socket, "encounter:request", request);
+
+  await other.send(grant(2, 8));
+  await gm.waitForVersion(3);
+  const before = await saved();
+  expect(before.snapshot?.entityStates.map(row => row.tempHp)).toEqual([0, 4, 8]);
+  for (const request of [stale, encounterRequest(clear, { encounterId })]) {
+    expect(await submit(request)).toMatchObject({ success: false });
+    expect(await saved()).toEqual(before);
+    expect(operations.map(op => op.version)).toEqual([2, 3]);
+    expect(gm.state).toEqual(before.snapshot);
+  }
+
+  const fresh = encounterRequest(clear, { encounterId, baseVersion: gm.state.version });
+  expect(await submit(fresh)).toEqual({ success: true });
+  await gm.waitForVersion(4);
+  const after = await saved();
+  expect(after.snapshot).toEqual(gm.state);
+  expect(gm.state.entityStates.map(row => row.tempHp)).toEqual([0, 0, 0]);
+  expect(after.journal.map(row => row.version)).toEqual([1, 2, 3, 4]);
+  expect(await submit(fresh)).toEqual({ success: true });
+  expect(await saved()).toEqual(after);
+  expect(operations[3]).toEqual(operations[2]);
 });
