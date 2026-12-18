@@ -242,7 +242,9 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Bronze crown", excluded: mundane },
   { name: "Bronze Dragon Scale Mail", excluded: passive },
   { name: "Brooch of Shielding", excluded: passive },
-  { name: "Broom of Flying", excluded: passive },
+  { name: "Broom of Flying", tracks: [
+    track("Hover", manual, "Activate astride the broom with a Magic action. End when you land or dismount."),
+  ] },
   { name: "Bundle of sheet music representing the lost dirges of a famous composer", excluded: mundane },
   { name: "Burnt Othur Fumes", tracks: [
     track("Recurring poison", manual, "Count three successful saves. Deal 1d6 poison on each repeat failure.", { saves: repeat("con", 13, { boundary: "start", onSuccess: "manual" }) }),
@@ -576,7 +578,9 @@ export const itemDecisions: ItemDecision[] = [
   ] },
   { name: "Horseshoes of a Zephyr", excluded: passive },
   { name: "Horseshoes of Speed", excluded: passive },
-  { name: "Immovable Rod", excluded: passive },
+  { name: "Immovable Rod", tracks: [
+    track("Fixed", manual, "Press the button to fix the rod. End on another press or more than 8,000 pounds of load. DC 30 Strength (Athletics) moves it up to 10 feet but it remains fixed."),
+  ] },
   { name: "Instrument of Illusions", tracks: [
     track("Illusions", manual, "End display when playing stops."),
   ] },
@@ -699,7 +703,8 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Opal", excluded: passive },
   { name: "Orb of Direction", excluded: passive },
   { name: "Orb of Dragonkind", tracks: [
-    track("Control lost", manual, "On failed Charisma save end when attunement ends.", { conditions: conditions("charmed") }),
+    track("Control lost", manual, "On a failed DC 15 Charisma save, you cannot voluntarily end attunement. End the charm when attunement ends.", { conditions: conditions("charmed") }),
+    track("Suggestion", minutes(480), "While you are charmed, the orb casts Suggestion on you (DC 18 Wisdom). End on completion, harm from the orb or its allies, or loss of the orb's concentration.", { concentration: true, conditions: conditions("charmed") }),
     track("Call Dragons", manual, "Record responding dragons until arrival."),
   ], spells: ["daylight", "death ward", "detect magic", "scrying"], dc: 18, sections: { "call dragons": ["Call Dragons"], "spells": ["daylight", "death ward", "detect magic", "scrying"] }, skipped: ["destroying an orb", "random properties"] },
   { name: "Orb of Time", excluded: passive },

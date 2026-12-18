@@ -99,3 +99,36 @@ test("an inherited bow binds each specific and separates the failed target's res
   expect(ladder.sources).toContainEqual({ candidateId: bow?.id });
   expect(apply("Sword of Wounding")).toMatchObject({ duration: { count: 600 }, saves: [{ dc: 15 }] });
 });
+
+test("the orb concentrates on its own Suggestion independently of control and Call Dragons", () => {
+  const orb = "Orb of Dragonkind";
+  const cast = apply(orb, "suggestion");
+  expect(cast.sources).toContainEqual({ candidateId: "2024|xdmg|item|orb%20of%20dragonkind" });
+  const call = pack.reviews.find(row => row.candidateId === "2024|xdmg|item|orb%20of%20dragonkind/entries/call%20dragons");
+  expect(call?.outcomes).toMatchObject([{ variantKey: "call-dragons" }]);
+  expect(cast).toMatchObject({
+    concentration: true, duration: { count: 4800 }, conditions: [{ name: "charmed" }],
+  });
+  expect(cast.reminders?.[0].text).toMatch(/orb casts.*DC 18.*completion.*harm/i);
+  expect(apply(orb)).toMatchObject({
+    concentration: false, duration: { kind: "manual" }, conditions: [{ name: "charmed" }],
+    reminders: [{ text: expect.stringMatching(/DC 15 Charisma.*attunement ends/i) }],
+  });
+  expect(apply(orb, "call-dragons")).toMatchObject({
+    concentration: false, duration: { kind: "manual" }, conditions: [], reference: "Call Dragons",
+  });
+  expect(apply("Crystal Ball of Telepathy")).toMatchObject({
+    concentration: false, duration: { count: 4800 }, reference: "Suggestion",
+    reminders: [{ text: expect.stringMatching(/DC 17.*end of Scrying/i) }],
+  });
+});
+
+test.each([
+  ["Broom of Flying", /land.*dismount/i],
+  ["Immovable Rod", /press.*more than 8,000 pounds.*DC 30.*Athletics.*10 feet.*remains fixed/i],
+] as const)("%s stays active until manually released", (name, exits) => {
+  const active = apply(name);
+  expect(active.sources).toEqual([{ candidateId: "2024|xdmg|item|" + encodeURIComponent(name.toLowerCase()) }]);
+  expect(active.duration).toEqual({ kind: "manual" });
+  expect(active.reminders?.[0].text).toMatch(exits);
+});
