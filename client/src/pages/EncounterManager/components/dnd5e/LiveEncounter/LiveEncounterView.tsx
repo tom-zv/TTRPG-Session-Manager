@@ -56,7 +56,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
     quickSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
-    pickerBoard, setPickerBoard,
+    pickerBoard, openPicker, closePicker,
     addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
     confirmingReset, setConfirmingReset, handleResetEncounter,
   } = controller;
@@ -132,7 +132,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
               <EncounterSettingsPanel settings={encounter.settings} actions={actions} canMutate={canMutate} />
             )}
             {canMutate && encounter && actions && (
-              <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={() => setPickerBoard(encounter)}>
+              <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={openPicker}>
                 + Add Entity
               </button>
             )}
@@ -400,9 +400,9 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
           />
         )}
         {pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
-          <Dialog isOpen title="Add Entity to Encounter" onClose={() => setPickerBoard(undefined)}>
+          <Dialog isOpen title="Add Entity to Encounter" onClose={closePicker}>
             <Builder campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
-              disabled={!canMutate || isBootstrapping || !encounter} close={() => setPickerBoard(undefined)}
+              disabled={!canMutate || isBootstrapping || !encounter} close={closePicker}
               add={(version, picks) => actions.prep.add(version, picks)} />
           </Dialog>
         )}

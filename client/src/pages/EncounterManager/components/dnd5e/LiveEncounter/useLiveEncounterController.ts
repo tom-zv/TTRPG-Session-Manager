@@ -111,7 +111,10 @@ export function useLiveEncounterController({
   );
   // A player who may not deal damage (an observer, or outside the fight) gets no HP controls at all.
   const hideHpActions = isPlayerBoard && !(isWritable && isRunning && hasControlledCombatant(acting, allEntities ?? []));
-  const [pickerBoard, setPickerBoard] = useState<typeof encounter>();
+  // Two openings can share the same board while an earlier add is awaiting acknowledgement.
+  const [picker, setPicker] = useState<{ board: NonNullable<typeof encounter> }>();
+  const openPicker = () => { if (encounter) setPicker({ board: encounter }); };
+  const closePicker = () => setPicker(current => current === picker ? undefined : current);
   // Everything below draws from this list, so a hidden entity never reaches a player's screen.
   const visibleEntities = useMemo(
     () => encounter?.entities.filter((entity) => !entity.inReserve && isVisibleTo(viewer, entity)) ?? [],
@@ -611,9 +614,7 @@ export function useLiveEncounterController({
               bindings: [{ key: "a" }],
               label: "Add entity to encounter",
               section: "view" as const,
-              action: () => {
-                setPickerBoard(encounter);
-              },
+              action: openPicker,
             },
           ]
         : []),
@@ -657,7 +658,7 @@ export function useLiveEncounterController({
     quickSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
-    pickerBoard, setPickerBoard,
+    pickerBoard: picker?.board, openPicker, closePicker,
     addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
     confirmingReset, setConfirmingReset, handleResetEncounter,
     sideCardSheetable,

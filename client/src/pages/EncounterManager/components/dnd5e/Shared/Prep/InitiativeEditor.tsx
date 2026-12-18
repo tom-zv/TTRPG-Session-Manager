@@ -20,11 +20,17 @@ export function InitiativeEditor({ encounter, actions, disabled }: Props) {
   const slots = turnSlots(board);
   const members = new Map(board.entityStates.map(member => [member.instanceId, member]));
   const missing = slots.filter(slot => !members.get(slot.memberIds[0])?.initiativeEntered);
+  const pcs = new Set(encounter.entities.filter(member => member.role === "pc").map(member => member.instanceId));
+  const canRollMissing = board.entityStates.some(member => {
+    if (member.inGrave || member.initiativeEntered) return false;
+    const group = board.roster.groups.find(entry => entry.memberIds.includes(member.instanceId));
+    return !(group?.memberIds ?? [member.instanceId]).some(id => pcs.has(id));
+  });
   return <>
-    <button type="button" className="btn btn-secondary" disabled={disabled || !slots.length}
+    <button type="button" className="btn btn-secondary" disabled={disabled || (!slots.length && !canRollMissing)}
       onClick={() => setOpen(true)}>Initiative{missing.length ? ` · ${missing.length} missing` : ""}</button>
     <Dialog isOpen={open} title="Initiative & ties" onClose={() => setOpen(false)}>
-      <SlotList key={board.version} encounter={encounter} actions={actions} disabled={disabled} />
+      <SlotList key={board.version} canRollMissing={canRollMissing} encounter={encounter} actions={actions} disabled={disabled} />
     </Dialog>
     <button type="button" className="btn btn-primary" disabled={disabled || !slots.length}
       title={slots.length ? "Begin round 1 with the current initiative order" : "Add at least one entity before starting combat"}
@@ -36,7 +42,7 @@ export function InitiativeEditor({ encounter, actions, disabled }: Props) {
   </>;
 }
 
-function SlotList({ encounter, actions, disabled }: Props) {
+function SlotList({ encounter, actions, disabled, canRollMissing }: Props & { canRollMissing: boolean }) {
   const board = rosterState({ ...encounter, entityStates: encounter.entities });
   const slots = turnSlots(board);
   const members = new Map(encounter.entities.map(member => [member.instanceId, member]));
@@ -60,9 +66,7 @@ function SlotList({ encounter, actions, disabled }: Props) {
   return <fieldset className={styles.stack} disabled={disabled || busy}>
     <div className={styles.row}>
       <button className="btn btn-secondary" type="button" onClick={() => send(() => actions.prep.rollMissing(board))}
-        disabled={!board.entityStates.some(m => !m.inGrave && !m.initiativeEntered &&
-          (board.roster.groups.find(g => g.memberIds.includes(m.instanceId))?.memberIds ?? [m.instanceId])
-            .every(id => members.get(id)?.role !== "pc"))}>Roll missing NPCs</button>
+        disabled={!canRollMissing}>Roll missing NPCs</button>
       <small>Includes reserves. Drag tied turns or use the arrows. Save one change at a time.</small>
     </div>
     {failed && <p role="alert">Change refused. Review your entry or enter initiative manually.</p>}

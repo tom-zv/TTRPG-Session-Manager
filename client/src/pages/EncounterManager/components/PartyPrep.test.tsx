@@ -389,3 +389,78 @@ test.each(["{Enter}", "{Tab}"])("a new board version cancels the same initiative
   await user.keyboard(finish);
   expect(requests()).toEqual([]);
 });
+
+test("a late add success leaves a second same-version draft open for review and retry", async () => {
+  const user = userEvent.setup();
+  const socket = fakeSocket("/encounter");
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({
+    campaignId: ashes.id, templates: [{ ...goblin, partyMember: false, dexterity: 10, hpFormula: null }],
+  })));
+  renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+  const open = async () => {
+    await user.click(await screen.findByRole("button", { name: "+ Add Entity" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Add Entity to Encounter" }));
+    await user.click(await picker.findByRole("button", { name: /Goblin/ }));
+  };
+  await open();
+  await user.click(screen.getByRole("button", { name: "Add 1 to encounter" }));
+  expect(requests()[0].requestedEvents[0].values.expectedVersion).toBe(3);
+  await user.keyboard("{Escape}");
+  await open();
+  await user.type(screen.getByLabelText("Quantity"), "2");
+  await act(async () => {
+    socket.serverEmit("encounter:operation", {
+      encounterId: ambush.id, operationId: "first-add", version: 4, causedByRequestId: requests()[0].requestId,
+      createdAt: "2026-11-29T00:00:00.000Z",
+      appliedEvents: [{ type: "addEntity", values: { templateId: goblin.templateId, name: "Goblin", hp: 7 } }],
+    });
+    socket.ack("encounter:request", { success: true });
+  });
+  expect(screen.getByLabelText("Quantity")).toHaveValue(12);
+  const submit = screen.getByRole("button", { name: "Add 12 to encounter" });
+  expect(submit).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: /review current version/ }));
+  await user.click(submit);
+  expect(requests()[1].requestedEvents[0].values.expectedVersion).toBe(4);
+  await act(async () => socket.ack("encounter:request", { success: false, error: "Refused" }));
+  expect(screen.getByLabelText("Quantity")).toHaveValue(12);
+  expect(submit).toBeEnabled();
+  await user.click(submit);
+  expect(requests()[2].requestedEvents).toEqual(requests()[1].requestedEvents);
+  await act(async () => socket.ack("encounter:request", { success: true }));
+  expect(screen.queryByLabelText("Quantity")).toBeNull();
+});
+
+test("a reserve-only setup can roll missing NPCs without rolling an entered zero or opening active turns", async () => {
+  const user = userEvent.setup();
+  const encounterState = { ...prep(), initiativeOrder: [], entityStates: [0, 1].map(instanceId =>
+    entity({ instanceId, templateId: goblin.templateId, inReserve: true, initiative: 0, initiativeEntered: instanceId === 1 })) };
+  fakeSocket("/encounter").autoAck("encounter:join", () => ({ success: true, encounterState }));
+  renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+  expect(await screen.findByRole("button", { name: "Start combat" })).toBeDisabled();
+  const initiative = screen.getByRole("button", { name: "Initiative" });
+  expect(initiative).toBeEnabled();
+  await user.click(initiative);
+  expect(screen.queryByRole("button", { name: /in tie/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Roll missing NPCs" }));
+  expect(requests()[0].requestedEvents).toEqual([{ type: "roster", values: {
+    expectedVersion: 3, command: { type: "initiative", instanceId: 0, initiative: null, roll: "missing" },
+  } }]);
+});
+
+test("unentered reserves do not warn on Start or take part in active tie order", async () => {
+  const user = userEvent.setup();
+  const encounterState = prep();
+  encounterState.entityStates.push(entity({ instanceId: 2, templateId: aria.templateId, inReserve: true, initiativeEntered: false }));
+  encounterState.nextInstanceId = 3;
+  const socket = fakeSocket("/encounter");
+  socket.autoAck("encounter:join", () => ({ success: true, encounterState }));
+  renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+  await user.click(await screen.findByRole("button", { name: "Initiative" }));
+  await user.click(screen.getByRole("button", { name: "Move Goblin earlier in tie" }));
+  expect(requests()[0].requestedEvents[0].values.command).toEqual({ type: "order", initiativeOrder: [1, 0] });
+  await act(async () => socket.ack("encounter:request", { success: true }));
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Start combat" }));
+  expect(requests()[1].requestedEvents).toEqual([{ type: "startCombat", values: {} }]);
+});
