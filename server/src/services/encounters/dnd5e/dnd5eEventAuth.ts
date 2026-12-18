@@ -1,3 +1,5 @@
+import type { ApplicationReplay } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { hasControlledCombatant, isInPlay } from "shared/domain/encounters/dnd5e/view.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -85,7 +87,18 @@ const setsCurrentHp = (
   return target !== undefined && maySetHpValues(actingContext(context), target) && event.values.hp <= target.maxHp;
 };
 
+/** Also used by history against the would-be original board with current assignments. */
+export function mayChangeEffects(context: DnD5eAuthContext, change: ApplicationReplay) {
+  const { entityStates, phase } = context.state;
+  return phase === "running" && hasControlledCombatant(actingContext(context), entityStates) &&
+    [...change.affectedIds, ...change.references].every(id =>
+      entityStates.some(member => member.instanceId === id && isInPlay(member)));
+}
+
 const DND5E_EVENT_AUTH_RULES = {
+  effect: context => context.isGm || (context.state.phase === "running" &&
+    hasControlledCombatant(actingContext(context), context.state.entityStates)),
+  effectChange: () => false,
   roster: gmOnly,
   rosterChange: () => false,
   addEntity: gmOnly,

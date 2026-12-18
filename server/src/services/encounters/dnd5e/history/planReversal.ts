@@ -7,7 +7,7 @@ import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { controlsEntity, hpDisplayFor, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.js";
-import { authorizeDnD5eEvent } from "../dnd5eEventAuth.js";
+import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
 import type { ActionRecord, ActionReversal, ActionRun, PcAuthorityFact } from "./actionRecord.js";
 import { firstBlocker, indexHistory } from "./dependencyGraph.js";
 
@@ -41,7 +41,7 @@ function refuse(reason: Refusal["reason"], action?: ActionRecord): Refusal {
 const reversible = new Set<DnD5eEncounterEvent["type"]>([
   "damage", "heal", "setCurrentHp", "setHp", "setTempHp", "setDeathSaves", "setConditions",
   "moveToGrave", "restoreFromGrave", "setInitiative", "nextTurn", "setHidden", "updateEncounterSettings",
-  "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
+  "effectChange", "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
 ]);
 
 function boundary(action: ActionRecord) {
@@ -86,6 +86,12 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
       // Later commands need a controller who is still in play at that step.
       board = { ...board, entityStates: board.entityStates.map(row =>
         row.instanceId === event.values.targetId ? { ...row, inGrave: true } : row) };
+      continue;
+    }
+    if (event.type === "effectChange") {
+      if (event.values.kind === "placement" && preceding?.type === "moveToGrave") continue;
+      if (event.values.kind !== "manual" || action.appliedEvents.length !== 1 ||
+          !mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, event.values)) return false;
       continue;
     }
     if (event.type === "nextTurn") {

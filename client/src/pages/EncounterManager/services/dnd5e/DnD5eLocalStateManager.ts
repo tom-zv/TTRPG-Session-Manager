@@ -26,6 +26,12 @@ export class DnD5eLocalStateManager extends LocalStateManager<
           switch (event.type) {
             case "restoreCombat":
               return applyCombatRestore(state, event, current(state));
+            case "effectChange": case "setConditions": case "seedPcVitals": {
+              const board = structuredClone(current(state));
+              DnD5eEventProcessor.applyEvent(board, event);
+              Object.assign(state, board);
+              return;
+            }
             case "rosterChange":
             case "addEntity": case "removeEntity": case "moveToGrave": case "restoreFromGrave":
             case "setHidden": case "setInitiative": {

@@ -1,3 +1,4 @@
+import type { EffectsState } from "./combat/effectsState.js";
 import type { Roster } from "./combat/rosterTypes.js";
 import { CoreEncounter } from "../coreEncounter.js";
 import type { EncounterSettings } from "./settings.js";
@@ -30,6 +31,7 @@ export interface DnD5eEncounterState extends BaseEncounterState {
   /** Absent on legacy snapshots. Restoring a turn advances its generation. */
   turnGeneration?: number;
   roster?: Roster;
+  effects?: EffectsState;
   initiativeOrder: number[]; // Array of entity IDs in initiative order
   /** Instance ID for the next added entity. Only ever grows, so a removed entity's ID is never reused. */
   nextInstanceId: number;

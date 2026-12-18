@@ -249,6 +249,7 @@ test("Reset from every phase returns everyone at full HP to setup and clears com
     apply(s, bury(0)); const before = structuredClone(s);
     apply(s, { type: 'resetEncounter', values: {} });
     expect(s).toEqual({ ...before, phase: 'setup', currentRound: 0, currentTurn: 0, initiativeOrder: [0, 1],
+      effects: normalize(state(0)).effects,
       roster: { ...before.roster, schedule: { actNext: [], remaining: [] } },
       entityStates: before.entityStates.map(e => ({ ...e, inGrave: false, initiative: 0, initiativeEntered: false, currentHp: 10, tempHp: 0,
         deathSaveSuccesses: 0, deathSaveFailures: 0, reactionUsed: false, isConcentrating: false, conditions: [] })) });

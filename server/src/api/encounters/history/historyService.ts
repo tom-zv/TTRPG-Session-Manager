@@ -68,6 +68,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean): string | n
       case "setHp": labels.add(exact ? `Maximum HP ${event.values.hp}` : "HP updated"); break;
       case "setDeathSaves": if (exact) labels.add("Death saves updated"); break;
       case "setConditions": labels.add("Conditions updated"); break;
+      case "effectChange": labels.add("Effects updated"); break;
       case "moveToGrave": labels.add("Moved to grave"); break;
       case "restoreFromGrave": labels.add("Restored from grave"); break;
       case "setInitiative": labels.add("Initiative updated"); break;
@@ -116,6 +117,7 @@ function summaries(context: ReversalContext) {
     for (const event of action.appliedEvents) {
       if (isEntityEvent(event)) affected.add(event.values.targetId);
       if (event.type === "removeEntity") affected.add(event.values.instanceId);
+      if (event.type === "effectChange") for (const id of event.values.affectedIds) affected.add(id);
     }
     for (const change of action.changes) {
       if (change.scope === "entity") affected.add(change.instanceId);

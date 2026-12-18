@@ -1,3 +1,5 @@
+import { projectBoard } from "./combat/applicationEvents.js";
+import { normalizeEffects } from "./combat/legacyConditions.js";
 import type { DnD5eEncounterState } from "./encounter.js";
 import { isEncounterPhase } from "../coreEncounter.js";
 import { resolveEncounterSettings } from "./settings.js";
@@ -9,7 +11,7 @@ export function normalizeDnD5eEncounterState(
   state: DnD5eEncounterState, partyTemplateIds?: ReadonlySet<number>,
 ): RosterState {
   const highestInstanceId = state.entityStates.reduce((max, entity) => Math.max(max, entity.instanceId), -1);
-  return normalizeRoster({
+  const board = normalizeRoster({
     ...state,
     // Snapshots from before phases existed: a round above 0 means combat was under way.
     phase: isEncounterPhase(state.phase) ? state.phase : (state.currentRound > 0 ? "running" : "setup"),
@@ -22,4 +24,6 @@ export function normalizeDnD5eEncounterState(
       tempHp: entity.tempHp ?? 0,
     })),
   }, partyTemplateIds);
+  projectBoard(board, normalizeEffects(board));
+  return board;
 }

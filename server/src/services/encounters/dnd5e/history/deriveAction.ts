@@ -9,7 +9,7 @@ import { isEntityEvent, type DnD5eEncounterEvent } from "shared/domain/encounter
 import { controlsEntity, isInPlay } from "shared/domain/encounters/dnd5e/view.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
-import { isCombatRecordingEvent } from "../dnd5eRequestExecutor.js";
+import { effectDelta, isCombatRecordingEvent } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction } from "./actionRecord.js";
 
 interface ActionContext {
@@ -32,7 +32,8 @@ function changedFields<T extends object>(previous: T, next: T, skip: (keyof T)[]
 
 function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState): ActionChange[] {
   const changes: ActionChange[] = [];
-  const board = changedFields(previous, next, ["id", "system", "version", "entityStates", "turnGeneration"]);
+  const effects = previous.effects && next.effects && effectDelta(previous.effects, next.effects);
+  const board = changedFields(previous, next, ["id", "system", "version", "entityStates", "turnGeneration", "effects"]);
   if (board) changes.push({ scope: "board", ...board });
   const remaining = new Map(next.entityStates.map(entity => [entity.instanceId, entity]));
   for (const [index, before] of previous.entityStates.entries()) {
@@ -43,10 +44,12 @@ function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState)
       changes.push({ scope: "entity", instanceId, before, after: null, index });
       continue;
     }
-    const fields = changedFields(before, after);
+    // Compatibility lists and concentration are projections, never a second restore authority.
+    const fields = changedFields(before, after, effects ? ["conditions", "isConcentrating"] : []);
     if (fields) changes.push({ scope: "entity", instanceId, ...fields });
   }
   for (const [instanceId, after] of remaining) changes.push({ scope: "entity", instanceId, before: null, after });
+  if (effects) changes.push({ scope: "effects", ...effects });
   return changes;
 }
 
@@ -79,6 +82,36 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
     }
   }
   switch (event.type) {
+    case "effectChange": {
+      const { keys, affectedIds, resolved } = event.values;
+      for (const id of keys.applications) {
+        read.add(`application:${id}`);
+        write.add(`application:${id}`);
+      }
+      for (const id of keys.pending) write.add(`pending:${id}`);
+      for (const id of keys.legacy) write.add(`legacy:${id}`);
+      for (const id of keys.manualConcentration) write.add(`concentration:${id}`);
+      for (const id of affectedIds) {
+        // Imposed conditions can cause a fall or end concentration even if
+        // another independent cause keeps the compatibility badge visible.
+        read.add(`conditions:${id}`);
+        write.add(`conditions:${id}`);
+        read.add(`concentration:${id}`);
+      }
+      for (const app of [...(state.effects?.applications ?? []).filter(a => keys.applications.includes(a.id)),
+        ...resolved.applications]) {
+        if (app.clock || app.recipients.some(r => r.clock)) read.add("turn");
+        if (typeof app.source === "number" && app.recipients.some(r => r.overrides.concentration ?? app.snapshot.concentration)) {
+          read.add(`conditions:${app.source}`);
+          read.add(`concentration:${app.source}`);
+          write.add(`concentration:${app.source}`);
+        }
+        for (const r of app.recipients) {
+          if (affectedIds.includes(r.instanceId)) write.add(`recipient:${r.id}`);
+        }
+      }
+      break;
+    }
     case "startCombat": case "endCombat": case "resetEncounter":
       write.add("phase");
       break;
@@ -201,6 +234,15 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     const target = isEntityEvent(event) ? find(event.values.targetId) : undefined;
     observe(target);
     observeMembers(event);
+    if (event.type === "effectChange") {
+      for (const id of [...event.values.affectedIds, ...event.values.references]) observe(find(id));
+      if (!recordedBy.isGm && event.values.kind === "manual") {
+        observe(state.entityStates.find(entity => {
+          const profile = profilesByTemplateId.get(entity.templateId);
+          return profile && isInPlay(entity) && controlsEntity(recordedBy, profile);
+        }));
+      }
+    }
     if (event.type === "nextTurn" || event.type === "endCombat") observeTurn();
     let statsEvent = event;
     if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
@@ -249,7 +291,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   for (const change of changes) {
     if (change.scope === "board") {
       if ("currentRound" in change.after || "currentTurn" in change.after) write.add("turn");
-    } else if (change.after && ("displayName" in change.after || "displayNameSource" in change.after)) {
+    } else if (change.scope === "entity" && change.after && ("displayName" in change.after || "displayNameSource" in change.after)) {
       // Adding a second copy can also assign a display label to the first.
       observe(find(change.instanceId));
       write.add(`entity:${change.instanceId}`);

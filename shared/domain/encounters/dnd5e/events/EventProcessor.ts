@@ -1,3 +1,6 @@
+import { projectBoard, replaceEffects } from "../combat/applicationEvents.js";
+import { normalizeEffects } from "../combat/legacyConditions.js";
+import { rosterState } from "../combat/rosterReplay.js";
 import { DnD5eEncounterState } from "../encounter.js";
 import { DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterEvent, EntityEvent, isEntityEvent } from "./types.js";
@@ -6,6 +9,12 @@ import { EntityHandlers, GlobalHandlers } from "./modules/index.js";
 
 export class DnD5eEventProcessor {
   static applyEvent(encounter: DnD5eEncounterState, event: DnD5eEncounterEvent): void {
+    if (event.type === "effect") throw new Error("Effect requests must be expanded by the server");
+    if (event.type === "effectChange") {
+      const { keys, resolved, nextId } = event.values;
+      const current = encounter.effects ?? normalizeEffects(rosterState(encounter));
+      return projectBoard(encounter, replaceEffects(current, keys, resolved, nextId));
+    }
     if (event.type === "addParty") throw new Error("Add party must be expanded by the server");
     if (event.type === "history") throw new Error("History must be expanded by the server");
     if (event.type === "roster") throw new Error("Roster requests must be expanded by the server");
@@ -28,6 +37,10 @@ export class DnD5eEventProcessor {
       ) => void;
 
       handler(encounter, event as Extract<DnD5eEncounterEvent, { type: typeof event.type }>);
+      if (event.type === "resetEncounter") {
+        delete encounter.effects;
+        encounter.effects = normalizeEffects(rosterState(encounter));
+      }
     }
   }
 

@@ -1,3 +1,4 @@
+import type { ApplicationIntent, ApplicationReplay } from "../combat/applicationEvents.js";
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
@@ -31,6 +32,8 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'markSecondaryPc', { templateId: number }>
   // Request only. The server expands these before replay.
   | GlobalEventBase<'addParty', Record<string, never>>
+  | GlobalEventBase<'effect', ApplicationIntent>
+  | GlobalEventBase<'effectChange', ApplicationReplay>
   | GlobalEventBase<'history', HistoryPreview>
   | GlobalEventBase<'roster', { expectedVersion: number; command: RosterRequest }>
   // Replay only. The processor passes resolved changes to the shared roster transition.
@@ -59,7 +62,7 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
 export type EntityEvent = Extract<DnD5eEncounterEvent, { values: { targetId: number } }>;
-export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'addParty' | 'history' | 'roster' | 'rosterChange' }>;
+export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'addParty' | 'history' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
 
 export function isEntityEvent(e: DnD5eEncounterEvent): e is EntityEvent {
   return 'targetId' in e.values;

@@ -1,3 +1,6 @@
+import type { EffectRules } from "shared/DTO/effects/types.js";
+import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
@@ -99,12 +102,66 @@ function validRosterCommand(value: unknown): boolean {
   }
 }
 
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+function validManualRules(rules: EffectRules) {
+  return !rules.conditions?.some(condition => condition.name === "exhaustion") &&
+    !rules.saves?.some(save => save.dc.kind !== "manual" && save.dc.kind !== "fixed");
+}
+
+function validOverrides(value: unknown) {
+  if (value === undefined) return true;
+  if (!record(value)) return false;
+  // A suppression can refer to an inherited condition. Validate that link on the locked application.
+  const { suppress, ...rules } = value;
+  if (suppress !== undefined && (!Array.isArray(suppress) || !suppress.every(isStandardCondition))) return false;
+  return resolveEffectSnapshot({ name: "Manual" }, { overrides: rules }).ok && validManualRules(rules);
+}
+
+function validEffect(command: Record<string, unknown>) {
+  const { applicationId, revision, recipientId, source, overrides, concentration, refresh, targets, preset } = command;
+  const only = (...fields: string[]) => Object.keys(command).every(key => key === "type" || fields.includes(key));
+  const application = rosterId(applicationId) && rosterId(revision);
+  const validSource = source === "manual" || source === "environment" || rosterId(source);
+  if (!validOverrides(overrides) || (refresh !== undefined && typeof refresh !== "boolean") ||
+      (concentration !== undefined && concentration !== "replace" && concentration !== "without" &&
+        concentration !== "cancel")) return false;
+  switch (command.type) {
+    case "apply": {
+      if (!only("source", "preset", "targets", "overrides", "concentration") || !validSource ||
+          !record(preset) || "sources" in preset || "variants" in preset ||
+          !Array.isArray(targets) || !targets.length || targets.length > PC_LIMITS.entries) return false;
+      const result = validateEffectPreset(preset);
+      return result.ok && validManualRules(result.value) && targets.every((target: unknown) =>
+        record(target) && Object.keys(target).every(key => key === "instanceId" || key === "overrides") &&
+        rosterId(target.instanceId) && validOverrides(target.overrides));
+    }
+    case "edit":
+      return application && only("applicationId", "revision", "source", "overrides", "concentration", "refresh") &&
+        (source === undefined || validSource) && (source !== undefined || overrides !== undefined || refresh === true);
+    case "recipient":
+      return application && only("applicationId", "revision", "recipientId", "overrides", "refresh") &&
+        rosterId(recipientId) && overrides !== undefined;
+    case "suppress":
+      return application && only("applicationId", "revision", "recipientId", "condition") &&
+        rosterId(recipientId) && isStandardCondition(command.condition);
+    case "remove":
+      return application && only("applicationId", "revision", "recipientId") &&
+        (recipientId === undefined || rosterId(recipientId));
+    case "stand": case "endConcentration": return only("instanceId") && rosterId(command.instanceId);
+    case "removeLegacy": return only("id") && rosterId(command.id);
+    default: return false;
+  }
+}
+
 function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
   if (!event || typeof event !== "object") return false;
   const e = event as Record<string, unknown>;
   if (!e.values || typeof e.values !== "object" || Array.isArray(e.values)) return false;
   const values = e.values as Record<string, unknown>;
   switch (e.type) {
+    case "effect": return Object.keys(e).length === 2 && validEffect(values);
     case "roster": return Object.keys(e).length === 2 && Object.keys(values).length === 2 &&
       rosterId(values.expectedVersion) && validRosterCommand(values.command);
     case "advanceTurn": {
