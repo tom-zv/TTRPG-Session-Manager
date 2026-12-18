@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection } from "mysql2/promise";
-import { isProtectedEffectField, sourceProjection, type EffectChoice, type EffectEditInput, type EffectSuggestion } from "shared/DTO/effects/library.js";
+import { isProtectedEffectField, localEffectCandidate, sourceProjection, type EffectChoice, type EffectEditInput, type EffectSuggestion } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectSource } from "shared/DTO/effects/types.js";
 import { validateCampaignsInput, type CompendiumCampaignsInput, type CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import { effectContext } from "shared/domain/dnd5e/effects/suggestions.js";
@@ -67,7 +67,10 @@ export function suggestEffects(viewer: EffectAccess, entityId: number) {
       if (choice?.hidden) continue;
       const manual = choice?.added || choice?.pinned;
       const bindings = row.metadata.sourceBindings;
-      if (!manual && !matchSources(actor, row.preset.sources, bindings).length) continue;
+      // Avoid projecting thousands of unrelated presets. A possible link only
+      // earns a scoped read. It cannot authorize a match or contribute a DC.
+      if (!manual && !row.preset.sources?.some(source => actor.grants.has(source.candidateId))
+        && !bindings?.some(binding => actor.grants.has(localEffectCandidate(binding.kind, binding.id)))) continue;
       const effect = await present(db, viewer, row);
       const matched = matchSources(actor, effect.preset.sources, bindings);
       if (!manual && !matched.length) continue;

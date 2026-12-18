@@ -75,8 +75,8 @@ function monsterCasting(monster: DnD5eEntityDetails, candidateId: string): Casti
   if (entries?.filter(named).length === 1) return {};
 }
 
-/** Use the same binding identity for the cheap prefilter and for the final
- * match. Only matches from a viewer-projected preset can enter a preview. */
+/** Only match a viewer-projected preset. Hidden links must not influence
+ * whether the remaining visible castings are ambiguous. */
 export function matchSources(actor: SuggestionActor, sources: EffectSource[] = [], bindings: SourceBinding[] = []): MatchedSource[] {
   const result: MatchedSource[] = [];
   for (const source of sources) {
@@ -91,5 +91,8 @@ export function matchSources(actor: SuggestionActor, sources: EffectSource[] = [
     if (kind === "entity" && actor.monster) casting = monsterCasting(actor.monster, source.candidateId);
     if (casting) result.push({ source, casting, kind });
   }
+  const casters = result.map(match => match.casting).filter(casting =>
+    casting.ability !== undefined || casting.dc !== undefined);
+  if (casters.some(casting => casting.ability !== casters[0].ability || casting.dc !== casters[0].dc)) return [];
   return result;
 }

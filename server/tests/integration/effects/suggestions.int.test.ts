@@ -185,6 +185,11 @@ test("a renamed monster retains distinct authored abilities, requiring an exact 
   await send("put", `/entities/${id}`, { data: { spellcasting: [
     ...dryad.spellcasting ?? [], { name: "Innate", descriptions: ["Cast."], ability: "wis", saveDc: 13 },
   ] } }).expect(200);
+  const innate = { candidateId: "2024|xmm|monster|dryad/spellcasting/innate" };
+  await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey: "two-casters", importRevision: "one", preset: { ...ward, sources: [casting, innate] },
+    metadata: { sourceBindings: [{ ...binding, ...casting }, { ...binding, ...innate }] },
+  }));
   expect(await suggest(id)).toMatchObject([{ effect: { id: castId }, snapshot: { saves: [{ dc: 14 }] } }]);
   await send("put", `/entities/${id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
   expect(await suggest(id)).toEqual([]);
