@@ -16,6 +16,7 @@ import { sourceRoutes, vocabularyRoutes } from './api/compendium/dnd5eLibrary/dn
 import { HttpError } from './api/HttpErrors.js';
 import { INVENTORY_LIMITS } from 'shared/domain/encounters/dnd5e/inventory.js';
 import encounterRoutes from './api/encounters/encounterRoutes.js';
+import encounterLibraryRoutes from './api/encounters/library/libraryRoutes.js';
 import notesRoutes from './api/notes/notesRoutes.js';
 import path from 'path';
 import { initSocketServer } from './socket/index.js';
@@ -121,6 +122,7 @@ export function createApp() {
   app.use('/api/dnd5e/spells', spellRoutes);
   app.use('/api/dnd5e/items', itemRoutes);
   app.use('/api/:system/entities', entityRoutes);
+  app.use('/api/dnd5e/encounters/library', encounterLibraryRoutes);
   app.use('/api/:system/encounters', encounterRoutes);
 
   // Production Configuration

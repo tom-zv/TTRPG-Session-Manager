@@ -1,0 +1,209 @@
+import type { PoolConnection } from "mysql2/promise";
+import type {
+  CompositionDefinition, CompositionDuplicate, EncounterComposition, EncounterNotes, StartingEffect,
+} from "shared/DTO/encounterLibrary.js";
+import type { EffectPreset } from "shared/DTO/effects/types.js";
+import { isCompendiumId } from "shared/domain/compendiumScope.js";
+import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { ConflictError, HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
+import { effectAccess } from "src/api/compendium/effects/effectAccess.js";
+import { fetchEffects, hasCampaignAccess, lockEffect } from "src/api/compendium/effects/effectModel.js";
+import { matches } from "src/api/compendium/effects/effectSuggestions.js";
+import type { UserDB } from "src/api/users/types.js";
+import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
+import { isPrepCommand } from "src/services/encounters/dnd5e/prepExpansion.js";
+import * as model from "./libraryModel.js";
+
+type User = Pick<UserDB, "id" | "is_gm">;
+const missing = () => new NotFoundError("Composition not found.");
+const invalid = () => new ValidationError("Invalid encounter composition.");
+const label = (value: unknown): value is string =>
+  typeof value === "string" && !!value.trim() && value.length <= 128;
+
+function fields(value: unknown, ...keys: string[]): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).every(key => keys.includes(key));
+}
+
+function validEffect(value: unknown, members: Set<string>): value is StartingEffect {
+  if (!fields(value, "type", "name", "presetId", "revision", "variantKey", "source", "targets", "overrides")) return false;
+  const { type, name, presetId, revision, variantKey, source, targets } = value;
+  if (type === "manual") {
+    if (!label(name) || presetId !== undefined || revision !== undefined || variantKey !== undefined) return false;
+  } else if (type !== "preset" || name !== undefined || !isCompendiumId(presetId) ||
+    !Number.isSafeInteger(revision) || Number(revision) < 1 || (variantKey !== undefined && !label(variantKey))) return false;
+  if (source !== "manual" && source !== "environment" &&
+    !(fields(source, "key") && label(source.key) && members.has(source.key))) return false;
+  const seen = new Set<string>();
+  return Array.isArray(targets) && targets.length > 0 && targets.every(target => {
+    if (!fields(target, "key", "overrides") || !label(target.key) || !members.has(target.key) || seen.has(target.key)) return false;
+    seen.add(target.key);
+    return true;
+  });
+}
+
+function definition(input: unknown): CompositionDefinition {
+  if (!fields(input, "kind", "name", "tags", "members", "groups", "effects")) throw invalid();
+  const { kind, name, tags, members, groups = [], effects = [] } = input;
+  if ((kind !== "squad" && kind !== "template") || !label(name) ||
+    (tags !== undefined && !(Array.isArray(tags) && tags.every(label))) ||
+    !Array.isArray(members) || !members.length || members.length > 100 || !Array.isArray(groups) ||
+    !Array.isArray(effects)) throw invalid();
+
+  const keys = new Set<string>();
+  const pcs = new Set<number>();
+  const groupKeys = new Set<string>();
+  for (const group of groups) {
+    if (!fields(group, "key", "name", "rollerKey", "initiative") || !label(group.key) || groupKeys.has(group.key) ||
+      !label(group.rollerKey) || !isPrepCommand({ type: "add", templateId: 1, initiative: group.initiative,
+        group: { kind: "new", name: group.name } })) throw invalid();
+    groupKeys.add(group.key);
+  }
+  for (const member of members) {
+    if (!fields(member, "key", "templateName", "role", "groupKey", "templateId", "hidden", "inReserve",
+      "displayName", "privateLabel", "affiliation", "hp", "initiative")) throw invalid();
+    const { key, templateName, role, groupKey, ...pick } = member;
+    if (!label(key) || keys.has(key) || !label(templateName) || !isCompendiumId(pick.templateId) ||
+      (role !== "pc" && role !== "npc" && role !== "creature") || !isPrepCommand({ type: "add", ...pick }) ||
+      (groupKey !== undefined && (!label(groupKey) || !groupKeys.has(groupKey) || pick.initiative !== undefined))) throw invalid();
+    if (role === "pc") {
+      if (pcs.has(pick.templateId) || (pick.hp !== undefined && pick.hp !== "average") || pick.initiative === "roll") throw invalid();
+      pcs.add(pick.templateId);
+    }
+    keys.add(key);
+  }
+  for (const group of groups) {
+    const copies = members.filter(member => member.groupKey === group.key);
+    const roller = copies.find(member => member.key === group.rollerKey);
+    if (!roller || (group.initiative === "roll" && roller.role === "pc") ||
+      copies.some(copy => !!copy.inReserve !== !!roller.inReserve)) throw invalid();
+  }
+  if (!effects.every(effect => validEffect(effect, keys))) throw invalid();
+  // Rule overrides are checked against the authorized preset before persistence.
+  return input as unknown as CompositionDefinition;
+}
+
+function checkRules(effect: StartingEffect, preset: EffectPreset) {
+  const variantKey = effect.type === "preset" ? effect.variantKey : undefined;
+  const base = resolveEffectSnapshot(preset, { variantKey, overrides: effect.overrides });
+  if (!base.ok || effectAnchors(base.value).length) throw invalid();
+  for (const target of effect.targets) {
+    if (target.overrides === undefined) continue;
+    const result = resolveEffectSnapshot({ name: preset.name, conditions: base.value.conditions }, { overrides: target.overrides });
+    if (!result.ok || effectAnchors(result.value).length) throw invalid();
+  }
+}
+
+async function checkScope(db: PoolConnection, user: User, campaignId: number | null, lock: boolean) {
+  if (!user.is_gm) throw new HttpError(403, "Only GMs can do this");
+  if (campaignId !== null && !await hasCampaignAccess(db, effectAccess(user, campaignId), lock)) {
+    throw new NotFoundError("Campaign not found");
+  }
+}
+
+// Resolve against the definition's own scope, even on a campaign list that also
+// includes global entries. A changed identity can be reviewed, a revoked one cannot.
+async function dependencies(db: PoolConnection, user: User, campaignId: number | null,
+  data: CompositionDefinition, lock: boolean, validate = false) {
+  const ids = [...new Set(data.members.map(member => member.templateId))];
+  const templates = await model.memberTemplates(db, campaignId, ids, lock);
+  if (templates.size !== ids.length) return "missing";
+  let changed = data.members.some(({ templateId, templateName, role }) => {
+    const current = templates.get(templateId);
+    return current?.templateName !== templateName || current.role !== role;
+  });
+
+  const viewer = effectAccess(user, campaignId);
+  const effects = data.effects ?? [];
+  const presets = effects.filter(effect => effect.type === "preset");
+  for (const id of [...new Set(presets.map(effect => effect.presetId))].sort((a, b) => a - b)) {
+    if (lock) await lockEffect(db, id);
+    const [row] = await fetchEffects(db, viewer, id);
+    if (!row) return "missing";
+    for (const source of row.preset.sources ?? []) {
+      const bindings = row.metadata.sourceBindings?.filter(binding => matches(source, binding)) ?? [];
+      if (bindings.length > 1 || !await viewer.canReadSource?.(db, viewer, source, bindings[0])) return "missing";
+    }
+    for (const effect of presets.filter(entry => entry.presetId === id)) {
+      if (effect.revision !== row.revision) changed = true;
+      else if (validate) checkRules(effect, row.preset);
+    }
+  }
+  if (validate) {
+    for (const effect of effects) if (effect.type === "manual") checkRules(effect, { name: effect.name });
+  }
+  return changed ? "changed" : "current";
+}
+
+async function checked(db: PoolConnection, user: User, campaignId: number | null, input: unknown) {
+  const data = definition(input);
+  const status = await dependencies(db, user, campaignId, data, true, true);
+  if (status === "missing") throw missing();
+  if (status === "changed") throw new ConflictError("Review changed composition references.");
+  return data;
+}
+
+function read(user: User, campaignId: number | null, id?: number) {
+  return withReadSnapshot(dnd5ePool, async db => {
+    await checkScope(db, user, campaignId, false);
+    const visible: EncounterComposition[] = [];
+    for (const row of await model.compositions(db, campaignId, id)) {
+      const status = await dependencies(db, user, row.campaign_id, row.definition, false);
+      if (status !== "missing") visible.push({ ...row.definition, id: row.id, campaignId: row.campaign_id,
+        revision: row.revision, changed: status === "changed" });
+    }
+    if (id !== undefined && !visible.length) throw missing();
+    return visible;
+  });
+}
+
+async function insert(db: PoolConnection, user: User, campaignId: number | null, input: unknown): Promise<EncounterComposition> {
+  const data = await checked(db, user, campaignId, input);
+  const id = await model.insertComposition(db, campaignId, data);
+  return { ...data, id, campaignId, revision: 1, changed: false };
+}
+
+function create(user: User, campaignId: number | null, input: unknown) {
+  return withTransaction(dnd5ePool, async db => {
+    await checkScope(db, user, campaignId, true);
+    return insert(db, user, campaignId, input);
+  });
+}
+
+type Change = { kind: "edit"; patch: Record<string, unknown> } | { kind: "delete" }
+  | ({ kind: "duplicate" } & Omit<CompositionDuplicate, "revision">);
+
+function change(user: User, campaignId: number | null, id: number, revision: number, action: Change) {
+  return withTransaction(dnd5ePool, async db => {
+    await checkScope(db, user, campaignId, true);
+    if (action.kind === "duplicate") await checkScope(db, user, action.destinationCampaignId, true);
+    const [row] = await model.compositions(db, campaignId, id, true);
+    if (!row || await dependencies(db, user, row.campaign_id, row.definition, true) === "missing") throw missing();
+    if (row.revision !== revision) throw new ConflictError("Composition changed.", { revision: row.revision });
+    if (action.kind === "delete") return model.deleteComposition(db, id);
+    if (action.kind === "duplicate") {
+      return insert(db, user, action.destinationCampaignId,
+        { ...row.definition, name: action.name ?? row.definition.name });
+    }
+    const data = await checked(db, user, row.campaign_id, { ...row.definition, ...action.patch });
+    await model.updateComposition(db, id, data);
+    return { ...data, id, campaignId: row.campaign_id, revision: revision + 1, changed: false };
+  });
+}
+
+function notes(user: User, campaignId: number, encounterId: number, input?: EncounterNotes) {
+  const run = input ? withTransaction : withReadSnapshot;
+  return run(dnd5ePool, async db => {
+    await checkScope(db, user, campaignId, !!input);
+    const current = await model.readNotes(db, campaignId, encounterId, !!input);
+    if (!current) throw new NotFoundError("Encounter not found.");
+    if (!input) return current;
+    if (input.revision !== current.revision) throw new ConflictError("Notes changed.", { revision: current.revision });
+    const next = { revision: current.revision + 1, text: input.text };
+    await model.writeNotes(db, encounterId, next);
+    return next;
+  });
+}
+
+export default { read, create, change, notes };
