@@ -10,6 +10,7 @@ import { useCombatTargets } from "../../../../hooks/useCombatTargets.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 
 export type EffectPick = {
+  actorScope?: string;
   installed?: LibraryEffect;
   suggestion?: EffectSuggestion;
   variantKey?: string;
@@ -78,23 +79,32 @@ export function useEffectPicker(controller: LiveEncounterController) {
 export function usePickerLibrary(board: ReturnType<typeof useEffectPicker>, actor?: DnD5eEntity) {
   const { viewer } = board;
   const list = useEffects(viewer);
-  const suggestions = useEffectSuggestions(viewer, actor?.templateId, actor?.controllerRevision);
-  const { refetch } = suggestions;
+  const { refetch: refreshList } = list;
+  const [ready, setReady] = useState(false);
   const { campaignId } = viewer;
   const entityId = actor?.templateId;
   const pc = actor?.role === "pc";
+  // Wait for admission before the first read. A pre-watch request could miss a sheet change.
+  const suggestions = useEffectSuggestions(viewer, entityId, actor?.controllerRevision, !pc || ready);
+  const { refetch } = suggestions;
   useEffect(() => {
     if (!pc || entityId === undefined) return;
     return subscribePcSheetUpdates({ campaignId, entityId }, {
-      refresh: () => refetch(), onReadyChange: () => {},
-      onUnavailable: () => void refetch(), onError: () => void refetch(),
+      refresh: async reason => {
+        if (reason === "watch") return;
+        await Promise.all([refetch(), reason === "sheet" && refreshList()]);
+      },
+      onReadyChange: setReady,
+      onUnavailable: () => setReady(false), onError: () => setReady(false),
     });
-  }, [campaignId, entityId, pc, refetch, viewer.userId, viewer.isGm]);
+  }, [campaignId, entityId, pc, refetch, refreshList, viewer.userId, viewer.isGm]);
+  const authorized = !!actor && (!pc || ready) && suggestions.isFetchedAfterMount && suggestions.isSuccess;
   return {
-    library: list.isSuccess && !list.isFetching ? list.data : [],
-    suggested: actor && suggestions.isSuccess && !suggestions.isFetching ? suggestions.data : [],
+    authorized,
+    library: list.isFetchedAfterMount && list.isSuccess && list.fetchStatus === "idle" ? list.data : [],
+    suggested: authorized && suggestions.fetchStatus === "idle" ? suggestions.data : [],
     loading: list.isFetching || suggestions.isFetching,
     failed: list.isError,
-    refresh: () => { void list.refetch(); if (actor) void suggestions.refetch(); },
+    refresh: () => { void list.refetch(); if (actor && (!pc || ready)) void suggestions.refetch(); },
   };
 }

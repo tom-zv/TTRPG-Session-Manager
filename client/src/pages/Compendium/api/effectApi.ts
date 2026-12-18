@@ -1,5 +1,5 @@
 import type {
-  EffectCampaignsInput, EffectDuplicateInput, EffectEditInput, EffectRevision,
+  EffectCampaignsInput, EffectChoice, EffectChoiceInput, EffectDuplicateInput, EffectEditInput, EffectRevision,
   EffectShareInput, EffectSuggestion, EffectVisibilityInput, LibraryEffect,
 } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
@@ -55,3 +55,13 @@ async function effectFailure(response: Response, fallback: string) {
 export const listEffectSuggestions = (campaignId: number, entityId: number, signal: AbortSignal) =>
   requestJson<EffectSuggestion[]>(inCampaign(`${base}/suggestions/${entityId}`, campaignId),
     "Could not load suggestions.", { signal });
+
+const preferenceUrl = (campaignId: number, entityId: number, id: number) =>
+  inCampaign(`${base}/${id}/preferences/${entityId}`, campaignId);
+
+export const readEffectChoice = (campaignId: number, entityId: number, id: number, signal: AbortSignal) =>
+  requestJson<EffectChoice | null>(preferenceUrl(campaignId, entityId, id), "Could not load character defaults.", { signal });
+
+export const writeEffectChoice = (campaignId: number, entityId: number, id: number, input: EffectChoiceInput) =>
+  requestJson<void>(preferenceUrl(campaignId, entityId, id), "Could not save character defaults.",
+    { method: "PUT", body: JSON.stringify(input) }, writeFailure);

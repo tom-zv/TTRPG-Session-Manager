@@ -1,6 +1,7 @@
+import type { EffectChoiceInput } from "shared/DTO/effects/library.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { overlappingWrites } from "src/api/query/overlappingWrites.js";
-import { listEffectSuggestions, listEffects, readEffect, writeEffect, type EffectWrite } from "../effectApi.js";
+import { listEffectSuggestions, listEffects, readEffect, readEffectChoice, writeEffectChoice, writeEffect, type EffectWrite } from "../effectApi.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 
 export const EFFECT_KEYS = {
@@ -52,11 +53,33 @@ export function useEffectWrite(viewer: ItemViewer) {
   });
 }
 
-export function useEffectSuggestions(viewer: ItemViewer, entityId: number | undefined, controlRevision?: number) {
+export function useEffectSuggestions(viewer: ItemViewer, entityId: number | undefined, controlRevision?: number, ready = true) {
   return useQuery({
     ...recheck,
     queryKey: [...EFFECT_KEYS.scope(viewer), "suggestions", entityId, controlRevision],
-    enabled: entityId !== undefined && viewer.campaignId !== null,
+    enabled: ready && entityId !== undefined && viewer.campaignId !== null,
     queryFn: ({ signal }) => listEffectSuggestions(viewer.campaignId!, entityId!, signal),
   });
+}
+
+const beginChoice = overlappingWrites();
+
+export function useEffectChoice(viewer: ItemViewer, entityId: number, id: number) {
+  const client = useQueryClient();
+  const queryKey = [...EFFECT_KEYS.scope(viewer), "choice", entityId, id];
+  const read = useQuery({
+    ...recheck, queryKey,
+    enabled: viewer.campaignId !== null,
+    queryFn: ({ signal }) => readEffectChoice(viewer.campaignId!, entityId, id, signal),
+  });
+  const write = useMutation({
+    mutationFn: (input: EffectChoiceInput) => writeEffectChoice(viewer.campaignId!, entityId, id, input),
+    onMutate: () => beginChoice(client, id),
+    onSettled: async (_data, _error, _input, pending) => {
+      pending?.finish();
+      await Promise.all([queryKey, [...EFFECT_KEYS.scope(viewer), "suggestions", entityId]].map(key =>
+        client.invalidateQueries({ queryKey: key })));
+    },
+  });
+  return { read, write };
 }
