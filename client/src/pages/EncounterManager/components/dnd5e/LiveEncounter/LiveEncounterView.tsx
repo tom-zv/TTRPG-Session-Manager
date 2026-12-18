@@ -28,6 +28,7 @@ import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { Builder } from "../Shared/Prep/Builder.js";
+import { BoardLibrary } from "../Shared/Prep/CompositionLibrary.js";
 import { QuickSheetPanel } from "./QuickSheet/QuickSheetPanel.js";
 import { useLiveEncounterController, type LiveEncounterController, type LiveEncounterProps } from "./useLiveEncounterController.js";
 
@@ -151,8 +152,12 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
             )}
 
             {gmBoard && canMutate && encounter && actions && currentUser && phase === "setup" && (
-              <PrepOverview key={encounterId} encounter={encounter} userId={currentUser.id}
-                apply={(version, command) => actions.roster.apply(version, command)} />
+              <>
+                <BoardLibrary campaignId={campaignId} userId={currentUser.id} encounter={encounter}
+                  prep={actions.prep} disabled={isBootstrapping} />
+                <PrepOverview key={encounterId} encounter={encounter} userId={currentUser.id}
+                  apply={(version, command) => actions.roster.apply(version, command)} />
+              </>
             )}
             {canMutate && encounter && actions && phase === "setup" && (
               <InitiativeEditor encounter={encounter} actions={actions} disabled={isBootstrapping} />
@@ -410,7 +415,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
         )}
         {pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
           <Dialog isOpen title="Add Entity to Encounter" onClose={closePicker}>
-            <Builder campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
+            <Builder prep={actions.prep} campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
               disabled={!canMutate || isBootstrapping || !encounter} close={closePicker}
               add={(version, picks) => actions.prep.add(version, picks)} />
           </Dialog>
