@@ -377,6 +377,7 @@ test("a competing resolution keeps only valid choices, then losing control retir
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("button", { name: /My Sheet|End My Turn/ })).toBeNull();
   expect(document.body).not.toHaveTextContent(/Pact Magic|check #|pending/i);
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Ford" })).toHaveFocus());
   await waitFor(() => expect(goblinRow()).toBeVisible());
 });
 

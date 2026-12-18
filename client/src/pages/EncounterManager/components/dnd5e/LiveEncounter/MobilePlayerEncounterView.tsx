@@ -285,14 +285,17 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
     (controller.phase === "ended" || (controller.isRunning && !isHistory));
   if (activity && (!showActivity || !sheetRoute.boardActive)) setActivity(false);
   const review = controller.handleNextTurn.review ?? controller.saves.review;
+  const reviewing = useRef(false);
   useEffect(() => {
-    // An open save dialog can still have the board inert when revocation
-    // unmounts both it and the sheet. Restore focus once its trap is gone.
-    if (sheetWasOpen.current && !panel && sheetRoute.boardActive && !quickSheet.openable.length) {
-      queueMicrotask(() => {
+    // Control and sheet loss can arrive separately. Let Dialog and the route
+    // return focus first, then cover a launcher that disappeared with its grant.
+    const closed = (sheetWasOpen.current && !panel) || (reviewing.current && !review);
+    if (closed && sheetRoute.boardActive) {
+      window.requestAnimationFrame(() => {
         if (document.activeElement === document.body) controller.headingRef.current?.focus();
       });
     }
+    reviewing.current = !!review;
     sheetWasOpen.current = !!panel;
   });
 
