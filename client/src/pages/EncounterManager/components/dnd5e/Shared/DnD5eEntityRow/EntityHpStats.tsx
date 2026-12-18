@@ -19,7 +19,7 @@ type EntityHpStatsProps = {
   onMaxHpChange: (value: number) => void;
   onCurrentHpChange: (value: number) => void;
   tempEditScope?: string;
-  onTempHpChange?: (value: number, input: string) => void;
+  onTempHpChange?: (value: number, input: string) => void | Promise<boolean>;
 };
 
 export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
@@ -139,8 +139,8 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
   );
 };
 
-function TempHpField({ value, onChange }: { value: number; onChange: (hp: number, input: string) => void }) {
-  const [edit, setEdit] = useState<{ input: string; changed: boolean }>();
+function TempHpField({ value, onChange }: { value: number; onChange: NonNullable<EntityHpStatsProps["onTempHpChange"]> }) {
+  const [edit, setEdit] = useState<{ input: string; changed: boolean; status?: "pending" | "refused" }>();
   if (!edit) {
     return (
       <button type="button" className={`${styles.statValue} ${styles.inlineNumberDisplay} ${amountStyles.tempButton}`}
@@ -153,22 +153,31 @@ function TempHpField({ value, onChange }: { value: number; onChange: (hp: number
     );
   }
 
-  const { input, changed } = edit;
+  const { input, changed, status } = edit;
   const amount = parseAmount(input, true);
   function commit() {
-    setEdit(undefined);
-    if (amount !== null && (changed || amount !== value)) onChange(amount, input);
+    if (status === "pending") return;
+    const reply = amount !== null && (changed || amount !== value) ? onChange(amount, input) : undefined;
+    // GM edits transfer to the versioned target draft. Players wait for their own request.
+    if (!reply) {
+      setEdit(undefined);
+      return;
+    }
+    setEdit({ input, changed, status: "pending" });
+    void reply.then(accepted => setEdit(accepted ? undefined : { input, changed, status: "refused" }));
   }
 
   return (
     <AmountField inline aria-label="Temporary HP" className={styles.inlineNumberInput}
       value={input} amount={amount} ref={focusAmount}
       onChange={event => setEdit({ input: event.target.value, changed: true })}
-      onBlur={commit}
+      readOnly={status === "pending"}
+      onBlur={status ? undefined : commit}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || (event.key !== "Escape" && event.key !== "Enter")) return;
         event.preventDefault();
         event.stopPropagation();
+        if (status === "pending") return;
         if (event.key === "Escape") setEdit(undefined);
         else if (!event.repeat && amount !== null) commit();
       }} />

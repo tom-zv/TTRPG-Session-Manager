@@ -63,8 +63,8 @@ export class DnD5eHpActions {
     });
   }
 
-  setTempHp(source: CombatEventSource, entityId: number, tempHp: number): void {
-    this.emitEvent({
+  setTempHp(source: CombatEventSource, entityId: number, tempHp: number): Promise<boolean> {
+    return this.sendEvent({
       type: "setTempHp",
       values: { targetId: entityId, tempHp, source },
     });

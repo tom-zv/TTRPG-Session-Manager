@@ -527,6 +527,39 @@ describe("player actions and history", () => {
     }
   });
 
+  test.each(["Enter", "Tab"])("a refused player temp edit via %s waits for explicit retry", async (key) => {
+    const user = userEvent.setup();
+    const socket = fakeSocket("/encounter");
+    await openBoard();
+    const bram = within(row("Bram"));
+    await user.click(bram.getByRole("button", { name: "Temporary HP: 0" }));
+    const field = () => bram.getByRole("textbox", { name: "Temporary HP" });
+    await user.keyboard("9/2");
+    await user.keyboard(`{${key}}`);
+    const event = { type: "setTempHp", values: { targetId: 0, tempHp: 4, source: { kind: "combatant", instanceId: 0 } } } as const;
+    expect(requests().map(request => request.requestedEvents)).toEqual([[event]]);
+    expect(field()).toHaveValue("9/2");
+    field().focus();
+    await user.keyboard("{Enter}{Tab}");
+    expect(requests()).toHaveLength(1);
+
+    await act(async () => socket.ack("encounter:request", { success: false, error: "Refused" }));
+    expect(field()).toHaveValue("9/2");
+    field().focus();
+    await user.tab();
+    expect(requests()).toHaveLength(1);
+    field().focus();
+    expect(field()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(requests().map(request => request.requestedEvents)).toEqual([[event], [event]]);
+    await act(async () => socket.ack("encounter:request", { success: true }));
+    expect(bram.getByRole("button", { name: "Temporary HP: 0" })).toBeVisible();
+    act(() => socket.serverEmit("encounter:operation", {
+      ...damage(ambush.id, 5, 0, 0), appliedEvents: [event],
+    }));
+    expect(await bram.findByRole("button", { name: "Temporary HP: 4" })).toBeVisible();
+  });
+
   test("the player clicks Temporary HP to set it from zero and clear it on their own PC", async () => {
     const user = userEvent.setup();
     fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));

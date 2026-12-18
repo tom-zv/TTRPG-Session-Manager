@@ -119,7 +119,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
       if (tempVersion.current !== undefined) tempEditor?.editTempHp(entity.instanceId, value, tempVersion.current, input);
       return;
     }
-    actions.hp.setTempHp(actionSource, entity.instanceId, value);
+    return actions.hp.setTempHp(actionSource, entity.instanceId, value);
   }, [actions.hp, entity.instanceId, actionSource, canMutate, tempEditor]);
 
   const handleDeathSavesChange = useCallback((successes: number, failures: number) => {
