@@ -1,9 +1,33 @@
-import type { RosterChange } from "./rosterTypes.js";
+import type { Affiliation, RosterChange } from "./rosterTypes.js";
+
+/** Without a group, each copy has its own turn. A new group may span several picks.
+ * Both indices are zero-based. The roller index counts copies in the finished group. */
+export interface PrepPick {
+  templateId: number;
+  quantity?: number;
+  hidden?: boolean;
+  inReserve?: boolean;
+  displayName?: string;
+  privateLabel?: string;
+  affiliation?: Affiliation;
+  hp?: "average" | "roll" | number;
+  initiative?: "roll" | number;
+  group?:
+    | { kind: "new"; name: string; rollerIndex?: number }
+    | { kind: "same"; pickIndex: number }
+    | { kind: "existing"; groupId: number };
+}
+
+/** A roll targets one slot by any member. Null means no client-supplied total.
+ * Only a plain initiative command without a roll clears an entry. */
+export type PrepCommand =
+  | ({ type: "add" } & PrepPick)
+  | { type: "initiative"; instanceId: number; initiative: null; roll: "missing" | "reroll" };
 
 /** The server fills in template, party and carry facts. Removal and grave commands
  * keep their existing event shapes and authority hooks. */
 export type RosterRequest =
-  | { type: "add"; templateId: number; hidden?: boolean; inReserve?: boolean }
+  | PrepCommand
   | Extract<RosterChange, { type: "edit" | "initiative" | "group" | "join" | "split" | "editGroup" | "order" | "park" | "deploy" }>;
 
 export type ResolvedRosterChange = Exclude<RosterChange, { type: "remove" | "bury" | "restore" }>;

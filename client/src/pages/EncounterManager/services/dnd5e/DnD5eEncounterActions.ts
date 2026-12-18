@@ -1,3 +1,4 @@
+import { PrepActions } from "./Actions/PrepActions.js";
 import { EffectActions } from "./Actions/EffectActions.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { RosterActions } from "./Actions/RosterActions.js";
@@ -21,6 +22,7 @@ export class DnD5eEncounterActions extends EncounterActions<
 > {
   public readonly hp: DnD5eHpActions;
   public readonly effects: EffectActions;
+  public readonly prep: PrepActions;
   public readonly roster: RosterActions;
   public readonly history: DnD5eHistoryActions;
   public readonly stats: DnD5eStatActions;
@@ -48,6 +50,7 @@ export class DnD5eEncounterActions extends EncounterActions<
 
     this.hp = new DnD5eHpActions(sendEvent, (events, version) => this.dispatchBatch(events, version));
     this.effects = new EffectActions((events, version) => this.dispatchBatch(events, version));
+    this.prep = new PrepActions((version, commands) => this.applyRosterBatch(version, commands));
     this.roster = new RosterActions(sendEvent);
     this.history = new DnD5eHistoryActions(sendEvent);
     this.stats = new DnD5eStatActions(emitEvent);
