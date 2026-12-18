@@ -31,16 +31,16 @@ export type EffectChange =
   | { type: "stand"; instanceId: number }
   | { type: "removeLegacy"; id: number };
 
-function fixedSaves(snapshot: EffectSnapshot): EffectPreset["saves"] {
-  return snapshot.saves.map(({ dc, ...save }) => ({
+function fixedSaves(saves: EffectSnapshot["saves"]): EffectPreset["saves"] {
+  return saves.map(({ dc, ...save }) => ({
     ...save, dc: dc === null ? { kind: "manual" } : { kind: "fixed", value: dc },
   }));
 }
 
 /** Reapply edits to the frozen variant without consulting today's library or source stats. */
-function resolveEdit(snapshot: EffectSnapshot, overrides: EffectOverrides, context?: EffectContext) {
-  const { implications: _, variant, suppress, ...preset } = snapshot;
-  const result = resolveEffectSnapshot({ ...preset, saves: fixedSaves(snapshot) },
+function resolveEdit({ implications: _implications, variant, suppress, ...preset }: EffectSnapshot,
+  overrides: EffectOverrides, context?: EffectContext) {
+  const result = resolveEffectSnapshot({ ...preset, saves: fixedSaves(preset.saves) },
     { overrides: { suppress, ...overrides }, context });
   return result.ok ? { ...result.value, ...(variant && { variant }) } : null;
 }
@@ -172,7 +172,7 @@ function configureClocks(app: EffectApplication, board: RosterState, refresh: bo
   for (const recipient of app.recipients) {
     const resolved = resolveEdit(app.snapshot, recipient.overrides, context);
     if (!resolved) return false;
-    if (recipient.overrides.saves) recipient.overrides.saves = fixedSaves(resolved);
+    if (recipient.overrides.saves) recipient.overrides.saves = fixedSaves(resolved.saves);
     const resetClock = recipient.overrides.duration ? recipient.clock === undefined : refresh;
     if (resetClock) {
       if (shared && !recipient.overrides.duration) delete recipient.clock;
@@ -269,7 +269,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
         }
         const effect = resolveEdit(app.snapshot, r.overrides, context);
         if (!effect) return null;
-        if (r.overrides.saves) r.overrides.saves = fixedSaves(effect);
+        if (r.overrides.saves) r.overrides.saves = fixedSaves(effect.saves);
         if (change.type === "recipient" && (change.refresh || change.overrides.duration)
           && !recipientClock(app, r, board)) return null;
         if (!concentrationChoice(draft, app)) return null;
