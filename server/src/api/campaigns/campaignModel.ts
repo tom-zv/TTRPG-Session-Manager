@@ -1,6 +1,7 @@
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
 import { corePool, type SqlExecutor } from "src/db.js";
+import { readJsonObjectColumn } from "src/utils/jsonColumn.js";
 import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
 
 type CampaignRow = CampaignDB & RowDataPacket;
@@ -25,6 +26,33 @@ export async function getCampaignById(id: number): Promise<CampaignDB | null> {
     [id],
   );
   return rows[0] ?? null;
+}
+
+/** Lock the parent on edits, including the first write when there is no settings row yet. */
+export async function getAutomation(db: SqlExecutor, campaignId: number, forUpdate = false) {
+  const [rows] = await db.execute<(RowDataPacket & {
+    archived_at: Date | null; revision: number | null; automation: unknown;
+  })[]>(
+    `SELECT c.archived_at, a.revision, a.automation
+     FROM core.campaigns c LEFT JOIN dnd5e.encounter_automation a ON a.campaign_id = c.id
+     WHERE c.id = ?${forUpdate ? " FOR UPDATE" : ""}`,
+    [campaignId],
+  );
+  const row = rows[0];
+  return row ? {
+    archived: row.archived_at !== null,
+    revision: row.revision ?? 0,
+    automation: readJsonObjectColumn(row.automation),
+  } : null;
+}
+
+export async function saveAutomation(db: SqlExecutor, campaignId: number, revision: number, automation: Record<string, unknown>) {
+  const json = JSON.stringify(automation);
+  await db.execute(
+    `INSERT INTO dnd5e.encounter_automation (campaign_id, revision, automation) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE revision = ?, automation = ?`,
+    [campaignId, revision, json, revision, json],
+  );
 }
 
 /** Every campaign with its roster size, archived ones included, by name. */
@@ -214,6 +242,8 @@ export async function removePartyMember(campaignId: number, entityId: number): P
 }
 
 export default {
+  getAutomation,
+  saveAutomation,
   insertCampaign,
   getCampaignById,
   getAllCampaigns,

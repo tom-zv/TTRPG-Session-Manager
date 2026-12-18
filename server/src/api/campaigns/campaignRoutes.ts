@@ -25,6 +25,9 @@ router.post("/", requireGm, trimBodyStrings, campaignController.createCampaign);
 // PATCH /campaigns/:id - Edit (body: UpdateCampaignDTO); { campaign }
 router.patch("/:id", requireGm, trimBodyStrings, campaignController.updateCampaign);
 
+router.get("/:id/automation", requireGm, campaignController.getAutomation);
+router.patch("/:id/automation", requireGm, campaignController.updateAutomation);
+
 // POST /campaigns/:id/archive - Archive (players lose it, the current encounter is cleared, the rest
 // is kept); { campaign }. Idempotent.
 router.post("/:id/archive", requireGm, campaignController.archiveCampaign);

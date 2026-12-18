@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
-import { CAMPAIGN_LIMITS } from "shared/DTO/campaigns/types.js";
+import { CAMPAIGN_AUTOMATION, CAMPAIGN_LIMITS, type CampaignAutomationDTO } from "shared/DTO/campaigns/types.js";
+import { validateSettingsPatch } from "shared/domain/encounters/settings.js";
 import { driveFolderUrlProblem } from "shared/domain/campaigns/driveLink.js";
 import { notifyCurrentEncounterChanged } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import { AuthRequest } from "src/middleware/userAuth.js";
@@ -40,6 +41,28 @@ function readBody(req: Request): Record<string, unknown> {
   const body: unknown = req.body;
   if (!body || typeof body !== "object") throw new ValidationError("Request body is required");
   return body as Record<string, unknown>;
+}
+
+async function getAutomation(req: Request, res: Response<CampaignAutomationDTO>, next: NextFunction) {
+  try {
+    res.json(await campaignService.getAutomation(parseId(req.params.id, "campaign ID")));
+  } catch (error) { next(error); }
+}
+
+async function updateAutomation(req: Request, res: Response<CampaignAutomationDTO>, next: NextFunction) {
+  try {
+    const id = parseId(req.params.id, "campaign ID");
+    const { campaignId, expectedRevision, ...patch } = readBody(req);
+    if (campaignId !== id) throw new ValidationError("Campaign ID must match the requested campaign");
+    if (typeof expectedRevision !== "number" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+      throw new ValidationError("Invalid automation revision");
+    }
+    let automation;
+    try { automation = validateSettingsPatch(CAMPAIGN_AUTOMATION, patch).automation; }
+    catch (error) { throw new ValidationError((error as Error).message); }
+    if (!automation || !Object.keys(automation).length) throw new ValidationError("Nothing to update");
+    res.json(await campaignService.updateAutomation({ campaignId, expectedRevision, automation }));
+  } catch (error) { next(error); }
 }
 
 async function listCampaigns(req: Request, res: Response, next: NextFunction) {
@@ -203,6 +226,8 @@ async function removePartyMember(req: Request, res: Response, next: NextFunction
 }
 
 export default {
+  getAutomation,
+  updateAutomation,
   listCampaigns,
   listJoinableCampaigns,
   joinCampaign,
