@@ -79,17 +79,23 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
 
   // Check intentions against the would-be pre-action board with today's grants.
   // A generated burial belongs to its hit, never to a separate player command.
-  for (const [index, event] of action.appliedEvents.entries()) {
+  for (let index = 0; index < action.appliedEvents.length; index++) {
+    const event = action.appliedEvents[index];
     const preceding = action.appliedEvents[index - 1];
     if (event.type === "moveToGrave" && (preceding?.type === "damage" || preceding?.type === "setCurrentHp") &&
         preceding.values.targetId === event.values.targetId) {
-      // Later commands need a controller who is still in play at that step.
+      // Check the cascade while the caster is still in play. Earlier burials
+      // already count, including any loss of the player's last controller.
+      const consequence = action.appliedEvents[index + 1];
+      if (consequence?.type === "effectChange" && consequence.values.kind === "placement") {
+        if (!mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, consequence.values)) return false;
+        index++;
+      }
       board = { ...board, entityStates: board.entityStates.map(row =>
         row.instanceId === event.values.targetId ? { ...row, inGrave: true } : row) };
       continue;
     }
     if (event.type === "effectChange") {
-      if (event.values.kind === "placement" && preceding?.type === "moveToGrave") continue;
       if (event.values.kind !== "manual" || action.appliedEvents.length !== 1 ||
           !mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, event.values)) return false;
       continue;

@@ -167,7 +167,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (effect) {
             if (events.length !== 1) throw new Error("Change effects in a separate request");
             const command = effect.values;
-            if ((command.type === "endConcentration" || command.type === "stand" || command.type === "exhaustion" ||
+            // A correction can restore an earlier revision. A different edit can
+            // then reuse that revision number, so absolute edits need both guards.
+            if (("applicationId" in command || command.type === "endConcentration" ||
+                command.type === "stand" || command.type === "exhaustion" ||
                 ("concentration" in command && command.concentration === "replace")) && baseVersion !== this.state.version) {
                 throw new Error("Review the current effect before replacing or ending it");
             }

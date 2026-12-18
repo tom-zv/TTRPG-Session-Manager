@@ -58,17 +58,18 @@ async function table() {
   const journal = async () => actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool);
   const roster = (command: RosterRequest): DnD5eEncounterEvent =>
     ({ type: "roster", values: { expectedVersion: gm.state.version, command } });
-  async function refuse(client: typeof gm, ...requestedEvents: unknown[]) {
+  async function refuseAt(client: typeof gm, baseVersion: number | undefined, ...requestedEvents: unknown[]) {
     const before = await stored();
     const ack = await emitWithAck(client.socket, "encounter:request", {
-      encounterId: id, baseVersion: before.version, requestId: crypto.randomUUID(), requestedEvents,
+      encounterId: id, baseVersion: baseVersion ?? before.version, requestId: crypto.randomUUID(), requestedEvents,
     });
     expect(ack).toMatchObject({ success: false });
     expect(await stored()).toEqual(before);
   }
+  const refuse = (client: typeof gm, ...events: unknown[]) => refuseAt(client, undefined, ...events);
   const history = async (token = host.token) =>
     (await asToken(http.get(`/api/dnd5e/encounters/${id}/history`), token).expect(200)).body as EncounterHistory;
-  async function correction(version: number, token = host.token): Promise<DnD5eEncounterEvent> {
+  async function correction(version: number, token = host.token): Promise<Extract<DnD5eEncounterEvent, { type: "history" }>> {
     const offer = (await history(token)).entries.find(entry => entry.version === version)?.correction;
     if (!offer?.ok) throw new Error(`Unavailable correction for ${version}: ${offer?.reason}`);
     return { type: "history", values: offer.preview };
@@ -77,7 +78,7 @@ async function table() {
   const sheet = async () => (await asToken(http.get(path()), host.token).expect(200)).body as PcSheet;
   const set = async (body: object) => asToken(http.post(path("/commands")), host.token)
     .send({ ...body, expected: (await sheet()).revisions }).expect(200);
-  return { gm, players, stored, journal, roster, refuse, history, correction, sheet, set, one, scout, assign };
+  return { gm, players, stored, journal, roster, refuse, refuseAt, history, correction, sheet, set, one, scout, assign };
 }
 
 test("Independent players stack on one target, reconnect and correct across unrelated actions with current grants", async () => {
@@ -229,4 +230,56 @@ test("A targeted edit cannot end concentration on a hidden peer and an automatic
   const restored = await stored();
   expect(restored.effects?.applications).toEqual([app]);
   expect(restored.entityStates[1]).toMatchObject({ currentHp: 10, inGrave: false, isConcentrating: true });
+});
+
+const ward = effect({ type: "apply", source: 1, targets: [{ instanceId: 2 }],
+  preset: { name: "Ward", concentration: true, conditions: [{ name: "blinded" }] } });
+const automatic = { type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } } as const;
+
+test("A player can correct a multi-hit burial only while its concentration recipients remain visible", async () => {
+  const { gm, players, stored, correction, one, history, refuse } = await table();
+  await gm.send(automatic);
+  const [a] = await players();
+  await gm.send(ward);
+  const before = await stored();
+  await a.send([damage(1, 10), damage(0, 2)]);
+  const hit = await stored();
+  expect(hit.entityStates[1].inGrave).toBe(true);
+  expect(hit.effects?.applications).toEqual([]);
+  await a.send(await correction(hit.version, one.token));
+  expect((await stored()).entityStates).toEqual(before.entityStates);
+  await a.send(await correction(hit.version, one.token));
+  expect((await stored()).entityStates).toEqual(hit.entityStates);
+  const saved = await correction(hit.version, one.token);
+  await gm.send({ type: "setHidden", values: { targetId: 2, hidden: true } });
+  expect((await history(one.token)).entries.map(row => row.version)).not.toContain(hit.version);
+  await refuse(a, { type: "history", values: { ...saved.values, version: (await stored()).version } });
+});
+
+test("Reusing an application revision after undo cannot authorize an edit from an older board", async () => {
+  const { gm, players, stored, correction, refuseAt, refuse } = await table();
+  const [a] = await players();
+  await gm.send(flash(2));
+  const first = (await stored()).effects!.applications[0];
+  const edit = (source: number) => effect({ type: "edit", applicationId: first.id, revision: first.revision, source });
+  await gm.send(edit(0));
+  const old = await stored();
+  const app = old.effects!.applications[0];
+  const guard = { applicationId: app.id, revision: app.revision };
+  await gm.send(await correction(old.version));
+  expect((await stored()).effects!.applications[0]).toEqual(first);
+  await gm.send(await correction(old.version));
+  expect((await stored()).effects!.applications[0]).toEqual(app);
+  await gm.send(await correction(old.version));
+  await gm.send(edit(1));
+  expect((await stored()).effects!.applications[0]).toEqual({ ...app, source: 1 });
+  const remove = effect({ type: "remove", ...guard });
+  const recipientId = app.recipients[0].id;
+  await refuseAt(a, old.version, remove);
+  await refuseAt(a, old.version, effect({ type: "edit", ...guard, source: 0 }));
+  await refuseAt(a, old.version, effect({ type: "recipient", ...guard, recipientId, overrides: { concentration: true } }));
+  await refuseAt(a, old.version, effect({ type: "suppress", ...guard, recipientId, condition: "blinded" }));
+  await refuse(a, edit(0));
+  await a.send(remove, (await stored()).version);
+  expect((await stored()).effects!.applications).toEqual([]);
 });
