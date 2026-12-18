@@ -1,0 +1,179 @@
+import { expect, test } from "vitest";
+import { localEffectCandidate, type EffectChoice, type EffectSuggestion, type LibraryEffect } from "shared/DTO/effects/library.js";
+import type { EffectPreset } from "shared/DTO/effects/types.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
+import type { SourceBinding } from "src/api/compendium/effects/effectModel.js";
+import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
+import { createCompendium } from "../../support/compendium.js";
+import { createCampaign } from "../../support/factories.js";
+
+const ward: EffectPreset = {
+  name: "Ward", concentration: true, reference: "Inherited",
+  saves: [{ ability: "wis", dc: { kind: "sourceDC" }, anchor: "target", boundary: "end", onSuccess: "endRecipient", onFailure: "continue" }],
+  variants: [{ key: "short", name: "Short", rules: { duration: { kind: "nextTurn", anchor: "source", boundary: "end" } } }],
+};
+
+async function setup() {
+  const table = await createCompendium();
+  const { send, campaign, player, createEntity, joinParty } = table;
+  const scope = `?campaignId=${campaign.id}`;
+  const pc = (await createEntity("Elara", { role: "pc" })).templateId;
+  await joinParty(pc);
+  const controllers = (userIds: number[]) => send("put", `/entities/${pc}/controllers`, { userIds }).expect(200);
+  await controllers([player.user.id]);
+  const sheet = `/entities/${pc}/pc-sheet`;
+  const create = async (preset: EffectPreset) =>
+    (await send("post", "/effects" + scope, preset, player.token).expect(201)).body as LibraryEffect;
+  const suggest = async (id = pc, token = player.token) =>
+    (await send("get", `/effects/suggestions/${id}${scope}`, undefined, token).expect(200)).body as EffectSuggestion[];
+  const read = async () => (await send("get", sheet + scope, undefined, player.token).expect(200)).body as PcSheet;
+  return { ...table, scope, pc, sheet, create, suggest, controllers, read };
+}
+
+test("preparing a linked spell supplies its DC until unprepared, hidden or granted with conflicting abilities", async () => {
+  const { player, send, scope, sheet, read, create, suggest, createOption, pc } = await setup();
+  const spell = (await send("post", "/spells", {
+    name: "Rune Ward", source: "HB", level: 1, school: "abjuration", ritual: false, concentration: true,
+    castingTime: "1 action", castingUnit: "action", range: "Self", components: { v: true, s: true, m: false },
+    materialConsumed: false, duration: "1 minute", description: "A bright mark.", classes: ["Wizard"],
+    damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
+  }).expect(201)).body.spell as { id: number };
+  const link = { candidateId: localEffectCandidate("spell", spell.id) };
+  const effect = await create({ ...ward, sources: [link] });
+  const save = async (ambiguous: boolean) => {
+    const { build, revisions } = await read();
+    const copy = { id: "book-copy", name: "Rune Ward", spellId: spell.id, level: 1, availability: "preparable" };
+    await send("put", sheet + "/build" + scope, { expectedRevision: revisions.build, build: { ...build, spellSources: [
+      { id: "book", origin: { name: "Book" }, ability: "int", dcOverride: 17, spells: [copy] },
+      ...(ambiguous ? [{ id: "gift", origin: { name: "Gift" }, ability: "wis", dcOverride: 17,
+        spells: [{ ...copy, id: "other", availability: "alwaysPrepared" }] }] : []),
+    ] } }, player.token).expect(200);
+  };
+  const prepare = async (prepared: boolean) => {
+    const { build, play } = (await read()).revisions;
+    await send("post", sheet + "/commands" + scope, { kind: "setPrepared", sourceId: "book", spellId: "book-copy",
+      prepared, expected: { build, play } }, player.token).expect(200);
+  };
+  await save(false);
+  expect(await suggest()).toEqual([]);
+  await prepare(true);
+  expect(await suggest()).toMatchObject([{ effect, matchedSources: [link], snapshot: { saves: [{ dc: 17 }] } }]);
+  await prepare(false);
+  expect(await suggest()).toEqual([]);
+  await prepare(true);
+  await save(true);
+  expect(await suggest()).toEqual([]);
+  await prepare(false);
+  expect(await suggest()).toMatchObject([{ effect }]);
+  // A non-bound spell can live on another source than its granting option.
+  const origin = await createOption("Secret gift");
+  const { build, revisions } = await read();
+  const granted = build.spellSources[1].spells[0];
+  build.features.push({ id: "gift" as typeof build.features[number]["id"], category: "feat", name: origin.name,
+    source: { catalogId: origin.id, name: origin.name, applied: [pcSpellMark(granted.id, "innate")] },
+    paragraphs: [], choices: [] });
+  await withTransaction(dnd5ePool, db => storePcBuild(db, pc, build, revisions.build + 1));
+  expect(await suggest()).toMatchObject([{ effect }]);
+  await send("put", `/pc-options/${origin.id}/visibility`, { hidden: true }).expect(200);
+  expect((await read()).calculated.spells[1]).toMatchObject({ spellId: spell.id, prepared: true });
+  expect(await suggest()).toEqual([]);
+  await send("put", `/pc-options/${origin.id}/visibility`, { hidden: false }).expect(200);
+  expect(await suggest()).toMatchObject([{ effect }]);
+  await send("put", `/spells/${spell.id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
+  expect(await suggest()).toEqual([]);
+});
+
+test("a hidden grant cannot suggest a visible nested pick, and an unequipped copy stops contributing", async () => {
+  const { send, sheet, read, createOption, pc, player, scope, create, suggest, createItem } = await setup();
+  const feat = await createOption("Gift");
+  const parent = await createOption("Training", { choices: [
+    { key: "pick", label: "Pick", kind: "feat", count: 1, filter: { families: [] } },
+  ] });
+  const { build } = await read();
+  await send("put", sheet + "/build" + scope, { expectedRevision: 0, build: { ...build, features: [
+    { id: "training", category: "feat", name: "Training", paragraphs: [], source: { name: "Training", catalogId: parent.id },
+      choices: [{ key: "pick", selections: [{ key: "new", label: "Gift", catalogId: feat.id }] }] },
+  ] } }, player.token).expect(200);
+  const gift = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("option", feat.id) }] });
+  const item = await createItem("Wand");
+  const wand = await create({ ...ward, sources: [{ candidateId: localEffectCandidate("item", item.id) }] });
+  const equip = (equipped: boolean) => send("put", `/entities/${pc}/inventory${scope}`, {
+    items: [{ itemId: item.id, name: "Wand", quantity: 1, equipped }],
+  }, player.token).expect(200);
+  await equip(true);
+  expect(await suggest()).toMatchObject([{ effect: gift }, { effect: wand }]);
+  await send("put", `/pc-options/${parent.id}/visibility`, { hidden: true }).expect(200);
+  expect((await read()).build.features[0].choices[0].selections[0].catalogId).toBe(feat.id);
+  expect(await suggest()).toMatchObject([{ effect: wand }]);
+  await equip(false);
+  expect(await suggest()).toEqual([]);
+});
+
+test("sharing a manual preset never shares defaults and losing control leaves only ordinary library access", async () => {
+  const { send, player, gm, pc, scope, create, suggest, controllers } = await setup();
+  const other = await createCampaign(gm.user);
+  await send("get", `/effects/suggestions/${pc}?campaignId=${other.id}`, undefined, player.token).expect(404);
+  await send("get", `/effects/suggestions/${pc}`, undefined, player.token).expect(400);
+  const first = await create({ name: "Other" });
+  const { id } = await create(ward);
+  const path = `/effects/${id}`;
+  const pref = (effectId: number) => `/effects/${effectId}/preferences/${pc}${scope}`;
+  const put = (choice: EffectChoice | null, token = player.token) => send("put", pref(id), { choice }, token);
+  const choice: EffectChoice = { pinned: true, variantKey: "short", overrides: { concentration: false, saves: [], reference: null } };
+  await send("put", pref(first.id), { choice: { added: true } }, player.token).expect(204);
+  await put(choice).expect(204);
+  await send("put", path + "/share" + scope, { revision: 1, shared: true }, player.token).expect(200);
+  expect(await suggest(pc, gm.token)).toEqual([]);
+  await put({ added: true }, gm.token).expect(204);
+  await put({ variantKey: "missing" }).expect(400);
+  const current = await suggest();
+  expect(current).toMatchObject([{ effect: { id, revision: 2 }, choice, snapshot: {
+    variant: { key: "short" }, duration: { kind: "nextTurn" }, concentration: false, saves: [],
+  } }, { effect: first }]);
+  expect(current[0].snapshot).not.toHaveProperty("reference");
+  await put({ ...choice, hidden: true }).expect(204);
+  expect(await suggest()).toMatchObject([{ effect: first }]);
+  await put(choice).expect(204);
+  await controllers([]);
+  expect(await suggest()).toEqual([]);
+  await put(null).expect(404);
+  expect((await send("get", path + scope, undefined, player.token).expect(200)).body.preset).toEqual(ward);
+  await controllers([player.user.id]);
+  expect(await suggest()).toEqual(current);
+  await put(null).expect(204);
+  expect(await suggest()).toMatchObject([{ effect: first }]);
+  expect(await suggest(pc, gm.token)).toMatchObject([{ effect: { id, preset: ward, revision: 2 },
+    choice: { added: true }, snapshot: { saves: [{ dc: null }], reference: "Inherited" } }]);
+});
+
+test("a renamed monster retains distinct authored abilities, requiring an exact binding and a unique live ability", async () => {
+  const { createEntity, send, suggest, scope } = await setup();
+  const action = { name: "Multiattack", description: "Cast.", actionType: "action" };
+  const dryad = await createEntity("Dryad", { actions: [action], spellcasting: [
+    { name: "Spellcasting", descriptions: ["Cast."], ability: "cha", saveDc: 14 },
+  ] });
+  const id = dryad.templateId;
+  const attack = { candidateId: "2024|xmm|monster|dryad/action/multiattack", disambiguator: "first" };
+  const casting = { candidateId: "2024|xmm|monster|dryad/spellcasting/spellcasting" };
+  const install = (key: string, source: typeof casting, bindings: SourceBinding[]) =>
+    withTransaction(dnd5ePool, db => upsertCatalogEffect(db, { importKey: key, importRevision: "one",
+      preset: { ...ward, sources: [source] }, metadata: { sourceBindings: bindings } }));
+  const binding = { kind: "entity", id } as const;
+  const attackId = await install("attack", attack, [{ ...binding, ...attack }, { ...binding, ...attack, disambiguator: "second" }]);
+  const castId = await install("cast", casting, [{ ...binding, ...casting }]);
+  await install("missing", casting, []);
+  await install("wrong", attack, [{ ...binding, ...attack, disambiguator: "second" }]);
+  await install("duplicate", attack, [{ ...binding, ...attack }, { ...binding, ...attack }]);
+  await send("put", `/entities/${id}`, { data: { name: "Ash Guardian" } }).expect(200);
+  expect(await suggest(id)).toMatchObject([
+    { effect: { id: attackId }, matchedSources: [attack], snapshot: { saves: [{ dc: null }] } },
+    { effect: { id: castId }, matchedSources: [casting], snapshot: { saves: [{ dc: 14 }] } },
+  ]);
+  await send("put", `/entities/${id}`, { data: { actions: [action, action] } }).expect(200);
+  expect(await suggest(id)).toMatchObject([{ effect: { id: castId } }]);
+  await send("put", `/entities/${id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
+  expect(await suggest(id)).toEqual([]);
+});

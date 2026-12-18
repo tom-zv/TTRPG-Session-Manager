@@ -5,6 +5,8 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import {
   monsterEffectSources, pcEffectSources, type ActorSources, type Casting, type MatchedSource,
 } from "shared/domain/dnd5e/effects/suggestions.js";
+import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { canRead, contextFor, inventoryViewer, type PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { readPcCurrentHp, readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
 import { project } from "src/api/pcSheets/pcSheetView.js";
@@ -29,7 +31,12 @@ export async function readSuggestionActor(db: PoolConnection, viewer: PcSheetVie
     const row = await readPcSheetRow(db, entityId);
     const sheet = await project(db, viewer, entity, row, await readPcCurrentHp(db, entityId), inventory,
       await contextFor(db, entityId, viewer, row));
-    return pcEffectSources(sheet);
+    // An always-prepared grant may sit in the ordinary class spell list.
+    // Use the stored ownership marks only to exclude rows whose grant was redacted.
+    const hiddenGrants = new Set(row.build && pcBuildOrigins(row.build).flatMap(({ origin }) =>
+      origin.catalogId !== undefined && !sheet.featureCatalog?.[origin.catalogId]
+        ? pcSpellMarks(origin).map(mark => mark.id) : []));
+    return pcEffectSources(sheet, hiddenGrants);
   }
   const summary = await entityModel.getEntitySummaryById(viewer, entityId, db);
   if (!summary || summary.role === "pc") return null;

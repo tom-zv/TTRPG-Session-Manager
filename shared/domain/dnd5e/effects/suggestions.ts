@@ -1,6 +1,6 @@
 import { localEffectCandidate, type EffectSourceKind } from "../../../DTO/effects/library.js";
 import type { EffectContext, EffectSource } from "../../../DTO/effects/types.js";
-import type { PcClassId, PcFeatureId, PcOrigin, PcSheet } from "../../../DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcOrigin, PcSheet, PcSpellId } from "../../../DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../../encounters/dnd5e/entity.js";
 import { pcOriginAt } from "../../encounters/dnd5e/pcAcquire.js";
 import { classCasting } from "../../encounters/dnd5e/pcClassRules.js";
@@ -29,7 +29,7 @@ function grant(actor: ActorSources, kind: EffectSourceKind, id: number | undefin
 /** Only consume the scoped sheet projection. A hidden grant can still confer mechanical
  * casting rights on that sheet, so check its links again before suggesting it. */
 export function pcEffectSources({ build, calculated, inventory, catalogStates }: Pick<PcSheet,
-  "build" | "calculated" | "inventory" | "catalogStates">): ActorSources {
+  "build" | "calculated" | "inventory" | "catalogStates">, hiddenGrants: ReadonlySet<PcSpellId> = new Set()): ActorSources {
   const actor: ActorSources = { grants: new Map(), proficiency: calculated.proficiency };
   const classes = new Map(build.classes.map(entry => [entry.id, entry]));
   const features = new Map(build.features.map(feature => [feature.id, feature]));
@@ -44,7 +44,7 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
     && (!source.featureId || visibleFeature(source.featureId)) && (!source.classId || visibleClass(source.classId)));
   const rights = pcSpellRights(build);
   for (const spell of calculated.spells) {
-    if (!spell.eligible || !spell.prepared || spell.spellId === undefined) continue;
+    if (!spell.eligible || !spell.prepared || spell.spellId === undefined || hiddenGrants.has(spell.id)) continue;
     const source = visibleSources.find(entry => entry.id === spell.sourceId);
     if (!source || (spell.binding && !rights(source, spell, spell.binding))) continue;
     grant(actor, "spell", spell.spellId, { ability: spell.ability, dc: spell.dc });
@@ -83,17 +83,21 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
   // The calculated sheet already applied per-effect carried/equipped/attuned requirements.
   // For items without structured effects use the same default requirement.
   const active = new Set([...calculated.itemModifiers, ...calculated.itemSpells].map(item => item.rowId));
-  const abilities = new Set([...build.classes.map(entry => classCasting(entry).ability),
-    ...build.spellSources.map(source => source.ability)].filter(ability => ability !== undefined));
+  const abilities = new Set([...build.classes.filter(entry => visibleClass(entry.id)).map(entry => classCasting(entry).ability),
+    ...visibleSources.map(source => source.ability)].filter(ability => ability !== undefined));
   const [ability] = abilities;
   for (const row of inventory.items) {
     if (!row.item || row.itemId === undefined) continue;
     const attunement = row.rules?.requiresAttunement || (row.attunement && !row.attunement.optional);
-    if (row.rules?.effects?.length ? !active.has(row.rowId) : !(attunement ? row.copy?.attuned : row.equipped)) continue;
+    const enabled = row.rules?.effects?.length ? active.has(row.rowId) : attunement ? row.copy?.attuned : row.equipped;
+    if (!enabled) continue;
     grant(actor, "item", row.itemId);
     const casting = calculated.itemSpells.find(item => item.rowId === row.rowId);
     if (!casting || abilities.size > 1) continue;
-    for (const spell of casting.spells) grant(actor, "spell", spell.spellId, ability ? { ability, dc: casting.dc } : {});
+    // The item sheet normally chooses the highest modifier, which can include
+    // a redacted class. Only use the single visible ability here.
+    const dc = ability && 8 + calculated.proficiency + calculated.abilities[ability].modifier + bonus;
+    for (const spell of casting.spells) grant(actor, "spell", spell.spellId, { ability, dc });
   }
   return actor;
 }
