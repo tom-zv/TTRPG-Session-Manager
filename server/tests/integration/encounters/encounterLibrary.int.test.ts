@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { CompositionDefinition, CompositionMember, EncounterComposition, StartingEffect } from "shared/DTO/encounterLibrary.js";
 import { localEffectCandidate, type LibraryEffect } from "shared/DTO/effects/library.js";
+import type { EffectDuration, EffectSave } from "shared/DTO/effects/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
 import { addEntity, encounterRequest } from "../../fixtures/encounters.js";
@@ -77,6 +78,70 @@ test("Only portable configuration with local group, roller, source and recipient
     await send("put", `${path}/${saved.id}${here}`, { revision: 1, patch }).expect(400);
   }
   expect(await read(saved.id)).toEqual(saved);
+});
+
+const sourceTurn: EffectDuration = { kind: "nextTurn", anchor: "source", boundary: "end" };
+const sourceSave: EffectSave = {
+  anchor: "source", boundary: "end", ability: "wis", dc: { kind: "fixed", value: 13 },
+  onSuccess: "endRecipient", onFailure: "continue",
+};
+
+test("Shared and recipient clocks, saves and concentration need a member when they depend on a source", async () => {
+  const { here, squad, send, save, read } = await setup();
+  const saved = await save(squad);
+  const ward: StartingEffect = { type: "manual", name: "Ward", source: "environment", targets: [{ key: "a" }] };
+  const rules = { duration: sourceTurn, saves: [sourceSave], concentration: true };
+  for (const effect of [
+    { ...ward, overrides: { duration: sourceTurn } },
+    { ...ward, overrides: { duration: sourceTurn }, targets: [{ key: "a", overrides: { duration: { kind: "manual" } } }] },
+    { ...ward, overrides: { saves: [sourceSave] } },
+    { ...ward, overrides: { concentration: true } },
+    { ...ward, source: "manual", targets: [{ key: "a", overrides: { duration: sourceTurn } }] },
+    { ...ward, targets: [{ key: "a", overrides: { saves: [sourceSave] } }] },
+    { ...ward, targets: [{ key: "a", overrides: { concentration: true } }] },
+    { ...ward, targets: [{ key: "a", overrides: null }] },
+  ]) {
+    await send("put", `${path}/${saved.id}${here}`, { revision: 1, patch: { effects: [effect] } }).expect(400);
+  }
+  expect(await read(saved.id)).toEqual(saved);
+  const effects = [{ ...ward, source: { key: "a" }, overrides: rules }];
+  await send("put", `${path}/${saved.id}${here}`, { revision: 1, patch: { effects } }).expect(200);
+  expect(await read(saved.id)).toEqual({ ...saved, revision: 2, effects });
+});
+
+test("Every recipient must clear inherited source saves and concentration on an environmental preset", async () => {
+  const { here, squad, scout, send, save, read } = await setup();
+  const preset = (await send("post", "/effects" + here, {
+    name: "Ward", duration: sourceTurn,
+    variants: [{ key: "linked", name: "Linked", rules: { saves: [sourceSave], concentration: true } }],
+  }).expect(201)).body as LibraryEffect;
+  const clear = { concentration: false, saves: [] };
+  const ward: StartingEffect = { type: "preset", presetId: preset.id, revision: 1, variantKey: "linked",
+    source: "environment", targets: [{ key: "a", overrides: clear }, { key: "b", overrides: clear }] };
+  const data = { ...squad, members: [scout, { ...scout, key: "b" }] };
+  await send("post", path + here, { ...data, effects: [ward] }).expect(400);
+  expect((await send("get", path + here).expect(200)).body).toEqual([]);
+  const portable: StartingEffect = { ...ward, overrides: { duration: { ...sourceTurn, anchor: "target" } } };
+  const saved = await save({ ...data, effects: [portable] });
+  for (const overrides of [{ concentration: false }, { saves: [] }]) {
+    const effects = [{ ...portable, targets: [ward.targets[0], { key: "b", overrides }] }];
+    await send("put", `${path}/${saved.id}${here}`, { revision: 1, patch: { effects } }).expect(400);
+  }
+  expect(await read(saved.id)).toEqual({ ...saved, effects: [portable] });
+});
+
+test("Removing a suppressed condition from a recipient also requires clearing its inherited suppression", async () => {
+  const { here, squad, send, save, read } = await setup();
+  const ward: StartingEffect = { type: "manual", name: "Ward", source: "manual", targets: [{ key: "a" }],
+    overrides: { conditions: [{ name: "blinded" }], suppress: ["blinded"] } };
+  const saved = await save({ ...squad, effects: [ward] });
+  const edit = (effect: StartingEffect) => send("put", `${path}/${saved.id}${here}`,
+    { revision: 1, patch: { effects: [effect] } });
+  await edit({ ...ward, targets: [{ key: "a", overrides: { conditions: [] } }] }).expect(400);
+  expect(await read(saved.id)).toEqual(saved);
+  const cleared = { ...ward, targets: [{ key: "a", overrides: { conditions: [], suppress: [] } }] };
+  await edit(cleared).expect(200);
+  expect(await read(saved.id)).toEqual({ ...saved, revision: 2, effects: [cleared] });
 });
 
 test("A GM can repair a rename and see hidden sources, but deassignment hides the whole record even from stale edits", async () => {

@@ -88,20 +88,25 @@ function definition(input: unknown): CompositionDefinition {
 
 function checkRules(effect: StartingEffect, preset: EffectPreset) {
   const variantKey = effect.type === "preset" ? effect.variantKey : undefined;
-  function resolve(rules: EffectPreset, overrides?: EffectOverrides, variant?: string) {
-    const result = resolveEffectSnapshot(rules, { variantKey: variant, overrides });
+  const hasSource = typeof effect.source === "object";
+  function resolve(overrides?: EffectOverrides) {
+    const result = resolveEffectSnapshot(preset, { variantKey, overrides });
     if (!result.ok || effectAnchors(result.value).length ||
       result.value.conditions.some(condition => condition.name === "exhaustion")) throw invalid();
     if (effect.type === "manual" && overrides?.saves?.some(save =>
       save.dc.kind !== "fixed" && save.dc.kind !== "manual")) throw invalid();
+    const { duration } = result.value;
+    if (!hasSource && duration.kind !== "manual" && duration.anchor === "source") throw invalid();
     return result.value;
   }
 
-  const base = resolve(preset, effect.overrides, variantKey);
+  // The shared clock is created even if every recipient replaces its own duration.
+  const base = resolve(effect.overrides);
   for (const { overrides } of effect.targets) {
-    if (overrides === undefined) continue;
-    // Recipient suppressions inherit the application's imposed conditions.
-    resolve({ name: preset.name, conditions: base.conditions }, overrides);
+    if (overrides !== undefined && (!overrides || typeof overrides !== "object" || Array.isArray(overrides))) throw invalid();
+    // Inherit suppression with the other rules. Explicit false and [] replace inherited values.
+    const recipient = overrides === undefined ? base : resolve({ ...effect.overrides, ...overrides });
+    if (!hasSource && (recipient.concentration || recipient.saves.some(save => save.anchor === "source"))) throw invalid();
   }
 }
 
