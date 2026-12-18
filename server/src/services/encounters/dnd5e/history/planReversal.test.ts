@@ -491,3 +491,10 @@ test("Parking the previous actor makes a waiting member's visibility correction 
     expect(advanceTurn(normalize(context.state), context.runId, token)).toBeNull();
   }
 });
+
+test("a turn grant cannot authorize an unrelated event in the same correction", () => {
+  const { context, record } = table();
+  context.viewer = player;
+  const mixed = record(next, damage(1, 2));
+  expect(previewReversal(context, "undo", mixed.operationId)).toMatchObject({ ok: false, reason: "forbidden" });
+});

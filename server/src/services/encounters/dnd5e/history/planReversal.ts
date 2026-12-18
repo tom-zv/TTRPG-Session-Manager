@@ -96,18 +96,28 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
       continue;
     }
     if (event.type === "effectChange") {
-      if (event.values.kind !== "manual" || action.appliedEvents.length !== 1 ||
-          !mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, event.values)) return false;
+      const change = event.values;
+      if (!mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, change)) return false;
+      // Only server-generated consequences may accompany a hit or guarded turn.
+      if (change.kind === "hit") {
+        if (preceding?.type !== "damage" && preceding?.type !== "setCurrentHp" && preceding?.type !== "setDeathSaves") return false;
+        if (![...change.affectedIds, ...change.references].includes(preceding.values.targetId)) return false;
+      } else if (change.kind === "turn") {
+        if (preceding?.type !== "nextTurn") return false;
+      } else if ((change.kind !== "manual" && change.kind !== "resolution") || action.appliedEvents.length !== 1) return false;
       // Only a new preset requires control of its caster. Existing applications
       // can be edited by any participant, even when the edit changes the source.
-      for (const app of event.values.resolved.applications) {
+      for (const app of change.resolved.applications) {
         if (app.preset && typeof app.source === "number" &&
             !before.effects?.applications.some(existing => existing.id === app.id) && !controls(app.source)) return false;
       }
       continue;
     }
     if (event.type === "nextTurn") {
-      if (action.appliedEvents.length !== 1 || !turnAccess(rosterState(before), viewer,
+      const consequence = action.appliedEvents[1];
+      if (index !== 0 || action.appliedEvents.length > 2 ||
+        (consequence && (consequence.type !== "effectChange" || consequence.values.kind !== "turn")) ||
+        !turnAccess(rosterState(before), viewer,
         id => profilesByTemplateId.get(id))?.eligible) return false;
       continue;
     }

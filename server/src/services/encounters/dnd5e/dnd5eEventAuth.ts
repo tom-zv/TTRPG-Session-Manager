@@ -91,6 +91,8 @@ const setsCurrentHp = (
 /** Also used by history against the would-be original board with current assignments. */
 export function mayChangeEffects(context: DnD5eAuthContext, change: ApplicationReplay) {
   const { entityStates, phase } = context.state;
+  if ((change.kind === "resolution" || change.kind === "turn") &&
+      change.results.some(result => !context.controls(result.prompt.instanceId))) return false;
   return change.kind !== "exhaustion" && phase === "running" && hasControlledCombatant(actingContext(context), entityStates) &&
     [...change.affectedIds, ...change.references].every(id =>
       entityStates.some(member => member.instanceId === id && isInPlay(member)));
@@ -119,7 +121,8 @@ const DND5E_EVENT_AUTH_RULES = {
   // The locked planner also checks the actor and every original action.
   history: (context, event) => context.state.phase === "running" && (context.isGm || event.values.kind !== "rewind"),
   nextTurn: () => false,
-  advanceTurn: context => context.isGm || context.mayEndTurn === true,
+  advanceTurn: context => context.isGm || (context.mayEndTurn === true &&
+    (!context.effect || mayChangeEffects(context, context.effect))),
 
   damage: adjustsHp,
   heal: adjustsHp,

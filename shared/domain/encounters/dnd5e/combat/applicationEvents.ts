@@ -13,13 +13,16 @@ export interface SaveResolution {
   outcome: "success" | "failure" | "defer" | "dismiss";
 }
 
-export type SaveResult = SaveResolution & { prompt: PendingEffect };
+/** Correct one existing check without rewriting the recurring rule or other hits. */
+export type SaveChoice = SaveResolution | (Omit<SaveResolution, "outcome"> &
+  { outcome: "override"; ability: PendingEffect["save"]["ability"]; dc: number | null });
+export type SaveResult = SaveChoice & { prompt: PendingEffect };
 
 /** Preset requests identify an installed revision. Only the server supplies its rules. */
 export type ApplicationIntent = ManualEffect
   | { type: "exhaustion"; instanceId: number; level: number; confirmed?: true }
   | (Omit<Apply, "type"> & { type: "preset"; presetId: number; revision: number; variantKey?: string })
-  | ({ type: "resolve" } & SaveResolution)
+  | ({ type: "resolve" } & SaveChoice)
   | { type: "resolve"; resolutions: SaveResolution[] };
 
 export type EffectSlice = Omit<EffectsState, "version" | "nextId">;

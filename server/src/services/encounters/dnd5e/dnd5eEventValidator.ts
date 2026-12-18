@@ -5,6 +5,7 @@ import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
+import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validPcConditions } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 
@@ -121,6 +122,18 @@ function validOverrides(value: unknown, fromPreset = false) {
   return result.ok && (fromPreset ? !result.value.conditions.some(c => c.name === "exhaustion") : validManualRules(rules));
 }
 
+function validResolution(value: unknown, single = false) {
+  if (!record(value) || Object.keys(value).length !== (single ? 4 : 3)) return false;
+  const { pendingId, revision, outcome } = value;
+  return rosterId(pendingId) && rosterId(revision) &&
+    (outcome === "success" || outcome === "failure" || outcome === "dismiss" || outcome === "defer");
+}
+
+function validResolutions(value: unknown) {
+  return Array.isArray(value) && value.length > 0 && value.length <= PC_LIMITS.entries &&
+    value.every((item: unknown) => validResolution(item));
+}
+
 function validEffect(command: Record<string, unknown>) {
   const { applicationId, revision, recipientId, source, overrides, concentration, refresh, targets, preset } = command;
   const only = (...fields: string[]) => Object.keys(command).every(key => key === "type" || fields.includes(key));
@@ -131,6 +144,13 @@ function validEffect(command: Record<string, unknown>) {
       (concentration !== undefined && concentration !== "replace" && concentration !== "without" &&
         concentration !== "cancel")) return false;
   switch (command.type) {
+    case "resolve":
+      if (command.outcome === "override") {
+        return only("pendingId", "revision", "outcome", "ability", "dc") && rosterId(command.pendingId) &&
+          rosterId(revision) && ABILITY_KEYS.some(key => key === command.ability) &&
+          (command.dc === null || rosterId(command.dc) && command.dc !== 0);
+      }
+      return only("resolutions") ? validResolutions(command.resolutions) : validResolution(command, true);
     case "preset":
     case "apply": {
       if (!validSource || !Array.isArray(targets) || !targets.length || targets.length > PC_LIMITS.entries ||
@@ -182,7 +202,8 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       const { token, controllers, pendingIds, defer } = values;
       if (!token || typeof token !== "object" || Array.isArray(token)) return false;
       const { runId, turnGeneration, slotId } = token as Record<string, unknown>;
-      return Object.keys(e).length === 2 && Object.keys(values).length === 4 && Object.keys(token).length === 3 &&
+      return Object.keys(e).length === 2 && Object.keys(values).length === (values.resolutions === undefined ? 4 : 5) &&
+        (values.resolutions === undefined || validResolutions(values.resolutions)) && Object.keys(token).length === 3 &&
         typeof runId === "string" && (historyId(runId) || /^legacy:\d+$/.test(runId)) &&
         rosterId(turnGeneration) && typeof slotId === "string" && /^(actor|group):\d+$/.test(slotId) &&
         Array.isArray(controllers) && controllers.length > 0 &&

@@ -1,4 +1,4 @@
-import type { SaveResolution, SaveResult } from "./applicationEvents.js";
+import type { SaveChoice, SaveResolution, SaveResult } from "./applicationEvents.js";
 import { endConcentration, expireEffects, linked, prune, recipientEffect } from "./applications.js";
 import type { EffectsState, PendingEffect } from "./effectsState.js";
 import type { RosterState } from "./rosterTypes.js";
@@ -61,24 +61,31 @@ export function pendingForTurn(board: RosterState) {
 
 /** Start, or loss of the entire acting slot without an explicit advance. */
 export function triggerBoundary(state: EffectsState, event: TurnBoundary, board: RosterState) {
-  return expireEffects(recurring(state, event, board), event);
+  return recurring(expireEffects(state, event), event, board);
 }
 
 /** Validate the entire batch against one snapshot. A success may retire several
  * siblings, including a later missed save, without invalidating this same batch. */
-export function resolveSaves(state: EffectsState, choices: SaveResolution[]) {
+export function resolveSaves(state: EffectsState, choices: SaveChoice[]) {
   const byId = new Map(state.pending.map(prompt => [prompt.id, prompt]));
   const results: SaveResult[] = [];
-  for (const { pendingId, revision, outcome } of choices) {
+  for (const choice of choices) {
+    const { pendingId, revision, outcome } = choice;
     const prompt = byId.get(pendingId);
     if (!prompt || prompt.revision !== revision || (outcome === "defer" && prompt.status === "deferred")) return null;
     byId.delete(pendingId);
-    results.push({ pendingId, revision, outcome, prompt });
+    results.push(outcome === "override"
+      ? { pendingId, revision, outcome, prompt, ability: choice.ability, dc: choice.dc }
+      : { pendingId, revision, outcome, prompt });
   }
   const draft = structuredClone(state);
   draft.pending = draft.pending.filter(prompt => byId.has(prompt.id));
-  for (const { prompt, outcome } of results) {
-    if (outcome === "defer") {
+  for (const result of results) {
+    const { prompt, outcome } = result;
+    if (outcome === "override") {
+      draft.pending.push({ ...prompt, revision: prompt.revision + 1,
+        save: { ...prompt.save, ability: result.ability, dc: result.dc } });
+    } else if (outcome === "defer") {
       draft.pending.push({ ...prompt, revision: prompt.revision + 1, status: "deferred" });
     } else if (prompt.reason === "concentration") {
       if (outcome === "failure") endConcentration(draft, prompt.instanceId);

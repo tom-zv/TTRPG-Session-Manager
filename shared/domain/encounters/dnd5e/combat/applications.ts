@@ -318,7 +318,10 @@ export function reconcileEffects(state: EffectsState, before: RosterState, after
     active.add(id);
   }
   const members = new Set(after.entityStates.map(m => m.instanceId));
-  draft.pending = draft.pending.filter(p => active.has(p.instanceId));
+  draft.pending = draft.pending.filter(p => {
+    const source = draft.applications.find(app => app.id === p.applicationId)?.source;
+    return active.has(p.instanceId) && (typeof source !== "number" || active.has(source));
+  });
   draft.manualConcentration = draft.manualConcentration.filter(id => members.has(id));
   draft.fallenProne = draft.fallenProne.filter(id => members.has(id));
   draft.legacy = draft.legacy.filter(fact => members.has(fact.instanceId));

@@ -224,3 +224,33 @@ test("A queued heal wins over a stale undo and a released PC keeps their indepen
   expect((await stored())?.entityStates.at(-1)).toMatchObject({ instanceId: 2, currentHp: 4 });
   expect((await read()).vitals.currentHp).toBe(4);
 });
+
+test("player correction restores the original concentration check without granting a former controller another save", async () => {
+  const { gm, member, player, control, converged, stored, correction, journal } = await runningTable();
+  await gm.send({ type: "effect", values: { type: "apply", source: 0, targets: [{ instanceId: 1 }],
+    preset: { name: "Ward", concentration: true } } });
+  await converged(2);
+  await player.send(damage(0, 2));
+  await converged(3);
+  const original = player.state.effects!.pending[0];
+  await player.send(confirm(await correction(member, 3)));
+  await converged(4);
+  expect(player.state.effects!.pending).toEqual([]);
+  await player.send(confirm(await correction(member, 3)));
+  await converged(5);
+  expect(player.state.effects!.pending).toEqual([original]);
+  await player.send({ type: "effect", values: { type: "resolve", pendingId: original.id,
+    revision: original.revision, outcome: "failure" } });
+  await converged(6);
+  expect(player.state.effects).toMatchObject({ pending: [], applications: [] });
+  const offered = await correction(member, 6);
+  await control([]);
+  const before = await journal();
+  expect(await submit(player, request(player, confirm(offered)))).toMatchObject(refused);
+  expect(await journal()).toEqual(before);
+  expect(await stored()).toEqual(gm.state);
+  await gm.send(confirm(await correction(undefined, 6)));
+  await converged(7);
+  expect(gm.state.effects!.pending).toEqual([original]);
+  expect(gm.state.entityStates[0].isConcentrating).toBe(true);
+});

@@ -75,6 +75,8 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       read.add(`vitals:${id}`);
       write.add(`vitals:${id}`);
     }
+    if (event.type === "damage" || event.type === "setCurrentHp" || event.type === "setHp" ||
+        event.type === "setDeathSaves" || event.type === "setConditions") read.add(`concentration:${id}`);
     switch (event.type) {
       case "damage": case "heal": case "setCurrentHp": case "setHp":
         read.add("settings:automation");
@@ -103,15 +105,27 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
   switch (event.type) {
     case "effectChange": {
       if (event.values.kind === "exhaustion") {
+        read.add(`concentration:${event.values.affectedIds[0]}`);
         write.add(`exhaustion:${event.values.affectedIds[0]}`);
         break;
       }
       const { keys, affectedIds, resolved } = event.values;
       for (const id of keys.applications) {
+        read.add(`linkEdit:pending:${id}`);
         read.add(`application:${id}`);
         write.add(`application:${id}`);
       }
       for (const id of keys.pending) write.add(`pending:${id}`);
+      const previousPending = state.effects?.pending.filter(p => keys.pending.includes(p.id)) ?? [];
+      const choices = "results" in event.values ? event.values.results.map(r => r.prompt) : [];
+      for (const prompt of [...previousPending, ...resolved.pending, ...choices]) {
+        read.add(`application:${prompt.applicationId}`);
+        if (prompt.recipientId !== null) read.add(`recipient:${prompt.recipientId}`);
+        if (prompt.reason === "concentration") read.add(`concentration:${prompt.instanceId}`);
+        // Once a dependency ends, a correction must not revive its dismissed check.
+        write.add(`linkEdit:pending:${prompt.applicationId}`);
+        if (prompt.status === "due") write.add("linkEdit:due");
+      }
       for (const id of keys.legacy) write.add(`legacy:${id}`);
       for (const id of keys.manualConcentration) write.add(`concentration:${id}`);
       for (const id of keys.fallenProne) write.add(`conditions:${id}`);
@@ -134,7 +148,10 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         }
       }
       for (const app of [...previous, ...resolved.applications]) {
-        if (app.clock || app.recipients.some(r => r.clock)) read.add("turn");
+        if (app.clock || app.snapshot.saves.length || app.recipients.some(r => r.clock || r.overrides.saves?.length)) {
+          read.add("turn");
+          write.add("linkEdit:timing");
+        }
         if (typeof app.source === "number" && app.recipients.some(r => r.overrides.concentration ?? app.snapshot.concentration)) {
           read.add(`conditions:${app.source}`);
           read.add(`concentration:${app.source}`);
@@ -212,6 +229,8 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       write.add("secondaryPcIds");
       break;
     case "nextTurn":
+      read.add("linkEdit:due");
+      read.add("linkEdit:timing");
       read.add("initiativeOrder");
       read.add("turn");
       write.add("turn");
@@ -283,7 +302,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     observeMembers(event);
     if (event.type === "effectChange") {
       for (const id of [...event.values.affectedIds, ...event.values.references]) observe(find(id));
-      if (!recordedBy.isGm && event.values.kind === "manual") {
+      if (!recordedBy.isGm && (event.values.kind === "manual" || event.values.kind === "resolution")) {
         observe(state.entityStates.find(entity => {
           const profile = profilesByTemplateId.get(entity.templateId);
           return profile && isInPlay(entity) && controlsEntity(recordedBy, profile);
