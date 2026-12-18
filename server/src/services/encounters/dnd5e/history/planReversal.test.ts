@@ -279,6 +279,7 @@ test.each(["burial", "lethal hit", "parking"])("an empty %s still spends the suc
   const placement = path === "parking" ? record({ type: "rosterChange", values: { type: "park", memberIds: [0] } })
     : path === "lethal hit" ? record(damage(0, 10), burial) : record(burial);
   expectOrderedCorrection(game, removed, placement);
+  expect(currentSlot(rosterState(game.context.state))?.memberIds).toEqual([1]);
 });
 
 test("leaving the acting slot spends an outgoing save boundary, but parking freezes it", () => {
@@ -297,6 +298,7 @@ test("leaving the acting slot spends an outgoing save boundary, but parking free
       const burial = record({ type: "moveToGrave", values: { targetId: 0 } });
       expectOrderedCorrection(game, removed, burial);
     }
+    expect(game.context.state.effects!.applications).toHaveLength(park ? 1 : 0);
   }
 });
 
@@ -331,10 +333,9 @@ test.each([1, 2, 3, "park source"])("dismissed repeat checks depend on placement
   const placement = typeof targetId === "string"
     ? record({ type: "rosterChange", values: { type: "park", memberIds: [2] } })
     : record({ type: "moveToGrave", values: { targetId } });
-  if (targetId === 3) {
-    commit(preview("undo", dismissed));
-    expect(context.state.effects!.pending).toEqual([prompt]);
-  } else expectOrderedCorrection(game, dismissed, placement);
+  if (targetId === 3) commit(preview("undo", dismissed));
+  else expectOrderedCorrection(game, dismissed, placement);
+  expect(context.state.effects!.pending).toEqual(targetId === 3 ? [prompt] : []);
 });
 
 test.each(["removeLegacy", "setConditions"])("a clock removed by %s cannot return past its next start", path => {

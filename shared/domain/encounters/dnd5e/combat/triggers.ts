@@ -64,6 +64,10 @@ export function triggerBoundary(state: EffectsState, event: TurnBoundary, board:
   return recurring(expireEffects(state, event), event, board);
 }
 
+function deferPrompt(prompt: PendingEffect): PendingEffect {
+  return { ...prompt, revision: prompt.revision + 1, status: "deferred" };
+}
+
 /** Validate the entire batch against one snapshot. A success may retire several
  * siblings, including a later missed save, without invalidating this same batch. */
 export function resolveSaves(state: EffectsState, choices: SaveChoice[]) {
@@ -86,7 +90,7 @@ export function resolveSaves(state: EffectsState, choices: SaveChoice[]) {
       draft.pending.push({ ...prompt, revision: prompt.revision + 1,
         save: { ...prompt.save, ability: result.ability, dc: result.dc } });
     } else if (outcome === "defer") {
-      draft.pending.push({ ...prompt, revision: prompt.revision + 1, status: "deferred" });
+      draft.pending.push(deferPrompt(prompt));
     } else if (prompt.reason === "concentration") {
       if (outcome === "failure") endConcentration(draft, prompt.instanceId);
     } else if (outcome === "success" && prompt.save.onSuccess !== "manual") {
@@ -109,9 +113,11 @@ export function finishBoundary(state: EffectsState, event: TurnBoundary, pending
   if (pendingIds.length !== expected.size || pendingIds.some(id => !expected.delete(id))) return null;
   const remaining = new Map(due.map(p => [p.id, p]));
   if (choices.some(c => !remaining.delete(c.pendingId)) || defer !== (remaining.size > 0)) return null;
-  const deferred = [...remaining.values()].map(p => ({
-    pendingId: p.id, revision: p.revision, outcome: "defer" as const,
-  }));
-  const resolved = resolveSaves(projected, [...choices, ...deferred]);
-  return resolved && { ...resolved, state: expireEffects(resolved.state, event) };
+  const resolved = resolveSaves(projected, choices);
+  if (!resolved) return null;
+  // Keep the explicit cascade separate for authorization. Only surviving
+  // unanswered prompts need automatic deferral before expiry.
+  const { state: explicit, results } = resolved;
+  const pending = explicit.pending.map(p => remaining.has(p.id) ? deferPrompt(p) : p);
+  return { projected, explicit, results, state: expireEffects({ ...explicit, pending }, event) };
 }

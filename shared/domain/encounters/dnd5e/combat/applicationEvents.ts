@@ -35,7 +35,9 @@ export type GraphReplay = {
   affectedIds: number[];
   references: number[];
 } & ({ kind: "manual" | "placement" | "preset" | "hit" }
-  | { kind: "resolution" | "turn"; results: SaveResult[] });
+  | { kind: "resolution"; results: SaveResult[] }
+  // Older journals lack the separate visibility scope of explicit turn choices.
+  | { kind: "turn"; results: SaveResult[]; explicitIds?: number[] });
 
 export type ApplicationReplay = GraphReplay | { kind: "exhaustion"; affectedIds: [number]; references: []; level: number };
 

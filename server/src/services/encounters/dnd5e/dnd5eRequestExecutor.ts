@@ -307,9 +307,16 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const finished = finishBoundary(effects, end, pendingIds, resolutions, defer);
         if (!finished) throw new Error("Pending saves changed. Refresh the encounter and try again.");
         const next = triggerBoundary(finished.state, start, turn.state);
-        const results = finished.results.slice(0, resolutions.length);
+        const { projected, explicit, results } = finished;
         const replay = effectReplay(effects, next, undefined, results);
-        return replay && { ...replay, kind: "turn", results };
+        if (!replay) return null;
+        const explicitIds = new Set<number>();
+        if (results.length) {
+            const choices = effectReplay(projected, explicit, undefined, results);
+            if (!choices) throw new Error("Review the current saves");
+            for (const id of [...choices.affectedIds, ...choices.references]) explicitIds.add(id);
+        }
+        return { ...replay, kind: "turn", results, explicitIds: [...explicitIds] };
     }
 
     protected authorizeEvent(event: DnD5eEncounterEvent, user: UserDB): void {

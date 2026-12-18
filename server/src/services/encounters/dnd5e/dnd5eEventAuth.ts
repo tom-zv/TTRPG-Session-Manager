@@ -93,9 +93,10 @@ export function mayChangeEffects(context: DnD5eAuthContext, change: ApplicationR
   const { entityStates, phase } = context.state;
   if ((change.kind === "resolution" || change.kind === "turn") &&
       change.results.some(result => !context.controls(result.prompt.instanceId))) return false;
+  const ids = change.kind === "turn" && change.explicitIds !== undefined
+    ? change.explicitIds : [...change.affectedIds, ...change.references];
   return change.kind !== "exhaustion" && phase === "running" && hasControlledCombatant(actingContext(context), entityStates) &&
-    [...change.affectedIds, ...change.references].every(id =>
-      entityStates.some(member => member.instanceId === id && isInPlay(member)));
+    ids.every(id => entityStates.some(member => member.instanceId === id && isInPlay(member)));
 }
 
 const DND5E_EVENT_AUTH_RULES = {

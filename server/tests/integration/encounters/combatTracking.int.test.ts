@@ -68,7 +68,7 @@ async function fight() {
     expect(await stored()).toEqual(before);
     expect(await journal()).toEqual(history);
   }
-  async function correction(version: number, token = host.token): Promise<DnD5eEncounterEvent> {
+  async function correction(version: number, token = host.token): Promise<Extract<DnD5eEncounterEvent, { type: "history" }>> {
     const history = (await asToken(http.get(`/api/dnd5e/encounters/${id}/history`), token).expect(200)).body as EncounterHistory;
     const offer = history.entries.find(e => e.version === version)?.correction;
     if (!offer?.ok) throw new Error(`No correction for ${version}: ${offer?.reason}`);
@@ -174,6 +174,97 @@ test("a player cannot resolve another actor or remove hidden peers, and a stale 
   await reject(gm, defer);
   await gm.send(await correction(cleared.version));
   expect((await stored()).effects!.pending).toEqual([mine, other]);
+});
+
+test("automatic burial checks a missing source prompt and spends a missing clock only when the slot ends", async () => {
+  const { gm, start, due, stored, reject, correction, journal } = await fight();
+  await gm.send({ type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } });
+  await gm.send(effect({ type: "apply", source: 1, targets: [{ instanceId: 2 }],
+    preset: { name: "Alarm", saves: [{ ...save, anchor: { instanceId: 0 }, boundary: "start" }] } }));
+  await start();
+  await gm.send(effect({ type: "resolve", ...choice(due()[0], "dismiss") }));
+  const dismissal = await correction(gm.state.version);
+  await gm.send(effect({ type: "apply", source: "manual", targets: [{ instanceId: 2 }],
+    preset: { name: "Ward", duration: { kind: "nextTurn", anchor: "target", boundary: "start" } } }));
+  const ward = gm.state.effects!.applications[1];
+  await gm.send(effect({ type: "remove", applicationId: ward.id, revision: ward.revision }));
+  const removal = gm.state.version;
+  await gm.send(damage(1, 10));
+  await reject(gm, { type: "history", values: { ...dismissal.values, version: gm.state.version } });
+  const undo = await correction(removal);
+  await gm.send(damage(0, 10));
+  expect((await journal()).at(-1)?.appliedEvents.map(event => event.type)).toEqual(["damage", "moveToGrave"]);
+  await reject(gm, { type: "history", values: { ...undo.values, version: gm.state.version } });
+  const saved = await stored();
+  expect(saved.initiativeOrder).toEqual([2]);
+  expect(saved.effects!.pending).toEqual([]);
+});
+
+test("only explicit save consequences require visibility when a player advances or corrects the turn", async () => {
+  const { gm, start, player, advance, due, stored, reject, correction } = await fight();
+  await gm.send(effect({ type: "apply", source: "manual", targets: [{ instanceId: 0 }, { instanceId: 2 }],
+    preset: { name: "Net", saves: [{ ...save, anchor: { instanceId: 0 }, onSuccess: "endApplication" }] } }));
+  await gm.send(effect({ type: "apply", source: "manual", targets: [{ instanceId: 2 }],
+    preset: { name: "Alarm", saves: [{ ...save, boundary: "start" }] } }));
+  await gm.send(effect({ type: "apply", source: 2, targets: [{ instanceId: 2 }],
+    preset: { name: "Brief", duration: { kind: "nextTurn", anchor: "target", boundary: "start" } } }));
+  await gm.send({ type: "setHidden", values: { targetId: 2, hidden: true } });
+  await start();
+  const member = await player();
+  const [mine, peer] = due();
+  await reject(member, await advance({ resolutions: [choice(mine, "success")], defer: true }));
+  await member.send(await advance({ resolutions: [choice(mine, "failure")], defer: true }));
+  const moved = await stored();
+  await gm.waitForVersion(moved.version);
+  expect(moved.effects!.pending).toMatchObject([{ id: peer.id, status: "deferred" }, { instanceId: 2, status: "due" }]);
+  expect(moved.effects!.applications.map(a => a.snapshot.name)).toEqual(["Net", "Alarm"]);
+  // Hidden activity is filtered from player history. Exercise locked authorization
+  // with the GM's target list, still submitted on the player's connection.
+  await member.send(await correction(moved.version));
+  await gm.waitForVersion(moved.version + 1);
+  expect((await stored()).effects!.pending).toEqual([]);
+  await member.send(await correction(moved.version));
+  expect((await stored()).effects).toEqual(moved.effects);
+});
+
+test("a peer hidden after an explicit end blocks player undo and redo of that cascade", async () => {
+  const { gm, start, player, advance, due, stored, reject, correction, journal } = await fight();
+  await gm.send(addEntity(gm.state.entityStates[2].templateId));
+  await gm.send(effect({ type: "apply", source: "manual", targets: [{ instanceId: 0 }, { instanceId: 3 }],
+    preset: { name: "Net", saves: [{ ...save, onSuccess: "endApplication" }] } }));
+  await start();
+  const member = await player();
+  await member.send(await advance({ resolutions: [choice(due()[0], "success")] }));
+  const moved = await stored();
+  await gm.waitForVersion(moved.version);
+  expect(moved.effects!.applications).toEqual([]);
+  await gm.send({ type: "setHidden", values: { targetId: 3, hidden: true } });
+  const undo = await correction(moved.version);
+  await reject(member, undo);
+  await gm.send(undo);
+  expect((await stored()).effects!.applications[0].recipients).toHaveLength(2);
+  // The later visibility write also blocks the GM's redo preview.
+  const row = (await journal()).find(action => action.version === moved.version)!;
+  await reject(member, { type: "history", values: {
+    kind: "redo", encounterId: row.encounterId, runId: row.runId, version: gm.state.version,
+    anchorOperationId: row.operationId, targets: [{ operationId: row.operationId, expectedLastReversalId: row.lastReversalId }],
+  } });
+});
+
+test("source saves must still have a combatant after application and recipient edits", async () => {
+  const { gm, start, reject, stored } = await fight();
+  await start();
+  const saves: EffectSave[] = [{ ...save, anchor: "source" }];
+  const apply = { type: "apply" as const, targets: [{ instanceId: 1 }], preset: { name: "Alarm", saves } };
+  await reject(gm, effect({ ...apply, source: "environment" }));
+  await gm.send(effect({ ...apply, source: 0 }));
+  const [app] = (await stored()).effects!.applications;
+  const edit = { type: "edit" as const, applicationId: app.id, revision: app.revision, source: "manual" as const };
+  await reject(gm, effect(edit));
+  await gm.send(effect({ ...edit, overrides: { saves: [] } }));
+  await reject(gm, effect({ type: "recipient", applicationId: app.id, revision: app.revision + 1,
+    recipientId: app.recipients[0].id, overrides: { saves } }));
+  expect((await stored()).effects!.applications[0]).toMatchObject({ source: "manual", snapshot: { saves: [] } });
 });
 
 test("the same end after a rewind allocates a new occurrence and an old result cannot settle it", async () => {
