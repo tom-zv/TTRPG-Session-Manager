@@ -85,7 +85,8 @@ test("Prep requires a session and an explicit active campaign", async () => {
   const { http, gm, here, get } = await setup();
   await http.get(`${path}?campaignId=${here.id}`).expect(401);
   await asToken(http.get(path), gm.token).expect(400);
-  await get(here.id + 100_000).expect(404);
+  const missing = await get(here.id + 100_000).expect(404);
   await campaignService.archiveCampaign(here.id);
-  await get().expect(404);
+  const archived = await get().expect(404);
+  expect(archived.body).toEqual(missing.body);
 });
