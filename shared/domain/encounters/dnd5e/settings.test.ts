@@ -52,3 +52,14 @@ test("Reading stored entity settings keeps valid known leaves sparse and drops u
   expect(readEntitySettings(null)).toEqual({});
   expect(readEntitySettings({ compendium: { featured: false } })).toEqual({ compendium: { featured: false } });
 });
+
+test("live automation keeps explicit off values through sparse edits and a snapshot reload", () => {
+  const stored = { automation: { zeroHpTransfer: "auto", recurringSaves: false, concentrationLoss: false,
+    immunityWarnings: true, expiry: "false" }, visibility: { monsterHp: "hidden" } };
+  const settings = resolveEncounterSettings(stored);
+  const patch = validateEncounterSettingsPatch({ automation: { expiry: false, concentrationLoss: true } });
+  expect(resolveEncounterSettings({ ...settings, automation: { ...settings.automation, ...patch.automation } }))
+    .toEqual({ automation: { zeroHpTransfer: "auto", recurringSaves: false, concentrationLoss: true,
+      immunityWarnings: true, expiry: false }, visibility: { monsterHp: "hidden" } });
+  expect(() => validateEncounterSettingsPatch(stored)).toThrow();
+});

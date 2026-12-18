@@ -83,11 +83,13 @@ test("malformed socket payloads are rejected through the acknowledgement, not by
 test("new encounters copy DM defaults into independent snapshots", async () => {
   vi.spyOn(userModel, "getPreferences").mockImplementation(async () => ({ encounterDefaults: { dnd5e: { automation: { zeroHpTransfer: "auto" } } } }));
   vi.spyOn(campaignModel, "getCampaignById").mockImplementation(async (id) => ({ id, name: "Table", description: null, drive_url: null, archived_at: null, created_by: null, created_at: "" }));
+  vi.spyOn(campaignModel, "getAutomation").mockResolvedValue({ archived: false, revision: 2, automation: { expiry: false } });
   vi.spyOn(encounterModel, "insertEncounter").mockImplementation(async () => 12);
   let created: DnD5eEncounterState | undefined;
   vi.spyOn(snapshotModel, "createEncounterSnapshot").mockImplementation(async (_id: number, snapshot: DnD5eEncounterState) => { created = structuredClone(snapshot); });
   await encounterService.insertEncounter("dnd5e", { system_id: 1, campaign_id: 3, name: "Test" } as Parameters<typeof encounterService.insertEncounter>[1], gm);
   assert.equal(created?.settings.automation.zeroHpTransfer, "auto");
+  assert.equal(created?.settings.automation.expiry, false);
 });
 
 test("entity settings PATCH only locks and updates the entity row, preserving unrelated JSON", async () => {

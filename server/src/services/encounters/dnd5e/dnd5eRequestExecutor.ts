@@ -291,7 +291,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (command.type === "resolve") {
                 const effects = normalizeEffects(rosterState(this.state));
                 const choices = "resolutions" in command ? command.resolutions : [command];
-                const resolved = resolveSaves(effects, choices);
+                const resolved = resolveSaves(effects, choices, this.state.settings.automation.concentrationLoss);
                 const replay = resolved && effectReplay(effects, resolved.state, undefined, resolved.results);
                 if (this.state.phase !== "running" || !replay || !resolved) throw new Error("Review the current saves");
                 this.effect = { ...replay, kind: "resolution", results: resolved.results };
@@ -466,7 +466,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         } else if (entity && !entity.inGrave && (event.type === "damage" || event.type === "setCurrentHp" ||
             event.type === "setHp" || event.type === "setDeathSaves" || event.type === "setConditions")) {
             const incapacitated = event.type === "setConditions" && event.values.conditions.some(c =>
-                ["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"].includes(c.name.toLowerCase()));
+                c.name.toLowerCase() === "incapacitated" || (this.state.settings.automation.impliedConditions !== false &&
+                    ["paralyzed", "petrified", "stunned", "unconscious"].includes(c.name.toLowerCase())));
             this.checkConcentration(entity.instanceId, event.type === "damage" ? event.values.amount : 0,
                 entity.currentHp === 0 || incapacitated, applied);
         }
@@ -510,7 +511,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     private checkConcentration(id: number, damage: number, down: boolean, applied: DnD5eEncounterEvent[]) {
         const effects = this.state.effects;
         if (this.state.phase !== "running" || !effects) return;
-        const values = effectReplay(effects, afterDamage(effects, id, damage, down));
+        const values = effectReplay(effects, afterDamage(effects, id, damage, down, this.state.settings.automation));
         if (values) this.applyEffects({ ...values, kind: "hit" }, applied);
     }
 

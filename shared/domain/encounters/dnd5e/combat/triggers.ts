@@ -1,3 +1,4 @@
+import type { CampaignAutomation } from "shared/DTO/campaigns/types.js";
 import type { SaveChoice, SaveResolution, SaveResult } from "./applicationEvents.js";
 import { endConcentration, expireEffects, linked, prune, recipientEffect } from "./applications.js";
 import type { EffectsState, PendingEffect } from "./effectsState.js";
@@ -7,17 +8,18 @@ import { currentSlot } from "./turnSlots.js";
 
 /** A hit absorbed by temporary HP still counts. Dropping to zero ends concentration
  * outright, so excess damage never creates a check for a dead or unconscious caster. */
-export function afterDamage(state: EffectsState, instanceId: number, damage: number, down: boolean) {
+export function afterDamage(state: EffectsState, instanceId: number, damage: number, down: boolean,
+  automation: Partial<CampaignAutomation> = {}) {
   const app = state.applications.find(a => a.source === instanceId && a.recipients.some(r => !r.dormant && linked(a, r)));
   // Legacy manual concentration has no application. Allocated graph IDs start at one.
   if (!app && !state.manualConcentration.includes(instanceId)) return state;
-  if (down) {
+  if (down && automation.concentrationLoss !== false) {
     const draft = structuredClone(state);
     endConcentration(draft, instanceId);
     prune(draft);
     return draft;
   }
-  if (damage <= 0) return state;
+  if (damage <= 0 || automation.concentrationChecks === false) return state;
   const prompt: PendingEffect = {
     occurrenceId: state.nextId, id: state.nextId + 1, revision: 1, instanceId,
     applicationId: app?.id ?? 0, recipientId: null, reason: "concentration", status: "due",
@@ -30,6 +32,7 @@ export function afterDamage(state: EffectsState, instanceId: number, damage: num
 /** The end-turn preview and the queued writer use identical allocation order.
  * Nothing is persisted until the grant and all choices have been checked. */
 function recurring(state: EffectsState, event: TurnBoundary, board: RosterState) {
+  if (board.settings.automation.recurringSaves === false) return state;
   const active = new Set(board.entityStates.filter(m => !m.inReserve && !m.inGrave).map(m => m.instanceId));
   const prompts: PendingEffect[] = [];
   for (const app of state.applications) {
@@ -61,7 +64,7 @@ export function pendingForTurn(board: RosterState) {
 
 /** Start, or loss of the entire acting slot without an explicit advance. */
 export function triggerBoundary(state: EffectsState, event: TurnBoundary, board: RosterState) {
-  return recurring(expireEffects(state, event), event, board);
+  return recurring(board.settings.automation.expiry === false ? state : expireEffects(state, event), event, board);
 }
 
 function deferPrompt(prompt: PendingEffect): PendingEffect {
@@ -70,7 +73,7 @@ function deferPrompt(prompt: PendingEffect): PendingEffect {
 
 /** Validate the entire batch against one snapshot. A success may retire several
  * siblings, including a later missed save, without invalidating this same batch. */
-export function resolveSaves(state: EffectsState, choices: SaveChoice[]) {
+export function resolveSaves(state: EffectsState, choices: SaveChoice[], concentrationLoss = true) {
   const byId = new Map(state.pending.map(prompt => [prompt.id, prompt]));
   const results: SaveResult[] = [];
   for (const choice of choices) {
@@ -92,7 +95,7 @@ export function resolveSaves(state: EffectsState, choices: SaveChoice[]) {
     } else if (outcome === "defer") {
       draft.pending.push(deferPrompt(prompt));
     } else if (prompt.reason === "concentration") {
-      if (outcome === "failure") endConcentration(draft, prompt.instanceId);
+      if (concentrationLoss && outcome === "failure") endConcentration(draft, prompt.instanceId);
     } else if (outcome === "success" && prompt.save.onSuccess !== "manual") {
       const app = draft.applications.find(a => a.id === prompt.applicationId)!;
       app.recipients = prompt.save.onSuccess === "endApplication" ? []
@@ -113,11 +116,13 @@ export function finishBoundary(state: EffectsState, event: TurnBoundary, pending
   if (pendingIds.length !== expected.size || pendingIds.some(id => !expected.delete(id))) return null;
   const remaining = new Map(due.map(p => [p.id, p]));
   if (choices.some(c => !remaining.delete(c.pendingId)) || defer !== (remaining.size > 0)) return null;
-  const resolved = resolveSaves(projected, choices);
+  const { concentrationLoss, expiry } = event.board.settings.automation;
+  const resolved = resolveSaves(projected, choices, concentrationLoss);
   if (!resolved) return null;
   // Keep the explicit cascade separate for authorization. Only surviving
   // unanswered prompts need automatic deferral before expiry.
   const { state: explicit, results } = resolved;
   const pending = explicit.pending.map(p => remaining.has(p.id) ? deferPrompt(p) : p);
-  return { projected, explicit, results, state: expireEffects({ ...explicit, pending }, event) };
+  const deferred = { ...explicit, pending };
+  return { projected, explicit, results, state: expiry === false ? deferred : expireEffects(deferred, event) };
 }

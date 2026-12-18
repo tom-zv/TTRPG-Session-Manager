@@ -1,3 +1,4 @@
+import { CAMPAIGN_AUTOMATION, type CampaignAutomation } from "shared/DTO/campaigns/types.js";
 import {
   readKnownSettings,
   resolveSettings,
@@ -6,7 +7,7 @@ import {
   type SettingsPatch,
 } from "../settings.js";
 
-/** Per-encounter settings. A DM's saved defaults use the same schema. */
+/** Personal defaults. Campaign rules never enter the user preference schema. */
 export const ENCOUNTER_SETTINGS = {
   automation: {
     zeroHpTransfer: {
@@ -51,13 +52,19 @@ export const ENTITY_SETTINGS = {
   },
 } as const;
 
-export type EncounterSettings = ResolvedSettings<typeof ENCOUNTER_SETTINGS>;
-export type EncounterSettingsPatch = SettingsPatch<typeof ENCOUNTER_SETTINGS>;
+const BOARD_SETTINGS = {
+  ...ENCOUNTER_SETTINGS,
+  automation: { ...ENCOUNTER_SETTINGS.automation, ...CAMPAIGN_AUTOMATION.automation },
+};
+
+// Old snapshots omit the campaign leaves. Missing rules retain the original enabled behaviour.
+export type EncounterSettings = ResolvedSettings<typeof ENCOUNTER_SETTINGS> & { automation: Partial<CampaignAutomation> };
+export type EncounterSettingsPatch = SettingsPatch<typeof BOARD_SETTINGS>;
 /** Stored sparsely; an absent value means the default. */
 export type EntitySettings = SettingsPatch<typeof ENTITY_SETTINGS>;
 
 export const validateEncounterSettingsPatch = (value: unknown): EncounterSettingsPatch =>
-  validateSettingsPatch(ENCOUNTER_SETTINGS, value);
+  validateSettingsPatch(BOARD_SETTINGS, value);
 
 export const validateEntitySettingsPatch = (value: unknown): EntitySettings =>
   validateSettingsPatch(ENTITY_SETTINGS, value);
@@ -69,8 +76,11 @@ export const validateEntitySettingsPatch = (value: unknown): EntitySettings =>
 export const readEntitySettings = (value: unknown): EntitySettings =>
   readKnownSettings(ENTITY_SETTINGS, value);
 
-export const resolveEncounterSettings = (value?: unknown): EncounterSettings =>
-  resolveSettings(ENCOUNTER_SETTINGS, value);
+export const resolveEncounterSettings = (value?: unknown): EncounterSettings => {
+  const personal = resolveSettings(ENCOUNTER_SETTINGS, value);
+  const { automation } = readKnownSettings(CAMPAIGN_AUTOMATION, value);
+  return { ...personal, automation: { ...personal.automation, ...automation } };
+};
 
 /** Featured applies to NPCs only; the setting is kept when the role changes, but has no effect. */
 export function isFeaturedNpc(entity: { role: string; settings?: EntitySettings }): boolean {
