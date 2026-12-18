@@ -13,6 +13,7 @@ import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { encounterPaths, parseEncounterPath } from "src/app/campaignSelection.js";
 import { CampaignChooser, CampaignUnavailable } from "src/components/CampaignChooser/CampaignChooser.js";
+import { LIBRARY_KEYS } from "../api/dnd5e/encounters/query/libraryKeys.js";
 import { ENCOUNTER_KEYS } from "../api/dnd5e/encounters/query/keys.js";
 import { useDnD5eEncounterDetails } from "../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { LiveEncounter } from "./dnd5e/LiveEncounter/LiveEncounterView.js";
@@ -88,6 +89,8 @@ function useRefreshOnReturn(isShown: boolean, campaignId: number, encounterId: n
     const refresh = (filters: Parameters<typeof queryClient.invalidateQueries>[0]) =>
       void queryClient.invalidateQueries(filters, { cancelRefetch: false });
     refresh({ queryKey: ENCOUNTER_KEYS.summaries() });
+    refresh({ queryKey: LIBRARY_KEYS.all });
+    refresh({ queryKey: ["encounterPrep", userId, campaignId] });
     refresh({ queryKey: CAMPAIGN_KEYS.party(userId, campaignId) });
     refresh({ predicate: ({ queryKey }) => isCampaignStatsKey(queryKey, campaignId) });
     if (encounterId !== null) refresh({ queryKey: ENCOUNTER_KEYS.stats(encounterId) });
@@ -119,7 +122,8 @@ const CampaignPrep: React.FC<{
   setSystem: (system: SystemType) => void;
 }> = ({ campaign, encounterId, showStats, isShown, system, setSystem }) => {
   const navigate = useNavigate();
-  const isGm = Boolean(useAuth().currentUser?.isGm);
+  const { currentUser } = useAuth();
+  const isGm = Boolean(currentUser?.isGm);
   const { encounterSummaries } = useDataSummaries(system, campaign.id);
   useRefreshOnReturn(isShown, campaign.id, encounterId);
   useRefreshAfterBoard(encounterId);
@@ -139,6 +143,7 @@ const CampaignPrep: React.FC<{
 
   return (
     <EncounterListView
+      userId={currentUser?.id}
       system={system}
       campaign={campaign}
       setSystem={setSystem}

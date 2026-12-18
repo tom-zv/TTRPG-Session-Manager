@@ -1,3 +1,5 @@
+import type { PrepActions } from "src/pages/EncounterManager/services/dnd5e/Actions/PrepActions.js";
+import { BoardLibrary } from "./CompositionLibrary.js";
 import { useRef, useState } from "react";
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -19,6 +21,7 @@ interface Line {
 }
 
 interface Props {
+  prep?: PrepActions;
   campaignId: number;
   userId: number;
   encounter: DnD5eEncounter;
@@ -34,7 +37,7 @@ function recentIds(key: string): number[] {
   } catch { return []; }
 }
 
-export function Builder({ campaignId, userId, encounter, add, close, disabled }: Props) {
+export function Builder({ prep, campaignId, userId, encounter, add, close, disabled }: Props) {
   const { data, error, isFetching } = usePrepTemplates(campaignId, userId);
   const historyKey = `encounter.recent.${userId}.${campaignId}`;
   const [recent] = useState(() => recentIds(historyKey));
@@ -92,7 +95,10 @@ export function Builder({ campaignId, userId, encounter, add, close, disabled }:
 
   if (error) return <p role="alert">{error.message}</p>;
   if (!data || isFetching) return <p>Loading templates…</p>;
-  return <form onSubmit={event => { event.preventDefault(); void submit(); }}>
+  return <>
+    {prep && <BoardLibrary campaignId={campaignId} userId={userId} encounter={encounter} prep={prep}
+      disabled={disabled || busy} afterApply={close} />}
+    <form onSubmit={event => { event.preventDefault(); void submit(); }}>
     <fieldset className={styles.builder} disabled={busy || disabled}>
       <EntityPicker templates={data} recent={recent} onSelect={template => setLines([...lines, {
         id: next.current++, template, quantity: "1", hidden: false, hp: "average", fixed: "", labels: [],
@@ -180,5 +186,6 @@ export function Builder({ campaignId, userId, encounter, add, close, disabled }:
         </div>
       </div>
     </fieldset>
-  </form>;
+    </form>
+  </>;
 }
