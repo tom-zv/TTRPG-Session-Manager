@@ -3,6 +3,7 @@ import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/application
 import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { deriveCombatEventsFromStep, type DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -12,7 +13,7 @@ import { isEntityEvent, type DnD5eEncounterEvent } from "shared/domain/encounter
 import { controlsEntity, isInPlay } from "shared/domain/encounters/dnd5e/view.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
-import { effectDelta, isCombatRecordingEvent } from "../dnd5eRequestExecutor.js";
+import { effectDelta, isCombatRecordingEvent, isPlacement } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction } from "./actionRecord.js";
 
 interface ActionContext {
@@ -98,6 +99,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       case "moveToGrave": case "restoreFromGrave":
         // Placement checks even an empty graph for links to end or activate.
         read.add(event.type === "moveToGrave" ? `concentration:${id}` : `dormant:${id}`);
+        if (event.type === "moveToGrave") read.add(`linkEdit:pendingMember:${id}`);
         write.add(`grave:${id}`);
         break;
     }
@@ -124,6 +126,9 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         if (prompt.reason === "concentration") read.add(`concentration:${prompt.instanceId}`);
         // Once a dependency ends, a correction must not revive its dismissed check.
         write.add(`linkEdit:pending:${prompt.applicationId}`);
+        write.add(`linkEdit:pendingMember:${prompt.instanceId}`);
+        const source = state.effects?.applications.find(app => app.id === prompt.applicationId)?.source;
+        if (typeof source === "number") write.add(`linkEdit:pendingMember:${source}`);
         if (prompt.status === "due") write.add("linkEdit:due");
       }
       for (const id of keys.legacy) write.add(`legacy:${id}`);
@@ -202,6 +207,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       if (change.type === "park" || change.type === "deploy") {
         for (const id of change.memberIds) {
           read.add(change.type === "park" ? `concentration:${id}` : `dormant:${id}`);
+          if (change.type === "park") read.add(`linkEdit:pendingMember:${id}`);
           write.add(`reserve:${id}`);
           if (change.type === "deploy") write.add(`hidden:${id}`);
         }
@@ -227,6 +233,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       read.add(`exhaustion:${id}`);
       read.add(`concentration:${id}`);
       read.add(`linkEdit:${id}`);
+      read.add(`linkEdit:pendingMember:${id}`);
       write.add(`entity:${id}`);
       if (entity) write.add(`copies:${entity.templateId}`);
       break;
@@ -349,7 +356,18 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // A legacy snapshot can support a restore or temp HP edit even without a profile for stats.
     const beforeStep = state.phase === "running" && isCombatRecordingEvent(event) && target && !target.inReserve &&
       profilesByTemplateId.has(target.templateId) ? structuredClone(state) : undefined;
+    const placement = isPlacement(event) && event.type !== "restoreFromGrave" && event.type !== "startCombat"
+      ? { ...rosterState(state) } : undefined;
     DnD5eEventProcessor.applyEvent(state, event);
+    if (placement) {
+      // Placement spends only scheduled boundaries, even when no clock survived
+      // to emit an effect change. It doesn't consult the successor's visibility.
+      for (const step of scheduledBoundaries(placement, { type: "roster", after: rosterState(state) })) {
+        for (const id of step.slot.memberIds) {
+          if (!step.parkedOnExit?.includes(id)) read.add(`linkEdit:timing:${id}:${step.boundary}`);
+        }
+      }
+    }
     if (beforeStep) combatEvents.push(...deriveCombatEventsFromStep(beforeStep, state, statsEvent, {
       ...context, operationVersion: operation.version,
     }));
@@ -368,7 +386,12 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   // Restoring a grant-sensitive change (including visibility) needs a fresh generation.
   if (previous.turnGeneration !== state.turnGeneration) write.add("turn");
   for (const change of changes) {
-    if (change.scope === "board") {
+    if (change.scope === "effects") {
+      // The legacy editor replaces facts directly, without an effectChange event.
+      for (const { clock } of [...change.before.legacy, ...change.after.legacy]) {
+        if (clock) write.add(`linkEdit:timing:${clock.instanceId}:${clock.boundary}`);
+      }
+    } else if (change.scope === "board") {
       if ("currentRound" in change.after || "currentTurn" in change.after) write.add("turn");
     } else if (change.scope === "entity" && change.after && ("displayName" in change.after || "displayNameSource" in change.after)) {
       // Adding a second copy can also assign a display label to the first.

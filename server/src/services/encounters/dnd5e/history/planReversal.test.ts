@@ -1,6 +1,7 @@
 import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { replayRosterChange, rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { advanceTurn, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
+import { advanceTurn, currentSlot, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { expect, test } from "vitest";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
@@ -253,6 +254,99 @@ test("Restoring a removed member preserves unsorted roster order and does not al
   commit(preview("undo", remove));
   expect(context.state.entityStates).toEqual(before.entityStates);
   expect(context.state.nextInstanceId).toBe(6);
+});
+
+function expectOrderedCorrection(game: ReturnType<typeof table>, first: ActionRecord, later: ActionRecord) {
+  const { context, commit, preview } = game;
+  expect.soft(previewReversal(context, "undo", first.operationId)).toMatchObject({
+    ok: false, reason: "dependency", blockerId: later.operationId,
+  });
+  commit(preview("undo", later));
+  commit(preview("undo", first));
+  expect(previewReversal(context, "redo", later.operationId)).toMatchObject({
+    ok: false, reason: "dependency", blockerId: first.operationId,
+  });
+  commit(preview("redo", first));
+  commit(preview("redo", later));
+}
+
+test.each(["burial", "lethal hit", "parking"])("an empty %s still spends the successor's start", path => {
+  const game = effectTable();
+  const { change, apply, record } = game;
+  change({ ...apply, preset: { name: "Ward", duration: { kind: "nextTurn", anchor: "target", boundary: "start" } } });
+  const removed = change({ type: "remove", applicationId: 1, revision: 1 });
+  const burial = { type: "moveToGrave", values: { targetId: 0 } } satisfies DnD5eEncounterEvent;
+  const placement = path === "parking" ? record({ type: "rosterChange", values: { type: "park", memberIds: [0] } })
+    : path === "lethal hit" ? record(damage(0, 10), burial) : record(burial);
+  expectOrderedCorrection(game, removed, placement);
+});
+
+test("leaving the acting slot spends an outgoing save boundary, but parking freezes it", () => {
+  for (const park of [false, true]) {
+    const game = effectTable();
+    const { change, apply, record, preview, commit } = game;
+    change({ ...apply, source: 1, preset: { name: "Ward", saves: [{
+      anchor: { instanceId: 0 }, boundary: "end", ability: "wis", dc: { kind: "fixed", value: 14 },
+      onSuccess: "endRecipient", onFailure: "continue",
+    }] } });
+    const removed = change({ type: "remove", applicationId: 1, revision: 1 });
+    if (park) {
+      record({ type: "rosterChange", values: { type: "park", memberIds: [0] } });
+      commit(preview("undo", removed));
+    } else {
+      const burial = record({ type: "moveToGrave", values: { targetId: 0 } });
+      expectOrderedCorrection(game, removed, burial);
+    }
+  }
+});
+
+test("changing a representative and restoring a group member spend no start", () => {
+  const { context, change, apply, record, commit, preview } = effectTable();
+  replayRosterChange(context.state, { type: "group", memberIds: [0, 1], name: "Pair", rollerId: 0 });
+  change({ ...apply, preset: { name: "Ward", duration: { kind: "nextTurn", anchor: "target", boundary: "start" } } });
+  const removed = change({ type: "remove", applicationId: 1, revision: 1 });
+  record({ type: "moveToGrave", values: { targetId: 0 } });
+  record({ type: "restoreFromGrave", values: { targetId: 0, hp: 10 } });
+  commit(preview("undo", removed));
+  expect(context.state.effects!.applications[0].recipients[0].clock?.remaining).toBe(1);
+});
+
+test.each([1, 2, 3, "park source"])("dismissed repeat checks depend on placement of actor and source only (%s)", targetId => {
+  const game = effectTable();
+  const { context, change, apply, record, commit, preview } = game;
+  context.state = normalize(encounterState([encounterEntity(0), encounterEntity(1), encounterEntity(2), encounterEntity(3)]));
+  change({ ...apply, source: 2, preset: { name: "Ward", saves: [{
+    anchor: { instanceId: 0 }, boundary: "start", ability: "wis", dc: { kind: "fixed", value: 14 },
+    onSuccess: "endRecipient", onFailure: "continue",
+  }] } });
+  const board = rosterState(context.state);
+  const due = triggerBoundary(context.state.effects!, { board, slot: currentSlot(board)!, boundary: "start" }, board);
+  context.state.effects = due;
+  const [prompt] = due.pending;
+  const resolved = resolveSaves(due, [{ pendingId: prompt.id, revision: prompt.revision, outcome: "dismiss" }])!;
+  const { keys, after, nextId } = effectDelta(due, resolved.state)!;
+  const dismissed = record({ type: "effectChange", values: {
+    kind: "resolution", keys, resolved: after, nextId, affectedIds: [1], references: [0, 2], results: resolved.results,
+  } });
+  const placement = typeof targetId === "string"
+    ? record({ type: "rosterChange", values: { type: "park", memberIds: [2] } })
+    : record({ type: "moveToGrave", values: { targetId } });
+  if (targetId === 3) {
+    commit(preview("undo", dismissed));
+    expect(context.state.effects!.pending).toEqual([prompt]);
+  } else expectOrderedCorrection(game, dismissed, placement);
+});
+
+test.each(["removeLegacy", "setConditions"])("a clock removed by %s cannot return past its next start", path => {
+  const game = effectTable();
+  const { context, record, change } = game;
+  record({ type: "setConditions", values: { targetId: 0, conditions: [{ name: "Bless", duration: 1, startedOnRound: null }] } });
+  const removed = path === "removeLegacy" ? change({ type: "removeLegacy", id: 1 })
+    : record({ type: "setConditions", values: { targetId: 0, conditions: [] } });
+  record(next);
+  expect(previewReversal(context, "undo", removed.operationId).ok).toBe(true);
+  const wrap = record(next);
+  expectOrderedCorrection(game, removed, wrap);
 });
 
 test("A timed condition reads the turn and cannot be redone after the clock moves on", () => {

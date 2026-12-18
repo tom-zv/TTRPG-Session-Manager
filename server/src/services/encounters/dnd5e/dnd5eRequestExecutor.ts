@@ -116,6 +116,12 @@ function effectReplay(previous: EffectsState, next: EffectsState, command?: Effe
         affectedIds: [...affected], references: [...references] };
 }
 
+export function isPlacement(event: DnD5eEncounterEvent) {
+    return event.type === "startCombat" || event.type === "removeEntity" || event.type === "moveToGrave" ||
+        event.type === "restoreFromGrave" || (event.type === "rosterChange" &&
+            (event.values.type === "park" || event.values.type === "deploy"));
+}
+
 function checkRemoval(effects: EffectsState, id: number) {
     if (effects.applications.some(app => app.source === id || effectAnchors(app.snapshot).includes(id) ||
         app.recipients.some(recipient => effectAnchors(recipient.overrides).includes(id)))) {
@@ -389,10 +395,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             }
         }
         if (event.type === "removeEntity" && this.state.effects) checkRemoval(this.state.effects, event.values.instanceId);
-        const placement = event.type === "startCombat" || event.type === "removeEntity" || event.type === "moveToGrave" ||
-            event.type === "restoreFromGrave" || (event.type === "rosterChange" &&
-                (event.values.type === "park" || event.values.type === "deploy"));
-        const before = placement ? { ...rosterState(this.state) } : undefined;
+        const before = isPlacement(event) ? { ...rosterState(this.state) } : undefined;
         this.pcAuthority?.before(this.state, event);
         this.applyEvent(event);
         const applied = [event, ...this.applyAuthorityEvents(event)];
