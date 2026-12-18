@@ -108,7 +108,7 @@ export function useCombatFeedback({ sound, vibration, keepAwake }: CombatFeedbac
   useEffect(() => {
     if (turnVersion === undefined || turnVersion <= consumed.current || version < turnVersion) return;
     consumed.current = turnVersion;
-    if (version !== turnVersion || !ownTurn || !visible || document.hidden) return;
+    if (!ownTurn || !visible || document.hidden) return;
     if (sound && audio.current) {
       try {
         chime(audio.current);

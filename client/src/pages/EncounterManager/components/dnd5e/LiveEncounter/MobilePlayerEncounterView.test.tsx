@@ -582,6 +582,53 @@ test("changing the concentration rule retires a failure before a phone player ca
   }]]);
 });
 
+function alertOperation(version: number, type: string, values: object = {}) {
+  act(() => socket().serverEmit("encounter:operation", {
+    encounterId: encounter.id, operationId: String(version), version, createdAt: encounter.createdAt,
+    appliedEvents: [{ type, values }],
+  }));
+}
+
+test.each(["nextTurn", "restoreCombat", "snapshot", "reveal"])("a buffered turn stays silent after a superseding %s", async type => {
+  const vibrate = vi.fn();
+  const user = userEvent.setup();
+  vi.stubGlobal("navigator", { ...navigator, vibrate });
+  try {
+    server.use(http.get("/api/users/me/preferences", () => json({ preferences: { feedback: { vibration: true } } })));
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: "Alerts" }));
+    await waitFor(() => expect(screen.getByLabelText(/Vibrate/)).toBeChecked());
+    await user.keyboard("{Escape}");
+    if (type === "snapshot") {
+      alertOperation(43, "nextTurn");
+      socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...fight(), version: 43, currentTurn: 0 } }));
+      act(() => socket().serverDisconnect());
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Alerts" })).toBeNull());
+      act(() => socket().serverConnect());
+    } else if (type === "reveal") {
+      alertOperation(43, "setHidden", { targetId: 3, hidden: false });
+      act(() => socket().serverEmit("encounter:operation", {
+        encounterId: encounter.id, operationId: "42", version: 42, createdAt: encounter.createdAt,
+        appliedEvents: [
+          { type: "setHidden", values: { targetId: 3, hidden: true } },
+          { type: "nextTurn", values: {} },
+        ],
+      }));
+    } else {
+      alertOperation(43, type, type === "restoreCombat" ? {
+        direction: "before", advanceTurn: false,
+        steps: [[{ scope: "entity", instanceId: 3, before: { currentHp: 32 }, after: { currentHp: 33 } }]],
+      } : {});
+      alertOperation(42, "nextTurn");
+    }
+    if (type === "nextTurn") await screen.findByText("Current turn: Goblin");
+    else await screen.findByRole("button", { name: "End My Turn" });
+    expect(vibrate).not.toHaveBeenCalledWith(100);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test.each(["resetEncounter", "endCombat"])("personal alerts follow the current route and control until %s", async type => {
   const release = vi.fn(async () => {});
   const request = vi.fn(async () => ({ release }));
@@ -610,11 +657,9 @@ test.each(["resetEncounter", "endCombat"])("personal alerts follow the current r
     await waitFor(() => expect(request).toHaveBeenCalledWith("screen"));
     expect(writes).toEqual([{ feedback: { vibration: true } }, { feedback: { keepAwake: true } }]);
     await user.keyboard("{Escape}");
-    const operate = (version: number, event: string) => act(() => socket().serverEmit("encounter:operation", {
-      encounterId: encounter.id, operationId: String(version), version, createdAt: encounter.createdAt,
-      appliedEvents: [{ type: event, values: {} }],
-    }));
-    operate(42, "nextTurn");
+    alertOperation(43, "updateEncounterSettings", { patch: { automation: { expiry: false } } });
+    alertOperation(42, "nextTurn");
+    alertOperation(42, "nextTurn");
     await waitFor(() => expect(vibrate).toHaveBeenCalledWith(100));
     await user.click(await sheetButton());
     await user.click(screen.getByRole("button", { name: "Activity" }));
@@ -634,12 +679,12 @@ test.each(["resetEncounter", "endCombat"])("personal alerts follow the current r
     await waitFor(() => expect(release).toHaveBeenCalledTimes(2));
     grant([player.id], 2);
     await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
-    socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...fight(), version: 42, currentTurn: 0 } }));
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...fight(), version: 43, currentTurn: 0 } }));
     act(() => socket().serverDisconnect());
     await waitFor(() => expect(release).toHaveBeenCalledTimes(3));
     act(() => socket().serverConnect());
     await waitFor(() => expect(request).toHaveBeenCalledTimes(4));
-    operate(43, type);
+    alertOperation(44, type);
     await waitFor(() => expect(release).toHaveBeenCalledTimes(4));
     expect(vibrate.mock.calls.filter(([ms]) => ms > 0)).toEqual([[100]]);
   } finally {

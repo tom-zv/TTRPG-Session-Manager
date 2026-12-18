@@ -10,16 +10,14 @@ import type { LiveEncounterController } from "./useLiveEncounterController.js";
 export function PlayerPreferences({ controller }: { controller: LiveEncounterController }) {
   const { currentUser, sessionToken } = useAuth();
   const { encounter, isPlayerBoard, isRunning, isWritable, isBootstrapping, sheetRoute,
-    sourceCombatants, activeMembers, lastOperation } = controller;
+    sourceCombatants, activeMembers, feedbackTurnVersion } = controller;
   if (!currentUser || currentUser.isGm || !sessionToken || !isPlayerBoard || !isRunning || !isWritable ||
     isBootstrapping || !sheetRoute.boardActive || !encounter || !sourceCombatants.length) return null;
 
   const session = preferenceSession(currentUser, sessionToken);
   const ownTurn = activeMembers.some(member => sourceCombatants.some(actor => actor.instanceId === member.instanceId));
-  const turnVersion = lastOperation?.appliedEvents.some(event => event.type === "nextTurn")
-    ? lastOperation.version : undefined;
   return <FeedbackControls key={`${session.scope}/${controller.campaignId}/${controller.encounterId}`}
-    session={session} version={encounter.version} turnVersion={turnVersion} ownTurn={ownTurn} />;
+    session={session} version={encounter.version} turnVersion={feedbackTurnVersion} ownTurn={ownTurn} />;
 }
 
 function FeedbackControls({ session, version, turnVersion, ownTurn }: {

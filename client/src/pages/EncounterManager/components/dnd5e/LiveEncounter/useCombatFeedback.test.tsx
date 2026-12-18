@@ -29,9 +29,8 @@ test("a live turn sounds only after a gesture and never repeats on grants, unrel
   expect(start).not.toHaveBeenCalled();
   fireEvent.click(document);
   view.rerender([2, 3, 0]);
-  view.rerender([3, 3, 1]);
-  view.rerender([3, 3, 0]);
-  view.rerender([3, 3, 1]);
+  view.rerender([4, 3, 1]);
+  view.rerender([4, 3, 0]);
   view.rerender([4, 3, 1]);
   expect(start).toHaveBeenCalledTimes(1);
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);

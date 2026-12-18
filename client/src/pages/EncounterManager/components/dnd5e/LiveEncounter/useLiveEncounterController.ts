@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterDetails } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -21,7 +21,7 @@ import { saveRows } from "./Console/Pending.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { nextActorId } from "shared/domain/encounters/dnd5e/initiative.js";
-import { turnSlots, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { currentSlot, turnSlots, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
 import { useCombatTargets } from "../../../hooks/useCombatTargets.js";
 import { useLiveEncounter } from "src/pages/EncounterManager/hooks/useLiveEncounter.js";
@@ -68,6 +68,27 @@ export function useLiveEncounterController({
   const { currentUser } = useAuth();
   const immunity = useImmunityFeedback(isGm && currentUser?.isGm && !playerBoard
     ? `${currentUser.id}/${campaignId}/${encounterId}` : undefined);
+  // A queue drain can apply several operations before React displays the board.
+  // Capture control at entry so a later reveal or grant cannot create a cue.
+  const controlled = useRef(new Set<number>());
+  const [cue, setCue] = useState<{ version: number; generation: number; members: number[] }>();
+  const observeTurn = useCallback<NonNullable<typeof immunity.receive>>((state, operation) => {
+    if (!operation || state.phase !== "running" || document.hidden ||
+      operation.appliedEvents.some(event => event.type === "restoreCombat" || event.type === "resetEncounter")) {
+      setCue(undefined);
+      return;
+    }
+    const live = rosterState(state);
+    const generation = live.turnGeneration;
+    if (!operation.appliedEvents.some(event => event.type === "nextTurn")) {
+      setCue(previous => previous?.generation === generation ? previous : undefined);
+      return;
+    }
+    const slot = currentSlot(live);
+    const members = live.entityStates.filter(entity => slot?.memberIds.includes(entity.instanceId) &&
+      controlled.current.has(entity.instanceId) && isInPlay(entity)).map(entity => entity.instanceId);
+    setCue(members.length ? { version: operation.version, generation, members } : undefined);
+  }, []);
   const {
     encounter,
     isLoading,
@@ -78,7 +99,8 @@ export function useLiveEncounterController({
     lastOperation,
     rejoin,
     actions,
-  } = useLiveEncounter(system, campaignId, encounterId, playerBoard?.details, immunity.receive);
+  } = useLiveEncounter(system, campaignId, encounterId, playerBoard?.details,
+    playerBoard && !playerBoard.history && !isGm ? observeTurn : immunity.receive);
   const isPlayerBoard = playerBoard !== undefined;
   const isHistory = playerBoard?.history === true;
 
@@ -256,6 +278,12 @@ export function useLiveEncounterController({
   const sheetRoute = useQuickSheetRoute(encounterId, isBoardPath);
   const eligibilityResolved = boardClosed || (!!encounter && !isBootstrapping
     && (isGm || !controlsVisiblePc || authorizedTemplateIds !== undefined));
+  useLayoutEffect(() => {
+    controlled.current = isPlayerBoard && sheetRoute.boardActive && isWritable && isRunning && !isBootstrapping
+      ? eligible : new Set();
+  });
+  const feedbackTurnVersion = cue && cue.generation === board?.turnGeneration &&
+    activeSources.some(member => cue.members.includes(member.instanceId)) ? cue.version : undefined;
   const quickSheetEntity = sheetRoute.requestedId === undefined
     ? undefined
     : quickSheet.openable.find((entity) => entity.instanceId === sheetRoute.requestedId);
@@ -683,7 +711,7 @@ export function useLiveEncounterController({
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
     isBootstrapping, hasDataError, lifecycleError, commandError,
     isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    targets, saves, board, lastOperation, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities,
+    targets, saves, board, lastOperation, feedbackTurnVersion, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities,
     activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
     deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
