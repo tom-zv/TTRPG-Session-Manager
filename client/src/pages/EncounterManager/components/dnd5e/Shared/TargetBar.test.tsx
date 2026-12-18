@@ -219,3 +219,22 @@ test("a summary group shortcut and Ctrl-pick produce one versioned roster gestur
     expectedVersion: 0, command: { type: "group", name: "Watch", memberIds: [4, 7, 8, 0], rollerId: 0 },
   } }] });
 });
+
+test("holding Enter through acknowledgement and row focus return sends only one batch", async () => {
+  const user = await board();
+  await user.click(button("Select group Scouts"));
+  const launch = button("Deal damage to Lookout 4");
+  launch.focus();
+  await user.keyboard("{Enter}");
+  expect(amount()).toHaveFocus();
+  await user.keyboard("{Enter>3/}");
+  expect(requests()).toHaveLength(1);
+  expect(request()).toMatchObject({ requestedEvents: [4, 7, 8].map(targetId =>
+    ({ type: "damage", values: { targetId, amount: 5 } })) });
+  expect(launch).toHaveFocus();
+  await user.keyboard("{Enter>2/}");
+  expect(amount()).toHaveFocus();
+  expect(requests()).toHaveLength(1);
+  await user.keyboard("{Enter}");
+  expect(requests()).toHaveLength(2);
+});

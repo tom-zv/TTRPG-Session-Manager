@@ -63,7 +63,14 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = ({
   }, [disabled, onDamage, onHeal, parsedAmount]);
 
   return (
-    <div className={styles.hpQuickActions} role="group" aria-label={`Quick HP actions for ${entityName}`}>
+    <div className={styles.hpQuickActions} role="group" aria-label={`Quick HP actions for ${entityName}`}
+      onKeyDownCapture={event => {
+        // A batch can return focus here before the initiating key is released.
+        if (event.key === "Enter" && event.repeat) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}>
       <div className={styles.hpAmountWrapper}>
         <input
           className={styles.hpAmountInput}

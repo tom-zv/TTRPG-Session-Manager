@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
@@ -42,12 +42,16 @@ const titles = {
   split: "Split out", hide: "Hide", reveal: "Reveal",
 };
 
+function preventRepeatedEnter(event: KeyboardEvent) {
+  if (event.key === "Enter" && event.repeat) event.preventDefault();
+}
+
 export function TargetBar({ targets, running }: { targets: CombatTargets; running: boolean }) {
   const { selected, draft } = targets;
   if (!selected.length && !draft) return null;
   return (
     <>
-      <div className={styles.bar} hidden={!!draft} role="group" aria-label="Board selection">
+      <div className={styles.bar} hidden={!!draft} role="group" aria-label="Board selection" onKeyDown={preventRepeatedEnter}>
         <strong>{selected.length} selected</strong>
         <Shortcuts targets={targets} />
         {running && (["damage", "heal", "setTempHp"] as const).map(action =>
@@ -92,7 +96,7 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
     || (action === "group" && (!input.trim() || ids.length < 2));
 
   return (
-    <form className={`${styles.bar} ${styles.draft}`} aria-label="Action targets" onSubmit={event => {
+    <form className={`${styles.bar} ${styles.draft}`} aria-label="Action targets" onKeyDown={preventRepeatedEnter} onSubmit={event => {
       event.preventDefault();
       if (invalid) return;
       void targets.submit((memberIds, expectedVersion) => {
