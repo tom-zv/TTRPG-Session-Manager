@@ -116,7 +116,8 @@ export function useLiveEncounterController({
   const hideHpActions = isPlayerBoard && !(isWritable && isRunning && hasControlledCombatant(acting, allEntities ?? []));
   // Two openings can share the same board while an earlier add is awaiting acknowledgement.
   const [picker, setPicker] = useState<{ board: NonNullable<typeof encounter> }>();
-  const openPicker = () => { if (encounter) setPicker({ board: encounter }); };
+  if (picker && phase === "ended") setPicker(undefined);
+  const openPicker = () => { if (canMutate && encounter && phase !== "ended") setPicker({ board: encounter }); };
   const closePicker = () => setPicker(current => current === picker ? undefined : current);
   // Everything below draws from this list, so a hidden entity never reaches a player's screen.
   const visibleEntities = useMemo(
@@ -213,10 +214,23 @@ export function useLiveEncounterController({
 
   // Quick sheet (surfaces U7). A player's openable PCs need their authorized My Characters list; the
   // private sheet is read only while the panel is open.
-  const controlsVisiblePc = !isGm && visibleEntities.some((entity) => entity.role === "pc" && controlsEntity(viewer, entity));
+  const controlledPcs = isGm ? [] : visibleEntities.filter(entity => entity.role === "pc" && controlsEntity(viewer, entity));
+  const controlsVisiblePc = controlledPcs.length > 0;
   const myCharacters = useMyCharacterSummaries(currentUser?.id ?? 0, campaignId, {
     enabled: currentUser !== undefined && currentUser !== null && controlsVisiblePc && !isHistory,
   });
+  // A revoked watch refreshes My Characters to an empty list. Once the PC is
+  // reassigned there is no watch left to invalidate that cached answer.
+  const grants = controlledPcs.map(pc => `${pc.templateId}/${pc.controllerRevision}`).sort().join(",");
+  const previousGrants = useRef<string | undefined>(undefined);
+  const { refetch: refreshCharacters } = myCharacters;
+  useEffect(() => {
+    if (!boardResolved || isGm || isHistory) return;
+    if (grants && previousGrants.current !== undefined && grants !== previousGrants.current) {
+      void refreshCharacters();
+    }
+    previousGrants.current = grants;
+  }, [boardResolved, grants, isGm, isHistory, refreshCharacters]);
   const authorizedTemplateIds = useMemo(
     () => (myCharacters.data ? new Set(myCharacters.data.map((summary) => summary.templateId)) : undefined),
     [myCharacters.data]
@@ -615,7 +629,7 @@ export function useLiveEncounterController({
             },
           ]
         : []),
-      ...(!targeting && canMutate && encounter && actions
+      ...(!targeting && canMutate && phase !== "ended" && encounter && actions
         ? [
             {
               id: "enc-add-entity",
@@ -658,7 +672,9 @@ export function useLiveEncounterController({
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
     isBootstrapping, hasDataError, lifecycleError, commandError,
     isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    targets, saves, board, lastOperation, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities, activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, deathAnnouncement, immunityWarning,
+    targets, saves, board, lastOperation, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities,
+    activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
+    deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
     handleSelectEntity, handleTogglePin, canEndTurn, nextTurnDisabled, handleNextTurn,
     retryTurn: history.failed && turn ? history.retry : undefined,

@@ -15,7 +15,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, RouterProbe } from "src/test/routerProbe.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
-import { installLayoutApis } from "src/test/fakes/matchMedia.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { AppRoutes } from "src/app/router.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -404,7 +404,8 @@ describe("player actions and history", () => {
     await waitFor(() => expect(within(row("Bram")).getByText("33")).toBeInTheDocument());
   };
 
-  test("End My Turn submits once and rejoins after a competing advance without repeating it", async () => {
+  test.each([1440, 390])("End My Turn submits once and rejoins after a competing advance without repeating it at %ipx", async width => {
+    installMatchMedia(width);
     const user = userEvent.setup();
     states[ambush.id] = fight(ambush.id, { currentTurn: 0, turnGeneration: 7 });
     await openBoard();

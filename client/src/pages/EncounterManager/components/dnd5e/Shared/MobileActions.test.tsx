@@ -1,0 +1,165 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { afterEach, expect, test, vi } from "vitest";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { boundNeris } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { apiError, json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { LiveEncounter } from "../LiveEncounter/LiveEncounterView.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+const socket = () => fakeSocket("/encounter");
+afterEach(() => {
+  vi.useRealTimers();
+  resetFakeSockets();
+});
+
+const details = {
+  id: 7, campaignId: 1, name: "Ford", system: "dnd5e", status: "active",
+  description: "", location: "", difficulty: "", createdAt: "2026-11-01",
+} as const;
+const pc = { ...boundNeris.entity, name: "Seren", controllerUserIds: [2], controllerRevision: 3 };
+const archer = { ...pc, name: "Archer", templateId: 202, role: "creature", ac: 27,
+  conditionImmunities: [{ conditionName: "Prone", conditionNote: "Secret protection" }] };
+const effect = { id: 42, origin: "catalog", revision: 1, preset: { name: "Breeze" } };
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const select = (name: string) => screen.getByRole("checkbox", { name: "Select " + name });
+
+async function board() {
+  installLayoutApis();
+  installMatchMedia(390, { pointer: "coarse" });
+  const snapshot = state(4, {
+    id: 7, version: 4, initiativeOrder: [0, 1, 2],
+    settings: resolveEncounterSettings({ visibility: { monsterHp: "hidden" } }),
+    entityStates: [
+      entity({ instanceId: 0, templateId: pc.templateId }),
+      ...[1, 2, 3].map(id => entity({ instanceId: id, templateId: 202, hidden: id === 2, inReserve: id === 3,
+        currentHp: 93, maxHp: 105, tempHp: 26, privateLabel: "Secret name",
+        displayName: "Archer " + id, displayNameSource: "automatic" })),
+    ],
+    roster: {
+      version: 1, nextGroupId: 2, lastCopyNumber: { 202: 3 },
+      groups: [{ id: 1, memberIds: [1, 2], name: "Secret squad", initiative: 20, initiativeEntered: true, rollerId: 1 }],
+      schedule: { actNext: ["group:1"], remaining: [] },
+    },
+  });
+  server.use(
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, archer] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [pc] })),
+    http.get("/api/dnd5e/encounters/7/history", () => json({
+      encounterId: 7, version: 4, phase: "running", runId: "fight", entries: [], nextCursor: null,
+    })),
+    http.get("/api/dnd5e/effects", () => json([effect])),
+    http.get("/api/dnd5e/effects/suggestions/:id", () => json([{ effect, matchedSources: [], snapshot: { saves: [] } }])),
+  );
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
+  socket().autoAck("encounter:leave", () => ({ success: true }));
+  socket().autoAck("encounter:request", () => ({ success: true }));
+  socket().autoAck("pc-sheet:watch", () => ({ success: true }));
+  renderWithProviders(<KeyboardShortcutsProvider>
+    <LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm={false} playerBoard={{ details }} />
+  </KeyboardShortcutsProvider>, {
+    user: testUser({ id: 2, isGm: false }), campaigns: [testCampaign({ id: 1 })], route: "/encounter-manager/1",
+  });
+  await screen.findByRole("button", { name: "My Sheet" });
+  return userEvent.setup();
+}
+
+test("holding a row selects it once, suppresses the following click and leaves ordinary taps usable", async () => {
+  const user = await board();
+  const target = screen.getByRole("heading", { name: "Archer" });
+  vi.useFakeTimers();
+  const down = () => fireEvent.pointerDown(target, { pointerType: "touch", button: 0, isPrimary: true });
+  down();
+  fireEvent.pointerCancel(target);
+  act(() => vi.advanceTimersByTime(600));
+  expect(select("Archer")).not.toBeChecked();
+  down();
+  act(() => vi.advanceTimersByTime(600));
+  fireEvent.pointerUp(target);
+  fireEvent.click(target, { detail: 1 });
+  vi.useRealTimers();
+  expect(select("Archer")).toBeChecked();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(target);
+  expect(screen.getByRole("dialog", { name: "Archer" })).toHaveTextContent("1 targets");
+  await user.keyboard("{Escape}");
+  expect(select("Archer")).toBeChecked();
+  await user.keyboard("{Escape}");
+  expect(select("Archer")).not.toBeChecked();
+});
+
+test("changing recipients preserves the actor, selection and focus without showing concealed stats or granting a mixed turn", async () => {
+  const user = await board();
+  expect(screen.getByText(/Next: Archer/)).toBeVisible();
+  expect(screen.getByText("You're next")).toBeVisible();
+  await user.click(select("Seren"));
+  await user.click(select("Archer"));
+  const launch = button("Conditions & effects");
+  await user.click(launch);
+  expect(screen.getByRole("dialog")).toHaveTextContent("2 targets");
+  await user.click(button("Remove Seren from targets"));
+  expect(screen.getByLabelText("Effect source")).toHaveDisplayValue("Seren");
+  expect(document.body).not.toHaveTextContent(/Secret|Archer [123]|93|105|26|27|⚠/);
+  await user.click(button("Prone"));
+  await waitFor(() => expect(launch).toHaveFocus());
+  expect(socket().emitsOf("encounter:request")).toMatchObject([[{
+    requestedEvents: [{ type: "effect", values: { source: 0, targets: [{ instanceId: 1 }] } }],
+  }]]);
+  expect(select("Seren")).toBeChecked();
+  expect(select("Archer")).toBeChecked();
+  await user.click(button(/Acting as/));
+  await user.click(button("Archer"));
+  expect(document.body).not.toHaveTextContent(/Secret|93|105|26|27/);
+  act(() => socket().serverEmit("encounter:operation", { encounterId: 7, operationId: "turn", version: 5,
+    createdAt: details.createdAt, appliedEvents: [{ type: "nextTurn", values: {} }] }));
+  await screen.findByText("Current turn: Archer");
+  expect(screen.queryByRole("button", { name: "End My Turn" })).toBeNull();
+});
+
+test("the picker drops stale private suggestions on a sheet signal and disconnect and rejects a revoked watch", async () => {
+  const user = await board();
+  await user.click(screen.getByRole("heading", { name: "Archer" }));
+  await user.click(button("Effects"));
+  await screen.findByText("Suggested");
+  const fresh = Promise.withResolvers<void>();
+  server.use(http.get("/api/dnd5e/effects/suggestions/:id", async () => {
+    await fresh.promise;
+    return json([{ effect, matchedSources: [], snapshot: { saves: [] } }]);
+  }));
+  act(() => socket().serverEmit("pc-sheet:changed", { reason: "sheet" }));
+  await waitFor(() => expect(screen.queryByText("Suggested")).toBeNull());
+  fresh.resolve();
+  await screen.findByText("Suggested");
+  act(() => socket().serverDisconnect());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  socket().autoAck("pc-sheet:watch", () => ({ success: false, unavailable: true, error: "Unavailable" }));
+  act(() => socket().serverConnect());
+  await screen.findByText("Library");
+  expect(screen.queryByText("Suggested")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Customize for Seren" })).toBeNull();
+});
+
+test("a failed personal save preserves the draft until the source loses control", async () => {
+  const path = "/api/dnd5e/effects/42/preferences/" + pc.templateId;
+  const user = await board();
+  server.use(http.get(path, () => json(null)), http.put(path, () => apiError(400, "Try again")));
+  await user.click(button("Conditions and effects for Archer"));
+  await user.click(button("Effects"));
+  await user.click(await screen.findByRole("button", { name: "Customize for Seren" }));
+  await user.selectOptions(screen.getByLabelText("Catalog effect"), "42");
+  await user.click(await screen.findByLabelText("Pin"));
+  await user.click(button("Save for character"));
+  await screen.findByText(/Try again/);
+  expect(screen.getByLabelText("Pin")).toBeChecked();
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [{ ...pc, controllerUserIds: [] }, archer] })));
+  act(() => socket().serverEmit("encounter:templateUpdated", { templateId: pc.templateId }));
+  await waitFor(() => expect(screen.queryByLabelText("Pin")).toBeNull());
+  expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent(/available source/);
+});

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { Button } from "src/components/Button/Button.js";
@@ -17,7 +17,14 @@ import { useItemViewer } from "src/pages/Compendium/hooks/useItemViewer.js";
 import { useMountedViewerScope } from "src/pages/Compendium/hooks/useMountedViewerScope.js";
 import { useEscapeWithin } from "src/pages/EncounterManager/hooks/useEscapeWithin.js";
 import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
-import { DnD5eEntityCard } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
+import { MobileActions, MobileCard } from "../Shared/MobileActions.js";
+import { useEffectPicker } from "../Shared/Effects/useEffectPicker.js";
+import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
+import { Pending } from "./Console/Pending.js";
+import { SaveGrid } from "./Console/SaveGrid.js";
+import { Activity, type Review } from "./Console/Activity.js";
+import { ReversalPanel } from "./Console/ReversalPanel.js";
+import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
 import { EncounterCampaignId } from "../Shared/DnD5eEntityRow/PartyMemberToggle.js";
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
@@ -31,43 +38,59 @@ const nameOf = (entity: DnD5eEntity) => entity.displayName ?? entity.name;
 
 function TurnStrip({ controller }: ViewProps) {
   const {
-    encounter, encounterEnded, hasDataError, isRunning, activeEntityName, headingRef, quickSheet, openQuickSheetPanel,
+    encounter, encounterEnded, hasDataError, isRunning, activeEntityName, headingRef, openQuickSheetPanel,
     isWritable, sourceCombatants, sourceScope, actingAs, sourceOptions, sourceKey, setSourceOverride,
+    canEndTurn, handleNextTurn, nextTurnDisabled, retryTurn, actionSource, saves, nextMembers, nextEntityName,
   } = controller;
-  const pc = openQuickSheetPanel?.entity
-    ?? quickSheet.openable.find(entity => entity.instanceId === quickSheet.defaultInstanceId)
-    ?? sourceCombatants.find(entity => entity.role === "pc");
+  const actor = openQuickSheetPanel?.entity ?? (actionSource.kind === "combatant"
+    ? sourceCombatants.find(member => member.instanceId === actionSource.instanceId) : undefined);
+  const next = nextMembers.some(controller.canControlEntity);
+  const check = saves.rows[0];
 
   return (
     <header className={styles.strip}>
-      {isRunning && encounter && (
-        <TurnDock
-          currentRound={encounter.currentRound}
-          activeEntityName={activeEntityName}
-          nextEntityName={controller.nextEntityName}
-          disabled
-          canMutate={false}
-          sourceSelector={!openQuickSheetPanel && isWritable && sourceCombatants.length > 1 ? {
-            scope: sourceScope,
-            label: actingAs ?? "Unattributed",
-            options: sourceOptions,
-            selectedKey: sourceKey,
-            onSelect: key => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
-          } : undefined}
-        />
-      )}
       <div className={styles.identity}>
         <h1 ref={headingRef} tabIndex={-1}>
           {encounter?.name
             || (encounterEnded ? "Encounter Deleted" : hasDataError ? "Error Loading Encounter" : "Loading Encounter...")}
         </h1>
-        {pc && (
+        {isRunning && actor && (
           <div className={styles.badge}>
-            <strong>{nameOf(pc)}</strong>
-            <span>HP {pc.currentHp}/{pc.maxHp} · AC {pc.ac}</span>
+            <strong>{nameOf(actor)}</strong>
+            {controller.hpDisplayForEntity(actor) === "exact" && (
+              <span>HP {actor.currentHp}/{actor.maxHp} · Temp {actor.tempHp} · AC {actor.ac}</span>
+            )}
+            {actor.isConcentrating && <span>Concentrating</span>}
           </div>
         )}
       </div>
+      {isRunning && encounter && (
+        <>
+          <TurnDock
+            currentRound={encounter.currentRound}
+            activeEntityName={activeEntityName}
+            nextEntityName={nextEntityName}
+            correction={next && <strong className={styles.next}>You&apos;re next</strong>}
+            disabled={nextTurnDisabled}
+            onNextTurn={canEndTurn ? handleNextTurn.request : undefined}
+            retry={retryTurn}
+            canMutate={false}
+            sourceSelector={!openQuickSheetPanel && isWritable && sourceCombatants.length > 1 ? {
+              scope: sourceScope,
+              label: actingAs ?? "Unattributed",
+              options: sourceOptions,
+              selectedKey: sourceKey,
+              onSelect: key => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
+            } : undefined}
+          />
+          {check ? (
+            <details className={styles.pending} key={check.identity}>
+              <summary>{saves.rows.length} pending · {check.prompt.save.ability.toUpperCase()} DC {check.prompt.save.dc ?? "manual"}</summary>
+              <Pending controller={controller} />
+            </details>
+          ) : <TurnReminders controller={controller} />}
+        </>
+      )}
     </header>
   );
 }
@@ -78,6 +101,8 @@ function MobileBoard({ controller }: ViewProps) {
     visibleEntities, graveEntities, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions, actionSource,
     selectedEntityId, effectiveIsPinned, handleSelectEntity, handleTogglePin,
   } = controller;
+  // While the sheet owns Escape the board keeps its selection without registering shortcuts.
+  const board = useEffectPicker({ ...controller, hideHpActions: hideHpActions || controller.quickSheetShown || !sheetRoute.boardActive });
   const rows = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const [detailId, setDetailId] = useState<number>();
@@ -93,13 +118,17 @@ function MobileBoard({ controller }: ViewProps) {
   const inspect = (id: number) => {
     trigger.current = rows.current?.querySelector(`[data-entity-instance-id="${id}"]`) ?? null;
     handleSelectEntity(id);
-    setDetailId(id);
+    if (board.targets?.members.some(m => m.instanceId === id)) {
+      trigger.current?.focus();
+      board.open(id);
+    } else setDetailId(id);
   };
   const selection = { selectedEntityId, isPinned: effectiveIsPinned, onTogglePin: handleTogglePin, onSelectEntity: inspect };
 
   return (
-    <div ref={rows} className={styles.rows}>
+    <MobileActions controller={controller} board={board} rows={rows}>
       <DnD5eEntityList
+        targets={board.targets}
         entities={visibleEntities}
         initiativeOrder={encounter.initiativeOrder}
         currentTurn={controller.activeTurnIndex}
@@ -131,31 +160,49 @@ function MobileBoard({ controller }: ViewProps) {
           returnFocusRef={trigger}
           onClose={() => setDetailId(undefined)}
         >
-          <DnD5eEntityCard entity={{ ...detail, name: nameOf(detail) }} redactedName={hpDisplayForEntity(detail) !== "exact" ? nameOf(detail) : undefined} />
+          <MobileCard controller={controller} member={detail} />
         </Dialog>
       )}
-    </div>
+    </MobileActions>
   );
 }
 
+type SheetPlace = { instanceId: number; tab: PcSheetTab; scroll: number };
+
 type SheetProps = ViewProps & {
+  place: RefObject<SheetPlace | undefined>;
   viewer: ItemViewer;
   panel: NonNullable<LiveEncounterController["openQuickSheetPanel"]>;
   wasOpen: RefObject<boolean>;
 };
 
-function CombatSheet({ controller, viewer, wasOpen, panel: { entity, openable } }: SheetProps) {
+function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, openable } }: SheetProps) {
   const { campaignId, encounterId, sheetRoute } = controller;
   const root = useRef<HTMLElement>(null);
   const select = useRef<HTMLSelectElement>(null);
-  const [tab, setTab] = useState<PcSheetTab>("play");
+  const [tab, setTab] = useState<PcSheetTab>(() => place.current?.instanceId === entity.instanceId ? place.current.tab : "play");
   const [focus, setFocus] = useState<PcSheetFocus>();
   const scope = useMountedViewerScope(viewer);
   const catalog = useCompendiumPcCatalog(scope);
   const binding = useQuickSheetBinding({
     userId: viewer.userId, isGm: false, campaignId, templateId: entity.templateId, boardEncounterId: encounterId,
   });
-  useEscapeWithin(root, sheetRoute.close);
+  const close = sheetRoute.close;
+  useEscapeWithin(root, close);
+  useEffect(() => {
+    if (binding.status === "unavailable") {
+      place.current = undefined;
+      close();
+    }
+  }, [binding.status, place, close]);
+  // Keep navigation only. Closing still releases the private reader and watch.
+  useLayoutEffect(() => {
+    const node = root.current;
+    if (!node || binding.status !== "ready") return;
+    const saved = place.current;
+    if (saved?.instanceId === entity.instanceId && saved.tab === tab) node.scrollTop = saved.scroll;
+    return () => { place.current = { instanceId: entity.instanceId, tab, scroll: node.scrollTop }; };
+  }, [binding.status, entity.instanceId, tab, place]);
   useEffect(() => {
     // Back from Compendium mounts this sheet before the shell clears the page's inert state.
     if (!wasOpen.current) queueMicrotask(() => root.current?.focus());
@@ -227,12 +274,35 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
     ? openQuickSheetPanel : undefined;
   // Read by a mounting sheet before this effect runs: true means it replaces an open one.
   const sheetWasOpen = useRef(false);
-  useEffect(() => { sheetWasOpen.current = !!panel; });
+  const place = useRef<SheetPlace | undefined>(undefined);
+  useEffect(() => {
+    if (!controller.isBootstrapping && !quickSheet.openable.some(pc => pc.instanceId === place.current?.instanceId)) {
+      place.current = undefined;
+    }
+  }, [controller.isBootstrapping, quickSheet.openable]);
+  const [activity, setActivity] = useState(false);
+  const showActivity = !encounterEnded && !controller.isBootstrapping && !controller.hasDataError &&
+    (controller.phase === "ended" || (controller.isRunning && !isHistory));
+  if (activity && (!showActivity || !sheetRoute.boardActive)) setActivity(false);
+  const review = controller.handleNextTurn.review ?? controller.saves.review;
+  useEffect(() => {
+    // An open save dialog can still have the board inert when revocation
+    // unmounts both it and the sheet. Restore focus once its trap is gone.
+    if (sheetWasOpen.current && !panel && sheetRoute.boardActive && !quickSheet.openable.length) {
+      queueMicrotask(() => {
+        if (document.activeElement === document.body) controller.headingRef.current?.focus();
+      });
+    }
+    sheetWasOpen.current = !!panel;
+  });
 
   return (
     <EncounterCampaignId.Provider value={campaignId}>
       <div className={styles.workspace}>
         <TurnStrip controller={controller} />
+        {review && <SaveGrid {...review} />}
+        {activity && showActivity && currentUser && <MobileActivity controller={controller}
+          userId={currentUser.id} close={() => setActivity(false)} />}
         {lifecycleError && <p role="alert">Connection error: {lifecycleError}</p>}
         {commandError && <p role="alert">Action failed: {commandError}</p>}
         {encounterEnded && <p role="status">This encounter was deleted.</p>}
@@ -244,21 +314,23 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
         )}
         <p role="status" aria-live="polite" className="visually-hidden">{deathAnnouncement}</p>
         <div ref={setBoardAreaElement} className={styles.board} hidden={!!panel}>
-          <MobileBoard controller={controller} />
+          <MobileBoard key={controller.isWritable && controller.hideHpActions && !controller.isBootstrapping ? "observer" : "participant"}
+            controller={controller} />
         </div>
-        {panel && viewer && <CombatSheet key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} wasOpen={sheetWasOpen} />}
-        {(quickSheet.openable.length > 0 || panel) && (
+        {panel && viewer && <CombatSheet place={place} key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} wasOpen={sheetWasOpen} />}
+        {(showActivity || quickSheet.openable.length > 0 || panel) && (
           <nav className={styles.navigation} aria-label="Encounter views">
             <button type="button" aria-pressed={!panel} onClick={() => { if (panel) sheetRoute.close(); }}>Board</button>
-            <button
+            {(quickSheet.openable.length > 0 || panel) && <button
               type="button"
               ref={mySheetRef}
               aria-pressed={!!panel}
               aria-keyshortcuts="q"
-              onClick={event => { if (!panel) openQuickSheet(quickSheet.defaultInstanceId, event.currentTarget); }}
+              onClick={event => { if (!panel) openQuickSheet(place.current?.instanceId ?? quickSheet.defaultInstanceId, event.currentTarget); }}
             >
               My Sheet
-            </button>
+            </button>}
+            {showActivity && <button type="button" aria-haspopup="dialog" onClick={() => setActivity(true)}>Activity</button>}
           </nav>
         )}
         {canViewStats && statsEncounterId === encounterId && (
@@ -267,4 +339,25 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
       </div>
     </EncounterCampaignId.Provider>
   );
+}
+
+function MobileActivity({ controller, userId, close }: ViewProps & { userId: number; close: () => void }) {
+  const { encounterId, campaignId, encounter, actions, isWritable, isRunning } = controller;
+  const history = useHistory({ userId, campaignId, encounterId });
+  const { first, busy, refreshing, failed, hasOlder, loadOlder, retry, refresh } = history;
+  const [review, setReview] = useState<Review>();
+  const entries = refreshing ? undefined : history.entries;
+  const version = encounter?.version;
+  const writable = isWritable && isRunning && first?.phase === "running" && first.version === version;
+  return <Dialog isOpen title="Activity" className={styles.drawer} onClose={close}>
+    {failed ? <p>Activity unavailable. <Button onClick={retry}>Retry</Button></p>
+      : !entries ? <p role="status">Loading activity…</p> : <>
+        <Activity entries={entries} isGm={false} busy={busy} review={writable ? setReview : undefined} />
+        {hasOlder && <Button disabled={busy} onClick={loadOlder}>Load older</Button>}
+      </>}
+    {review && actions && version !== undefined && <ReversalPanel review={review}
+      entries={writable && entries ? entries : []} encounterId={encounterId} runId={first?.runId ?? null}
+      version={version} busy={busy} refresh={refresh} confirm={preview => actions.history.confirm(preview)}
+      close={() => setReview(undefined)} />}
+  </Dialog>;
 }

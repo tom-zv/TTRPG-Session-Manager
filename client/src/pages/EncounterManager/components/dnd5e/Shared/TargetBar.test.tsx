@@ -404,3 +404,21 @@ test("a refused inline temp expression survives for versioned review", async () 
   expect(amount()).toHaveValue("9/2");
   expect(request()).toMatchObject({ baseVersion: 0, requestedEvents: [{ type: "setTempHp", values: { tempHp: 4 } }] });
 });
+
+test("ending combat closes Add Entity and disarms its shortcut until reset", async () => {
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [scout, seren] })));
+  const user = await board();
+  const picker = () => screen.queryByRole("dialog", { name: "Add Entity to Encounter" });
+  await user.keyboard("a");
+  expect(picker()).toBeVisible();
+  deliver(1, { type: "endCombat", values: {} });
+  await screen.findByText(/Combat has ended/);
+  expect(picker()).toBeNull();
+  await user.keyboard("a");
+  expect(picker()).toBeNull();
+  deliver(2, { type: "resetEncounter", values: {} });
+  await screen.findByRole("button", { name: /Start Combat/i });
+  expect(picker()).toBeNull();
+  await user.keyboard("a");
+  expect(picker()).toBeVisible();
+});
