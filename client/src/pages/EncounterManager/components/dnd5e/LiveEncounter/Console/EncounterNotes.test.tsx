@@ -101,7 +101,7 @@ test("saving a restored draft without typing retires it through reread and reloa
   expect(await screen.findByRole("textbox")).toHaveValue("Later edit");
 });
 
-test.each([false, true])("a save across a tab remount retires only the submitted draft (edited again: %s)", async edited => {
+async function remountDuringSave() {
   const user = userEvent.setup();
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -124,18 +124,26 @@ test.each([false, true])("a save across a tab remount retires only the submitted
   view.rerender(editor);
   const field = await screen.findByRole("textbox");
   expect(field).toHaveValue("Ambush");
-  if (edited) await user.type(field, " tonight");
-  release.resolve();
-  if (edited) {
-    await button("Replace saved notes");
-    expect(field).toHaveValue("Ambush tonight");
-    view.unmount();
-    renderWithProviders(editor);
-    expect(await screen.findByRole("textbox")).toHaveValue("Ambush tonight");
-    await user.click(await button("Discard draft"));
-  } else {
-    await waitFor(() => expect(screen.queryByText("Discard draft")).toBeNull());
-    expect(screen.queryByRole("alert")).toBeNull();
-  }
+  return { user, view, field, release: release.resolve };
+}
+
+test("a pending save clears the unchanged draft in a remounted tab", async () => {
+  const { release, field } = await remountDuringSave();
+  release();
+  await waitFor(() => expect(screen.queryByText("Discard draft")).toBeNull());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(field).toHaveValue("Ambush");
+});
+
+test("a newer edit in a remounted tab survives the pending save and reload", async () => {
+  const { user, view, field, release } = await remountDuringSave();
+  await user.type(field, " tonight");
+  release();
+  await button("Replace saved notes");
+  expect(field).toHaveValue("Ambush tonight");
+  view.unmount();
+  renderWithProviders(<EncounterNotes {...scope} />);
+  expect(await screen.findByRole("textbox")).toHaveValue("Ambush tonight");
+  await user.click(await button("Discard draft"));
   expect(screen.getByRole("textbox")).toHaveValue("Ambush");
 });
