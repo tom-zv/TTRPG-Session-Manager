@@ -1,3 +1,4 @@
+import { PlayerPreferences } from "./PlayerPreferences.js";
 import type React from "react";
 import { useState } from "react";
 import { GiWarlockEye } from "react-icons/gi";
@@ -131,6 +132,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                 My sheet
               </button>
             )}
+            {isPlayerBoard && <PlayerPreferences controller={controller} />}
             {(!gmBoard || !isRunning) && statsButton}
             {gmBoard && currentUser && encounter && actions && (
               <EncounterSettingsPanel key={`settings/${currentUser.id}/${campaignId}/${encounterId}`}

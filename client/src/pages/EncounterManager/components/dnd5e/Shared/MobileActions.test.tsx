@@ -50,6 +50,7 @@ async function board() {
     },
   });
   server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, archer] })),
     http.get("/api/dnd5e/entities/mine", () => json({ entities: [pc] })),
     http.get("/api/dnd5e/encounters/7/history", () => json({

@@ -1,3 +1,4 @@
+import { PlayerPreferences } from "./PlayerPreferences.js";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -338,6 +339,7 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
               My Sheet
             </button>}
             {showActivity && <button type="button" aria-haspopup="dialog" onClick={() => setActivity(true)}>Activity</button>}
+            <PlayerPreferences controller={controller} />
           </nav>
         )}
         {canViewStats && statsEncounterId === encounterId && (

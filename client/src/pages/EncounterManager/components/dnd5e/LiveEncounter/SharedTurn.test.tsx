@@ -56,6 +56,7 @@ function board(snapshot = fight(), isGm = true, width = 1440) {
   installLayoutApis();
   installMatchMedia(width);
   server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, seren] })),
     http.get("/api/dnd5e/encounters/7/history", () => json({

@@ -47,6 +47,7 @@ async function openBoard(boundary: "start" | "end" | "none", gm = true, duplicat
     abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 8, cha: 10 },
   }));
   server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities })),
     http.get("/api/dnd5e/encounters/7/history", () => json({

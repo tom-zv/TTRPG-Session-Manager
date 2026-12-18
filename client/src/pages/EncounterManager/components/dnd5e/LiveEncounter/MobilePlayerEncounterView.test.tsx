@@ -53,6 +53,7 @@ beforeEach(() => {
   installLayoutApis();
   installMatchMedia(390, { pointer: "coarse" });
   server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.get(`/api/dnd5e/encounters/${encounter.id}/history`, () => json({
       encounterId: encounter.id, version: 41, phase: "running", runId: null, entries: [], nextCursor: null,
     })),
@@ -579,4 +580,90 @@ test("changing the concentration rule retires a failure before a phone player ca
   expect(socket().emitsOf("encounter:request")).toMatchObject([[{
     baseVersion: 42, requestedEvents: [{ type: "effect", values: { resolutions: [{ outcome: "failure" }] } }],
   }]]);
+});
+
+test.each(["resetEncounter", "endCombat"])("personal alerts follow the current route and control until %s", async type => {
+  const release = vi.fn(async () => {});
+  const request = vi.fn(async () => ({ release }));
+  const vibrate = vi.fn();
+  const user = userEvent.setup();
+  vi.stubGlobal("navigator", { ...navigator, wakeLock: { request }, vibrate });
+  try {
+    const writes: unknown[] = [];
+    let feedback = {};
+    server.use(http.patch("/api/users/me/preferences", async ({ request }) => {
+      const patch = await request.json() as { feedback: object };
+      writes.push(patch);
+      feedback = { ...feedback, ...patch.feedback };
+      return json({ preferences: { feedback } });
+    }));
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: "Alerts" }));
+    const buzz = screen.getByLabelText(/Vibrate/);
+    const wake = screen.getByLabelText(/Keep screen awake/);
+    await waitFor(() => expect(buzz).toBeEnabled());
+    expect(screen.getAllByRole("checkbox", { checked: false })).toHaveLength(3);
+    expect(request).not.toHaveBeenCalled();
+    await user.click(buzz);
+    await waitFor(() => expect(buzz).toBeChecked());
+    await user.click(wake);
+    await waitFor(() => expect(request).toHaveBeenCalledWith("screen"));
+    expect(writes).toEqual([{ feedback: { vibration: true } }, { feedback: { keepAwake: true } }]);
+    await user.keyboard("{Escape}");
+    const operate = (version: number, event: string) => act(() => socket().serverEmit("encounter:operation", {
+      encounterId: encounter.id, operationId: String(version), version, createdAt: encounter.createdAt,
+      appliedEvents: [{ type: event, values: {} }],
+    }));
+    operate(42, "nextTurn");
+    await waitFor(() => expect(vibrate).toHaveBeenCalledWith(100));
+    await user.click(await sheetButton());
+    await user.click(screen.getByRole("button", { name: "Activity" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    await go("/compendium");
+    await waitFor(() => expect(release).toHaveBeenCalledTimes(1));
+    await go(-1);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    const grant = (controllerUserIds: number[], controllerRevision: number) => {
+      server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [
+        { ...pc, controllerUserIds, controllerRevision }, goblin, hidden,
+      ] })));
+      act(() => socket().serverEmit("encounter:templateUpdated", { templateId: pc.templateId }));
+    };
+    grant([], 1);
+    await waitFor(() => expect(release).toHaveBeenCalledTimes(2));
+    grant([player.id], 2);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...fight(), version: 42, currentTurn: 0 } }));
+    act(() => socket().serverDisconnect());
+    await waitFor(() => expect(release).toHaveBeenCalledTimes(3));
+    act(() => socket().serverConnect());
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+    operate(43, type);
+    await waitFor(() => expect(release).toHaveBeenCalledTimes(4));
+    expect(vibrate.mock.calls.filter(([ms]) => ms > 0)).toEqual([[100]]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("changing sessions during an alert save discards the old account's answer", async () => {
+  const user = userEvent.setup();
+  const pending = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  server.use(http.patch("/api/users/me/preferences", async () => {
+    started.resolve();
+    await pending.promise;
+    return json({ preferences: { feedback: { vibration: true } } });
+  }));
+  renderPlayer();
+  await user.click(await screen.findByRole("button", { name: "Alerts" }));
+  const buzz = screen.getByLabelText(/Vibrate/);
+  await waitFor(() => expect(buzz).toBeEnabled());
+  await user.click(buzz);
+  await started.promise;
+  localStorage.setItem("sessionToken", "another-session");
+  pending.resolve();
+  await screen.findByText(/Could not save/);
+  expect(buzz).not.toBeChecked();
 });

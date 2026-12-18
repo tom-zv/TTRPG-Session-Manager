@@ -83,6 +83,7 @@ beforeEach(() => {
   currentRequests = [];
   states = { [ambush.id]: fight(ambush.id), [bridge.id]: fight(bridge.id), [wreck.id]: fight(wreck.id) };
   server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.get("/api/campaigns", () => json({ campaigns: [ashes, brine] })),
     http.get("/api/campaigns/joinable", () => json({ campaigns: [] })),
     http.get("/api/campaigns/:id/current-encounter", ({ params }) => {
