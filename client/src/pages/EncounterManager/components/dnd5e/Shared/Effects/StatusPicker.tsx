@@ -12,17 +12,10 @@ import { EffectIcon } from "src/pages/Compendium/components/effects/EffectEditor
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { StatusBadges, titleCase } from "./StatusBadges.js";
-import { memberLabel, usePickerLibrary, type EffectPick, type useEffectPicker } from "./useEffectPicker.js";
+import { memberLabel, warnings, usePickerLibrary, type EffectPick, type useEffectPicker } from "./useEffectPicker.js";
 import styles from "./StatusPicker.module.css";
 
 type Props = { board: ReturnType<typeof useEffectPicker>; targets: CombatTargets };
-
-function warnings(members: DnD5eEntity[], conditions: string[], gm: boolean) {
-  if (!gm) return [];
-  return members.flatMap(member => (member.conditionImmunities ?? [])
-    .filter(rule => conditions.includes(rule.conditionName.toLowerCase()))
-    .map(rule => [memberLabel(member, gm), rule.conditionName, rule.conditionNote].filter(Boolean).join(" · ")));
-}
 
 export function StatusPicker({ board, targets }: Props) {
   const { editor, setEditor, viewer, actors } = board;
@@ -230,6 +223,9 @@ function Review({ board, targets, pick, choose, actor, recipients, disabled, wri
       }) })} /></label>)}
     <details><summary>Adjust tracking for this use</summary>
       <TrackingFields base={base} rules={{ ...overrides, reference: overrides.reference ?? undefined }} change={change} />
+      {base.reference && <label><input type="checkbox" checked={overrides.reference === null}
+        onChange={e => choose({ ...pick, overrides: { ...overrides, reference: e.target.checked ? null : undefined } })} />
+        Clear reference</label>}
     </details>
     {needsChoice && <div className={styles.line}>
       {actor && <button type="button" aria-pressed={concentration === "replace"}

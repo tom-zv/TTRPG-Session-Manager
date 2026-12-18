@@ -6,7 +6,7 @@ import { linked, recipientEffect } from "shared/domain/encounters/dnd5e/combat/a
 import type { ApplicationSource, EffectApplication, EffectRecipient } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { Button } from "src/components/Button/Button.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
-import { memberLabel, type Board } from "./useEffectPicker.js";
+import { memberLabel, warnings, type Board } from "./useEffectPicker.js";
 import styles from "./StatusDetails.module.css";
 
 function frozenRules(snapshot: EffectSnapshot): EffectPreset {
@@ -41,7 +41,13 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
   const current = recipient ? recipientEffect(app, recipient) : app.snapshot;
   const base = frozenRules(current);
   const draft = preview(current, patch);
-  const effective = recipient || !draft ? [draft] : app.recipients.map(r => preview(draft, r.overrides));
+  const affected = recipient ? [recipient] : app.recipients;
+  const effective = affected.map(r => recipient || !draft ? draft : preview(draft, r.overrides));
+  const warning = patch.conditions || patch.suppress ? effective.flatMap((rule, index) => {
+    const target = members.find(m => m.instanceId === affected[index].instanceId);
+    return target && rule ? warnings([target], rule.conditions.filter(c => !rule.suppress.includes(c.name))
+      .map(c => c.name), board.viewer.isGm) : [];
+  }) : [];
   const concentrating = effective.some(r => r?.concentration);
   const conflict = typeof source === "number" && (board.effects?.manualConcentration.includes(source)
     || board.effects?.applications.some(other => other.id !== app.id && other.source === source
@@ -51,11 +57,11 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     || effective.some(r => r && (r.saves.some(save => save.anchor === "source")
       || (r.duration.kind !== "manual" && r.duration.anchor === "source"))));
   const invalidAnchor = effectAnchors(patch).some(id => !members.some(m => m.instanceId === id));
-  const invalidDC = patch.saves?.some(s => s.dc.kind !== "fixed" && s.dc.kind !== "manual");
+  const invalidDC = patch.saves?.some(s => s.dc.kind !== "fixed" && (typeof source === "number" || s.dc.kind !== "manual"));
   const conditions = patch.conditions ?? current.conditions;
   const suppressed = patch.suppress ?? current.suppress;
   const error = conditions.some(c => c.name === "exhaustion") ? "Use the Exhaustion control separately."
-    : invalidDC ? "Use a fixed or manual DC for a live edit."
+    : invalidDC ? "Enter a fixed DC for the edited save."
     : invalidAnchor ? "Choose an available combatant for each turn."
     : effective.some(r => !r) ? "Check tracking fields, dependencies and suppressed conditions on each target."
     : timed ? "Choose a combatant source or change all source turns, including target overrides."
@@ -108,6 +114,7 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
       <Button size="sm" aria-pressed={choice === "without"} onClick={() => setChoice("without")}>
         Drop concentration for all targets</Button>
     </div>}
+    {warning.length > 0 && <p role="alert">Possible immunity · {warning.join(", ")}</p>}
     {error && <p role="alert">{error}</p>}
     <div className={styles.line}>
       <Button size="sm" variant="primary" disabled={!!error || (source === app.source && !choice

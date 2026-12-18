@@ -34,6 +34,13 @@ export const EffectBoard = createContext<Board | null>(null);
 export const memberLabel = (member: DnD5eEntity, gm: boolean) =>
   (gm && member.privateLabel) || member.displayName || member.name;
 
+export function warnings(members: DnD5eEntity[], conditions: string[], gm: boolean) {
+  if (!gm) return [];
+  return members.flatMap(member => (member.conditionImmunities ?? [])
+    .filter(rule => conditions.includes(rule.conditionName.toLowerCase()))
+    .map(rule => [memberLabel(member, gm), rule.conditionName, rule.conditionNote].filter(Boolean).join(" · ")));
+}
+
 // Keep the editor beside the board draft during transient roster/template reloads.
 export function useEffectPicker(controller: LiveEncounterController) {
   const { isPlayerBoard, isGm, campaignId, currentUser, encounterId, encounter, actions, actionSource,

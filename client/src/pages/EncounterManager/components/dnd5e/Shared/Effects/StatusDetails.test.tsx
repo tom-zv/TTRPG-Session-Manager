@@ -224,3 +224,41 @@ test("replacing manual concentration needs an explicit choice on the captured so
     type: "edit", applicationId: 1, revision: 1, overrides: { concentration: true }, concentration: "replace",
   } }] });
 });
+
+test("after reload a suppressed namesake stays editable without presenting an active condition", async () => {
+  const snapshot = fight();
+  apply(snapshot, { ...flash, preset: { ...flash.preset, name: "Blinded" } });
+  apply(snapshot, { type: "suppress", applicationId: 1, recipientId: 2, revision: 1, condition: "blinded" });
+  const { user } = await board(snapshot);
+  await user.click(button(/^Lookout 7 ·/));
+  await user.click(button("Inspect Lookout 7 · Blinded (suppressed)"));
+  expect(screen.queryByText(/Cannot see/)).toBeNull();
+  await user.click(button("Edit target"));
+  await user.click(button(/Restore suppressed conditions/));
+  await user.click(button("Save tracking"));
+  expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ values: {
+    type: "recipient", applicationId: 1, revision: 2, recipientId: 2, overrides: { suppress: [] },
+  } }] });
+});
+
+test("editing a frozen actor save never substitutes an unverified fallback DC", async () => {
+  const snapshot = fight();
+  apply(snapshot, { ...flash, preset: { ...flash.preset, saves: [save] } });
+  const { user } = await board(snapshot);
+  await user.click(button(/^Lookout 7 ·/));
+  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button("Edit target"));
+  await user.click(screen.getByLabelText(/Override saves/));
+  expect(screen.getByLabelText("DC")).toHaveValue(15);
+  await user.selectOptions(screen.getByLabelText("DC from"), "sourceDC");
+  await user.type(screen.getByLabelText("Fallback DC"), "12");
+  expect(button("Save tracking")).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText("DC from"), "fixed");
+  await user.clear(screen.getByLabelText("DC"));
+  await user.type(screen.getByLabelText("DC"), "17");
+  await user.click(button("Save tracking"));
+  expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ values: {
+    type: "recipient", applicationId: 1, revision: 1, recipientId: 2,
+    overrides: { saves: [{ ...save, dc: { kind: "fixed", value: 17 } }] },
+  } }] });
+});

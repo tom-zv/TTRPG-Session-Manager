@@ -7,7 +7,7 @@ import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { EffectIcon } from "src/pages/Compendium/components/effects/EffectEditor.js";
-import { StatusDetails } from "./StatusDetails.js";
+import { references, StatusDetails } from "./StatusDetails.js";
 import details from "./StatusDetails.module.css";
 import { memberLabel, EffectBoard, type useEffectPicker } from "./useEffectPicker.js";
 import styles from "./StatusPicker.module.css";
@@ -39,13 +39,19 @@ export function statusEntries(member: DnD5eEntity, board: ReturnType<typeof useE
     const entry = entries.get(code);
     if (entry) entry.count = causes.length;
   }
-  for (const { snapshot, remaining } of projection?.effects ?? []) {
+  for (const { snapshot, recipientId, remaining } of projection?.effects ?? []) {
     const detail = [snapshot.variant?.name, remaining !== null && `${remaining} remaining`,
       ...snapshot.reminders?.map(r => r.text) ?? [], snapshot.reference].filter(Boolean).join(" · ");
     const code = snapshot.name.toLowerCase();
-    if (snapshot.conditions.some(c => c.name === code) && entries.has(code)) {
+    const active = projection?.badges.get(code)?.some(c => c !== "fall" && "recipientId" in c && c.recipientId === recipientId);
+    if (snapshot.suppress.some(name => name === code) && !active) {
+      add(snapshot.name + " (suppressed)", detail, undefined, snapshot.glyph, snapshot.tint);
+    } else if (active && entries.has(code)) {
       if (detail) entries.get(code)!.details.push(detail);
     } else add(snapshot.name, detail, undefined, snapshot.glyph, snapshot.tint);
+  }
+  if (!entries.size && board?.viewer.isGm && effects?.applications.some(app => references(app, member.instanceId))) {
+    add("Linked effects", "Review sources and turns before removing this combatant");
   }
   return [...entries.values()];
 }
@@ -65,7 +71,8 @@ export function StatusBadges({ member, className, manage }: {
   const first = entries[0];
   return <div className={className}>
     {manage ? <button type="button" ref={trigger} className="btn btn-sm btn-secondary"
-      onClick={() => setOpened(member.instanceId)}>{manage}</button> : first && <button type="button" ref={trigger} className={styles.badges} aria-label={`Inspect ${name} · ${summary}`}
+      onClick={() => setOpened(member.instanceId)}>{manage}</button> : first &&
+    <button type="button" ref={trigger} className={styles.badges} aria-label={`Inspect ${name} · ${summary}`}
       title={entries.map(e => [e.name, isStandardCondition(e.code) && CONDITION_REMINDERS[e.code], ...e.details].filter(Boolean).join(" · ")).join("\n")}
       onClick={() => setOpened(member.instanceId)}>
       {isStandardCondition(first.code) ? <ConditionIcon code={first.code} decorative />
@@ -79,7 +86,6 @@ export function StatusBadges({ member, className, manage }: {
       <div className={styles.details}>{entries.map(entry => <section key={entry.code ?? "effect:" + entry.name}>
         <strong>{entry.name}{entry.count > 1 && " ×" + entry.count}</strong>
         {isStandardCondition(entry.code) && <p><ConditionIcon code={entry.code} size={40} decorative /> {CONDITION_REMINDERS[entry.code]}</p>}
-        {!board && entry.details.map((detail, index) => <p key={index}>{detail}</p>)}
       </section>)}
       {board && <StatusDetails key={board.targets?.scope} board={board} member={member} close={close} />}
       </div>

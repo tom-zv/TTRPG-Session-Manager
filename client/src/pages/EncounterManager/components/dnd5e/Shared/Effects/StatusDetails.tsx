@@ -81,7 +81,7 @@ function Rules({ board, snapshot, remaining }: { board: Board; snapshot: EffectS
   </>;
 }
 
-function references(app: EffectApplication, id: number) {
+export function references(app: EffectApplication, id: number) {
   return app.source === id || effectAnchors(app.snapshot).includes(id)
     || app.recipients.some(r => effectAnchors(r.overrides).includes(id));
 }
@@ -144,9 +144,12 @@ function Application({ board, app, instanceId, send }: {
 export function StatusDetails({ board, member, close }: DetailsProps) {
   const { effects, viewer, targets } = board;
   const { instanceId } = member;
-  const [version] = useState(targets?.version);
+  // A correction can restore an old application revision. Keep the matching board version too.
+  const [{ version, revisions }] = useState(() => ({
+    version: targets?.version, revisions: new Map(effects?.applications.map(app => [app.id, app.revision])),
+  }));
   const [status, setStatus] = useState<"ready" | "sending" | "failed">("ready");
-  const stale = version !== targets?.version;
+  const stale = version !== targets?.version || effects?.applications.some(app => revisions.get(app.id) !== app.revision);
   const writable = targets?.actions && targets.phase !== "ended" && targets.members.some(m => m.instanceId === instanceId);
   const send: Send | undefined = writable ? async command => {
     if (version === undefined || stale || status !== "ready" || !targets.actions) return;
