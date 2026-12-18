@@ -34,6 +34,16 @@ function track(name: string, duration: EffectDuration, text: string, ...names: E
   return { name, rules: { duration, ...remind(text), conditions: names.map(name => ({ name })) } };
 }
 
+function swallow(monster: string, damage: string, threshold: number, dc: number, distance: number, escape: number) {
+  const victims = monster === "Behir" ? "the one victim" : "all swallowed creatures";
+  return track("Swallowed", manual,
+    "End grapple. Total cover from outside. " + damage +
+    ` If one creature inside deals ${threshold}+ damage in one turn, at turn end the ${monster} rolls CON DC ${dc}.` +
+    ` On failure expel ${victims} prone within ${distance} feet.` +
+    ` On monster death remove restraint. Spend ${escape} feet to exit prone.`,
+    ...(monster === "Kraken" ? [] : ["blinded" as const]), "restrained");
+}
+
 function retry(result: Track, ability: EffectSave["ability"], value: number, staged = false): Track {
   result.rules.saves = [{ ability, dc: { kind: "fixed", value }, anchor: "target", boundary: "end",
     onSuccess: "endRecipient", onFailure: staged ? "manual" : "continue" }];
@@ -1012,7 +1022,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|behir/action/lightning%20breath%20%7B%40recharge%205%7D", label: "Behir — Lightning Breath", excluded: instant },
   { id: "2024|xmm|monster|behir/action/multiattack", label: "Behir — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|behir/bonus/swallow", label: "Behir — Swallow", save: "DEX DC 18", tracks: [
-    track("Swallowed", manual, "End grapple. Check cover, internal damage and escape or regurgitation each turn. On death remove restraint and check exit.", "blinded", "restrained"),
+    swallow("Behir", "21 acid at each Behir turn start.", 30, 14, 10, 15),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|beholder", label: "Beholder", excluded: owner },
@@ -2025,7 +2035,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Grapple", manual, "Escape DC 11. Clear on release. Check size and occupied limbs.", "grappled"),
   ] },
   { id: "2024|xmm|monster|giant%20frog/action/swallow", label: "Giant Frog — Swallow", tracks: [
-    track("Swallowed", sourceEnd, "End grapple. Resolve acid and disgorge survivor prone at expiry. Block Bite while occupied. On death remove restraint and check exit.", "blinded", "restrained"),
+    track("Swallowed", sourceEnd, "End grapple. Total cover from outside. Block Bite while occupied. At expiry deal 5 acid and disgorge the survivor prone. On frog death remove restraint. Spend 5 feet to exit prone.", "blinded", "restrained"),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|giant%20frog/trait/amphibious", label: "Giant Frog — Amphibious", excluded: passive },
@@ -2091,7 +2101,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Grapple", manual, "Escape DC 12. Clear on release. Check size and occupied limbs.", "grappled"),
   ] },
   { id: "2024|xmm|monster|giant%20toad/action/swallow", label: "Giant Toad — Swallow", tracks: [
-    track("Swallowed", manual, "End grapple. Check cover, internal damage and escape or regurgitation each turn. On death remove restraint and check exit.", "blinded", "restrained"),
+    track("Swallowed", manual, "End grapple. Total cover from outside. Deal 10 acid at the end of each toad turn. Block Bite while occupied. On toad death remove restraint. Spend 5 feet to exit prone.", "blinded", "restrained"),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|giant%20toad/trait/amphibious", label: "Giant Toad — Amphibious", excluded: passive },
@@ -2588,7 +2598,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|kraken/action/lightning%20strike", label: "Kraken — Lightning Strike", excluded: instant },
   { id: "2024|xmm|monster|kraken/action/multiattack", label: "Kraken — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|kraken/action/swallow", label: "Kraken — Swallow", save: "DEX DC 25", tracks: [
-    track("Swallowed", manual, "End grapple. Check cover, internal damage and escape or regurgitation each turn. On death remove restraint and check exit.", "restrained"),
+    swallow("Kraken", "Large or smaller only. 24 acid at each victim’s turn start.", 50, 25, 10, 15),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|kraken/action/tentacle", label: "Kraken — Tentacle", tracks: [
@@ -3251,7 +3261,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|purple%20worm/action/multiattack", label: "Purple Worm — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|purple%20worm/action/tail%20stinger", label: "Purple Worm — Tail Stinger", excluded: instant },
   { id: "2024|xmm|monster|purple%20worm/bonus/swallow", label: "Purple Worm — Swallow", save: "STR DC 19", tracks: [
-    track("Swallowed", manual, "End grapple. Check cover, internal damage and escape or regurgitation each turn. On death remove restraint and check exit.", "blinded", "restrained"),
+    swallow("Purple Worm", "17 acid at each worm turn start.", 30, 21, 5, 20),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|purple%20worm/trait/tunneler", label: "Purple Worm — Tunneler", excluded: passive },
@@ -3321,7 +3331,7 @@ export const monsterDecisions: MonsterDecision[] = [
     dependent(track("Grapple", manual, "Escape DC 17. Clear on release. Check size and occupied limbs.", "grappled", "restrained")),
   ] },
   { id: "2024|xmm|monster|remorhaz/bonus/swallow", label: "Remorhaz — Swallow", save: "STR DC 19", tracks: [
-    track("Swallowed", manual, "End grapple. Check cover, internal damage and escape or regurgitation each turn. On death remove restraint and check exit.", "blinded", "restrained"),
+    swallow("Remorhaz", "10 acid and 10 fire at each Remorhaz turn start.", 30, 15, 5, 15),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|remorhaz/trait/heat%20aura", label: "Remorhaz — Heat Aura", excluded: passive },
@@ -3781,7 +3791,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Bellow", targetEnd, "Apply both on failure.", "deafened", "frightened"),
   ] },
   { id: "2024|xmm|monster|tarrasque/bonus/swallow", label: "Tarrasque — Swallow", save: "STR DC 27", tracks: [
-    track("Swallowed", manual, "End grapple. Check cover, internal damage and escape or regurgitation each turn. On death remove restraint and check exit. No teleport.", "blinded", "restrained"),
+    swallow("Tarrasque", "No teleport. 56 acid at each Tarrasque turn start.", 60, 20, 10, 20),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|tarrasque/legendary/onslaught", label: "Tarrasque — Onslaught", excluded: instant },

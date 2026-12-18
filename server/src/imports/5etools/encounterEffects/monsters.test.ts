@@ -107,3 +107,27 @@ test("Arch-hag actions use Spellcasting while each coven keeps its own save and 
   expect(apply("Adult Blue Dragon — Cloaked Flight — Invisibility").description).toContain("Caster only");
   expect(apply("Adult Blue Dragon — Spellcasting — Invisibility").description).toBe("Save DC 18");
 });
+
+test.each([
+  ["Behir", "DEX DC 18", 30, 14, "one"],
+  ["Kraken", "DEX DC 25", 50, 25, "all"],
+  ["Purple Worm", "STR DC 19", 30, 21, "all"],
+  ["Remorhaz", "STR DC 19", 30, 15, "all"],
+  ["Tarrasque", "STR DC 27", 60, 20, "all"],
+] as const)("%s checks the monster's save only after enough damage from inside", (name, save, damage, dc, scope) => {
+  const victim = apply(name + " — Swallow");
+  expect(victim).toMatchObject({ description: save, saves: [], duration: { kind: "manual" } });
+  expect(victim.reminders?.[0].text).toMatch(new RegExp(
+    damage + ".*one turn.*turn.end.*" + name + ".*CON DC " + dc + ".*" + scope + ".*prone", "i"));
+});
+
+test("toad acid repeats while the frog disgorges a survivor on its next turn", () => {
+  const toad = apply("Giant Toad — Swallow");
+  expect(toad).toMatchObject({ saves: [], duration: { kind: "manual" } });
+  expect(toad.reminders?.[0].text).toMatch(/acid.*end of each.*toad.*bite/i);
+  expect(toad.reminders?.[0].text).not.toMatch(/regurgitat|CON DC/i);
+  expect(apply("Giant Frog — Swallow")).toMatchObject({
+    duration: { kind: "nextTurn", anchor: "source", boundary: "end" },
+    reminders: [{ text: expect.stringMatching(/acid.*survivor.*prone/i) }],
+  });
+});
