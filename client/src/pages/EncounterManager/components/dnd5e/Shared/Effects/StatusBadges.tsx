@@ -60,8 +60,10 @@ export function StatusBadges({ member, className, manage }: {
   member: DnD5eEntity; className?: string; manage?: string;
 }) {
   const board = useContext(EffectBoard);
-  const [opened, setOpened] = useState<number>();
-  const close = () => setOpened(undefined);
+  // A late acknowledgement may close only the opening that sent the change.
+  const [opened, setOpened] = useState<{ instanceId: number }>();
+  const open = () => setOpened({ instanceId: member.instanceId });
+  const close = () => setOpened(current => current === opened ? undefined : current);
   const trigger = useRef<HTMLButtonElement>(null);
   const entries = statusEntries(member, board);
   const name = memberLabel(member, !!board?.viewer.isGm);
@@ -71,10 +73,10 @@ export function StatusBadges({ member, className, manage }: {
   const first = entries[0];
   return <div className={className}>
     {manage ? <button type="button" ref={trigger} className="btn btn-sm btn-secondary"
-      onClick={() => setOpened(member.instanceId)}>{manage}</button> : first &&
+      onClick={open}>{manage}</button> : first &&
     <button type="button" ref={trigger} className={styles.badges} aria-label={`Inspect ${name} · ${summary}`}
       title={entries.map(e => [e.name, isStandardCondition(e.code) && CONDITION_REMINDERS[e.code], ...e.details].filter(Boolean).join(" · ")).join("\n")}
-      onClick={() => setOpened(member.instanceId)}>
+      onClick={open}>
       {isStandardCondition(first.code) ? <ConditionIcon code={first.code} decorative />
         : <span className={styles.round}><EffectIcon glyph={first.glyph} tint={first.tint} /></span>}
       {entries.length > 1 ? "+" + (entries.length - 1) : first.count > 1 ? "×" + first.count : <span>{first.name}</span>}
@@ -82,7 +84,7 @@ export function StatusBadges({ member, className, manage }: {
     {!manage && available && <button type="button" className={styles.open} aria-label={`Conditions and effects for ${name}`}
       title="Conditions and effects" onKeyDown={e => { if (e.key === "Enter" && e.repeat) e.preventDefault(); }}
       onClick={() => board?.open(member.instanceId)}>＋</button>}
-    {opened === member.instanceId && <Dialog isOpen title={name} onClose={close} returnFocusRef={trigger} className={details.dialog}>
+    {opened?.instanceId === member.instanceId && <Dialog isOpen title={name} onClose={close} returnFocusRef={trigger} className={details.dialog}>
       <div className={styles.details}>{entries.map(entry => <section key={entry.code ?? "effect:" + entry.name}>
         <strong>{entry.name}{entry.count > 1 && " ×" + entry.count}</strong>
         {isStandardCondition(entry.code) && <p><ConditionIcon code={entry.code} size={40} decorative /> {CONDITION_REMINDERS[entry.code]}</p>}

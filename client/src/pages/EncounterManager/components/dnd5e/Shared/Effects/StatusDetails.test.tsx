@@ -1,3 +1,4 @@
+import { afterDamage } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
@@ -188,6 +189,7 @@ test("a controller can adjust only the pending occurrence and loses the open con
   act(() => { queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
     { 100: { ...scout, controllerUserIds: [], controllerRevision: 4 }, 101: seren }); });
   await screen.findByLabelText("Inspect Scout 2 · Blinded, Flash");
+  expect(screen.queryByText(/Flash · #1 · check/)).toBeNull();
   expect(screen.queryByLabelText("Check DC")).toBeNull();
 });
 
@@ -211,8 +213,10 @@ test("replacing manual concentration needs an explicit choice on the captured so
   const snapshot = fight();
   snapshot.effects!.manualConcentration.push(0);
   apply(snapshot, flash);
+  projectBoard(snapshot, afterDamage(snapshot.effects!, 0, 3, false));
   const { user } = await board(snapshot);
-  await user.click(button("Inspect Seren · Concentrating"));
+  await user.click(button("Inspect Seren · Pending save, Concentrating"));
+  expect(screen.getByText(/Manual concentration · check #/)).toBeVisible();
   expect(button("End manual concentration")).toBeEnabled();
   await user.click(screen.getByText(/^Whole application/));
   await user.click(button("Edit application"));

@@ -34,12 +34,15 @@ function Exhaustion({ instanceId, current, send }: { instanceId: number; current
   </section>;
 }
 
-function Check({ prompt, send }: { prompt: PendingEffect; send?: Send }) {
-  const { id, save, revision } = prompt;
+function Check({ prompt, application, send }: { prompt: PendingEffect; application?: EffectApplication; send?: Send }) {
+  const { id, save, revision, applicationId } = prompt;
+  const origin = applicationId === 0 ? "Manual concentration" : `${application?.snapshot.name ?? "Application"} · #${applicationId}`;
+  const label = `${origin} · check #${id}`;
   const [ability, setAbility] = useState(save.ability);
   const [dc, setDC] = useState(String(save.dc ?? ""));
-  return <section>
-    <strong>{prompt.reason === "concentration" ? "Concentration" : "Repeat"} · {save.ability.toUpperCase()} DC {save.dc ?? "manual"}</strong>
+  return <section aria-label={label}>
+    <strong>{label}</strong>
+    <p>{prompt.reason === "concentration" ? "Concentration" : "Repeat"} · {save.ability.toUpperCase()} DC {save.dc ?? "manual"}</p>
     <p>{prompt.status} · occurrence {prompt.occurrenceId}</p>
     {send && <details><summary>Override this check only</summary>
       <div className={styles.line}>
@@ -150,13 +153,16 @@ export function StatusDetails({ board, member, close }: DetailsProps) {
   }));
   const [status, setStatus] = useState<"ready" | "sending" | "failed">("ready");
   const stale = version !== targets?.version || effects?.applications.some(app => revisions.get(app.id) !== app.revision);
-  const writable = targets?.actions && targets.phase !== "ended" && targets.members.some(m => m.instanceId === instanceId);
-  const send: Send | undefined = writable ? async command => {
+  const writable = targets?.actions && targets.phase !== "ended";
+  const targetable = writable && targets.members.some(m => m.instanceId === instanceId);
+  const grave = writable && viewer.isGm && member.inGrave && board.selected?.instanceId === instanceId;
+  const submit: Send | undefined = targetable || grave ? async command => {
     if (version === undefined || stale || status !== "ready" || !targets.actions) return;
     setStatus("sending");
     if (await targets.actions.effects.apply(version, command)) close();
     else setStatus("failed");
   } : undefined;
+  const send = targetable ? submit : undefined;
   const checks = controlsEntity(viewer, member) ? effects?.pending.filter(p => p.instanceId === instanceId) : [];
   const manual = effects?.manualConcentration.includes(instanceId);
   const mayEnd = manual || effects?.applications.some(app => app.source === instanceId && app.recipients.some(r => linked(app, r))
@@ -166,7 +172,8 @@ export function StatusDetails({ board, member, close }: DetailsProps) {
     {status === "failed" && <p role="alert">Change refused. Review your draft before retrying.
       {!stale && <Button size="sm" onClick={() => setStatus("ready")}>Review draft</Button>}</p>}
     <fieldset className={styles.panel} disabled={stale || status !== "ready" || targets?.draft?.pending}>
-      {checks?.map(p => <Check key={p.id + "/" + p.revision} prompt={p} send={send} />)}
+      {checks?.map(p => <Check key={p.id + "/" + p.revision} prompt={p}
+        application={effects?.applications.find(app => app.id === p.applicationId)} send={send} />)}
       {manual && <p>Manual concentration · no linked effect</p>}
       {send && mayEnd && <Button size="sm" onClick={() => send({ type: "endConcentration", instanceId })}>
         {manual ? "End manual concentration" : "End concentration and linked effects"}</Button>}
@@ -179,9 +186,10 @@ export function StatusDetails({ board, member, close }: DetailsProps) {
       {send && effects?.fallenProne.includes(instanceId) && <Button size="sm"
         disabled={member.conditions?.some(c => c.name.toLowerCase() === "unconscious")}
         onClick={() => send({ type: "stand", instanceId })}>Stand up after falling</Button>}
-      {effects?.applications.map(app => <Application key={app.id} board={board} app={app} instanceId={instanceId} send={send} />)}
+      {effects?.applications.map(app => <Application key={app.id} board={board} app={app} instanceId={instanceId}
+        send={grave && references(app, instanceId) ? submit : send} />)}
       {viewer.isGm && send && <Exhaustion instanceId={instanceId} current={member.exhaustion ?? 0} send={send} />}
-      {writable && !targets.draft && <Button size="sm" onClick={() => { close(); board.open(instanceId); }}>
+      {targetable && !targets.draft && <Button size="sm" onClick={() => { close(); board.open(instanceId); }}>
         Add another source or effect</Button>}
     </fieldset>
   </>;
