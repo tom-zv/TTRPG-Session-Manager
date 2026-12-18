@@ -15,6 +15,7 @@ import {
   turnAccess,
   turnRunId,
 } from "shared/domain/encounters/dnd5e/view.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { nextActorId } from "shared/domain/encounters/dnd5e/initiative.js";
 import { turnSlots, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
@@ -374,18 +375,28 @@ export function useLiveEncounterController({
     return [`${name} ${event.type === "moveToGrave" ? "moved to the grave" : "returned to initiative"}.`];
   }).join(" ");
 
-  const handleNextTurn = async () => {
+  const pendingIds = useMemo(() => turn ? pendingForTurn(turn.state).map(p => String(p.id)) : [], [turn]);
+  const [reviewing, setReviewing] = useState<string>();
+  // Never transfer a confirmation to a changed occurrence, assignment or set of saves.
+  const grant = JSON.stringify([boardScope, turn?.state.version, token, turn?.controllers, pendingIds]);
+  const advance = async () => {
     if (!turn || !token || nextTurnDisabled || !actions || sendingTurn.current) return;
+    setReviewing(undefined);
     sendingTurn.current = true;
     setAdvancing(true);
     try {
-      const accepted = await actions.global.nextTurn({ token, controllers: turn.controllers, pendingIds: [], defer: false });
+      const accepted = await actions.global.nextTurn({ token, controllers: turn.controllers, pendingIds, defer: pendingIds.length > 0 });
       if (!accepted) await rejoin();
     } finally {
       sendingTurn.current = false;
       setAdvancing(false);
     }
   };
+
+  const requestTurn = () => pendingIds.length ? setReviewing(grant) : void advance();
+  const handleNextTurn = pendingIds.length ? {
+    request: requestTurn, open: reviewing === grant, confirm: advance, cancel: () => setReviewing(undefined),
+  } : requestTurn;
 
   const handleAddEntity = (templateId: number, name: string, hp: number) => {
     setIsEntityPickerOpen(false);
@@ -486,7 +497,7 @@ export function useLiveEncounterController({
               label: "Next turn",
               section: "view" as const,
               action: () => {
-                void handleNextTurn();
+                requestTurn();
               },
             },
           ]
