@@ -1258,8 +1258,8 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|chain%20devil/action/multiattack", label: "Chain Devil — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|chain%20devil/reaction/unnerving%20gaze", label: "Chain Devil — Unnerving Gaze", tracks: [
-    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
     track("Gaze", manual, "Clear at the end of the triggering creature’s current turn.", "frightened"),
+    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|chain%20devil/trait/diabolical%20restoration", label: "Chain Devil — Diabolical Restoration", excluded: passive },
   { id: "2024|xmm|monster|chain%20devil/trait/magic%20resistance", label: "Chain Devil — Magic Resistance", excluded: passive },
@@ -1268,8 +1268,8 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
   ] },
   { id: "2024|xmm|monster|chasme/bonus/drone", label: "Chasme — Drone", tracks: [
-    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
     retry(track("Drone", minutes(10), "Damage or holy water also succeeds. Track immunity after success.", "unconscious"), "con", 12),
+    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|chasme/trait/demonic%20restoration", label: "Chasme — Demonic Restoration", excluded: passive },
   { id: "2024|xmm|monster|chasme/trait/magic%20resistance", label: "Chasme — Magic Resistance", excluded: passive },
@@ -1313,8 +1313,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|cloaker/action/multiattack", label: "Cloaker — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|cloaker/action/tail", label: "Cloaker — Tail", excluded: instant },
   { id: "2024|xmm|monster|cloaker/bonus/moan", label: "Cloaker — Moan", tracks: [
-    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
     track("Moan", sourceEnd, "Apply on failed Wisdom save.", "frightened"),
+    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|cloaker/spellcasting/phantasms%20(recharge%20after%20a%20short%20or%20long%20rest)", label: "Cloaker — Phantasms (Recharge after a Short or Long Rest)", spells: [{ name: "mirror image", guidance: "End if the cloaker starts or ends a turn in bright light." }] },
   { id: "2024|xmm|monster|cloaker/trait/light%20sensitivity", label: "Cloaker — Light Sensitivity", excluded: passive },
@@ -1945,8 +1945,8 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|ghost/action/multiattack", label: "Ghost — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|ghost/action/possession%20%7B%40recharge%7D", label: "Ghost — Possession", tracks: [
-    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
     track("Host", manual, "Ghost controls host until zero HP or voluntary exit. Apply immunity on exit too.", "incapacitated"),
+    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|ghost/action/withering%20touch", label: "Ghost — Withering Touch", excluded: instant },
   { id: "2024|xmm|monster|ghost/spellcasting/etherealness", label: "Ghost — Etherealness", spells: [{ name: "etherealness", guidance: "Ghost remains visible but cannot interact across planes." }] },
@@ -2541,8 +2541,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|jackalwere/action/rend%20(jackal%20or%20hybrid%20form%20only)", label: "Jackalwere — Rend (Jackal or Hybrid Form Only)", excluded: instant },
   { id: "2024|xmm|monster|jackalwere/action/slam%20(human%20or%20hybrid%20form%20only)", label: "Jackalwere — Slam (Human or Hybrid Form Only)", excluded: instant },
   { id: "2024|xmm|monster|jackalwere/action/sleep%20gaze%20%7B%40recharge%205%7D", label: "Jackalwere — Sleep Gaze", tracks: [
-    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
     track("Unconscious", minutes(10), "Wake on damage or waking action.", "unconscious"),
+    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|jackalwere/bonus/shape-shift", label: "Jackalwere — Shape-Shift", tracks: [
     track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
@@ -2730,8 +2730,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|manes%20vaporspawn/bonus/shadow%20stealth", label: "Manes Vaporspawn — Shadow Stealth", excluded: instant },
   { id: "2024|xmm|monster|manes%20vaporspawn/trait/contortionist", label: "Manes Vaporspawn — Contortionist", excluded: passive },
   { id: "2024|xmm|monster|manes%20vaporspawn/trait/sickening%20vapors", label: "Manes Vaporspawn — Sickening Vapors", tracks: [
-    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
     track("Vapors", targetEnd, "Apply on a failed Constitution save.", "incapacitated"),
+    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|manes/action/claw", label: "Manes — Claw", excluded: instant },
   { id: "2024|xmm|monster|manticore", label: "Manticore", excluded: owner },
@@ -2909,8 +2909,8 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Return", manual, "Record return time after death. Check prevention clauses and destination before restoring the monster."),
   ] },
   { id: "2024|xmm|monster|mummy/action/dreadful%20glare", label: "Mummy — Dreadful Glare", tracks: [
-    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
     track("Frightened", sourceEnd, "Apply to the affected creature.", "frightened"),
+    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|mummy/action/multiattack", label: "Mummy — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|mummy/action/rotting%20fist", label: "Mummy — Rotting Fist", tracks: [
@@ -2958,8 +2958,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|nalfeshnee/action/rend", label: "Nalfeshnee — Rend", excluded: instant },
   { id: "2024|xmm|monster|nalfeshnee/action/teleport", label: "Nalfeshnee — Teleport", excluded: instant },
   { id: "2024|xmm|monster|nalfeshnee/bonus/horror%20nimbus%20%7B%40recharge%205%7D", label: "Nalfeshnee — Horror Nimbus", tracks: [
-    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
     track("Horror", minutes(1), "End on damage or if source out of sight at turn end.", "frightened"),
+    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|nalfeshnee/reaction/pursuit", label: "Nalfeshnee — Pursuit", excluded: instant },
   { id: "2024|xmm|monster|nalfeshnee/trait/demonic%20restoration", label: "Nalfeshnee — Demonic Restoration", excluded: passive },
@@ -3153,8 +3153,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|pit%20fiend/spellcasting/hellfire%20spellcasting%20%7B%40recharge%204%7D", label: "Pit Fiend — Hellfire Spellcasting", spells: [{ name: "fireball", level: 5 }, { name: "hold monster", level: 7 }, { name: "wall of fire" }], dc: 21 },
   { id: "2024|xmm|monster|pit%20fiend/trait/diabolical%20restoration", label: "Pit Fiend — Diabolical Restoration", excluded: passive },
   { id: "2024|xmm|monster|pit%20fiend/trait/fear%20aura", label: "Pit Fiend — Fear Aura", tracks: [
-    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
     track("Fear", targetStart, "Apply on failed Wisdom save.", "frightened"),
+    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|pit%20fiend/trait/legendary%20resistance%20(4%2Fday)", label: "Pit Fiend — Legendary Resistance (4/Day)", excluded: passive },
   { id: "2024|xmm|monster|pit%20fiend/trait/magic%20resistance", label: "Pit Fiend — Magic Resistance", excluded: passive },
@@ -3463,8 +3463,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|sea%20hag/spellcasting/illusory%20appearance", label: "Sea Hag — Illusory Appearance", spells: [{ name: "disguise self", day: true }], dc: 13 },
   { id: "2024|xmm|monster|sea%20hag/trait/amphibious", label: "Sea Hag — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|sea%20hag/trait/vile%20appearance", label: "Sea Hag — Vile Appearance", tracks: [
-    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
     track("Fear", targetStart, "Apply on failed Wisdom save.", "frightened"),
+    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|seahorse", label: "Seahorse", excluded: owner },
   { id: "2024|xmm|monster|seahorse/action/bubble%20dash", label: "Seahorse — Bubble Dash", excluded: instant },
@@ -3864,8 +3864,8 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|ultroloth", label: "Ultroloth", excluded: owner },
   { id: "2024|xmm|monster|ultroloth/action/hypnotic%20gaze", label: "Ultroloth — Hypnotic Gaze", tracks: [
-    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
     track("Stunned", sourceStart, "Apply to the affected creature.", "stunned"),
+    track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|ultroloth/action/mercurial%20whip", label: "Ultroloth — Mercurial Whip", excluded: instant },
   { id: "2024|xmm|monster|ultroloth/action/multiattack", label: "Ultroloth — Multiattack", excluded: linked },

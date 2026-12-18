@@ -1,0 +1,84 @@
+import { expect, test } from "vitest";
+import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { compilePacks } from "./compile.js";
+import { enumerateInventory } from "./inventory.js";
+import { buildPack } from "./monsters.js";
+
+const pack = buildPack([]);
+
+function apply(name: string, variantKey?: string) {
+  const preset = pack.effects.find(entry => entry.preset.name === name)?.preset;
+  const result = resolveEffectSnapshot(preset, { variantKey, context: { sourceDC: 9 } });
+  if (!result.ok) throw new Error(name + JSON.stringify(result.issues));
+  return result.value;
+}
+
+test("same-name bites stay on their own parent across reorder and an unreviewed rename fails closed", () => {
+  const monsters = ["Ankheg", "Couatl"].map(name => ({
+    name, source: "XMM", action: [{ name: "Bite" }, { name: name === "Ankheg" ? "Acid Spray {@recharge}" : "Constrict" }],
+  }));
+  function inventory() {
+    return { ...enumerateInventory([{ path: "fixture", data: { monster: monsters } }]),
+      ref: "fixture", inputDigest: pack.inputDigest };
+  }
+  const ids = new Set(inventory().candidates.map(row => row.id));
+  const selected = { ...pack, reviews: pack.reviews.filter(row => ids.has(row.candidateId)),
+    effects: pack.effects.filter(entry => entry.preset.sources?.some(source => ids.has(source.candidateId))) };
+  const before = compilePacks(inventory(), [selected], "monsters");
+  expect(before.report.errors).toEqual([]);
+  monsters.reverse().forEach(monster => monster.action.reverse());
+  const after = compilePacks(inventory(), [selected], "monsters");
+  expect(after.report.errors).toEqual([]);
+  expect(after.keys).toEqual(before.keys);
+  expect(apply("Ankheg — Bite")).toMatchObject({ conditions: [{ name: "grappled" }],
+    sources: [{ candidateId: "2024|xmm|monster|ankheg/action/bite" }] });
+  expect(apply("Couatl — Bite")).toMatchObject({ conditions: [{ name: "poisoned" }],
+    sources: [{ candidateId: "2024|xmm|monster|couatl/action/bite" }] });
+  monsters[0].action[1].name = "New Fang";
+  expect(compilePacks(inventory(), [selected], "monsters").report.errors.join(" ")).toContain("new%20fang");
+});
+
+test("petrification replaces restraint and stops the retry while a drone success grants immunity", () => {
+  const ray = "Beholder — Eye Rays — 8: Petrification Ray";
+  expect(apply(ray)).toMatchObject({ conditions: [{ name: "restrained" }],
+    saves: [{ dc: 16, ability: "con", anchor: "target", boundary: "end", onFailure: "manual" }] });
+  expect(apply(ray, "second-failure")).toMatchObject({ conditions: [{ name: "petrified" }],
+    saves: [], duration: { kind: "manual" } });
+  expect(apply("Chasme — Drone")).toMatchObject({ duration: { count: 100 }, saves: [{ dc: 12 }] });
+  expect(apply("Chasme — Drone", "success-immunity")).toMatchObject({
+    duration: { count: 14400 }, saves: [], conditions: [] });
+});
+
+test("a dependent grapple and a disappearing whirlwind release different recipients", () => {
+  expect(apply("Behir — Constrict").conditions).toEqual([
+    { name: "grappled" }, { name: "restrained", dependsOn: "grappled" },
+  ]);
+  const wind = "Djinni — Create Whirlwind";
+  expect(apply(wind)).toMatchObject({ concentration: true, saves: [], conditions: [] });
+  expect(apply(wind, "caught")).toMatchObject({ concentration: false,
+    saves: [{ dc: 17, ability: "str" }], conditions: [{ name: "restrained" }] });
+  expect(apply("Beast of the Sea — Beast's Strike").conditions).toEqual([{ name: "grappled" }]);
+  expect(apply("Beast of the Land — Beast's Strike").conditions).toEqual([{ name: "prone" }]);
+});
+
+test("Chill separates caster reuse from the embedded spell and the dragon's own breath DC", () => {
+  expect(apply("Adult Silver Dragon — Chill")).toMatchObject({ concentration: false, conditions: [],
+    duration: { kind: "nextTurn", anchor: "source", boundary: "start" } });
+  expect(apply("Adult Silver Dragon — Chill — Hold Monster")).toMatchObject({ concentration: true,
+    duration: { count: 10 }, saves: [{ ability: "wis", dc: 19 }], conditions: [{ name: "paralyzed" }] });
+  expect(apply("Adult Silver Dragon — Paralyzing Breath", "second-failure")).toMatchObject({
+    concentration: false, saves: [{ ability: "con", dc: 20 }], conditions: [{ name: "paralyzed" }] });
+  expect(apply("Adult Brass Dragon — Spellcasting — Shapechange").concentration).toBe(false);
+});
+
+test("monster-specific casts preserve prescribed level, exits and the actual Dream participants", () => {
+  expect(apply("Succubus — Charm — Dominate Person")).toMatchObject({
+    concentration: true, duration: { count: 4800 }, description: expect.stringContaining("DC 15") });
+  expect(apply("Vampire — Charm — Charm Person")).toMatchObject({ concentration: false,
+    duration: { count: 14400 }, reminders: [{ text: expect.stringMatching(/bite does not break/i) }] });
+  const hag = "Night Hag — Nightmare Haunting (1/Day; Requires Soul Bag)";
+  expect(apply(hag + " — Dream")).toMatchObject({ conditions: [{ name: "incapacitated" }], duration: { count: 4800 } });
+  expect(apply(hag + " — Dream", "nightmare")).toMatchObject({ conditions: [], duration: { kind: "manual" } });
+  expect(apply(hag).reminders?.[0].text).toContain("maximum HP");
+  expect(pack.effects.filter(entry => entry.preset.name.startsWith(hag))).toHaveLength(2);
+});
