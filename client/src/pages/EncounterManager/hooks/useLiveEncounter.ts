@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import { DnD5eEncounter, DnD5eEncounterDetails, DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -12,6 +13,14 @@ import {
 } from "../services/dnd5e/entityTemplateCache.js";
 
 export type { LiveEncounterConfig } from "./useGenericLiveEncounter.js";
+
+async function refreshDetachedRequest(
+  queryClient: QueryClient,
+  before: DnD5eEncounterState | undefined,
+  events: readonly DnD5eEncounterEvent[]
+) {
+  await Promise.all(events.map(event => refreshPcsReleasedByRequest(queryClient, before, event)));
+}
 
 /**
  * System specific encounter session hook
@@ -37,7 +46,7 @@ export const useLiveEncounter = (
         createActions: DnD5eEncounterActions.create,
         refreshTemplates: refreshDnD5eEncounterTemplates,
         afterStateChange: refreshReleasedPcTemplates,
-        afterDetachedRequest: refreshPcsReleasedByRequest,
+        afterDetachedRequest: refreshDetachedRequest,
       }, details);
 
     default:

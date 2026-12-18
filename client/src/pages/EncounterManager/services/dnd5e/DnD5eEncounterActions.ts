@@ -1,9 +1,10 @@
+import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { RosterActions } from "./Actions/RosterActions.js";
 import { QueryClient } from "@tanstack/react-query";
 import { DnD5eLocalStateManager } from "./DnD5eLocalStateManager.js";
 import { DnD5eHpActions } from "./Actions/HpActions.js";
 import { DnD5eHistoryActions } from "./Actions/HistoryActions.js";
-import { EncounterActions } from "../EncounterActions.js";
+import { EncounterActions, type TransmitBatch } from "../EncounterActions.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { DnD5eStatActions } from "./Actions/StatActions.js";
@@ -27,9 +28,10 @@ export class DnD5eEncounterActions extends EncounterActions<
   constructor(
     stateManager: DnD5eLocalStateManager,
     encounterId: number,
-    transmit: (event: DnD5eEncounterEvent) => Promise<void>
+    transmit: (event: DnD5eEncounterEvent) => Promise<void>,
+    transmitBatch?: TransmitBatch<DnD5eEncounterEvent>
   ) {
-    super(stateManager, encounterId, transmit);
+    super(stateManager, encounterId, transmit, transmitBatch);
 
     // The session reports a rejected event to the user; the result only says whether it applied.
     const sendEvent = (event: DnD5eEncounterEvent): Promise<boolean> =>
@@ -42,7 +44,7 @@ export class DnD5eEncounterActions extends EncounterActions<
       void sendEvent(event);
     };
 
-    this.hp = new DnD5eHpActions(sendEvent);
+    this.hp = new DnD5eHpActions(sendEvent, (events, version) => this.dispatchBatch(events, version));
     this.roster = new RosterActions(sendEvent);
     this.history = new DnD5eHistoryActions(sendEvent);
     this.stats = new DnD5eStatActions(emitEvent);
@@ -50,6 +52,12 @@ export class DnD5eEncounterActions extends EncounterActions<
     this.combat = new DnD5eCombatActions(emitEvent);
   }
 
+  applyRosterBatch(expectedVersion: number, commands: readonly RosterRequest[]): Promise<boolean> {
+    if (commands.length > 100) return Promise.resolve(false);
+    return this.dispatchBatch(commands.map(command => ({
+      type: "roster", values: { expectedVersion, command },
+    })), expectedVersion);
+  }
 
   /**
    * Factory method for instantiation
@@ -57,9 +65,10 @@ export class DnD5eEncounterActions extends EncounterActions<
   static create(
     queryClient: QueryClient,
     encounterId: number,
-    transmit: (event: DnD5eEncounterEvent) => Promise<void>
+    transmit: (event: DnD5eEncounterEvent) => Promise<void>,
+    transmitBatch?: TransmitBatch<DnD5eEncounterEvent>
   ): DnD5eEncounterActions {
     const stateManager = new DnD5eLocalStateManager(queryClient);
-    return new DnD5eEncounterActions(stateManager, encounterId, transmit);
+    return new DnD5eEncounterActions(stateManager, encounterId, transmit, transmitBatch);
   }
 }
