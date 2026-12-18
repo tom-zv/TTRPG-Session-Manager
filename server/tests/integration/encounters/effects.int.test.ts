@@ -63,7 +63,7 @@ async function table() {
     const ack = await emitWithAck(client.socket, "encounter:request", {
       encounterId: id, baseVersion: before.version, requestId: crypto.randomUUID(), requestedEvents,
     });
-    expect(ack, JSON.stringify(requestedEvents)).toMatchObject({ success: false });
+    expect(ack).toMatchObject({ success: false });
     expect(await stored()).toEqual(before);
   }
   const history = async (token = host.token) =>
