@@ -29,6 +29,11 @@
   text-align: center;
 }
 
+/* The compact temp cell shrinks to fit on focus. Keep the pointer over the button. */
+.tempButton {
+  min-width: 26px;
+}
+
 .inlineAmount {
   position: relative;
 }

@@ -4,6 +4,7 @@ import { getHpStatus, HP_STATUS_LABEL, type HpDisplay } from "shared/domain/enco
 import { EditableField } from "src/components/FormControls/index.js";
 import { AmountField } from "../AmountField.js";
 import { parseAmount } from "../amount.js";
+import amountStyles from "./LiveHpActionControl.module.css";
 import styles from "./DnD5eEntityRow.module.css";
 
 type EntityHpStatsProps = {
@@ -139,11 +140,11 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
 };
 
 function TempHpField({ value, onChange }: { value: number; onChange: (hp: number, input: string) => void }) {
-  const [input, setInput] = useState<string>();
-  if (input === undefined) {
+  const [edit, setEdit] = useState<{ input: string; changed: boolean }>();
+  if (!edit) {
     return (
-      <button type="button" className={`${styles.statValue} ${styles.inlineNumberDisplay}`}
-        aria-label={`Temporary HP: ${value}`} onClick={() => setInput(String(value))}
+      <button type="button" className={`${styles.statValue} ${styles.inlineNumberDisplay} ${amountStyles.tempButton}`}
+        aria-label={`Temporary HP: ${value}`} onClick={() => setEdit({ input: String(value), changed: false })}
         onKeyDown={event => {
           if (event.key === "Enter" && event.repeat) event.preventDefault();
         }}>
@@ -152,22 +153,23 @@ function TempHpField({ value, onChange }: { value: number; onChange: (hp: number
     );
   }
 
+  const { input, changed } = edit;
   const amount = parseAmount(input, true);
   function commit() {
-    setInput(undefined);
-    if (amount !== null && input !== undefined) onChange(amount, input);
+    setEdit(undefined);
+    if (amount !== null && (changed || amount !== value)) onChange(amount, input);
   }
 
   return (
     <AmountField inline aria-label="Temporary HP" className={styles.inlineNumberInput}
       value={input} amount={amount} ref={focusAmount}
-      onChange={event => setInput(event.target.value)}
+      onChange={event => setEdit({ input: event.target.value, changed: true })}
       onBlur={commit}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || (event.key !== "Escape" && event.key !== "Enter")) return;
         event.preventDefault();
         event.stopPropagation();
-        if (event.key === "Escape") setInput(undefined);
+        if (event.key === "Escape") setEdit(undefined);
         else if (!event.repeat && amount !== null) commit();
       }} />
   );

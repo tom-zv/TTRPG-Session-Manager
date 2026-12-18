@@ -360,6 +360,11 @@ test("typing over the first five sends three once, then a refused heal retains t
   expect(requests()).toHaveLength(1);
   expect(request()).toMatchObject({ requestedEvents: [{ type: "damage", values: { amount: 3 } }] });
   expect(field).toHaveValue("");
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Clear"));
+  expect(field).toBeInTheDocument();
+  expect(field).toHaveValue("");
+  field.focus();
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
   await user.keyboard("8/2{Shift>}{Enter}{/Shift}");
   expect(request()).toMatchObject({ requestedEvents: [{ type: "heal", values: { amount: 4 } }] });

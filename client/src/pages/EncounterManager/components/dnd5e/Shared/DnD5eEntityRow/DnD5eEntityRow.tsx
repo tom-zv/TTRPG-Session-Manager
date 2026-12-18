@@ -15,11 +15,9 @@ import { RowSelectionMarker } from "./RowSelectionMarker.js";
 import { getVitalStatus, isAwaitingBurial } from "./vitalStatus.js";
 import { isFromNestedControl } from "./rowEvents.js";
 import type { RosterContext } from "../GroupRow.js";
-import { GiTombstone } from "react-icons/gi";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { TargetToggle } from "../TargetBar.js";
 import targetStyles from "../TargetBar.module.css";
-import { LiveHpActionControl } from "./LiveHpActionControl.js";
 import styles from "./DnD5eEntityRow.module.css";
 
 type DnD5eEntityRowProps = {
@@ -278,18 +276,9 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           </div>
         )}
 
-        {isLive && !readOnly && (targets && targets.selected.length ? (
-          <div className={styles.entityActionsPrimary}>
-            <LiveHpActionControl entityName={entityName} disabled={!canAdjustHp}
-              onTarget={(action, input, accepted) => targets.begin(action, entity.instanceId, input, targets.version, accepted)} />
-            {offerBurial && <button type="button" className={`${styles.actionButton} ${styles.buryButton}`}
-              aria-label={`Move ${entityName} to the grave`} title={`Move ${entityName} to the grave`}
-              onClick={() => actions.combat.moveToGrave(entity.instanceId)}>
-              <GiTombstone aria-hidden="true" /> Bury
-            </button>}
-          </div>
-        ) : (
+        {isLive && !readOnly && (
           <EntityRowLiveActions
+            targets={targets}
             entity={canMutate && entity.privateLabel ? { ...entity, displayName: entity.privateLabel } : entity}
             canMutate={canMutate}
             canAdjustHp={canAdjustHp}
@@ -299,7 +288,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
             actions={actions}
             offerBurial={offerBurial}
           />
-        ))}
+        )}
       </div>
 
       {showDeathSaves && (

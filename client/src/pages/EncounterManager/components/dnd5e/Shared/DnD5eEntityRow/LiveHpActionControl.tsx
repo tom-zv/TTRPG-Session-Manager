@@ -7,12 +7,10 @@ import styles from "./LiveHpActionControl.module.css";
 type LiveHpActionControlProps = {
   entityName: string;
   disabled: boolean;
-} & ({
-  onTarget: (action: "damage" | "heal", input: string, accepted: () => void) => void;
-} | {
+  onTarget?: (action: "damage" | "heal", input: string, accepted: () => void) => void;
   onDamage: (amount: number) => Promise<boolean>;
   onHeal: (amount: number) => Promise<boolean>;
-});
+};
 
 export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => {
   const { entityName, disabled } = props;
@@ -22,12 +20,12 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => 
   const isActionDisabled = disabled || pending || amount === null;
 
   // Keep the opener focusable after the target bar clears a successful amount.
-  const keepFocus = "onTarget" in props && !disabled && !input;
+  const keepFocus = props.onTarget !== undefined && !disabled && !input;
 
   async function apply(action: "damage" | "heal") {
     if (isActionDisabled) return;
     const clear = () => setInput("");
-    if ("onTarget" in props) {
+    if (props.onTarget !== undefined) {
       props.onTarget(action, input, clear);
       return;
     }
