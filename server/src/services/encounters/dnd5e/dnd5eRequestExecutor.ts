@@ -21,7 +21,8 @@ import { DnD5eEncounterEvent, isEntityEvent, type TurnAdvance } from "shared/dom
 import type { RosterRequest, ResolvedRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/modules/global.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
-import { validateDnD5eEvent } from "./dnd5eEventValidator.js";
+import { isOrdinaryRosterCommand, validateDnD5eEvent } from "./dnd5eEventValidator.js";
+import { expandPrep, isPrepCommand } from "./prepExpansion.js";
 import { authorizeDnD5eEvent } from "./dnd5eEventAuth.js";
 import { controlsEntity, hpDisplayFor, isInPlay, turnAccess, turnRunId } from "shared/domain/encounters/dnd5e/view.js";
 import { UserDB } from "src/api/users/types.js";
@@ -160,6 +161,7 @@ function addEntityFromProfile(profile: EntityCombatProfile, hidden?: boolean): D
 export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterState> {
     private profiles = new Map<number, EntityCombatProfile>();
     private partyIds: number[] = [];
+    private prep?: DnD5eEncounterEvent[];
     private isGm = false;
     private effect?: ApplicationReplay;
     private turn?: { eligible: boolean; state: RosterState; effects: GraphReplay | null };
@@ -207,6 +209,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             return;
         }
         const roster = events.filter(event => event.type === "roster");
+        const commands = roster.map(event => event.values.command);
+        // Plain adds can also be followed by ordinary edits on the evolving draft.
+        const prep = commands.some(command => !isOrdinaryRosterCommand(command));
         const references = new Set<number>();
         if (roster.length) {
             if (!this.isGm) this.authorizeEvent(roster[0], user);
@@ -223,7 +228,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         const instanceIds = new Set<number>();
         const addParty = this.isGm && events.some(event => event.type === "addParty");
-        if (addParty || roster.some(event => event.values.command.type === "add")) {
+        if (addParty || (!prep && commands.some(command => command.type === "add"))) {
             if (!this.transaction && roster.length) throw new Error("Roster additions require locked templates");
             this.partyIds = await getEncounterPartyIds(this.state.id, this.transaction);
         }
@@ -255,6 +260,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (references.size && !await this.canUseTemplates?.(references)) throw new Error("Unavailable roster template");
         const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
+        if (prep) {
+            if (!this.transaction || !this.pcAuthority || !commands.every(isPrepCommand)) {
+                throw new Error("Prepare copies or roll initiative in a separate request");
+            }
+            this.prep = await expandPrep(this.transaction, this.state, commands, this.pcAuthority);
+        }
         if (effect) {
             const command = effect.values;
             if (command.type === "resolve") {
@@ -381,6 +392,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             return [event];
         }
         if (requested.type === "addParty") return this.addParty();
+        if (requested.type === "roster" && this.prep) {
+            // The base executor visits every intention. Consume the whole ordered
+            // expansion once, including the seeds already issued by this authority.
+            const applied = this.prep.splice(0);
+            for (const event of applied) this.applyEvent(event);
+            return applied;
+        }
         const event: DnD5eEncounterEvent = requested.type === "roster"
             ? { type: "rosterChange", values: this.resolveRoster(requested.values.command) }
             : this.resolveFromTemplate(requested);

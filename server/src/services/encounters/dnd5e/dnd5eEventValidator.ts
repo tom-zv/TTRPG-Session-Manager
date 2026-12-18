@@ -8,6 +8,7 @@ import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/s
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validPcConditions } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { isPrepCommand } from "./prepExpansion.js";
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const nonNegative = (value: unknown): value is number => finite(value) && value >= 0;
@@ -65,7 +66,7 @@ const rosterLabel = (value: unknown) => typeof value === "string" && !!value.tri
 const rosterIds = (value: unknown) => Array.isArray(value) && value.length > 0 && value.length <= PC_LIMITS.entries &&
   value.every(rosterId) && new Set(value).size === value.length;
 
-function validRosterCommand(value: unknown): boolean {
+export function isOrdinaryRosterCommand(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const command = value as Record<string, unknown>;
   const { templateId, instanceId, hidden, inReserve, initiative, displayName, affiliation, privateLabel,
@@ -197,7 +198,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
   switch (e.type) {
     case "effect": return Object.keys(e).length === 2 && validEffect(values);
     case "roster": return Object.keys(e).length === 2 && Object.keys(values).length === 2 &&
-      rosterId(values.expectedVersion) && validRosterCommand(values.command);
+      rosterId(values.expectedVersion) && (isOrdinaryRosterCommand(values.command) || isPrepCommand(values.command));
     case "advanceTurn": {
       const { token, controllers, pendingIds, defer } = values;
       if (!token || typeof token !== "object" || Array.isArray(token)) return false;

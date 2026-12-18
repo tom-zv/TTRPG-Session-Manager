@@ -1,0 +1,297 @@
+import { expect, test } from "vitest";
+import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
+import { currentSlot, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounterEvent, TurnAdvance } from "shared/domain/encounters/dnd5e/events/types.js";
+import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import encounterService from "src/api/encounters/encounterService.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import { readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
+import { dnd5ePool } from "src/db.js";
+import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
+import { PrepActions } from "../../../../client/src/pages/EncounterManager/services/dnd5e/Actions/PrepActions.js";
+import { damage, encounterRequest, removeEntity, turnRequest } from "../../fixtures/encounters.js";
+import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
+import { asToken, createHttpAgent } from "../../support/http.js";
+import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
+import { emitWithAck, startSocketServer, waitForEvent } from "../../support/socket.js";
+
+const effect = (values: ApplicationIntent): DnD5eEncounterEvent => ({ type: "effect", values });
+const deploy = (memberIds: number[], timing: "normal" | "actNext" = "normal"): RosterRequest =>
+  ({ type: "deploy", memberIds, hidden: false, timing });
+
+async function table() {
+  const host = await createGm();
+  const user = await createPlayer();
+  const campaign = await createCampaign(host.user, { members: [user.user] });
+  const id = await encounterService.insertEncounter("dnd5e", {
+    system_id: await encounterService.getSystemId("dnd5e"), campaign_id: campaign.id, name: "Pass", gm_notes: [],
+  }, host.user);
+  const http = createHttpAgent();
+  const imported = await import5eToolsEntities([
+    { name: "Archer", source: "MM", dex: 14, hp: { average: 9, formula: "2d6 + 2" } },
+    { name: "Guard", source: "MM", dex: 8, hp: { average: 6, formula: "special" } },
+  ], {});
+  const archer = imported.results[0].entityId!;
+  const guard = imported.results[1].entityId!;
+  const sockets = await startSocketServer();
+  const join = async (token: string) => scriptedEncounterClient(await sockets.connect("/encounter", token), id, "Pass");
+  const gm = await join(host.token);
+  const player = () => join(user.token);
+  const stored = async () => rosterState((await snapshots.getSnapshot(id))!);
+  const run = async () => (await actionModel.currentRun(id, dnd5ePool))!;
+  const journal = async () => actionModel.listAfter(await run(), 0, dnd5ePool);
+  const history = async () => (await asToken(http.get(`/api/dnd5e/encounters/${id}/history`), host.token)
+    .expect(200)).body as EncounterHistory;
+  async function correct(version: number) {
+    const offer = (await history()).entries.find(entry => entry.version === version)?.correction;
+    if (!offer?.ok) throw new Error(`Missing correction for ${version}: ${offer?.reason}`);
+    await gm.send({ type: "history", values: offer.preview });
+  }
+  const roster = (command: RosterRequest, expectedVersion = gm.state.version): DnD5eEncounterEvent =>
+    ({ type: "roster", values: { expectedVersion, command } });
+  const prep = new PrepActions(async (version, commands) => {
+    await gm.send(commands.map(command => roster(command, version)), version);
+    return true;
+  });
+  const start = () => gm.send({ type: "startCombat", values: {} });
+  async function advance(changes: Partial<TurnAdvance> = {}) {
+    const board = rosterState(gm.state);
+    const controllers = currentSlot(board)!.memberIds.map(() => ({ controllerUserIds: [], controllerRevision: 0 }));
+    const { values } = turnRequest(board, (await run()).runId, controllers);
+    await gm.send({ type: "advanceTurn", values: { ...values, ...changes } });
+  }
+  async function refuse(client: typeof gm, ...events: DnD5eEncounterEvent[]) {
+    const request = encounterRequest(events, { encounterId: id, baseVersion: gm.state.version });
+    expect(await emitWithAck(client.socket, "encounter:request", request)).toMatchObject({ success: false });
+  }
+  return { host, campaign, http, id, gm, player, archer, guard, prep, roster, start, stored, journal, history,
+    correct, advance, refuse };
+}
+
+test("A retained mixed pick replays its original rolls and one journal entry through retry, undo and redo", async () => {
+  const { id, gm, player, archer, guard, prep, roster, start, stored, journal, correct, refuse } = await table();
+  await prep.add(gm.state.version, [{ templateId: guard, initiative: 0 }]);
+  await start();
+  const peer = await player();
+  const opening = await stored();
+  const picks = [
+    roster({ type: "add", templateId: archer, quantity: 2, inReserve: true, hp: "roll", initiative: "roll",
+      group: { kind: "new", name: "Archers", rollerIndex: 2 } }),
+    roster({ type: "add", templateId: guard, inReserve: true, group: { kind: "same", pickIndex: 0 } }),
+    roster({ type: "add", templateId: archer }),
+  ];
+  await refuse(peer, ...picks);
+  await refuse(gm, ...picks, roster({ type: "park", memberIds: [0] }));
+  expect(await stored()).toEqual(opening);
+  const request = encounterRequest(picks, { encounterId: id, baseVersion: opening.version });
+  async function send() {
+    const operation = waitForEvent(gm.socket, "encounter:operation");
+    expect(await emitWithAck(gm.socket, "encounter:request", request)).toEqual({ success: true });
+    return (await operation)[0];
+  }
+  const original = await send();
+  const added = await stored();
+  expect(added.roster.groups).toMatchObject([{ name: "Archers", memberIds: [1, 2, 3], rollerId: 3 }]);
+  expect(added.entityStates).toHaveLength(5);
+  for (const copy of added.entityStates.slice(1, 3)) {
+    expect(copy.maxHp).toBeGreaterThanOrEqual(4);
+    expect(copy.maxHp).toBeLessThanOrEqual(14);
+    expect(copy.initiative).toBe(added.entityStates[3].initiative);
+    expect(copy.initiativeEntered).toBe(true);
+  }
+  expect(await send()).toEqual(original);
+  await refuse(gm, ...picks);
+  expect(await stored()).toEqual(added);
+  expect(await journal()).toMatchObject([{ kind: "startCombat" }, {
+    causedByRequestId: request.requestId, version: opening.version + 1 }]);
+  await correct(added.version);
+  expect((await stored()).entityStates).toEqual(opening.entityStates);
+  await correct(added.version);
+  const redone = await stored();
+  expect(redone.entityStates).toEqual(added.entityStates);
+  expect(redone.roster).toEqual(added.roster);
+  await peer.waitForVersion(redone.version);
+  expect(peer.state).toEqual(redone);
+  await prep.rollMissing(gm.state);
+  const filled = await stored();
+  expect(filled.entityStates[0].initiative).toBe(0);
+  expect(filled.entityStates[4].initiative).toBeGreaterThanOrEqual(3);
+  await prep.reroll(filled.version, 1);
+  expect((await journal()).at(-1)?.appliedEvents).toMatchObject([
+    { type: "rosterChange", values: { type: "initiative", instanceId: 1, initiative: expect.any(Number) } },
+  ]);
+});
+
+test("A failed pick discards its PC claim, and release prevents restoring a parked copy over current carry", async () => {
+  const { host, campaign, http, id, gm, guard, prep, roster, start, stored, journal, history, refuse } = await table();
+  const other = await createCampaign(host.user);
+  const response = await asToken(http.post(`/api/dnd5e/entities?campaignId=${other.id}`), host.token)
+    .send({ data: { name: "Elara", role: "pc", hp: 14 }, placement: { campaignIds: [other.id], hidden: false } }).expect(201);
+  const pc = (response.body as { entity: DnD5eEntityDetails }).entity.templateId;
+  const binding = async () => (await readPcSheetRow(dnd5ePool, pc)).binding;
+  const path = `/api/dnd5e/entities/${pc}/pc-sheet`;
+  const query = `?campaignId=${other.id}`;
+  async function setHp(hp: number) {
+    const sheet = (await asToken(http.get(path + query), host.token).expect(200)).body as PcSheet;
+    await asToken(http.post(path + "/commands" + query), host.token).send({ kind: "setHp", hp, expected: sheet.revisions }).expect(200);
+  }
+  await prep.add(gm.state.version, [{ templateId: guard, initiative: 10 }]);
+  await start();
+  const before = await stored();
+  const add = roster({ type: "add", templateId: pc, quantity: 1 });
+  await refuse(gm, add);
+  await asToken(http.put(`/api/campaigns/${campaign.id}/party/${pc}`), host.token).expect(200);
+  await refuse(gm, add, roster({ type: "add", templateId: guard, hp: "roll" }));
+  expect(await binding()).toBeNull();
+  expect(await stored()).toEqual(before);
+  expect(await journal()).toHaveLength(1);
+  await prep.add(gm.state.version, [{ templateId: pc, inReserve: true, initiative: 18 }]);
+  expect(await binding()).toBeNull();
+  await setHp(8);
+  await gm.send(roster(deploy([1], "actNext")));
+  expect((await stored()).entityStates[1]).toMatchObject({ currentHp: 8, affiliation: "party" });
+  expect(await binding()).toEqual({ encounterId: id, instanceId: 1 });
+  await gm.send(damage(1, 2));
+  await gm.send(roster({ type: "park", memberIds: [1] }));
+  const parked = await stored();
+  expect(parked.roster.schedule.actNext).toEqual([]);
+  expect(await binding()).toEqual({ encounterId: id, instanceId: 1 });
+  await gm.send(removeEntity(1));
+  const released = gm.state.version;
+  expect(await binding()).toBeNull();
+  expect((await history()).entries[0].correction).toMatchObject({ ok: false, reason: "handoff" });
+  await setHp(4);
+  await prep.add(gm.state.version, [{ templateId: pc, displayName: "Elara" }]);
+  expect((await stored()).entityStates[1]).toMatchObject({ instanceId: 2, currentHp: 4 });
+  expect(await binding()).toEqual({ encounterId: id, instanceId: 2 });
+  const entries = (await history()).entries;
+  for (const version of [parked.version, released, gm.state.version]) {
+    expect(entries.find(e => e.version === version)?.correction).toMatchObject({ ok: false, reason: "handoff" });
+  }
+  expect((await journal()).at(-1)?.appliedEvents.map(event => event.type)).toEqual(["rosterChange", "seedPcVitals"]);
+});
+
+test("Elara finishes once before the archers, interrupted deployment waits, and tail inserts precede rollover", async () => {
+  const { gm, player, guard, archer, prep, roster, start, stored, journal, correct, advance, refuse } = await table();
+  await prep.add(gm.state.version, [
+    { templateId: guard, displayName: "Elara", initiative: 10 },
+    { templateId: guard, initiative: 7 },
+    { templateId: archer, initiative: 18, quantity: 2, inReserve: true, group: { kind: "new", name: "Archers" } },
+    { templateId: guard, initiative: 16, quantity: 2, inReserve: true, group: { kind: "new", name: "Guards" } },
+    { templateId: guard, initiative: 12, inReserve: true },
+    { templateId: guard, initiative: 3, inReserve: true },
+    { templateId: archer, initiative: 20, inReserve: true },
+  ]);
+  await gm.send(effect({ type: "apply", source: "manual", targets: [{ instanceId: 0 }], preset: { name: "Binding",
+    saves: [{ ability: "wis", dc: { kind: "fixed", value: 14 }, anchor: "target", boundary: "end",
+      onSuccess: "endRecipient", onFailure: "continue" }] } }));
+  await gm.send(effect({ type: "apply", source: "manual", targets: [{ instanceId: 0 }], preset: { name: "Brief",
+    duration: { kind: "nextTurn", anchor: "target", boundary: "end" } } }));
+  await refuse(gm, roster(deploy([2, 3], "actNext")));
+  await start();
+  const peer = await player();
+  async function check(round: number, actor: number, next: number) {
+    const board = await stored();
+    expect([board.currentRound, currentSlot(board)?.initiative, scheduledSuccessor(board)?.initiative])
+      .toEqual([round, actor, next]);
+    await peer.waitForVersion(board.version);
+    expect(peer.state).toEqual(board);
+    expect(gm.state).toEqual(board);
+    return board;
+  }
+  await gm.send([roster(deploy([4, 5])), roster(deploy([2, 3], "actNext"))]);
+  const deployed = await check(1, 10, 18);
+  const [due] = pendingForTurn(deployed);
+  expect(pendingForTurn(deployed)).toMatchObject([{ instanceId: 0 }]);
+  await advance({ pendingIds: [String(due.id)], resolutions: [{ pendingId: due.id, revision: due.revision, outcome: "failure" }] });
+  const inserted = await check(1, 18, 7);
+  expect(inserted.effects!.applications.map(app => app.snapshot.name)).toEqual(["Binding"]);
+  expect(inserted.effects!.pending).toEqual([]);
+  expect((await journal()).at(-1)?.appliedEvents).toMatchObject([
+    { type: "nextTurn" }, { type: "effectChange", values: { results: [{ pendingId: due.id, outcome: "failure" }] } },
+  ]);
+  await correct(inserted.version);
+  expect((await check(1, 10, 18)).effects!.applications).toEqual(deployed.effects!.applications);
+  await correct(inserted.version);
+  peer.socket.disconnect();
+  await peer.reconnect();
+  expect((await check(1, 18, 7)).effects).toEqual(inserted.effects);
+  await gm.send(roster(deploy([6])));
+  await check(1, 18, 7);
+  await advance();
+  await check(1, 7, 18);
+  await gm.send(roster(deploy([7], "actNext")));
+  await gm.send(roster(deploy([8], "actNext")));
+  await check(1, 7, 3);
+  await advance();
+  await check(1, 3, 20);
+  await advance();
+  await check(1, 20, 20);
+  await advance();
+  const wrapped = await check(2, 20, 18);
+  await correct(wrapped.version);
+  peer.socket.disconnect();
+  await peer.reconnect();
+  await check(1, 20, 20);
+  await correct(wrapped.version);
+  await check(2, 20, 18);
+  await advance();
+  await check(2, 18, 16);
+  await advance();
+  await check(2, 16, 12);
+});
+
+test("Ordered deployments activate staged Sleep once, preserve old Unconscious and suspend clocks on parking", async () => {
+  const { gm, player, guard, archer, prep, roster, start, stored, correct, advance, refuse } = await table();
+  await prep.add(gm.state.version, [
+    { templateId: guard, initiative: 10 },
+    { templateId: archer, initiative: 8, inReserve: true },
+    { templateId: guard, initiative: 7, inReserve: true },
+    { templateId: guard, initiative: 5 },
+  ]);
+  await gm.send({ type: "setConditions", values: { targetId: 3, conditions: [
+    { name: "Unconscious", duration: null, startedOnRound: null },
+  ] } });
+  await gm.send(roster({ type: "park", memberIds: [3] }));
+  await gm.send(effect({ type: "apply", source: 1, targets: [{ instanceId: 2 }], preset: { name: "Sleep",
+    conditions: [{ name: "unconscious" }], duration: { kind: "nextTurn", anchor: "source", boundary: "end" } } }));
+  await start();
+  await gm.send([roster(deploy([2])), roster(deploy([3]))]);
+  const peer = await player();
+  const waiting = await stored();
+  expect(peer.state).toEqual(waiting);
+  expect(waiting.effects).toMatchObject({ fallenProne: [], applications: [{ recipients: [{ dormant: true }] }] });
+  const park = () => roster({ type: "park", memberIds: [1] });
+  await gm.send([roster(deploy([1])), park()]);
+  const parked = await stored();
+  expect(parked.effects!.fallenProne).toEqual([2]);
+  expect(parked.effects!.applications[0].recipients[0].dormant).toBeUndefined();
+  await correct(parked.version);
+  expect((await stored()).effects).toEqual(waiting.effects);
+  await correct(parked.version);
+  expect((await stored()).effects).toEqual(parked.effects);
+  await refuse(gm, removeEntity(1));
+  expect(await stored()).toEqual({ ...parked, version: gm.state.version, turnGeneration: gm.state.turnGeneration });
+  await gm.send(roster(deploy([1], "actNext")));
+  await advance();
+  const acting = await stored();
+  expect(acting.effects!.applications[0].clock).toMatchObject({ waitingForStart: false, remaining: 1 });
+  await gm.send(park());
+  const suspended = await stored();
+  expect(currentSlot(suspended)?.memberIds).toEqual([2]);
+  expect(suspended.effects).toEqual(acting.effects);
+  await gm.send(roster(deploy([1], "actNext")));
+  await advance();
+  await advance();
+  const expired = await stored();
+  expect(expired.effects).toMatchObject({ applications: [], fallenProne: [2] });
+  await gm.send(removeEntity(1));
+  await peer.waitForVersion(gm.state.version);
+  expect(peer.state).toEqual(await stored());
+});
