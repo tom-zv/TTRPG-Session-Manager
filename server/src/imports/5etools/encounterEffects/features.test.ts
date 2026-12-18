@@ -116,3 +116,47 @@ test("surge spells keep their individual durations without taking concentration"
     conditions: [{ name: "prone" }], duration: { kind: "manual" },
   });
 });
+
+test("only spending Focus doubles jumps, with optional carry at heightened Focus", () => {
+  const step = apply("Step of the Wind");
+  expect(step.duration.kind).toBe("manual");
+  expect(step.reminders?.[0].text).toMatch(/1 Focus Point.*double.*jump.*end of your turn/i);
+  expect(step.reminders?.[0].text).not.toMatch(/carry/i);
+  expect(pack.reviews.find(row => row.candidateId.endsWith("|2|step%20of%20the%20wind"))?.outcomes)
+    .toContainEqual(expect.objectContaining({ excluded: expect.stringMatching(/Dash without Focus/i) }));
+  const heightened = apply("Heightened Step of the Wind");
+  expect(heightened.duration.kind).toBe("manual");
+  expect(heightened.reminders?.[0].text).toMatch(/Focus.*double.*jump.*may carry.*end of your turn/i);
+});
+
+test("Speedy's terrain waiver lasts through the turn of the Dash", () => {
+  const dash = apply("Dash over Difficult Terrain");
+  expect(dash.sources).toContainEqual({ candidateId: "2024|xphb|feat|speedy/entries/dash%20over%20difficult%20terrain" });
+  expect(dash.duration.kind).toBe("manual");
+  expect(dash.reminders?.[0].text).toMatch(/Dash on your turn.*no extra movement.*end of your turn/i);
+});
+
+test("Mage Hand upgrades keep invisibility optional on the hand and separate range from control", () => {
+  const feat = apply("Minor Telekinesis");
+  const rogue = apply("Mage Hand Legerdemain");
+  for (const hand of [feat, rogue]) {
+    expect(hand).toMatchObject({ duration: { count: 10 }, conditions: [], concentration: false });
+    expect(hand.reminders?.[0].text).toMatch(/may make the hand invisible/i);
+  }
+  expect(feat.sources).toContainEqual({ candidateId: "2024|xphb|feat|telekinetic/entries/minor%20telekinesis" });
+  expect(feat.reminders?.[0].text).toMatch(/range.*distance.*30 feet/i);
+  expect(rogue.reminders?.[0].text).toMatch(/control.*bonus action/i);
+  expect(rogue.reminders?.[0].text).not.toMatch(/30 feet/i);
+});
+
+test("Frenzy cannot trigger again on another creature's turn", () => {
+  expect(apply("Frenzy").reminders?.[0].text).toMatch(/Reckless Attack.*first Strength-based hit on your own turn/i);
+});
+
+test("Eldritch Hex can transfer during death saves without restarting the slot clock", () => {
+  for (const [variant, count] of [[undefined, 600], ["level-2", 2400], ["level-3-or-4", 4800], ["level-5-or-higher", 14400]] as const) {
+    const hex = apply("Eldritch Hex", variant);
+    expect(hex).toMatchObject({ concentration: true, duration: { count } });
+    expect(hex.reminders?.[0].text).toMatch(/0 HP.*death saves.*bonus action on a later turn.*concentration.*remaining time/i);
+  }
+});

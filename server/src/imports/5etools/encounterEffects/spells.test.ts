@@ -136,3 +136,11 @@ test("Color Spray has only failed-save blindness through the caster's next turn"
   });
   expect(outcomesFor("Color Spray")).toHaveLength(1);
 });
+
+test("Hex can transfer during death saves without restarting the slot clock", () => {
+  for (const [variant, count] of [[undefined, 600], ["slot-2", 2400], ["slot-3-4", 4800], ["slot-5", 14400]] as const) {
+    const hex = apply("Hex", variant);
+    expect(hex).toMatchObject({ concentration: true, duration: { count } });
+    expect(hex.reminders?.[0].text).toMatch(/0 HP.*death saves.*bonus action on a later turn.*concentration.*remaining time/i);
+  }
+});

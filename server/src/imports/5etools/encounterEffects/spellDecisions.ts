@@ -818,7 +818,7 @@ export const decisions: Decision[] = [
   {
     name: "Hex",
     scaling: "slot",
-    rules: { duration: minutes(60), concentration: true, ...remind("Record chosen ability. Move curse after a kill without resetting time.") },
+    rules: { duration: minutes(60), concentration: true, ...remind("Record chosen ability. If the target drops to 0 HP, even while making death saves, you may transfer the curse to a new creature as a Bonus Action on a later turn. Keep concentration and remaining time.") },
     modes: [
       { name: "Slot 2", rules: { duration: minutes(240) } },
       { name: "Slot 3-4", rules: { duration: minutes(480) } },
