@@ -28,7 +28,7 @@ import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { Builder } from "../Shared/Prep/Builder.js";
-import { BoardLibrary } from "../Shared/Prep/CompositionLibrary.js";
+import { SetupLibrary } from "../Shared/Prep/CompositionLibrary.js";
 import { QuickSheetPanel } from "./QuickSheet/QuickSheetPanel.js";
 import { useLiveEncounterController, type LiveEncounterController, type LiveEncounterProps } from "./useLiveEncounterController.js";
 
@@ -151,13 +151,14 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
               </button>
             )}
 
+            {gmBoard && currentUser && actions && !encounterEnded && !hasDataError && (!phase || phase === "setup") && (
+              <SetupLibrary key={currentUser.id + "/" + campaignId + "/" + encounterId}
+                campaignId={campaignId} userId={currentUser.id} encounter={encounter}
+                prep={actions.prep} disabled={!canMutate || isBootstrapping} />
+            )}
             {gmBoard && canMutate && encounter && actions && currentUser && phase === "setup" && (
-              <>
-                <BoardLibrary campaignId={campaignId} userId={currentUser.id} encounter={encounter}
-                  prep={actions.prep} disabled={isBootstrapping} />
-                <PrepOverview key={encounterId} encounter={encounter} userId={currentUser.id}
-                  apply={(version, command) => actions.roster.apply(version, command)} />
-              </>
+              <PrepOverview key={encounterId} encounter={encounter} userId={currentUser.id}
+                apply={(version, command) => actions.roster.apply(version, command)} />
             )}
             {canMutate && encounter && actions && phase === "setup" && (
               <InitiativeEditor encounter={encounter} actions={actions} disabled={isBootstrapping} />

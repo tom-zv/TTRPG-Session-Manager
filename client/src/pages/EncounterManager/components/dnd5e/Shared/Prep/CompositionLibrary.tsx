@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { CompositionDefinition, CompositionMember, EncounterComposition, StartingEffect } from "shared/DTO/encounterLibrary.js";
 import type { LibraryEffect } from "shared/DTO/effects/library.js";
@@ -27,6 +27,14 @@ interface Board extends Scope {
   prep: Pick<PrepActions, "applyComposition">;
   disabled: boolean;
   afterApply?: () => void;
+}
+
+// The header stays mounted for one GM and board while a join or template read completes.
+export function SetupLibrary({ encounter, ...props }: Omit<Board, "encounter"> & { encounter: DnD5eEncounter | null }) {
+  const [held, setHeld] = useState(encounter);
+  if (encounter && encounter !== held) setHeld(encounter);
+  const board = encounter ?? held;
+  return board && <BoardLibrary {...props} encounter={board} disabled={props.disabled || !encounter} />;
 }
 
 export function BoardLibrary(props: Board) {
@@ -86,6 +94,12 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
   const write = useLibraryWrite();
   const client = useQueryClient();
   const locked = busy || write.isPending;
+  // A join or board update can interrupt the library preflight before dispatch.
+  const available = useRef(false);
+  useLayoutEffect(() => {
+    available.current = !board?.disabled;
+    return () => { available.current = false; };
+  }, [board?.disabled]);
   function finish(message: string) {
     setEditor(undefined);
     setNotice(message);
@@ -99,6 +113,7 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
     setBusy(true);
     try {
       const refreshed = await list.refetch();
+      if (!available.current) return;
       if (refreshed.isError || !refreshed.data?.some(r => r.id === row.id && r.revision === row.revision && !r.changed)) {
         setNotice("Unavailable or changed. Review the current library before use.");
       } else if (create) await create(row, name);
@@ -128,6 +143,7 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
           }}>Save from roster</Button>}
         </>}
       </div>
+      {board?.disabled && <p role="status">Waiting for the board. Your draft is still here.</p>}
       {notice && <p role="status">{notice}</p>}
       {write.error && <p role="alert">{write.error.message}</p>}
       {list.error && <p role="alert">{list.error.message} <Button onClick={() => void list.refetch()}>Retry</Button></p>}
@@ -135,7 +151,7 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
         {stale && !list.isFetching && <p role="alert">{current
           ? "This entry changed. Current revision " + current.revision + ". Review it before continuing."
           : "This entry is no longer available."}</p>}
-        <EditorForm {...{ campaignId, userId, editor, board, apply }} disabled={locked || list.isFetching || !!list.error || (stale && (!current || editor.mode !== "edit"))}
+        <EditorForm {...{ campaignId, userId, editor, board, apply }} disabled={locked || !!board?.disabled || list.isFetching || !!list.error || (stale && (!current || editor.mode !== "edit"))}
           fork={stale && !!current && editor.mode === "edit"}
           save={async command => {
             const saved = await write.mutateAsync(command);
@@ -159,11 +175,11 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
               {mode === "use" ? board ? "Add to board" : "Create encounter" : mode === "duplicate" ? "Duplicate"
                 : row.changed ? "Review references" : "Edit"}
             </Button>)}
-            <Button variant="danger-ghost" disabled={locked} onClick={() => setDeleting(row)}>Delete</Button>
+            <Button variant="danger-ghost" disabled={locked || board?.disabled} onClick={() => setDeleting(row)}>Delete</Button>
           </div>
         </article>)}
       </>}
-      {deleting && <ConfirmDialog isOpen title="Delete composition?" message={deleting.name} danger confirmLabel="Delete"
+      {deleting && !board?.disabled && <ConfirmDialog isOpen title="Delete composition?" message={deleting.name} danger confirmLabel="Delete"
         onCancel={() => setDeleting(undefined)} onConfirm={() => {
           setDeleting(undefined);
           write.mutate({ action: "delete", campaignId: deleting.campaignId, id: deleting.id,
