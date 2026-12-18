@@ -178,6 +178,14 @@ function transitions(before: EffectsState, draft: EffectsState, board: RosterSta
   return draft;
 }
 
+function configureRecipient(app: EffectApplication, recipient: EffectRecipient, context?: EffectContext) {
+  const resolved = resolveEdit(app.snapshot, recipient.overrides, context);
+  // A fixed DC can be independent of a caster, but a source turn cannot.
+  if (!resolved || (typeof app.source !== "number" && resolved.saves.some(save => save.anchor === "source"))) return null;
+  if (recipient.overrides.saves) recipient.overrides.saves = fixedSaves(resolved.saves);
+  return resolved;
+}
+
 function configureClocks(app: EffectApplication, board: RosterState, refresh: boolean, context?: EffectContext) {
   const sourceId = typeof app.source === "number" ? app.source : undefined;
   const duration = app.snapshot.duration;
@@ -191,9 +199,8 @@ function configureClocks(app: EffectApplication, board: RosterState, refresh: bo
     app.clock.instanceId = sourceId;
   }
   for (const recipient of app.recipients) {
-    const resolved = resolveEdit(app.snapshot, recipient.overrides, context);
+    const resolved = configureRecipient(app, recipient, context);
     if (!resolved) return false;
-    if (recipient.overrides.saves) recipient.overrides.saves = fixedSaves(resolved.saves);
     const resetClock = recipient.overrides.duration ? recipient.clock === undefined : refresh;
     if (resetClock) {
       if (shared && !recipient.overrides.duration) delete recipient.clock;
@@ -289,9 +296,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
         } else {
           Object.assign(r.overrides, structuredClone(definedOverrides(change.overrides)));
         }
-        const effect = resolveEdit(app.snapshot, r.overrides, context);
-        if (!effect) return null;
-        if (r.overrides.saves) r.overrides.saves = fixedSaves(effect.saves);
+        if (!configureRecipient(app, r, context)) return null;
         if (change.type === "recipient" && (change.refresh || change.overrides.duration)
           && !recipientClock(app, r, board)) return null;
         if (!concentrationChoice(draft, app, available)) return null;
