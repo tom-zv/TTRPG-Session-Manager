@@ -20,6 +20,7 @@ test("a sheet reseed preserves temporary blindness and a custom lasting tag with
     preset: { name: "Flash", conditions: [{ name: "blinded" }] },
   })!;
   const effects = seedEffectCarry(applied, 0, [custom, blind]);
+  expect(seedEffectCarry(effects, 0, [custom, blind])).toEqual(effects);
   const projected = projectEffects(effects, 0);
   expect(projected.badges.get("blinded")).toHaveLength(2);
   expect(projected.conditions.filter(c => !c.carry).map(c => c.name)).toEqual(["blinded"]);

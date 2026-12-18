@@ -14,6 +14,8 @@ export interface EffectClock {
 export interface TurnBoundary {
   board: RosterState;
   slot: TurnSlot;
+  /** Parking is already effective when the last member leaves the acting slot. */
+  parkedOnExit?: number[];
   boundary: EffectTiming["boundary"];
 }
 
@@ -39,7 +41,10 @@ export function scheduledBoundaries(before: RosterState, change: Transition): Tu
     outgoing.memberIds.some(id => incoming.memberIds.includes(id)))) return [];
 
   const events: TurnBoundary[] = [];
-  if (outgoing) events.push({ board: before, slot: outgoing, boundary: "end" });
+  if (outgoing) {
+    const parkedOnExit = after.entityStates.filter(m => m.inReserve).map(m => m.instanceId);
+    events.push({ board: before, slot: outgoing, boundary: "end", parkedOnExit });
+  }
   if (incoming) events.push({ board: after, slot: incoming, boundary: "start" });
   return events;
 }
@@ -57,13 +62,14 @@ export function effectClock(duration: EffectDuration, board: RosterState,
   return {
     instanceId, boundary, firstRound: next ? round : round + 1,
     remaining: next ? 1 : duration.count * (duration.kind === "minutes" ? 10 : 1),
-    waitingForStart: next && boundary === "end" && !!currentSlot(board)?.memberIds.includes(instanceId),
+    waitingForStart: next && boundary === "end",
   };
 }
 
 /** Zero means expired. The caller removes the dependency at this boundary. */
 export function tickClock(clock: EffectClock, event: TurnBoundary): EffectClock {
-  if (!event.slot.memberIds.includes(clock.instanceId) || event.board.currentRound < clock.firstRound) return clock;
+  if (!event.slot.memberIds.includes(clock.instanceId) || event.board.currentRound < clock.firstRound ||
+    event.parkedOnExit?.includes(clock.instanceId)) return clock;
   if (clock.waitingForStart) return event.boundary === "start" ? { ...clock, waitingForStart: false } : clock;
   return clock.boundary === event.boundary ? { ...clock, remaining: clock.remaining - 1 } : clock;
 }

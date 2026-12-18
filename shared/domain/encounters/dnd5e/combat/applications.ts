@@ -27,7 +27,8 @@ export type EffectChange =
   | (ApplicationEdit & { type: "recipient"; recipientId: number; overrides: EffectOverrides; refresh?: boolean })
   | (ApplicationEdit & { type: "suppress"; recipientId: number; condition: StandardCondition })
   | (ApplicationEdit & { type: "remove"; recipientId?: number })
-  | { type: "endConcentration" | "stand"; instanceId: number }
+  | { type: "endConcentration"; instanceId: number }
+  | { type: "stand"; instanceId: number }
   | { type: "removeLegacy"; id: number };
 
 function fixedSaves(snapshot: EffectSnapshot): EffectPreset["saves"] {
@@ -172,7 +173,8 @@ function configureClocks(app: EffectApplication, board: RosterState, refresh: bo
     const resolved = resolveEdit(app.snapshot, recipient.overrides, context);
     if (!resolved) return false;
     if (recipient.overrides.saves) recipient.overrides.saves = fixedSaves(resolved);
-    if (recipient.overrides.duration ? recipient.clock === undefined : refresh) {
+    const resetClock = recipient.overrides.duration ? recipient.clock === undefined : refresh;
+    if (resetClock) {
       if (shared && !recipient.overrides.duration) delete recipient.clock;
       else if (!recipientClock(app, recipient, board)) return false;
     } else if (recipient.clock && resolved.duration.kind !== "manual" && resolved.duration.anchor === "source") {
@@ -212,7 +214,8 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
   context?: EffectContext, tracking: Tracking = {}): EffectsState | null {
   if (board.phase === "ended") return null;
   const draft = structuredClone(state);
-  const available = (id: number) => board.entityStates.some(row => row.instanceId === id && !row.inGrave);
+  const available = (id: number) => board.entityStates.some(row => row.instanceId === id
+    && !row.inGrave && (board.phase === "setup" || !row.inReserve));
   if (change.type === "apply") {
     const { targets, source, origin, variantKey, overrides } = change;
     if (!targets.length || new Set(targets.map(t => t.instanceId)).size !== targets.length
@@ -229,14 +232,16 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     if (!concentrationChoice(draft, app, change.concentration)) return null;
     draft.applications.push(app);
   } else if (change.type === "endConcentration") {
+    if (!projectEffects(state, change.instanceId).isConcentrating) return null;
     endConcentration(draft, change.instanceId);
   } else if (change.type === "stand") {
+    if (!draft.fallenProne.includes(change.instanceId) || projectEffects(state, change.instanceId).badges.has("unconscious")) return null;
     draft.fallenProne = draft.fallenProne.filter(id => id !== change.instanceId);
   } else if (change.type === "removeLegacy") {
     const fact = draft.legacy.find(item => item.id === change.id);
     if (!fact || fact.condition.carry) return null;
     draft.legacy = draft.legacy.filter(item => item !== fact);
-  } else if ("applicationId" in change) {
+  } else {
     const app = draft.applications.find(a => a.id === change.applicationId);
     if (!app || change.revision !== app.revision) return null;
     app.revision++;
@@ -311,11 +316,12 @@ export function reconcileEffects(state: EffectsState, before: RosterState, after
  * otherwise lose time. Its detached count resumes on deployment, even after every peer expired. */
 export function expireEffects(state: EffectsState, event: TurnBoundary): EffectsState {
   const draft = structuredClone(state);
-  const parked = new Set(event.board.entityStates.filter(row => row.inReserve).map(row => row.instanceId));
+  const parked = new Set(event.parkedOnExit ?? event.board.entityStates.filter(row => row.inReserve).map(row => row.instanceId));
   for (const app of draft.applications) {
     if (typeof app.source === "number" && parked.has(app.source)) continue;
     const shared = app.clock;
-    const next = shared && tickClock(shared, event);
+    const running = app.recipients.some(r => r.clock === undefined && !parked.has(r.instanceId));
+    const next = shared && running ? tickClock(shared, event) : shared;
     let changed = false;
     app.recipients = app.recipients.filter(r => {
       if (parked.has(r.instanceId)) {
@@ -330,8 +336,7 @@ export function expireEffects(state: EffectsState, event: TurnBoundary): Effects
       if (r.clock) r.clock = updated;
       return updated.remaining > 0;
     });
-    if (app.recipients.some(r => r.clock === undefined)) app.clock = next;
-    else app.clock = null;
+    app.clock = app.recipients.some(r => r.clock === undefined) ? next : null;
     if (changed) app.revision++;
   }
   draft.legacy = draft.legacy.filter(fact => {

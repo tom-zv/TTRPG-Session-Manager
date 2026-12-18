@@ -137,3 +137,54 @@ test("a parked target keeps the unspent shared duration after both peers expire,
   }
   expect(projectEffects(effects, 1).effects).toHaveLength(0);
 });
+
+test("changing the source or editing reminders keeps elapsed rounds and individual duration overrides", () => {
+  const applied = changeEffects(empty, board, { ...cast, preset: { ...hold, conditions: [] }, targets: [
+    target, { instanceId: 2, overrides: { duration: { kind: "manual" } } },
+    { instanceId: 3, overrides: { duration: { kind: "rounds", count: 3, anchor: "source", boundary: "start" } } },
+  ] })!;
+  let current = board;
+  let effects = applied;
+  for (let i = 0; i < 4; i++) {
+    const events = scheduledBoundaries(current, { type: "advance" });
+    effects = events.reduce(expireEffects, effects);
+    current = events[1].board;
+  }
+  const app = effects.applications[0];
+  const edit = { type: "edit" as const, applicationId: app.id, revision: app.revision };
+  const reassigned = changeEffects(effects, current, {
+    ...edit, source: 2, overrides: { reminders: [{ context: "active", text: "Check line of sight" }] },
+  })!;
+  expect([1, 2, 3].map(id => projectEffects(reassigned, id).effects[0].remaining)).toEqual([9, null, 2]);
+  expect(projectEffects(reassigned, 0).isConcentrating).toBe(false);
+  expect(projectEffects(reassigned, 2).isConcentrating).toBe(true);
+  expect(changeEffects(effects, current, { ...edit, source: "manual" })).toBeNull();
+  const next = scheduledBoundaries(current, { type: "advance" })[1].board;
+  const ticked = scheduledBoundaries(next, { type: "advance" }).reduce(expireEffects, reassigned);
+  expect([1, 2, 3].map(id => projectEffects(ticked, id).effects[0].remaining)).toEqual([8, null, 1]);
+});
+
+test("parking the current target freezes its end clock and dismissal removes only its pending saves", () => {
+  const initial = normalizeRoster(state(2, { phase: "setup", currentRound: 0 }));
+  const running = normalizeRoster(state(2));
+  const staged = changeEffects(normalizeEffects(initial), initial, {
+    type: "apply", source: "environment", targets: [{ instanceId: 0 }, target],
+    preset: { name: "Mist", saves: [save], duration: { kind: "nextTurn", anchor: "target", boundary: "end" } },
+  })!;
+  expect(scheduledBoundaries(initial, { type: "advance" })).toEqual([]);
+  const ready = reconcileEffects(staged, initial, running);
+  const live = scheduledBoundaries(initial, { type: "start", after: running }).reduce(expireEffects, ready);
+  const app = live.applications[0];
+  for (const recipient of app.recipients) {
+    live.pending.push({ id: live.nextId++, occurrenceId: 42, applicationId: app.id, recipientId: recipient.id,
+      instanceId: recipient.instanceId, reason: "repeat", save: { ...save, dc: 15 }, status: "due", revision: 1 });
+  }
+  const parked = applyRosterChange(running, { type: "park", memberIds: [0] })!;
+  const boundaries = scheduledBoundaries(running, { type: "roster", after: parked });
+  const result = boundaries.reduce(expireEffects, reconcileEffects(live, running, parked));
+  expect(projectEffects(result, 0).effects[0].remaining).toBe(1);
+  expect(result.pending.map(p => p.instanceId)).toEqual([1]);
+  const finished = scheduledBoundaries(parked, { type: "advance" }).reduce(expireEffects, result);
+  expect(finished.pending).toEqual([]);
+  expect(projectEffects(finished, 0).effects[0].remaining).toBe(1);
+});

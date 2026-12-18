@@ -34,9 +34,11 @@ export function normalizeEffects(board: RosterState & { effects?: EffectsState }
 /** Only the sheet seed replaces these tags. Exhaustion remains on the existing vitals path. */
 export function seedEffectCarry(state: EffectsState, instanceId: number, carry: PcCondition[]): EffectsState {
   let nextId = state.nextId;
+  const seeded = new Map(state.legacy.flatMap(fact => fact.instanceId === instanceId && fact.condition.carry
+    ? [[fact.condition.carry.id, fact.id] as const] : []));
   const legacy = state.legacy.filter(fact => fact.instanceId !== instanceId || !fact.condition.carry);
   for (const entry of carry) {
-    legacy.push({ id: nextId++, instanceId, clock: null,
+    legacy.push({ id: seeded.get(entry.id) ?? nextId++, instanceId, clock: null,
       condition: { name: entry.name, duration: null, startedOnRound: null, carry: structuredClone(entry) } });
   }
   return { ...state, nextId, legacy };
