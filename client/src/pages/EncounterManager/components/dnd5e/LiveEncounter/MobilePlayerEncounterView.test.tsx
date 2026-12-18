@@ -154,7 +154,7 @@ test("the combat sheet has four usable tabs, no build or inventory editing, and 
   expect(currentUrl()).toBe(route);
   expect(opener).toHaveFocus();
   expect(amount).toBeVisible();
-  expect(amount).toHaveValue(9);
+  expect(amount).toHaveValue("9");
   expect(socket().emitsOf("pc-sheet:unwatch")).toHaveLength(1);
   await user.click(opener);
   await user.click(screen.getByRole("button", { name: "Board" }));

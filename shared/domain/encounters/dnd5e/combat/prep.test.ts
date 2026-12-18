@@ -1,0 +1,69 @@
+import { expect, test } from "vitest";
+import { state } from "../testSupport.js";
+import { rollPrepHp, rollPrepInitiative } from "./prep.js";
+import { applyRosterChange, normalizeRoster } from "./roster.js";
+
+function noRoll(): never {
+  throw new Error("Unexpected roll");
+}
+
+test("Each copy rolls its own hit dice and applies the signed adjustment once", () => {
+  const template = { role: "creature", hpFormula: "2d6 + 3" } as const;
+  const dice = [2, 1, 5, 6];
+  const roll = (sides: number) => {
+    expect(sides).toBe(6);
+    return dice.shift()!;
+  };
+  expect(rollPrepHp(template, roll)).toBe(6);
+  expect(rollPrepHp(template, roll)).toBe(14);
+  expect(rollPrepHp({ role: "npc", hpFormula: "1d4-2" }, () => 1)).toBe(1);
+  expect(rollPrepHp({ role: "npc", hpFormula: "1d4-2" }, () => 4)).toBe(2);
+  expect(() => rollPrepHp(template, () => 7)).toThrow(RangeError);
+});
+
+test("PC carry and unsupported, unbounded or partial formulae never consume a die", () => {
+  expect(rollPrepHp({ role: "pc", hpFormula: "2d8" }, noRoll)).toBeNull();
+  for (const hpFormula of [null, "", "0d8", "101d6", "3d7", "2d8 + 99999", "2d8 + 1d4", "1d8/2", "5 + your level", "1d6 + 2 HP"]) {
+    expect(rollPrepHp({ role: "creature", hpFormula }, noRoll)).toBeNull();
+  }
+});
+
+test("A mixed group uses its nominated member once and keeps an entered zero until rerolled", () => {
+  const templates = new Map([
+    [100, { role: "creature", dexterity: 18 }],
+    [101, { role: "npc", dexterity: 7 }],
+  ] as const);
+  let board = normalizeRoster(state(2));
+  board = applyRosterChange(board, { type: "group", name: "Patrol", rollerId: 1, memberIds: [0, 1] })!;
+  board = applyRosterChange(board, { type: "initiative", instanceId: 0, initiative: null })!;
+  const result = rollPrepInitiative(board, 0, templates, "missing", sides => {
+    expect(sides).toBe(20);
+    return 2;
+  });
+  expect(result).toBe(0);
+  board = applyRosterChange(board, { type: "initiative", instanceId: 0, initiative: result })!;
+  expect(board.entityStates.map(row => row.initiative)).toEqual([0, 0]);
+  expect(rollPrepInitiative(board, 1, templates, "missing", noRoll)).toBe(0);
+  expect(rollPrepInitiative(board, 0, templates, "reroll", () => 1)).toBe(-1);
+});
+
+test("Missing initiative never assumes a default modifier or rolls for a PC", () => {
+  const board = normalizeRoster(state(1));
+  board.entityStates[0].initiativeEntered = false;
+  expect(rollPrepInitiative(board, 0, new Map(), "missing", noRoll)).toBeNull();
+  for (const template of [{ role: "npc", dexterity: null }, { role: "pc", dexterity: 18 }] as const) {
+    expect(rollPrepInitiative(board, 0, new Map([[100, template]]), "missing", noRoll)).toBeNull();
+  }
+});
+
+test("A PC sharing an NPC's turn keeps the group out of automatic missing rolls", () => {
+  const templates = new Map([
+    [100, { role: "npc", dexterity: 12 }],
+    [101, { role: "pc", dexterity: 18 }],
+  ] as const);
+  let board = normalizeRoster(state(2));
+  board = applyRosterChange(board, { type: "group", name: "Escort", rollerId: 0, memberIds: [0, 1] })!;
+  board = applyRosterChange(board, { type: "initiative", instanceId: 0, initiative: null })!;
+  expect(rollPrepInitiative(board, 0, templates, "missing", noRoll)).toBeNull();
+  expect(rollPrepInitiative(board, 1, templates, "reroll", () => 10)).toBe(11);
+});

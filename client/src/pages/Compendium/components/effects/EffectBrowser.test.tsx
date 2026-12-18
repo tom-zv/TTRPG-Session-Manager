@@ -1,3 +1,4 @@
+import { refreshUsage } from "../../api/query/referenceRefresh.js";
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
@@ -126,4 +127,27 @@ test("a mounted list drops a revoked row on Back to effects and when opening ano
   await go("/compendium?effect=8");
   await screen.findByText("Torch");
   expect(screen.queryByText("Frost")).toBeNull();
+});
+
+test("source writes remove and restore direct links on the same effect revision", async () => {
+  server.use(http.get("/api/dnd5e/spells", () => json({ spells: [] })));
+  installMatchMedia(1280);
+  let visible = true;
+  const read = () => visible ? {
+    ...effect, preset: { ...effect.preset, sources: [{ candidateId: "opaque" }] },
+    sourceLinks: [{ kind: "entity", id: 31 }],
+  } : { ...effect, preset: { name: "Frost", sources: [] } };
+  server.use(http.get(base, () => json([read()])), http.get(`${base}/7`, () => json(read())));
+  const { queryClient } = renderWithProviders(<Compendium />, {
+    route: "/compendium?effect=7", user: testUser({ isGm: true }), campaigns: [],
+  });
+  const link = () => screen.findByRole("link", { name: "Open entity #31" });
+  expect(await link()).toHaveAttribute("href", "/compendium?entity=31&view=browse");
+  visible = false;
+  refreshUsage(queryClient);
+  await screen.findByText("Manual duration");
+  expect(screen.queryByRole("link", { name: "Open entity #31" })).toBeNull();
+  visible = true;
+  refreshUsage(queryClient);
+  expect(await link()).toBeVisible();
 });

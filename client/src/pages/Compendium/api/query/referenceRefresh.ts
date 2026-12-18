@@ -1,3 +1,4 @@
+import { EFFECT_KEYS } from "./useEffectQueries.js";
 import type { QueryClient, QueryFilters } from "@tanstack/react-query";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
@@ -19,6 +20,7 @@ export const USAGE_KEYS = {
  */
 export function refreshUsage(queryClient: QueryClient, deletedOptionId?: number): void {
   const filters: QueryFilters[] = [
+    { queryKey: EFFECT_KEYS.all },
     { queryKey: SPELL_KEYS.usageLists() },
     {
       queryKey: USAGE_KEYS.all,

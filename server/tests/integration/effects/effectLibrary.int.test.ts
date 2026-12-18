@@ -92,7 +92,7 @@ test("a projected save after revocation preserves protected fields without leaki
   expect(saved.body.preset).toEqual({ ...projected, name: "Revised" });
   expect((await save({ name: "Stale" }).expect(409)).body).toMatchObject({ revision: 3 });
   expect((await send("get", "/effects" + scope, undefined, reader.token).expect(200)).body).toEqual([
-    { id: mine.id, revision: 3, origin: "shared", preset: { ...projected, name: "Revised" } },
+    { id: mine.id, revision: 3, origin: "shared", sourceLinks: [{ kind: "option", id: option.id }], preset: { ...projected, name: "Revised" } },
   ]);
   const fork = (await send("post", path + "/duplicate" + scope, { revision: 3 }, reader.token).expect(201)).body as LibraryEffect;
   await hide(false);
@@ -117,7 +117,8 @@ test("catalog writes require GM authority, respect availability and restore the 
   await send("get", elsewhere, undefined, player.token).expect(404);
   await send("post", "/effects" + scope, preset, player.token).expect(400);
   const read = () => send("get", path + scope, undefined, player.token);
-  expect((await read().expect(200)).body).toEqual({ id, revision: 1, origin: "builtIn", preset });
+  const sourceLinks = [{ kind: "entity", id: monster.templateId }];
+  expect((await read().expect(200)).body).toEqual({ id, revision: 1, origin: "builtIn", preset, sourceLinks });
   await send("put", path + scope, { revision: 1, patch: { name: "Player edit" } }, player.token).expect(404);
   await send("delete", path + scope, { revision: 1 }, player.token).expect(404);
   await send("post", path + "/reset" + scope, { revision: 1 }, player.token).expect(403);
@@ -141,7 +142,13 @@ test("catalog writes require GM authority, respect availability and restore the 
   await send("put", elsewhere, { revision: 6, patch: { name: "Other" } }).expect(404);
   await send("put", `/entities/${monster.templateId}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
   expect((await read().expect(200)).body).toEqual({ id, revision: 6, origin: "builtIn", preset: { ...ward, sources: [] } });
+  const list = async () => (await send("get", "/effects" + scope, undefined, player.token).expect(200)).body;
+  expect(await list()).toEqual([{ id, revision: 6, origin: "builtIn", preset: { ...ward, sources: [] } }]);
   expect((await send("get", path + scope).expect(200)).body.preset).toEqual(preset);
+  await send("put", `/entities/${monster.templateId}/visibility${scope}`, { scope: "campaign", hidden: null }).expect(200);
+  const restored = { id, revision: 6, origin: "builtIn", preset, sourceLinks };
+  expect((await read().expect(200)).body).toEqual(restored);
+  expect(await list()).toEqual([restored]);
 });
 
 test("character defaults validate flags, variants and explicit overrides and recheck sheet access", async () => {

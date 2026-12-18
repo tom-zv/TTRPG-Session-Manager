@@ -20,14 +20,14 @@ export interface TurnBoundary {
 }
 
 type Transition =
-  | { type: "advance" }
+  | { type: "advance"; turn?: NonNullable<ReturnType<typeof replayTurn>> }
   | { type: "start" | "roster" | "restore"; after: RosterState };
 
 /** Call for an accepted transition only. A grant generation is not a count of elapsed turns. */
 export function scheduledBoundaries(before: RosterState, change: Transition): TurnBoundary[] {
   if (change.type === "restore") return [];
   if (change.type === "advance") {
-    const turn = replayTurn(before);
+    const turn = change.turn ?? replayTurn(before);
     return turn ? [
       { board: before, slot: turn.outgoing, boundary: "end" },
       { board: turn.state, slot: turn.incoming, boundary: "start" },

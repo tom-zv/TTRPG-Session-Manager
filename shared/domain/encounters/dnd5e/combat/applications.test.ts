@@ -21,6 +21,29 @@ const cast = {
 };
 const target = { instanceId: 1 };
 
+test("only effective source saves require a combatant, including inherited and overridden rules", () => {
+  const saves: EffectSave[] = [{ ...save, anchor: "source", dc: { kind: "fixed", value: 13 } }];
+  const preset = { name: "Warning", saves };
+  const manual = { ...cast, preset, source: "environment" as const };
+  expect(changeEffects(empty, board, manual)).toBeNull();
+  const replaced = changeEffects(empty, board, {
+    ...manual, targets: [{ ...target, overrides: { saves: [] } }],
+  })!;
+  const [app] = replaced.applications;
+  expect(projectEffects(replaced, 1).effects[0].snapshot.saves).toEqual([]);
+  expect(changeEffects(replaced, board, { type: "recipient", applicationId: app.id,
+    revision: 1, recipientId: app.recipients[0].id, overrides: { saves } })).toBeNull();
+
+  const applied = changeEffects(empty, board, {
+    ...cast, preset: { name: "Warning" }, targets: [{ ...target, overrides: { saves } }],
+  })!;
+  const edit = { type: "edit" as const, applicationId: applied.applications[0].id, revision: 1 };
+  expect(changeEffects(applied, board, { ...edit, source: "manual", overrides: { saves: [] } })).toBeNull();
+  const reassigned = changeEffects(applied, board, { ...edit, source: 2 })!;
+  expect(reassigned.applications[0].source).toBe(2);
+  expect(projectEffects(reassigned, 1).effects[0].snapshot.saves).toMatchObject([{ anchor: "source", dc: 13 }]);
+});
+
 test("suppressing paralysis leaves the independent cause and preserves the other two recipients", () => {
   const held = changeEffects(empty, board, cast)!;
   const app = held.applications[0];

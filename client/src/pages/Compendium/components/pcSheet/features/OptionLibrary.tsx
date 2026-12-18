@@ -1,3 +1,4 @@
+import { RelatedEffects } from "../../effects/RelatedEffects.js";
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail,
@@ -383,8 +384,8 @@ function OptionCampaignsDialog({ name, id, lifecycle, onClose, onGone }: {
 
 type Pane = { kind: "preview" } | { kind: "acquire" };
 
-function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onEdit, onGone, onReset, onPick, pickLabel, canAcquire, onAcquired }: {
-  catalog: PcCatalogAdapter; id: number; row?: PcCatalogOptionSummary; fixedKind?: PcCatalogKind; pane: Pane; setPane: (pane: Pane) => void;
+function DetailPane({ inCompendium, catalog, id, row, fixedKind, pane, setPane, onOpen, onEdit, onGone, onReset, onPick, pickLabel, canAcquire, onAcquired }: {
+  inCompendium: boolean; catalog: PcCatalogAdapter; id: number; row?: PcCatalogOptionSummary; fixedKind?: PcCatalogKind; pane: Pane; setPane: (pane: Pane) => void;
   onOpen: (id: number) => void; onEdit: () => void; onGone: () => void; onReset: (saved: PcCatalogWriteResult) => void;
   onPick?: (option: PcCatalogOptionDetail) => void; pickLabel: string;
   canAcquire: boolean; onAcquired: (featureId: PcFeatureId) => void;
@@ -408,6 +409,7 @@ function DetailPane({ catalog, id, row, fixedKind, pane, setPane, onOpen, onEdit
   return (
     <div className={styles.detailWrap}>
       <OptionPreview detail={detail} fixedKind={fixedKind} onOpenReference={reference => onOpen(reference.id)} />
+      {inCompendium && !onPick && <RelatedEffects kind="option" id={detail.id} name={detail.name} />}
       <div className={styles.actions}>
         {onPick ? (
           <Button variant="primary" onClick={() => onPick(detail)}>{pickLabel} {detail.name}</Button>
@@ -695,6 +697,7 @@ export function OptionLibrary({
     />
   ) : selected !== null ? (
     <DetailPane
+      inCompendium={mode === "library" && !!onSelect}
       key={selected}
       catalog={catalog}
       id={selected}

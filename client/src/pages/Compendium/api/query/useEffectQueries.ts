@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { overlappingWrites } from "src/api/query/overlappingWrites.js";
-import { listEffects, readEffect, writeEffect, type EffectWrite } from "../effectApi.js";
+import { listEffectSuggestions, listEffects, readEffect, writeEffect, type EffectWrite } from "../effectApi.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 
 export const EFFECT_KEYS = {
@@ -49,5 +49,14 @@ export function useEffectWrite(viewer: ItemViewer) {
       // A share, edit or removal may change several campaigns. Never install a write response.
       return client.invalidateQueries({ queryKey: EFFECT_KEYS.all });
     },
+  });
+}
+
+export function useEffectSuggestions(viewer: ItemViewer, entityId: number | undefined, controlRevision?: number) {
+  return useQuery({
+    ...recheck,
+    queryKey: [...EFFECT_KEYS.scope(viewer), "suggestions", entityId, controlRevision],
+    enabled: entityId !== undefined && viewer.campaignId !== null,
+    queryFn: ({ signal }) => listEffectSuggestions(viewer.campaignId!, entityId!, signal),
   });
 }

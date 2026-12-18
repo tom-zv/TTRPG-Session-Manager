@@ -1,10 +1,12 @@
 import type { CompendiumCampaignsInput, CompendiumGmState, CompendiumVisibilityInput } from "../../domain/compendiumScope.js";
-import type { EffectOverrides, EffectPreset } from "./types.js";
+import type { EffectOverrides, EffectPreset, EffectSnapshot, EffectSource } from "./types.js";
 
 export interface LibraryEffect {
   id: number;
   revision: number;
   preset: EffectPreset;
+  /** Read-only destinations in projected sources order. Never part of a preset write. */
+  sourceLinks?: readonly ({ kind: EffectSourceKind; id: number } | null)[];
   origin: "personal" | "shared" | "catalog" | "builtIn";
   /** Only the owner sees whether they share it in the current campaign. */
   sharedHere?: boolean;
@@ -22,6 +24,15 @@ export interface EffectChoice {
   added?: boolean;
   variantKey?: string;
   overrides?: EffectOverrides;
+}
+
+/** Private preview for the requesting viewer. Never copy it to encounter state. */
+export interface EffectSuggestion {
+  effect: LibraryEffect;
+  matchedSources: EffectSource[];
+  choice?: EffectChoice;
+  /** Null if stored defaults no longer fit the current preset. */
+  snapshot: EffectSnapshot | null;
 }
 
 /** Links authored against this installation. Imported candidates keep their opaque inventory identity. */

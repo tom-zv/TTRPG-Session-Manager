@@ -1,7 +1,8 @@
+import type { ApplicationReplay } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { type ActingContext, type HpDisplay, mayAdjustHp, mayRunEntity, maySetHpValues } from "shared/domain/encounters/dnd5e/view.js";
+import { type ActingContext, type HpDisplay, hasControlledCombatant, isInPlay, mayAdjustHp, mayRunEntity, maySetHpValues } from "shared/domain/encounters/dnd5e/view.js";
 import { EncounterAuthorizationError } from "../EncounterAuthorizationError.js";
 
 /**
@@ -14,6 +15,8 @@ export type DnD5eAuthContext = {
   isGm: boolean;
   /** Evaluated from the locked active slot and profiles for a standalone advance. */
   mayEndTurn?: boolean;
+  /** Includes dependencies removed by the resolved change, not just explicit targets. */
+  effect?: ApplicationReplay;
   /** Whether the user controls this entity instance. Always true for a GM. */
   controls: (instanceId: number) => boolean;
   /** How much of this entity instance's HP the user is shown. Always exact for a GM. */
@@ -85,7 +88,20 @@ const setsCurrentHp = (
   return target !== undefined && maySetHpValues(actingContext(context), target) && event.values.hp <= target.maxHp;
 };
 
+/** Also used by history against the would-be original board with current assignments. */
+export function mayChangeEffects(context: DnD5eAuthContext, change: ApplicationReplay) {
+  const { entityStates, phase } = context.state;
+  if ((change.kind === "resolution" || change.kind === "turn") &&
+      change.results.some(result => !context.controls(result.prompt.instanceId))) return false;
+  const ids = change.kind === "turn" && change.explicitIds !== undefined
+    ? change.explicitIds : [...change.affectedIds, ...change.references];
+  return change.kind !== "exhaustion" && phase === "running" && hasControlledCombatant(actingContext(context), entityStates) &&
+    ids.every(id => entityStates.some(member => member.instanceId === id && isInPlay(member)));
+}
+
 const DND5E_EVENT_AUTH_RULES = {
+  effect: context => !!context.effect && (context.isGm || mayChangeEffects(context, context.effect)),
+  effectChange: () => false,
   roster: gmOnly,
   rosterChange: () => false,
   addEntity: gmOnly,
@@ -106,7 +122,8 @@ const DND5E_EVENT_AUTH_RULES = {
   // The locked planner also checks the actor and every original action.
   history: (context, event) => context.state.phase === "running" && (context.isGm || event.values.kind !== "rewind"),
   nextTurn: () => false,
-  advanceTurn: context => context.isGm || context.mayEndTurn === true,
+  advanceTurn: context => context.isGm || (context.mayEndTurn === true &&
+    (!context.effect || mayChangeEffects(context, context.effect))),
 
   damage: adjustsHp,
   heal: adjustsHp,

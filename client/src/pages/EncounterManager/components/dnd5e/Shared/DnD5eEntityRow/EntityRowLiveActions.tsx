@@ -4,6 +4,7 @@ import { GiTombstone } from "react-icons/gi";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
+import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { LiveHpActionControl } from "./LiveHpActionControl.js";
 import styles from "./DnD5eEntityRow.module.css";
 
@@ -11,6 +12,7 @@ const FEEDBACK_DISPLAY_MS = 6000;
 
 type EntityRowLiveActionsProps = {
   entity: DnD5eEntity;
+  targets?: CombatTargets;
   canMutate: boolean;
   /** May damage or heal this entity (the GM, or a player with a visible combatant of their own). */
   canAdjustHp: boolean;
@@ -25,6 +27,7 @@ type EntityRowLiveActionsProps = {
 
 export const EntityRowLiveActions: React.FC<EntityRowLiveActionsProps> = ({
   entity,
+  targets,
   canMutate,
   canAdjustHp,
   hpDisplay = "exact",
@@ -47,9 +50,10 @@ export const EntityRowLiveActions: React.FC<EntityRowLiveActionsProps> = ({
 
   const handleQuickDamage = useCallback(
     (amount: number) => {
-      if (!canAdjustHp) return;
-      void actions.hp.damage(guardSelfDamage ? { kind: "unknown" } : actionSource, entity.instanceId, amount).then((applied) => {
+      if (!canAdjustHp) return Promise.resolve(false);
+      return actions.hp.damage(guardSelfDamage ? { kind: "unknown" } : actionSource, entity.instanceId, amount).then((applied) => {
         if (applied && concealed) setFeedback(`Dealt ${amount} damage to ${entityName}.`);
+        return applied;
       });
     },
     [actions.hp, canAdjustHp, concealed, entity.instanceId, entityName, actionSource, guardSelfDamage]
@@ -57,9 +61,10 @@ export const EntityRowLiveActions: React.FC<EntityRowLiveActionsProps> = ({
 
   const handleQuickHeal = useCallback(
     (amount: number) => {
-      if (!canAdjustHp) return;
-      void actions.hp.heal(actionSource, entity.instanceId, amount).then((applied) => {
+      if (!canAdjustHp) return Promise.resolve(false);
+      return actions.hp.heal(actionSource, entity.instanceId, amount).then((applied) => {
         if (applied && concealed) setFeedback(`Healed ${entityName} by ${amount}.`);
+        return applied;
       });
     },
     [actions.hp, canAdjustHp, concealed, entity.instanceId, entityName, actionSource]
@@ -70,6 +75,9 @@ export const EntityRowLiveActions: React.FC<EntityRowLiveActionsProps> = ({
       <LiveHpActionControl
         entityName={entityName}
         disabled={!canAdjustHp}
+        onTarget={targets?.selected.length
+          ? (action, input, accepted) => targets.begin(action, entity.instanceId, input, targets.version, accepted)
+          : undefined}
         onDamage={handleQuickDamage}
         onHeal={handleQuickHeal}
       />

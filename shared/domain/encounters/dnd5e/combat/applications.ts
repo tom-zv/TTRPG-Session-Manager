@@ -118,7 +118,7 @@ export function projectEffects(state: EffectsState, instanceId: number, tracking
   return { badges, conditions, effects, isConcentrating };
 }
 
-function linked(app: EffectApplication, recipient: EffectRecipient) {
+export function linked(app: EffectApplication, recipient: EffectRecipient) {
   return recipient.overrides.concentration ?? app.snapshot.concentration;
 }
 
@@ -126,7 +126,7 @@ function concentrates(app: EffectApplication) {
   return app.recipients.some(recipient => linked(app, recipient));
 }
 
-function endConcentration(state: EffectsState, instanceId: number, except?: number) {
+export function endConcentration(state: EffectsState, instanceId: number, except?: number) {
   state.manualConcentration = state.manualConcentration.filter(id => id !== instanceId);
   for (const app of state.applications) {
     if (app.id === except || app.source !== instanceId || !concentrates(app)) continue;
@@ -135,12 +135,15 @@ function endConcentration(state: EffectsState, instanceId: number, except?: numb
   }
 }
 
-function prune(state: EffectsState) {
+export function prune(state: EffectsState) {
   state.applications = state.applications.filter(app => app.recipients.length);
   state.pending = state.pending.filter(prompt => {
     const app = state.applications.find(a => a.id === prompt.applicationId);
+    if (prompt.reason === "concentration" && prompt.applicationId === 0) {
+      return state.manualConcentration.includes(prompt.instanceId);
+    }
     if (!app) return false;
-    return prompt.reason === "concentration" ? app.source === prompt.instanceId && concentrates(app)
+    return prompt.reason === "concentration" ? app.source === prompt.instanceId && app.recipients.some(r => !r.dormant && linked(app, r))
       : app.recipients.some(r => r.id === prompt.recipientId && r.instanceId === prompt.instanceId);
   });
 }
@@ -175,6 +178,14 @@ function transitions(before: EffectsState, draft: EffectsState, board: RosterSta
   return draft;
 }
 
+function configureRecipient(app: EffectApplication, recipient: EffectRecipient, context?: EffectContext) {
+  const resolved = resolveEdit(app.snapshot, recipient.overrides, context);
+  // A fixed DC can be independent of a caster, but a source turn cannot.
+  if (!resolved || (typeof app.source !== "number" && resolved.saves.some(save => save.anchor === "source"))) return null;
+  if (recipient.overrides.saves) recipient.overrides.saves = fixedSaves(resolved.saves);
+  return resolved;
+}
+
 function configureClocks(app: EffectApplication, board: RosterState, refresh: boolean, context?: EffectContext) {
   const sourceId = typeof app.source === "number" ? app.source : undefined;
   const duration = app.snapshot.duration;
@@ -188,9 +199,8 @@ function configureClocks(app: EffectApplication, board: RosterState, refresh: bo
     app.clock.instanceId = sourceId;
   }
   for (const recipient of app.recipients) {
-    const resolved = resolveEdit(app.snapshot, recipient.overrides, context);
+    const resolved = configureRecipient(app, recipient, context);
     if (!resolved) return false;
-    if (recipient.overrides.saves) recipient.overrides.saves = fixedSaves(resolved.saves);
     const resetClock = recipient.overrides.duration ? recipient.clock === undefined : refresh;
     if (resetClock) {
       if (shared && !recipient.overrides.duration) delete recipient.clock;
@@ -240,7 +250,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
     if (!targets.length || new Set(targets.map(t => t.instanceId)).size !== targets.length
       || targets.some(t => !available(t.instanceId)) || typeof source === "number" && !available(source)) return null;
     const base = resolveEffectSnapshot(change.preset, { variantKey, overrides, context });
-    if (!base.ok) return null;
+    if (!base.ok || base.value.conditions.some(condition => condition.name === "exhaustion")) return null;
     const app: EffectApplication = {
       id: draft.nextId++, revision: 1, source, ...(origin && { preset: { ...origin } }),
       snapshot: base.value, clock: null,
@@ -286,9 +296,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
         } else {
           Object.assign(r.overrides, structuredClone(definedOverrides(change.overrides)));
         }
-        const effect = resolveEdit(app.snapshot, r.overrides, context);
-        if (!effect) return null;
-        if (r.overrides.saves) r.overrides.saves = fixedSaves(effect.saves);
+        if (!configureRecipient(app, r, context)) return null;
         if (change.type === "recipient" && (change.refresh || change.overrides.duration)
           && !recipientClock(app, r, board)) return null;
         if (!concentrationChoice(draft, app, available)) return null;
@@ -315,7 +323,10 @@ export function reconcileEffects(state: EffectsState, before: RosterState, after
     active.add(id);
   }
   const members = new Set(after.entityStates.map(m => m.instanceId));
-  draft.pending = draft.pending.filter(p => active.has(p.instanceId));
+  draft.pending = draft.pending.filter(p => {
+    const source = draft.applications.find(app => app.id === p.applicationId)?.source;
+    return active.has(p.instanceId) && (typeof source !== "number" || active.has(source));
+  });
   draft.manualConcentration = draft.manualConcentration.filter(id => members.has(id));
   draft.fallenProne = draft.fallenProne.filter(id => members.has(id));
   draft.legacy = draft.legacy.filter(fact => members.has(fact.instanceId));

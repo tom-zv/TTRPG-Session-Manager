@@ -1,3 +1,4 @@
+import { RelatedEffects } from "../effects/RelatedEffects.js";
 import React from "react";
 import {
   formatSpellComponents,
@@ -182,6 +183,7 @@ export const SpellCard: React.FC<SpellCardProps> = ({
         </>
       )}
 
+      {!editing && !compact && spell && <RelatedEffects kind="spell" id={spell.id} name={spell.name} concentration={spell.concentration} />}
       {footer}
     </article>
   );

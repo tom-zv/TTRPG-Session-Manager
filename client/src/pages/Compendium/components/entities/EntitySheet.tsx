@@ -1,3 +1,4 @@
+import { RelatedEffects } from "../effects/RelatedEffects.js";
 import React, { useId, useMemo, useRef, useState } from "react";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { EntityEntrySections } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
@@ -260,6 +261,7 @@ export const EntitySheet: React.FC<{
           )}
         </details>
       )}
+      {!editing && <RelatedEffects kind="entity" id={entity.templateId} name={entity.name} />}
       {children}
     </article>
   );

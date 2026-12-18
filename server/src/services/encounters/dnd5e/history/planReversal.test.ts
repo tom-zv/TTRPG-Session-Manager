@@ -1,5 +1,7 @@
-import { replayRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { advanceTurn, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { replayRosterChange, rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
+import { advanceTurn, currentSlot, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { expect, test } from "vitest";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
@@ -7,6 +9,7 @@ import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/Event
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { addEntity, combatProfile, damage, encounterEntity, encounterState, removeEntity } from "../../../../../tests/fixtures/encounters.js";
 import type { ActionRecord, ActionReversal, PcAuthorityFact } from "./actionRecord.js";
+import { effectDelta } from "../dnd5eRequestExecutor.js";
 import { deriveAction } from "./deriveAction.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
 
@@ -173,6 +176,54 @@ test("Only the original player with live membership and control can correct thei
   expect(planReversal(context, undo)).toMatchObject({ ok: false, reason: "forbidden" });
 });
 
+function effectTable() {
+  const board = table();
+  const { context, profilesByTemplateId, record } = board;
+  profilesByTemplateId.set(101, combatProfile(101, { controllerUserIds: [7] }));
+  function change(command: EffectChange) {
+    const previous = context.state.effects!;
+    const nextEffects = changeEffects(previous, rosterState(context.state), command)!;
+    const { keys, after, nextId } = effectDelta(previous, nextEffects)!;
+    return record({ type: "effectChange", values: {
+      kind: "manual", keys, resolved: after, nextId, affectedIds: [1], references: [0],
+    } });
+  }
+  const apply = { type: "apply", source: 0, preset: { name: "Ward" }, targets: [{ instanceId: 1 }] } satisfies EffectChange;
+  const origin = { id: 17, revision: 1 };
+  return { ...board, change, apply, origin };
+}
+
+test.each(["undo", "redo"] as const)("A player needs current control of the preset source for %s", kind => {
+  const { context, profilesByTemplateId, change, apply, origin, commit, preview } = effectTable();
+  const gm = context.viewer;
+  context.viewer = player;
+  const action = change({ ...apply, origin });
+  if (kind === "redo") commit(preview("undo", action));
+  const offered = preview(kind, action);
+
+  profilesByTemplateId.set(100, combatProfile(100, { role: "pc", controllerUserIds: [8] }));
+  expect(previewReversal(context, kind, action.operationId)).toMatchObject({ ok: false, reason: "forbidden" });
+  expect(planReversal(context, offered)).toMatchObject({ ok: false, reason: "forbidden" });
+  context.viewer = gm;
+  commit(preview(kind, action));
+  expect(context.state.effects!.applications).toHaveLength(kind === "redo" ? 1 : 0);
+});
+
+test("A participant can correct edits to another caster's preset and manual effects from that caster", () => {
+  const { context, profilesByTemplateId, change, apply, origin, commit, preview } = effectTable();
+  profilesByTemplateId.set(100, combatProfile(100, { role: "pc", controllerUserIds: [8] }));
+  change({ ...apply, origin });
+  const app = context.state.effects!.applications[0];
+  context.viewer = player;
+  const edit = change({ type: "edit", applicationId: app.id, revision: app.revision, overrides: { reference: "Updated" } });
+  commit(preview("undo", edit));
+  commit(preview("redo", edit));
+  expect(context.state.effects!.applications[0].snapshot.reference).toBe("Updated");
+  const manual = change(apply);
+  commit(preview("undo", manual));
+  expect(context.state.effects!.applications).toHaveLength(1);
+});
+
 test("A player needs the original turn actor and cannot reverse an older turn", () => {
   const { context, record, preview, profilesByTemplateId } = table();
   context.viewer = player;
@@ -203,6 +254,100 @@ test("Restoring a removed member preserves unsorted roster order and does not al
   commit(preview("undo", remove));
   expect(context.state.entityStates).toEqual(before.entityStates);
   expect(context.state.nextInstanceId).toBe(6);
+});
+
+function expectOrderedCorrection(game: ReturnType<typeof table>, first: ActionRecord, later: ActionRecord) {
+  const { context, commit, preview } = game;
+  expect.soft(previewReversal(context, "undo", first.operationId)).toMatchObject({
+    ok: false, reason: "dependency", blockerId: later.operationId,
+  });
+  commit(preview("undo", later));
+  commit(preview("undo", first));
+  expect(previewReversal(context, "redo", later.operationId)).toMatchObject({
+    ok: false, reason: "dependency", blockerId: first.operationId,
+  });
+  commit(preview("redo", first));
+  commit(preview("redo", later));
+}
+
+test.each(["burial", "lethal hit", "parking"])("an empty %s still spends the successor's start", path => {
+  const game = effectTable();
+  const { change, apply, record } = game;
+  change({ ...apply, preset: { name: "Ward", duration: { kind: "nextTurn", anchor: "target", boundary: "start" } } });
+  const removed = change({ type: "remove", applicationId: 1, revision: 1 });
+  const burial = { type: "moveToGrave", values: { targetId: 0 } } satisfies DnD5eEncounterEvent;
+  const placement = path === "parking" ? record({ type: "rosterChange", values: { type: "park", memberIds: [0] } })
+    : path === "lethal hit" ? record(damage(0, 10), burial) : record(burial);
+  expectOrderedCorrection(game, removed, placement);
+  expect(currentSlot(rosterState(game.context.state))?.memberIds).toEqual([1]);
+});
+
+test("leaving the acting slot spends an outgoing save boundary, but parking freezes it", () => {
+  for (const park of [false, true]) {
+    const game = effectTable();
+    const { change, apply, record, preview, commit } = game;
+    change({ ...apply, source: 1, preset: { name: "Ward", saves: [{
+      anchor: { instanceId: 0 }, boundary: "end", ability: "wis", dc: { kind: "fixed", value: 14 },
+      onSuccess: "endRecipient", onFailure: "continue",
+    }] } });
+    const removed = change({ type: "remove", applicationId: 1, revision: 1 });
+    if (park) {
+      record({ type: "rosterChange", values: { type: "park", memberIds: [0] } });
+      commit(preview("undo", removed));
+    } else {
+      const burial = record({ type: "moveToGrave", values: { targetId: 0 } });
+      expectOrderedCorrection(game, removed, burial);
+    }
+    expect(game.context.state.effects!.applications).toHaveLength(park ? 1 : 0);
+  }
+});
+
+test("changing a representative and restoring a group member spend no start", () => {
+  const { context, change, apply, record, commit, preview } = effectTable();
+  replayRosterChange(context.state, { type: "group", memberIds: [0, 1], name: "Pair", rollerId: 0 });
+  change({ ...apply, preset: { name: "Ward", duration: { kind: "nextTurn", anchor: "target", boundary: "start" } } });
+  const removed = change({ type: "remove", applicationId: 1, revision: 1 });
+  record({ type: "moveToGrave", values: { targetId: 0 } });
+  record({ type: "restoreFromGrave", values: { targetId: 0, hp: 10 } });
+  commit(preview("undo", removed));
+  expect(context.state.effects!.applications[0].recipients[0].clock?.remaining).toBe(1);
+});
+
+test.each([1, 2, 3, "park source"])("dismissed repeat checks depend on placement of actor and source only (%s)", targetId => {
+  const game = effectTable();
+  const { context, change, apply, record, commit, preview } = game;
+  context.state = normalize(encounterState([encounterEntity(0), encounterEntity(1), encounterEntity(2), encounterEntity(3)]));
+  change({ ...apply, source: 2, preset: { name: "Ward", saves: [{
+    anchor: { instanceId: 0 }, boundary: "start", ability: "wis", dc: { kind: "fixed", value: 14 },
+    onSuccess: "endRecipient", onFailure: "continue",
+  }] } });
+  const board = rosterState(context.state);
+  const due = triggerBoundary(context.state.effects!, { board, slot: currentSlot(board)!, boundary: "start" }, board);
+  context.state.effects = due;
+  const [prompt] = due.pending;
+  const resolved = resolveSaves(due, [{ pendingId: prompt.id, revision: prompt.revision, outcome: "dismiss" }])!;
+  const { keys, after, nextId } = effectDelta(due, resolved.state)!;
+  const dismissed = record({ type: "effectChange", values: {
+    kind: "resolution", keys, resolved: after, nextId, affectedIds: [1], references: [0, 2], results: resolved.results,
+  } });
+  const placement = typeof targetId === "string"
+    ? record({ type: "rosterChange", values: { type: "park", memberIds: [2] } })
+    : record({ type: "moveToGrave", values: { targetId } });
+  if (targetId === 3) commit(preview("undo", dismissed));
+  else expectOrderedCorrection(game, dismissed, placement);
+  expect(context.state.effects!.pending).toEqual(targetId === 3 ? [prompt] : []);
+});
+
+test.each(["removeLegacy", "setConditions"])("a clock removed by %s cannot return past its next start", path => {
+  const game = effectTable();
+  const { context, record, change } = game;
+  record({ type: "setConditions", values: { targetId: 0, conditions: [{ name: "Bless", duration: 1, startedOnRound: null }] } });
+  const removed = path === "removeLegacy" ? change({ type: "removeLegacy", id: 1 })
+    : record({ type: "setConditions", values: { targetId: 0, conditions: [] } });
+  record(next);
+  expect(previewReversal(context, "undo", removed.operationId).ok).toBe(true);
+  const wrap = record(next);
+  expectOrderedCorrection(game, removed, wrap);
 });
 
 test("A timed condition reads the turn and cannot be redone after the clock moves on", () => {
@@ -440,4 +585,11 @@ test("Parking the previous actor makes a waiting member's visibility correction 
     expect(context.state.turnGeneration).toBe(token.turnGeneration + 1);
     expect(advanceTurn(normalize(context.state), context.runId, token)).toBeNull();
   }
+});
+
+test("a turn grant cannot authorize an unrelated event in the same correction", () => {
+  const { context, record } = table();
+  context.viewer = player;
+  const mixed = record(next, damage(1, 2));
+  expect(previewReversal(context, "undo", mixed.operationId)).toMatchObject({ ok: false, reason: "forbidden" });
 });

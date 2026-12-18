@@ -1,3 +1,4 @@
+import { effectSlice, projectBoard, replaceEffects, type EffectKeys, type EffectSlice } from "./applicationEvents.js";
 import type { DnD5eEncounterState } from "../encounter.js";
 import type { DnD5eEntityState } from "../entity.js";
 import { retainRosterAllocations } from "./roster.js";
@@ -16,6 +17,7 @@ const memberKeys = new Set<keyof MemberFields>([
 ]);
 
 export type CombatChange =
+  | { scope: "effects"; keys: EffectKeys; before: EffectSlice; after: EffectSlice; nextId: number }
   | { scope: "board"; before: Partial<BoardFields>; after: Partial<BoardFields> }
   | { scope: "entity"; instanceId: number } & (
       | { before: Partial<MemberFields>; after: Partial<MemberFields> }
@@ -61,6 +63,13 @@ export function restoreCombat(state: RestoredState, restore: CombatRestore): Res
   const undo = restore.direction === "before";
   for (const changes of restore.steps) {
     for (const change of changes) {
+      if (change.scope === "effects") {
+        const current = draft.effects;
+        const { keys, before, after, nextId } = change;
+        if (!current || !sameValue(effectSlice(current, keys), undo ? after : before)) return null;
+        projectBoard(draft, replaceEffects(current, keys, undo ? before : after, nextId));
+        continue;
+      }
       if (change.scope === "board") {
         const { nextInstanceId: before, roster: oldRoster, ...previous } = change.before;
         const { nextInstanceId: after, roster: newRoster, ...next } = change.after;

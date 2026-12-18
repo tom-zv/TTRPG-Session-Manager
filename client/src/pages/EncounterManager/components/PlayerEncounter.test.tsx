@@ -502,7 +502,7 @@ describe("player actions and history", () => {
 
       // Bram's initiative (20) and current HP (33) are editable; Cora's are plain text.
       fireEvent.keyDown(within(row("Bram")).getByRole("button", { name: "Current HP: 33" }), { key: "Enter" });
-      const input = await within(row("Bram")).findByRole("textbox");
+      const input = await within(row("Bram")).findByRole("textbox", { name: "Current HP" });
       fireEvent.change(input, { target: { value: "50" } });
       fireEvent.keyDown(input, { key: "Enter" });
       const hpChange = { type: "setCurrentHp", values: { targetId: 0, hp: 40 } } as const;
@@ -512,7 +512,7 @@ describe("player actions and history", () => {
       }));
       await waitFor(() => expect(within(row("Bram")).getAllByText("40")).toHaveLength(2));
       fireEvent.keyDown(within(row("Bram")).getByRole("button", { name: "20" }), { key: "Enter" });
-      const initiative = await within(row("Bram")).findByRole("textbox");
+      const initiative = await within(within(row("Bram")).getByLabelText("Initiative value")).findByRole("textbox");
       fireEvent.change(initiative, { target: { value: "18" } });
       fireEvent.keyDown(initiative, { key: "Enter" });
       expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "setInitiative", values: { targetId: 0, initiative: 18 } }]);
@@ -525,6 +525,39 @@ describe("player actions and history", () => {
     } finally {
       templates.pop();
     }
+  });
+
+  test.each(["Enter", "Tab"])("a refused player temp edit via %s waits for explicit retry", async (key) => {
+    const user = userEvent.setup();
+    const socket = fakeSocket("/encounter");
+    await openBoard();
+    const bram = within(row("Bram"));
+    await user.click(bram.getByRole("button", { name: "Temporary HP: 0" }));
+    const field = () => bram.getByRole("textbox", { name: "Temporary HP" });
+    await user.keyboard("9/2");
+    await user.keyboard(`{${key}}`);
+    const event = { type: "setTempHp", values: { targetId: 0, tempHp: 4, source: { kind: "combatant", instanceId: 0 } } } as const;
+    expect(requests().map(request => request.requestedEvents)).toEqual([[event]]);
+    expect(field()).toHaveValue("9/2");
+    field().focus();
+    await user.keyboard("{Enter}{Tab}");
+    expect(requests()).toHaveLength(1);
+
+    await act(async () => socket.ack("encounter:request", { success: false, error: "Refused" }));
+    expect(field()).toHaveValue("9/2");
+    field().focus();
+    await user.tab();
+    expect(requests()).toHaveLength(1);
+    field().focus();
+    expect(field()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(requests().map(request => request.requestedEvents)).toEqual([[event], [event]]);
+    await act(async () => socket.ack("encounter:request", { success: true }));
+    expect(bram.getByRole("button", { name: "Temporary HP: 0" })).toBeVisible();
+    act(() => socket.serverEmit("encounter:operation", {
+      ...damage(ambush.id, 5, 0, 0), appliedEvents: [event],
+    }));
+    expect(await bram.findByRole("button", { name: "Temporary HP: 4" })).toBeVisible();
   });
 
   test("the player clicks Temporary HP to set it from zero and clear it on their own PC", async () => {

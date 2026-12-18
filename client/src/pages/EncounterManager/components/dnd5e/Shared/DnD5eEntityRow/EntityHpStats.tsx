@@ -1,7 +1,10 @@
-import React from "react";
+import React, { useState } from "react";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { getHpStatus, HP_STATUS_LABEL, type HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { EditableField } from "src/components/FormControls/index.js";
+import { AmountField } from "../AmountField.js";
+import { parseAmount } from "../amount.js";
+import amountStyles from "./LiveHpActionControl.module.css";
 import styles from "./DnD5eEntityRow.module.css";
 
 type EntityHpStatsProps = {
@@ -15,7 +18,8 @@ type EntityHpStatsProps = {
   hpDisplay?: HpDisplay;
   onMaxHpChange: (value: number) => void;
   onCurrentHpChange: (value: number) => void;
-  onTempHpChange?: (value: number) => void;
+  tempEditScope?: string;
+  onTempHpChange?: (value: number, input: string) => void | Promise<boolean>;
 };
 
 export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
@@ -26,6 +30,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
   hpDisplay = "exact",
   onMaxHpChange,
   onCurrentHpChange,
+  tempEditScope,
   onTempHpChange,
 }) => {
   if (hpDisplay === "hidden") return null;
@@ -121,20 +126,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
         <div className={`${styles.statItem} ${styles.statItemTempHp}`}>
           <span className={styles.statLabel}>Temp</span>
           {editTempHp ? (
-            <EditableField
-              aria-label="Temporary HP"
-              type="number"
-              wholeNumber
-              value={entity.tempHp}
-              onChange={editTempHp}
-              min={0}
-              max={2_147_483_647}
-              activateOn="click"
-              className={styles.statValue}
-              displayClassName={styles.inlineNumberDisplay}
-              inputClassName={styles.inlineNumberInput}
-              compact
-            />
+            <TempHpField key={tempEditScope} value={entity.tempHp} onChange={editTempHp} />
           ) : <span className={styles.statValue}>{entity.tempHp}</span>}
         </div>
       )}
@@ -146,3 +138,53 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
     </div>
   );
 };
+
+function TempHpField({ value, onChange }: { value: number; onChange: NonNullable<EntityHpStatsProps["onTempHpChange"]> }) {
+  const [edit, setEdit] = useState<{ input: string; changed: boolean; status?: "pending" | "refused" }>();
+  if (!edit) {
+    return (
+      <button type="button" className={`${styles.statValue} ${styles.inlineNumberDisplay} ${amountStyles.tempButton}`}
+        aria-label={`Temporary HP: ${value}`} onClick={() => setEdit({ input: String(value), changed: false })}
+        onKeyDown={event => {
+          if (event.key === "Enter" && event.repeat) event.preventDefault();
+        }}>
+        {value}
+      </button>
+    );
+  }
+
+  const { input, changed, status } = edit;
+  const amount = parseAmount(input, true);
+  function commit() {
+    if (status === "pending") return;
+    const reply = amount !== null && (changed || amount !== value) ? onChange(amount, input) : undefined;
+    // GM edits transfer to the versioned target draft. Players wait for their own request.
+    if (!reply) {
+      setEdit(undefined);
+      return;
+    }
+    setEdit({ input, changed, status: "pending" });
+    void reply.then(accepted => setEdit(accepted ? undefined : { input, changed, status: "refused" }));
+  }
+
+  return (
+    <AmountField inline aria-label="Temporary HP" className={styles.inlineNumberInput}
+      value={input} amount={amount} ref={focusAmount}
+      onChange={event => setEdit({ input: event.target.value, changed: true })}
+      readOnly={status === "pending"}
+      onBlur={status ? undefined : commit}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || (event.key !== "Escape" && event.key !== "Enter")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (status === "pending") return;
+        if (event.key === "Escape") setEdit(undefined);
+        else if (!event.repeat && amount !== null) commit();
+      }} />
+  );
+}
+
+function focusAmount(input: HTMLInputElement | null) {
+  input?.focus();
+  input?.select();
+}

@@ -1,5 +1,6 @@
 import type { DnD5eEncounterState } from "../encounter.js";
 import type { DnD5eEntityState } from "../entity.js";
+import type { RosterEdit } from "./rosterRequest.js";
 import type { Roster, RosterChange, RosterMember, RosterState, TurnGroup } from "./rosterTypes.js";
 import { expandedOrder, normalizeTurns, reconcileTurns, turnSlots } from "./turnSlots.js";
 
@@ -158,11 +159,16 @@ function changeMembership(state: RosterState, change: Extract<RosterChange, { me
   return true;
 }
 
-function edit(state: RosterState, change: RosterChange): boolean {
+function edit(state: RosterState, change: RosterEdit): boolean {
   switch (change.type) {
-    case "add":
+    case "add": {
+      const instanceId = state.nextInstanceId;
       addMember(state, change);
-      return true;
+      // The new member has no previous occurrence to merge into the destination.
+      return change.groupId === undefined || changeMembership(state, {
+        type: "join", groupId: change.groupId, memberIds: [instanceId],
+      });
+    }
     case "group":
     case "join":
     case "split":
@@ -226,7 +232,7 @@ function edit(state: RosterState, change: RosterChange): boolean {
 }
 
 /** No effects or authority changes are executed here. Failed edits leave the input untouched. */
-export function applyRosterChange(state: RosterState, change: RosterChange): RosterState | null {
+export function applyRosterChange(state: RosterState, change: RosterEdit): RosterState | null {
   const insert = change.type === "deploy" && change.timing === "actNext";
   if (insert && (state.phase !== "running" || !state.initiativeOrder.length)) return null;
   const draft = structuredClone(state);

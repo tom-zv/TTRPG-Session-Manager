@@ -1,0 +1,148 @@
+.picker {
+  order: 1;
+  flex: none;
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--spacing-sm);
+  max-height: min(52dvh, 68%);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--selected-border);
+  background: var(--bg-secondary);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.line,
+.chips,
+.badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.line {
+  flex-wrap: wrap;
+}
+
+.chips {
+  overflow-x: auto;
+  margin-block: 4px;
+}
+
+.chips button {
+  white-space: nowrap;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.picker :is(button, select, input),
+.badges,
+.open {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-h-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: inherit;
+  padding: 3px 6px;
+}
+
+.line select {
+  max-width: 10rem;
+}
+
+.grid button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: start;
+}
+
+.grid svg,
+.badges svg {
+  flex: none;
+}
+
+.picker button:enabled:hover,
+.badges:hover,
+.open:hover {
+  background: var(--bg-hover);
+}
+
+.picker button[aria-pressed="true"],
+.picker :global(.btn-primary):enabled {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--accent-text);
+}
+
+.picker button:disabled {
+  opacity: 0.55;
+}
+
+.picker [role="alert"] {
+  color: var(--warning);
+}
+
+.details {
+  display: grid;
+  gap: var(--spacing-sm);
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.details fieldset {
+  min-width: 0;
+}
+
+.badges {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: var(--fs-xs);
+  gap: 1px;
+}
+
+.badges > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.round {
+  display: grid;
+  place-items: center;
+  background: var(--bg-tertiary);
+  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.open {
+  flex: 0 0 24px;
+  padding: 0;
+  font-size: var(--fs-md);
+}
+
+@media (pointer: coarse), (max-width: 600px) {
+  .picker :is(button, input, select),
+  .badges,
+  .open {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .grid button {
+    flex-direction: column;
+    text-align: center;
+    font-size: var(--fs-xs);
+  }
+}

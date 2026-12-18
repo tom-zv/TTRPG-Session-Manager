@@ -7,7 +7,7 @@ import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { controlsEntity, hpDisplayFor, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.js";
-import { authorizeDnD5eEvent } from "../dnd5eEventAuth.js";
+import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
 import type { ActionRecord, ActionReversal, ActionRun, PcAuthorityFact } from "./actionRecord.js";
 import { firstBlocker, indexHistory } from "./dependencyGraph.js";
 
@@ -41,7 +41,7 @@ function refuse(reason: Refusal["reason"], action?: ActionRecord): Refusal {
 const reversible = new Set<DnD5eEncounterEvent["type"]>([
   "damage", "heal", "setCurrentHp", "setHp", "setTempHp", "setDeathSaves", "setConditions",
   "moveToGrave", "restoreFromGrave", "setInitiative", "nextTurn", "setHidden", "updateEncounterSettings",
-  "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
+  "effectChange", "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
 ]);
 
 function boundary(action: ActionRecord) {
@@ -79,17 +79,45 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
 
   // Check intentions against the would-be pre-action board with today's grants.
   // A generated burial belongs to its hit, never to a separate player command.
-  for (const [index, event] of action.appliedEvents.entries()) {
+  for (let index = 0; index < action.appliedEvents.length; index++) {
+    const event = action.appliedEvents[index];
     const preceding = action.appliedEvents[index - 1];
     if (event.type === "moveToGrave" && (preceding?.type === "damage" || preceding?.type === "setCurrentHp") &&
         preceding.values.targetId === event.values.targetId) {
-      // Later commands need a controller who is still in play at that step.
+      // Check the cascade while the caster is still in play. Earlier burials
+      // already count, including any loss of the player's last controller.
+      const consequence = action.appliedEvents[index + 1];
+      if (consequence?.type === "effectChange" && consequence.values.kind === "placement") {
+        if (!mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, consequence.values)) return false;
+        index++;
+      }
       board = { ...board, entityStates: board.entityStates.map(row =>
         row.instanceId === event.values.targetId ? { ...row, inGrave: true } : row) };
       continue;
     }
+    if (event.type === "effectChange") {
+      const change = event.values;
+      if (!mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, change)) return false;
+      // Only server-generated consequences may accompany a hit or guarded turn.
+      if (change.kind === "hit") {
+        if (preceding?.type !== "damage" && preceding?.type !== "setCurrentHp" && preceding?.type !== "setDeathSaves") return false;
+        if (![...change.affectedIds, ...change.references].includes(preceding.values.targetId)) return false;
+      } else if (change.kind === "turn") {
+        if (preceding?.type !== "nextTurn") return false;
+      } else if ((change.kind !== "manual" && change.kind !== "resolution") || action.appliedEvents.length !== 1) return false;
+      // Only a new preset requires control of its caster. Existing applications
+      // can be edited by any participant, even when the edit changes the source.
+      for (const app of change.resolved.applications) {
+        if (app.preset && typeof app.source === "number" &&
+            !before.effects?.applications.some(existing => existing.id === app.id) && !controls(app.source)) return false;
+      }
+      continue;
+    }
     if (event.type === "nextTurn") {
-      if (action.appliedEvents.length !== 1 || !turnAccess(rosterState(before), viewer,
+      const consequence = action.appliedEvents[1];
+      if (index !== 0 || action.appliedEvents.length > 2 ||
+        (consequence && (consequence.type !== "effectChange" || consequence.values.kind !== "turn")) ||
+        !turnAccess(rosterState(before), viewer,
         id => profilesByTemplateId.get(id))?.eligible) return false;
       continue;
     }

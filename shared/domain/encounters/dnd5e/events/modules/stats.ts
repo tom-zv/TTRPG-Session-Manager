@@ -1,20 +1,46 @@
 import { PartialEntityHandlerMap } from "../types.js";
-import { replayRosterChange } from "../../combat/rosterReplay.js";
+import { replayRosterChange, rosterState } from "../../combat/rosterReplay.js";
+import { normalizeEffects, seedEffectCarry } from "../../combat/legacyConditions.js";
+import { projectBoard } from "../../combat/applicationEvents.js";
+import { effectClock } from "../../combat/timing.js";
 
 export const statHandlers = {
   setConditions(state, entity, event): void {
-    entity.conditions = event.values.conditions.map(({ name, duration, carry }) => ({
-      name, duration, startedOnRound: duration === null ? null : state.currentRound,
-      ...(carry ? { carry } : {}),
-    }));
+    const board = rosterState(state);
+    const effects = state.effects ?? normalizeEffects(board);
+    const { instanceId } = entity;
+    const previous = effects.legacy.filter(fact => fact.instanceId === instanceId);
+    const legacy = effects.legacy.filter(fact => fact.instanceId !== instanceId);
+    let nextId = effects.nextId;
+    for (const { name, duration, carry } of event.values.conditions) {
+      const index = previous.findIndex(({ condition }) => condition.name === name &&
+        condition.duration === duration && condition.carry?.id === carry?.id);
+      if (index >= 0) {
+        legacy.push(...previous.splice(index, 1));
+        continue;
+      }
+      const startedOnRound = duration === null ? null : Math.max(1, state.currentRound);
+      const clock = duration === null ? null : effectClock(
+        { kind: "rounds", count: duration, anchor: "target", boundary: "start" }, board, undefined, instanceId);
+      legacy.push({ id: nextId++, instanceId, condition: { name, duration, startedOnRound, ...(carry && { carry }) }, clock });
+    }
+    // An old GM editor can omit sheet tags. Only a sheet seed replaces them.
+    legacy.push(...previous.filter(fact => fact.condition.carry));
+    projectBoard(state, { ...effects, nextId, legacy: legacy.sort((a, b) => a.id - b.id) });
     if (event.values.exhaustion !== undefined) entity.exhaustion = event.values.exhaustion;
   },
-  seedPcVitals(_state, entity, event): void {
+  seedPcVitals(state, entity, event): void {
     const { carryRevision, vitals } = event.values;
     entity.pcCarryRevision = carryRevision;
     entity.deathSaveSuccesses = 0;
     entity.deathSaveFailures = 0;
-    if (vitals) Object.assign(entity, vitals);
+    if (vitals) {
+      const effects = state.effects ?? normalizeEffects(rosterState(state));
+      const seeded = seedEffectCarry(effects, entity.instanceId, (vitals.conditions ?? []).flatMap(c => c.carry ?? []));
+      Object.assign(entity, vitals);
+      seeded.legacy.sort((a, b) => a.id - b.id);
+      projectBoard(state, seeded);
+    }
   },
   setHidden(state, entity, event): void {
     replayRosterChange(state, { type: "edit", instanceId: entity.instanceId, hidden: event.values.hidden });

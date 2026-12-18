@@ -20,6 +20,7 @@ const router = express.Router();
 router.use(userAuth());
 router.get("/", controller.list);
 router.post("/", effectJson, trimBodyStrings, controller.create);
+router.get("/suggestions/:entityId", controller.suggestions);
 router.get("/:id", controller.detail);
 router.put("/:id", effectJson, trimBodyStrings, controller.edit);
 router.delete("/:id", effectJson, controller.remove);

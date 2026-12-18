@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
@@ -91,13 +91,20 @@ test("the GM pins #4, credits #8 against #7 and advances one whole slot with the
   await user.keyboard("p");
   await user.click(screen.getByRole("button", { name: /^Lookout 7 ·/ }));
   const hit = () => screen.getByRole("button", { name: "Deal damage to Lookout 7" });
-  await user.click(hit());
-  expect(request()).toMatchObject({ requestedEvents: [{ type: "damage", values: { targetId: 7, source: { kind: "unknown" } } }] });
-  await user.click(acting());
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 8" }));
+  const amount = () => within(screen.getByRole("group", { name: "Quick HP actions for Lookout 7" })).getByLabelText("HP amount");
   await user.click(hit());
   expect(request()).toMatchObject({ requestedEvents: [{ type: "damage", values: {
-    targetId: 7, source: { kind: "combatant", instanceId: 8 },
+    targetId: 7, amount: 5, source: { kind: "unknown" },
+  } }] });
+  expect(amount()).toHaveValue("");
+  await user.click(acting());
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 8" }));
+  amount().focus();
+  await user.keyboard("3");
+  expect(amount()).toHaveValue("3");
+  await user.click(hit());
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "damage", values: {
+    targetId: 7, amount: 3, source: { kind: "combatant", instanceId: 8 },
   } }] });
   act(() => queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
     { 100: { ...scout, controllerRevision: 5 }, 101: seren }));
@@ -210,4 +217,36 @@ test("an Act next insert takes the last slot before round rollover", async () =>
   deliver(2, { type: "nextTurn", values: {} });
   await screen.findByText("Round 2");
   expect(screen.getByText("Next: Seren")).toBeVisible();
+});
+
+test.each(["dock", "shortcut"])("the %s rejects a turn rendered before an insertion and waits for a fresh advance", async input => {
+  const snapshot = fight();
+  const { user, queryClient } = board(snapshot);
+  const next = () => screen.getByRole("button", { name: /Next Turn/ });
+  await screen.findByText("Next: Seren");
+  await waitFor(() => expect(next()).toBeEnabled());
+  const joins = socket().emitsOf("encounter:join").length;
+  act(() => {
+    // The socket updates the cache synchronously, before React renders the new successor.
+    deliver(1, { type: "rosterChange", values: { type: "deploy", memberIds: [5], hidden: false, timing: "actNext" } });
+    const cached = queryClient.getQueryData<{ encounterState: typeof snapshot }>(ENCOUNTER_KEYS.state(7))!;
+    expect(cached.encounterState.version).toBe(1);
+    Object.assign(snapshot, structuredClone(cached.encounterState));
+    expect(screen.getByText("Next: Seren")).toBeVisible();
+    if (input === "dock") fireEvent.click(next());
+    else fireEvent.keyDown(document.body, { key: "t", code: "KeyT" });
+  });
+  expect(request()).toBeUndefined();
+  await waitFor(() => expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1));
+  await screen.findByText(/Next: Lookout 5/);
+  await waitFor(() => expect(next()).toBeEnabled());
+  expect(request()).toBeUndefined();
+  if (input === "dock") await user.click(next());
+  else await user.keyboard("t");
+  expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ type: "advanceTurn", values: {
+    token: { runId: "fight", slotId: "group:1", turnGeneration: 10 },
+  } }] });
+  deliver(2, { type: "nextTurn", values: {} });
+  await screen.findByText(/Current turn: Lookout 5/);
+  expect(socket().emitsOf("encounter:request")).toHaveLength(1);
 });

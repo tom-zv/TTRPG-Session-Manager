@@ -1,0 +1,267 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
+import type { EffectPreset, EffectRules } from "shared/DTO/effects/types.js";
+import { STANDARD_CONDITIONS } from "shared/domain/dnd5e/effects/conditionRules.js";
+import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
+import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
+import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
+import { useEffectWrite } from "src/pages/Compendium/api/query/useEffectQueries.js";
+import { EffectIcon } from "src/pages/Compendium/components/effects/EffectEditor.js";
+import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
+import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
+import { StatusBadges, titleCase } from "./StatusBadges.js";
+import { memberLabel, warnings, usePickerLibrary, type EffectPick, type useEffectPicker } from "./useEffectPicker.js";
+import styles from "./StatusPicker.module.css";
+
+type Props = { board: ReturnType<typeof useEffectPicker>; targets: CombatTargets };
+
+export function StatusPicker({ board, targets }: Props) {
+  const { editor, setEditor, viewer, actors } = board;
+  const { source, tab } = editor;
+  const { draft, ids, members, actions, missing } = targets;
+  const [lethal, setLethal] = useState<number>();
+  const first = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { first.current?.focus(); }, []);
+  if (!draft || !actions) return null;
+  const recipients = members.filter(member => ids.includes(member.instanceId));
+  const actor = actors.find(m => m.instanceId === source);
+  const lost = typeof source === "number" && !actor;
+  const stale = draft.version !== targets.version;
+  const review = missing.length > 0 || draft.failed || stale;
+  const disabled = !!review || lost || ids.length === 0 || ids.length > 500 || !!draft.pending;
+  const label = (m: DnD5eEntity) => memberLabel(m, viewer.isGm);
+  const level = (recipients[0]?.exhaustion ?? 0) + 1;
+  function exhaust() {
+    if (disabled || level > 6 || ids.length !== 1 || !viewer.isGm) return;
+    setEditor({ ...editor, quickName: "Exhaustion" });
+    void targets.submit(([instanceId], version) => actions!.effects.apply(version, {
+      type: "exhaustion", instanceId, level, ...(level === 6 && { confirmed: true }),
+    }));
+  }
+  return <fieldset disabled={draft.pending} className={styles.picker} aria-label="Effect targets"
+    onKeyDown={event => { if (event.key === "Enter" && event.repeat) event.preventDefault(); }}>
+    <div className={styles.line}>
+      {(["Conditions", "Effects"] as const).map((name, i) =>
+        <button key={name} type="button" ref={i ? undefined : first} aria-pressed={tab === name}
+          onClick={() => setEditor({ ...editor, tab: name, quickName: undefined })}>{name}</button>)}
+      <strong aria-live="polite">{ids.length} targets</strong>
+      <select aria-label="Effect source" value={source} onChange={event => {
+        const next = event.target.value;
+        setEditor({ ...editor, source: next === "manual" || next === "environment" ? next : Number(next),
+          pick: editor.pick?.custom ? { ...editor.pick, concentration: undefined } : undefined });
+      }}>
+        {lost && <option disabled value={source}>Unavailable source</option>}
+        <option value="manual">Manual</option>
+        <option value="environment">Environment</option>
+        {actors.map(m => <option key={m.instanceId} value={m.instanceId}>{label(m)}</option>)}
+      </select>
+      <select aria-label="Add recipient" value="" onChange={event => targets.toggle(Number(event.target.value))}>
+        <option value="" disabled>Add target…</option>
+        {members.filter(m => !ids.includes(m.instanceId)).map(m =>
+          <option key={m.instanceId} value={m.instanceId}>{label(m)}</option>)}
+      </select>
+      <button type="button" onClick={targets.cancel}>Cancel</button>
+    </div>
+    <div className={styles.chips}>
+      {recipients.map(m => <button type="button" key={m.instanceId} onClick={() => targets.toggle(m.instanceId)}
+        aria-label={`Remove ${label(m)} from targets`}>{label(m)} ×</button>)}
+    </div>
+    {lost && <p role="alert">Choose an available source.</p>}
+    {ids.length > 500 && <p role="alert">Choose at most 500 targets.</p>}
+    {review && !draft.pending && <div role="alert">
+      {draft.failed && editor.quickName && <span>{editor.quickName} was not applied. </span>}
+      {missing.length ? !viewer.isGm ? "Some targets are no longer available."
+        : `No longer eligible: ${missing.map(id => "#" + id).join(", ")}`
+        : draft.failed ? "Action failed. Review before retrying." : "Board changed. Review before applying."}
+      <button type="button" onClick={() => {
+        if (editor.pick?.concentration === "replace") {
+          setEditor({ ...editor, pick: { ...editor.pick, concentration: undefined } });
+        }
+        targets.review();
+      }}>{missing.length ? "Remove unavailable" : "Use current board"}</button>
+    </div>}
+    {tab === "Conditions" ? <><div className={styles.grid}>
+      {STANDARD_CONDITIONS.map(code => {
+        const name = titleCase(code);
+        const exhaustion = code === "exhaustion";
+        const active = recipients.filter(m => exhaustion ? m.exhaustion : m.conditions?.some(c => c.name.toLowerCase() === code));
+        const warning = warnings(recipients, [code], viewer.isGm);
+        return <button key={code} type="button" aria-pressed={active.length > 0} aria-label={name}
+          title={CONDITION_REMINDERS[code]} aria-description={CONDITION_REMINDERS[code]}
+          disabled={disabled || (exhaustion && (!viewer.isGm || ids.length !== 1 || level > 6))}
+          onClick={() => {
+            if (exhaustion) {
+              if (level === 6) setLethal(ids[0]);
+              else exhaust();
+              return;
+            }
+            const custom = { name, conditions: [{ name: code }] };
+            if (warning.length || active.length) {
+              setEditor({ ...editor, tab: "Effects", quickName: undefined, pick: { custom, overrides: {} } });
+              return;
+            }
+            setEditor({ ...editor, quickName: name });
+            void targets.submit((selected, version) => actions.effects.apply(version, {
+              type: "apply", preset: custom, source, targets: selected.map(instanceId => ({ instanceId })),
+            }));
+          }}>
+          <ConditionIcon code={code} decorative />
+          <span>{name}{active.length > 0 && ` ✓ ${active.length}`}{warning.length > 0 && " ⚠"}</span>
+        </button>;
+      })}
+    </div>
+    <details><summary>Condition reminders</summary>
+      {STANDARD_CONDITIONS.map(code => <p key={code}><strong>{titleCase(code)}</strong> · {CONDITION_REMINDERS[code]}</p>)}
+    </details></> : <Effects board={board} targets={targets} actor={actor} recipients={recipients} disabled={disabled} />}
+    <div className={styles.line}>
+      {recipients.map(m => <StatusBadges key={m.instanceId} member={m} manage={`Manage ${label(m)}`} />)}
+    </div>
+    {lethal !== undefined && <ConfirmDialog isOpen title="Lethal exhaustion?"
+      message="Level six causes death. Apply this level?" danger confirmLabel="Apply level six"
+      onCancel={() => setLethal(undefined)} onConfirm={() => {
+        setLethal(undefined);
+        if (level === 6 && ids[0] === lethal) exhaust();
+      }} />}
+  </fieldset>;
+}
+
+function Effects({ board, targets, actor, recipients, disabled }: Props & {
+  actor?: DnD5eEntity; recipients: DnD5eEntity[]; disabled: boolean;
+}) {
+  const { editor, setEditor } = board;
+  const { search, pick } = editor;
+  const { library, suggested, loading, failed, refresh } = usePickerLibrary(board, actor);
+  const write = useEffectWrite(board.viewer);
+  const choose = (next?: EffectPick) => setEditor({ ...editor, pick: next });
+  const matches = (effect: LibraryEffect) => effect.preset.name.toLowerCase().includes(search.trim().toLowerCase());
+  const option = (effect: LibraryEffect, suggestion?: EffectSuggestion) =>
+    <button key={effect.id} type="button" onClick={() => choose({
+      installed: effect, suggestion, variantKey: suggestion?.choice?.variantKey,
+      overrides: suggestion?.choice?.overrides ?? {},
+    })}><EffectIcon {...effect.preset} /> {effect.preset.name}</button>;
+  if (!pick) return <>
+    <div className={styles.line}>
+      <input type="search" aria-label="Search effects" placeholder="Search effects" value={search}
+        onChange={event => setEditor({ ...editor, search: event.target.value })} />
+      <button type="button" onClick={() => choose({ custom: { name: "" }, overrides: {} })}>One-off</button>
+      <button type="button" onClick={refresh}>Refresh</button>
+    </div>
+    {loading && <p role="status">Loading effects…</p>}
+    {suggested.length > 0 && <section><strong>Suggested</strong>
+      <div className={styles.line}>{suggested.filter(s => matches(s.effect)).map(s => option(s.effect, s))}</div>
+    </section>}
+    <strong>Library</strong>
+    {failed && <p role="alert">Library unavailable. You can still add a one-off.</p>}
+    <div className={styles.line}>{library.filter(matches).map(effect => option(effect))}</div>
+  </>;
+  const current = pick.suggestion ? suggested.find(s => s.effect.id === pick.installed?.id)
+    : library.find(e => e.id === pick.installed?.id);
+  return <>
+    <button type="button" onClick={() => { write.reset(); choose(); }}>Back to library</button>
+    {pick.installed && JSON.stringify(current) !== JSON.stringify(pick.suggestion ?? pick.installed)
+      ? loading ? <p>Checking access…</p> : <p role="alert">Effect or source changed. Choose again.</p>
+      : <Review write={write} board={board} targets={targets} pick={pick} choose={choose} actor={actor}
+          recipients={recipients} disabled={disabled} />}
+  </>;
+}
+
+function Review({ board, targets, pick, choose, actor, recipients, disabled, write }: Props & {
+  write: ReturnType<typeof useEffectWrite>;
+  pick: EffectPick; choose: (next: EffectPick) => void; actor?: DnD5eEntity; recipients: DnD5eEntity[]; disabled: boolean;
+}) {
+  const { viewer, editor: { source } } = board;
+  const { installed, custom, suggestion, variantKey, overrides, concentration } = pick;
+  const preset = installed?.preset ?? custom!;
+  const saveName = pick.saveName ?? "";
+  const resolved = resolveEffectSnapshot(preset, { variantKey, overrides });
+  const snapshot = resolved.ok ? resolved.value : undefined;
+  const invalidDefaults = suggestion?.snapshot === null && !pick.usePresetDefaults;
+  const base = { ...preset, ...preset.variants?.find(v => v.key === variantKey)?.rules };
+  const rules = overrides.saves ?? base.saves;
+  // Only the original character choice has a server-resolved preview. Edited saves require fresh input.
+  const preview = suggestion?.snapshot && !pick.usePresetDefaults
+    && overrides.saves === suggestion.choice?.overrides?.saves && variantKey === suggestion.choice?.variantKey
+    ? suggestion.snapshot.saves : undefined;
+  const saves = preview ?? snapshot?.saves.map((save, index) =>
+    actor && rules?.[index]?.dc.kind !== "fixed" ? { ...save, dc: null } : save) ?? [];
+  const missingDC = saves.some(save => save.dc === null);
+  const needsChoice = snapshot?.concentration && (!actor || actor.isConcentrating);
+  const duration = snapshot?.duration;
+  const imposed = snapshot?.conditions.filter(c => !snapshot.suppress.includes(c.name)) ?? [];
+  const warning = warnings(recipients, imposed.map(c => c.name), viewer.isGm);
+  const manualDC = !!custom && overrides.saves?.some(s => s.dc.kind !== "manual" && s.dc.kind !== "fixed");
+  const missingSource = !actor && (saves.some(save => save.anchor === "source")
+    || (duration && duration.kind !== "manual" && duration.anchor === "source"));
+  const invalid = missingSource || !snapshot || manualDC || invalidDefaults || missingDC || (needsChoice && !concentration)
+    || snapshot.conditions.some(c => c.name === "exhaustion");
+  const change = (patch: EffectRules) => choose({ ...pick, concentration: undefined, overrides: { ...overrides, ...patch } });
+  const active = recipients.filter(m => m.conditions?.some(c => c.name.toLowerCase() === preset.name.toLowerCase())
+    || board.effects?.applications.some(a => (installed ? a.preset?.id === installed.id : a.snapshot.name === preset.name)
+      && a.recipients.some(r => r.instanceId === m.instanceId)));
+  return <div className={styles.details}>
+    {custom ? <label>Effect name <input value={custom.name}
+      onChange={event => choose({ ...pick, custom: { ...custom, name: event.target.value } })} /></label>
+      : <strong><EffectIcon {...preset} /> {preset.name}</strong>}
+    {active.length > 0 && <p>Active on {active.map(m => memberLabel(m, viewer.isGm)).join(", ")}. Apply another instance?</p>}
+    {invalidDefaults && <p role="alert">Character defaults need review.
+      <button type="button" onClick={() => choose({ installed, suggestion, usePresetDefaults: true, overrides: {} })}>Use preset defaults</button></p>}
+    {!!preset.variants?.length && <label>Variant <select value={variantKey ?? ""}
+      onChange={event => choose({ installed, suggestion, usePresetDefaults: true, overrides: {}, variantKey: event.target.value || undefined })}>
+      <option value="">Base</option>
+      {preset.variants.map(v => <option key={v.key} value={v.key}>{v.name}</option>)}
+    </select></label>}
+    {duration && <p>{duration.kind === "manual" ? "Manual duration" : duration.kind === "nextTurn"
+      ? "Next turn" : `${duration.count} ${duration.kind}`}{snapshot?.concentration && " · Concentration"}
+      {imposed.map(c => " · " + titleCase(c.name))}</p>}
+    {snapshot?.reminders?.map((r, i) => <p key={i}>{r.context} · {r.text}</p>)}
+    {saves.map((save, index) => <label key={index}>{save.ability.toUpperCase()} DC <input type="number" min="1"
+      value={save.dc ?? ""} onChange={event => change({ saves: saves.map((s, i) => {
+        const dc = i === index ? Number(event.target.value) : s.dc;
+        return { ...s, dc: dc ? { kind: "fixed", value: dc } : { kind: "manual" } };
+      }) })} /></label>)}
+    <details><summary>Adjust tracking for this use</summary>
+      <TrackingFields base={base} rules={{ ...overrides, reference: overrides.reference ?? undefined }} change={change} />
+      {base.reference && <label><input type="checkbox" checked={overrides.reference === null}
+        onChange={e => choose({ ...pick, overrides: { ...overrides, reference: e.target.checked ? null : undefined } })} />
+        Clear reference</label>}
+    </details>
+    {needsChoice && <div className={styles.line}>
+      {actor && <button type="button" aria-pressed={concentration === "replace"}
+        onClick={() => choose({ ...pick, concentration: "replace" })}>Replace concentration</button>}
+      <button type="button" aria-pressed={concentration === "without"}
+        onClick={() => choose({ ...pick, concentration: "without" })}>Apply without concentration</button>
+    </div>}
+    {warning.length > 0 && <p role="alert">Possible immunity · {warning.join(", ")}</p>}
+    {invalid && !invalidDefaults && <p>{missingSource ? "Choose a source combatant or change the turn timing." : manualDC ? "Use a fixed DC for a one-off." : missingDC ? "Enter a save DC." : needsChoice ? "Choose concentration." :
+      snapshot ? "Use the Exhaustion control separately." : "Review the name and tracking fields."}</p>}
+    <div className={styles.line}>
+      <button type="button" className="btn btn-primary" disabled={disabled || invalid} onClick={() => {
+        void targets.submit((ids, version) => {
+          // Freeze the reviewed actor values even if character data changes before the command arrives.
+          const reviewed = preview?.length ? { ...overrides, saves: preview.map(save => ({
+            ...save, dc: { kind: "fixed" as const, value: save.dc! },
+          })) } : overrides;
+          const common = { source, targets: ids.map(instanceId => ({ instanceId })),
+            concentration: needsChoice ? concentration : undefined, overrides: reviewed };
+          return targets.actions!.effects.apply(version, installed
+            ? { ...common, type: "preset", presetId: installed.id, revision: installed.revision, variantKey }
+            : { ...common, type: "apply", preset: custom! });
+        });
+      }}>Apply</button>
+      <label>Save as <input value={saveName} placeholder="New preset name" onChange={event => { write.reset(); choose({ ...pick, saveName: event.target.value }); }} /></label>
+      <button type="button" disabled={!saveName.trim() || !snapshot || write.isPending || invalidDefaults || !!snapshot.suppress.length}
+        onClick={() => {
+          const { glyph, tint, category } = preset;
+          const input: EffectPreset = { name: saveName.trim(), glyph, tint, category, duration,
+            concentration: snapshot!.concentration, conditions: snapshot!.conditions, reminders: snapshot!.reminders,
+            saves: overrides.saves ?? base.saves, reference: overrides.reference ?? undefined };
+          write.mutate({ action: "create", input });
+        }}>Save copy</button>
+      {!!snapshot?.suppress.length && <span>Remove per-use suppressions before saving a copy.</span>}
+      {write.isSuccess && <span role="status">Saved to your library.</span>}
+      {write.isError && <span role="alert">Could not save copy.</span>}
+    </div>
+  </div>;
+}

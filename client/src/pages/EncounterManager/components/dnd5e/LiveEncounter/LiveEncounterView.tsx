@@ -13,6 +13,8 @@ import { EncounterCampaignId } from "../Shared/DnD5eEntityRow/PartyMemberToggle.
 import styles from "./LiveEncounterView.module.css";
 import linkStyles from "../Shared/SelectionLink.module.css";
 import layoutStyles from "../../shared/EncounterLayout.module.css";
+import { TargetBar } from "../Shared/TargetBar.js";
+import { EffectBoard, useEffectPicker } from "../Shared/Effects/useEffectPicker.js";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
 import { DnD5eEntityCard } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { Group, Panel, Separator } from "react-resizable-panels";
@@ -57,6 +59,8 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
   const sideCardSheetable = selectedEntity !== undefined && controller.sideCardSheetable;
 
   const gmBoard = isGm && !isPlayerBoard;
+  const effectBoard = useEffectPicker(controller);
+  const { targets } = effectBoard;
   const [turnSlot, setTurnSlot] = useState<HTMLSpanElement | null>(null);
   const statsButton = canViewStats && (
     <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
@@ -85,6 +89,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
 
   return (
     <EncounterCampaignId.Provider value={campaignId}>
+    <EffectBoard value={effectBoard}>
     <div className="page-container">
       <div data-gm-board={gmBoard || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>
@@ -246,7 +251,9 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                 >
                   <div className={styles.initiative}>
                     {gmBoard && turnDock}
+                    {targets && <TargetBar targets={targets} running={isRunning} />}
                     <DnD5eEntityList
+                      targets={targets}
                       key={encounterId}
                       rosterVersion={gmBoard && canMutate ? encounter!.version : undefined}
                       groups={gmBoard ? encounter!.roster?.groups : undefined}
@@ -316,6 +323,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                         {selectedEntity && (
                           <button
                             className={`${styles.pinButton}${effectiveIsPinned ? " " + styles.pinButtonActive : ""}`}
+                            disabled={!!targets?.draft}
                             onClick={handleTogglePin}
                             aria-keyshortcuts="p"
                             title={
@@ -409,6 +417,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
         </Dialog>
       </div>
     </div>
+    </EffectBoard>
     </EncounterCampaignId.Provider>
   );
 };

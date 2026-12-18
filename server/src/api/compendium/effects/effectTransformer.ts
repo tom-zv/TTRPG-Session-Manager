@@ -1,4 +1,5 @@
-import type { LibraryEffect } from "shared/DTO/effects/library.js";
+import { matches } from "./effectSuggestions.js";
+import type { EffectSourceKind, LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectSource } from "shared/DTO/effects/types.js";
 import type { EffectRow, EffectViewer } from "./effectModel.js";
 
@@ -15,7 +16,18 @@ export function projectPreset(preset: EffectPreset, visible: EffectSource[]): Ef
 }
 
 export function toLibraryEffect(row: EffectRow, viewer: EffectViewer, preset: EffectPreset): LibraryEffect {
-  const base = { id: row.id, revision: row.revision, preset };
+  // Only resolve the already authorized projection, never row.preset.sources.
+  const sourceLinks = preset.sources?.map(source => {
+    const bindings = row.metadata.sourceBindings?.filter(binding => matches(source, binding)) ?? [];
+    if (bindings.length > 1) return null;
+    if (bindings.length === 1) {
+      const { kind, id } = bindings[0];
+      return { kind, id };
+    }
+    const local = /^local:(spell|item|option|entity):([1-9]\d*)$/.exec(source.candidateId);
+    return local ? { kind: local[1] as EffectSourceKind, id: Number(local[2]) } : null;
+  });
+  const base = { id: row.id, revision: row.revision, preset, ...(sourceLinks?.length && { sourceLinks }) };
   if (row.owner_id !== null) {
     return row.owner_id === viewer.userId
       ? { ...base, origin: "personal", sharedHere: row.campaign_hidden !== null }

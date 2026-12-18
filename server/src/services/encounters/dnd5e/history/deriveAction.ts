@@ -1,5 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
+import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { deriveCombatEventsFromStep, type DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -9,7 +13,7 @@ import { isEntityEvent, type DnD5eEncounterEvent } from "shared/domain/encounter
 import { controlsEntity, isInPlay } from "shared/domain/encounters/dnd5e/view.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
-import { isCombatRecordingEvent } from "../dnd5eRequestExecutor.js";
+import { effectDelta, isCombatRecordingEvent, isPlacement } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction } from "./actionRecord.js";
 
 interface ActionContext {
@@ -32,7 +36,8 @@ function changedFields<T extends object>(previous: T, next: T, skip: (keyof T)[]
 
 function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState): ActionChange[] {
   const changes: ActionChange[] = [];
-  const board = changedFields(previous, next, ["id", "system", "version", "entityStates", "turnGeneration"]);
+  const effects = previous.effects && next.effects && effectDelta(previous.effects, next.effects);
+  const board = changedFields(previous, next, ["id", "system", "version", "entityStates", "turnGeneration", "effects"]);
   if (board) changes.push({ scope: "board", ...board });
   const remaining = new Map(next.entityStates.map(entity => [entity.instanceId, entity]));
   for (const [index, before] of previous.entityStates.entries()) {
@@ -43,11 +48,23 @@ function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState)
       changes.push({ scope: "entity", instanceId, before, after: null, index });
       continue;
     }
-    const fields = changedFields(before, after);
+    // Compatibility lists and concentration are projections, never a second restore authority.
+    const fields = changedFields(before, after, effects ? ["conditions", "isConcentrating"] : []);
     if (fields) changes.push({ scope: "entity", instanceId, ...fields });
   }
   for (const [instanceId, after] of remaining) changes.push({ scope: "entity", instanceId, before: null, after });
+  if (effects) changes.push({ scope: "effects", ...effects });
   return changes;
+}
+
+function linkedMembers(app: EffectApplication) {
+  const ids = new Set(effectAnchors(app.snapshot));
+  if (typeof app.source === "number") ids.add(app.source);
+  for (const recipient of app.recipients) {
+    ids.add(recipient.instanceId);
+    for (const anchor of effectAnchors(recipient.overrides)) ids.add(anchor);
+  }
+  return ids;
 }
 
 /** Dependencies come from the steps, including reads that produced no net change.
@@ -59,26 +76,118 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       read.add(`vitals:${id}`);
       write.add(`vitals:${id}`);
     }
+    if (event.type === "damage" || event.type === "setCurrentHp" || event.type === "setHp" ||
+        event.type === "setDeathSaves" || event.type === "setConditions") read.add(`concentration:${id}`);
     switch (event.type) {
       case "damage": case "heal": case "setCurrentHp": case "setHp":
         read.add("settings:automation");
         break;
       case "setConditions":
+        if (event.values.exhaustion !== undefined) write.add(`exhaustion:${id}`);
         if (event.values.conditions.some(condition => condition.duration !== null)) read.add("turn");
         write.add(`conditions:${id}`);
         break;
       case "seedPcVitals":
-        if (event.values.vitals) write.add(`conditions:${id}`);
+        if (event.values.vitals) {
+          write.add(`conditions:${id}`);
+          write.add(`exhaustion:${id}`);
+        }
         break;
       case "setHidden":
         write.add(`hidden:${id}`);
         break;
       case "moveToGrave": case "restoreFromGrave":
+        // Placement checks even an empty graph for links to end or activate.
+        read.add(event.type === "moveToGrave" ? `concentration:${id}` : `dormant:${id}`);
+        if (event.type === "moveToGrave") read.add(`linkEdit:pendingMember:${id}`);
         write.add(`grave:${id}`);
         break;
     }
   }
   switch (event.type) {
+    case "effectChange": {
+      if (event.values.kind === "exhaustion") {
+        read.add(`concentration:${event.values.affectedIds[0]}`);
+        write.add(`exhaustion:${event.values.affectedIds[0]}`);
+        break;
+      }
+      const { keys, affectedIds, resolved } = event.values;
+      for (const id of keys.applications) {
+        read.add(`linkEdit:pending:${id}`);
+        read.add(`application:${id}`);
+        write.add(`application:${id}`);
+      }
+      for (const id of keys.pending) write.add(`pending:${id}`);
+      const previousPending = state.effects?.pending.filter(p => keys.pending.includes(p.id)) ?? [];
+      const choices = "results" in event.values ? event.values.results.map(r => r.prompt) : [];
+      for (const prompt of [...previousPending, ...resolved.pending, ...choices]) {
+        read.add(`application:${prompt.applicationId}`);
+        if (prompt.recipientId !== null) read.add(`recipient:${prompt.recipientId}`);
+        if (prompt.reason === "concentration") read.add(`concentration:${prompt.instanceId}`);
+        // Once a dependency ends, a correction must not revive its dismissed check.
+        write.add(`linkEdit:pending:${prompt.applicationId}`);
+        write.add(`linkEdit:pendingMember:${prompt.instanceId}`);
+        const source = state.effects?.applications.find(app => app.id === prompt.applicationId)?.source;
+        if (typeof source === "number") write.add(`linkEdit:pendingMember:${source}`);
+        if (prompt.status === "due") write.add("linkEdit:due");
+      }
+      for (const id of keys.legacy) write.add(`legacy:${id}`);
+      for (const id of keys.manualConcentration) {
+        read.add("linkEdit:pending:0");
+        write.add(`concentration:${id}`);
+      }
+      for (const id of keys.fallenProne) write.add(`conditions:${id}`);
+      for (const fact of state.effects?.legacy ?? []) {
+        if (keys.legacy.includes(fact.id)) write.add(`conditions:${fact.instanceId}`);
+      }
+      const previous = (state.effects?.applications ?? []).filter(a => keys.applications.includes(a.id));
+      for (const app of previous) {
+        // An inverse may restore a former endpoint only until that member is removed.
+        const next = resolved.applications.find(candidate => candidate.id === app.id);
+        const retained = next && linkedMembers(next);
+        for (const id of linkedMembers(app)) {
+          if (!retained?.has(id)) write.add(`linkEdit:${id}`);
+        }
+        // A missing dormant recipient produces no delta when either side deploys.
+        for (const recipient of app.recipients) {
+          if (!recipient.dormant) continue;
+          write.add(`dormant:${recipient.instanceId}`);
+          if (typeof app.source === "number") write.add(`dormant:${app.source}`);
+        }
+      }
+      for (const app of [...previous, ...resolved.applications]) {
+        if (typeof app.source === "number" && app.recipients.some(r => r.overrides.concentration ?? app.snapshot.concentration)) {
+          read.add(`conditions:${app.source}`);
+          read.add(`concentration:${app.source}`);
+          write.add(`concentration:${app.source}`);
+        }
+        for (const r of app.recipients) {
+          // Remember even a removed clock, so correction cannot skip the
+          // boundary it would have spent. Other actors' turns stay independent.
+          const clock = r.clock === undefined ? app.clock : r.clock;
+          if (clock) {
+            read.add("turn");
+            write.add(`linkEdit:timing:${clock.instanceId}:${clock.waitingForStart ? "start" : clock.boundary}`);
+          }
+          for (const save of r.overrides.saves ?? app.snapshot.saves) {
+            const anchor = save.anchor === "source" ? app.source : save.anchor === "target" ? r.instanceId : save.anchor.instanceId;
+            read.add("turn");
+            write.add(`linkEdit:timing:${anchor}:${save.boundary}`);
+          }
+          if (!affectedIds.includes(r.instanceId)) continue;
+          write.add(`recipient:${r.id}`);
+          // Only causes of incapacitation (including unconsciousness) interact
+          // with concentration and falls. Independent applications can stack.
+          const effect = recipientEffect(app, r);
+          if (effect.conditions.some(c => c.name === "incapacitated") ||
+              effect.implications.some(edge => edge.child === "incapacitated")) {
+            read.add(`concentration:${r.instanceId}`);
+            write.add(`conditions:${r.instanceId}`);
+          }
+        }
+      }
+      break;
+    }
     case "startCombat": case "endCombat": case "resetEncounter":
       write.add("phase");
       break;
@@ -97,6 +206,8 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       }
       if (change.type === "park" || change.type === "deploy") {
         for (const id of change.memberIds) {
+          read.add(change.type === "park" ? `concentration:${id}` : `dormant:${id}`);
+          if (change.type === "park") read.add(`linkEdit:pendingMember:${id}`);
           write.add(`reserve:${id}`);
           if (change.type === "deploy") write.add(`hidden:${id}`);
         }
@@ -119,6 +230,10 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       read.add(`vitals:${id}`);
       read.add(`conditions:${id}`);
       read.add(`metadata:${id}`);
+      read.add(`exhaustion:${id}`);
+      read.add(`concentration:${id}`);
+      read.add(`linkEdit:${id}`);
+      read.add(`linkEdit:pendingMember:${id}`);
       write.add(`entity:${id}`);
       if (entity) write.add(`copies:${entity.templateId}`);
       break;
@@ -132,6 +247,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       write.add("secondaryPcIds");
       break;
     case "nextTurn":
+      read.add("linkEdit:due");
       read.add("initiativeOrder");
       read.add("turn");
       write.add("turn");
@@ -169,9 +285,12 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     });
   }
   const find = (id: number) => state.entityStates.find(entity => entity.instanceId === id);
-  function observeTurn() {
+  function observeTurn(boundary: "start" | "end") {
     const slot = currentSlot(rosterState(state));
-    for (const id of slot?.memberIds ?? []) observe(find(id));
+    for (const id of slot?.memberIds ?? []) {
+      read.add(`linkEdit:timing:${id}:${boundary}`);
+      observe(find(id));
+    }
   }
   // Include the old group, destination group and surviving members, even when
   // changing the representative leaves their own fields untouched (PC handoff).
@@ -181,7 +300,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     if (event.type === "rosterChange") {
       const change = event.values;
       if (change.type === "edit") return observe(find(change.instanceId));
-      if (change.type === "add") return;
+      if (change.type === "add" && change.groupId === undefined) return;
       if ("groupId" in change) groupId = change.groupId;
       if ("instanceId" in change) ids.add(change.instanceId);
       if ("memberIds" in change) for (const id of change.memberIds ?? []) ids.add(id);
@@ -201,7 +320,16 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     const target = isEntityEvent(event) ? find(event.values.targetId) : undefined;
     observe(target);
     observeMembers(event);
-    if (event.type === "nextTurn" || event.type === "endCombat") observeTurn();
+    if (event.type === "effectChange") {
+      for (const id of [...event.values.affectedIds, ...event.values.references]) observe(find(id));
+      if (!recordedBy.isGm && (event.values.kind === "manual" || event.values.kind === "resolution")) {
+        observe(state.entityStates.find(entity => {
+          const profile = profilesByTemplateId.get(entity.templateId);
+          return profile && isInPlay(entity) && controlsEntity(recordedBy, profile);
+        }));
+      }
+    }
+    if (event.type === "nextTurn" || event.type === "endCombat") observeTurn("end");
     let statsEvent = event;
     if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
       const { source } = event.values;
@@ -228,7 +356,18 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     // A legacy snapshot can support a restore or temp HP edit even without a profile for stats.
     const beforeStep = state.phase === "running" && isCombatRecordingEvent(event) && target && !target.inReserve &&
       profilesByTemplateId.has(target.templateId) ? structuredClone(state) : undefined;
+    const placement = isPlacement(event) && event.type !== "restoreFromGrave" && event.type !== "startCombat"
+      ? { ...rosterState(state) } : undefined;
     DnD5eEventProcessor.applyEvent(state, event);
+    if (placement) {
+      // Placement spends only scheduled boundaries, even when no clock survived
+      // to emit an effect change. It doesn't consult the successor's visibility.
+      for (const step of scheduledBoundaries(placement, { type: "roster", after: rosterState(state) })) {
+        for (const id of step.slot.memberIds) {
+          if (!step.parkedOnExit?.includes(id)) read.add(`linkEdit:timing:${id}:${step.boundary}`);
+        }
+      }
+    }
     if (beforeStep) combatEvents.push(...deriveCombatEventsFromStep(beforeStep, state, statsEvent, {
       ...context, operationVersion: operation.version,
     }));
@@ -237,7 +376,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     }
     if (event.type === "rosterChange") observeMembers(event);
     if (event.type === "setHidden") observe(find(event.values.targetId));
-    if (event.type === "nextTurn" || event.type === "startCombat") observeTurn();
+    if (event.type === "nextTurn" || event.type === "startCombat") observeTurn("start");
     // A single projection must be safe even if the GM changed visibility mid-batch.
     const policy = state.settings.visibility;
     if (policy.monsterHp === "hidden" || visibility.monsterHp === "exact") visibility = policy;
@@ -247,9 +386,14 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   // Restoring a grant-sensitive change (including visibility) needs a fresh generation.
   if (previous.turnGeneration !== state.turnGeneration) write.add("turn");
   for (const change of changes) {
-    if (change.scope === "board") {
+    if (change.scope === "effects") {
+      // The legacy editor replaces facts directly, without an effectChange event.
+      for (const { clock } of [...change.before.legacy, ...change.after.legacy]) {
+        if (clock) write.add(`linkEdit:timing:${clock.instanceId}:${clock.boundary}`);
+      }
+    } else if (change.scope === "board") {
       if ("currentRound" in change.after || "currentTurn" in change.after) write.add("turn");
-    } else if (change.after && ("displayName" in change.after || "displayNameSource" in change.after)) {
+    } else if (change.scope === "entity" && change.after && ("displayName" in change.after || "displayNameSource" in change.after)) {
       // Adding a second copy can also assign a display label to the first.
       observe(find(change.instanceId));
       write.add(`entity:${change.instanceId}`);

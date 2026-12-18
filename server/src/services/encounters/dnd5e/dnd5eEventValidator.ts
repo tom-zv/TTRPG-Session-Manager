@@ -1,8 +1,14 @@
+import type { EffectRules } from "shared/DTO/effects/types.js";
+import { isCompendiumId } from "shared/domain/compendiumScope.js";
+import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
+import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
+import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validPcConditions } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { isPrepCommand } from "./prepExpansion.js";
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const nonNegative = (value: unknown): value is number => finite(value) && value >= 0;
@@ -60,7 +66,7 @@ const rosterLabel = (value: unknown) => typeof value === "string" && !!value.tri
 const rosterIds = (value: unknown) => Array.isArray(value) && value.length > 0 && value.length <= PC_LIMITS.entries &&
   value.every(rosterId) && new Set(value).size === value.length;
 
-function validRosterCommand(value: unknown): boolean {
+export function isOrdinaryRosterCommand(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const command = value as Record<string, unknown>;
   const { templateId, instanceId, hidden, inReserve, initiative, displayName, affiliation, privateLabel,
@@ -99,19 +105,106 @@ function validRosterCommand(value: unknown): boolean {
   }
 }
 
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+function validManualRules(rules: EffectRules) {
+  return !rules.conditions?.some(condition => condition.name === "exhaustion") &&
+    !rules.saves?.some(save => save.dc.kind !== "manual" && save.dc.kind !== "fixed");
+}
+
+function validOverrides(value: unknown, fromPreset = false) {
+  if (value === undefined) return true;
+  if (!record(value)) return false;
+  // A suppression can refer to an inherited condition. Validate that link on the locked application.
+  const { suppress, ...rules } = value;
+  if (suppress !== undefined && (!Array.isArray(suppress) || !suppress.every(isStandardCondition))) return false;
+  const result = resolveEffectSnapshot({ name: "Manual" }, { overrides: rules });
+  return result.ok && (fromPreset ? !result.value.conditions.some(c => c.name === "exhaustion") : validManualRules(rules));
+}
+
+function validResolution(value: unknown, single = false) {
+  if (!record(value) || Object.keys(value).length !== (single ? 4 : 3)) return false;
+  const { pendingId, revision, outcome } = value;
+  return rosterId(pendingId) && rosterId(revision) &&
+    (outcome === "success" || outcome === "failure" || outcome === "dismiss" || outcome === "defer");
+}
+
+function validResolutions(value: unknown) {
+  return Array.isArray(value) && value.length > 0 && value.length <= PC_LIMITS.entries &&
+    value.every((item: unknown) => validResolution(item));
+}
+
+function validEffect(command: Record<string, unknown>) {
+  const { applicationId, revision, recipientId, source, overrides, concentration, refresh, targets, preset } = command;
+  const only = (...fields: string[]) => Object.keys(command).every(key => key === "type" || fields.includes(key));
+  const application = rosterId(applicationId) && rosterId(revision);
+  const validSource = source === "manual" || source === "environment" || rosterId(source);
+  const fromPreset = command.type === "preset";
+  if (!validOverrides(overrides, fromPreset) || (refresh !== undefined && typeof refresh !== "boolean") ||
+      (concentration !== undefined && concentration !== "replace" && concentration !== "without" &&
+        concentration !== "cancel")) return false;
+  switch (command.type) {
+    case "resolve":
+      if (command.outcome === "override") {
+        return only("pendingId", "revision", "outcome", "ability", "dc") && rosterId(command.pendingId) &&
+          rosterId(revision) && ABILITY_KEYS.some(key => key === command.ability) &&
+          (command.dc === null || rosterId(command.dc) && command.dc !== 0);
+      }
+      return only("resolutions") ? validResolutions(command.resolutions) : validResolution(command, true);
+    case "preset":
+    case "apply": {
+      if (!validSource || !Array.isArray(targets) || !targets.length || targets.length > PC_LIMITS.entries ||
+          !targets.every((target: unknown) => record(target) &&
+            Object.keys(target).every(key => key === "instanceId" || key === "overrides") &&
+            rosterId(target.instanceId) && validOverrides(target.overrides, fromPreset))) return false;
+      if (fromPreset) {
+        return only("source", "presetId", "revision", "variantKey", "targets", "overrides", "concentration") &&
+          isCompendiumId(command.presetId) && rosterId(revision) && revision !== 0 &&
+          (command.variantKey === undefined || typeof command.variantKey === "string" && !!command.variantKey.trim());
+      }
+      if (!only("source", "preset", "targets", "overrides", "concentration") ||
+          !record(preset) || "sources" in preset || "variants" in preset) return false;
+      const result = validateEffectPreset(preset);
+      return result.ok && validManualRules(result.value);
+    }
+    case "edit":
+      return application && only("applicationId", "revision", "source", "overrides", "concentration", "refresh") &&
+        (source === undefined || validSource) && (source !== undefined || overrides !== undefined || refresh === true);
+    case "recipient":
+      return application && only("applicationId", "revision", "recipientId", "overrides", "refresh") &&
+        rosterId(recipientId) && overrides !== undefined;
+    case "suppress":
+      return application && only("applicationId", "revision", "recipientId", "condition") &&
+        rosterId(recipientId) && isStandardCondition(command.condition);
+    case "remove":
+      return application && only("applicationId", "revision", "recipientId") &&
+        (recipientId === undefined || rosterId(recipientId));
+    case "exhaustion":
+      return only("instanceId", "level", "confirmed") && rosterId(command.instanceId) &&
+        id(command.level) && command.level <= PC_LIMITS.exhaustion &&
+        (command.confirmed === true || (command.confirmed === undefined && command.level < PC_LIMITS.exhaustion));
+    case "stand": case "endConcentration": return only("instanceId") && rosterId(command.instanceId);
+    case "removeLegacy": return only("id") && rosterId(command.id);
+    default: return false;
+  }
+}
+
 function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
   if (!event || typeof event !== "object") return false;
   const e = event as Record<string, unknown>;
   if (!e.values || typeof e.values !== "object" || Array.isArray(e.values)) return false;
   const values = e.values as Record<string, unknown>;
   switch (e.type) {
+    case "effect": return Object.keys(e).length === 2 && validEffect(values);
     case "roster": return Object.keys(e).length === 2 && Object.keys(values).length === 2 &&
-      rosterId(values.expectedVersion) && validRosterCommand(values.command);
+      rosterId(values.expectedVersion) && (isOrdinaryRosterCommand(values.command) || isPrepCommand(values.command));
     case "advanceTurn": {
       const { token, controllers, pendingIds, defer } = values;
       if (!token || typeof token !== "object" || Array.isArray(token)) return false;
       const { runId, turnGeneration, slotId } = token as Record<string, unknown>;
-      return Object.keys(e).length === 2 && Object.keys(values).length === 4 && Object.keys(token).length === 3 &&
+      return Object.keys(e).length === 2 && Object.keys(values).length === (values.resolutions === undefined ? 4 : 5) &&
+        (values.resolutions === undefined || validResolutions(values.resolutions)) && Object.keys(token).length === 3 &&
         typeof runId === "string" && (historyId(runId) || /^legacy:\d+$/.test(runId)) &&
         rosterId(turnGeneration) && typeof slotId === "string" && /^(actor|group):\d+$/.test(slotId) &&
         Array.isArray(controllers) && controllers.length > 0 &&

@@ -15,10 +15,12 @@ import {
   turnAccess,
   turnRunId,
 } from "shared/domain/encounters/dnd5e/view.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { nextActorId } from "shared/domain/encounters/dnd5e/initiative.js";
 import { turnSlots, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
+import { useCombatTargets } from "../../../hooks/useCombatTargets.js";
 import { useLiveEncounter } from "src/pages/EncounterManager/hooks/useLiveEncounter.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -155,7 +157,9 @@ export function useLiveEncounterController({
   }, [board, orderedEntities, isGm]);
   const activeEntity = active?.members[0];
   const activeTurnIndex = activeEntity && encounter ? encounter.initiativeOrder.indexOf(activeEntity.instanceId) : undefined;
-  const sourceScope = `${encounterId}:${currentUser?.id}:${phase}:${board?.currentRound}:${board?.turnGeneration}:${active?.slot.id}`;
+  const boardScope = `${currentUser?.id}/${campaignId}/${encounterId}/${isGm}/${isPlayerBoard}/${isHistory}/${encounterEnded}`;
+  const boardResolved = !!encounter && !isBootstrapping;
+  const sourceScope = `${boardScope}:${phase}:${board?.currentRound}:${board?.turnGeneration}:${active?.slot.id}`;
   const [sourceOverride, setSourceOverride] = useState<{ scope: string; key: string }>();
   const sourceCombatants = orderedEntities.filter((entity) => canMutate || (isInPlay(entity) && acting.controls(entity)));
   // The representative, roller, inspector and inline target have no claim to credit.
@@ -185,7 +189,10 @@ export function useLiveEncounterController({
   const selectedSource = sourceOverride?.scope === sourceScope
     ? sourceOptions.find((option) => option.key === sourceOverride.key)
     : undefined;
-  if (sourceOverride && !selectedSource) setSourceOverride(undefined);
+  // A disconnected GM temporarily has no GM options. Validate credit on the resolved turn.
+  if (sourceOverride && !selectedSource && (boardResolved || !sourceOverride.scope.startsWith(`${boardScope}:`))) {
+    setSourceOverride(undefined);
+  }
   const sourceKey = selectedSource?.key ?? "auto";
   const actionSource = selectedSource?.source ?? autoSource;
   const actingAs = sourceKey === "auto"
@@ -226,6 +233,18 @@ export function useLiveEncounterController({
     : quickSheet.openable.find((entity) => entity.instanceId === sheetRoute.requestedId);
   const { foreign: foreignSheet, requestedId: requestedSheetId, close: closeSheet, discard: discardSheet } = sheetRoute;
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const targetingEnabled = canMutate && !isPlayerBoard && boardResolved;
+  const combatTargets = useCombatTargets({
+    scope: boardScope,
+    phase: boardResolved ? phase : undefined,
+    members: targetingEnabled ? orderedEntities.filter(canAdjustHpOf) : undefined,
+    version: encounter?.version ?? 0,
+    actions, actionSource,
+    guardedDamageTargetId: canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined,
+    heading: headingRef,
+  });
+  const targets = targetingEnabled ? combatTargets : undefined;
+  const targeting = !!targets?.draft;
   const focusHeadingAfterSwitch = useRef(false);
   // Close on loss (removed, hidden, control or eligibility lost, ended, history) and drop a value this
   // viewer may not open, once the board and eligibility are known. Neither reads the private sheet.
@@ -312,14 +331,16 @@ export function useLiveEncounterController({
   const selectedEntityIsRedacted = selectedEntity !== undefined && hpDisplayForEntity(selectedEntity) !== "exact";
 
   const handleSelectEntity = useCallback((entityId: number) => {
+    if (targeting) return;
     setUserSelectedEntityId(entityId);
     if (!effectiveIsPinned) {
       setIsPinned(false);
       setPeekAt(sourceScope);
     }
-  }, [effectiveIsPinned, sourceScope]);
+  }, [effectiveIsPinned, sourceScope, targeting]);
 
   const handleTogglePin = useCallback(() => {
+    if (targeting) return;
     if (!effectiveIsPinned) {
       // Pinning: lock the currently displayed entity across turns.
       setUserSelectedEntityId(selectedEntityId);
@@ -331,7 +352,7 @@ export function useLiveEncounterController({
       setPeekAt(undefined);
       setIsPinned(false);
     }
-  }, [effectiveIsPinned, selectedEntityId]);
+  }, [effectiveIsPinned, selectedEntityId, targeting]);
   const turn = useMemo(() => {
     if (!isWritable || !encounter || !board) return null;
     const profiles = new Map(encounter.entities.map(entity => [entity.templateId, entity]));
@@ -354,18 +375,30 @@ export function useLiveEncounterController({
     return [`${name} ${event.type === "moveToGrave" ? "moved to the grave" : "returned to initiative"}.`];
   }).join(" ");
 
-  const handleNextTurn = async () => {
+  const pendingIds = useMemo(() => turn ? pendingForTurn(turn.state).map(p => String(p.id)) : [], [turn]);
+  const [reviewing, setReviewing] = useState<string>();
+  // Never transfer a confirmation to a changed occurrence, assignment or set of saves.
+  const grant = JSON.stringify([boardScope, turn?.state.version, token, turn?.controllers, pendingIds]);
+  const advance = async () => {
     if (!turn || !token || nextTurnDisabled || !actions || sendingTurn.current) return;
+    setReviewing(undefined);
     sendingTurn.current = true;
     setAdvancing(true);
     try {
-      const accepted = await actions.global.nextTurn({ token, controllers: turn.controllers, pendingIds: [], defer: false });
+      const accepted = await actions.effects.advance(turn.state.version, {
+        token, controllers: turn.controllers, pendingIds, defer: pendingIds.length > 0,
+      });
       if (!accepted) await rejoin();
     } finally {
       sendingTurn.current = false;
       setAdvancing(false);
     }
   };
+
+  const requestTurn = () => pendingIds.length ? setReviewing(grant) : void advance();
+  const handleNextTurn = pendingIds.length ? {
+    request: requestTurn, open: reviewing === grant, confirm: advance, cancel: () => setReviewing(undefined),
+  } : requestTurn;
 
   const handleAddEntity = (templateId: number, name: string, hp: number) => {
     setIsEntityPickerOpen(false);
@@ -405,6 +438,7 @@ export function useLiveEncounterController({
   };
 
   const stepSelectedEntity = (delta: 1 | -1) => {
+    if (targeting) return false;
     if (selectableEntities.length === 0) return false;
     const currentIndex = selectableEntities.findIndex((entity) => entity.instanceId === selectedEntityId);
     const nextIndex = currentIndex === -1
@@ -448,7 +482,16 @@ export function useLiveEncounterController({
     priority: 10,
     enabled: sheetRoute.boardActive && !isBootstrapping && !hasDataError,
     shortcuts: [
-      ...(canMutate && isRunning && !nextTurnDisabled
+      ...(targets && (targeting || targets.selected.length)
+        ? [{
+            id: "enc-cancel-targets",
+            bindings: [{ key: "Escape", allowInInput: targeting }],
+            label: targeting ? "Cancel targeting" : "Clear selection",
+            section: "view" as const,
+            action: targets.cancel,
+          }]
+        : []),
+      ...(!targeting && canMutate && isRunning && !nextTurnDisabled
         ? [
             {
               id: "enc-next-turn",
@@ -456,7 +499,7 @@ export function useLiveEncounterController({
               label: "Next turn",
               section: "view" as const,
               action: () => {
-                void handleNextTurn();
+                requestTurn();
               },
             },
           ]
@@ -475,7 +518,7 @@ export function useLiveEncounterController({
         section: "view",
         action: () => stepSelectedEntity(-1),
       },
-      ...(selectedEntity
+      ...(!targeting && selectedEntity
         ? [
             {
               id: "enc-pin-selected",
@@ -488,7 +531,7 @@ export function useLiveEncounterController({
             },
           ]
         : []),
-      ...(isRunning && activeEntity
+      ...(!targeting && isRunning && activeEntity
         ? [
             {
               id: "enc-jump-active",
@@ -506,7 +549,7 @@ export function useLiveEncounterController({
             },
           ]
         : []),
-      ...(isRunning && !hideHpActions && selectedEntity
+      ...(!targeting && isRunning && !hideHpActions && selectedEntity
         ? [
             {
               id: "enc-focus-hp",
@@ -517,7 +560,7 @@ export function useLiveEncounterController({
             },
           ]
         : []),
-      ...(canMutate && encounter && actions
+      ...(!targeting && canMutate && encounter && actions
         ? [
             {
               id: "enc-add-entity",
@@ -562,7 +605,7 @@ export function useLiveEncounterController({
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
     isBootstrapping, hasDataError, lifecycleError, commandError,
     isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    visibleEntities, orderedEntities, graveEntities, activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, deathAnnouncement,
+    targets, visibleEntities, orderedEntities, graveEntities, activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, deathAnnouncement,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
     handleSelectEntity, handleTogglePin, canEndTurn, nextTurnDisabled, handleNextTurn,
     retryTurn: history.failed && turn ? history.retry : undefined,

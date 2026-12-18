@@ -468,6 +468,7 @@ test("only a saved HP change updates a template, after the operation and indepen
 
 test("replacement, removal, deletion and archive finalize only the bound instance and reset discards live vitals", async () => {
   const f = await fixture();
+  await f.command({ kind: "setConditions", conditions: [poison], expected: (await f.read()).revisions }).expect(200);
   const primary = await f.board("First");
   const secondary = await f.board("Elsewhere", f.away.id);
   const replacement = await f.board("Replacement");
