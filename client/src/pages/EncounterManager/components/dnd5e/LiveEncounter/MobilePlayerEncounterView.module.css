@@ -338,3 +338,15 @@ body:has(:global(.app-page.active) .workspace) :global(.dialog-overlay) button {
   min-height: var(--control-h-lg);
   min-width: var(--control-h-lg);
 }
+
+.connectionLost {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin: 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  color: var(--danger);
+  font-size: var(--fs-sm);
+}

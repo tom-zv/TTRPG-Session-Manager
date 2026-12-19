@@ -28,17 +28,18 @@ const encounter = {
 } as const;
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-async function openBoard(boundary: "start" | "end" | "none", gm = true, duplicate = false, expire = false, concentration = false) {
+async function openBoard(boundary: "start" | "end" | "none", gm = true, duplicate = false, expire = false, concentration = false, named?: string) {
   installLayoutApis();
   installMatchMedia(1440);
   const board = normalizeDnD5eEncounterState(state(8, { id: 7, version: 3 }));
-  const save = { ability: "wis", dc: { kind: "fixed", value: 15 }, boundary: boundary === "none" ? "end" : boundary, anchor: "source",
+  const save = { ability: "wis", dc: { kind: "fixed", value: 15 }, boundary: boundary === "none" ? "end" : boundary, anchor: named ? { instanceId: 0 } : "source",
     onSuccess: "endRecipient", onFailure: "continue" } as const;
   const effects = changeEffects(board.effects!, board, {
-    type: "apply", source: 0, preset: { name: "Binding", concentration, saves: boundary === "none" ? [] : duplicate ? [save, save] : [save],
+    type: "apply", source: named ? 1 : 0, preset: { name: named ?? "Binding", concentration, saves: boundary === "none" ? [] : duplicate ? [save, save] : [save],
       duration: expire ? { kind: "nextTurn", anchor: { instanceId: 1 }, boundary: "start" } : undefined },
     targets: board.entityStates.slice(0, 6).map(({ instanceId }) => ({ instanceId })),
   })!;
+  if (named) board.entityStates.find(m => m.instanceId === 1)!.hidden = true;
   projectBoard(board, triggerBoundary(effects, { board, boundary: "start", slot: currentSlot(board)! }, board));
   if (concentration) projectBoard(board, afterDamage(board.effects!, 0, 4, false));
   const entities = board.entityStates.map(({ instanceId, templateId }) => ({
@@ -232,6 +233,32 @@ test("a refused batch rejoins once without resubmitting and preserves unchanged 
   } }] });
 });
 
+test("an earlier request that times out during a refused save's refresh does not turn the refusal into no answer", async () => {
+  const { user, board: joined } = await openBoard("start");
+  const socket = fakeSocket("/encounter");
+  // Requests are answered by hand from here on.
+  (socket as unknown as { responders: Map<string, unknown> }).responders.delete("encounter:request");
+  const waiting = () => socket.emitted.filter(entry => entry.event === "encounter:request" && entry.ack);
+  await user.type(screen.getAllByLabelText("HP amount").at(-1)!, "1");
+  await user.click(button("Heal Scout 7"));
+  await waitFor(() => expect(waiting()).toHaveLength(1));
+  const [earlier] = waiting();
+  // The earlier request gets no answer while the refused save is refreshing the board.
+  socket.autoAck("encounter:join", () => {
+    earlier.ack?.(undefined);
+    return { success: true, encounterState: structuredClone(joined) };
+  });
+  await user.click(button("6 pending"));
+  await user.click(button("Resolve saves"));
+  await user.click(button("All fail"));
+  await user.click(button("Resolve selected"));
+  await waitFor(() => expect(waiting()).toHaveLength(2));
+  waiting()[1].ack?.({ success: false, error: "Conflict" });
+  await screen.findByRole("button", { name: "Review changes" });
+  expect(await screen.findByText(/Request refused/)).toBeInTheDocument();
+  expect(screen.queryByText(/^No answer\./)).toBeNull();
+});
+
 async function removeUnrelatedActor({ entities, queryClient, user, requests }: Awaited<ReturnType<typeof openBoard>>) {
   const load = Promise.withResolvers<void>();
   queryClient.removeQueries({ queryKey: ENTITY_KEYS.template(entities[0].templateId) });
@@ -308,4 +335,20 @@ test.each(["double click", "held T"])("%s cannot advance twice after fast accept
   await waitFor(() => expect(requests()).toMatchObject([{ baseVersion: 3 }, {
     baseVersion: 4, requestedEvents: [{ type: "advanceTurn", values: { token: { turnGeneration: 1 } } }],
   }]));
+});
+
+test("a player's selected check survives revealing its hidden source, which only changes the name shown", async () => {
+  const { board, user, queryClient } = await openBoard("start", false, false, false, false, "Carrion Crawler \u2014 Paralyzing Tentacles");
+  await user.click(button(/pending/));
+  await user.click(button("Resolve saves"));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Paralyzing Tentacles");
+  expect(document.body).not.toHaveTextContent("Carrion Crawler");
+  await user.click(button("Fail"));
+  expect(screen.getByRole("dialog")).toHaveTextContent("1 of 1 selected");
+  const updated = structuredClone(board);
+  updated.version++;
+  updated.entityStates.find(m => m.instanceId === 1)!.hidden = false;
+  act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
+  await waitFor(() => expect(document.body).toHaveTextContent("Carrion Crawler \u2014 Paralyzing Tentacles"));
+  expect(screen.getByRole("dialog")).toHaveTextContent("1 of 1 selected");
 });

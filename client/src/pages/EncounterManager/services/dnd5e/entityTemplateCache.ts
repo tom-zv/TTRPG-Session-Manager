@@ -7,6 +7,7 @@ import { isFeaturedNpc, type EntitySettings } from "shared/domain/encounters/dnd
 import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
 import { invalidatePcSheetsForEntity } from "src/pages/Compendium/api/query/usePcSheet.js";
 import { isCampaignPartyKey } from "src/api/query/keys.js";
+import { PREP_KEYS } from "../../api/dnd5e/encounters/prepApi.js";
 import { ENTITY_KEYS } from "../../api/dnd5e/entities/query/keys.js";
 import type { ItemViewer } from "src/pages/Compendium/api/query/itemKeys.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
@@ -192,6 +193,8 @@ async function refreshTemplateIds(queryClient: QueryClient, ids: number[]): Prom
     throw error;
   }
   updateSummaries(queryClient, Object.values(templates));
+  // A template edit or a PC level change moves the Builder's templates and the Budget's levels.
+  void queryClient.invalidateQueries({ queryKey: PREP_KEYS.all });
   // The join publishes its state only after this completes. Do not patch/cancel maps here.
   await queryClient.invalidateQueries({ queryKey: templateQueries });
 }

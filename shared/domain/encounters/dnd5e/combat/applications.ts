@@ -21,12 +21,21 @@ interface ApplicationEdit {
 
 type ConcentrationChoice = "replace" | "without" | "cancel";
 
+/** What ends with a source's concentration. A "replace" choice names it as `replaces`, and the request
+ * executor refuses to end anything else. IDs are never reused, unlike revisions after a correction. */
+export interface HeldConcentration {
+  source: ApplicationSource;
+  manual: boolean;
+  applications: { id: number; recipients: number[] }[];
+}
+
 export type EffectChange =
   | { type: "apply"; source: ApplicationSource; preset: EffectPreset; origin?: EffectApplication["preset"];
       variantKey?: string; overrides?: EffectOverrides; concentration?: ConcentrationChoice;
+      replaces?: HeldConcentration;
       targets: { instanceId: number; overrides?: EffectOverrides }[] }
   | (ApplicationEdit & { type: "edit"; source?: ApplicationSource; overrides?: EffectOverrides;
-      concentration?: ConcentrationChoice; refresh?: boolean })
+      concentration?: ConcentrationChoice; replaces?: HeldConcentration; refresh?: boolean })
   | (ApplicationEdit & { type: "recipient"; recipientId: number; overrides: EffectOverrides; refresh?: boolean })
   | (ApplicationEdit & { type: "suppress"; recipientId: number; condition: StandardCondition })
   | (ApplicationEdit & { type: "remove"; recipientId?: number })
@@ -132,6 +141,27 @@ function holds(app: EffectApplication, source: ApplicationSource) {
 
 function concentrates(app: EffectApplication) {
   return app.recipients.some(recipient => linked(app, recipient));
+}
+
+/** Everything that replacing this source's concentration would end: the linked targets, staged ones
+ * included, and those of effects bound to it. An edited application is not replaced by its own edit. */
+export function heldConcentration(state: EffectsState, source: ApplicationSource, except?: number): HeldConcentration {
+  if (typeof source !== "number") return { source, manual: false, applications: [] };
+  const manual = state.manualConcentration.includes(source);
+  const own = state.applications.filter(app => app.source === source);
+  const ended = new Set(own.filter(app => app.id !== except && concentrates(app)).map(app => app.id));
+  const applications = own.map(app => {
+    const bound = app.boundTo === 0 ? manual : app.boundTo !== undefined && ended.has(app.boundTo);
+    return { id: app.id, recipients: app.recipients.filter(r => (ended.has(app.id) && linked(app, r)) ||
+      (bound && endings(app, r).includes("sourceConcentrationEnds"))).map(r => r.id) };
+  });
+  return { source, manual, applications: applications.filter(app => app.recipients.length) };
+}
+
+export function sameConcentration(a: HeldConcentration, b: HeldConcentration) {
+  const key = ({ source, manual, applications }: HeldConcentration) => JSON.stringify([source, manual, applications
+    .map(app => [app.id, [...app.recipients].sort((x, y) => x - y)] as const).sort((x, y) => x[0] - y[0])]);
+  return key(a) === key(b);
 }
 
 export function endConcentration(state: EffectsState, instanceId: number, except?: number) {
@@ -352,9 +382,8 @@ function concentrationChoice(state: EffectsState, app: EffectApplication,
   if (!concentrates(app)) return true;
   const source = app.source;
   if (typeof source !== "number" || !available(source)) return false;
-  const conflict = state.manualConcentration.includes(source)
-    || state.applications.some(other => other.id !== app.id && other.source === source && concentrates(other));
-  if (!conflict) return true;
+  const held = heldConcentration(state, source, app.id);
+  if (!held.manual && !held.applications.length) return true;
   if (choice !== "replace") return false;
   endConcentration(state, source, app.id);
   return true;

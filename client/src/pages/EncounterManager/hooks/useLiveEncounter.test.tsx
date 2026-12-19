@@ -1,3 +1,4 @@
+import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { act, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -673,6 +674,23 @@ describe("one HP gesture for several recipients", () => {
       expect(await actions.hp.applyBatch([0, 1], damage)).toBe(true);
     });
     expect(requests().map(request => request.baseVersion)).toEqual([3, 3, 4]);
+  });
+
+  test("an added effect goes out with the version it was opened at, while an edit of one is refused on a moved board", async () => {
+    const { result } = await readyBoard();
+    const { effects } = result.current.live.actions;
+    fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
+    await operate({ type: "damage", values: { targetId: 1, amount: 1 } });
+    const add = { type: "apply", source: 0, targets: [{ instanceId: 1 }], preset: { name: "Ward", concentration: true } } satisfies ApplicationIntent;
+    await act(async () => {
+      expect(await effects.apply(3, add)).toBe(true);
+      expect(await effects.apply(3, { ...add, concentration: "replace", replaces: { source: 0, manual: true, applications: [] } })).toBe(true);
+      expect(await effects.apply(3, { ...add, concentration: "replace" })).toBe(false);
+      expect(await effects.apply(3, { type: "remove", applicationId: 1, revision: 1 })).toBe(false);
+      expect(await effects.apply(3, { type: "endConcentration", instanceId: 0 })).toBe(false);
+    });
+    expect(result.current.live.encounter?.version).toBe(4);
+    expect(requests().map(request => request.baseVersion)).toEqual([3, 3]);
   });
 
   test("a shared turn keeps pin, acting credit and recipients separate and drops a parked bound PC", async () => {

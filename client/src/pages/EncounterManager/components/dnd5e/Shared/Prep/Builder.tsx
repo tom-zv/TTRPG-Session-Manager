@@ -7,6 +7,7 @@ import type { PrepPick } from "shared/domain/encounters/dnd5e/combat/rosterReque
 import { rollPrepHp } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { usePrepTemplates } from "src/pages/EncounterManager/api/dnd5e/encounters/prepApi.js";
 import { EntityPicker } from "../EntityPicker/EntityPicker.js";
+import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import styles from "./Prep.module.css";
 
 interface Line {
@@ -26,6 +27,8 @@ interface Props {
   userId: number;
   encounter: DnD5eEncounter;
   add: (version: number, picks: PrepPick[]) => Promise<boolean>;
+  /** Whether the last request got no answer, which a refusal does not mean. */
+  unanswered?: () => boolean;
   close: () => void;
   disabled: boolean;
 }
@@ -37,12 +40,17 @@ function recentIds(key: string): number[] {
   } catch { return []; }
 }
 
-export function Builder({ prep, campaignId, userId, encounter, add, close, disabled }: Props) {
-  const { data, error, isFetching } = usePrepTemplates(campaignId, userId);
+export function Builder({ prep, campaignId, userId, encounter, add, unanswered, close, disabled }: Props) {
+  const { data, error, refetch } = usePrepTemplates(campaignId, userId);
   const historyKey = `encounter.recent.${userId}.${campaignId}`;
   const [recent] = useState(() => recentIds(historyKey));
   const [version, setVersion] = useState(encounter.version);
-  const [lines, setLines] = useState<Line[]>([]);
+  const [picked, setLines] = useState<Line[]>([]);
+  // A refreshed template replaces the one a line was picked with; what the user entered stays.
+  const lines = picked.map(line => {
+    const template = data?.find(item => item.templateId === line.template.templateId);
+    return template ? { ...line, template } : line;
+  });
   const next = useRef(0);
   const [destination, setDestination] = useState("");
   const [name, setName] = useState("");
@@ -50,7 +58,7 @@ export function Builder({ prep, campaignId, userId, encounter, add, close, disab
   const [reserve, setReserve] = useState(false);
   const [initiative, setInitiative] = useState("");
   const [total, setTotal] = useState("");
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"refused" | "unanswered">();
   const [busy, setBusy] = useState(false);
   const groups = encounter.roster?.groups.filter(group => encounter.entities.some(member =>
     group.memberIds.includes(member.instanceId) && !member.inGrave && !!member.inReserve === reserve)) ?? [];
@@ -62,10 +70,12 @@ export function Builder({ prep, campaignId, userId, encounter, add, close, disab
   const canRoll = (destination === "new" ? copies.slice(rollerIndex, rollerIndex + 1) : copies)
     .every(({ line }) => line.template.role !== "pc" && line.template.dexterity !== null);
   const stale = version !== encounter.version;
-  const invalid = !copies.length || copies.length > 100 || (joining && !target) ||
+  // A roll chosen earlier stays chosen after its template lost the formula.
+  const unrollable = lines.some(line => line.hp === "roll" && rollPrepHp(line.template, () => 1) === null);
+  const invalid = unrollable || !copies.length || copies.length > 100 || (joining && !target) ||
     (destination === "new" && (!name.trim() || rollerIndex < 0)) || (!joining && initiative === "roll" && !canRoll);
   const update = (line: Line, patch: Partial<Line>) =>
-    setLines(lines.map(entry => entry === line ? { ...line, ...patch } : entry));
+    setLines(picked.map(entry => entry.id === line.id ? { ...entry, ...patch } : entry));
 
   async function submit() {
     if (busy || disabled || stale || invalid) return;
@@ -87,7 +97,7 @@ export function Builder({ prep, campaignId, userId, encounter, add, close, disab
     setBusy(true);
     const ok = await add(version, picks);
     setBusy(false);
-    if (!ok) return setFailed(true);
+    if (!ok) return setFailed(unanswered?.() ? "unanswered" : "refused");
     const ids = [...new Set([...lines.map(line => line.template.templateId).reverse(), ...recent])];
     try { localStorage.setItem(historyKey, JSON.stringify(ids.slice(0, 5))); } catch { /* Optional shortcut. */ }
     close();
@@ -96,10 +106,11 @@ export function Builder({ prep, campaignId, userId, encounter, add, close, disab
   return <>
     {prep && <BoardLibrary campaignId={campaignId} userId={userId} encounter={encounter} prep={prep}
       disabled={disabled || busy} afterApply={close} />}
-    {error ? <p role="alert">{error.message}</p> : !data || isFetching ? <p>Loading templates…</p> :
+    {error && <p role="alert">{error.message}{data && <> <button type="button" className="btn btn-secondary" onClick={() => void refetch()}>Retry</button></>}</p>}
+    {!data ? (error ? null : <p>Loading templates…</p>) :
     <form onSubmit={event => { event.preventDefault(); void submit(); }}>
     <fieldset className={styles.builder} disabled={busy || disabled}>
-      <EntityPicker templates={data} recent={recent} onSelect={template => setLines([...lines, {
+      <EntityPicker templates={data} recent={recent} onSelect={template => setLines([...picked, {
         id: next.current++, template, quantity: "1", hidden: false, hp: "average", fixed: "", labels: [],
         affiliation: template.partyMember ? "party" : "enemy",
       }])} />
@@ -120,7 +131,7 @@ export function Builder({ prep, campaignId, userId, encounter, add, close, disab
               <label><input type="checkbox" checked={line.hidden}
                 onChange={e => update(line, { hidden: e.target.checked })} /> Hidden</label>
               <button type="button" className="btn btn-secondary"
-                onClick={() => setLines(lines.filter(item => item !== line))}>Remove</button>
+                onClick={() => setLines(picked.filter(item => item.id !== line.id))}>Remove</button>
             </div>
             {template.role === "pc" ? <small>Carried HP</small> : <div className={styles.row}>
               <label>HP<select value={line.hp} onChange={e => update(line, { hp: e.target.value as Line["hp"] })}>
@@ -175,7 +186,8 @@ export function Builder({ prep, campaignId, userId, encounter, add, close, disab
           </div>}
         </>}
         {copies.length > 100 && <p role="alert">Choose up to 100 copies.</p>}
-        {failed && <p role="alert">Could not add members. Check the roster and your choices before retrying.</p>}
+        {failed && <p role="alert">{failed === "unanswered" ? NO_ANSWER_NOTICE
+          : "Could not add members. Check the roster and your choices before retrying."}</p>}
         {stale && <button type="button" className="btn btn-secondary" onClick={() => setVersion(encounter.version)}>
           Board changed · review current version
         </button>}

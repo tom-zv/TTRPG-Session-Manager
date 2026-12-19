@@ -57,6 +57,30 @@ export function isVisibleTo(viewer: EncounterViewer, entity: { hidden: boolean; 
   return viewer.isGm || (!entity.hidden && !entity.inReserve);
 }
 
+/** What the viewer's roster says about one combatant. Absent means it is not in the roster they can read. */
+export type NamedCombatant = { hidden: boolean; inReserve?: boolean; name: string; displayName?: string };
+
+const PRESET_SEPARATOR = " \u2014 ";
+
+/**
+ * The name of an effect application as this viewer is shown it. Built-in presets are named
+ * "<creature> \u2014 <ability>". A player who cannot know the source creature's real name (it is hidden, in
+ * reserve, gone from the roster, or shown under a public name) sees only the text after the first
+ * separator. The GM, and any other name, are unchanged. Display only: matching keeps the stored name.
+ */
+export function effectNameFor(
+  viewer: EncounterViewer,
+  application: { source: number | string; snapshot: { name: string } },
+  combatantOf: (instanceId: number) => NamedCombatant | undefined,
+): string {
+  const { name } = application.snapshot;
+  if (viewer.isGm || typeof application.source !== "number") return name;
+  const source = combatantOf(application.source);
+  const unknown = !source || !isVisibleTo(viewer, source) || (!!source.displayName && source.displayName !== source.name);
+  const cut = name.indexOf(PRESET_SEPARATOR);
+  return unknown && cut >= 0 ? name.slice(cut + PRESET_SEPARATOR.length) : name;
+}
+
 /**
  * The table policy for players. A GM may do anything; a player only acts on the current
  * encounter while its combat runs (the server checks "current"; `running` here is the phase), and

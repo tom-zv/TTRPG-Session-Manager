@@ -5,15 +5,18 @@ import { expandedOrder, turnSlots } from "shared/domain/encounters/dnd5e/combat/
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
+import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import styles from "./Prep.module.css";
 
 interface Props {
   encounter: DnD5eEncounter;
   actions: DnD5eEncounterActions;
   disabled: boolean;
+  /** Whether the last request got no answer, which a refusal does not mean. */
+  unanswered?: () => boolean;
 }
 
-export function InitiativeEditor({ encounter, actions, disabled }: Props) {
+export function InitiativeEditor({ encounter, actions, disabled, unanswered }: Props) {
   const [open, setOpen] = useState(false);
   const [warning, setWarning] = useState<number>();
   const board = rosterState({ ...encounter, entityStates: encounter.entities });
@@ -30,7 +33,8 @@ export function InitiativeEditor({ encounter, actions, disabled }: Props) {
     <button type="button" className="btn btn-secondary" disabled={disabled || (!slots.length && !canRollMissing)}
       onClick={() => setOpen(true)}>Initiative{missing.length ? ` · ${missing.length} missing` : ""}</button>
     <Dialog isOpen={open} title="Initiative & ties" onClose={() => setOpen(false)}>
-      <SlotList key={board.version} canRollMissing={canRollMissing} encounter={encounter} actions={actions} disabled={disabled} />
+      <SlotList key={board.version} canRollMissing={canRollMissing} encounter={encounter} actions={actions} disabled={disabled}
+        unanswered={unanswered} />
     </Dialog>
     <button type="button" className="btn btn-primary" disabled={disabled || !slots.length}
       title={slots.length ? "Begin round 1 with the current initiative order" : "Add at least one entity before starting combat"}
@@ -42,18 +46,19 @@ export function InitiativeEditor({ encounter, actions, disabled }: Props) {
   </>;
 }
 
-function SlotList({ encounter, actions, disabled, canRollMissing }: Props & { canRollMissing: boolean }) {
+function SlotList({ encounter, actions, disabled, canRollMissing, unanswered }: Props & { canRollMissing: boolean }) {
   const board = rosterState({ ...encounter, entityStates: encounter.entities });
   const slots = turnSlots(board);
   const members = new Map(encounter.entities.map(member => [member.instanceId, member]));
   const [drag, setDrag] = useState<number>();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"refused" | "unanswered">();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const send = async (apply: () => Promise<boolean>) => {
     if (disabled || busy) return;
     setBusy(true);
-    setFailed(!await apply());
+    setFailed(undefined);
+    if (!await apply()) setFailed(unanswered?.() ? "unanswered" : "refused");
     setBusy(false);
   };
   const move = (from: number, to: number) => {
@@ -69,7 +74,8 @@ function SlotList({ encounter, actions, disabled, canRollMissing }: Props & { ca
         disabled={!canRollMissing}>Roll missing NPCs</button>
       <small>Includes reserves. Drag tied turns or use the arrows. Save one change at a time.</small>
     </div>
-    {failed && <p role="alert">Change refused. Review your entry or enter initiative manually.</p>}
+    {failed && <p role="alert">{failed === "unanswered" ? NO_ANSWER_NOTICE
+      : "Change refused. Review your entry or enter initiative manually."}</p>}
     {slots.map((slot, i) => {
       const instanceId = slot.memberIds[0];
       const member = members.get(instanceId)!;

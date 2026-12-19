@@ -1,8 +1,10 @@
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { afterDamage, finishBoundary, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import type { EffectContext } from "shared/DTO/effects/types.js";
-import { effectAnchors, effectSlice, type ApplicationReplay, type EffectKeys, type GraphReplay, type SaveResult } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import { changeEffects, reconcileEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { effectAnchors, effectSlice, type ApplicationIntent, type ApplicationReplay, type EffectKeys, type GraphReplay, type SaveResult } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import {
+    changeEffects, heldConcentration, reconcileEffects, sameConcentration, type EffectChange,
+} from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
@@ -206,12 +208,17 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (effect) {
             if (events.length !== 1) throw new Error("Change effects in a separate request");
             const command = effect.values;
+            const replaces = "replaces" in command ? command.replaces : undefined;
             // A correction can restore an earlier revision. A different edit can
             // then reuse that revision number, so absolute edits need both guards.
             if (("applicationId" in command || command.type === "endConcentration" ||
                 command.type === "stand" || command.type === "exhaustion" || command.type === "resolve" ||
-                ("concentration" in command && command.concentration === "replace")) && baseVersion !== this.state.version) {
+                ("concentration" in command && command.concentration === "replace" && !replaces)) && baseVersion !== this.state.version) {
                 throw new Error("Review the current effect before replacing or ending it");
+            }
+            // The choice is consent to end one particular concentration, so it names it by IDs.
+            if (replaces && !sameConcentration(replaces, this.concentrationToReplace(command))) {
+                throw new Error("Concentration changed. Choose again.");
             }
         }
         const advancing = events.find(event => event.type === "advanceTurn");
@@ -497,6 +504,14 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 entity.currentHp === 0 || incapacitated, applied);
         }
         return applied;
+    }
+
+    private concentrationToReplace(command: ApplicationIntent) {
+        const effects = normalizeEffects(rosterState(this.state));
+        const edited = command.type === "edit"
+            ? effects.applications.find(app => app.id === command.applicationId) : undefined;
+        const source = ("source" in command ? command.source : undefined) ?? edited?.source ?? "manual";
+        return heldConcentration(effects, source, edited?.id);
     }
 
     private resolveEffect(command: EffectChange, context?: EffectContext): ApplicationReplay {

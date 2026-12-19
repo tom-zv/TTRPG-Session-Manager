@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { EffectOverrides, EffectPreset, EffectSnapshot } from "shared/DTO/effects/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { effectAnchors, type ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import { activeConditions, linked, recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import {
+  activeConditions, linked, recipientEffect, sameConcentration, type HeldConcentration,
+} from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { ApplicationSource, EffectApplication, EffectRecipient } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { Button } from "src/components/Button/Button.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
-import { memberLabel, warnings, type Board } from "./useEffectPicker.js";
+import { memberLabel, replacedHold, shownEffectName, warnings, type Board } from "./useEffectPicker.js";
 import styles from "./StatusDetails.module.css";
 
 function frozenRules(snapshot: EffectSnapshot): EffectPreset {
@@ -35,9 +37,11 @@ type Props = {
 
 export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
   const [patch, setPatch] = useState<EffectOverrides>({});
-  const [source, setSource] = useState(app.source);
-  const [choice, setChoice] = useState<"replace" | "without">();
-  const members = board.targets!.members;
+  // Only a source the user picked is a change. Otherwise the form follows the application.
+  const [picked, setPicked] = useState<ApplicationSource>();
+  const source = picked ?? app.source;
+  const [chosen, setChoice] = useState<"without" | { source: ApplicationSource; version: number; replaces?: HeldConcentration }>();
+  const { members, version } = board.targets!;
   const dead = board.members.find(m => m.inGrave && m.instanceId === app.source);
   const current = recipient ? recipientEffect(app, recipient) : app.snapshot;
   const base = frozenRules(current);
@@ -53,7 +57,14 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
   const conflict = typeof source === "number" && (board.effects?.manualConcentration.includes(source)
     || board.effects?.applications.some(other => other.id !== app.id && other.source === source
       && other.recipients.some(r => linked(other, r))));
-  const needsChoice = concentrating && (typeof source !== "number" || conflict);
+  const hold = replacedHold(board, source, app.id);
+  // Consent to end one concentration does not carry over to another source or to whatever took its place.
+  // A choice that does not name what it ends is for that exact board.
+  const agreed = typeof chosen === "object" ? chosen : undefined;
+  const stands = agreed?.source === source && (agreed.replaces
+    ? !!hold && sameConcentration(hold.held, agreed.replaces) : agreed.version === version);
+  const choice = stands ? "replace" : chosen === "without" ? chosen : undefined;
+  const needsChoice = concentrating && (typeof source !== "number" || conflict || choice === "without");
   const timed = typeof source !== "number" && ((draft && draft.duration.kind !== "manual" && draft.duration.anchor === "source")
     || effective.some(r => r && (r.saves.some(save => save.anchor === "source")
       || (r.duration.kind !== "manual" && r.duration.anchor === "source"))));
@@ -77,7 +88,8 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     : timed ? "Choose a combatant source or change all source turns, including target overrides."
     : buriedConcentration ? "Concentration needs a source in play. Choose another source or drop concentration."
     : needsChoice && recipient ? "Change concentration on the whole application first."
-    : needsChoice && !choice ? "Choose how to handle concentration." : undefined;
+    : needsChoice && !choice ? !agreed?.replaces ? "Choose how to handle concentration."
+    : agreed.source !== source ? "Source changed. Choose again." : "Concentration changed. Choose again." : undefined;
   const change = (delta: EffectOverrides) => {
     setChoice(undefined);
     setPatch({ ...patch, ...delta });
@@ -88,16 +100,17 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     if (error) return;
     if (recipient) send({ ...identity, type: "recipient", recipientId: recipient.id, overrides: patch });
     else send({ ...identity, type: "edit", overrides: patch, ...(source !== app.source && { source }),
-      ...(needsChoice && { concentration: choice }) });
+      ...(needsChoice && { concentration: choice }),
+      ...(needsChoice && stands && agreed.replaces && { replaces: agreed.replaces }) });
   };
   return <div className={styles.form}>
-    <strong>{recipient ? "Edit this target" : "Edit whole application"} · {current.name}</strong>
+    <strong>{recipient ? "Edit this target" : "Edit whole application"} · {shownEffectName(board.viewer, board.members, app, current.name)}</strong>
     <p>Base means current tracking. Only changed fields are sent. Existing checks stay separate.</p>
     {!recipient && <div className={styles.line}>
       <label>Application source<select value={source} onChange={e => {
         const value = e.target.value;
         const next: ApplicationSource = value === "manual" || value === "environment" ? value : Number(value);
-        setSource(next);
+        setPicked(next === app.source ? undefined : next);
         setChoice(undefined);
       }}>
         <option value="manual">Manual</option>
@@ -108,7 +121,7 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
         {members.map(m => <option key={m.instanceId} value={m.instanceId}>{memberLabel(m, board.viewer.isGm)}</option>)}
       </select></label>
       <Button size="sm" onClick={() => {
-        setSource("manual");
+        setPicked(app.source === "manual" ? undefined : "manual");
         change({ duration: { kind: "manual" }, saves: [], concentration: false });
       }}>Set manual tracking</Button>
     </div>}
@@ -121,10 +134,11 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     <details><summary>Combatant IDs for other turns</summary>
       {members.map(m => <p key={m.instanceId}>{m.instanceId} · {memberLabel(m, board.viewer.isGm)}</p>)}
     </details>
+    {needsChoice && !recipient && hold && <p>{hold.ends}</p>}
     {needsChoice && !recipient && <div className={styles.line}>
-      {conflict && <Button size="sm" aria-pressed={choice === "replace"} onClick={() => setChoice("replace")}>
+      {conflict && <Button size="sm" aria-pressed={choice === "replace"} onClick={() => setChoice({ source, version, replaces: hold?.held })}>
         Replace concentration</Button>}
-      <Button size="sm" aria-pressed={choice === "without"} onClick={() => setChoice("without")}>
+      <Button size="sm" aria-pressed={choice === "without"} onClick={() => setChoice(choice === "without" ? undefined : "without")}>
         Drop concentration for all targets</Button>
     </div>}
     {warning.length > 0 && <p role="alert">Possible immunity · {warning.join(", ")}</p>}

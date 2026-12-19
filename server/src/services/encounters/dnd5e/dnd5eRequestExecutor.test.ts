@@ -712,6 +712,16 @@ test("A stale change made within the current fight, or without a recorded Start,
   }
 });
 
+test("A replacement without a named concentration, as older clients send it, still needs the exact version", async () => {
+  const replace = { type: "effect", values: { ...bless.values, preset: { name: "Bless", concentration: true }, concentration: "replace" } } satisfies DnD5eEncounterEvent;
+  const { draft, executor } = restartedFight();
+  const before = structuredClone(draft);
+  await expect(executor.applyRequest(encounterRequest([replace], { baseVersion: draft.version - 1 }), player))
+    .rejects.toThrow("Review the current effect");
+  expect(draft).toEqual(before);
+  expect(await executor.applyRequest(encounterRequest([replace], { baseVersion: draft.version }), player)).toHaveLength(1);
+});
+
 test("Conditions cannot be replaced once the fight has ended, even by the GM", async () => {
   const engine = new RecordingEncounterEngine(encounterState(undefined, { phase: "ended" }));
   const before = engine.snapshot();

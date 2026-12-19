@@ -49,7 +49,7 @@ export class DnD5eEncounterActions extends EncounterActions<
     };
 
     this.hp = new DnD5eHpActions(sendEvent, (events, version) => this.dispatchBatch(events, version));
-    this.effects = new EffectActions((events, version) => this.dispatchBatch(events, version));
+    this.effects = new EffectActions((events, expected, opening) => this.dispatchBatch(events, expected, opening));
     this.prep = new PrepActions((version, commands) => this.applyRosterBatch(version, commands));
     this.roster = new RosterActions(sendEvent);
     this.history = new DnD5eHistoryActions(sendEvent);

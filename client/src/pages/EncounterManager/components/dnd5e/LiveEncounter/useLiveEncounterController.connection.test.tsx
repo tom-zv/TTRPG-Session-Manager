@@ -1,0 +1,148 @@
+import { act, screen, waitFor } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { boundNeris } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { apiError, json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderHookWithProviders, renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { RouterProbe } from "src/test/routerProbe.js";
+import { PlayerEncounter } from "../../PlayerEncounter.js";
+import { useLiveEncounterController } from "./useLiveEncounterController.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+
+// A board that was shown stays shown, read-only, when the connection drops. Only an encounter that
+// never loaded gets the failure screen.
+const gm = testUser({ id: 1, username: "table-gm", isGm: true });
+const player = testUser({ id: 2, isGm: false });
+const campaign = testCampaign();
+const encounter: CurrentEncounterDTO = {
+  id: 7, system: "dnd5e", campaignId: campaign.id, name: "Ford", description: "", location: "",
+  difficulty: "", status: "active", createdAt: "2026-11-01T00:00:00.000Z",
+};
+const pc = { ...boundNeris.entity, controllerRevision: 0, controllerUserIds: [player.id] };
+const goblin = { ...pc, templateId: 202, role: "creature", name: "Goblin", controllerUserIds: [] };
+const socket = () => fakeSocket("/encounter");
+const board = () => state(3, {
+  id: encounter.id, version: 41, currentTurn: 0, initiativeOrder: [3, 4], nextInstanceId: 5,
+  entityStates: [
+    entity({ instanceId: 3, templateId: pc.templateId, maxHp: 40, currentHp: 33 }),
+    entity({ instanceId: 4, templateId: goblin.templateId, maxHp: 7, currentHp: 6 }),
+  ],
+});
+
+beforeEach(() => {
+  installLayoutApis();
+  installMatchMedia(390, { pointer: "coarse" });
+  server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
+    http.get(`/api/dnd5e/encounters/${encounter.id}/history`, () => json({
+      encounterId: encounter.id, version: 41, phase: "running", runId: null, entries: [], nextCursor: null,
+    })),
+    http.get("/api/campaigns/1/current-encounter", () => json({ encounter })),
+    http.get("/api/campaigns/1/encounter-history", () => json({ encounters: [] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblin] })),
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{
+      ...encounter, entityCount: 2, system: "dnd5e", status: "active",
+    }] })),
+    http.get("/api/dnd5e/entities/summary", () => json({ entities: [pc, goblin].map(row => ({
+      templateId: row.templateId, name: row.name, role: row.role, hp: row.hp, size: row.size,
+      featuredNpc: false, source: row.source, imported: false, locallyEdited: false,
+    })) })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [pc] })),
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
+    http.get(`/api/dnd5e/entities/${pc.templateId}/pc-sheet`, () => json(boundNeris)),
+    http.all("*", () => apiError(404, "Unexpected request")),
+  );
+  socket().autoAck("encounter:leave", () => ({ success: true }));
+  socket().autoAck("pc-sheet:watch", () => ({ success: true }));
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board() }));
+});
+afterEach(() => resetFakeSockets());
+
+const renderController = () => renderHookWithProviders(() => useLiveEncounterController({
+  system: "dnd5e", campaignId: campaign.id, encounterId: encounter.id, isGm: true,
+}), { user: gm, campaigns: [campaign], route: "/encounter-manager/1/7" });
+
+test("a dropped connection keeps the loaded board, read-only, and a send then does not swap the screen", async () => {
+  const { result } = renderController();
+  await waitFor(() => expect(result.current.encounter).not.toBeNull());
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  expect(result.current.isWritable).toBe(true);
+
+  act(() => socket().serverDisconnect());
+  expect(result.current).toMatchObject({ connectionLost: true, hasDataError: false, isWritable: false });
+  expect(result.current.encounter).not.toBeNull();
+  expect(result.current.reconnect).toBeUndefined();
+
+  // Step 04: the send settles as not applied; the failure only sets the connection message.
+  await act(async () => {
+    expect(await result.current.actions!.hp.applyBatch([4], { type: "damage", amount: 1, actionSource: { kind: "unknown" } } as never)).toBe(false);
+  });
+  expect(result.current.lifecycleError).toBe("Not connected to the encounter");
+  expect(result.current).toMatchObject({ connectionLost: true, hasDataError: false });
+  expect(result.current.reconnect).toBeTypeOf("function");
+  expect(socket().emitsOf("encounter:request")).toHaveLength(0);
+});
+
+test("after reconnection gave up the board offers a Reconnect that opens the socket and joins again", async () => {
+  const { result } = renderController();
+  await waitFor(() => expect(result.current.encounter).not.toBeNull());
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  const joins = socket().emitsOf("encounter:join").length;
+  act(() => socket().serverDisconnect());
+  act(() => socket().serverEmitManager("reconnect_failed"));
+  expect(result.current.reconnect).toBeTypeOf("function");
+
+  act(() => result.current.reconnect!());
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1);
+  expect(result.current).toMatchObject({ connectionLost: false, hasDataError: false });
+  expect(result.current.reconnect).toBeUndefined();
+});
+
+test("a failed join after reconnect offers Reconnect over a live socket, which joins again", async () => {
+  const { result } = renderController();
+  await waitFor(() => expect(result.current.encounter).not.toBeNull());
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  socket().autoAck("encounter:join", () => ({ success: false, error: "Join failed" }));
+  act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+  await waitFor(() => expect(result.current.lifecycleError).toBe("Join failed"));
+  expect(result.current).toMatchObject({ connectionLost: true, hasDataError: false });
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board() }));
+  act(() => result.current.reconnect!());
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  expect(result.current.lifecycleError).toBeNull();
+});
+
+test("an encounter that never loaded still gets the failure screen", async () => {
+  socket().autoAck("encounter:join", () => ({ success: false, error: "Join failed" }));
+  const { result } = renderController();
+  await waitFor(() => expect(result.current.hasDataError).toBe(true));
+  expect(result.current.connectionLost).toBe(false);
+});
+
+test("a player's phone keeps the board and shows one line with Reconnect", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(
+    <KeyboardShortcutsProvider><PlayerEncounter /><RouterProbe /></KeyboardShortcutsProvider>,
+    { user: player, campaigns: [campaign], route: "/encounter-manager/1" },
+  );
+  await screen.findByRole("button", { name: "My Sheet" });
+  act(() => socket().serverDisconnect());
+  expect(await screen.findByText(/Connection lost/)).toBeInTheDocument();
+  expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0);
+  expect(screen.queryByText("Failed to load encounter data.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
+
+  act(() => socket().serverEmitManager("reconnect_failed"));
+  await user.click(await screen.findByRole("button", { name: "Reconnect" }));
+  await waitFor(() => expect(screen.queryByText(/Connection lost/)).toBeNull());
+  expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0);
+});

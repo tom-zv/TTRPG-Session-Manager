@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { hashKey } from "@tanstack/react-query";
 import type { EffectSnapshot, EffectTiming } from "shared/DTO/effects/types.js";
 import { effectAnchors, type ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { linked, recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import type { EffectApplication, EffectRecipient, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { EffectApplication, EffectRecipient, EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
+import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import { TrackingForm } from "./TrackingForm.js";
-import { memberLabel, type Board } from "./useEffectPicker.js";
+import { memberLabel, shownEffectName, type Board } from "./useEffectPicker.js";
 import styles from "./StatusDetails.module.css";
 
 type Send = (command: ApplicationIntent) => void;
@@ -34,9 +36,9 @@ function Exhaustion({ instanceId, current, send }: { instanceId: number; current
   </section>;
 }
 
-function Check({ prompt, application, send }: { prompt: PendingEffect; application?: EffectApplication; send?: Send }) {
+function Check({ prompt, application, send, board }: { prompt: PendingEffect; application?: EffectApplication; send?: Send; board: Board }) {
   const { id, save, revision, applicationId } = prompt;
-  const origin = applicationId === 0 ? "Manual concentration" : `${application?.snapshot.name ?? "Application"} · #${applicationId}`;
+  const origin = applicationId === 0 ? "Manual concentration" : `${application ? shownEffectName(board.viewer, board.members, application) : "Application"} · #${applicationId}`;
   const label = `${origin} · check #${id}`;
   const [ability, setAbility] = useState(save.ability);
   const [dc, setDC] = useState(String(save.dc ?? ""));
@@ -49,7 +51,7 @@ function Check({ prompt, application, send }: { prompt: PendingEffect; applicati
         <label>Check ability<select value={ability} onChange={e => setAbility(e.target.value as typeof ability)}>
           {["str", "dex", "con", "int", "wis", "cha"].map(a => <option key={a} value={a}>{a.toUpperCase()}</option>)}
         </select></label>
-        <label>Check DC<input type="number" min="1" placeholder="Manual" value={dc} onChange={e => setDC(e.target.value)} /></label>
+        <label>Check DC<input type="number" min="1" max={Number.MAX_SAFE_INTEGER} placeholder="Manual" value={dc} onChange={e => setDC(e.target.value)} /></label>
         <Button size="sm" disabled={!!dc && (!Number.isSafeInteger(Number(dc)) || Number(dc) < 1)}
           onClick={() => send({ type: "resolve", outcome: "override", pendingId: id, revision, ability, dc: dc ? Number(dc) : null })}>
           Update check</Button>
@@ -100,12 +102,10 @@ function Application({ board, app, instanceId, send }: {
     && effectAnchors(snapshot).every(eligible));
   const canEdit = (r: EffectRecipient) => viewer.isGm || (eligible(r.instanceId) && effectAnchors(r.overrides).every(eligible));
   const whole = send && accessible && recipients.every(canEdit);
-  // A player never edits an effect linked to a creature they cannot see; removing it from their own target stays.
-  const seen = (id: number) => board.members.some(m => m.instanceId === id);
-  const hidden = (r: EffectRecipient) => !viewer.isGm
-    && [source, ...effectAnchors(recipientEffect(app, r))].some(id => typeof id === "number" && !seen(id));
+  // A player never edits an effect linked to a creature that is not eligible for them, but may remove it from their
+  // own eligible target whatever state its source or anchor is in, as the server allows.
   const editable = (r: EffectRecipient) => !!send && accessible && canEdit(r);
-  const removable = (r: EffectRecipient) => editable(r) || (!!send && eligible(r.instanceId) && hidden(r));
+  const removable = (r: EffectRecipient) => editable(r) || (!!send && eligible(r.instanceId));
   if (editing !== undefined && !(editing === "whole" ? whole : recipients.some(r => r.id === editing && editable(r)))) setEditing(undefined);
   const deadSource = viewer.isGm && typeof source === "number" && board.members.some(m => m.instanceId === source && m.inGrave);
   const identity = { applicationId: app.id, revision: app.revision };
@@ -113,8 +113,9 @@ function Application({ board, app, instanceId, send }: {
   const visible = recipients.filter(r => r.instanceId === instanceId || anchor
     || (app.source === instanceId && board.members.some(m => m.instanceId === r.instanceId)));
   if (!visible.length && !anchor) return null;
-  return <section aria-label={snapshot.name + " application " + app.id}>
-    <strong>{snapshot.name} · #{app.id}{snapshot.variant && " · " + snapshot.variant.name}</strong>
+  const shownName = shownEffectName(viewer, board.members, app, snapshot.name);
+  return <section aria-label={shownName + " application " + app.id}>
+    <strong>{shownName} · #{app.id}{snapshot.variant && " · " + snapshot.variant.name}</strong>
     <p>Source · {typeof source === "number" ? describe(board, source) + (deadSource ? " (dead)" : "") : source}</p>
     {anchor && <p>Before removing this combatant, reassign the source or turn, switch to manual tracking or end the effect.</p>}
     {visible.map(r => {
@@ -154,36 +155,81 @@ function Application({ board, app, instanceId, send }: {
   </section>;
 }
 
+/** The effects this panel showed at the last review that now show something else or are gone. */
+function changedEffects(board: Board, instanceId: number, before?: EffectsState) {
+  const { viewer, members, effects } = board;
+  const seen = (id: unknown) => viewer.isGm || members.some(m => m.instanceId === id);
+  const shown = (app: EffectApplication) => app.recipients.some(r => r.instanceId === instanceId
+    || (app.source === instanceId && seen(r.instanceId))) || (viewer.isGm && references(app, instanceId));
+  // Compare only what the viewer is shown, so a change to a creature they cannot see is not announced.
+  const content = ({ source, snapshot, clock, recipients }: EffectApplication) => hashKey([JSON.parse(JSON.stringify(
+    { source, snapshot, clock, recipients: recipients.filter(r => seen(r.instanceId)) },
+    (key, value: unknown) => (key === "source" || key === "instanceId") && typeof value === "number" && !seen(value) ? null : value))]);
+  const label = (app: EffectApplication) => `${shownEffectName(viewer, members, app)} · #${app.id}`;
+  const changed: string[] = [];
+  const ended: string[] = [];
+  for (const old of before?.applications.filter(shown) ?? []) {
+    const now = effects?.applications.find(app => app.id === old.id);
+    if (!now || !shown(now)) ended.push(label(old));
+    else if (content(old) !== content(now)) changed.push(label(now));
+  }
+  return { changed, ended };
+}
+
+function BoardChanged({ changed, ended, proceed }: ReturnType<typeof changedEffects> & { proceed: () => void }) {
+  const continueRef = useRef<HTMLButtonElement>(null);
+  // The form below is disabled while this shows, so a focused control in it would drop focus to the page.
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body || (active instanceof HTMLElement && active.matches(":disabled"))) {
+      continueRef.current?.focus();
+    }
+  }, []);
+  return <p role="alert" className={styles.prompt}>Board changed. {changed.length > 0 && `${changed.join(", ")} changed. The current values are shown, so check them against your draft. `}
+    {ended.length > 0 && `No longer here: ${ended.join(", ")}. `}
+    {!changed.length && !ended.length && "The effects shown here are the same. "}
+    <Button size="sm" ref={continueRef} onClick={proceed}>Continue</Button></p>;
+}
+
 export function StatusDetails({ board, member, close }: DetailsProps) {
   const { effects, viewer, targets } = board;
   const { instanceId } = member;
   // A correction can restore an old application revision. Keep the matching board version too.
-  const [{ version, revisions }] = useState(() => ({
-    version: targets?.version, revisions: new Map(effects?.applications.map(app => [app.id, app.revision])),
-  }));
-  const [status, setStatus] = useState<"ready" | "sending" | "failed">("ready");
-  const stale = version !== targets?.version || effects?.applications.some(app => revisions.get(app.id) !== app.revision);
+  const [reviewed, setReviewed] = useState({ version: targets?.version, effects });
+  const { version } = reviewed;
+  const [status, setStatus] = useState<"ready" | "sending" | "failed" | "unconfirmed">("ready");
+  const moved = version !== targets?.version || effects?.applications.some(app =>
+    reviewed.effects?.applications.find(old => old.id === app.id)?.revision !== app.revision);
+  // The viewer's own change arrives before its acknowledgement.
+  const stale = moved && status !== "sending";
   const writable = targets?.actions && targets.phase !== "ended";
   const targetable = writable && targets.members.some(m => m.instanceId === instanceId);
   const grave = writable && viewer.isGm && member.inGrave && board.selected?.instanceId === instanceId;
   const submit: Send | undefined = targetable || grave ? async command => {
-    if (version === undefined || stale || status !== "ready" || !targets.actions) return;
+    if (version === undefined || moved || status !== "ready" || !targets.actions) return;
     setStatus("sending");
     if (await targets.actions.effects.apply(version, command)) close();
-    else setStatus("failed");
+    else setStatus(board.lastSendUnconfirmed() ? "unconfirmed" : "failed");
   } : undefined;
   const send = targetable ? submit : undefined;
   const checks = controlsEntity(viewer, member) ? effects?.pending.filter(p => p.instanceId === instanceId) : [];
   const manual = effects?.manualConcentration.includes(instanceId);
   const mayEnd = manual || effects?.applications.some(app => app.source === instanceId && app.recipients.some(r => linked(app, r))
     && (viewer.isGm || app.recipients.every(r => targets?.members.some(m => m.instanceId === r.instanceId))));
-  return <>
-    {stale && <p role="alert">Board changed. Reopen to review current tracking.</p>}
-    {status === "failed" && <p role="alert">Change refused. Review your draft before retrying.
+  // Continue removes itself and the form is disabled until then, so focus moves to this stable container first.
+  const root = useRef<HTMLDivElement>(null);
+  return <div ref={root} tabIndex={-1} className={styles.root}>
+    {stale && <BoardChanged {...changedEffects(board, instanceId, reviewed.effects)} proceed={() => {
+      root.current?.focus();
+      setReviewed({ version: targets?.version, effects });
+      setStatus("ready");
+    }} />}
+    {(status === "failed" || status === "unconfirmed") && <p role="alert">{status === "failed"
+      ? "Change refused. Review your draft before retrying." : NO_ANSWER_NOTICE}
       {!stale && <Button size="sm" onClick={() => setStatus("ready")}>Review draft</Button>}</p>}
     <fieldset className={styles.panel} disabled={stale || status !== "ready" || targets?.draft?.pending}>
       {checks?.map(p => <Check key={p.id + "/" + p.revision} prompt={p}
-        application={effects?.applications.find(app => app.id === p.applicationId)} send={send} />)}
+        application={effects?.applications.find(app => app.id === p.applicationId)} send={send} board={board} />)}
       {manual && <p>Manual concentration · no linked effect</p>}
       {send && mayEnd && <Button size="sm" onClick={() => send({ type: "endConcentration", instanceId })}>
         {manual ? "End manual concentration" : "End concentration and linked effects"}</Button>}
@@ -198,9 +244,9 @@ export function StatusDetails({ board, member, close }: DetailsProps) {
         onClick={() => send({ type: "stand", instanceId })}>Stand up after falling</Button>}
       {effects?.applications.map(app => <Application key={app.id} board={board} app={app} instanceId={instanceId}
         send={grave && references(app, instanceId) ? submit : send} />)}
-      {viewer.isGm && send && <Exhaustion instanceId={instanceId} current={member.exhaustion ?? 0} send={send} />}
+      {viewer.isGm && send && <Exhaustion key={member.exhaustion ?? 0} instanceId={instanceId} current={member.exhaustion ?? 0} send={send} />}
       {targetable && !targets.draft && <Button size="sm" onClick={() => { close(); board.open(instanceId); }}>
         Add another source or effect</Button>}
     </fieldset>
-  </>;
+  </div>;
 }

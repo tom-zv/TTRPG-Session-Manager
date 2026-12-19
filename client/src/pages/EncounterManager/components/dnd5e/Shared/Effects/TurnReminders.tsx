@@ -6,7 +6,7 @@ import { conditionCode, CONDITION_REMINDERS } from "src/components/CombatEffects
 import { getVitalStatus } from "../DnD5eEntityRow/vitalStatus.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 import styles from "../../LiveEncounter/TurnDock.module.css";
-import { memberLabel } from "./useEffectPicker.js";
+import { memberLabel, shownEffectName } from "./useEffectPicker.js";
 
 type Reminder = { summary: string; detail?: string };
 
@@ -86,9 +86,11 @@ export function TurnReminders({ controller }: { controller: LiveEncounterControl
       add(condition.name, code && CONDITION_REMINDERS[code]);
     }
     if (!board?.effects) continue;
-    for (const { snapshot } of projectEffects(board.effects, member.instanceId).effects) {
+    for (const { snapshot, applicationId } of projectEffects(board.effects, member.instanceId).effects) {
+      const app = board.effects.applications.find(a => a.id === applicationId);
+      const shown = app ? shownEffectName({ userId: controller.currentUser?.id, isGm }, controller.visibleEntities, app, snapshot.name) : snapshot.name;
       for (const { context, text } of snapshot.reminders ?? []) {
-        if (context === "active" || context === "start" || context === "end") add(`${context} · ${snapshot.name} · ${text}`);
+        if (context === "active" || context === "start" || context === "end") add(`${context} · ${shown} · ${text}`);
       }
     }
   }

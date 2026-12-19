@@ -3,6 +3,24 @@
   overflow-wrap: anywhere;
 }
 
+.root {
+  outline: none;
+}
+
+/* Stays at the top of the dialog's scrolling content so the reason the form is disabled is never off-screen. */
+.prompt {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  margin: 0 0 var(--spacing-sm);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+  background: var(--surface-popover);
+  color: var(--warning);
+  font-size: var(--fs-sm);
+}
+
 .panel,
 .form,
 .panel section,

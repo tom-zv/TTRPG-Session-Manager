@@ -17,6 +17,7 @@ export function Overview({ controller }: { controller: LiveEncounterController }
     const member = members.get(id);
     return member ? memberLabel(member, true) : "Unavailable";
   };
+  const sourceName = (id: number) => name(id) + (members.get(id)?.inGrave ? " (dead)" : "");
   function timing(clock: EffectClock | null) {
     if (!clock) return "Manual";
     return `${clock.remaining} remaining · ${clock.boundary} of ${name(clock.instanceId)}’s turn`;
@@ -54,7 +55,7 @@ export function Overview({ controller }: { controller: LiveEncounterController }
       const active = app.recipients.filter(r => !r.dormant && members.has(r.instanceId));
       if (!active.length) return null;
       return <section key={app.id}>
-        <strong>{app.snapshot.name} · #{app.id}</strong> · From {typeof app.source === "number" ? name(app.source) : app.source}
+        <strong>{app.snapshot.name} · #{app.id}</strong> · From {typeof app.source === "number" ? sourceName(app.source) : app.source}
         {active.map(r => <div key={r.id} className={styles.line}>
           {inspect(members.get(r.instanceId)!)}
           <span>{timing(r.clock === undefined ? app.clock : r.clock)}{linked(app, r) && " · Linked"}</span>

@@ -710,3 +710,15 @@ test("changing sessions during an alert save discards the old account's answer",
   await screen.findByText(/Could not save/);
   expect(buzz).not.toBeChecked();
 });
+
+test("a selection survives a visit to My Sheet; cancelling on revoked control is covered on the desktop board", async () => {
+  const user = userEvent.setup();
+  renderPlayer();
+  const opener = await sheetButton();
+  await user.click(screen.getByRole("checkbox", { name: /Goblin/ }));
+  expect(screen.getByRole("checkbox", { name: /Goblin/ })).toBeChecked();
+  await user.click(opener);
+  await screen.findByRole("tab", { name: "Play" });
+  await user.click(screen.getByRole("button", { name: "Board" }));
+  expect(screen.getByRole("checkbox", { name: /Goblin/ })).toBeChecked();
+});

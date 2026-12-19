@@ -31,9 +31,10 @@ type ConsoleProps = HistoryScope & {
   turnSlot?: HTMLElement | null;
   version?: number;
   confirm?: (preview: HistoryPreview) => Promise<boolean>;
+  unanswered?: () => boolean;
 };
 
-export function Console({ slots = {}, pendingCount, isGm = true, turnSlot, version, confirm, ...scope }: ConsoleProps) {
+export function Console({ slots = {}, pendingCount, isGm = true, turnSlot, version, confirm, unanswered, ...scope }: ConsoleProps) {
   const key = `ttrpg.console.${scope.userId}`;
   const [prefs, setPrefs] = useState(() => preferences(key));
   const { expanded, height, tab } = prefs;
@@ -110,7 +111,7 @@ export function Console({ slots = {}, pendingCount, isGm = true, turnSlot, versi
       {review && confirm && version !== undefined && (
         <ReversalPanel review={review} entries={writable && review.version === version && entries ? entries : []} runId={first?.runId ?? null}
           version={version} encounterId={scope.encounterId} busy={busy} refresh={refresh}
-          confirm={confirm} close={() => setReview(null)} />
+          confirm={confirm} unanswered={unanswered} close={() => setReview(null)} />
       )}
     </section>
   );

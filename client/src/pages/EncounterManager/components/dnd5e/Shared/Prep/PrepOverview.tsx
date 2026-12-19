@@ -5,7 +5,7 @@ import { Reserves, type PlacementProps } from "../../LiveEncounter/Console/Reser
 import { Budget } from "./Budget.js";
 import styles from "./Prep.module.css";
 
-export function PrepOverview({ encounter, userId, apply }: PlacementProps & { userId: number }) {
+export function PrepOverview({ encounter, userId, apply, unanswered }: PlacementProps & { userId: number }) {
   const [open, setOpen] = useState(false);
   const members = encounter.entities.filter(m => !m.inGrave);
   const waiting = members.filter(m => m.inReserve).length;
@@ -15,7 +15,7 @@ export function PrepOverview({ encounter, userId, apply }: PlacementProps & { us
       <div className={styles.stack}>
         <strong>{members.length - waiting} active · {waiting} in reserve · {members.filter(m => m.hidden).length} hidden</strong>
         <Budget encounter={encounter} userId={userId} />
-        <Reserves encounter={encounter} apply={apply} />
+        <Reserves encounter={encounter} apply={apply} unanswered={unanswered} />
       </div>
     </Dialog>}
   </>;

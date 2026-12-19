@@ -11,10 +11,10 @@ const exclusions = { ally: "Allies", neutral: "Neutral", reserveParty: "Reserve 
   nonPcParty: "Non-PC party", grave: "Grave" };
 
 export function Budget({ encounter, userId }: { encounter: DnD5eEncounter; userId: number }) {
-  const { data, error, refetch, isFetching } = usePrepTemplates(encounter.campaignId, userId);
+  const { data, error, refetch } = usePrepTemplates(encounter.campaignId, userId);
   const [omitted, setOmitted] = useState<number[]>([]);
-  if (error) return <p role="alert">Budget unavailable. <Button size="sm" onClick={() => refetch()}>Retry</Button></p>;
-  if (!data || isFetching) return <p>Loading budget…</p>;
+  const failure = error && <p role="alert">{data ? "Budget may be out of date." : "Budget unavailable."} <Button size="sm" onClick={() => refetch()}>Retry</Button></p>;
+  if (!data) return failure || <p>Loading budget…</p>;
   const board = rosterState({ ...encounter, entityStates: encounter.entities });
   const { groups } = board.roster;
   const names = new Map(encounter.entities.map(m => [m.instanceId, memberLabel(m, true)]));
@@ -36,6 +36,7 @@ export function Budget({ encounter, userId }: { encounter: DnD5eEncounter; userI
         {names.get(id)} #{id} · {xp ?? "unknown"} XP</label>)}</div>;
   }
   return <section className={styles.card} aria-label="Advisory XP budget">
+    {failure}
     <strong>Advisory XP budget · Opening party</strong>
     {partyIds.length ? <p>{labels(partyIds)} · {missingLevelIds.length > 0 && "Partial budget · "}
       Low {knownBudget.low} · Moderate {knownBudget.moderate} · High {knownBudget.high}</p> : <p>No opening party</p>}

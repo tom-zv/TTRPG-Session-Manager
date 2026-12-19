@@ -3,6 +3,7 @@ import type { HistoryEntry, HistoryPreview, RewindPreview } from "shared/DTO/enc
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { getRewindPreview } from "../../../../api/dnd5e/encounters/historyApi.js";
+import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import { describeEntry, explainRefusal, type Review } from "./Activity.js";
 
 type Props = {
@@ -14,15 +15,17 @@ type Props = {
   busy: boolean;
   refresh: () => Promise<unknown>;
   confirm: (preview: HistoryPreview) => Promise<boolean>;
+  /** Whether the last request got no answer, which a refusal does not mean. */
+  unanswered?: () => boolean;
   close: () => void;
 };
 
-export function ReversalPanel({ review, entries, encounterId, runId, version, busy, refresh, confirm, close }: Props) {
+export function ReversalPanel({ review, entries, encounterId, runId, version, busy, refresh, confirm, unanswered, close }: Props) {
   const { entry, rewind } = review;
   const cancel = useRef<HTMLButtonElement>(null);
   const [suffix, setSuffix] = useState<RewindPreview>();
   const [sending, setSending] = useState(false);
-  const [rejected, setRejected] = useState(false);
+  const [rejected, setRejected] = useState<"refused" | "unanswered">();
   const anchor = entry.operationId;
   useEffect(() => {
     if (!rewind) return;
@@ -51,7 +54,8 @@ export function ReversalPanel({ review, entries, encounterId, runId, version, bu
     || (preview && (preview.version !== version || preview.runId !== runId || preview.encounterId !== encounterId));
   const actions = suffix?.ok ? suffix.actions
     : preview?.targets.map(target => entries.find(row => row.operationId === target.operationId));
-  const warning = rejected ? "Correction refused. Review the updated activity before trying again."
+  const warning = rejected === "unanswered" ? NO_ANSWER_NOTICE
+    : rejected ? "Correction refused. Review the updated activity before trying again."
     : result && !result.ok ? explainRefusal(result, entries)
     : stale ? "Activity changed. Review the latest actions before trying again."
     : actions?.some(action => !action) ? "Load older activity to review all affected actions." : null;
@@ -67,7 +71,7 @@ export function ReversalPanel({ review, entries, encounterId, runId, version, bu
     if (await confirm(preview)) {
       close();
     } else {
-      setRejected(true);
+      setRejected(unanswered?.() ? "unanswered" : "refused");
       await refresh();
       setSending(false);
     }

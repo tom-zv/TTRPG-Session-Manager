@@ -98,12 +98,15 @@ function TurnStrip({ controller }: ViewProps) {
 
 function MobileBoard({ controller }: ViewProps) {
   const {
-    encounter, encounterId, actions, isHistory, phase, isBootstrapping, hasDataError, encounterEnded, sheetRoute,
+    encounter, encounterId, actions, isHistory, phase, isBootstrapping, hasDataError, encounterEnded, sheetRoute, connectionLost,
     visibleEntities, graveEntities, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions, actionSource,
     selectedEntityId, effectiveIsPinned, handleSelectEntity, handleTogglePin,
   } = controller;
   // While the sheet owns Escape the board keeps its selection without registering shortcuts.
-  const board = useEffectPicker({ ...controller, hideHpActions: hideHpActions || controller.quickSheetShown || !sheetRoute.boardActive });
+  const board = useEffectPicker({
+    ...controller, hideHpActions: hideHpActions || controller.quickSheetShown || !sheetRoute.boardActive,
+    controlRevoked: hideHpActions,
+  });
   const rows = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const [detailId, setDetailId] = useState<number>();
@@ -114,7 +117,7 @@ function MobileBoard({ controller }: ViewProps) {
   if (encounterEnded) return null;
   if (isHistory && phase !== undefined && phase !== "ended") return <p role="status">The GM reopened this encounter, so it is no longer a past fight.</p>;
   if (hasDataError) return <p role="alert">Failed to load encounter data.</p>;
-  if (isBootstrapping || !encounter || !actions) return <p role="status">Connecting to encounter…</p>;
+  if ((isBootstrapping && !connectionLost) || !encounter || !actions) return <p role="status">Connecting to encounter…</p>;
 
   const inspect = (id: number) => {
     trigger.current = rows.current?.querySelector(`[data-entity-instance-id="${id}"]`) ?? null;
@@ -307,7 +310,12 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
         {review && <SaveGrid {...review} />}
         {activity && showActivity && currentUser && <MobileActivity controller={controller}
           userId={currentUser.id} close={() => setActivity(false)} />}
-        {lifecycleError && <p role="alert">Connection error: {lifecycleError}</p>}
+        {controller.connectionLost ? (
+          <p role="alert" className={styles.connectionLost}>
+            <span>Connection lost. Read-only.</span>
+            {controller.reconnect && <Button onClick={controller.reconnect}>Reconnect</Button>}
+          </p>
+        ) : lifecycleError && <p role="alert">Connection error: {lifecycleError}</p>}
         {commandError && <p role="alert">{commandError}</p>}
         {encounterEnded && <p role="status">This encounter was deleted.</p>}
         {canViewStats && (
@@ -367,6 +375,6 @@ function MobileActivity({ controller, userId, close }: ViewProps & { userId: num
     {review && actions && version !== undefined && <ReversalPanel review={review}
       entries={writable && entries ? entries : []} encounterId={encounterId} runId={first?.runId ?? null}
       version={version} busy={busy} refresh={refresh} confirm={preview => actions.history.confirm(preview)}
-      close={() => setReview(undefined)} />}
+      unanswered={controller.lastSendUnconfirmed} close={() => setReview(undefined)} />}
   </Dialog>;
 }

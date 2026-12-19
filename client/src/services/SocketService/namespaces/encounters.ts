@@ -28,6 +28,8 @@ export interface EncounterDataCallbacks<TEvent = EncounterEvent> {
   onEncounterEnd?: (payload: EncounterRoomRequest) => void;
   onDisconnect?: () => void;
   onReconnect?: () => void;
+  /** Automatic reconnection used up its attempts. */
+  onReconnectFailed?: () => void;
 }
 
 export class EncounterSocketService<TEvent = EncounterEvent> {
@@ -40,6 +42,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
   private readonly handleError: (error: EncounterError) => void;
   private readonly handleDisconnect: () => void;
   private readonly handleConnect: () => void;
+  private readonly handleReconnectFailed: () => void;
   private readonly handleTemplateUpdated: (payload: { templateId: number }) => void;
   private readonly ACK_TIMEOUT_MS = 10_000;
 
@@ -70,7 +73,19 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
       this.callbacks.onReconnect?.();
     };
 
+    this.handleReconnectFailed = () => this.callbacks.onReconnectFailed?.();
+
     this.setupListeners();
+  }
+
+  /**
+   * Opens the connection again after automatic attempts ended. Its `connect` event then runs the
+   * reconnect callback. Returns false when the socket is already open, so the caller joins again.
+   */
+  reconnect(): boolean {
+    if (this.disposed || this.socket.connected) return false;
+    this.socket.connect();
+    return true;
   }
 
   private setupListeners() {
@@ -82,6 +97,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
     this.socket.on("error", this.handleError);
     this.socket.on("disconnect", this.handleDisconnect);
     this.socket.on("connect", this.handleConnect);
+    this.socket.io.on("reconnect_failed", this.handleReconnectFailed);
   }
 
   dispose(): void {
@@ -96,6 +112,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
     this.socket.off("error", this.handleError);
     this.socket.off("disconnect", this.handleDisconnect);
     this.socket.off("connect", this.handleConnect);
+    this.socket.io.off("reconnect_failed", this.handleReconnectFailed);
   }
 
   /**

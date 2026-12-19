@@ -99,6 +99,8 @@ export function useLiveEncounterController({
     encounterEnded,
     lastOperation,
     rejoin,
+    reconnect,
+    reconnectGaveUp,
     lastSendUnconfirmed,
     actions,
   } = useLiveEncounter(system, campaignId, encounterId, playerBoard?.details,
@@ -108,8 +110,16 @@ export function useLiveEncounterController({
 
   const phase = encounter?.phase;
   const isRunning = phase === "running";
-  const connectionFailed = !isLifecycleReady && lifecycleError !== null;
+  // A board that was shown stays shown when the connection drops; only an encounter that never
+  // loaded gets the failure screen.
+  const [shownEncounterId, setShownEncounterId] = useState<number>();
+  const boardReady = isLifecycleReady && !isLoading && !!encounter && !!actions;
+  if (boardReady && shownEncounterId !== encounterId) setShownEncounterId(encounterId);
+  const boardShown = shownEncounterId === encounterId && !!encounter && !!actions;
+  const connectionLost = boardShown && !isLifecycleReady && !encounterEnded;
+  const connectionFailed = !isLifecycleReady && lifecycleError !== null && !boardShown;
   const hasDataError = (isLifecycleReady && !isLoading && !encounter) || connectionFailed;
+  // Everything interactive still waits for the session; only the views keep drawing a lost board.
   const isBootstrapping = isLoading || !isLifecycleReady || !actions;
   const isWritable = !isHistory && isLifecycleReady && !encounterEnded;
   // GM powers: membership, phases, turns, settings, the grave.
@@ -442,8 +452,8 @@ export function useLiveEncounterController({
   const due = useMemo(() => board ? pendingForTurn(board) : [], [board]);
   const rows = useMemo(() => board?.effects && isWritable
     ? saveRows(board.effects, due, orderedEntities.filter(canControlEntity), isGm,
-      member => hpDisplayForEntity(member) === "exact", board.settings.automation.concentrationLoss) : [],
-  [board, due, orderedEntities, canControlEntity, isGm, hpDisplayForEntity, isWritable]);
+      member => hpDisplayForEntity(member) === "exact", board.settings.automation.concentrationLoss, visibleEntities, viewer) : [],
+  [board, due, orderedEntities, canControlEntity, isGm, hpDisplayForEntity, isWritable, visibleEntities, viewer]);
   const turnRows = rows.filter(row => row.prompt.status === "due");
   const version = encounter?.version ?? 0;
   const storedRows = rows.filter(row => !row.projected);
@@ -467,17 +477,17 @@ export function useLiveEncounterController({
   }
 
   const submit = async (advance: boolean, results: SaveResolution[]) => {
-    if (!board || !isWritable || !actions || sendingTurn.current || advancing) return false;
+    if (!board || !isWritable || !actions || sendingTurn.current || advancing) return "unsent";
     const eligible = advance ? turnRows : storedRows;
     if (results.some(r => !eligible.some(({ prompt }) => prompt.id === r.pendingId && prompt.revision === r.revision))) {
-      return false;
+      return "unsent";
     }
     sendingTurn.current = true;
     setAdvancing(true);
     try {
       let accepted: boolean;
       if (advance) {
-        if (!turn || !token || nextTurnDisabled) return false;
+        if (!turn || !token || nextTurnDisabled) return "unsent";
         // Leave a check for someone else due. Only its controller is shown it.
         const shown = new Set(turnRows.map(row => row.prompt.id));
         const settled = due.filter(p => shown.has(p.id) || active?.slot.memberIds.includes(p.instanceId));
@@ -486,11 +496,14 @@ export function useLiveEncounterController({
           defer: results.length < settled.length, ...(results.length ? { resolutions: results } : {}),
         });
       } else {
-        if (!results.length) return false;
+        if (!results.length) return "unsent";
         accepted = await actions.effects.apply(version, { type: "resolve", resolutions: results });
       }
-      if (!accepted) await rejoin();
-      return accepted;
+      if (accepted) return true;
+      // Read this save's own outcome now: the rejoin can settle other requests that overwrite it.
+      const unanswered = lastSendUnconfirmed();
+      await rejoin();
+      return unanswered ? "unanswered" : false;
     } finally {
       sendingTurn.current = false;
       setAdvancing(false);
@@ -716,8 +729,11 @@ export function useLiveEncounterController({
   return {
     system, campaignId, encounterId, isGm, onExit, currentUser,
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
-    isBootstrapping, hasDataError, lifecycleError,
+    isBootstrapping, hasDataError, lifecycleError, connectionLost,
+    // Automatic attempts ended, or the join after the last reconnect failed.
+    reconnect: connectionLost && (reconnectGaveUp || lifecycleError !== null) ? reconnect : undefined,
     commandError: commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
+    lastSendUnconfirmed,
     isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
     targets, saves, board, lastOperation, feedbackTurnVersion, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities,
     activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],

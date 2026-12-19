@@ -4,7 +4,7 @@ import type { EffectPreset } from "shared/DTO/effects/types.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { heldConcentration, projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
@@ -82,9 +82,9 @@ test("One three-person application keeps the chosen rules across library changes
   const command = { type: "preset", source: 0, presetId, revision: 1, variantKey: "failed", targets: [
     targets[0], targets[1], { instanceId: 2, overrides: { concentration: false, conditions: [], reference: null } },
   ] } satisfies ApplicationIntent;
-  const actions = new EffectActions(async (events, version) => {
+  const actions = new EffectActions(async (events, expected, opening) => {
     const ack = await emitWithAck(client.socket, "encounter:request", {
-      encounterId: id, requestId: crypto.randomUUID(), baseVersion: version ?? client.state.version, requestedEvents: events,
+      encounterId: id, requestId: crypto.randomUUID(), baseVersion: expected ?? opening, requestedEvents: events,
     });
     return (ack as { success: boolean }).success;
   });
@@ -252,4 +252,28 @@ test("Private links stay out of shared replay and invalid variants or recipients
     expect(app.snapshot).toMatchObject({ name: "Mark", conditions: [{ name: "blinded" }], sources: [] });
     expect(JSON.stringify(app)).not.toMatch(/Secret relic|local:item|description|reference|drain/);
   }
+});
+
+test("A library preset replaces the named concentration from an older board and refuses once it has changed", async () => {
+  const { id, host, start, stored, journal } = await table();
+  const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey: "pack:ward", importRevision: "v7", preset: ward,
+  }));
+  const client = await start();
+  const hold = { type: "apply", source: 0, preset: { name: "Hold", concentration: true }, targets: targets.slice(1) } as const;
+  await host.send(effect(hold));
+  const opening = await stored();
+  const command = { type: "preset", source: 0, presetId, revision: 1, targets: [targets[0]],
+    concentration: "replace", replaces: heldConcentration(opening.effects!, 0) } satisfies ApplicationIntent;
+  await host.send(damage(1, 1));
+  await client.send(effect(command), opening.version);
+  const saved = await stored();
+  expect(saved.effects!.applications.map(app => app.snapshot.name)).toEqual(["Ward"]);
+  const actions = (await journal()).length;
+  const ack = await emitWithAck(client.socket, "encounter:request", {
+    encounterId: id, baseVersion: opening.version, requestId: crypto.randomUUID(), requestedEvents: [effect(command)],
+  });
+  expect(ack).toEqual({ success: false, error: "Concentration changed. Choose again." });
+  expect(await stored()).toEqual(saved);
+  expect(await journal()).toHaveLength(actions);
 });

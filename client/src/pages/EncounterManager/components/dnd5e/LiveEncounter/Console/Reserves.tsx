@@ -3,6 +3,7 @@ import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { Button } from "src/components/Button/Button.js";
+import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import { rosterSlots } from "../../Shared/GroupRow.js";
 import { memberLabel } from "../../Shared/Effects/useEffectPicker.js";
 import styles from "../../Shared/Prep/Prep.module.css";
@@ -10,19 +11,21 @@ import styles from "../../Shared/Prep/Prep.module.css";
 export interface PlacementProps {
   encounter: DnD5eEncounter;
   apply: (version: number, command: RosterRequest) => Promise<boolean>;
+  /** Whether the last request got no answer, which a refusal does not mean. */
+  unanswered?: () => boolean;
 }
 
-export function Reserves({ encounter, apply }: PlacementProps) {
+export function Reserves({ encounter, apply, unanswered }: PlacementProps) {
   const board = rosterState({ ...encounter, entityStates: encounter.entities });
   const active = board.initiativeOrder[board.currentTurn];
   const canInsert = board.phase === "running" && active !== undefined;
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"refused" | "unanswered">();
   async function move(command: RosterRequest) {
     setBusy(true);
-    setFailed(false);
+    setFailed(undefined);
     try {
-      setFailed(!await apply(board.version, command));
+      if (!await apply(board.version, command)) setFailed(unanswered?.() ? "unanswered" : "refused");
     } finally {
       setBusy(false);
     }
@@ -35,7 +38,8 @@ export function Reserves({ encounter, apply }: PlacementProps) {
   }
   const waiting = slots(true);
   return <fieldset className={styles.stack} disabled={busy}>
-    {failed && <p role="alert">Placement refused. Check the current roster before trying again.</p>}
+    {failed && <p role="alert">{failed === "unanswered" ? NO_ANSWER_NOTICE
+      : "Placement refused. Check the current roster before trying again."}</p>}
     {waiting.length ? <>
       <small>Effects pause in reserve. Passed turns wait until next round.
         {canInsert && " Act next inserts one turn after the current turn finishes."}</small>

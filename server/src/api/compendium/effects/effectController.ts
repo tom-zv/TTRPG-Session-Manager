@@ -37,7 +37,7 @@ function readPatch(input: unknown): EffectPatch {
   // Check even null removals before the service validates the merged record.
   const patch = fields(input, [
     "name", "category", "glyph", "tint", "description", "sources", "variants",
-    "duration", "concentration", "saves", "conditions", "reminders", "reference",
+    "duration", "concentration", "saves", "conditions", "reminders", "reference", "endsWhen",
   ] satisfies (keyof EffectPatch)[]);
   for (const [key, value] of Object.entries(patch)) {
     if (typeof value === "string") patch[key] = value.trim();

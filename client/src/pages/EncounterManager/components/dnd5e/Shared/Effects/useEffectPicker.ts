@@ -1,8 +1,10 @@
 import { createContext, useEffect, useRef, useState } from "react";
 import type { EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
+import { heldConcentration, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { effectNameFor, type EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useEffects, useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
@@ -19,6 +21,8 @@ export type EffectPick = {
   usePresetDefaults?: boolean;
   saveName?: string;
   concentration?: "replace" | "without";
+  /** What the GM was shown when choosing "replace". A player's choice names nothing. */
+  replaces?: HeldConcentration;
 };
 
 type Editor = {
@@ -35,6 +39,12 @@ export const EffectBoard = createContext<Board | null>(null);
 export const memberLabel = (member: DnD5eEntity, gm: boolean) =>
   (gm && member.privateLabel) || member.displayName || member.name;
 
+/** The name of an effect application as the viewer is shown it. Display only: matching keeps the stored name. */
+export function shownEffectName(viewer: EncounterViewer, members: DnD5eEntity[],
+  app: { source: ApplicationSource; snapshot: { name: string } }, name = app.snapshot.name) {
+  return effectNameFor(viewer, { source: app.source, snapshot: { name } }, id => members.find(m => m.instanceId === id));
+}
+
 export function warnings(members: DnD5eEntity[], conditions: string[], gm: boolean) {
   if (!gm) return [];
   return members.flatMap(member => (member.conditionImmunities ?? [])
@@ -42,17 +52,43 @@ export function warnings(members: DnD5eEntity[], conditions: string[], gm: boole
     .map(rule => [memberLabel(member, gm), rule.conditionName, rule.conditionNote].filter(Boolean).join(" · ")));
 }
 
+/** What replacing a source's concentration would end, for the GM's choice to show and name. A player's
+ * choice names nothing and holds for one exact board version, so it cannot tell them about a creature they do not see. */
+export function replacedHold({ effects, viewer, members }: Board, source: ApplicationSource, except?: number) {
+  if (!effects || !viewer.isGm) return undefined;
+  const held = heldConcentration(effects, source, except);
+  if (!held.manual && !held.applications.length) return undefined;
+  const name = (instanceId: number) => {
+    const member = members.find(m => m.instanceId === instanceId);
+    return member ? memberLabel(member, true) : `#${instanceId}`;
+  };
+  const ends = held.applications.map(({ id, recipients }) => {
+    const app = effects.applications.find(candidate => candidate.id === id)!;
+    return `${app.snapshot.name} on ${app.recipients.filter(r => recipients.includes(r.id)).map(r => name(r.instanceId)).join(", ")}`;
+  });
+  return { held, ends: `Replacing ends ${[...(held.manual ? ["manual concentration"] : []), ...ends].join(" and ")}.` };
+}
+
 // Keep the editor beside the board draft during transient roster/template reloads.
-export function useEffectPicker(controller: LiveEncounterController) {
+/** `controlRevoked` is the controller's own `hideHpActions`, for a host that hides the picker for other reasons too. */
+export function useEffectPicker(controller: LiveEncounterController & { controlRevoked?: boolean }) {
   const { isPlayerBoard, isGm, campaignId, currentUser, encounterId, encounter, actions, actionSource,
-    headingRef, orderedEntities, sourceCombatants, canAdjustHpOf, isHistory, hideHpActions, isBootstrapping } = controller;
+    headingRef, orderedEntities, sourceCombatants, canAdjustHpOf, isHistory, hideHpActions, isBootstrapping, lastSendUnconfirmed } = controller;
   const userId = currentUser?.id ?? 0;
   const player = isPlayerBoard && !isHistory && !hideHpActions && !isBootstrapping;
   const playerTargets = useCombatTargets({
     scope: `${userId}/${isGm}/${campaignId}/${encounterId}/${isHistory}`,
     members: player ? orderedEntities.filter(canAdjustHpOf) : undefined,
-    phase: encounter?.phase, version: encounter?.version ?? 0, actions, actionSource, heading: headingRef,
+    phase: encounter?.phase, version: encounter?.version ?? 0, actions, actionSource, heading: headingRef, lastSendUnconfirmed,
   });
+  // A player who loses control of the combatant they acted as keeps no draft that could come back.
+  const controlLost = isPlayerBoard && !isHistory && !isBootstrapping && (controller.controlRevoked ?? hideHpActions);
+  const cancelPlayerTargets = playerTargets.cancel;
+  const hasPlayerTargets = !!playerTargets.draft || playerTargets.ids.length > 0;
+  const playerDraftPending = !!playerTargets.draft?.pending;
+  useEffect(() => {
+    if (controlLost && hasPlayerTargets) cancelPlayerTargets();
+  }, [controlLost, hasPlayerTargets, playerDraftPending, cancelPlayerTargets]);
   const selection = controller.targets ?? (player ? playerTargets : undefined);
   // Both application and inspector previews use these targets. Keep the full templates elsewhere.
   const targets = selection && encounter?.settings.automation.immunityWarnings === false
@@ -74,7 +110,7 @@ export function useEffectPicker(controller: LiveEncounterController) {
     }] : [],
   });
   return {
-    targets, editor, setEditor, open, selected: controller.selectedEntity, members: controller.visibleEntities,
+    targets, editor, setEditor, open, lastSendUnconfirmed, selected: controller.selectedEntity, members: controller.visibleEntities,
     actors: sourceCombatants, effects: encounter?.effects,
     impliedConditions: encounter?.settings.automation.impliedConditions !== false,
     viewer: { userId, isGm, campaignId },

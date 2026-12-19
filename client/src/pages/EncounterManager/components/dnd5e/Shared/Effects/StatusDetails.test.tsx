@@ -1,3 +1,6 @@
+import { effectSlice } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { afterDamage } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
@@ -6,7 +9,7 @@ import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
 import { act, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -17,7 +20,10 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { LiveEncounter } from "../../LiveEncounter/LiveEncounterView.js";
 import { StatusDetails } from "./StatusDetails.js";
-import type { Board } from "./useEffectPicker.js";
+import { StatusBadges } from "./StatusBadges.js";
+import { TurnReminders } from "./TurnReminders.js";
+import { saveRows } from "../../LiveEncounter/Console/Pending.js";
+import { EffectBoard, type Board } from "./useEffectPicker.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -146,7 +152,7 @@ test("the source picker validates each target's own save before converting to ma
   } }] });
 });
 
-test("a refused edit keeps the frozen draft and a later operation blocks retry", async () => {
+test("a refused edit keeps the frozen draft and a later operation asks once before the retry", async () => {
   const snapshot = fight();
   apply(snapshot, { ...flash, origin: { id: 9, revision: 12 } });
   const { user } = await board(snapshot);
@@ -167,7 +173,17 @@ test("a refused edit keeps the frozen draft and a later operation blocks retry",
   }));
   await screen.findByText(/Board changed/);
   expect(button("Save tracking")).toBeDisabled();
-  expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ values: {
+  expect(screen.getByText(/Board changed/)).toHaveTextContent("The effects shown here are the same.");
+  // The prompt is the sticky one, and it comes before the form for assistive technology.
+  const prompt = screen.getByText(/Board changed/);
+  expect(prompt.className).toMatch(/prompt/);
+  expect(prompt.compareDocumentPosition(screen.getByLabelText("Reference")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await user.click(button("Continue"));
+  expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+  expect(document.activeElement).not.toBe(document.body);
+  expect(screen.getByLabelText("Reference")).toHaveValue("corrected");
+  await user.click(button("Save tracking"));
+  expect(request()).toMatchObject({ baseVersion: 4, requestedEvents: [{ values: {
     type: "recipient", applicationId: 1, revision: 1, recipientId: 2, overrides: { reference: "corrected" },
   } }] });
 });
@@ -367,7 +383,7 @@ test("a late success cannot dismiss a new draft opened on the same badge", async
 
 // A player facing a link to a creature they cannot see may remove the effect from their target, nothing else.
 const SECRET = /Lookout|Warlock Vex|\b(?:4|8)\b/;
-type Links = { source?: number; preset?: object; recipient?: object; other?: object; hide: number[] };
+type Links = { source?: number; preset?: object; recipient?: object; other?: object; hide: number[]; set?: [number, Partial<DnD5eEntity>] };
 
 function linked(links: Links) {
   const snapshot = fight();
@@ -376,6 +392,7 @@ function linked(links: Links) {
       ...(links.other ? [{ instanceId: 8, overrides: links.other }] : [])],
     preset: { name: "Hex", conditions: [{ name: "poisoned" }], ...links.preset } } as EffectChange);
   for (const id of links.hide) snapshot.entityStates.find(m => m.instanceId === id)!.hidden = true;
+  if (links.set) Object.assign(snapshot.entityStates.find(m => m.instanceId === links.set![0])!, links.set[1]);
   return snapshot;
 }
 
@@ -403,6 +420,24 @@ test.each(hiddenCases)("a player gets only Remove from target when the %s is hid
   expect(dialog.queryByText(/Whole application/)).toBeNull();
   expect(screen.getByRole("dialog")).not.toHaveTextContent(SECRET);
   expect(screen.getByRole("dialog").innerHTML).not.toMatch(SECRET);
+  await user.click(dialog.getByRole("button", { name: "Remove from target" }));
+  const sent = request() as { requestedEvents: { values: object }[] };
+  expect(sent.requestedEvents[0].values).toEqual({ type: "remove", applicationId: 1, recipientId: 2, revision: 1 });
+});
+
+const deadLinks: [string, Links][] = [
+  ["buried source", { source: 4, hide: [], set: [4, { inGrave: true }] }],
+  ["parked source", { source: 8, hide: [], set: [8, { inReserve: true }] }],
+  ["buried duration anchor", { recipient: { duration: { kind: "rounds", count: 2, anchor: anchor4, boundary: "start" } },
+    hide: [], set: [4, { inGrave: true }] }],
+  ["parked save anchor", { preset: { saves: [wisSave({ instanceId: 8 })] }, hide: [], set: [8, { inReserve: true }] }],
+];
+
+test.each(deadLinks)("a player can remove an effect from their target when the %s is visible but not eligible", async (_, links) => {
+  const { user, dialog } = await inspectAsPlayer(links);
+  expect(dialog.getAllByRole("button", { name: /^(Edit|Refresh|End only|Remove|End whole)/ }).map(b => b.textContent))
+    .toEqual(["Remove from target"]);
+  expect(dialog.queryByText(/Whole application/)).toBeNull();
   await user.click(dialog.getByRole("button", { name: "Remove from target" }));
   const sent = request() as { requestedEvents: { values: object }[] };
   expect(sent.requestedEvents[0].values).toEqual({ type: "remove", applicationId: 1, recipientId: 2, revision: 1 });
@@ -540,4 +575,200 @@ test("the GM's open draft keeps a hidden creature it selected", async () => {
   await user.selectOptions(screen.getByLabelText("Application source"), "8");
   view.rerender(show([8]));
   expect(screen.getByLabelText("Application source")).toBeInTheDocument();
+});
+
+/** Broadcast the effects another operator left behind as one operation. */
+function changeBoard(version: number, before: EffectsState | undefined, after: EffectsState) {
+  const ids = [...new Set([...before?.applications ?? [], ...after.applications].map(app => app.id))];
+  const keys = { applications: ids, legacy: [], pending: [], manualConcentration: [], fallenProne: [] };
+  operate(version, { type: "effectChange", values: {
+    kind: "manual", keys, resolved: effectSlice(after, keys), nextId: after.nextId, affectedIds: [], references: [],
+  } });
+}
+function operate(version: number, ...appliedEvents: DnD5eEncounterEvent[]) {
+  act(() => socket().serverEmit("encounter:operation", {
+    encounterId: 7, operationId: `op-${version}`, version, createdAt: encounter.createdAt, appliedEvents,
+  }));
+}
+
+test("a change to the edited effect is announced with its current values and keeps the draft", async () => {
+  const snapshot = fight();
+  apply(snapshot, flash);
+  const { user } = await board(snapshot);
+  await user.click(button(/^Lookout 7 ·/));
+  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button("Edit target"));
+  await user.type(screen.getByLabelText("Reference"), "corrected");
+  const next = changeEffects(snapshot.effects!, snapshot, { type: "edit", applicationId: 1, revision: 1,
+    overrides: { conditions: [{ name: "poisoned" }], reference: "page 9" } })!;
+  changeBoard(4, snapshot.effects, next);
+  expect(screen.getByRole("alert")).toHaveTextContent("Flash · #1 changed. The current values are shown");
+  expect(screen.getAllByText("page 9")[0]).toBeInTheDocument();
+  expect(button("Save tracking")).toBeDisabled();
+  await user.click(button("Continue"));
+  expect(screen.getByLabelText("Reference")).toHaveValue("corrected");
+  await user.click(button("Save tracking"));
+  expect(request()).toMatchObject({ baseVersion: 4, requestedEvents: [{ values: {
+    type: "recipient", applicationId: 1, revision: 2, recipientId: 2, overrides: { reference: "corrected" },
+  } }] });
+});
+
+test("an effect that ended while it was being edited is named", async () => {
+  const snapshot = fight();
+  apply(snapshot, flash);
+  const { user } = await board(snapshot);
+  await user.click(button(/^Lookout 7 ·/));
+  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button("Edit target"));
+  changeBoard(4, snapshot.effects, { ...snapshot.effects!, applications: [] });
+  expect(screen.getByRole("alert")).toHaveTextContent("No longer here: Flash · #1.");
+  expect(screen.queryByRole("button", { name: "Save tracking" })).toBeNull();
+});
+
+test("a player is not told that something about a hidden creature on the same effect changed", async () => {
+  const snapshot = fight();
+  apply(snapshot, flash);
+  snapshot.entityStates.find(m => m.instanceId === 8)!.hidden = true;
+  const { user } = await board(snapshot, false);
+  await user.click(button(/^Inspect Scout 2 ·/));
+  const next = changeEffects(snapshot.effects!, snapshot, { type: "remove", applicationId: 1, revision: 1,
+    recipientId: snapshot.effects!.applications[0].recipients[1].id })!;
+  changeBoard(4, snapshot.effects, next);
+  expect(screen.getByRole("alert")).toHaveTextContent("The effects shown here are the same.");
+});
+
+// A built-in monster preset is named "<creature> — <ability>". A player is shown only the ability when the
+// creature's real name is not theirs to know; the GM always sees the full name.
+describe.each([
+  ["a hidden source", { hide: true }],
+  ["a source with a public name", { hide: false }],
+])("effect names for %s", (_label, { hide }) => {
+  const NAME = "Carrion Crawler \u2014 Paralyzing Tentacles";
+  const surfaces = (gm: boolean) => {
+    const snapshot = linked({ source: 4, preset: { name: NAME, saves: [wisSave({ instanceId: 4 })], reminders: [{ context: "active", text: "Paralyzed" }] }, hide: hide ? [4] : [] });
+    const members = snapshot.entityStates.filter(m => !m.inReserve && (gm || !(hide && m.instanceId === 4)))
+      .map(m => m.instanceId === 4 ? { ...m, name: "Carrion Crawler", displayName: hide ? "Carrion Crawler" : "Coiling Thing", privateLabel: undefined } : m);
+    const member = members.find(m => m.instanceId === 7)! as unknown as DnD5eEntity;
+    const viewer = { isGm: gm, userId: 2, campaignId: 1 };
+    const board = { viewer, effects: snapshot.effects, members, selected: undefined, open: vi.fn(),
+      targets: { members, version: 3, phase: "running", draft: undefined, actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
+    return { snapshot, members, member, viewer, board };
+  };
+  const text = () => document.body.innerHTML;
+  const shown = (_gm: boolean) => ({ full: text().includes("Carrion Crawler"), ability: text().includes("Paralyzing Tentacles") });
+
+  test.each([true, false])("badge, tooltip and details dialog (GM: %s)", async gm => {
+    const { board, member } = surfaces(gm);
+    render(<EffectBoard.Provider value={board}><StatusBadges member={member} /></EffectBoard.Provider>);
+    expect(screen.getByRole("button", { name: /^Inspect/ }).getAttribute("title") ?? "").toContain("Paralyzing Tentacles");
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Inspect/ }));
+    expect(shown(gm)).toEqual({ full: gm, ability: true });
+  });
+
+  test.each([true, false])("details dialog alone, with its application heading and check (GM: %s)", gm => {
+    const { board, member, snapshot } = surfaces(gm);
+    board.effects = { ...snapshot.effects, pending: [{ id: 5, applicationId: 1, instanceId: 7, status: "due", reason: "repeat", occurrenceId: "o", revision: 1,
+      save: { ability: "wis", dc: 15, boundary: "end" } }] } as unknown as EffectsState;
+    render(<StatusDetails board={board} member={member} close={vi.fn()} />);
+    expect(shown(gm)).toEqual({ full: gm, ability: true });
+  });
+
+  test.each([true, false])("save prompt labels (GM: %s)", gm => {
+    const { snapshot, members, viewer } = surfaces(gm);
+    const pending = [{ id: 5, applicationId: 1, instanceId: 7, status: "due", reason: "repeat", occurrenceId: "o", revision: 1,
+      save: { ability: "wis", dc: 15, boundary: "end" } }] as unknown as EffectsState["pending"];
+    const rows = saveRows(snapshot.effects!, pending, (members as unknown as DnD5eEntity[]).filter(m => m.instanceId === 7), gm, () => true, undefined, members as unknown as DnD5eEntity[], viewer);
+    render(<>{rows.map(r => <p key={r.prompt.id} title={r.label}>{r.label}</p>)}</>);
+    expect(shown(gm)).toEqual({ full: gm, ability: true });
+  });
+
+  test.each([true, false])("turn reminders (GM: %s)", async gm => {
+    const { snapshot, members, member, viewer } = surfaces(gm);
+    const controller = { board: { effects: snapshot.effects, version: 3 }, saves: { rows: [] }, activeMembers: [member], isGm: gm,
+      lastOperation: undefined, canControlEntity: () => true, hpDisplayForEntity: () => "exact", visibleEntities: members,
+      currentUser: { id: viewer.userId }, sourceScope: "s" } as unknown as Parameters<typeof TurnReminders>[0]["controller"];
+    render(<TurnReminders controller={controller} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: /Reminders/ }));
+    expect(shown(gm)).toEqual({ full: gm, ability: true });
+  });
+});
+
+test("a player's save prompt keeps the full preset name for a visible, unrenamed source and strips it for a hidden or renamed one", () => {
+  const NAME = "Carrion Crawler \u2014 Paralyzing Tentacles";
+  const effects = linked({ source: 4, preset: { name: NAME }, hide: [] }).effects!;
+  const pending = [{ id: 5, applicationId: 1, instanceId: 7, status: "due", reason: "repeat", occurrenceId: "o", revision: 1,
+    save: { ability: "wis", dc: 15, boundary: "end" } }] as unknown as EffectsState["pending"];
+  const base = fight().entityStates as unknown as DnD5eEntity[];
+  const viewer = { userId: 2, isGm: false };
+  const label = (source: DnD5eEntity[]) => saveRows(effects, pending, base.filter(m => m.instanceId === 7), false, () => true,
+    undefined, source, viewer)[0].label;
+  const crawler = (patch: Partial<DnD5eEntity>) => base.map(m => m.instanceId === 4 ? { ...m, name: "Carrion Crawler", displayName: "Carrion Crawler", ...patch } : m);
+  expect(label(crawler({}))).toContain(NAME);
+  expect(label(crawler({ displayName: "Coiling Thing" }))).not.toContain("Carrion Crawler");
+  expect(label(base.filter(m => m.instanceId !== 4))).not.toContain("Carrion Crawler");
+  expect(label(crawler({}).filter(m => m.instanceId !== 4))).toContain("Paralyzing Tentacles");
+});
+
+describe("a publicly renamed source's preset name", () => {
+  const SNAKE = "Constrictor Snake \u2014 Constrict";
+  const publicSnake = (members: ReturnType<typeof fight>["entityStates"]) =>
+    members.map(m => m.instanceId === 4 ? { ...m, name: "Constrictor Snake", displayName: "Coiling Thing", privateLabel: undefined } : m);
+  const view = (gm: boolean) => {
+    const snapshot = linked({ source: 4, preset: { name: SNAKE }, hide: [] });
+    const members = publicSnake(snapshot.entityStates.filter(m => !m.inReserve));
+    const member = members.find(m => m.instanceId === 7)! as unknown as DnD5eEntity;
+    const board = { viewer: { isGm: gm, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined, open: vi.fn(),
+      targets: { members, version: 3, phase: "running", draft: undefined, actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
+    return { board, member, members, snapshot };
+  };
+
+  test.each([true, false])("is stripped for a player in both editors and whole for the GM (GM: %s)", async gm => {
+    const { board, member } = view(gm);
+    render(<StatusDetails board={board} member={member} close={vi.fn()} />);
+    const user = userEvent.setup();
+    const seen = () => ({ full: document.body.textContent.includes("Constrictor Snake"), ability: /Edit (this target|whole application) · Constrict/.test(document.body.textContent) });
+    await user.click(screen.getByRole("button", { name: "Edit target" }));
+    expect(seen()).toEqual({ full: gm, ability: true });
+    await user.click(screen.getByRole("button", { name: "Cancel edit" }));
+    await user.click(screen.getByText(/^Whole application/));
+    await user.click(screen.getByRole("button", { name: "Edit application" }));
+    expect(seen()).toEqual({ full: gm, ability: true });
+  });
+
+  test("two sources applying the same ability stay two tooltip lines, with no creature name for the player", () => {
+    const { board, member, snapshot } = view(false);
+    apply(snapshot, { type: "apply", source: 8, targets: [{ instanceId: 7 }],
+      preset: { name: "Behir \u2014 Constrict", conditions: [{ name: "grappled" }] } } as EffectChange);
+    snapshot.entityStates.find(m => m.instanceId === 8)!.hidden = true;
+    board.effects = snapshot.effects;
+    render(<EffectBoard.Provider value={board}><StatusBadges member={member} /></EffectBoard.Provider>);
+    const lines = (screen.getByRole("button", { name: /^Inspect/ }).getAttribute("title") ?? "").split("\n");
+    expect(lines.filter(line => line.startsWith("Constrict"))).toHaveLength(2);
+    expect(document.body.innerHTML).not.toMatch(/Snake|Behir/);
+  });
+});
+
+test("the board-changed prompt takes focus from a control it disables, and leaves focus elsewhere alone", async () => {
+  const snapshot = fight();
+  apply(snapshot, { ...flash, origin: { id: 9, revision: 12 } });
+  const { user } = await board(snapshot);
+  await user.click(button(/^Lookout 7 ·/));
+  await user.click(button(/^Inspect Lookout 7 ·/));
+  const edit = button("Edit target");
+  edit.focus();
+  expect(edit).toHaveFocus();
+  const change = (version: number) => act(() => socket().serverEmit("encounter:operation", {
+    encounterId: 7, operationId: `op-${version}`, version, createdAt: encounter.createdAt,
+    appliedEvents: [{ type: "damage", values: { targetId: 0, amount: 1 } }],
+  }));
+  change(4);
+  await screen.findByText(/Board changed/);
+  expect(button("Continue")).toHaveFocus();
+  await user.click(button("Continue"));
+  expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+  const close = within(screen.getByRole("dialog")).getAllByRole("button", { name: /close/i }).at(-1)!;
+  close.focus();
+  change(5);
+  await screen.findByText(/Board changed/);
+  expect(close).toHaveFocus();
 });

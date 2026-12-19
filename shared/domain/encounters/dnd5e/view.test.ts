@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { normalizeDnD5eEncounterState } from './normalizeEncounterState.js';
 import { applyRosterChange } from './combat/roster.js';
 import { state } from './testSupport.js';
-import { turnAccess, controlsEntity, isVisibleTo, hpDisplayFor, getHpStatus, hasControlledCombatant, mayAdjustHp, mayRunEntity, maySetHpValues } from './view.js';
+import { effectNameFor, turnAccess, controlsEntity, isVisibleTo, hpDisplayFor, getHpStatus, hasControlledCombatant, mayAdjustHp, mayRunEntity, maySetHpValues } from './view.js';
 import { resolveEncounterSettings } from './settings.js';
 
 test("A GM controls every entity and a player controls only entities explicitly assigned to their user ID.", () => {
@@ -116,4 +116,26 @@ test("Only the sole controller of every visible active member may end a shared t
   const hidden = applyRosterChange(grouped, { type: "edit", instanceId: 1, hidden: true })!;
   expect(turnAccess(hidden, viewer, mine)?.eligible).toBe(false);
   expect(turnAccess({ ...grouped, phase: "ended" }, viewer, mine)).toBeNull();
+});
+
+test("A player sees only the ability of a preset whose source creature's name is not theirs to know; the GM and other names are unchanged.", () => {
+  const roster = new Map([
+    [1, { hidden: false, name: "Carrion Crawler" }],
+    [2, { hidden: true, name: "Carrion Crawler" }],
+    [3, { hidden: false, inReserve: true, name: "Carrion Crawler" }],
+    [4, { hidden: false, name: "Constrictor Snake", displayName: "Coiling Thing" }],
+    [5, { hidden: false, name: "Goblin", displayName: "Goblin" }],
+  ]);
+  const of = (id: number) => roster.get(id);
+  const app = (source: number | string, name = "Carrion Crawler \u2014 Paralyzing Tentacles") => ({ source, snapshot: { name } });
+  const player = { userId: 2, isGm: false };
+  const gm = { userId: 1, isGm: true };
+  for (const source of [1, 2, 3, 4, 9, "manual", "environment"]) expect(effectNameFor(gm, app(source), of)).toBe("Carrion Crawler \u2014 Paralyzing Tentacles");
+  expect(effectNameFor(player, app(1), of)).toBe("Carrion Crawler \u2014 Paralyzing Tentacles");
+  expect(effectNameFor(player, app(5), of)).toBe("Carrion Crawler \u2014 Paralyzing Tentacles");
+  for (const source of [2, 3, 4, 9]) expect(effectNameFor(player, app(source), of)).toBe("Paralyzing Tentacles");
+  expect(effectNameFor(player, app("manual"), of)).toBe("Carrion Crawler \u2014 Paralyzing Tentacles");
+  expect(effectNameFor(player, app("environment"), of)).toBe("Carrion Crawler \u2014 Paralyzing Tentacles");
+  expect(effectNameFor(player, app(2, "Bless"), of)).toBe("Bless");
+  expect(effectNameFor(player, app(2, "Beholder \u2014 Eye Rays \u2014 8: Petrification Ray"), of)).toBe("Eye Rays \u2014 8: Petrification Ray");
 });

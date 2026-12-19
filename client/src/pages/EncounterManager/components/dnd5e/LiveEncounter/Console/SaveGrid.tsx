@@ -4,6 +4,7 @@ import type { PendingEffect } from "shared/domain/encounters/dnd5e/combat/effect
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
+import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import styles from "../TurnDock.module.css";
 
 export type SaveRow = {
@@ -24,7 +25,9 @@ type Props = {
   advance: boolean;
   suspended: boolean;
   onEdit?: () => void;
-  submit: (resolutions: SaveResolution[]) => Promise<boolean>;
+  /** `"unsent"`: nothing went out, so the draft stays as it is and no refusal is claimed.
+   * `"unanswered"`: it went out and got no answer, which is no refusal either. */
+  submit: (resolutions: SaveResolution[]) => Promise<boolean | "unsent" | "unanswered">;
   close: () => void;
 };
 
@@ -51,7 +54,7 @@ export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit
   const cancel = useRef<HTMLButtonElement>(null);
   const [picks, setPicks] = useState(new Map<string, Outcome>());
   const [review, setReview] = useState({ version, identities: rows.map(r => r.identity), suspended: false });
-  const [refused, setRefused] = useState(false);
+  const [refused, setRefused] = useState<"refused" | "unanswered">();
   // A missing template map is not an empty set of checks. Hide the entire dialog
   // until we can compare the draft with the newly authorized rows.
   if (suspended) {
@@ -60,7 +63,7 @@ export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit
   }
   const identities = new Set(rows.map(r => r.identity));
   const gone = review.identities.filter(key => !identities.has(key)).length;
-  const stale = review.suspended || refused || version !== review.version || !!gone || identities.size !== review.identities.length;
+  const stale = review.suspended || !!refused || version !== review.version || !!gone || identities.size !== review.identities.length;
   // Retire invalid choices even if a later undo brings back an old revision.
   if (Array.from(picks.keys()).some(key => !identities.has(key))) {
     setPicks(new Map([...picks].filter(([key]) => identities.has(key))));
@@ -87,11 +90,12 @@ export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit
     <div className={styles.checks}>
       <p role="status">{results.length} of {rows.length} selected · {remaining} {advance ? "to defer" : "left open"}</p>
       {stale && <div role="alert">
-        {refused ? "Request refused. Check the refreshed board." : "Board changed. Review the current checks."}
+        {refused === "unanswered" ? NO_ANSWER_NOTICE : refused ? "Request refused. Check the refreshed board."
+          : "Board changed. Review the current checks."}
         {!!gone && ` ${gone} resolved, changed or no longer available. Unchanged choices kept.`}
         <Button size="sm" disabled={busy} onClick={() => {
           setReview({ version, identities: [...identities], suspended: false });
-          setRefused(false);
+          setRefused(undefined);
         }}>Review changes</Button>
       </div>}
       {tooMany && <p role="alert">Choose at most {PC_LIMITS.entries} checks.</p>}
@@ -126,8 +130,10 @@ export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit
         <Button variant="primary" disabled={busy || stale || tooMany || (!advance && !results.length)}
           onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
           onClick={async () => {
-            if (await submit(results)) close();
-            else setRefused(true);
+            const sent = await submit(results);
+            if (sent === true) close();
+            else if (sent === false) setRefused("refused");
+            else if (sent === "unanswered") setRefused("unanswered");
           }}>
           {submitLabel}
         </Button>

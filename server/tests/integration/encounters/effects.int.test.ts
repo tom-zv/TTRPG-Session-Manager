@@ -3,6 +3,7 @@ import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { LibraryEffect } from "shared/DTO/effects/library.js";
 import type { PcCondition, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -66,6 +67,7 @@ async function table() {
     });
     expect(ack).toMatchObject({ success: false });
     expect(await stored()).toEqual(before);
+    return (ack as { error: string }).error;
   }
   const refuse = (client: typeof gm, ...events: unknown[]) => refuseAt(client, undefined, ...events);
   const history = async (token = host.token) =>
@@ -391,4 +393,90 @@ test("A preset's endings survive an API read and save, then release every target
   expect(buried.entityStates[0].conditions).toEqual([]);
   await gm.send(await correction(buried.version));
   expect((await stored()).effects).toEqual(held.effects);
+});
+
+const concentrate = (name: string, targets: number[], extra: object = {}) => ({
+  type: "apply" as const, source: 1, preset: { name, concentration: true },
+  targets: targets.map(instanceId => ({ instanceId })), ...extra,
+}) satisfies ApplicationIntent;
+
+/** A caster holding Hold on three targets, and the replacement a player chose while looking at it. */
+async function heldBoard() {
+  const fixture = await table();
+  const { gm, players, stored } = fixture;
+  await gm.send({ type: "setHidden", values: { targetId: 3, hidden: false } });
+  const [a] = await players();
+  await gm.send(effect(concentrate("Hold", [0, 2, 3])));
+  const opening = await stored();
+  await a.waitForVersion(opening.version);
+  const replace = effect(concentrate("Ward", [0], {
+    concentration: "replace", replaces: heldConcentration(opening.effects!, 1),
+  }));
+  return { ...fixture, a, opening, replace, hold: opening.effects!.applications[0] };
+}
+const names = (state: { effects?: { applications: { snapshot: { name: string } }[] } }) =>
+  state.effects!.applications.map(app => app.snapshot.name);
+
+test("A replacement chosen for one concentration cannot end another that took its place in between", async () => {
+  const { gm, a, stored, journal, refuseAt, opening, replace } = await heldBoard();
+  await gm.send(effect(concentrate("Fog", [2, 3], { concentration: "replace" })));
+  const swapped = await stored();
+  expect(names(swapped)).toEqual(["Fog"]);
+  const actions = (await journal()).length;
+  expect(await refuseAt(a, opening.version, replace)).toBe("Concentration changed. Choose again.");
+  expect(await refuseAt(a, swapped.version, replace)).toBe("Concentration changed. Choose again.");
+  expect(await journal()).toHaveLength(actions);
+});
+
+test.each(["a target was removed", "the caster stopped concentrating"])("A replacement is refused when %s", async change => {
+  const { gm, a, refuseAt, opening, replace, hold } = await heldBoard();
+  await gm.send(effect(change === "a target was removed"
+    ? { type: "remove", applicationId: hold.id, revision: hold.revision, recipientId: hold.recipients[2].id }
+    : { type: "endConcentration", instanceId: 1 }));
+  expect(await refuseAt(a, opening.version, replace)).toBe("Concentration changed. Choose again.");
+});
+
+test("A replacement from an older board ends exactly the concentration it names, whatever revision it has now", async () => {
+  const { gm, a, stored, correction, opening, replace, hold } = await heldBoard();
+  await gm.send(effect(concentrate("Vigil", [2], { source: 2 })));
+  const edit = (reference: string) => effect({ type: "edit", applicationId: hold.id, revision: hold.revision, overrides: { reference } });
+  await gm.send(edit("one"));
+  await gm.send(await correction((await stored()).version));
+  await gm.send(edit("two"));
+  await gm.send(damage(2, 1));
+  await a.send(replace, opening.version);
+  expect(names(await stored())).toEqual(["Vigil", "Ward"]);
+});
+
+test("A replacement that names nothing keeps the exact version rule, and a malformed one is refused", async () => {
+  const { gm, a, stored, refuse, refuseAt, opening, replace } = await heldBoard();
+  const values = replace.values as ReturnType<typeof concentrate>;
+  const old = effect(concentrate("Ward", [0], { concentration: "replace" }));
+  await gm.send(damage(2, 1));
+  expect(await refuseAt(a, opening.version, old)).toBe("Review the current effect before replacing or ending it");
+  for (const extra of [{ concentration: "without" }, { replaces: {} }, { replaces: { source: 1, manual: false, applications: [{ id: 1 }] } },
+    { replaces: { manual: false, applications: [] } }]) {
+    await refuse(a, { type: "effect", values: { ...values, ...extra } });
+  }
+  await a.send(old, (await stored()).version);
+  expect(names(await stored())).toEqual(["Ward"]);
+});
+
+test("A replacement is refused when an effect bound to the concentration was added after it was chosen", async () => {
+  const { gm, a, stored, refuseAt, opening, replace } = await heldBoard();
+  await gm.send(effect({ type: "apply", source: 1, targets: [{ instanceId: 2 }],
+    preset: { name: "Trapped", endsWhen: ["sourceConcentrationEnds"] } }));
+  const trapped = await stored();
+  expect(await refuseAt(a, opening.version, replace)).toBe("Concentration changed. Choose again.");
+  await a.send(effect(concentrate("Ward", [0], { concentration: "replace", replaces: heldConcentration(trapped.effects!, 1) })), opening.version);
+  expect(names(await stored())).toEqual(["Ward"]);
+});
+
+test("An edit's replacement is refused when the effect now belongs to another source than the one chosen", async () => {
+  const { gm, stored, refuse } = await heldBoard();
+  await gm.send(flash(2));
+  const mark = (await stored()).effects!.applications[1];
+  const edit = (source: number) => effect({ type: "edit", applicationId: mark.id, revision: mark.revision, overrides: { concentration: true },
+    concentration: "replace", replaces: { source, manual: false, applications: [] } });
+  expect(await refuse(gm, edit(0))).toBe("Concentration changed. Choose again.");
 });

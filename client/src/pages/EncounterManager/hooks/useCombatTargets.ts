@@ -91,7 +91,11 @@ export function useCombatTargets({ scope, phase, members, version, actions, acti
     if (!draft || draft.pending || draft.failed || missing.length || !ids.length || ids.length > 500) return;
     const pending = { ...draft, pending: true };
     setDraft(pending);
-    const applied = await send(ids, draft.version);
+    // A sender that throws leaves the draft to review, like one that answers false.
+    let applied = false;
+    try {
+      applied = await send(ids, draft.version);
+    } catch { /* stays false */ }
     if (applied) draft.onAccepted?.();
     const unconfirmed = !applied && lastSendUnconfirmed?.();
     setDraft(value => value !== pending ? value : applied ? undefined : { ...draft, failed: true, unconfirmed });

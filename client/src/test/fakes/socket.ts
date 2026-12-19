@@ -21,6 +21,12 @@ export class FakeSocket {
   id: string | undefined;
   readonly emitted: EmittedEvent[] = [];
   private listeners = new Map<string, Listener[]>();
+  /** The manager's events (`reconnect_failed`): same listener API, driven by `serverEmitManager`. */
+  readonly io = {
+    on: (event: string, listener: Listener) => { this.managerListeners.set(event, [...(this.managerListeners.get(event) ?? []), listener]); return this.io; },
+    off: (event: string, listener: Listener) => { this.managerListeners.set(event, (this.managerListeners.get(event) ?? []).filter(entry => entry !== listener)); return this.io; },
+  };
+  private managerListeners = new Map<string, Listener[]>();
   private responders = new Map<string, (...args: unknown[]) => unknown>();
 
   constructor(readonly namespace: string, connected = true) {
@@ -95,6 +101,10 @@ export class FakeSocket {
   /** Delivers a server event to every listener. */
   serverEmit(event: string, ...args: unknown[]): void {
     for (const listener of [...(this.listeners.get(event) ?? [])]) listener(...args);
+  }
+
+  serverEmitManager(event: string, ...args: unknown[]): void {
+    for (const listener of [...(this.managerListeners.get(event) ?? [])]) listener(...args);
   }
 
   serverConnect(): void {

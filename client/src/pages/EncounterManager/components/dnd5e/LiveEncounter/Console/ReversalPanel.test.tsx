@@ -182,3 +182,14 @@ test("losing write access retires the open review even if the same version recon
   expect(await button("Undo")).toBeEnabled();
   expect(confirm).not.toHaveBeenCalled();
 });
+
+test.each([[true, /^No answer\. It may have applied\. Check the board before repeating it\./], [false, /^Correction refused/]] as const)(
+  "a correction without an answer (%s) is worded as unknown, a refusal as a refusal", async (unanswered, message) => {
+    server.use(http.get(url, () => json(page(hit))));
+    const user = userEvent.setup();
+    renderWithProviders(<Console {...scope} confirm={async () => false} unanswered={() => unanswered} />);
+    await expand(user);
+    await user.click(await button(/Undo #5/));
+    await user.click(await button("Confirm undo"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  });

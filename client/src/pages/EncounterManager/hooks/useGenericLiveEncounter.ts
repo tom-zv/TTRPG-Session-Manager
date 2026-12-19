@@ -23,6 +23,8 @@ import { useAuth } from "src/app/contexts/AuthContext.js";
 
 const COMMAND_ERROR_DISPLAY_MS = 6000;
 /** The `commandError` of a request without an acknowledgement, which is no refusal. */
+/** What a control beside its own field says when its request got no answer. */
+export const NO_ANSWER_NOTICE = "No answer. It may have applied. Check the board before repeating it.";
 export const UNCONFIRMED_ACTION = "The server did not answer. The action may have applied. Check the board before repeating it.";
 
 export interface LiveEncounterConfig<
@@ -132,6 +134,8 @@ export function useGenericLiveEncounter<
   const unconfirmedRef = useRef(false);
   const lastSendUnconfirmed = useCallback(() => unconfirmedRef.current, []);
   const [isLifecycleReady, setIsLifecycleReady] = useState(false);
+  // Automatic reconnection gave up; only the Reconnect button gets the session back.
+  const [reconnectGaveUp, setReconnectGaveUp] = useState(false);
   // The encounter was deleted while this session was open.
   const [encounterEnded, setEncounterEnded] = useState(false);
   const [lastOperation, setLastOperation] = useState<EncounterOperation<TEvent> | null>(null);
@@ -144,9 +148,11 @@ export function useGenericLiveEncounter<
 
   const rejoinRef = useRef<(() => Promise<void>) | null>(null);
   const rejoin = useCallback(() => rejoinRef.current?.(), []);
+  const reconnectRef = useRef<(() => void) | null>(null);
+  const reconnect = useCallback(() => reconnectRef.current?.(), []);
 
   const transmitEvents = useCallback<TransmitBatch<TEvent>>(
-    async (events, expectedVersion) => {
+    async (events, expectedVersion, openingVersion) => {
       unconfirmedRef.current = false;
       const socketService = socketServiceRef.current;
       if (!socketService || !isLifecycleReadyRef.current) {
@@ -169,7 +175,7 @@ export function useGenericLiveEncounter<
       const request: EncounterRequest<TEvent> = {
         encounterId,
         requestId,
-        baseVersion: expectedVersion ?? before?.version,
+        baseVersion: expectedVersion ?? openingVersion ?? before?.version,
         createdAt: new Date().toISOString(),
         requestedEvents: events,
       };
@@ -467,12 +473,23 @@ export function useGenericLiveEncounter<
       onDisconnect: markDisconnected,
       onReconnect: () => {
         if (isCurrentSession()) {
+          setReconnectGaveUp(false);
           void connectToEncounter();
         }
+      },
+      onReconnectFailed: () => {
+        if (isCurrentSession()) setReconnectGaveUp(true);
       },
     };
     const socketService = new EncounterSocketService<TEvent>(dataCallbacks);
     socketServiceRef.current = socketService;
+
+    // Opens the connection again when it was given up, or joins again over a live one.
+    reconnectRef.current = () => {
+      if (!isCurrentSession()) return;
+      setReconnectGaveUp(false);
+      if (!socketService.reconnect()) void connectToEncounter();
+    };
 
     void connectToEncounter();
 
@@ -481,6 +498,7 @@ export function useGenericLiveEncounter<
       if (isCurrentSession()) {
         lifecycleSessionRef.current = null;
         rejoinRef.current = null;
+        reconnectRef.current = null;
       }
       if (requestLedgerRef.current === ledger) requestLedgerRef.current = null;
       // Accepted, but their operations were never applied here.
@@ -510,5 +528,7 @@ export function useGenericLiveEncounter<
     lastOperation,
     actions: currentActions,
     rejoin,
+    reconnect,
+    reconnectGaveUp,
   };
 }

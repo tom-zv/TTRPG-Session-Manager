@@ -1,6 +1,8 @@
 import { LocalStateManager } from "./LocalStateManager.js";
 
-export type TransmitBatch<TEvent> = (events: TEvent[], expectedVersion?: number) => Promise<void>;
+/** `expectedVersion` refuses the batch unless the board is still at that version. `openingVersion` only
+ * tells the server which board the user acted on, for a change that others' actions do not invalidate. */
+export type TransmitBatch<TEvent> = (events: TEvent[], expectedVersion?: number, openingVersion?: number) => Promise<void>;
 
 /**
  * Base class for encounter actions
@@ -33,10 +35,10 @@ export abstract class EncounterActions<TState extends { version: number }, TEven
   }
 
   /** A single-event transport must never fall back to sending a prefix of a batch. */
-  protected async dispatchBatch(events: TEvent[], expectedVersion?: number): Promise<boolean> {
+  protected async dispatchBatch(events: TEvent[], expectedVersion?: number, openingVersion?: number): Promise<boolean> {
     if (!this.transmitBatch || !events.length) return false;
     try {
-      await this.transmitBatch(events, expectedVersion);
+      await this.transmitBatch(events, expectedVersion, openingVersion);
       return true;
     } catch {
       // The live session reports the refusal or connection failure.

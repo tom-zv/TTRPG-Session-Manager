@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import type { EffectPreset, EffectSave } from "shared/DTO/effects/types.js";
 import { state } from "../testSupport.js";
-import { changeEffects, expireEffects, projectEffects, reconcileEffects } from "./applications.js";
+import {
+  changeEffects, expireEffects, heldConcentration, projectEffects, reconcileEffects, sameConcentration,
+} from "./applications.js";
 import { normalizeEffects } from "./legacyConditions.js";
 import { applyRosterChange, normalizeRoster } from "./roster.js";
 import { scheduledBoundaries } from "./timing.js";
@@ -125,6 +127,37 @@ test("a second concentration needs a decision and an invalid batch cannot spend 
   const replaced = changeEffects(held, board, { ...other, concentration: "replace" })!;
   expect(projectEffects(replaced, 2).effects).toHaveLength(0);
   expect(projectEffects(replaced, 0).isConcentrating).toBe(true);
+});
+
+test("what a source holds is told apart by recipients and manual tracking, not by revision or order", () => {
+  const held = changeEffects(empty, board, cast)!;
+  const seen = heldConcentration(held, 0);
+  const app = held.applications[0];
+  expect(seen.applications).toEqual([{ id: app.id, recipients: app.recipients.map(r => r.id) }]);
+  expect(heldConcentration(held, 1)).toEqual({ source: 1, manual: false, applications: [] });
+  const both = { ...empty, manualConcentration: [0, 1] };
+  expect(sameConcentration(heldConcentration(both, 0), heldConcentration(both, 1))).toBe(false);
+  const edited = changeEffects(held, board, { type: "edit", applicationId: app.id, revision: app.revision, overrides: { reference: "p. 2" } })!;
+  expect(sameConcentration(seen, heldConcentration(edited, 0))).toBe(true);
+  const fewer = changeEffects(held, board, { type: "remove", applicationId: app.id, revision: app.revision, recipientId: app.recipients[0].id })!;
+  expect(sameConcentration(seen, heldConcentration(fewer, 0))).toBe(false);
+  expect(sameConcentration(seen, heldConcentration({ ...held, manualConcentration: [0] }, 0))).toBe(false);
+  expect(sameConcentration(seen, heldConcentration(empty, 0))).toBe(false);
+});
+
+test.each([true, false])("what a replacement would end includes effects bound to the concentration (manual %s), and is exactly what ends", manual => {
+  const before = manual ? { ...empty, manualConcentration: [0] } : changeEffects(empty, board, cast)!;
+  const seen = heldConcentration(before, 0);
+  const trapped = changeEffects(before, board, { type: "apply", source: 0, preset: { name: "Trapped", endsWhen: ["sourceConcentrationEnds"] },
+    targets: [{ instanceId: 2 }, { instanceId: 3, overrides: { endsWhen: [] } }] })!;
+  const held = heldConcentration(trapped, 0);
+  const victim = trapped.applications.at(-1)!;
+  expect(held.applications).toContainEqual({ id: victim.id, recipients: [victim.recipients[0].id] });
+  expect(sameConcentration(seen, held)).toBe(false);
+  const after = changeEffects(trapped, board, { type: "apply", source: 0, concentration: "replace",
+    preset: { name: "Ward", concentration: true }, targets: [target] })!;
+  const ids = (state: typeof after) => state.applications.flatMap(app => app.recipients.map(r => r.id));
+  expect(ids(trapped).filter(id => !ids(after).includes(id)).sort()).toEqual(held.applications.flatMap(app => app.recipients).sort());
 });
 
 test("a grave ends the caster's links without reviving them on return or clearing unrelated effects", () => {

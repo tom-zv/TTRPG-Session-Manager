@@ -52,7 +52,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
   const {
     system, campaignId, encounterId, isGm, onExit, currentUser,
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
-    isBootstrapping, hasDataError, lifecycleError, commandError,
+    isBootstrapping, hasDataError, lifecycleError, connectionLost, reconnect, commandError, lastSendUnconfirmed,
     isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
     visibleEntities, graveEntities, activeEntityName, deathAnnouncement,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
@@ -162,10 +162,10 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
             )}
             {gmBoard && canMutate && encounter && actions && currentUser && phase === "setup" && (
               <PrepOverview key={encounterId} encounter={encounter} userId={currentUser.id}
-                apply={(version, command) => actions.roster.apply(version, command)} />
+                apply={(version, command) => actions.roster.apply(version, command)} unanswered={lastSendUnconfirmed} />
             )}
             {canMutate && encounter && actions && phase === "setup" && (
-              <InitiativeEditor encounter={encounter} actions={actions} disabled={isBootstrapping} />
+              <InitiativeEditor encounter={encounter} actions={actions} disabled={isBootstrapping} unanswered={lastSendUnconfirmed} />
             )}
             {canMutate && actions && isRunning && (
               <button
@@ -207,7 +207,12 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
           </div>
         </div>
 
-        {lifecycleError && (
+        {connectionLost ? (
+          <p role="alert" className={`${styles.liveMessageError} ${styles.connectionLost}`}>
+            <span>Connection lost. The board is read-only.</span>
+            {reconnect && <button type="button" className="btn btn-secondary" onClick={reconnect}>Reconnect</button>}
+          </p>
+        ) : lifecycleError && (
           <p role="alert" className={styles.liveMessageError}>
             Connection error: {lifecycleError}
           </p>
@@ -255,7 +260,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
               <div className={layoutStyles.encounterLoading}>
                 <p>Failed to load encounter data.</p>
               </div>
-            ) : isBootstrapping ? (
+            ) : isBootstrapping && !connectionLost ? (
               <div className={layoutStyles.encounterLoading}>
                 <p>Connecting to encounter...</p>
               </div>
@@ -319,11 +324,12 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                             Pending: controller.saves.rows.length > 0 && <Pending controller={controller} />,
                             Overview: gmBoard && <Overview controller={controller} />,
                             Reserves: gmBoard && actions && encounter && <Reserves encounter={encounter}
-                              apply={(version, command) => actions.roster.apply(version, command)} />,
+                              apply={(version, command) => actions.roster.apply(version, command)}
+                              unanswered={lastSendUnconfirmed} />,
                           } : {}),
                         }}
                         version={encounter?.version} confirm={isRunning && isWritable && actions
-                          ? preview => actions.history.confirm(preview) : undefined} />
+                          ? preview => actions.history.confirm(preview) : undefined} unanswered={lastSendUnconfirmed} />
                     )}
                   </div>
                 </Panel>
@@ -432,7 +438,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
           <Dialog isOpen title="Add Entity to Encounter" onClose={closePicker}>
             <Builder prep={actions.prep} campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
               disabled={!canMutate || isBootstrapping || !encounter} close={closePicker}
-              add={(version, picks) => actions.prep.add(version, picks)} />
+              add={(version, picks) => actions.prep.add(version, picks)} unanswered={lastSendUnconfirmed} />
           </Dialog>
         )}
       </div>

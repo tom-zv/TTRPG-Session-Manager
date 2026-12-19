@@ -45,3 +45,11 @@ test("neither setup nor an empty running roster can queue an insert", () => {
   expect(screen.queryByText("Act next")).toBeNull();
   expect(screen.getByText("Deploy 3")).toBeEnabled();
 });
+
+test.each([[true, /^No answer\. It may have applied\. Check the board before repeating it\.$/], [false, /^Placement refused/]] as const)(
+  "a placement without an answer (%s) is worded as unknown, a refusal as a refusal", async (unanswered, message) => {
+    const user = userEvent.setup();
+    renderWithProviders(<Reserves encounter={board} apply={async () => false} unanswered={() => unanswered} />);
+    await user.click(screen.getByRole("button", { name: "Deploy 3" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  });

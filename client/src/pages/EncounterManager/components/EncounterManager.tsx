@@ -15,6 +15,7 @@ import { encounterPaths, parseEncounterPath } from "src/app/campaignSelection.js
 import { CampaignChooser, CampaignUnavailable } from "src/components/CampaignChooser/CampaignChooser.js";
 import { LIBRARY_KEYS } from "../api/dnd5e/encounters/query/libraryKeys.js";
 import { ENCOUNTER_KEYS } from "../api/dnd5e/encounters/query/keys.js";
+import { PREP_KEYS } from "../api/dnd5e/encounters/prepApi.js";
 import { useDnD5eEncounterDetails } from "../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { LiveEncounter } from "./dnd5e/LiveEncounter/LiveEncounterView.js";
 import { EncounterApiError } from "../api/encounterApi.js";
@@ -90,7 +91,7 @@ function useRefreshOnReturn(isShown: boolean, campaignId: number, encounterId: n
       void queryClient.invalidateQueries(filters, { cancelRefetch: false });
     refresh({ queryKey: ENCOUNTER_KEYS.summaries() });
     refresh({ queryKey: LIBRARY_KEYS.all });
-    refresh({ queryKey: ["encounterPrep", userId, campaignId] });
+    refresh({ queryKey: PREP_KEYS.campaign(userId, campaignId) });
     refresh({ queryKey: CAMPAIGN_KEYS.party(userId, campaignId) });
     refresh({ predicate: ({ queryKey }) => isCampaignStatsKey(queryKey, campaignId) });
     if (encounterId !== null) refresh({ queryKey: ENCOUNTER_KEYS.stats(encounterId) });

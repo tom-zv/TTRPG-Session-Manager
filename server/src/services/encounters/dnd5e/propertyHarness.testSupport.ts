@@ -1,0 +1,319 @@
+// Test support for the engine properties: no production file imports this.
+//
+// Requests go through the real engine and executor. Only the database is replaced: template
+// authorization, the party list, PC authority and the action store are doubles, and a correction
+// is prepared by `prepareReversalDouble` from the actions this journal has recorded.
+import { STEP_KINDS, PRESETS, resolveStep, type Step } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
+import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
+import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import type { UserDB } from "src/api/users/types.js";
+import type { SqlExecutor } from "src/db.js";
+import { combatProfile, encounterEntity, encounterRequest, encounterState, encounterUser } from "../../../../tests/fixtures/encounters.js";
+import { RecordingEncounterEngine } from "../../../../tests/support/encounterEngine.js";
+import type { DnD5eRequestExecutor } from "./dnd5eRequestExecutor.js";
+import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
+import type { ActionRecord, NewAction } from "./history/actionRecord.js";
+import { planReversal, previewReversal, type ReversalContext, type ReversalPreview } from "./history/planReversal.js";
+
+export const gm = encounterUser();
+export const RUN_ID = "123e4567-e89b-12d3-a456-426614174000";
+
+/** The text and numbers planted in a combatant that players must never be shown. */
+export const MARKER_NAMES = ["ZZ-hidden-name", "ZZ-private-label", "ZZ-condition", "ZZ-template-103",
+  "ZZ-reserve-name", "ZZ-reserve-label", "ZZ-template-104"];
+export const MARKER_NUMBERS = [7771, 7773, 7777, 8881, 8883, 8888];
+export const HIDDEN_IDS = [3, 4];
+
+const isPc = (templateId: number) => templateId === 100 || templateId === 101 || (templateId >= 105 && templateId % 3 === 0);
+
+/** Counts of what the real request path accepted and refused, so a property can fail when it never met a case. */
+export interface Tally {
+  accepted: Record<string, number>;
+  refused: Record<string, number>;
+  corrections: Record<string, number>;
+  correctionRefusals: Record<string, number>;
+  pendingReached: number;
+  resolved: number;
+  buriedTimedSource: number;
+  initiativeWhileSourceDead: number;
+}
+export const newTally = (): Tally => ({ accepted: {}, refused: {}, corrections: {}, correctionRefusals: {},
+  pendingReached: 0, resolved: 0, buriedTimedSource: 0, initiativeWhileSourceDead: 0 });
+const bump = (counts: Record<string, number>, key: string) => { counts[key] = (counts[key] ?? 0) + 1; };
+
+/** Every kind of move must have been accepted at least once, and the linked cases reached. */
+export function reachFailures(tally: Tally, kinds: readonly string[] = STEP_KINDS): string[] {
+  const failures = [...new Set(kinds)].filter(kind => !tally.accepted[kind]).map(kind => `step kind never accepted: ${kind}`);
+  for (const kind of ["undo", "redo", "rewind"]) {
+    if (kinds.includes(kind) && !tally.corrections[kind]) failures.push(`correction never accepted: ${kind}`);
+  }
+  if (!tally.pendingReached) failures.push("no queued save was ever pending");
+  if (!tally.resolved) failures.push("no queued save was ever resolved");
+  if (!tally.buriedTimedSource) failures.push("no timed effect was ever left with a buried source and a surviving recipient");
+  return failures;
+}
+
+const authority = { originalSelection: 12, selection: 12, before() {}, after: () => [],
+  persist: async () => undefined, historyFacts: () => [] } as unknown as PcEncounterAuthority;
+
+class Journal {
+  records: ActionRecord[] = [];
+  profiles = new Map<number, ReturnType<typeof combatProfile>>();
+}
+let active: Journal | null = null;
+
+/** The `prepareReversal` seam without a database: the same planner, over the actions recorded so far. */
+export async function prepareReversalDouble(_transaction: SqlExecutor, state: DnD5eEncounterState, user: UserDB,
+  expected: ReversalPreview) {
+  if (!active) throw new Error("No journal");
+  const journal = active;
+  const context: ReversalContext = {
+    runId: RUN_ID, encounterId: state.id, state, history: journal.records, bindings: [],
+    viewer: { userId: user.id, isGm: Boolean(user.is_gm), isCurrentMember: true },
+    profilesByTemplateId: journal.profiles,
+  };
+  const plan = planReversal(context, expected);
+  if (!plan.ok) return plan;
+  return { ok: true as const, restore: plan.restore, pcAuthority: authority, append: async (operation: EncounterOperation) => {
+    const { kind, targets } = plan.preview;
+    for (const row of journal.records) {
+      if (!targets.some(target => target.operationId === row.operationId)) continue;
+      row.lastReversalId = operation.operationId;
+      row.isEffective = kind === "redo";
+    }
+    journal.records.push({ ...journal.records[0], ...operation, actorUserId: user.id, source: "gm", kind, runId: RUN_ID,
+      appliedEvents: [], changes: [], isEffective: true, lastReversalId: null, reversal: { kind, targets } });
+  } };
+}
+
+class JournalEngine extends RecordingEncounterEngine {
+  readonly actions: NewAction[] = [];
+  constructor(state: DnD5eEncounterState, readonly journal: Journal) {
+    super(state, async ids => ids.map(id => combatProfile(id, { role: isPc(id) ? "pc" : "creature" })));
+  }
+
+  protected override async beforeRequest(transaction?: SqlExecutor, executor?: DnD5eRequestExecutor) {
+    if (!executor || !transaction) throw new Error("Missing request executor");
+    executor.transaction = transaction;
+    executor.canUseTemplates = async () => true;
+    executor.preparePcAuthority = async () => authority;
+    executor.actionStore = {
+      ensureRun: async encounterId => ({ encounterId, runId: RUN_ID }),
+      resetRun: async encounterId => ({ encounterId, runId: "next" }),
+      currentRun: async () => null,
+      append: async action => {
+        this.actions.push(action);
+        this.journal.records.push({ ...action, runId: RUN_ID, pcAuthority: [], isEffective: true, lastReversalId: null });
+      },
+    };
+  }
+}
+
+/** Five members: a visible group of two, a hidden one and a parked one. Templates 100..104 exist.
+ * With `markers`, the hidden and the parked member carry markers in every field a leak could use. */
+function startingBoard(markers: boolean): DnD5eEncounterState {
+  const hp = { maxHp: 12, currentHp: 12 };
+  const condition = (name: string) => ({ name, duration: null, startedOnRound: null });
+  const members: DnD5eEntityState[] = [
+    encounterEntity(0, { ...hp, initiative: 18 }), encounterEntity(1, { ...hp, initiative: 15 }),
+    encounterEntity(2, { ...hp, initiative: 12 }),
+    encounterEntity(3, markers ? { initiative: 12, hidden: true, displayName: "ZZ-hidden-name", privateLabel: "ZZ-private-label",
+      maxHp: 7777, currentHp: 7771, tempHp: 7773, conditions: [condition("ZZ-condition")] }
+      : { ...hp, initiative: 12, hidden: true }),
+    encounterEntity(4, markers ? { initiative: 7, displayName: "ZZ-reserve-name", privateLabel: "ZZ-reserve-label",
+      maxHp: 8888, currentHp: 8881, tempHp: 8883 } : { ...hp, initiative: 7 }),
+  ];
+  return normalizeDnD5eEncounterState(encounterState(members));
+}
+
+export interface PlayOptions {
+  markers?: boolean;
+  /** Without this, correction steps are skipped, so a run holds only forward actions. */
+  corrections?: boolean;
+  tally?: Tally;
+  /** A request that returns false is skipped, as if the executor had refused it. */
+  allow?: (events: DnD5eEncounterEvent[]) => boolean;
+}
+
+/** Requests that would show the hidden or parked member to players. */
+export function revealsHidden(events: DnD5eEncounterEvent[]): boolean {
+  return events.some(event => {
+    if (event.type === "setHidden") return HIDDEN_IDS.includes(event.values.targetId) && !event.values.hidden;
+    if (event.type !== "roster") return false;
+    const { command } = event.values;
+    if (command.type === "edit") return HIDDEN_IDS.includes(command.instanceId) && command.hidden === false;
+    if (command.type === "deploy") return command.memberIds.some(id => HIDDEN_IDS.includes(id)) && !command.hidden;
+    return false;
+  });
+}
+
+export interface Played {
+  engine: JournalEngine;
+  start: DnD5eEncounterState;
+  /** Every operation the real request path accepted, in order, with the state it produced. */
+  accepted: { operation: EncounterOperation; after: DnD5eEncounterState }[];
+  /** Forward actions only, as the action store would hold them. */
+  actions: ActionRecord[];
+  /** The whole run, corrections included. */
+  records: ActionRecord[];
+}
+
+// Only these are the server saying no. Anything else (a TypeError, a bad state) fails the property.
+const isRefusal = (error: unknown): error is Error => error instanceof Error &&
+  !(error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError);
+
+/** Run the steps through the real engine. A request the executor refuses is skipped and counted,
+ * so a sequence is whatever the server accepts. */
+export async function play(steps: Step[], options: PlayOptions = {}): Promise<Played> {
+  const tally = options.tally ?? newTally();
+  const journal = new Journal();
+  active = journal;
+  const names = new Map(options.markers ? [[103, "ZZ-template-103"], [104, "ZZ-template-104"]] : []);
+  const engine = new JournalEngine(startingBoard(Boolean(options.markers)), journal);
+  const profile = (id: number) => combatProfile(id, { role: isPc(id) ? "pc" : "creature", ...(names.has(id) ? { name: names.get(id)! } : {}) });
+  for (let id = 100; id < 140; id++) journal.profiles.set(id, profile(id));
+  const accepted: Played["accepted"] = [];
+  const dispatch = (events: DnD5eEncounterEvent[], baseVersion?: number) =>
+    engine.dispatch(encounterRequest(events, baseVersion === undefined ? {} : { baseVersion }), gm);
+
+  const setup = (command: object) => dispatch([{ type: "roster",
+    values: { expectedVersion: engine.snapshot().version, command: command as never } }]);
+  // Zero HP buries a creature on its own, so burial arrives as a generated consequence of a hit.
+  await dispatch([{ type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } }]);
+  await setup({ type: "group", name: "Pack", memberIds: [1, 2], rollerId: 1 });
+  await setup({ type: "park", memberIds: [4] });
+  const start = engine.snapshot();
+  const setupRecords = journal.records.length;
+  const setupActions = engine.actions.length;
+  let nextTemplateId = 105;
+
+  /** Returns whether the server accepted it. */
+  async function send(label: string, events: DnD5eEncounterEvent[], baseVersion?: number): Promise<boolean> {
+    if (options.allow?.(events) === false) return false;
+    const before = engine.snapshot();
+    try {
+      const operation = await dispatch(events, baseVersion);
+      const after = engine.snapshot();
+      accepted.push({ operation, after });
+      bump(tally.accepted, label);
+      note(before, operation, after);
+      return true;
+    } catch (error) {
+      if (!isRefusal(error)) throw error;
+      bump(tally.refused, `${label}: ${error.message.slice(0, 60)}`);
+      return false;
+    }
+  }
+
+  function note(before: DnD5eEncounterState, operation: EncounterOperation, after: DnD5eEncounterState) {
+    if (after.effects?.pending.length) tally.pendingReached++;
+    if (operation.appliedEvents.some(event => event.type === "effectChange" &&
+        (event.values.kind === "resolution" || (event.values.kind === "turn" && event.values.results.length)))) tally.resolved++;
+    if (after.effects?.applications.some(application => application.buried?.length && !application.snapshot.concentration &&
+        application.recipients.some(recipient => after.entityStates.find(row => row.instanceId === recipient.instanceId)
+          ?.inGrave === false))) tally.buriedTimedSource++;
+    const sourceDead = before.effects?.applications.some(application => typeof application.source === "number" &&
+      before.entityStates.find(row => row.instanceId === application.source)?.inGrave);
+    if (sourceDead && operation.appliedEvents.some(event => event.type === "setInitiative" ||
+        (event.type === "rosterChange" && event.values.type === "initiative"))) tally.initiativeWhileSourceDead++;
+  }
+
+  const step = (kind: Step["kind"], pick = 0, pick2 = 0, flag = false): Step =>
+    ({ kind, pick, pick2, amount: 3, flag, variant: 0 });
+  async function run(label: string, planned: Step, fallbackState = engine.snapshot()): Promise<boolean> {
+    const resolved = resolveStep(fallbackState, planned, nextTemplateId);
+    if (!resolved) return false;
+    const ok = await send(label, resolved.events, resolved.baseVersion);
+    if (ok && planned.kind === "addCreature") nextTemplateId++;
+    return ok;
+  }
+  const inPlay = () => engine.snapshot().entityStates.filter(row => !row.inGrave && !row.inReserve);
+
+  async function correct(planned: Step): Promise<boolean> {
+    if (!options.corrections) return false;
+    const kind = planned.kind as "undo" | "redo" | "rewind";
+    const rows = journal.records.slice(setupRecords).filter(row => !row.reversal &&
+      (kind === "redo" ? !row.isEffective : row.isEffective));
+    const row = rows.length ? rows[planned.pick % rows.length] : undefined;
+    if (!row && kind === "redo") {
+      // Nothing is undone yet: take one action back, then bring it forward again.
+      return await correct({ ...planned, kind: "undo" }) && correct(planned);
+    }
+    if (!row) return false;
+    const state = engine.snapshot();
+    const preview = previewReversal({ runId: RUN_ID, encounterId: state.id, state, history: journal.records, bindings: [],
+      viewer: { userId: gm.id, isGm: true, isCurrentMember: true }, profilesByTemplateId: journal.profiles }, kind, row.operationId);
+    if (!preview.ok) { bump(tally.correctionRefusals, `${kind}: ${preview.reason}`); return false; }
+    const ok = await send(kind, [{ type: "history", values: preview.preview }]);
+    if (ok) bump(tally.corrections, kind);
+    return ok;
+  }
+
+  // A repeat save that falls due at the end of the target's turn: apply it, advance until it queues,
+  // and resolve it when the step says so.
+  async function saveMacro(planned: Step) {
+    const members = inPlay();
+    const target = members[planned.pick % members.length];
+    if (!target) return false;
+    const applied = await send("saveMacro", [{ type: "effect", values: { type: "apply", source: "manual",
+      targets: [{ instanceId: target.instanceId }], preset: PRESETS[2] } }], engine.snapshot().version);
+    if (!applied) return false;
+    for (let turn = 0; turn < 8 && !engine.snapshot().effects?.pending.length; turn++) {
+      if (!await run("nextTurn", step("nextTurn"))) break;
+    }
+    if (planned.flag && engine.snapshot().effects?.pending.length) {
+      await run("resolveSave", step("resolveSave", 0, 0, planned.pick2 % 2 === 0));
+    }
+    return true;
+  }
+
+  // A timed, non-concentration effect from a source that then falls, with two recipients who stay up.
+  async function sourceMacro(planned: Step) {
+    const members = inPlay();
+    if (members.length < 3) return false;
+    const source = members[planned.pick % members.length];
+    const recipients = members.filter(row => row !== source).slice(planned.pick2 % 2).slice(0, 2);
+    const applied = await send("sourceMacro", [{ type: "effect", values: { type: "apply", source: source.instanceId,
+      targets: recipients.map(row => ({ instanceId: row.instanceId })), preset: PRESETS[4] } }], engine.snapshot().version);
+    if (!applied) return false;
+    await send("bury", [{ type: "moveToGrave", values: { targetId: source.instanceId } }]);
+    if (planned.flag) await run("nextTurn", step("nextTurn"));
+    await send("setInitiative", [{ type: "setInitiative", values: { targetId: recipients[0].instanceId, initiative: 9 + planned.amount } }]);
+    if (planned.pick2 % 3) await send("unbury", [{ type: "restoreFromGrave", values: { targetId: source.instanceId, hp: 5 } }]);
+    return true;
+  }
+
+  // A step that has nothing to act on first builds what it needs, through the same requests.
+  async function concentrate(planned: Step) {
+    const members = inPlay();
+    const holder = members[planned.pick % members.length];
+    const other = members.find(row => row !== holder);
+    if (!holder || !other) return false;
+    return send("concentrate", [{ type: "effect", values: { type: "apply", source: holder.instanceId,
+      targets: [{ instanceId: other.instanceId }], preset: PRESETS[1], concentration: "replace" } }], engine.snapshot().version);
+  }
+
+  for (const planned of steps) {
+    switch (planned.kind) {
+      case "endConcentration":
+        if (!engine.snapshot().entityStates.some(row => row.isConcentrating)) await concentrate(planned);
+        await run(planned.kind, planned);
+        break;
+      case "resolveSave":
+        if (!engine.snapshot().effects?.pending.length) await saveMacro({ ...planned, flag: true });
+        else await run(planned.kind, planned);
+        break;
+      case "undo": case "redo": case "rewind": await correct(planned); break;
+      case "saveMacro": await saveMacro(planned); break;
+      case "sourceMacro": await sourceMacro(planned); break;
+      default: await run(planned.kind, planned);
+    }
+  }
+  const actions = engine.actions.slice(setupActions).map((action): ActionRecord =>
+    ({ ...action, runId: RUN_ID, pcAuthority: [], isEffective: true, lastReversalId: null }));
+  return { engine, start, accepted, actions,
+    records: journal.records.slice(setupRecords) };
+}

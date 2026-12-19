@@ -15,6 +15,7 @@ import { json } from 'src/test/msw/handlers.js';
 import { server } from 'src/test/msw/server.js';
 import { renderHookWithProviders, testUser } from 'src/test/render.js';
 import { ENTITY_KEYS } from '../../api/dnd5e/entities/query/keys.js';
+import { PREP_KEYS } from '../../api/dnd5e/encounters/prepApi.js';
 import { ENCOUNTER_KEYS } from '../../api/dnd5e/encounters/query/keys.js';
 import DnD5eEntityApi from '../../api/dnd5e/entities/dnd5eEntityApi.js';
 import { PC_SHEET_KEYS } from 'src/pages/Compendium/api/query/pcSheetKeys.js';
@@ -252,4 +253,17 @@ test('a map waiting for another member uses a template refreshed in the meantime
     await tick();
     assert.equal(observer.getCurrentResult().data?.[1].name, 'Latest');
   } finally { unsubscribe(); DnD5eEntityApi.getEntityTemplatesByIds = original; qc.clear(); }
+});
+
+test('a template notice marks the prep data stale, for every account and campaign', async () => {
+  const qc = client();
+  const original = DnD5eEntityApi.getEntityTemplatesByIds;
+  DnD5eEntityApi.getEntityTemplatesByIds = async () => [entity(1, 'Level 5')];
+  qc.setQueryData(PREP_KEYS.campaign(1, 11), { templates: [] });
+  qc.setQueryData(PREP_KEYS.campaign(2, 12), { templates: [] });
+  try {
+    await refreshDnD5eEncounterTemplates(qc, { entityStates: [] } as unknown as DnD5eEncounterState, 1);
+    assert.equal(qc.getQueryState(PREP_KEYS.campaign(1, 11))?.isInvalidated, true);
+    assert.equal(qc.getQueryState(PREP_KEYS.campaign(2, 12))?.isInvalidated, true);
+  } finally { DnD5eEntityApi.getEntityTemplatesByIds = original; qc.clear(); }
 });

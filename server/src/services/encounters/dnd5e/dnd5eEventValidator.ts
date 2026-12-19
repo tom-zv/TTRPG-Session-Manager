@@ -135,6 +135,16 @@ function validResolutions(value: unknown) {
     value.every((item: unknown) => validResolution(item));
 }
 
+function validReplacement(command: Record<string, unknown>) {
+  const { concentration, replaces } = command;
+  if (replaces === undefined) return true;
+  if (concentration !== "replace" || !record(replaces) || Object.keys(replaces).length !== 3) return false;
+  const { source, manual, applications } = replaces;
+  return (source === "manual" || source === "environment" || rosterId(source)) && typeof manual === "boolean" && Array.isArray(applications) && applications.length <= PC_LIMITS.entries &&
+    applications.every((app: unknown) => record(app) && Object.keys(app).length === 2 && rosterId(app.id) &&
+      Array.isArray(app.recipients) && app.recipients.length <= PC_LIMITS.entries && app.recipients.every(rosterId));
+}
+
 function validEffect(command: Record<string, unknown>) {
   const { applicationId, revision, recipientId, source, overrides, concentration, refresh, targets, preset } = command;
   const only = (...fields: string[]) => Object.keys(command).every(key => key === "type" || fields.includes(key));
@@ -159,17 +169,18 @@ function validEffect(command: Record<string, unknown>) {
             Object.keys(target).every(key => key === "instanceId" || key === "overrides") &&
             rosterId(target.instanceId) && validOverrides(target.overrides, fromPreset))) return false;
       if (fromPreset) {
-        return only("source", "presetId", "revision", "variantKey", "targets", "overrides", "concentration") &&
-          isCompendiumId(command.presetId) && rosterId(revision) && revision !== 0 &&
+        return only("source", "presetId", "revision", "variantKey", "targets", "overrides", "concentration", "replaces") &&
+          validReplacement(command) && isCompendiumId(command.presetId) && rosterId(revision) && revision !== 0 &&
           (command.variantKey === undefined || typeof command.variantKey === "string" && !!command.variantKey.trim());
       }
-      if (!only("source", "preset", "targets", "overrides", "concentration") ||
+      if (!only("source", "preset", "targets", "overrides", "concentration", "replaces") || !validReplacement(command) ||
           !record(preset) || "sources" in preset || "variants" in preset) return false;
       const result = validateEffectPreset(preset);
       return result.ok && validManualRules(result.value);
     }
     case "edit":
-      return application && only("applicationId", "revision", "source", "overrides", "concentration", "refresh") &&
+      return application && only("applicationId", "revision", "source", "overrides", "concentration", "replaces", "refresh") &&
+        validReplacement(command) &&
         (source === undefined || validSource) && (source !== undefined || overrides !== undefined || refresh === true);
     case "recipient":
       return application && only("applicationId", "revision", "recipientId", "overrides", "refresh") &&
