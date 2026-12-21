@@ -74,3 +74,13 @@
   white-space: nowrap;
   cursor: grab;
 }
+
+/* The selected comparison stays in view while a long list of enemies scrolls. */
+.selected {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0.25rem 0.5rem;
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-sm);
+}

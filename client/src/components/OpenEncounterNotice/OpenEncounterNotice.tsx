@@ -21,11 +21,11 @@ export const OpenEncounterNotice: React.FC = () => {
   const campaignId = selected?.id ?? null;
   useCurrentEncounterWatch(campaignId);
   const current = useCurrentEncounter(campaignId);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   // A past fight (an encounter ID in the path) is not the current board, so a start is offered there.
   const route = parseEncounterPath(pathname);
-  const onEncounter = route !== null && route.encounterId === null;
+  const onEncounter = route !== null && route.encounterId === null && !new URLSearchParams(search).has("past");
   // Per campaign, the selection last observed and whether the player has been shown or dismissed it.
   const [observed, setObserved] = useState<Record<number, ObservedSelection>>({});
 

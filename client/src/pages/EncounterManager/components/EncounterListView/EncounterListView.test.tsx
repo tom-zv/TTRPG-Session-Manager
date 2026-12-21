@@ -43,12 +43,17 @@ const chooseDelete = async (user: ReturnType<typeof userEvent.setup>) => {
 const renderList = (encounterSummaries: DnD5eEncounterSummary[] = [ambush]) => {
   const deleted: string[] = [];
   server.use(
-    http.delete("/api/dnd5e/encounters/:id", ({ params }) => {
+    http.get("/api/dnd5e/encounters/:id/lifecycle", () => json({
+      encounterId: ambush.id, campaignId: campaign.id, name: ambush.name, action: "deleteEncounter", phase: "setup",
+      selected: null, sheets: [], review: "prep",
+    })),
+    http.delete("/api/dnd5e/encounters/:id", async ({ params, request }) => {
+      expect(await request.json()).toEqual({ campaignId: campaign.id, review: "prep" });
       deleted.push(String(params.id));
       return json({ success: true });
     }),
   );
-  const view = renderWithProviders(<List list={listed(encounterSummaries)} />);
+  const view = renderWithProviders(<List list={listed(encounterSummaries)} />, { user: testUser({ isGm: true }) });
   return { deleted, rerender: (next: DnD5eEncounterSummary[]) => view.rerender(<List list={listed(next)} />) };
 };
 
@@ -58,14 +63,14 @@ describe("deleting an encounter", () => {
     const { deleted } = renderList();
 
     await chooseDelete(user);
-    const question = await screen.findByRole("dialog", { name: "Delete encounter?" });
-    expect(question).toHaveTextContent("Delete this encounter? This cannot be undone.");
+    const question = await screen.findByRole("dialog", { name: /Delete encounter · Ambush at the ford/ });
+    expect(await within(question).findByText(/Library entries stay/)).toHaveTextContent(/GM notes/);
     expect(deleted).toEqual([]);
 
-    await user.click(within(question).getByRole("button", { name: "Delete" }));
+    await user.click(within(question).getByRole("button", { name: "Delete encounter" }));
 
     await waitFor(() => expect(deleted).toEqual(["301"]));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   test("Cancel and Escape delete nothing, and focus starts on Cancel", async () => {
@@ -90,7 +95,7 @@ describe("deleting an encounter", () => {
     const { deleted, rerender } = renderList();
 
     await chooseDelete(user);
-    await screen.findByRole("dialog", { name: "Delete encounter?" });
+    await screen.findByRole("dialog", { name: /Delete encounter · Ambush at the ford/ });
 
     rerender([]);
 

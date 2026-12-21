@@ -1,0 +1,49 @@
+import fc from "fast-check";
+import { expect, test, vi } from "vitest";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { stepsArbitrary } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
+import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import { play } from "../propertyHarness.testSupport.js";
+import { boardAt } from "./boardAt.js";
+
+vi.mock("src/api/campaigns/campaignModel.js", async original => ({
+  ...await original<object>(), getEncounterPartyIds: async () => [],
+}));
+vi.mock("./commitReversal.js", async () => ({
+  prepareReversal: (await import("../propertyHarness.testSupport.js")).prepareReversalDouble,
+}));
+
+/** What credit is read from: who stood there, as whom, on which side and in which group. */
+function identities(members: ReturnType<typeof rosterState>["entityStates"], groups: ReturnType<typeof rosterState>["roster"]["groups"]) {
+  return {
+    members: members.map(({ instanceId, templateId, displayName, affiliation, affiliationSource }) =>
+      ({ instanceId, templateId, displayName, affiliation, affiliationSource }))
+      .sort((a, b) => a.instanceId - b.instanceId),
+    groups: [...groups].sort((a, b) => a.id - b.id),
+  };
+}
+
+test("The board of any earlier operation reads back as it was, through later changes, Undo, Redo and rewinds", async () => {
+  let reversals = 0;
+  let regrouped = 0;
+  await fc.assert(fc.asyncProperty(stepsArbitrary(16), async steps => {
+    const { start, accepted, records } = await play(steps, { corrections: true });
+    const live = (state: DnD5eEncounterState) => {
+      const board = rosterState(state);
+      return identities(board.entityStates, board.roster.groups);
+    };
+    const last = accepted.at(-1)?.after ?? start;
+    reversals += records.filter(record => record.reversal).length;
+    let before = start;
+    for (const { operation, after } of accepted) {
+      const then = boardAt(last, records, operation.version)!;
+      expect(identities([...then.before.members], [...then.before.groups])).toEqual(live(before));
+      expect(identities([...then.after.members], [...then.after.groups])).toEqual(live(after));
+      if (JSON.stringify(live(after)) !== JSON.stringify(live(last))) regrouped++;
+      before = after;
+    }
+  }), { seed: 20261221, numRuns: 120 });
+  // Otherwise the current board would have been the answer every time.
+  expect(reversals).toBeGreaterThan(50);
+  expect(regrouped).toBeGreaterThan(100);
+});

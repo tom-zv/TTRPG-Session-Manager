@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import type { CampaignDTO, CurrentEncounterDTO, PastEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
@@ -71,7 +71,7 @@ const fight = (id: number, overrides: Partial<DnD5eEncounterState> = {}): DnD5eE
 });
 
 let current: Record<number, CurrentEncounterDTO | null>;
-let history: Record<number, CurrentEncounterDTO[]>;
+let history: Record<number, PastEncounterDTO[]>;
 let currentRequests: number[];
 let states: Record<number, DnD5eEncounterState>;
 
@@ -137,6 +137,28 @@ const damage = (encounterId: number, version: number, targetId: number, amount: 
   appliedEvents: [{ type: "damage", values: { targetId, amount } }],
 });
 
+const fightRun = "00000000-0000-4000-8000-000000000001";
+/** The server's answers for one hit: only the player's own character shows its defenses. */
+const previews = (own: number[] = [0]) => [
+  http.get("/api/dnd5e/encounters/:id/history", ({ params }) => {
+    const { id, version, phase } = states[Number(params.id)];
+    return json({ encounterId: id, version, phase, runId: fightRun, entries: [], nextCursor: null });
+  }),
+  http.get("/api/dnd5e/encounters/:id/damage-preview", ({ params, request }) => {
+    const query = new URL(request.url).searchParams;
+    const source = query.get("sourceId");
+    const member = (instanceId: number) => ({ instanceId, templateId: 100 + instanceId });
+    return json({
+      encounterId: Number(params.id), version: states[Number(params.id)].version, runId: fightRun,
+      source: source === "none" ? null : member(Number(source)),
+      recipients: query.get("targetIds")!.split(",").map(Number).map(targetId => ({
+        recipient: member(targetId),
+        facts: own.includes(targetId) ? { targetId, status: "known", defenses: [] } : { targetId, status: "settled" },
+      })),
+    });
+  }),
+];
+
 describe("player board", () => {
   test("campaign statistics stay read-only and refresh while open when the current fight ends or resets", async () => {
     const user = userEvent.setup();
@@ -146,7 +168,7 @@ describe("player board", () => {
       if (new URL(request.url).searchParams.has("includeRunning")) return apiError(403, "Only GMs can include running fights");
       return json({
         campaignId: ashes.id, campaignName: ashes.name, encountersCompleted: timeline.length,
-        totalRounds: timeline.length, includesRunning: false, partyStats: [],
+        totalRounds: timeline.length, includesRunning: false, partyStats: [], combatants: [],
         enemySummary: { totalDamageDealt: 0, totalDamageTaken: 5, totalKilled: 0, topThreats: [] },
         encounterTimeline: timeline,
         attribution: { totalDamageEvents: 1, attributedDamageEvents: 1, environmentDamageEvents: 0, unattributedDamageEvents: 0, coveragePercent: 100 },
@@ -155,6 +177,7 @@ describe("player board", () => {
 
     renderShell(`/encounter-manager/${ashes.id}`);
     await screen.findByRole("heading", { name: ambush.name });
+    await user.click(screen.getByRole("button", { name: "Past fights" }));
     await user.click(screen.getByRole("button", { name: "Campaign Stats" }));
     const stats = within(screen.getByRole("dialog", { name: /Campaign Statistics/ }));
     expect(await stats.findByText("No completed encounters yet")).toBeInTheDocument();
@@ -162,6 +185,7 @@ describe("player board", () => {
 
     timeline = [{
       encounterId: ambush.id, encounterName: ambush.name, totalRounds: 1,
+      runId: null, endedAt: null, phase: "ended", combatants: [],
       partyDamageDealt: 5, partyDamageTaken: 0, partyDowns: 0, createdAt: ambush.createdAt,
     }];
     const operation = (version: number, type: "endCombat" | "resetEncounter") =>
@@ -169,8 +193,8 @@ describe("player board", () => {
         ...damage(ambush.id, version, 0, 0), appliedEvents: [{ type, values: {} }],
       }));
     operation(5, "endCombat");
-    expect(await stats.findByRole("rowheader", { name: ambush.name })).toBeInTheDocument();
-    expect(stats.queryByRole("link", { name: ambush.name })).not.toBeInTheDocument();
+    await user.click(await stats.findByRole("button", { name: "Fights" }));
+    expect(await stats.findByRole("link", { name: ambush.name })).toHaveAttribute("href", expect.stringContaining("?run="));
 
     timeline = [];
     operation(6, "resetEncounter");
@@ -198,10 +222,12 @@ describe("player board", () => {
     for (const name of [/Next Turn/i, /reset/i, /Add Entity/i, /Exit Encounter/i, /Start combat/i, /End combat/i, /More actions/i]) {
       expect(encounterPage().queryByRole("button", { name })).not.toBeInTheDocument();
     }
-    for (const name of ["Bram", "Captain Vex"]) {
-      expect(within(row(name)).getByRole("button", { name: `Deal damage to ${name}` })).toBeEnabled();
-      expect(within(row(name)).getByRole("button", { name: `Heal ${name}` })).toBeEnabled();
-    }
+    // No row repeats an HP control. A chosen combatant's pane offers the actions instead.
+    expect(encounterPage().queryByLabelText("HP amount")).not.toBeInTheDocument();
+    expect(encounterPage().queryByRole("button", { name: /Deal damage|^Heal / })).not.toBeInTheDocument();
+    await userEvent.setup().click(row("Captain Vex"));
+    const actions = within(await encounterPage().findByRole("group", { name: "Actions for Captain Vex" }));
+    for (const name of ["Damage", "Heal", "Effect"]) expect(actions.getByRole("button", { name })).toBeEnabled();
 
     // An ordinary combat update arrives on the board's stream and navigates nowhere.
     act(() => fakeSocket("/encounter").serverEmit("encounter:operation", damage(ambush.id, 5, 0, 3)));
@@ -427,72 +453,101 @@ describe("player actions and history", () => {
     expect(requests()).toHaveLength(1);
   });
 
-  test("a player damages another visible target; with concealed HP the amount is confirmed and the HP stays concealed", async () => {
+  test("1569 · a held amount survives looking at the picker, but never follows into a recap or another campaign", async () => {
+    installMatchMedia(1440);
     const user = userEvent.setup();
+    const past = { ...bridge, runId: fightRun, endedAt: null };
+    history[ashes.id] = [past];
+    states[bridge.id].phase = "ended";
+    server.use(...previews());
+    await openBoard();
+    await user.click(row("Captain Vex"));
+    await user.click(await encounterPage().findByRole("button", { name: "Damage" }));
+    await user.keyboard("12");
+    const toggle = () => user.click(encounterPage().getByRole("button", { name: "Past fights" }));
+    await toggle();
+    await toggle();
+    expect(encounterPage().getByLabelText("Amount agreed at the table")).toHaveValue("12");
+    await toggle();
+    await user.click(await encounterPage().findByRole("link", { name: /Bridge of bones/ }));
+    await screen.findByText(/This is a past fight/);
+    expect(screen.queryByLabelText("Amount agreed at the table")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Alerts" })).toBeNull();
+    await user.click(navBar().getByRole("button", { name: /^Campaign\b/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: /^Brine/ }));
+    await screen.findByText(/Waiting for the GM/);
+    expect(screen.queryByText(/This is a past fight/)).toBeNull();
+    expect(requests()).toEqual([]);
+  });
+
+  test("a player damages a concealed target by the amount agreed at the table, and only that amount is confirmed", async () => {
+    installMatchMedia(1440);
+    const user = userEvent.setup();
+    server.use(...previews());
     fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
     await openBoard();
 
-    const vex = within(row("Captain Vex"));
-    // Typed in Chrome; under jsdom's zero-size layout the panel separator takes the pointer focus.
-    fireEvent.change(vex.getByLabelText("HP amount"), { target: { value: "12" } });
-    await user.click(vex.getByRole("button", { name: "Deal damage to Captain Vex" }));
+    await user.click(row("Captain Vex"));
+    await user.click(await encounterPage().findByRole("button", { name: "Damage" }));
+    const amount = await encounterPage().findByLabelText("Amount agreed at the table");
+    await user.keyboard("12");
+    expect(amount).toHaveValue("12");
+    // Taking a hit on a character the player runs starts uncredited. The player can leave it so.
+    expect(encounterPage().getByRole("button", { name: "Add source" })).toBeVisible();
+    await user.click(encounterPage().getByRole("button", { name: "Apply" }));
     expect(requests().at(-1)).toEqual(expect.objectContaining({
       encounterId: ambush.id,
-      requestedEvents: [{ type: "damage", values: { targetId: 1, amount: 12, source: { kind: "combatant", instanceId: 0 } } }],
+      requestedEvents: [{ type: "reviewDamage", values: {
+        encounterId: ambush.id, runId: fightRun, source: null, actionSource: { kind: "unknown" }, mode: "settled",
+        recipients: [{ recipient: { instanceId: 1, templateId: 101 }, facts: { targetId: 1, status: "settled" }, share: "full", settledAmount: 12 }],
+      } }],
     }));
-    expect(await vex.findByText("Dealt 12 damage to Captain Vex.")).toBeInTheDocument();
+    expect(await encounterPage().findByText("Sent 12 damage to Captain Vex.")).toBeInTheDocument();
 
     // The resulting operation changes the status at most; no number of the NPC is drawn.
     act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
-      ...damage(ambush.id, 5, 1, 12), appliedEvents: [{ type: "damage", values: { targetId: 1, source: { kind: "combatant", instanceId: 0 }, amount: 12 } }],
+      ...damage(ambush.id, 5, 1, 12), appliedEvents: [{ type: "damage", values: { targetId: 1, source: { kind: "unknown" }, amount: 12 } }],
     }));
     await waitFor(() => expect(within(row("Captain Vex")).getByText("Bloodied")).toBeInTheDocument());
     for (const hidden of ["19", "31", "40"]) expect(within(row("Captain Vex")).queryByText(hidden)).not.toBeInTheDocument();
 
-    // Exact HP needs no confirmation: the row shows the new numbers.
-    await user.click(within(row("Bram")).getByRole("button", { name: "Heal Bram" }));
-    expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "heal", values: { targetId: 0, amount: 5, source: { kind: "combatant", instanceId: 0 } } }]);
-    expect(within(row("Bram")).queryByRole("status")).not.toBeInTheDocument();
+    // Exact HP shows the new numbers in the row and in a quiet result before and after.
+    await user.click(row("Bram"));
+    await user.click(await encounterPage().findByRole("button", { name: "Heal" }));
+    await user.keyboard("5");
+    expect(encounterPage().getByText("Bram · 33 → 38 HP")).toBeVisible();
+    await user.click(encounterPage().getByRole("button", { name: "Apply" }));
+    expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "heal", values: { targetId: 0, amount: 5, source: { kind: "unknown" } } }]);
   });
 
-  test("a rejected damage is reported and confirms nothing", async () => {
+  test("a rejected damage is reported, keeps the amount for a deliberate retry and confirms nothing", async () => {
+    installMatchMedia(1440);
     const user = userEvent.setup();
-    fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: false, error: "This encounter is no longer the campaign's current encounter" }));
+    server.use(...previews());
+    fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: false, error: "The board changed" }));
     await openBoard();
 
-    await user.click(within(row("Captain Vex")).getByRole("button", { name: "Deal damage to Captain Vex" }));
-    expect(await encounterPage().findByText(/Action failed: This encounter is no longer/)).toBeInTheDocument();
-    expect(within(row("Captain Vex")).queryByText(/Dealt/)).not.toBeInTheDocument();
+    await user.click(row("Captain Vex"));
+    await user.click(await encounterPage().findByRole("button", { name: "Damage" }));
+    await encounterPage().findByLabelText("Amount agreed at the table");
+    await user.keyboard("5");
+    await user.click(encounterPage().getByRole("button", { name: "Apply" }));
+    expect(await encounterPage().findByText(/Action failed: The board changed/)).toBeInTheDocument();
+    expect(encounterPage().getByLabelText("Amount agreed at the table")).toHaveValue("5");
+    expect(encounterPage().getByRole("button", { name: "Apply" })).toBeDisabled();
+    expect(encounterPage().queryByText(/^Sent/)).not.toBeInTheDocument();
+    expect(requests()).toHaveLength(1);
   });
 
-  test("a player with several combatants can select one of them and auto-source returns on the next turn", async () => {
+  const withTemp = (tempHp: number) => states[ambush.id] = fight(ambush.id, {
+    entityStates: fight(ambush.id).entityStates.map(candidate => candidate.instanceId === 0 ? { ...candidate, tempHp } : candidate),
+  });
+  const applied = (event: { type: string; values: Record<string, unknown> }, version: number) =>
+    act(() => fakeSocket("/encounter").serverEmit("encounter:operation", { ...damage(ambush.id, version, 0, 0), appliedEvents: [event] }));
+
+  test("a player corrects their own current HP through a reviewed editor, within the maximum, and a teammate gets none", async () => {
+    installMatchMedia(1440);
     const user = userEvent.setup();
-    fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
-    states[ambush.id] = fight(ambush.id, { currentTurn: 1 });
-    await openBoard();
-
-    await user.click(encounterPage().getByRole("button", { name: "Acting as: Captain Vex (Turn)" }));
-    const choices = within(screen.getByRole("dialog", { name: "Choose acting combatant" }));
-    expect(choices.queryByRole("button", { name: /Environment|Unattributed|Lurker/ })).not.toBeInTheDocument();
-    await user.click(choices.getByRole("button", { name: "Bram" }));
-    await user.click(within(row("Captain Vex")).getByRole("button", { name: "Heal Captain Vex" }));
-    expect(requests().at(-1)?.requestedEvents).toEqual([
-      { type: "heal", values: { targetId: 1, amount: 5, source: { kind: "combatant", instanceId: 0 } } },
-    ]);
-
-    act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
-      ...damage(ambush.id, 5, 1, 0), appliedEvents: [{ type: "nextTurn", values: {} }],
-    }));
-    expect(await encounterPage().findByRole("button", { name: "Acting as: Bram" })).toBeInTheDocument();
-    await user.click(within(row("Captain Vex")).getByRole("button", { name: "Heal Captain Vex" }));
-    expect(requests().at(-1)?.requestedEvents[0]?.values.source).toEqual({ kind: "combatant", instanceId: 0 });
-    act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
-      ...damage(ambush.id, 6, 1, 0), appliedEvents: [{ type: "nextTurn", values: {} }],
-    }));
-    expect(await encounterPage().findByRole("button", { name: "Acting as: Bram (Turn)" })).toBeInTheDocument();
-  });
-
-  test("a player sets their own character's current HP and initiative and nobody else's", async () => {
     fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
     templates.push(template(103, "Cora", "pc", [7]));
     try {
@@ -501,83 +556,202 @@ describe("player actions and history", () => {
         initiativeOrder: [0, 1, 2, 3],
       });
       await openBoard();
-
-      // Bram's initiative (20) and current HP (33) are editable; Cora's are plain text.
-      fireEvent.keyDown(within(row("Bram")).getByRole("button", { name: "Current HP: 33" }), { key: "Enter" });
-      const input = await within(row("Bram")).findByRole("textbox", { name: "Current HP" });
+      // The row shows the value. Correcting it goes through the editor, never an inline blur.
+      expect(within(row("Bram")).queryByRole("button", { name: "Current HP: 33" })).not.toBeInTheDocument();
+      await user.click(row("Bram"));
+      await user.click(await encounterPage().findByRole("button", { name: "Set HP" }));
+      const input = await screen.findByRole("textbox", { name: "Current HP" });
+      expect(input).toHaveValue("33");
+      const apply = screen.getByRole("button", { name: "Apply" });
+      expect(apply).toBeDisabled();
       fireEvent.change(input, { target: { value: "50" } });
-      fireEvent.keyDown(input, { key: "Enter" });
-      const hpChange = { type: "setCurrentHp", values: { targetId: 0, hp: 40 } } as const;
-      expect(requests().at(-1)?.requestedEvents).toEqual([hpChange]);
-      act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
-        ...damage(ambush.id, 5, 0, 0), appliedEvents: [hpChange],
-      }));
-      await waitFor(() => expect(within(row("Bram")).getAllByText("40")).toHaveLength(2));
+      expect(screen.getByRole("alert")).toHaveTextContent("At most 40 HP.");
+      expect(apply).toBeDisabled();
+      fireEvent.change(input, { target: { value: "20" } });
+      await user.click(apply);
+      const hpChange = { type: "setCurrentHp", values: { targetId: 0, hp: 20 } } as const;
+      expect(requests().map(request => request.requestedEvents)).toEqual([[hpChange]]);
+      expect(requests()[0]).toMatchObject({ baseVersion: 4 });
+      applied(hpChange, 5);
+      await waitFor(() => expect(within(row("Bram")).getAllByText("20")).toHaveLength(2));
+      expect(screen.getByText("Bram 33 → 20 HP")).toBeInTheDocument();
+      // Initiative still edits in the row.
       fireEvent.keyDown(within(row("Bram")).getByRole("button", { name: "20" }), { key: "Enter" });
       const initiative = await within(within(row("Bram")).getByLabelText("Initiative value")).findByRole("textbox");
       fireEvent.change(initiative, { target: { value: "18" } });
       fireEvent.keyDown(initiative, { key: "Enter" });
       expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "setInitiative", values: { targetId: 0, initiative: 18 } }]);
-      expect(within(row("Cora")).queryByRole("button", { name: "Current HP: 30" })).not.toBeInTheDocument();
+      // A visible teammate can be damaged or healed. Nothing of theirs can be corrected, marked or edited.
       expect(within(row("Cora")).queryByRole("button", { name: "20" })).not.toBeInTheDocument();
       expect(within(row("Cora")).getByText("20")).toBeInTheDocument();
-      expect(within(row("Cora")).getAllByText("30")).toHaveLength(2);
-      // Cora can still be damaged and healed: she is a visible target.
-      expect(within(row("Cora")).getByRole("button", { name: "Deal damage to Cora" })).toBeEnabled();
+      await user.click(row("Cora"));
+      expect(await encounterPage().findByRole("button", { name: "Damage" })).toBeEnabled();
+      expect(encounterPage().queryByRole("button", { name: "Set HP" })).not.toBeInTheDocument();
+      expect(within(row("Cora")).queryByRole("button", { name: /^Reaction/ })).not.toBeInTheDocument();
+      expect(encounterPage().queryByRole("button", { name: /^Reaction (ready|used) ·/ })).not.toBeInTheDocument();
     } finally {
       templates.pop();
     }
   });
 
-  test.each(["Enter", "Tab"])("a refused player temp edit via %s waits for explicit retry", async (key) => {
-    const user = userEvent.setup();
-    const socket = fakeSocket("/encounter");
-    await openBoard();
-    const bram = within(row("Bram"));
-    await user.click(bram.getByRole("button", { name: "Temporary HP: 0" }));
-    const field = () => bram.getByRole("textbox", { name: "Temporary HP" });
-    await user.keyboard("9/2");
-    await user.keyboard(`{${key}}`);
-    const event = { type: "setTempHp", values: { targetId: 0, tempHp: 4, source: { kind: "combatant", instanceId: 0 } } } as const;
-    expect(requests().map(request => request.requestedEvents)).toEqual([[event]]);
-    expect(field()).toHaveValue("9/2");
-    field().focus();
-    await user.keyboard("{Enter}{Tab}");
-    expect(requests()).toHaveLength(1);
-
-    await act(async () => socket.ack("encounter:request", { success: false, error: "Refused" }));
-    expect(field()).toHaveValue("9/2");
-    field().focus();
-    await user.tab();
-    expect(requests()).toHaveLength(1);
-    field().focus();
-    expect(field()).toHaveFocus();
-    await user.keyboard("{Enter}");
-    expect(requests().map(request => request.requestedEvents)).toEqual([[event], [event]]);
-    await act(async () => socket.ack("encounter:request", { success: true }));
-    expect(bram.getByRole("button", { name: "Temporary HP: 0" })).toBeVisible();
-    act(() => socket.serverEmit("encounter:operation", {
-      ...damage(ambush.id, 5, 0, 0), appliedEvents: [event],
-    }));
-    expect(await bram.findByRole("button", { name: "Temporary HP: 4" })).toBeVisible();
-  });
-
-  test("the player clicks Temporary HP to set it from zero and clear it on their own PC", async () => {
+  test("reaching zero asks once, and a changed amount asks again", async () => {
+    installMatchMedia(1440);
     const user = userEvent.setup();
     fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
     await openBoard();
-    for (const [previous, value, version] of [[0, 7, 5], [7, 0, 6]] as const) {
-      await user.click(within(row("Bram")).getByRole("button", { name: `Temporary HP: ${previous}` }));
-      const input = within(row("Bram")).getByRole("textbox", { name: "Temporary HP" });
-      fireEvent.change(input, { target: { value: String(value) } });
-      await user.keyboard("{Enter}");
-      const event = { type: "setTempHp", values: { targetId: 0, tempHp: value, source: { kind: "combatant", instanceId: 0 } } } as const;
-      expect(requests().at(-1)?.requestedEvents).toEqual([event]);
-      act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
-        ...damage(ambush.id, version, 0, 0), appliedEvents: [event],
-      }));
-      expect(await within(row("Bram")).findByRole("button", { name: `Temporary HP: ${value}` })).toBeInTheDocument();
-    }
+    await user.click(row("Bram"));
+    await user.click(await encounterPage().findByRole("button", { name: "Set HP" }));
+    const input = await screen.findByRole("textbox", { name: "Current HP" });
+    fireEvent.change(input, { target: { value: "0" } });
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    expect(requests()).toHaveLength(0);
+    expect(screen.getByRole("alert")).toHaveTextContent("drops Bram to 0 HP");
+    fireEvent.change(input, { target: { value: "1" } });
+    fireEvent.change(input, { target: { value: "0" } });
+    expect(screen.getByRole("button", { name: "Review" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await user.click(screen.getByRole("button", { name: "Set to 0 HP" }));
+    expect(requests().map(request => request.requestedEvents)).toEqual([[{ type: "setCurrentHp", values: { targetId: 0, hp: 0 } }]]);
+  });
+
+  test.each(["Enter", "Tab"])("a refused player temp edit via %s waits for explicit retry", async (key) => {
+    installMatchMedia(1440);
+    const user = userEvent.setup();
+    const socket = fakeSocket("/encounter");
+    await openBoard();
+    await user.click(row("Bram"));
+    await user.click(await encounterPage().findByRole("button", { name: "Heal" }));
+    await user.click(await screen.findByRole("button", { name: "Temporary HP instead" }));
+    const field = () => screen.getByRole("textbox", { name: "Temporary HP" });
+    fireEvent.change(field(), { target: { value: "9/2" } });
+    // Tab and blur send nothing. Enter is the same explicit Apply as the button.
+    field().focus();
+    await user.keyboard(`{${key}}`);
+    expect(requests()).toHaveLength(key === "Enter" ? 1 : 0);
+    if (key === "Tab") await user.click(screen.getByRole("button", { name: "Apply" }));
+    const event = { type: "setTempHp", values: { targetId: 0, tempHp: 4, source: { kind: "unknown" } } } as const;
+    expect(requests().map(request => request.requestedEvents)).toEqual([[event]]);
+    expect(requests()[0]).toMatchObject({ baseVersion: 4 });
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await act(async () => socket.ack("encounter:request", { success: false, error: "Refused" }));
+    expect(field()).toHaveValue("9/2");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Use current board" }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(requests().map(request => request.requestedEvents)).toEqual([[event], [event]]);
+    await act(async () => socket.ack("encounter:request", { success: true }));
+    applied(event, 5);
+    expect(await within(row("Bram")).findByRole("button", { name: "Temporary HP: 4. Edit" })).toBeVisible();
+    expect(screen.getByText("Bram temporary HP 0 → 4")).toBeInTheDocument();
+  });
+
+  const entries = {
+    row: async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(within(row("Bram")).getByRole("button", { name: "Temporary HP: 8. Edit" }));
+    },
+    heal: async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(row("Bram"));
+      await user.click(await encounterPage().findByRole("button", { name: "Heal" }));
+      await user.click(await screen.findByRole("button", { name: "Temporary HP instead" }));
+    },
+  };
+  const setEvent = (tempHp: number) => ({ type: "setTempHp", values: { targetId: 0, tempHp, source: { kind: "unknown" } } }) as const;
+
+  test.each(["row", "heal"] as const)("temporary HP from the %s entry keeps the higher balance, so a lower number needs a deliberate replacement", async (entry) => {
+    installMatchMedia(1440);
+    const user = userEvent.setup();
+    fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
+    withTemp(8);
+    await openBoard();
+    await entries[entry](user);
+    const input = await screen.findByRole("textbox", { name: "Temporary HP" });
+    // Opening, and the default mode, send nothing.
+    expect(requests()).toHaveLength(0);
+    expect(screen.getByRole("radio", { name: "Keep the higher" })).toBeChecked();
+    fireEvent.change(input, { target: { value: "4" } });
+    expect(screen.getByText(/Keeps 8 temporary HP/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await user.keyboard("{Enter}");
+    expect(requests()).toHaveLength(0);
+    // Deliberate replacement sends the lower balance, once.
+    await user.click(screen.getByRole("radio", { name: "Replace the balance" }));
+    expect(screen.getByText(/Temporary HP 8 → 4/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(requests().map(request => request.requestedEvents)).toEqual([[setEvent(4)]]);
+  });
+
+  test.each(["row", "heal"] as const)("temporary HP from the %s entry: zero clears without choosing replacement", async (entry) => {
+    installMatchMedia(1440);
+    const user = userEvent.setup();
+    fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
+    withTemp(8);
+    await openBoard();
+    await entries[entry](user);
+    const input = await screen.findByRole("textbox", { name: "Temporary HP" });
+    expect(screen.getByRole("radio", { name: "Keep the higher" })).toBeChecked();
+    fireEvent.change(input, { target: { value: "0" } });
+    expect(screen.getByText(/Temporary HP 8 → cleared/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(requests().map(request => request.requestedEvents)).toEqual([[setEvent(0)]]);
+    applied(setEvent(0), 5);
+    await waitFor(() => expect(within(row("Bram")).queryByRole("button", { name: /Temporary HP/ })).not.toBeInTheDocument());
+  });
+
+  test.each(["row", "heal"] as const)("temporary HP from the %s entry still raises a lower balance with one Apply", async (entry) => {
+    installMatchMedia(1440);
+    const user = userEvent.setup();
+    fakeSocket("/encounter").autoAck("encounter:request", () => ({ success: true }));
+    withTemp(8);
+    await openBoard();
+    await entries[entry](user);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Temporary HP" }), { target: { value: "12" } });
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(requests().map(request => request.requestedEvents)).toEqual([[setEvent(12)]]);
+  });
+
+  test("temporary HP from Heal keeps a higher balance and an equal gain sends nothing", async () => {
+    installMatchMedia(1440);
+    const user = userEvent.setup();
+    withTemp(8);
+    await openBoard();
+    await user.click(row("Bram"));
+    await user.click(await encounterPage().findByRole("button", { name: "Heal" }));
+    await user.click(await screen.findByRole("button", { name: "Temporary HP instead" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Temporary HP" }), { target: { value: "5" } });
+    expect(screen.getByText(/Keeps 8 temporary HP/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Temporary HP" }), { target: { value: "12" } });
+    expect(screen.getByText(/Temporary HP 8 → 12/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Healing instead" }));
+    expect(screen.getByRole("form", { name: "Heal" })).toBeInTheDocument();
+    expect(requests()).toHaveLength(0);
+  });
+
+  test("a mark on the reaction is one tap, sends only the mark, and a teammate or an observer cannot make one", async () => {
+    installMatchMedia(1440);
+    const user = userEvent.setup();
+    const socket = fakeSocket("/encounter");
+    await openBoard();
+    const mark = () => within(row("Bram")).getByRole("button", { name: /^Reaction (ready|spent)/ });
+    expect(mark()).toHaveAttribute("aria-pressed", "false");
+    await user.click(mark());
+    const used = { type: "setReactionUsed", values: { targetId: 0, used: true } } as const;
+    expect(requests().map(request => request.requestedEvents)).toEqual([[used]]);
+    // Held until the server answers, so a second tap cannot send a second mark.
+    expect(mark()).toBeDisabled();
+    await user.click(mark());
+    expect(requests()).toHaveLength(1);
+    await act(async () => socket.ack("encounter:request", { success: true }));
+    applied(used, 5);
+    await waitFor(() => expect(mark()).toHaveAttribute("aria-pressed", "true"));
+    expect(mark()).toHaveAccessibleName("Reaction spent. Mark ready");
+    // The labeled equivalent in the actions says the same and sets the other state.
+    await user.click(row("Bram"));
+    await user.click(await encounterPage().findByRole("button", { name: "Reaction used · Mark ready" }));
+    expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "setReactionUsed", values: { targetId: 0, used: false } }]);
+    await act(async () => socket.ack("encounter:request", { success: true }));
+    // The NPC the player runs also has one. A hidden or teammate row gives no control.
+    expect(within(row("Captain Vex")).queryByRole("button", { name: /^Reaction/ })).toBeInTheDocument();
   });
 
   test.each(["status", "hidden"] as const)("a controlled NPC with %s HP has initiative and amount controls without HP values or death saves", async (monsterHp) => {
@@ -588,12 +762,15 @@ describe("player actions and history", () => {
         : candidate),
     });
     templates[1].settings = { combat: { deathSaves: true } };
+    installMatchMedia(1440);
     try {
       await openBoard();
       const vex = within(row("Captain Vex"));
       expect(vex.getByRole("button", { name: "20" })).toBeEnabled();
-      expect(vex.getByRole("button", { name: "Deal damage to Captain Vex" })).toBeEnabled();
-      expect(vex.getByRole("button", { name: "Heal Captain Vex" })).toBeEnabled();
+      expect(vex.queryByLabelText("HP amount")).not.toBeInTheDocument();
+      await userEvent.setup().click(row("Captain Vex"));
+      expect(await encounterPage().findByRole("button", { name: "Damage" })).toBeEnabled();
+      expect(encounterPage().getByRole("button", { name: "Heal" })).toBeEnabled();
       expect(vex.queryByRole("button", { name: /Temporary HP|^0$|Set successes/ })).not.toBeInTheDocument();
       expect(vex.queryByRole("group", { name: /death save/ })).not.toBeInTheDocument();
       expect(vex.queryByText("40")).not.toBeInTheDocument();
@@ -625,15 +802,16 @@ describe("player actions and history", () => {
     };
     checkGrave();
 
-    history[ashes.id] = [ambush];
+    history[ashes.id] = [{ ...ambush, runId: "fight", endedAt: null }];
     states[ambush.id] = { ...states[ambush.id], phase: "ended" };
     await user.click(encounterPage().getByRole("button", { name: "Past fights" }));
-    await user.click(await encounterPage().findByRole("link", { name: ambush.name }));
+    await user.click(await encounterPage().findByRole("link", { name: new RegExp(ambush.name) }));
     expect(await encounterPage().findByText(/This is a past fight/)).toBeInTheDocument();
     await waitFor(checkGrave);
   });
 
   test("a player whose only controlled combatants are buried or hidden watches until a GM restoration", async () => {
+    installMatchMedia(1440);
     const entities = fight(ambush.id).entityStates;
     templates.push(template(103, "Cora", "pc", [7]));
     try {
@@ -643,12 +821,14 @@ describe("player actions and history", () => {
         initiativeOrder: [2, 3], currentTurn: 1,
       });
       await openBoard();
-      expect(encounterPage().queryByRole("button", { name: /Deal damage|^Heal/ })).not.toBeInTheDocument();
+      await userEvent.setup().click(row("Cora"));
+      expect(encounterPage().queryByRole("button", { name: /^(Damage|Heal)$/ })).not.toBeInTheDocument();
       act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
         ...damage(ambush.id, 5, 0, 0),
         appliedEvents: [{ type: "restoreFromGrave", values: { targetId: 0, hp: 10 } }],
       }));
-      expect(await encounterPage().findByRole("button", { name: "Deal damage to Cora" })).toBeEnabled();
+      await userEvent.setup().click(row("Cora"));
+      expect(await encounterPage().findByRole("button", { name: "Damage" })).toBeEnabled();
     } finally {
       templates.pop();
     }
@@ -658,9 +838,12 @@ describe("player actions and history", () => {
     const own = templates.map((candidate) => candidate.controllerUserIds);
     for (const candidate of templates) candidate.controllerUserIds = [];
     try {
+      installMatchMedia(1440);
       await openBoard();
-      expect(encounterPage().queryByRole("button", { name: /Deal damage|^Heal/ })).not.toBeInTheDocument();
       expect(within(row("Bram")).queryAllByRole("button")).toEqual([]);
+      await userEvent.setup().click(row("Bram"));
+      expect(encounterPage().queryByRole("button", { name: /^(Damage|Heal|Effect)$/ })).not.toBeInTheDocument();
+      expect(encounterPage().getByText("Watching")).toBeVisible();
     } finally {
       templates.forEach((candidate, index) => { candidate.controllerUserIds = own[index]; });
     }
@@ -682,21 +865,25 @@ describe("player actions and history", () => {
   test("the ended board and a past fight are read-only; a start while viewing history offers Open encounter; Encounter returns to the board", async () => {
     const user = userEvent.setup();
     states[ambush.id] = fight(ambush.id, { phase: "ended" });
-    history[ashes.id] = [ambush];
+    history[ashes.id] = [{ ...ambush, runId: "fight", endedAt: null }];
+    installMatchMedia(1440);
     await openBoard();
     expect(encounterPage().getByText(/Combat has ended/)).toBeInTheDocument();
-    expect(encounterPage().queryByRole("button", { name: /Deal damage|^Heal/ })).not.toBeInTheDocument();
+    await user.click(row("Bram"));
+    expect(encounterPage().queryByRole("button", { name: /^(Damage|Heal|Effect)$/ })).not.toBeInTheDocument();
     // After End even the player's own values are fixed.
     expect(within(row("Bram")).queryByRole("button", { name: /^33$|^20$|Temporary HP/ })).not.toBeInTheDocument();
     expect(within(row("Bram")).getByText("20")).toBeInTheDocument();
 
     // History is opened explicitly; a planned encounter is never listed (the server decides).
     await user.click(encounterPage().getByRole("button", { name: "Past fights" }));
-    await user.click(await encounterPage().findByRole("link", { name: "Ambush at the ford" }));
-    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}/${ambush.id}`);
+    await user.click(await encounterPage().findByRole("link", { name: /Ambush at the ford/ }));
+    expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}/${ambush.id}?run=fight`);
     expect(await encounterPage().findByText(/This is a past fight/)).toBeInTheDocument();
-    // Nothing to change: no HP actions and no editable values, not even the player's own.
-    expect(within(row("Bram")).queryByRole("button", { name: /Deal damage|^Heal|^33$|^20$/ })).not.toBeInTheDocument();
+    // Nothing to change: no actions and no editable values, not even the player's own.
+    await user.click(row("Bram"));
+    expect(encounterPage().queryByRole("button", { name: /^(Damage|Heal|Effect)$/ })).not.toBeInTheDocument();
+    expect(within(row("Bram")).queryByRole("button", { name: /^33$|^20$/ })).not.toBeInTheDocument();
     expect(encounterPage().queryByLabelText("HP amount")).not.toBeInTheDocument();
 
     // The GM starts Bridge: the past fight stays on screen and the start is offered.
@@ -711,7 +898,7 @@ describe("player actions and history", () => {
 
     // Back in history, the Encounter tab leads to the current board.
     await user.click(encounterPage().getByRole("button", { name: "Past fights" }));
-    await user.click(await encounterPage().findByRole("link", { name: "Ambush at the ford" }));
+    await user.click(await encounterPage().findByRole("link", { name: /Ambush at the ford/ }));
     expect(await encounterPage().findByText(/This is a past fight/)).toBeInTheDocument();
     await user.click(navBar().getByRole("link", { name: "Encounter" }));
     await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`));
@@ -729,20 +916,20 @@ describe("player actions and history", () => {
     await openBoard();
     const menu = () => encounterPage().getByRole("button", { name: "Past fights" });
     await user.click(menu());
-    expect(await encounterPage().findByRole("link", { name: ambush.name })).toBeInTheDocument();
+    expect(await encounterPage().findByRole("link", { name: new RegExp(ambush.name) })).toBeInTheDocument();
     await user.click(menu());
 
     localStorage.setItem("sessionToken", "other-token");
     await user.click(menu());
     await signal(ashes.id);
-    expect(encounterPage().getByRole("link", { name: ambush.name })).toBeInTheDocument();
+    expect(await encounterPage().findByRole("button", { name: "Retry" })).toBeVisible();
     expect(encounterPage().queryByRole("link", { name: bridge.name })).not.toBeInTheDocument();
     expect(new Set(tokens)).toEqual(new Set(["Bearer player-token"]));
   });
 
   test("a past fight that the GM reopens leaves history; an encounter outside history is refused", async () => {
     states[ambush.id] = fight(ambush.id, { phase: "ended" });
-    history[ashes.id] = [ambush];
+    history[ashes.id] = [{ ...ambush, runId: "fight", endedAt: null }];
     current[ashes.id] = bridge;
     renderShell(`/encounter-manager/${ashes.id}/${ambush.id}`);
     await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
@@ -765,7 +952,7 @@ describe("archive and Drive link", () => {
     current[ashes.id] = ambush;
     renderShell("/encounter-manager");
     expect(await screen.findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
-    expect(await encounterPage().findByRole("button", { name: "Deal damage to Bram" })).toBeInTheDocument();
+    expect(await within(await encounterPage().findByRole("button", { name: /Bram/, pressed: false })).findByText("33")).toBeInTheDocument();
     expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
     expect(navBar().getByRole("link", { name: /Ashes Drive folder/ })).toHaveAttribute("href", driveUrl);
 
@@ -812,4 +999,165 @@ describe("archive and Drive link", () => {
     await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
     expect(navBar().queryByRole("link", { name: /Drive folder/ })).not.toBeInTheDocument();
   });
+});
+
+test("1569 · waiting, same-name fights, retained search and a Start in the picker", async () => {
+  const user = userEvent.setup();
+  const older = { ...bridge, name: ambush.name, runId: "older", endedAt: null };
+  const recent = { ...ambush, runId: "fight", endedAt: "2026-12-12T12:00:00.000Z" };
+  history[ashes.id] = [recent, older];
+  states[ambush.id].phase = "ended";
+  renderShell(`/encounter-manager/${ashes.id}`);
+  expect(await screen.findByRole("link", { name: /Latest/ })).toHaveAttribute("href", expect.stringContaining("?run=fight"));
+  const menu = () => screen.getByRole("button", { name: "Past fights" });
+  await user.click(menu());
+  await user.type(await screen.findByRole("searchbox"), "FORD");
+  expect(await screen.findByRole("link", { name: /#101/ })).toBeVisible();
+  expect(screen.getByRole("link", { name: /#102/ }).querySelector("time")).toBeNull();
+  current[ashes.id] = bridge;
+  history[ashes.id] = [recent];
+  await signal(ashes.id);
+  await user.click(await screen.findByRole("button", { name: "Dismiss" }));
+  await user.click(await screen.findByRole("link", { name: /#101/ }));
+  await screen.findByText(/This is a past fight/);
+  await user.click(menu());
+  expect(screen.getByRole("searchbox")).toHaveValue("FORD");
+  await waitFor(() => expect(screen.getByRole("link", { name: /#101/ })).toHaveFocus());
+});
+
+test("05-R3 · Reset during the first history read cannot restore the retired run", async () => {
+  const socket = fakeSocket("/encounter");
+  socket.serverDisconnect();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let reset = false;
+  let started = false;
+  server.use(http.get("/api/campaigns/:id/encounter-history", async () => {
+    if (reset) return json({ encounters: [] });
+    started = true;
+    await held;
+    return json({ encounters: [{ ...ambush, runId: "old", endedAt: "2026-12-01T00:00:00.000Z" }] });
+  }));
+  renderShell(`/encounter-manager/${ashes.id}?past=1`);
+  await waitFor(() => expect(started).toBe(true));
+  reset = true;
+  await signal(ashes.id);
+  try {
+    expect(await screen.findByText(/No fight in Ashes/)).toBeVisible();
+  } finally {
+    await act(async () => { release(); await held; });
+  }
+  expect(screen.queryByRole("link", { name: /Ambush/ })).toBeNull();
+});
+
+test("1569 · a reused ID retires the open recap without showing the replacement as history", async () => {
+  const original = { ...ambush, runId: "fight", endedAt: null };
+  history[ashes.id] = [original];
+  states[ambush.id].phase = "ended";
+  states[ambush.id].entityStates[0].currentHp = 16;
+  states[bridge.id].entityStates[0].currentHp = 24;
+  current[ashes.id] = bridge;
+  installMatchMedia(1440);
+  renderShell(`/encounter-manager/${ashes.id}/${ambush.id}?run=fight`);
+  await screen.findByText(/This is a past fight/);
+  expect(within(row("Bram")).getByText("16")).toBeVisible();
+  const replacement = { ...original, runId: "new" };
+  history[ashes.id] = [replacement];
+  await signal(ashes.id);
+  await screen.findByText(/not one of Ashes/);
+  expect(screen.queryByText(/This is a past fight/)).toBeNull();
+  await screen.findByRole("heading", { name: bridge.name });
+  await waitFor(() => expect(within(row("Bram")).getByText("24")).toBeVisible());
+  expect(screen.getByRole("link", { name: /Ambush/ })).toHaveAttribute("href", expect.stringContaining("run=new"));
+});
+
+async function openPhoneRecap() {
+  installMatchMedia(360);
+  const user = userEvent.setup();
+  history[ashes.id] = [{ ...ambush, runId: "fight", endedAt: null }];
+  states[ambush.id].phase = "ended";
+  states[ambush.id].entityStates[0].currentHp = 16;
+  renderShell(`/encounter-manager/${ashes.id}/${ambush.id}?run=fight`);
+  await screen.findByText(/This is a past fight/);
+  expect(within(row("Bram")).getByText("16")).toBeVisible();
+
+  return user;
+}
+
+test.each(["watch", "denied Stats", "denied history", "denied Campaign Stats"])("P10-UI1 · %s retires only the inaccessible recap", async source => {
+  const user = await openPhoneRecap();
+  if (source === "denied Campaign Stats") {
+    await user.click(screen.getByRole("button", { name: "Past fights" }));
+    await screen.findByRole("link", { name: /Ambush/ });
+  }
+  server.use(
+    http.get("/api/campaigns", () => json({ campaigns: [brine] })),
+    http.get(`/api/campaigns/${ashes.id}/current-encounter`, () => apiError(404, "Campaign not found")),
+    http.get(`/api/campaigns/${ashes.id}/encounter-history`, () => apiError(404, "Campaign not found")),
+  );
+  if (source === "watch") {
+    await user.click(screen.getByRole("button", { name: "Activity" }));
+    await screen.findByRole("dialog");
+    await signal(ashes.id);
+  } else if (source === "denied history") {
+    await user.click(screen.getByRole("button", { name: "Past fights" }));
+  } else if (source === "denied Campaign Stats") {
+    server.use(http.get(`/api/campaigns/${ashes.id}/stats`, () => apiError(404, "Campaign not found")));
+    await user.click(screen.getByRole("button", { name: "Campaign Stats" }));
+  } else {
+    server.use(http.get(`/api/dnd5e/encounters/${ambush.id}/stats`, () => apiError(404, "Encounter not found")));
+    await user.click(screen.getByRole("button", { name: "Stats & Log" }));
+  }
+
+  await screen.findByRole("link", { name: "Open Brine" });
+  expect(navBar().getByRole("button", { name: "Campaign Brine" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Past fights" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText(/This is a past fight/)).toBeNull();
+  expect(screen.queryByText("16")).toBeNull();
+});
+
+test("P10-UI1 · denied Stats after deletion returns a member to Past fights and the current board", async () => {
+  const user = await openPhoneRecap();
+  history[ashes.id] = [];
+  current[ashes.id] = bridge;
+  server.use(http.get(`/api/dnd5e/encounters/${ambush.id}/stats`, () => apiError(404, "Encounter not found")));
+  await user.click(screen.getByRole("button", { name: "Stats & Log" }));
+  await screen.findByText(/not one of Ashes/);
+  await screen.findByRole("heading", { name: bridge.name });
+  expect(screen.getByRole("searchbox", { name: "Search past fights" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText(/This is a past fight/)).toBeNull();
+  expect(screen.queryByText("16")).toBeNull();
+});
+
+test("P10-B15 · a stale recap link cannot join the same ID's replacement until explicit return", async () => {
+  const user = userEvent.setup();
+  installMatchMedia(1440);
+  const stale = `/encounter-manager/${ashes.id}/${ambush.id}?run=fight`;
+  history[ashes.id] = [{ ...ambush, runId: "fight", endedAt: null }];
+  states[ambush.id].phase = "ended";
+  states[ambush.id].entityStates[0].currentHp = 16;
+  const recap = renderShell(stale);
+  await screen.findByText(/This is a past fight/);
+  expect(within(row("Bram")).getByText("16")).toBeVisible();
+  recap.unmount();
+
+  history[ashes.id] = [];
+  current[ashes.id] = ambush;
+  states[ambush.id] = fight(ambush.id);
+  server.use(...previews());
+  const joins = () => fakeSocket("/encounter").emitsOf("encounter:join").length;
+  const before = joins();
+  renderShell(stale);
+  await screen.findByText(/not one of Ashes/);
+  await screen.findByText(/No fight in Ashes/);
+  expect(await screen.findByRole("link", { name: /Current encounter/ })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Past fights" }));
+  expect(joins()).toBe(before);
+  expect(screen.queryByRole("heading", { name: ambush.name })).toBeNull();
+  await user.click(await screen.findByRole("link", { name: /Current encounter/ }));
+  await screen.findByRole("heading", { name: ambush.name });
+  await waitFor(() => expect(within(row("Bram")).getByText("33")).toBeVisible());
+  expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
 });

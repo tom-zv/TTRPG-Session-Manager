@@ -1,3 +1,4 @@
+import { confirmation } from "../../fixtures/lifecycle.js";
 import type { RowDataPacket } from "mysql2";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Item } from "shared/domain/dnd5e/item.js";
@@ -259,7 +260,7 @@ test.each([
     "the campaign is archived": () => campaignService.archiveCampaign(t.home.id),
     "combat is reset": () => t.act(reset),
     "combat is reset and started again": () => t.act(reset, start),
-    "the encounter is deleted": () => encounterService.deleteEncounter(t.id),
+    "the encounter is deleted": async () => encounterService.deleteEncounter(t.id, await confirmation(t.id, "deleteEncounter")),
   }[change];
   interruptRead(during);
   const response = await t.request(t[who].token);

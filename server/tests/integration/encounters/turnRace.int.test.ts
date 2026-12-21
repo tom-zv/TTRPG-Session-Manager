@@ -1,3 +1,4 @@
+import { reviewed } from "../../fixtures/lifecycle.js";
 import { expect, test } from "vitest";
 import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
@@ -145,7 +146,8 @@ test("A hidden member, a park and a restart each protect the shared turn from ol
   await expect(submit(gm, beforePark)).resolves.toMatchObject({ success: false });
   const parked = await stored();
   await member.send(turnRequest(parked, run, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
-  await gm.send([{ type: "resetEncounter", values: {} }, { type: "startCombat", values: {} }]);
+  await gm.send(await reviewed(gm.state.id, "resetEncounter"));
+  await gm.send({ type: "startCombat", values: {} });
   const restarted = await stored();
   const current = (await history()).runId;
   expect(current).not.toEqual(run);

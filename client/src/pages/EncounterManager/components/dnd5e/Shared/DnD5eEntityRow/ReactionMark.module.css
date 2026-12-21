@@ -1,0 +1,70 @@
+.mark,
+.indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-h-lg, 2.75rem);
+  min-height: var(--control-h-lg, 2.75rem);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+}
+
+.indicator {
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+}
+
+.mark {
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.mark:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.mark:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.glyph {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+/* Filled means a reaction remains. A crossed outline means it is spent. Neither relies on colour alone. */
+.ready {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.spent {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.cross {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+/* Offered after a mark whose reply was lost and whose board could not be read again. */
+.recovery {
+  min-height: var(--control-h-lg, 2.75rem);
+  padding: 0 var(--space-2, 0.5rem);
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-decoration: underline;
+  cursor: pointer;
+}

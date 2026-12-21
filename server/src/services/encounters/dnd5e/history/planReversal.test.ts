@@ -1331,3 +1331,24 @@ test("Only its author may undo or redo a prevented hit, never rewind it, even af
   context.viewer = { ...player, userId: 8 };
   expect(previewReversal(context, "undo", prevented.operationId)).toEqual({ ok: false, reason: "forbidden" });
 });
+
+test("A reaction mark is an ordinary correction: it never blocks an earlier hit, and a turn start that cleared it depends on it", () => {
+  const { context, record, preview, commit } = table();
+  const hit = record(damage(0, 2));
+  const mark = record({ type: "setReactionUsed", values: { targetId: 1, used: true } });
+  expect(mark.writeKeys).toContain("reaction:1");
+  // An unrelated hit can still be taken back with a later mark on the board.
+  commit(preview("undo", hit));
+  expect(context.state.entityStates[0].currentHp).toBe(10);
+  commit(preview("redo", hit));
+  commit(preview("undo", mark));
+  expect(context.state.entityStates[1].reactionUsed).toBe(false);
+  commit(preview("redo", mark));
+  expect(context.state.entityStates[1].reactionUsed).toBe(true);
+  // The turn that starts member 1's turn writes the same flag, so it cannot be taken back around a later mark.
+  const turn = record(next);
+  expect(turn.writeKeys).toContain("reaction:1");
+  expect(context.state.entityStates[1].reactionUsed).toBe(false);
+  const later = record({ type: "setReactionUsed", values: { targetId: 1, used: true } });
+  expect(previewReversal(context, "undo", turn.operationId)).toEqual({ ok: false, reason: "dependency", blockerId: later.operationId });
+});

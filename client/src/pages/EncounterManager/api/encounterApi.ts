@@ -22,7 +22,7 @@ export class EncounterApiError extends Error {
   }
 }
 
-async function encounterError(response: Response, fallback: string): Promise<EncounterApiError> {
+export async function encounterError(response: Response, fallback: string): Promise<EncounterApiError> {
   return new EncounterApiError((await readFailure(response, fallback)).message, response.status);
 }
 
@@ -90,12 +90,13 @@ class EncounterApi {
    */
   static async deleteEncounter<T extends SystemType>(
     system: T,
-    id: number
+    id: number, campaignId: number, review: string,
   ): Promise<boolean> {
     const data = await requestJson<{ success: boolean }>(
       `/api/${system}/encounters/${id}`,
       "Failed to delete encounter",
-      { method: "DELETE" },
+      { method: "DELETE", body: JSON.stringify({ campaignId, review }) },
+      encounterError,
     );
     return data.success;
   }

@@ -5,6 +5,9 @@ import { projectBoard } from "../../combat/applicationEvents.js";
 import { effectClock } from "../../combat/timing.js";
 
 export const statHandlers = {
+  setReactionUsed(_state, entity, event): void {
+    entity.reactionUsed = event.values.used;
+  },
   setConditions(state, entity, event): void {
     const board = rosterState(state);
     const effects = state.effects ?? normalizeEffects(board);

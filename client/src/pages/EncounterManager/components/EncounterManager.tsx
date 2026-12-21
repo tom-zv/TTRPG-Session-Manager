@@ -21,7 +21,7 @@ import { ENCOUNTER_KEYS } from "../api/dnd5e/encounters/query/keys.js";
 import { PREP_KEYS } from "../api/dnd5e/encounters/prepApi.js";
 import { useDnD5eEncounterDetails, useDnD5eEncounterState } from "../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { usePendingCreation } from "../api/dnd5e/encounters/query/usePendingCreation.js";
-import { useEncounterListState } from "../api/dnd5e/encounters/query/useEncounterListState.js";
+import { type PlayerSelectionState, useEncounterListState } from "../api/dnd5e/encounters/query/useEncounterListState.js";
 import { LiveEncounter } from "./dnd5e/LiveEncounter/LiveEncounterView.js";
 import { EncounterApiError } from "../api/encounterApi.js";
 
@@ -187,6 +187,7 @@ const CampaignPrep: React.FC<{
           setArrival(undefined);
           remember(null);
         } : undefined}
+        selection={list.selection}
         summary={encounters?.find(row => row.id === encounterId && row.campaignId === campaign.id)}
         encounterId={encounterId}
         system={system}
@@ -223,12 +224,13 @@ const OpenEncounter: React.FC<{
   campaign: CampaignDTO;
   includeParty: boolean;
   onJoined?: () => void;
+  selection: PlayerSelectionState;
   summary?: AnySystemEncounterSummary;
   encounterId: number;
   system: SystemType;
   isGm: boolean;
   onExit: () => void;
-}> = ({ campaign, summary, encounterId, system, isGm, onExit, onJoined, includeParty }) => {
+}> = ({ campaign, selection, summary, encounterId, system, isGm, onExit, onJoined, includeParty }) => {
   const details = useDnD5eEncounterDetails(campaign.id, encounterId);
   // The list can predate the direct read. Follow later metadata edits, keeping the last name
   // when deletion removes the row. This state lasts only for the validated visit.
@@ -266,6 +268,7 @@ const OpenEncounter: React.FC<{
       <RefreshOnCopyChange campaignId={campaign.id} encounterId={encounterId} />
       <LiveEncounter
         system={system}
+        selection={selection}
         gmDetails={metadata.latest ?? details.data}
         campaignId={campaign.id}
         encounterId={encounterId}

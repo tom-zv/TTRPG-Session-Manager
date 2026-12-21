@@ -68,12 +68,13 @@ export const globalHandler = {
     },
 
     /** Setup to running: round 1 begins with whoever is first in initiative. */
-    startCombat(state) {
+    startCombat(state, event) {
       if (state.phase !== "setup") return;
       const board = rosterState(state);
       Object.assign(state, normalizeTurns({
         ...board, phase: "running", currentRound: 1, currentTurn: 0,
-        initiativeOrder: sortedInitiativeOrder(board), turnGeneration: board.turnGeneration + 1,
+        roster: event.values.blanksLast ? { ...board.roster, blanksLast: true } : board.roster,
+        initiativeOrder: sortedInitiativeOrder(board, event.values.blanksLast), turnGeneration: board.turnGeneration + 1,
       }));
     },
 
@@ -116,7 +117,7 @@ export const globalHandler = {
       });
       Object.assign(state, normalizeTurns({
         ...board, phase: "setup", currentRound: 0, currentTurn: 0, initiativeOrder: [],
-        roster: { ...board.roster, groups }, entityStates,
+        roster: { ...board.roster, blanksLast: undefined, groups }, entityStates,
       }));
       delete state.secondaryPcIds;
     },

@@ -1,3 +1,6 @@
+import { inSession } from "src/api/campaignsApi.js";
+import { requestJson } from "src/api/request.js";
+import type { LifecycleAction, LifecycleReview } from "shared/domain/encounters/dnd5e/lifecycle.js";
 import { CreatePayload } from "src/pages/EncounterManager/types.js";
 import EncounterApi from "../../encounterApi.js";
 import type { 
@@ -34,11 +37,16 @@ class DnD5eEncounterApi {
     return EncounterApi.createEncounter("dnd5e", campaignId, encounterData);
   }
 
-  /**
-   * Delete an encounter by ID
-   */
-  static async deleteEncounter(id: number): Promise<boolean> {
-    return EncounterApi.deleteEncounter("dnd5e", id);
+  static review(campaignId: number, id: number, action: LifecycleAction, session: string | null, signal: AbortSignal) {
+    return inSession(session, () => requestJson<LifecycleReview>(
+      `/api/dnd5e/encounters/${id}/lifecycle?campaignId=${campaignId}&action=${action}`,
+      "Could not check the encounter. Try again.", { signal, cache: "no-store" },
+    ));
+  }
+
+
+  static async deleteEncounter(id: number, campaignId: number, review: string): Promise<boolean> {
+    return EncounterApi.deleteEncounter("dnd5e", id, campaignId, review);
   }
 
 }

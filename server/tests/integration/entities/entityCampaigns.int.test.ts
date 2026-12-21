@@ -1,3 +1,4 @@
+import { confirmation } from "../../fixtures/lifecycle.js";
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
 import { defaultPlacement, type CompendiumPlacement } from 'shared/domain/compendiumScope.js';
@@ -238,7 +239,7 @@ describe('paths that do not follow the catalog', () => {
     const batch = await asToken(http.post(`${path}/batch`), ann.token).send({ entityIds: [mayor.templateId] }).expect(200);
     expect(batch.body.entities).toMatchObject([{ templateId: mayor.templateId, name: mayor.name }]);
 
-    await asToken(http.delete(`/api/dnd5e/encounters/${encounterId}`), gm.token).expect(200);
+    await asToken(http.delete(`/api/dnd5e/encounters/${encounterId}`), gm.token).send(await confirmation(encounterId, "deleteEncounter")).expect(200);
     await remove(brine.id).expect(200, { success: true });
   });
 

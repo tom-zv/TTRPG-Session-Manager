@@ -14,6 +14,14 @@ export type SettingsProps = {
   actions: Pick<DnD5eEncounterActions, "global">;
   canMutate: boolean;
   unanswered: () => boolean;
+  /** The request never left, for lack of a connection. */
+  unsent?: () => boolean;
+  /** Server states read this visit. After a send without an answer, Apply waits for a later one. */
+  syncs?: number;
+  /** Read the board again, which shows whether the change applied. */
+  recheck?: () => Promise<void> | void;
+  /** The last read of the board did not finish. */
+  readFailed?: boolean;
 };
 
 const beginWrite = overlappingWrites();
@@ -51,12 +59,15 @@ function useDraft(base: CampaignSettings | undefined) {
 }
 
 export function useEncounterSettingsDrafts(
-  { userId, campaignId, settings, actions, canMutate, unanswered }: SettingsProps, token: string,
+  { userId, campaignId, settings, actions, canMutate, unanswered, unsent, syncs = 0, recheck, readFailed = false }: SettingsProps, token: string,
 ) {
   const client = useQueryClient();
   const [campaign, setCampaign] = useState(false);
   const [requested, setRequested] = useState(false);
   const [saving, setSaving] = useState(false);
+  // The read count when an Apply got no answer: the board has to be read again before the next one.
+  const [unknownAt, setUnknownAt] = useState<number>();
+  const awaiting = unknownAt !== undefined && syncs <= unknownAt;
   const queryKey = CAMPAIGN_KEYS.automation(userId, campaignId);
   // The token authorizes this request and must stay out of the shared cache key.
   const queryFn = ({ signal }: { signal: AbortSignal }) => getCampaignAutomation(campaignId, token, signal);
@@ -70,6 +81,7 @@ export function useEncounterSettingsDrafts(
   const active = campaign ? defaults : live;
   const ready = query.isFetchedAfterMount && query.isSuccess && !query.isFetching;
   const disabled = saving || (campaign ? !ready : !canMutate);
+  const applying = disabled || (!campaign && awaiting);
   const sameSession = () => localStorage.getItem("sessionToken") === token;
 
   async function saveCampaign(opening: CampaignAutomationDTO) {
@@ -99,17 +111,26 @@ export function useEncounterSettingsDrafts(
   }
 
   async function apply() {
-    if (disabled || !active.dirty || !sameSession()) return;
+    if (disabled || !active.dirty || !sameSession() || (!campaign && awaiting)) return;
     setSaving(true);
     active.setMessage("");
     try {
       if (campaign && query.data) await saveCampaign(query.data);
       else if (!campaign && canMutate) {
         const accepted = await actions.global.updateEncounterSettings(live.patch);
-        if (!accepted) live.setMessage(unanswered()
-          ? "No reply. Check the board after reconnecting before applying again."
-          : "Change refused. Review your edits and try again.");
-        else live.setMessage("Waiting for the board to confirm your edits.");
+        if (!accepted) {
+          const unknown = unanswered();
+          if (unknown) {
+            setUnknownAt(syncs);
+            void Promise.resolve(recheck?.()).catch(() => {});
+          }
+          live.setMessage(unknown ? "No reply. It may have applied. Check the board before applying again."
+            : unsent?.() ? "Not sent. The connection was down. Your edits are kept."
+            : "Change refused. Review your edits and try again.");
+        } else {
+          setUnknownAt(undefined);
+          live.setMessage("Waiting for the board to confirm your edits.");
+        }
       }
     } catch (error) {
       active.setMessage(error instanceof Error ? error.message : "Could not apply settings.");
@@ -118,9 +139,12 @@ export function useEncounterSettingsDrafts(
     }
   }
 
-  return { campaign, setCampaign: (next: boolean) => {
+  return { applying, awaiting, campaign, setCampaign: (next: boolean) => {
     if (next) setRequested(true);
     setCampaign(next);
   }, live, defaults, active, saving, disabled, query, apply,
+    // Reading again never applies the edits again.
+    reread: () => { void Promise.resolve(recheck?.()).catch(() => {}); },
+    readFailed,
     copy: () => defaults.change(applied, "Copied applied settings. Review before applying.") };
 }

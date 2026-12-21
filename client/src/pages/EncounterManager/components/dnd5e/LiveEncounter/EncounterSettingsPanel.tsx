@@ -12,7 +12,9 @@ export function EncounterSettingsPanel(props: SettingsProps) {
   const { currentUser, sessionToken } = useAuth();
   const [opening, setOpening] = useState<string>();
   const gear = useRef<HTMLButtonElement>(null);
-  if (!currentUser?.isGm || currentUser.id !== props.userId || !sessionToken) return null;
+  const authorized = currentUser?.isGm && currentUser.id === props.userId && sessionToken;
+  if (opening && (!authorized || opening !== sessionToken)) setOpening(undefined);
+  if (!authorized) return null;
   return <>
     <button ref={gear} type="button" className={styles.gearButton} aria-expanded={opening === sessionToken}
       aria-haspopup="dialog" aria-label="Encounter settings" title="Encounter settings"
@@ -36,7 +38,7 @@ function SettingsDialog({ token, gear, close, ...props }: SettingsProps & {
     window.addEventListener("storage", check);
     return () => window.removeEventListener("storage", check);
   }, [token]);
-  const { campaign, setCampaign, live, defaults, active, saving, disabled, query, apply, copy } =
+  const { campaign, setCampaign, live, defaults, active, saving, disabled, applying, awaiting, query, apply, copy, reread, readFailed } =
     useEncounterSettingsDrafts(props, token);
   const dirty = live.dirty || defaults.dirty;
   function requestClose() {
@@ -72,11 +74,13 @@ function SettingsDialog({ token, gear, close, ...props }: SettingsProps & {
     </div>
     <footer className={styles.footer}>
       <small role="status">{stale ? null : saving ? "Applying…"
+        : awaiting && !campaign ? (readFailed ? "No reply. The board could not be read. Your edits are kept." : "No reply. Reading the board again…")
         : !campaign && !props.canMutate ? "This encounter is read-only."
         : message || (reveal ? "Players will see exact details immediately."
           : active.dirty ? "Unsaved changes" : dirty ? "Unsaved changes in the other view." : "No unsaved changes")}</small>
+      {awaiting && !campaign && readFailed && <Button size="sm" onClick={reread}>Read the board again</Button>}
       <Button size="sm" disabled={!active.dirty || saving} onClick={active.revert}>Revert</Button>
-      <Button size="sm" variant="primary" disabled={disabled || stale || !active.dirty} onClick={() => {
+      <Button size="sm" variant="primary" disabled={applying || stale || !active.dirty} onClick={() => {
         if (localStorage.getItem("sessionToken") !== token) setExpired(true);
         else void apply();
       }}>

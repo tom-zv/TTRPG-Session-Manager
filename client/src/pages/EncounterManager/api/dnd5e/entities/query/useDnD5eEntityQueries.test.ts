@@ -138,7 +138,7 @@ describe("writes that release a selected board's PCs", () => {
 
   test("deleting the selected encounter brings Bram's list entry, detail and board map to the HP the board carried", async () => {
     const { result, views } = await renderViews(useDeleteDnD5eEncounter);
-    await act(() => result.current.release.mutateAsync({ id: 301, campaignId: CAMPAIGN_ID }));
+    await act(() => result.current.release.mutateAsync({ id: 301, campaignId: CAMPAIGN_ID, review: "accepted" }));
     await waitFor(() => expect(views()).toEqual([40, 40, 40]));
   });
 

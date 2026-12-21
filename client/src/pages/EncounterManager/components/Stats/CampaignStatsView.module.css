@@ -46,36 +46,33 @@
   font-variant-numeric: tabular-nums;
 }
 
-.threats {
+.tabs {
+  display: flex;
+  gap: var(--spacing-sm);
+}
+
+.fights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--spacing-sm);
+  list-style: none;
+  padding: 0;
   margin: 0;
-  padding-inline-start: var(--spacing-lg);
+}
+
+.fights li,
+.breakdown {
+  display: grid;
+  min-width: 0;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm);
+  background: var(--bg-secondary);
+  border-radius: var(--radius-md);
   overflow-wrap: anywhere;
 }
 
-.tableScroll {
-  overflow: auto;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-}
-
-.timeline {
-  width: 100%;
-  border-collapse: collapse;
+.breakdown button {
   text-align: start;
-  font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-.timeline :is(th, td) {
-  padding: var(--spacing-sm);
-  border-bottom: 1px solid var(--border-color);
-  text-align: start;
-}
-
-.timeline thead th {
-  background: var(--bg-tertiary);
-}
-
-.timeline tbody tr:last-child :is(th, td) {
-  border-bottom: 0;
+  white-space: normal;
+  min-height: var(--control-h-lg);
 }

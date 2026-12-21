@@ -1,11 +1,11 @@
 import type { DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
-import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import type { EncounterOperation, EncounterRequest } from "shared/sockets/encounters/types.js";
 import { BaseEncounterEngine } from "../encounterEngine.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
-import { type CombatProfileLoader, DnD5eRequestExecutor } from "./dnd5eRequestExecutor.js";
+import { type CombatProfileLoader, DnD5eRequestExecutor, isCombatRecordingEvent } from "./dnd5eRequestExecutor.js";
 import { deriveAction } from "./history/deriveAction.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -17,7 +17,7 @@ import { PcEncounterAuthority, type PcEncounterChanges } from "./pcEncounterAuth
 import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { notifyPcSheetChanges } from "src/api/pcSheets/pcSheetChanges.js";
 
-async function afterPcCommit({ sheetChanges, templateIds }: PcEncounterChanges) {
+export async function afterPcCommit({ sheetChanges, templateIds }: PcEncounterChanges) {
     if (!templateIds.length) return sheetChanges.length ? () => notifyPcSheetChanges(sheetChanges) : undefined;
     // The broadcaster imports the engine registry. Resolve it lazily, keeping publication synchronous.
     const { notifyEntityTemplateUpdated } = await import("src/socket/namespaces/encounters/encounterBroadcasts.js");
@@ -28,6 +28,15 @@ async function afterPcCommit({ sheetChanges, templateIds }: PcEncounterChanges) 
 }
 
 export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterState, DnD5eRequestExecutor> {
+    assertClientRequest({ requestedEvents }: EncounterRequest) {
+        for (const event of requestedEvents) {
+            if (event?.type !== "endCombat" && event?.type !== "resetEncounter") continue;
+            if (requestedEvents.length !== 1 || typeof event.values?.review !== "string") {
+                throw new Error("Review this encounter and confirm the action separately.");
+            }
+        }
+    }
+
     static async releaseCurrentEncounter(db: SqlExecutor, encounterId: number) {
         const changes = await PcEncounterAuthority.releaseCurrentEncounter(db, encounterId);
         return afterPcCommit(changes);
@@ -39,7 +48,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
     constructor(
         initialState: DnD5eEncounterState,
         private readonly campaignId: number,
-        loadProfiles: CombatProfileLoader = getCombatProfiles,
+        private readonly loadProfiles: CombatProfileLoader = getCombatProfiles,
     ) {
         super(
             normalizeDnD5eEncounterState(initialState),
@@ -74,10 +83,17 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
                 for (const event of events.slice(0, reset + 1)) DnD5eEventProcessor.applyEvent(previous, event);
             }
 
+            // The request loaded only the templates it needs. A later correction can name anyone on the board.
+            const profiles = new Map(executor.combatProfiles);
+            const others = retained.some(isCombatRecordingEvent)
+                ? [...this.entityCopies(previous).keys()].filter(id => !profiles.has(id)) : [];
+            if (others.length) {
+                for (const profile of await this.loadProfiles(others, transaction)) profiles.set(profile.id, profile);
+            }
             const { action, combatEvents } = deriveAction(previous, { ...operation, appliedEvents: retained }, {
                 campaignId: this.campaignId,
                 recordedBy: { userId: user.id, isGm: Boolean(user.is_gm) },
-                profilesByTemplateId: executor.combatProfiles,
+                profilesByTemplateId: profiles,
                 damage: executor.reviewedDamage,
             });
             if (combatEvents.length) await this.combatEventStore.insertEvents(combatEvents.map(toEventRow), transaction);
@@ -153,11 +169,16 @@ function toEventRow(event: DerivedCombatEvent): InsertCombatEventRow {
         target_entity_id: event.targetEntityId,
         target_name: event.targetName,
         target_role: event.targetRole,
+        target_side: event.targetSide,
+        target_group: event.targetGroup,
         source_kind: event.sourceKind,
         source_instance_id: event.sourceInstanceId,
         source_entity_id: event.sourceEntityId,
         source_name: event.sourceName,
         source_role: event.sourceRole,
+        source_side: event.sourceSide,
+        source_group: event.sourceGroup,
+        actor: event.actor,
         recorded_by_user_id: event.recordedByUserId,
         raw_amount: event.rawAmount,
         effective_amount: effective,

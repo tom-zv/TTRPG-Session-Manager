@@ -69,6 +69,7 @@ test("a GM builds two rosters and each campaign lists only its own encounters", 
 
   // Removing a member applies to their next request.
   await asToken(agent.get(`/api/campaigns/${b}/current-encounter`), both.token).expect(200);
+  await startSocketServer();
   await asToken(agent.delete(`/api/campaigns/${b}/members/${both.user.id}`), gm.token).expect(204);
   expect(await listed(both.token)).toEqual([a]);
   await asToken(agent.get(`/api/campaigns/${b}/current-encounter`), both.token).expect(404);

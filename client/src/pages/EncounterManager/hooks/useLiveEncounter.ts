@@ -32,6 +32,8 @@ export const useLiveEncounter = (
   encounterId: number,
   details?: DnD5eEncounterDetails,
   onLiveChange?: (state: DnD5eEncounterState, operation?: EncounterOperation<DnD5eEncounterEvent>) => void,
+  onOwnOperation?: (operation: EncounterOperation<DnD5eEncounterEvent>, requested: readonly DnD5eEncounterEvent[],
+    state: DnD5eEncounterState) => void,
 ) => {
   switch (system) {
     case "dnd5e":
@@ -44,6 +46,7 @@ export const useLiveEncounter = (
       >(encounterId, campaignId, {
         system: "dnd5e",
         onLiveChange,
+        onOwnOperation,
         queryKeys: ENCOUNTER_KEYS,
         useComposedEncounter: useComposedDnD5eEncounter,
         createActions: DnD5eEncounterActions.create,

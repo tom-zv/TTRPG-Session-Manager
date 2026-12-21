@@ -1,3 +1,4 @@
+import { lifecycleReview } from "./lifecycle.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { afterDamage, finishBoundary, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import type { EffectContext } from "shared/DTO/effects/types.js";
@@ -201,6 +202,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** Check the request against the queued board before loading profiles or expanding events. */
     protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB, baseVersion?: number): Promise<void> {
         validateHpBatch(events, this.state.version, baseVersion);
+        // A mark carries no turn identity. One sent before a turn began must not spend the reaction that turn just refreshed.
+        if (events.some(event => event.type === "setReactionUsed") && baseVersion !== this.state.version) {
+            throw new Error("The encounter changed. Review the board and mark the reaction again.");
+        }
         // A change can share an older board within a fight. After Reset and Start the same IDs
         // belong to a new fight, so nothing sent before it applies, whatever the event type.
         if (this.transaction && this.state.phase !== "setup" && baseVersion !== undefined &&
@@ -306,11 +311,20 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const needsRoster = !this.isGm || !!effect || roster.length > 0 || events.some(event =>
             event.type === "startCombat" || event.type === "endCombat" || event.type === "advanceTurn" ||
             (linked && (event.type === "reviewDamage" || event.type === "setInitiative" || event.type === "removeEntity" ||
-                event.type === "moveToGrave" || event.type === "restoreFromGrave" || hpEvents.has(event.type))));
+                event.type === "moveToGrave" || event.type === "restoreFromGrave" || isCombatRecordingEvent(event))));
         for (const entity of this.state.entityStates) {
             if (needsRoster || instanceIds.has(entity.instanceId)) templateIds.add(entity.templateId);
         }
         this.pcAuthority = await this.preparePcAuthority?.(templateIds, events.some(event => event.type === "startCombat"));
+        const lifecycle = events.find(event => event.type === "endCombat" || event.type === "resetEncounter");
+        if (lifecycle?.values.review !== undefined) {
+            this.authorizeEvent(lifecycle, user);
+            if (events.length !== 1 || !this.transaction || !this.campaign?.active || !this.pcAuthority) {
+                throw new Error("Review one action in an active campaign.");
+            }
+            await lifecycleReview(this.transaction, this.campaign.id, this.state, this.pcAuthority,
+                lifecycle.type, lifecycle.values.review);
+        }
         // PcEncounterAuthority has now locked the campaign, templates and sheets in order.
         if (references.size && !await this.canUseTemplates?.(references)) throw new Error("Unavailable roster template");
         const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
@@ -514,10 +528,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (event.type === "removeEntity" && this.state.effects) checkRemoval(this.state.effects, event.values.instanceId);
         const before = isPlacement(event) ? { ...rosterState(this.state) } : undefined;
         this.pcAuthority?.before(this.state, event);
-        this.applyEvent(event);
+        this.applyEvent(event.type === "startCombat" ? { type: "startCombat", values: { ...event.values, blanksLast: true } } : event);
         const generated = this.applyAuthorityEvents(event);
         // Starting HP is resolved into the seeds, so the recorded Start stays the plain one.
-        const recorded: DnD5eEncounterEvent = event.type === "startCombat" ? { type: "startCombat", values: {} } : event;
+        const recorded: DnD5eEncounterEvent = event.type === "startCombat" ? { type: "startCombat", values: { blanksLast: true } }
+            : event.type === "endCombat" || event.type === "resetEncounter" ? { type: event.type, values: {} } : event;
         const applied = [recorded, ...generated];
         if (before) this.reconcilePlacement(before, event, applied);
         if (event.type === "startCombat") {

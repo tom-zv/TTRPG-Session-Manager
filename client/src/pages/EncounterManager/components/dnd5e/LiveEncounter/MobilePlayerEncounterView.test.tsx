@@ -80,7 +80,7 @@ const sheetButton = () => screen.findByRole("button", { name: "My Sheet" });
 const goblinRow = () => screen.getByRole("button", { name: /Goblin/, pressed: false });
 const tab = (name: string) => screen.getByRole("tab", { name });
 
-test("a phone player inspects the redacted row and returns focus without putting a drawer over the HP controls", async () => {
+test("a phone player inspects the redacted row and returns focus, with no HP controls repeated on the rows", async () => {
   const user = userEvent.setup();
   renderPlayer();
   await sheetButton();
@@ -88,10 +88,11 @@ test("a phone player inspects the redacted row and returns focus without putting
   expect(screen.getByText("Current turn: Hidden combatant")).toBeVisible();
   expect(screen.queryByText(/Invisible foe/)).toBeNull();
   const row = goblinRow();
-  await user.click(within(row).getByLabelText("HP amount"));
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByLabelText("HP amount")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Deal damage|^Heal/ })).toBeNull();
   await user.click(row);
   const drawer = screen.getByRole("dialog", { name: "Goblin" });
+  expect(within(drawer).getByRole("group", { name: "Actions for Goblin" })).toBeVisible();
   expect(drawer).toHaveTextContent(/Only the GM/);
   expect(drawer).not.toHaveTextContent(/Armor Class|19/);
   await user.keyboard("{Escape}");
@@ -102,11 +103,30 @@ test("a phone player inspects the redacted row and returns focus without putting
   expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(0);
 });
 
+test("the phone Board shows the acting player's HP once, on the roster row, and My Sheet keeps its live vitals", async () => {
+  const user = userEvent.setup();
+  const board = fight(12);
+  board.currentTurn = 0;
+  board.entityStates[0] = entity({ instanceId: 3, templateId: pc.templateId, maxHp: 24, currentHp: 12, tempHp: 4 });
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+  renderPlayer();
+  await sheetButton();
+  const strip = screen.getByRole("banner");
+  expect(within(strip).getByText(pc.name)).toBeVisible();
+  expect(within(strip).getByRole("button", { name: /End (My )?Turn/i })).toBeVisible();
+  expect(strip).not.toHaveTextContent(/HP\s*12\/24|Temp\s*4|AC\s*\d/);
+  expect(document.querySelector("[data-entity-instance-id=\"3\"]")).toHaveTextContent(/HP\s*12\s*\/\s*24.*Temp\s*4.*AC\s*12/);
+  expect(document.body.textContent?.match(/HP\s*12\s*\/\s*24/g)).toHaveLength(1);
+  await user.click(await sheetButton());
+  expect(await screen.findByText("12 / 24")).toBeVisible();
+});
+
 test("the drawer stays on the inspected combatant through a turn advance and redacts a lost recipient until explicitly removed", async () => {
   const user = userEvent.setup();
   renderPlayer();
   await sheetButton();
   await user.click(goblinRow());
+  await user.click(within(screen.getByRole("dialog", { name: "Goblin" })).getByRole("button", { name: "Effect" }));
   const drawer = screen.getByRole("dialog", { name: "Goblin" });
   const operate = (version: number, event: object) => act(() => socket().serverEmit("encounter:operation", {
     encounterId: encounter.id, operationId: `op-${version}`, version, createdAt: encounter.createdAt, appliedEvents: [event],
@@ -145,8 +165,6 @@ test("the combat sheet has four usable tabs, no build or inventory editing, and 
   const user = userEvent.setup();
   renderPlayer();
   const opener = await sheetButton();
-  const amount = within(goblinRow()).getByLabelText("HP amount");
-  fireEvent.change(amount, { target: { value: "9" } });
   await user.click(opener);
   expect(currentUrl()).toBe(`${route}?sheet=3`);
   expect(await screen.findByRole("tab", { name: "Play" })).toBeVisible();
@@ -166,8 +184,6 @@ test("the combat sheet has four usable tabs, no build or inventory editing, and 
   await go(-1);
   expect(currentUrl()).toBe(route);
   expect(opener).toHaveFocus();
-  expect(amount).toBeVisible();
-  expect(amount).toHaveValue("9");
   expect(socket().emitsOf("pc-sheet:unwatch")).toHaveLength(1);
   await user.click(opener);
   expect(await screen.findByRole("tabpanel", { name: "Gear" })).toBeVisible();
@@ -276,7 +292,7 @@ test("switching characters keeps focus and both Q and My Sheet restore that char
 test("an ended fight offers the summary and history but never opens a private sheet from its link", async () => {
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...fight(), phase: "ended" } }));
   renderPlayer(`${route}?sheet=3`);
-  expect(await screen.findByRole("button", { name: "View Combat Summary" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Stats & Log" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Past fights" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "My Sheet" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Activity" }));
@@ -480,11 +496,11 @@ test.each(["Board", "My Sheet"])("%s discards older activity in flight when visi
   await screen.findByRole("button", { name: "Activity" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(socket().emitsOf("encounter:request")).toHaveLength(1);
-  expect(screen.queryByRole("button", { name: "View Combat Summary" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stats & Log" })).toBeNull();
 });
 
 test.each(["live", "remounted"])("returning control restores My Sheet on the %s board after the watch emptied My Characters", async mode => {
-  const past = { ...encounter, id: 8, name: "Old Ford" };
+  const past = { ...encounter, id: 8, name: "Old Ford", runId: null, endedAt: null };
   const current = { ...fight(), currentTurn: 0 };
   socket().autoAck("encounter:join", payload => ({
     success: true, encounterState: (payload as { encounterId: number }).encounterId === past.id
@@ -494,6 +510,9 @@ test.each(["live", "remounted"])("returning control restores My Sheet on the %s 
   let assigned = true;
   server.use(
     http.get("/api/campaigns/1/encounter-history", () => json({ encounters: [past] })),
+    http.get("/api/dnd5e/encounters/8/history", () => json({
+      encounterId: past.id, version: 41, phase: "ended", runId: null, entries: [], nextCursor: null,
+    })),
     http.get("/api/dnd5e/entities/mine", () => json({ entities: assigned ? [pc] : [] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [
       { ...pc, controllerUserIds: assigned ? [player.id] : [], controllerRevision: revision }, goblin, hidden,
@@ -600,6 +619,9 @@ test.each(["nextTurn", "restoreCombat", "snapshot", "reveal"])("a buffered turn 
     await waitFor(() => expect(screen.getByLabelText(/Vibrate/)).toBeChecked());
     await user.keyboard("{Escape}");
     if (type === "snapshot") {
+      server.use(http.get(`/api/dnd5e/encounters/${encounter.id}/history`, () => json({
+        encounterId: encounter.id, version: 43, phase: "running", runId: null, entries: [], nextCursor: null,
+      })));
       alertOperation(43, "nextTurn");
       socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...fight(), version: 43, currentTurn: 0 } }));
       act(() => { socket().serverDisconnect(); socket().serverConnect(); });

@@ -54,7 +54,7 @@ function useRowPress(toggle?: (id: number) => void) {
 
 // A phone keyboard can shrink the visual viewport without changing dvh.
 // Keep the scrollable action sheet inside the exposed part of the screen.
-function useDrawerViewport(open: boolean) {
+export function useDrawerViewport(open: boolean) {
   const [style, setStyle] = useState<React.CSSProperties>();
   useLayoutEffect(() => {
     const viewport = window.visualViewport;

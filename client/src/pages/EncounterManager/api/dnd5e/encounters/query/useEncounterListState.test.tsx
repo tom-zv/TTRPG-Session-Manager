@@ -300,11 +300,17 @@ describe("changes made here", () => {
       http.delete("/api/dnd5e/encounters/:id", () => { list = lists(mine); current = shows(null); return json({ success: true }); }),
       http.post("/api/dnd5e/encounters", () => { list = lists(mine, row(37, "Vault", { phase: "setup" })); return json({ insertId: 37 }, 201); }),
     );
-    const { result } = renderHookWithProviders(() => ({
+    const { result, queryClient } = renderHookWithProviders(() => ({
       state: useEncounterListState(ASHES), remove: useDeleteDnD5eEncounter(), create: useCreateDnD5eEncounter(),
     }), { user: gm });
     await waitFor(() => expect(named(result.current.state)).toBe("Blackwater Ford running"));
-    await act(() => result.current.remove.mutateAsync({ id: ford.id, campaignId: ASHES }));
+    const history = CAMPAIGN_KEYS.encounterHistory(gm.id, ASHES);
+    const activity = ENCOUNTER_KEYS.history(gm.id, ASHES, ford.id);
+    queryClient.setQueryData(history, [ford]);
+    queryClient.setQueryData(activity, "old run");
+    await act(() => result.current.remove.mutateAsync({ id: ford.id, campaignId: ASHES, review: "accepted" }));
+    expect(queryClient.getQueryState(history)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryData(activity)).toBeUndefined();
     await waitFor(() => expect(result.current.state.selection.status).toBe("waiting"));
     await act(() => result.current.create.mutateAsync({ campaignId: ASHES, encounter: {} as never }));
     await waitFor(() => expect(result.current.state.summaries).toMatchObject({ status: "ready", encounters: [{ id: mine.id }, { id: 37 }] }));

@@ -13,12 +13,14 @@ import styles from "./DnD5eEntityList.module.css";
 type EntityListProps = {
   entities: DnD5eEntity[];
   targets?: CombatTargets;
+  nominateSource?: (id: number) => void;
   groups?: TurnGroup[];
   rosterVersion?: number;
   initiativeOrder: number[];
   currentTurn?: number;
   mode: "edit" | "live";
   actions: DnD5eEncounterActions;
+  gmView?: boolean;
   canMutate?: boolean;
   /** Whether the viewer may run this entity. Defaults to `canMutate` for every entity. */
   canControlEntity?: (entity: DnD5eEntity) => boolean;
@@ -39,9 +41,16 @@ type EntityListProps = {
   bottomAdornment?: React.ReactNode;
 };
 
+// Tiles can also have an expanded detail row. Count each visible instance once.
+function visibleOrder(root: HTMLElement) {
+  return [...new Set([...root.querySelectorAll<HTMLElement>("[data-roster-target]")]
+    .map(control => Number(control.dataset.rosterTarget)))];
+}
+
 const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   entities,
   targets: boardTargets,
+  nominateSource,
   groups,
   rosterVersion,
   initiativeOrder,
@@ -49,6 +58,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   mode,
   actions,
   canMutate = true,
+  gmView = canMutate,
   canControlEntity,
   canAdjustHpOf,
   hpDisplayFor,
@@ -71,10 +81,9 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
 
   const orderedEntities = useOrderedEntities(entities, initiativeOrder);
 
-  // The ended GM board still edits temporary HP, but has no persistent selection.
-  const targets = boardTargets?.phase === "ended" && !boardTargets.draft ? undefined : boardTargets;
-  const slots = React.useMemo(() => rosterSlots(orderedEntities, canMutate ? groups : undefined),
-    [orderedEntities, canMutate, groups]);
+  const targets = readOnly ? undefined : boardTargets;
+  const slots = React.useMemo(() => rosterSlots(orderedEntities, gmView ? groups : undefined),
+    [orderedEntities, gmView, groups]);
 
   return (
     <div className={styles.entityList}>
@@ -82,7 +91,34 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
       {orderedEntities.length === 0 && !bottomAdornment ? (
         <p>{entities.length ? "No entities remain in initiative." : "No entities in this encounter yet."}</p>
       ) : (
-        <div className={styles.entityRows}>
+        <div className={styles.entityRows}
+          onClickCapture={event => {
+            if (!targets || !canMutate || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
+            const row = event.target.closest<HTMLElement>("[data-roster-member]");
+            if (!row) return;
+            const id = Number(row.dataset.rosterMember);
+            const additive = event.ctrlKey || event.metaKey;
+            if (!additive && !event.shiftKey && !event.altKey) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.altKey) {
+              if (!targets.draft) nominateSource?.(id);
+            } else targets.toggle(id, event.shiftKey, additive, visibleOrder(event.currentTarget));
+          }}
+          onKeyDown={event => {
+            if (!targets || !canMutate || !(event.target instanceof HTMLElement) ||
+              !event.target.hasAttribute("data-roster-target") || event.altKey) return;
+            const id = Number(event.target.dataset.rosterTarget);
+            if (event.key === " ") {
+              event.preventDefault();
+              if (!event.repeat) targets.toggle(id, event.shiftKey, event.ctrlKey || event.metaKey, visibleOrder(event.currentTarget));
+            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              const order = visibleOrder(event.currentTarget);
+              const next = order[order.indexOf(id) + (event.key === "ArrowDown" ? 1 : -1)];
+              event.currentTarget.querySelector<HTMLElement>(`[data-roster-target="${next}"]`)?.focus();
+            } else if (event.key === "Enter" && event.repeat) event.preventDefault();
+          }}>
           {orderedEntities.length === 0 && (
             <p className={styles.emptyMessage}>
               {entities.length ? "No entities remain in initiative." : "No entities in this encounter yet."}
@@ -96,7 +132,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
               <DnD5eEntityRow
                 key={entity.instanceId}
                 targets={targets}
-                tempEditor={boardTargets}
+                tempEditor={targets}
                 entity={entity}
                 isActive={active}
                 roster={roster}
@@ -104,6 +140,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
                 mode={mode}
                 actions={actions}
                 onRemove={handleRemove}
+                gmView={gmView}
                 canMutate={canMutate}
                 canControl={canControlEntity ? canControlEntity(entity) : canMutate}
                 canAdjustHp={canAdjustHpOf?.(entity)}

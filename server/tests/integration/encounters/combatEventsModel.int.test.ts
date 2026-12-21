@@ -40,11 +40,16 @@ function damageEvent(encounterId: number, campaignId: number, overrides: Partial
     target_entity_id: null,
     target_name: "Goblin",
     target_role: "creature",
+    target_side: null,
+    target_group: null,
     source_kind: "combatant",
     source_instance_id: 1,
     source_entity_id: null,
     source_name: "Aria",
     source_role: "pc",
+    source_side: null,
+    source_group: null,
+    actor: null,
     recorded_by_user_id: null,
     raw_amount: 9,
     effective_amount: 7,
@@ -186,7 +191,7 @@ describe("GM corrections", () => {
     const [event] = await combatEventsModel.listByEncounterId(encounterId);
 
     const reattributed = await combatEventsModel.updateEvent(encounterId, event.id, {
-      source: { source_kind: "combatant", source_instance_id: 5, source_entity_id: ogre, source_name: "Ogre", source_role: "creature" },
+      source: { source_kind: "combatant", source_instance_id: 5, source_entity_id: ogre, source_name: "Ogre", source_role: "creature", source_side: "enemy", source_group: null },
     });
     expect(reattributed).toMatchObject({
       id: event.id, source_kind: "combatant", source_instance_id: 5, source_entity_id: ogre,
@@ -194,7 +199,7 @@ describe("GM corrections", () => {
     });
 
     const environment = await combatEventsModel.updateEvent(encounterId, event.id, {
-      source: { source_kind: "environment", source_instance_id: null, source_entity_id: null, source_name: null, source_role: null },
+      source: { source_kind: "environment", source_instance_id: null, source_entity_id: null, source_name: null, source_role: null, source_side: null, source_group: null },
       is_voided: true,
     });
     expect(environment).toMatchObject({ source_kind: "environment", source_entity_id: null, source_name: null, is_voided: true });

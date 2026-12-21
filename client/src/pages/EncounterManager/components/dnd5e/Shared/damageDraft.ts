@@ -1,0 +1,97 @@
+import type { CombatEventSource } from "shared/DTO/combatStats.js";
+import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
+import { isDamageRequest, type DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
+import { portionShare, type DamagePortion } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
+import { retainDamageAnswers, reviewDamage, type DamageHit, type DamageReview } from "shared/domain/encounters/dnd5e/combat/damageReview.js";
+import { parseAmount } from "./amount.js";
+
+export type Share = "full" | "half" | "zero";
+export type DamageEdits = {
+  resolved?: boolean;
+  parts?: { input: string; damageType?: string | null }[];
+  remainder?: string | null;
+  shares?: Record<number, Share>;
+  answers?: Record<number, DamageReview>;
+};
+
+type Calculated = ReturnType<typeof calculateRolledHit>;
+export type Hit = Omit<Calculated, "request"> & { request: DamageRequest | undefined };
+
+export function calculateHit(preview: DamagePreview, expression: string, edits: DamageEdits,
+  actionSource: CombatEventSource, guardedDamageTargetId?: number): Hit {
+  return calculateRolledHit(preview, expression, edits, actionSource, guardedDamageTargetId);
+}
+
+function calculateRolledHit(preview: DamagePreview, expression: string, edits: DamageEdits,
+  actionSource: CombatEventSource, guardedDamageTargetId?: number) {
+  const { encounterId, runId, source } = preview;
+  const amount = parseAmount(expression);
+  let remaining = amount ?? 0;
+  const portions: DamagePortion[] = [];
+  let valid = amount !== null;
+  if (!edits.resolved) {
+    for (const { input, damageType } of edits.parts ?? []) {
+      const part = parseAmount(input);
+      if (!part || part > remaining) valid = false;
+      remaining -= part ?? 0;
+      portions.push({ amount: part ?? 0, ...(damageType !== undefined && { damageType }) });
+    }
+    if (remaining > 0) portions.push({ amount: remaining, ...(edits.remainder !== undefined && { damageType: edits.remainder }) });
+  }
+
+  const rows = preview.recipients.map(({ recipient, facts }) => {
+    const id = recipient.instanceId;
+    const share = edits.shares?.[id] ?? "full";
+    const participants = { source, recipient, facts };
+    const hit: DamageHit = facts.status !== "known" ? { ...participants, mode: "settled" }
+      : edits.resolved ? { ...participants, mode: "resolved", amount: portionShare(amount ?? 0, share) }
+      : { ...participants, mode: "rolled", portions, share };
+    const previous = edits.answers?.[id];
+    const answers = hit.mode === "settled" && share === "zero" ? { settledAmount: 0 }
+      : previous ? retainDamageAnswers(previous, hit) : {};
+    const review = { hit, ...answers };
+    const result = reviewDamage(review, hit);
+    const questions = reviewDamage({ hit }, hit);
+    return { id, share, review, result, questions, entry: { recipient, facts, share, ...answers } };
+  });
+  const command = {
+    encounterId, runId, source, actionSource, expression,
+    ...(guardedDamageTargetId !== undefined && { guardedDamageTargetId }),
+    ...(edits.resolved ? { mode: "resolved", amount } : { mode: "rolled", portions }),
+    recipients: rows.map(row => row.entry),
+  };
+  const complete = rows.every(({ result }) => result.status === "zero" ||
+    (result.status === "damage" && result.amount <= 2_147_483_647));
+  return { rows, remaining, valid, request: valid && complete && isDamageRequest(command) ? command : undefined };
+}
+
+
+/**
+ * A player's hit where none of the targets' defenses are theirs to read. There is no roll to
+ * calculate: the amount typed is what the table settled, for every target alike, and each target
+ * may be given its own amount. Nothing here reveals whether a defense exists.
+ */
+export function calculateTableHit(preview: DamagePreview, expression: string, edits: DamageEdits,
+  actionSource: CombatEventSource): Hit {
+  const { encounterId, runId, source } = preview;
+  const typed = parseAmount(expression, true);
+  // Each target has its own field only while several are chosen. With one, the amount typed is the amount sent,
+  // and an answer kept for an earlier set of targets never overrides it.
+  const separate = preview.recipients.length > 1;
+  const rows = preview.recipients.map(({ recipient, facts }) => {
+    const id = recipient.instanceId;
+    // A target whose own field was cleared stays blank until it is answered. The common amount never refills it.
+    const answer = separate ? edits.answers?.[id] : undefined;
+    const settled = (answer ? answer.settledAmount : typed) ?? undefined;
+    const hit: DamageHit = { source, recipient, facts, mode: "settled" };
+    const review = { hit, ...(settled !== undefined && { settledAmount: settled }) };
+    return {
+      id, share: "full" as Share, review, result: reviewDamage(review, hit), questions: reviewDamage({ hit }, hit),
+      entry: { recipient, facts, share: "full" as Share, ...(settled !== undefined && { settledAmount: settled }) },
+    };
+  });
+  const command = { encounterId, runId, source, actionSource, mode: "settled", recipients: rows.map(row => row.entry) };
+  const complete = rows.every(({ entry }) => "settledAmount" in entry) && rows.some(({ entry }) => (entry as { settledAmount?: number }).settledAmount);
+  return { rows, remaining: 0, valid: typed !== null || rows.every(({ entry }) => "settledAmount" in entry),
+    request: complete && isDamageRequest(command) ? command : undefined };
+}

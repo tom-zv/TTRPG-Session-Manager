@@ -36,7 +36,7 @@ const emptyStats = (campaign: CampaignDTO): CampaignCombatStats => ({
   encountersCompleted: 0,
   totalRounds: 0,
   includesRunning: false,
-  partyStats: [],
+  partyStats: [], combatants: [],
   enemySummary: { totalDamageDealt: 0, totalDamageTaken: 0, totalKilled: 0, topThreats: [] },
   encounterTimeline: [],
   attribution: { totalDamageEvents: 0, attributedDamageEvents: 0, environmentDamageEvents: 0, unattributedDamageEvents: 0, coveragePercent: 100 },
@@ -101,7 +101,11 @@ describe("GM home", () => {
       http.get("/api/campaigns/:id/stats", () => json({
         encountersCompleted: deleted ? 0 : 1,
         encounterTimeline: deleted ? [] : [{ partyDamageDealt: 14, partyDowns: 0 }],
-        partyStats: [],
+        partyStats: [], combatants: [],
+      })),
+      http.get("/api/dnd5e/encounters/:id/lifecycle", () => json({
+        encounterId: ford.id, campaignId: ashes.id, name: ford.name, phase: "ended", action: "deleteEncounter",
+        selected: null, sheets: [], review: "delete",
       })),
       http.delete("/api/dnd5e/encounters/:id", () => {
         deleted = true;
@@ -121,7 +125,8 @@ describe("GM home", () => {
     expect(await highlights.findByText("14")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: `More actions for ${ford.name}` }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete encounter…" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Delete encounter?" })).getByRole("button", { name: "Delete" }));
+    await screen.findByText(/Remove this fight from Past fights/);
+    fireEvent.click(screen.getByRole("button", { name: "Delete encounter" }));
     await waitFor(() => expect(highlights.getAllByText("0")).toHaveLength(3));
   });
 

@@ -35,13 +35,13 @@ export async function insertEncounter(
 }
 
 export async function getEncounterDetailsById(
-  id: number, db: SqlExecutor = corePool
+  id: number, db: SqlExecutor = corePool, lock = false
 ): Promise<EncounterDB | null> {
   const query = `SELECT e.id, s.name as \`system\`, e.campaign_id, e.name, e.description, e.status, e.location,
                     e.difficulty, e.gm_notes, e.created_at
                  FROM core.encounters e
                  JOIN core.systems s ON s.id = e.system_id
-                 WHERE e.id = ?`;
+                 WHERE e.id = ?${lock ? " FOR UPDATE OF e" : ""}`;
                  
   const [rows] = await db.execute<EncounterDB[] & RowDataPacket[]>(query, [id]);
 

@@ -23,6 +23,8 @@ export type QuickSheetPanelProps = {
   /** Docked over the side panel's measured box, or a bottom sheet (A11-3). */
   dock: QuickSheetDock;
   onSwitch: (instanceId: number) => void;
+  /** This board's join and eligibility are current. Until then the open sheet is readable and its commands paused. */
+  admitted: boolean;
   onClose: () => void;
 };
 
@@ -51,11 +53,11 @@ const fullSheetUrl = (templateId: number, isGm: boolean) =>
  * combat essentials. It holds no board state; closing it leaves selection, turn, action source and
  * typed amounts as they were. Mounted only while open.
  */
-export function QuickSheetPanel({ entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, onClose }: QuickSheetPanelProps) {
+export function QuickSheetPanel({ entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, admitted, onClose }: QuickSheetPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const switcherId = useId();
   const name = entityName(entity);
-  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, boardEncounterId: encounterId });
+  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, boardEncounterId: encounterId, admitted });
   useEscapeWithin(panelRef, onClose);
 
   // Focus the heading on open; follow it from the loading heading to the sheet's own heading unless
@@ -141,7 +143,7 @@ export function QuickSheetPanel({ entity, openable, userId, isGm, campaignId, en
         {openable.length > 1 ? (
           <span className={styles.switcher}>
             <label htmlFor={switcherId}>Character</label>
-            <select id={switcherId} value={entity.instanceId} onChange={event => onSwitch(Number(event.target.value))}>
+            <select id={switcherId} value={entity.instanceId} disabled={!admitted} onChange={event => onSwitch(Number(event.target.value))}>
               {openable.map(candidate => (
                 <option key={candidate.instanceId} value={candidate.instanceId}>{labels.get(candidate.instanceId)}</option>
               ))}

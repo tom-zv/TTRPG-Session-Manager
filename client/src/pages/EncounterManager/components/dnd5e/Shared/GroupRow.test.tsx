@@ -33,6 +33,7 @@ function board() {
 
 test("tiles change the inline target independently of a pin and discard the previous member's amount", async () => {
   const { user, transmit, select, props, rerender } = board();
+  await user.click(screen.getByText("Tiles"));
   await user.click(screen.getByRole("button", { name: /^Guard 4 ·/ }));
   expect(select).toHaveBeenCalledWith(4);
   select.mockClear();
@@ -43,8 +44,8 @@ test("tiles change the inline target independently of a pin and discard the prev
   expect(screen.queryByRole("button", { name: "Heal Guard 4" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Heal Guard 7" }));
   expect(transmit).toHaveBeenCalledWith({ type: "heal", values: { targetId: 7, amount: 5, source: props.actionSource } });
-  expect(select).not.toHaveBeenCalled();
-  await user.click(screen.getByText("Summary"));
+  expect(select).toHaveBeenCalledWith(7);
+  await user.click(screen.getByText("Collapse"));
   expect(screen.queryByText("Guard 7")).toBeNull();
   await user.click(screen.getByText("Individuals"));
   expect(screen.getAllByLabelText("HP amount")).toHaveLength(3);
@@ -71,7 +72,7 @@ test.each(["Enter", "blur", "untouched blur"])("a newer group roll cancels the o
   if (finish === "Enter") await user.keyboard("{Enter}");
   else await user.tab();
   expect(transmit).not.toHaveBeenCalled();
-  await user.dblClick(screen.getByRole("button", { name: "18" }));
+  await user.dblClick(screen.getAllByRole("button", { name: "18" })[0]);
   await user.keyboard("{Control>}a{/Control}16{Enter}");
   expect(transmit).toHaveBeenCalledWith({ type: "roster", values: {
     expectedVersion: 13, command: { type: "initiative", instanceId: 4, initiative: 16 },

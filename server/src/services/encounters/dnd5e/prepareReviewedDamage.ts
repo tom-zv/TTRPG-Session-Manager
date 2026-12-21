@@ -48,6 +48,15 @@ export async function prepareReviewedDamage(
   if (!campaign.active || state.phase !== "running") throw new ConflictError("Combat is not running.");
   const targetIds = request.recipients.map(({ recipient }) => recipient.instanceId);
   const { source, recipients } = damageParticipants(viewer, state.entityStates, request.source?.instanceId ?? null, targetIds);
+  const { actionSource } = request;
+  if (actionSource.kind === "group") {
+    // A player learns no more about a group with a hidden member than about one that is gone.
+    const memberIds = state.roster?.groups.find(group => group.id === actionSource.groupId)?.memberIds ?? [];
+    const members = state.entityStates.filter(member => memberIds.includes(member.instanceId));
+    if (!members.some(member => !member.inReserve) || !members.every(member => isVisibleTo(viewer, member))) {
+      throw new ConflictError("The source is no longer available. Choose it again.");
+    }
+  }
   const run = await actionModel.currentRun(state.id, db);
   const runId = run?.runId ?? null;
   if (request.encounterId !== state.id || request.runId !== runId) {

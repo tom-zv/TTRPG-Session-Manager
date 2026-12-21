@@ -56,6 +56,11 @@ export const EntityRowSecondaryActions: React.FC<EntityRowSecondaryActionsProps>
   return (
     <RowTray id={id} label={`Actions for ${entityName}`} anchorRef={anchorRef} triggerRef={triggerRef} onClose={onClose}>
       <RowTraySection title={entityName}>
+        {board?.targets && !board.targets.draft && (
+          <RowTrayItem icon={<FiTag />} onClick={() => runAndClose(() => board.targets?.toggle(entity.instanceId))}>
+            {board.targets.selected.includes(entity.instanceId) ? "Deselect" : "Select"}
+          </RowTrayItem>
+        )}
         {showMoveToGrave && (
           <RowTrayItem
             icon={<GiTombstone />}

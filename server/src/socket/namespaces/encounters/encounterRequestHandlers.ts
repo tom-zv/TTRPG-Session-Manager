@@ -60,6 +60,7 @@ export const registerEncounterRequestHandlers = (namespace: Namespace, socket: S
       const { operation, currentEncounterChangedIn, publishChanges } = await encounterRequestQueue.enqueue(request.encounterId, async () => {
         const encounterEngine = await encounterEngineManager.getOrLoadEngine(request.encounterId);
         const checkBeforeCommit = await preparePlayerCommit(socket.data.user, request.encounterId);
+        encounterEngine.assertClientRequest?.(request);
         return encounterEngine.commit(request, socket.data.user, checkBeforeCommit);
       });
 

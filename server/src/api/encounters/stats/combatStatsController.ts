@@ -22,15 +22,18 @@ function readInstanceId(value: unknown): number {
 
 function readSource(value: unknown): CombatEventSource {
   if (!value || typeof value !== "object") throw new ValidationError("Invalid source");
-  const { kind, instanceId } = value as Record<string, unknown>;
+  const { kind, instanceId, groupId } = value as Record<string, unknown>;
   switch (kind) {
     case "combatant":
       return { kind, instanceId: readInstanceId(instanceId) };
+    case "group":
+      if (typeof groupId !== "number" || !Number.isSafeInteger(groupId) || groupId < 0) throw new ValidationError("Invalid source group ID");
+      return { kind, groupId };
     case "environment":
     case "unknown":
       return { kind };
     default:
-      throw new ValidationError("Source kind must be combatant, environment or unknown");
+      throw new ValidationError("Source kind must be combatant, group, environment or unknown");
   }
 }
 

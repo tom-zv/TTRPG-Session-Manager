@@ -3,6 +3,7 @@ import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encou
 import type { EntityProvenanceField } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
+import { startSocketServer } from '../../support/socket.js';
 import { dnd5ePool } from '../../../src/db.js';
 
 type NewEntity = Omit<DnD5eEntityDetails, 'templateId' | 'createdAt' | EntityProvenanceField>;
@@ -240,6 +241,7 @@ describe('My Characters', () => {
 
   test('a campaign the player is not in is a 404 for every read, even for a character they run there', async () => {
     const { http, gm, player, other, bram, ashes, mine, mineById } = await setup();
+    await startSocketServer();
     await asToken(http.delete(`/api/campaigns/${ashes.id}/members/${player.user.id}`), gm.token).expect(204);
 
     await mine(player.token).expect(404);

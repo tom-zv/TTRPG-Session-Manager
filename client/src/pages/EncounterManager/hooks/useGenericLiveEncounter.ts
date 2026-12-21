@@ -18,11 +18,13 @@ import { EncounterError } from "shared/sockets/encounters/errors.js";
 import type { EncounterActions, TransmitBatch } from "../services/EncounterActions.js";
 import type { QueryKeyProvider } from "../services/LocalStateManager.js";
 import { LiveOperationQueue } from "../services/LiveOperationQueue.js";
-import { CAMPAIGN_KEYS, isCampaignStatsKey, isEncounterHistoryKey } from "src/api/query/keys.js";
+import { CAMPAIGN_KEYS, isCampaignStatsKey, isEncounterHistoryKey, isCampaignPartyKey } from "src/api/query/keys.js";
 import { readAgain } from "src/api/query/useCampaignQueries.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 
 const COMMAND_ERROR_DISPLAY_MS = 6000;
+/** What a refused join says when the viewer may no longer open the board. */
+const ACCESS_REFUSAL = /not found|not authori[sz]ed|not authenticated|membership/i;
 /** The `commandError` of a request without an acknowledgement, which is no refusal. */
 /** What a control beside its own field says when its request got no answer. */
 export const NO_ANSWER_NOTICE = "No answer. It may have applied. Check the board before repeating it.";
@@ -38,6 +40,12 @@ export interface LiveEncounterConfig<
   system: T;
   /** Called once per applied operation, or without an operation on a replacing snapshot. */
   onLiveChange?: (state: TState, operation?: EncounterOperation<TEvent>) => void;
+  /**
+   * The operation this session's own request caused has been applied, with the events that request
+   * asked for. The server expands a request into the events it recorded, so only this tells what
+   * one request did apart from what other sessions did in the meantime.
+   */
+  onOwnOperation?: (operation: EncounterOperation<TEvent>, requested: readonly TEvent[], state: TState) => void;
   /** Bring the cached entity templates of this state up to date; all of them, or just one. */
   refreshTemplates?: (queryClient: QueryClient, encounterState: TState, templateId?: number) => Promise<void>;
   /**
@@ -92,8 +100,9 @@ type SentRequest<TState, TEvent> = { before: TState | undefined; events: TEvent[
  * outside the board instead. An operation still buffered when the session ends counts the same.
  */
 type RequestLedger<TState, TEvent> = {
-  sent: (requestId: string) => void;
-  refused: (requestId: string) => void;
+  sent: (requestId: string, request: SentRequest<TState, TEvent>) => void;
+  /** `unanswered`: no acknowledgement came, so the server may still have applied it. */
+  refused: (requestId: string, unanswered: boolean) => void;
   accepted: (requestId: string, request: SentRequest<TState, TEvent>) => void;
 };
 
@@ -121,7 +130,11 @@ export function useGenericLiveEncounter<
     afterStateChange,
     afterDetachedRequest,
     onLiveChange,
+    onOwnOperation,
   } = config;
+  // Read when an operation arrives, so a new callback never restarts the session.
+  const ownOperationRef = useRef(onOwnOperation);
+  useEffect(() => { ownOperationRef.current = onOwnOperation; }, [onOwnOperation]);
 
   const { encounter, isLoading } = useComposedEncounter(encounterId, campaignId, isGm, details);
   // Connection problems (join failed, sync failed) stay until the session recovers.
@@ -131,7 +144,18 @@ export function useGenericLiveEncounter<
   // Whether the request that failed last got no answer, for a control that words its own failure.
   const unconfirmedRef = useRef(false);
   const lastSendUnconfirmed = useCallback(() => unconfirmedRef.current, []);
+  // Whether it never left: no connection to send it on. Nothing reached the server, so it is no refusal either.
+  const unsentRef = useRef(false);
+  const lastSendUnsent = useCallback(() => unsentRef.current, []);
+  // Server states committed this visit, so a control can tell whether it was read again after a failure.
+  const [syncs, setSyncs] = useState(0);
+  // The last read of the board after a failed send did not finish, so no state came back from it.
+  const [readFailed, setReadFailed] = useState(false);
   const [isLifecycleReady, setIsLifecycleReady] = useState(false);
+  // The server refused a join for access. That is not a dropped connection, and not yet proof that the
+  // campaign was lost either: the board is hidden while the selection and membership are read again.
+  const syncCount = useRef(0);
+  const [accessRefused, setAccessRefused] = useState(false);
   // Automatic reconnection gave up; only the Reconnect button gets the session back.
   const [reconnectGaveUp, setReconnectGaveUp] = useState(false);
   // The encounter was deleted while this session was open.
@@ -152,9 +176,11 @@ export function useGenericLiveEncounter<
   const transmitEvents = useCallback<TransmitBatch<TEvent>>(
     async (events, expectedVersion, openingVersion) => {
       unconfirmedRef.current = false;
+      unsentRef.current = false;
       const socketService = socketServiceRef.current;
       if (!socketService || !isLifecycleReadyRef.current) {
         const error = "Not connected to the encounter";
+        unsentRef.current = true;
         setLifecycleError(error);
         throw new Error(error);
       }
@@ -180,12 +206,12 @@ export function useGenericLiveEncounter<
 
       // The session that sent it, which may have ended by the time the server answers.
       const ledger = requestLedgerRef.current;
-      ledger?.sent(requestId);
+      ledger?.sent(requestId, { before, events });
       const ack = await socketService.sendMessage(EncounterSocketEvents.REQUEST, request);
 
       if (!ack.success) {
-        ledger?.refused(requestId);
         unconfirmedRef.current = "unconfirmed" in ack;
+        ledger?.refused(requestId, unconfirmedRef.current);
         const error = unconfirmedRef.current ? UNCONFIRMED_ACTION : ack.error;
         setCommandError(error);
         throw new Error(error);
@@ -229,7 +255,10 @@ export function useGenericLiveEncounter<
         if (isCurrentSession()) setLifecycleError(error instanceof Error ? error.message : "Failed to refresh entity templates");
       });
     };
-    const isHistoryKey = ({ queryKey }: { queryKey: readonly unknown[] }) => isEncounterHistoryKey(queryKey, campaignId);
+    const refreshLifecycle = () => {
+      void readAgain(queryClient, { predicate: ({ queryKey }) => isEncounterHistoryKey(queryKey, campaignId) ||
+        (isCampaignPartyKey(queryKey) && queryKey[3] === campaignId) });
+    };
     const stateKey = queryKeys.state(encounterId);
     const getState = () => queryClient.getQueryData<{ encounterState: TState }>(stateKey)?.encounterState;
     const statsKey = queryKeys.stats?.(encounterId);
@@ -274,24 +303,45 @@ export function useGenericLiveEncounter<
 
     // Requests this session sent and has no answer for, and the operations of those it applied.
     const sent = new Set<string>();
+    // What each of those asked for, until its operation is applied or refused.
+    const requested = new Map<string, TEvent[]>();
+    // And the state it was sent against, for the one that never gets an answer here.
+    const inFlight = new Map<string, SentRequest<TState, TEvent>>();
     const applied = new Set<string>();
     // Accepted requests whose operation is not applied yet (a gap holds it back).
     const awaiting = new Map<string, SentRequest<TState, TEvent>>();
+    // Requests that got no answer while this session was current. Until a read covers them, ending
+    // the session reconciles what they may have written.
+    const unansweredRequests = new Map<string, SentRequest<TState, TEvent>>();
     const reconcileDetached = ({ before, events }: SentRequest<TState, TEvent>) => {
       // The list's counts and status, and the campaign's history (an End adds the fight).
       refreshLists();
-      void queryClient.invalidateQueries({ predicate: isHistoryKey });
-      if (before?.phase === "running") invalidateStats(before.phase);
+      refreshLifecycle();
+      if (before && before.phase !== "setup") invalidateStats(before.phase);
       // No session is left to report a failed refresh to.
       void afterDetachedRequest?.(queryClient, before, events)?.catch(() => {});
     };
     const ledger: RequestLedger<TState, TEvent> = {
-      sent: (requestId) => { sent.add(requestId); },
-      refused: (requestId) => {
+      sent: (requestId, request) => {
+        sent.add(requestId);
+        requested.set(requestId, request.events);
+        inFlight.set(requestId, request);
+      },
+      refused: (requestId, isUnanswered) => {
         sent.delete(requestId);
+        requested.delete(requestId);
         applied.delete(requestId);
+        const request = inFlight.get(requestId);
+        inFlight.delete(requestId);
+        // No answer: the server may have applied it, so refresh what it would have written. A plain
+        // refusal wrote nothing. While the session is current a covering read does that, or its end.
+        if (isUnanswered && request) {
+          if (isCurrentSession()) unansweredRequests.set(requestId, request);
+          else reconcileDetached(request);
+        }
       },
       accepted: (requestId, request) => {
+        inFlight.delete(requestId);
         sent.delete(requestId);
         if (applied.delete(requestId)) return;
         if (isCurrentSession()) awaiting.set(requestId, request);
@@ -309,7 +359,17 @@ export function useGenericLiveEncounter<
 
       const joinAck = await socketService.join<TState>(encounterId);
       if (deleted || !isCurrentSession()) return undefined;
-      if (!joinAck.success) throw new Error(joinAck.error);
+      if (!joinAck.success) {
+        if (!("unconfirmed" in joinAck) && ACCESS_REFUSAL.test(joinAck.error)) {
+          setAccessRefused(true);
+          // What players are shown, and which campaigns this account may open, decide what comes next.
+          if (userId !== undefined) {
+            void readAgain(queryClient, { queryKey: CAMPAIGN_KEYS.currentEncounter(userId, campaignId), exact: true });
+            void readAgain(queryClient, { queryKey: CAMPAIGN_KEYS.list(userId), exact: true });
+          }
+        }
+        throw new Error(joinAck.error);
+      }
       return joinAck.encounterState;
     };
 
@@ -335,15 +395,26 @@ export function useGenericLiveEncounter<
         if (!overtakenRequests.has(requestId)) overtaken.push(...events);
       }
       awaiting.clear();
+      // A snapshot read after the board was left holds what an unanswered request did.
+      unansweredRequests.clear();
       dropActivityRows();
       queryClient.setQueryData<{ encounterState: TState }>(stateKey, { encounterState });
+      // Admission is proven by the state itself, never by the join answering before its templates and state arrive.
+      setAccessRefused(false);
+      syncCount.current += 1;
+      setSyncs(count => count + 1);
       onLiveChange?.(encounterState);
       // A join or resync may skip operations that changed the combat log.
       invalidateStats(encounterState.phase);
+      // A replaced final snapshot also needs a fresh Activity run, even at the same version.
+      if (encounterState.phase === "ended" && !isGm) refreshActivity();
       // Or operations that released PCs, which a later one may hide (a reset after a Start).
       if (before) reportRefresh(afterStateChange?.(queryClient, before, encounterState, overtaken));
       // Or a phase or copy change that the lists show.
-      if (before && before.version !== encounterState.version) refreshLists();
+      if (before && before.version !== encounterState.version) {
+        refreshLists();
+        refreshLifecycle();
+      }
     };
 
     const syncFromServer = async (): Promise<void> => {
@@ -365,6 +436,9 @@ export function useGenericLiveEncounter<
         const requestId = operation.causedByRequestId;
         if (requestId !== undefined && !awaiting.delete(requestId) && sent.has(requestId)) applied.add(requestId);
         const after = getState();
+        const own = requestId === undefined ? undefined : requested.get(requestId);
+        if (requestId !== undefined) requested.delete(requestId);
+        if (own && after) ownOperationRef.current?.(operation, own, after);
         if (before && after && after !== before) {
           reportRefresh(afterStateChange?.(queryClient, before, after));
           onLiveChange?.(after, operation);
@@ -374,7 +448,7 @@ export function useGenericLiveEncounter<
         if (phaseAfter !== phaseBefore) {
           refreshLists();
           // An End adds the fight to the campaign's history, a reset takes it out.
-          void queryClient.invalidateQueries({ predicate: isHistoryKey });
+          refreshLifecycle();
         }
         // Running operations can change the log, or advance the round without adding a row.
         if (phaseAfter !== undefined && (phaseBefore === "running" || phaseAfter !== phaseBefore)) {
@@ -405,21 +479,37 @@ export function useGenericLiveEncounter<
         setIsLifecycleReady(false);
         setEncounterEnded(true);
         // Also refresh the selection if the board notice arrives before the campaign signal.
-        refreshCurrent();
+        refreshLists();
+        refreshLifecycle();
+        invalidateStats("setup");
       }
     };
 
     // A refused control can reveal a missed operation or a changed template without a version gap.
-    rejoinRef.current = async () => {
-      if (!isCurrentSession() || !isLifecycleReadyRef.current) return;
+    // Callers that ask while a read is under way share it: one failed send, one read.
+    let reading: Promise<void> | undefined;
+    const readBoard = async () => {
+      setReadFailed(false);
+      let committed = false;
       try {
+        const before = syncCount.current;
         await syncFromServer();
+        committed = syncCount.current !== before;
         operationQueue.flush();
         const state = getState();
         if (isCurrentSession() && state) await refreshTemplates?.(queryClient, state);
       } catch (error) {
-        if (isCurrentSession()) setLifecycleError(error instanceof Error ? error.message : "Failed to synchronize encounter");
+        if (isCurrentSession()) {
+          // A failed template refresh still follows a committed state: only a missing state is a failed read.
+          if (!committed) setReadFailed(true);
+          setLifecycleError(error instanceof Error ? error.message : "Failed to synchronize encounter");
+        }
       }
+    };
+    rejoinRef.current = async () => {
+      if (!isCurrentSession() || !isLifecycleReadyRef.current) return;
+      reading ??= readBoard().finally(() => { reading = undefined; });
+      await reading;
     };
 
     // A dropped connection took its room with it: a join begun on it must not open the board.
@@ -517,6 +607,9 @@ export function useGenericLiveEncounter<
       // Accepted, but their operations were never applied here.
       for (const request of awaiting.values()) reconcileDetached(request);
       awaiting.clear();
+      // Or got no answer and no read after it, for example a drop before the GM left.
+      for (const request of unansweredRequests.values()) reconcileDetached(request);
+      unansweredRequests.clear();
 
       isLifecycleReadyRef.current = false;
       if (socketServiceRef.current === socketService) {
@@ -537,6 +630,10 @@ export function useGenericLiveEncounter<
     lifecycleError,
     commandError,
     lastSendUnconfirmed,
+    lastSendUnsent,
+    syncs,
+    readFailed,
+    accessRefused,
     encounterEnded,
     lastOperation,
     actions: currentActions,

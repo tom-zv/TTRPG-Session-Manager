@@ -40,15 +40,19 @@ type Props = {
 
 export function GroupRow({ group, members, active, targets, selectedId, pinned, onSelect, renderRow }: Props) {
   const board = useContext(EffectBoard);
-  const [view, setView] = useState<"Tiles" | "Summary" | "Individuals">("Tiles");
+  const [layout, setLayout] = useState<"Tiles" | "Individuals">();
+  const [folded, setFolded] = useState(false);
+  const view = layout ?? (members.length >= 5 && members.every(m => m.templateId === members[0].templateId)
+    ? "Tiles" : "Individuals");
   const [picked, setPicked] = useState<number>();
   const inspected = members.find(member => member.instanceId === selectedId);
   const target = (!pinned && inspected) || members.find(member => member.instanceId === picked) || inspected || members[0];
   const pick = (id: number) => {
     setPicked(id);
-    if (!pinned) onSelect?.(id);
+    onSelect?.(id);
   };
   const groupIds = members.map(m => m.instanceId);
+  const count = groupIds.filter(id => targets?.ids.includes(id)).length;
   const checked = targets && groupIds.every(id => targets.ids.includes(id));
   const hp = members.reduce((total, member) => total + member.currentHp, 0);
   const max = members.reduce((total, member) => total + member.maxHp, 0);
@@ -64,11 +68,14 @@ export function GroupRow({ group, members, active, targets, selectedId, pinned, 
         )}
         <strong title={group.name}>{group.name}</strong>
         <span>{active && "Active · "}{members.length} members · {hp}/{max} HP</span>
-        {(["Tiles", "Summary", "Individuals"] as const).map(option => (
-          <button key={option} type="button" aria-pressed={view === option} onClick={() => setView(option)}>{option}</button>
+        <button type="button" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
+          {folded ? `Expand${count ? ` · ${count} selected` : ""}` : "Collapse"}
+        </button>
+        {(["Tiles", "Individuals"] as const).map(option => (
+          <button key={option} type="button" aria-pressed={view === option} onClick={() => { setLayout(option); setFolded(false); }}>{option}</button>
         ))}
       </div>
-      {view === "Tiles" && <>
+      {!folded && view === "Tiles" && <>
         <div className={styles.tiles}>
           {members.map(member => {
             const name = member.privateLabel || member.displayName || member.name;
@@ -76,9 +83,13 @@ export function GroupRow({ group, members, active, targets, selectedId, pinned, 
             const label = [name, member.hidden && "Hidden", `${member.currentHp}/${member.maxHp} HP`, conditions].filter(Boolean).join(" · ");
             const selected = targets?.ids.includes(member.instanceId);
             return (
-              <div key={member.instanceId} className={targetStyles.tile}
+              <div key={member.instanceId} data-roster-member={member.instanceId} className={targetStyles.tile}
                 data-targeted={targets?.draft && selected || undefined} data-checked={!targets?.draft && selected || undefined}>
-              {targets && <TargetToggle targets={targets} member={member} tile />}
+              {targets?.draft && <TargetToggle targets={targets} member={member} tile />}
+              <button type="button" data-roster-target={member.instanceId}
+                aria-label={`Copy ${member.copyNumber} · ${name}`} onClick={() => targets?.draft ? targets.toggle(member.instanceId) : pick(member.instanceId)}>
+                #{member.copyNumber}
+              </button>
               <button type="button" title={label} aria-label={label}
                 data-entity-instance-id={member === target ? undefined : member.instanceId}
                 aria-pressed={member === target} onClick={event => {
@@ -95,7 +106,7 @@ export function GroupRow({ group, members, active, targets, selectedId, pinned, 
         </div>
         {renderRow(target, pick)}
       </>}
-      {view === "Individuals" && members.map(member => renderRow(member, pick))}
+      {!folded && view === "Individuals" && members.map(member => renderRow(member, pick))}
     </section>
   );
 }

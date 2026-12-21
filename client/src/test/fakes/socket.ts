@@ -133,6 +133,11 @@ export class FakeSocket {
     this.responders.set(event, responder);
   }
 
+  /** Stops answering later emits of `event`, so the test answers them with `ack`. */
+  holdAcks(event: string): void {
+    this.responders.delete(event);
+  }
+
   emitsOf(event: string): unknown[][] {
     return this.emitted.filter(entry => entry.event === event).map(entry => entry.args);
   }

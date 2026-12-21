@@ -80,7 +80,7 @@ const SourceSelector = ({ label, options, selectedKey, onSelect }: SourceSelecto
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        title={`Acting as: ${label}`}
+        title={`Acting as: ${label} until the turn changes`}
         onClick={() => setOpen(!open)}
       >
         <span>Acting as: {label}</span>

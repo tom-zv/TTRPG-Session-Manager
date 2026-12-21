@@ -4,12 +4,13 @@ import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js"
 import { heldConcentration, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { effectNameFor, type EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, effectNameFor, type EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useEffects, useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
 import { useCombatTargets } from "../../../../hooks/useCombatTargets.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
+import { startingSource } from "../PlayerActions/playerSource.js";
 
 export type EffectPick = {
   actorScope?: string;
@@ -25,7 +26,7 @@ export type EffectPick = {
   replaces?: HeldConcentration;
 };
 
-type Editor = {
+export type Editor = {
   tab: "Conditions" | "Effects";
   source: ApplicationSource;
   search: string;
@@ -72,23 +73,36 @@ export function replacedHold({ effects, viewer, members }: Board, source: Applic
 // Keep the editor beside the board draft during transient roster/template reloads.
 /** `controlRevoked` is the controller's own `hideHpActions`, for a host that hides the picker for other reasons too. */
 export function useEffectPicker(controller: LiveEncounterController & { controlRevoked?: boolean }) {
-  const { isPlayerBoard, isGm, campaignId, currentUser, encounterId, encounter, actions, actionSource,
-    headingRef, orderedEntities, sourceCombatants, canAdjustHpOf, isHistory, hideHpActions, isBootstrapping, lastSendUnconfirmed } = controller;
+  const { isPlayerBoard, isGm, campaignId, currentUser, encounter, actions, actionSource,
+    headingRef, orderedEntities, sourceCombatants, canAdjustHpOf, isHistory, hideHpActions, isBootstrapping, lastSendUnconfirmed, lastSendUnsent, connectionLost } = controller;
   const userId = currentUser?.id ?? 0;
-  const player = isPlayerBoard && !isHistory && !hideHpActions && !isBootstrapping;
+  const player = isPlayerBoard && !controller.checkingRun && !isHistory && !hideHpActions && !isBootstrapping;
   const playerTargets = useCombatTargets({
-    scope: `${userId}/${isGm}/${campaignId}/${encounterId}/${isHistory}`,
+    scope: controller.boardScope, active: controller.sheetRoute.boardActive,
     members: player ? orderedEntities.filter(canAdjustHpOf) : undefined,
-    phase: encounter?.phase, version: encounter?.version ?? 0, actions, actionSource, heading: headingRef, lastSendUnconfirmed,
+    phase: encounter?.phase, version: encounter?.version ?? 0, actions, actionSource, heading: headingRef, lastSendUnconfirmed, lastSendUnsent,
+    syncs: controller.syncs, recheck: controller.refreshBoard, readFailed: controller.readFailed, showActivity: controller.showActivity,
   });
   // A player who loses control of the combatant they acted as keeps no draft that could come back.
-  const controlLost = isPlayerBoard && !isHistory && !isBootstrapping && (controller.controlRevoked ?? hideHpActions);
+  const controlLost = isPlayerBoard && !isHistory && !isBootstrapping && !controller.checkingRun && (controller.controlRevoked ?? hideHpActions);
   const cancelPlayerTargets = playerTargets.cancel;
   const hasPlayerTargets = !!playerTargets.draft || playerTargets.ids.length > 0;
   const playerDraftPending = !!playerTargets.draft?.pending;
   useEffect(() => {
     if (controlLost && hasPlayerTargets) cancelPlayerTargets();
   }, [controlLost, hasPlayerTargets, playerDraftPending, cancelPlayerTargets]);
+  // A dropped connection retires what a player had not sent, and what they set aside. A send that got no
+  // answer stays: it may have applied, and its draft still has to be checked.
+  const noteRetired = controller.noteRetired;
+  const revokePlayerTargets = playerTargets.revoke;
+  const retiring = isPlayerBoard && !isHistory && connectionLost && !playerDraftPending && !playerTargets.draft?.unconfirmed &&
+    (!!playerTargets.draft || !!playerTargets.held || playerTargets.ids.length > 0);
+  const hadWork = !!playerTargets.draft || !!playerTargets.held;
+  useEffect(() => {
+    if (!retiring) return;
+    revokePlayerTargets();
+    if (hadWork) noteRetired("Connection lost. Your unsent action was canceled.");
+  }, [retiring, hadWork, revokePlayerTargets, noteRetired]);
   const selection = controller.targets ?? (player ? playerTargets : undefined);
   // Both application and inspector previews use these targets. Keep the full templates elsewhere.
   const targets = selection && encounter?.settings.automation.immunityWarnings === false
@@ -97,11 +111,40 @@ export function useEffectPicker(controller: LiveEncounterController & { controlR
   const [editor, setEditor] = useState<Editor>({ tab: "Conditions", source: "manual", search: "" });
   const open = (row?: number) => {
     if (!targets || targets.draft) return;
-    const source = actionSource.kind === "combatant" ? actionSource.instanceId
-      : actionSource.kind === "environment" ? "environment" : "manual";
+    const actor = targets.nomination?.source ?? actionSource;
+    const source = actor.kind === "combatant" ? actor.instanceId
+      : actor.kind === "environment" ? "environment" : "manual";
     setEditor({ tab: "Conditions", source, search: "" });
     targets.begin("effect", row);
   };
+  useKeyboardShortcuts({
+    id: "gm-roster-actions", title: isGm ? "GM roster" : "Roster actions", priority: 11,
+    enabled: (isGm || player) && controller.isRunning && controller.sheetRoute.boardActive &&
+      !controller.quickSheetShown && !!targets && !targets.draft,
+    shortcuts: (["damage", "heal", "effect"] as const).map(action => ({
+      id: `enc-${action}`,
+      bindings: [{ key: action[0] }],
+      label: `${action === "damage" ? "Damage" : action === "heal" ? "Heal" : "Effect"} · selection or focused name / tile number`,
+      section: "view",
+      action: (event: KeyboardEvent) => {
+        if (!targets || event.repeat || (event.target instanceof Element && event.target.closest('[role="dialog"]'))) return;
+        const focus = document.activeElement;
+        const inBoard = focus instanceof HTMLElement && controller.boardAreaElement?.contains(focus);
+        // A player's rows are the focusable names. The chosen combatant stands in when nothing is focused.
+        const focused = inBoard ? isGm ? focus.dataset.rosterTarget : focus.closest<HTMLElement>("[data-entity-instance-id]")?.dataset.entityInstanceId : undefined;
+        const id = focused !== undefined ? Number(focused) : isGm ? NaN : controller.selectedEntityId ?? NaN;
+        if (!targets.selected.length && !targets.members.some(member => member.instanceId === id)) return;
+        const row = targets.selected.length ? undefined : id;
+        if (action === "effect") open(row);
+        else if (isGm) targets.begin(action, row);
+        else {
+          const chosen = targets.members.filter(member => row === undefined ? targets.selected.includes(member.instanceId) : member.instanceId === row);
+          targets.begin(action, row, "", targets.version, undefined,
+            startingSource(action, chosen, id => chosen.some(member => member.instanceId === id && controlsEntity(controller.viewer, member)), controller.actionSource));
+        }
+      },
+    })),
+  });
   useKeyboardShortcuts({
     id: "player-effect-targets", title: "Effect targets", priority: 11, enabled: player,
     shortcuts: player && (playerTargets.draft || playerTargets.selected.length) ? [{

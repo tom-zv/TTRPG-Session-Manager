@@ -35,6 +35,8 @@ const selectionChange = (previous: BaseEncounterState["phase"], next: BaseEncoun
 };
 
 export interface IEncounterEngine<TState extends AnySystemEncounterState = AnySystemEncounterState> {
+    /** Extra requirements on incoming client intentions, before trusted engine dispatch. */
+    assertClientRequest?(request: EncounterRequest): void;
     /** `commit`, returning only the operation. */
     dispatch(request: EncounterRequest, user: UserDB): Promise<EncounterOperation>;
     /** A supplied check runs in the write transaction and may reject the whole operation. */

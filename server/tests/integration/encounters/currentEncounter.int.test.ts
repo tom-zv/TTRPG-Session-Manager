@@ -1,3 +1,4 @@
+import { confirmation, reviewed } from "../../fixtures/lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Socket } from "socket.io-client";
@@ -103,7 +104,7 @@ test("a start selects the board after commit, end keeps it, another campaign is 
   await prepareAndStart(otherGmSocket, elsewhere, entity);
   expect(await currentOf(agent, gm, brine.id)).toMatchObject({ id: elsewhere });
   expect(await currentOf(agent, player, ashes.id)).toMatchObject({ id: a });
-  expect(await send(gmSocket, a, phase("endCombat"))).toEqual({ success: true });
+  expect(await send(gmSocket, a, await reviewed(a, "endCombat"))).toEqual({ success: true });
   expect(await currentOf(agent, player, ashes.id)).toMatchObject({ id: a });
 
   // B replaces A; then resetting and deleting A leave B selected.
@@ -111,19 +112,19 @@ test("a start selects the board after commit, end keeps it, another campaign is 
   await prepareAndStart(otherGmSocket, b, entity);
   expect(await startedB).toEqual([{ campaignId: ashes.id }]);
   expect(await currentOf(agent, player, ashes.id)).toMatchObject({ id: b });
-  expect(await send(gmSocket, a, phase("resetEncounter"))).toEqual({ success: true });
+  expect(await send(gmSocket, a, await reviewed(a, "resetEncounter"))).toEqual({ success: true });
   expect(await currentOf(agent, player, ashes.id)).toMatchObject({ id: b });
-  await asToken(agent.delete(`/api/dnd5e/encounters/${a}`), gm.token).expect(200);
+  await asToken(agent.delete(`/api/dnd5e/encounters/${a}`), gm.token).send(await confirmation(a, "deleteEncounter")).expect(200);
   expect(await currentOf(agent, player, ashes.id)).toMatchObject({ id: b });
 
   // Resetting the current board clears it, and deleting a current one clears it too.
   const cleared = waitForEvent(playerSocket, CampaignSocketEvents.CURRENT_ENCOUNTER_CHANGED);
-  expect(await send(otherGmSocket, b, phase("resetEncounter"))).toEqual({ success: true });
+  expect(await send(otherGmSocket, b, await reviewed(b, "resetEncounter"))).toEqual({ success: true });
   expect(await cleared).toEqual([{ campaignId: ashes.id }]);
   expect(await currentOf(agent, player, ashes.id)).toBeNull();
   expect(await send(otherGmSocket, b, phase("startCombat"))).toEqual({ success: true });
   const deleted = waitForEvent(playerSocket, CampaignSocketEvents.CURRENT_ENCOUNTER_CHANGED);
-  await asToken(agent.delete(`/api/dnd5e/encounters/${b}`), gm.token).expect(200);
+  await asToken(agent.delete(`/api/dnd5e/encounters/${b}`), gm.token).send(await confirmation(b, "deleteEncounter")).expect(200);
   expect(await deleted).toEqual([{ campaignId: ashes.id }]);
   expect(await currentOf(agent, player, ashes.id)).toBeNull();
   expect(await currentOf(agent, gm, brine.id)).toMatchObject({ id: elsewhere });
@@ -267,7 +268,7 @@ test("a join that waits behind a reset is refused once the reset has cleared the
   const { agent, player, campaign, a, gmSocket, playerSocket } = await startedBoard();
   const release = holdQueue(a);
   const enqueue = vi.spyOn(encounterRequestQueue, "enqueue");
-  const reset = send(gmSocket, a, phase("resetEncounter"));
+  const reset = send(gmSocket, a, await reviewed(a, "resetEncounter"));
   await vi.waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1));
   // The join is queued behind the reset while A is still the current board.
   const lateJoin = join(playerSocket, a);
@@ -330,4 +331,21 @@ test("a failed join that nothing superseded still reports a connection error", a
   const reported = waitForEvent(playerSocket, "error");
   expect(await join(playerSocket, a)).toMatchObject({ success: false, error: "storage unavailable" });
   expect((await reported)[0]).toMatchObject({ message: "storage unavailable" });
+});
+
+test("removing a member signals their active campaign watch before the next admission check", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const player = await createPlayer();
+  const campaign = await createCampaign(gm.user, { members: [player.user] });
+  const server = await startSocketServer();
+  const socket = await server.connect("/encounter", player.token);
+  const watch = { campaignId: campaign.id };
+  expect(await emitWithAck(socket, CampaignSocketEvents.WATCH, watch)).toEqual({ success: true });
+
+  const signal = waitForEvent(socket, CampaignSocketEvents.CURRENT_ENCOUNTER_CHANGED);
+  await asToken(agent.delete(`/api/campaigns/${campaign.id}/members/${player.user.id}`), gm.token).expect(204);
+  expect(await signal).toEqual([watch]);
+  await asToken(agent.get(`/api/campaigns/${campaign.id}/current-encounter`), player.token).expect(404);
+  expect(await emitWithAck(socket, CampaignSocketEvents.WATCH, watch)).toMatchObject({ success: false });
 });

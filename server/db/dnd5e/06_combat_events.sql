@@ -1,5 +1,10 @@
 -- Combat log of a DnD5e encounter: one row per HP or survival change recorded while combat runs.
 -- Names and roles are copied at record time so the log reads the same after an entity is deleted.
+-- Side and group are those at the event, NULL when a row predates them. A PC the board calls an enemy only
+-- by default has no side either, and a correction leaves out a role or side that no record tells. A group is
+-- {id, name, publicName, templateId, memberIds, pooled}. Later regrouping never rewrites it.
+-- The source_* columns are the statistical credit, which a GM can correct. `actor` is the attacker
+-- named when the action was sent and `corrected_from` the first credit. Neither follows a correction.
 -- Statistics aggregate the rows that are not voided; a GM voids a typo instead of deleting it.
 CREATE TABLE IF NOT EXISTS dnd5e.combat_events (
     id BIGINT NOT NULL AUTO_INCREMENT,
@@ -21,11 +26,17 @@ CREATE TABLE IF NOT EXISTS dnd5e.combat_events (
     target_entity_id INT NULL,
     target_name VARCHAR(255) NOT NULL,
     target_role ENUM('pc', 'npc', 'creature') NOT NULL,
-    source_kind ENUM('combatant', 'environment', 'unknown') NOT NULL DEFAULT 'unknown',
+    target_side ENUM('party', 'ally', 'neutral', 'enemy') NULL,
+    target_group JSON NULL,
+    source_kind ENUM('combatant', 'group', 'environment', 'unknown') NOT NULL DEFAULT 'unknown',
     source_instance_id INT NULL,
     source_entity_id INT NULL,
     source_name VARCHAR(255) NULL,
     source_role ENUM('pc', 'npc', 'creature') NULL,
+    source_side ENUM('party', 'ally', 'neutral', 'enemy') NULL,
+    source_group JSON NULL,
+    actor JSON NULL,
+    corrected_from JSON NULL,
     recorded_by_user_id INT NULL,
     raw_amount INT NOT NULL DEFAULT 0,
     effective_amount INT NOT NULL DEFAULT 0,

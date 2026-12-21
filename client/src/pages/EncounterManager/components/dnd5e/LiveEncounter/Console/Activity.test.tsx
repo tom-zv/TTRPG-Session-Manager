@@ -15,7 +15,7 @@ const page = (summary: string, version = 5, runId = "first"): EncounterHistory =
   encounterId: 3, phase: "running", version, runId,
   entries: [{
     operationId: summary, version, round: 2, createdAt: "", actorUserId: 1, source: "gm",
-    summary, affected: [], isEffective: true, correction: null, reversal: null,
+    summary, affected: [], results: [], isEffective: true, correction: null, reversal: null,
   }],
   nextCursor: { runId, beforeVersion: version },
 });

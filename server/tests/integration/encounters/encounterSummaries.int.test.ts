@@ -1,3 +1,4 @@
+import { confirmation } from "../../fixtures/lifecycle.js";
 import { afterEach, expect, test, vi } from "vitest";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -9,6 +10,7 @@ import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js
 import { addEntity, encounterRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
+import { startSocketServer } from "../../support/socket.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -114,12 +116,13 @@ test("Replacing and deleting the selected fight during a read never reports wait
   await act(old, start);
   duringRead(async () => {
     await act(next, start);
-    await encounterService.deleteEncounter(old);
+    await encounterService.deleteEncounter(old, await confirmation(old, "deleteEncounter"));
   });
   expect((await current().expect(200)).body.encounter).toMatchObject({ id: old, name: "Old" });
   expect(await list()).toMatchObject([{ id: next, phase: "running" }]);
   expect((await current(player.token).expect(200)).body.encounter.id).toBe(next);
 
+  await startSocketServer();
   duringRead(() => asToken(agent.delete(`/api/campaigns/${campaignId}/members/${player.user.id}`), gm.token).expect(204));
   await current(player.token).expect(404);
   await current(player.token).expect(404);

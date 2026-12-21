@@ -2,7 +2,7 @@ import type { DnD5eEncounterState } from "../encounter.js";
 import type { DnD5eEntityState } from "../entity.js";
 import type { RosterEdit } from "./rosterRequest.js";
 import type { Roster, RosterChange, RosterMember, RosterState, TurnGroup } from "./rosterTypes.js";
-import { currentSlot, expandedOrder, normalizeTurns, reconcileTurns, turnSlots } from "./turnSlots.js";
+import { currentSlot, expandedOrder, normalizeTurns, reconcileTurns, sortByRank, turnSlots } from "./turnSlots.js";
 
 interface StoredState extends DnD5eEncounterState {
   entityStates: (DnD5eEntityState & Partial<RosterMember>)[];
@@ -183,13 +183,15 @@ function edit(state: RosterState, change: RosterEdit): boolean {
       group.memberIds = [...(change.memberIds ?? group.memberIds)];
       group.name = change.name?.trim() ?? group.name;
       group.rollerId = change.rollerId ?? group.rollerId;
+      if (change.credit === null) delete group.credit;
+      else if (change.credit !== undefined) group.credit = change.credit;
       return true;
     }
     case "order": {
       const order = change.initiativeOrder;
       if (!sameMembers(order, state.initiativeOrder)) return false;
       state.initiativeOrder = [...order];
-      const expanded = expandedOrder(turnSlots(state).sort((a, b) => b.initiative - a.initiative));
+      const expanded = expandedOrder(sortByRank(state, turnSlots(state)));
       return expanded.every((id, index) => id === order[index]);
     }
   }
@@ -225,7 +227,11 @@ function edit(state: RosterState, change: RosterEdit): boolean {
         if (change.privateLabel?.trim()) member.privateLabel = change.privateLabel.trim();
         else delete member.privateLabel;
       }
-      if (change.affiliation !== undefined) member.affiliation = change.affiliation;
+      // The member form resends the side it shows with every other edit, so only a different one is a choice.
+      if (change.affiliation !== undefined && change.affiliation !== member.affiliation) {
+        member.affiliation = change.affiliation;
+        member.affiliationSource = "explicit";
+      }
       if (change.hidden !== undefined) member.hidden = change.hidden;
       return true;
   }

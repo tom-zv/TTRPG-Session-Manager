@@ -1,3 +1,4 @@
+import { reviewed } from "../../fixtures/lifecycle.js";
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
@@ -28,7 +29,6 @@ const record = (level: number, classId: PcClassId, value: number, method: 'max' 
   ({ level, classId, hp: { method, value }, spells: [] });
 const fighter = (level: number): PcClass => ({ id: FIGHTER, origin: { name: 'Fighter' }, level, hitDie: 10 });
 const start: DnD5eEncounterEvent = { type: 'startCombat', values: {} };
-const end: DnD5eEncounterEvent = { type: 'endCombat', values: {} };
 
 async function setup(scores: Partial<DnD5eEntityDetails['abilityScores']> = {}, hp = 28) {
   const http = createHttpAgent();
@@ -419,7 +419,7 @@ async function boundTough(made: Made) {
   await apply(addEntity(made.id), start);
   const bound = await made.read();
   await made.ok({ expectedRevision: bound.revisions.build, build: bound.build, acquire: [made.take(tough, bound)] });
-  await apply(end);
+  await apply(await reviewed(encounterId, "endCombat"));
   const released = await made.read();
   expect(released.calculated.hp).toEqual({ bonus: 9, owed: 6 });
   return { tough, released };
@@ -467,7 +467,7 @@ describe('maximum HP while a live encounter holds the vitals (catalog-vitals 04,
     expect(await instance()).toMatchObject({ maxHp: 31 });
 
     // The encounter ends: the release writes 31 back and the owed +6 stays until settled.
-    await apply(end);
+    await apply(await reviewed(encounterId, "endCombat"));
     const released = await made.read();
     expect(released.context.authority.kind).toBe('persistent');
     expect(released.vitals.maxHp).toBe(31);
@@ -553,7 +553,7 @@ describe('maximum HP while a live encounter holds the vitals (catalog-vitals 04,
     await apply(addEntity(made.id), start);
     const bound = await made.read();
     await made.ok({ expectedRevision: bound.revisions.build, build: bound.build, acquire: [made.take(tough, bound)] });
-    await apply(end);
+    await apply(await reviewed(encounterId, "endCombat"));
     const released = await made.read();
     const saved = await made.ok({ expectedRevision: released.revisions.build, build: released.build });
     expect(saved.vitals.maxHp).toBe(37);

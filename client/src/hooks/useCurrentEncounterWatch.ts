@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "src/app/contexts/AuthContext.js";
-import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
-import { refreshEncounterLists } from "src/api/query/useCampaignQueries.js";
+import { CAMPAIGN_KEYS, isCampaignStatsKey } from "src/api/query/keys.js";
+import { readAgain, refreshEncounterLists } from "src/api/query/useCampaignQueries.js";
 import { watchCampaign } from "src/services/SocketService/namespaces/campaigns.js";
 
 /**
@@ -22,7 +22,8 @@ export function useCurrentEncounterWatch(campaignId: number | null): void {
       // Only a GM ever reads the list, so for a player its key matches no query.
       void refreshEncounterLists(queryClient, campaignId);
       // A new start often follows an End, which adds a past fight.
-      void queryClient.invalidateQueries({ queryKey: CAMPAIGN_KEYS.encounterHistory(userId, campaignId), exact: true });
+      void readAgain(queryClient, { predicate: ({ queryKey }) => isCampaignStatsKey(queryKey, campaignId) });
+      void readAgain(queryClient, { queryKey: CAMPAIGN_KEYS.encounterHistory(userId, campaignId), exact: true });
     });
   }, [campaignId, userId, sessionToken, queryClient]);
 }

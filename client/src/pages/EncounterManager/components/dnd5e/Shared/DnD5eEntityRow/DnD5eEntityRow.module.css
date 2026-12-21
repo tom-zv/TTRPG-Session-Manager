@@ -1096,3 +1096,39 @@
     justify-self: end;
   }
 }
+
+.entityName button {
+  display: block;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.gmRow.selected .entityName {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.gmRow[data-checked],
+.gmRow[data-targeted] {
+  background: #2d3642;
+  border-color: #8495a9;
+  color: #d6e2ef;
+}
+
+.gmRow:is([data-checked], [data-targeted]) .initiativeTab {
+  background: transparent;
+}
+
+.gmRow.active {
+  border-inline-start: 3px solid var(--accent-secondary);
+}
+
+.gmRow.active .initiativeTab::before {
+  content: "▸";
+  color: var(--accent-secondary);
+}

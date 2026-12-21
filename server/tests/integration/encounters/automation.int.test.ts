@@ -1,3 +1,4 @@
+import { reviewed } from "../../fixtures/lifecycle.js";
 import { expect, test } from "vitest";
 import type { EncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 import type { EncounterComposition } from "shared/DTO/encounterLibrary.js";
@@ -126,7 +127,7 @@ test("six saved rules get Manual and Status, live overrides survive reset and a 
   const before = await stored();
   expect(await submit(await player(), change(off))).toMatchObject({ success: false });
   expect(await stored()).toEqual(before);
-  await gm.send({ type: "resetEncounter", values: {} });
+  await gm.send(await reviewed(gm.state.id, "resetEncounter"));
   await start();
   expect((await stored()).settings).toEqual({ ...settings, automation: { ...settings.automation, immunityWarnings: true } });
 });
@@ -208,4 +209,18 @@ test("an immune target stays eligible, implicit causes freeze on application and
   expect(await caster()).toMatchObject({ inGrave: true, isConcentrating: false });
   await actor.waitForVersion(gm.state.version);
   expect(actor.state).toEqual(await stored());
+});
+
+test("an End review survives a pending save appearing without settling it or ticking the turn", async () => {
+  const { gm, start, stored } = await table();
+  await gm.send({ type: "effect", values: { type: "apply", source: 0,
+    preset: { name: "Ward", saves: [save] }, targets: [{ instanceId: 0 }] } });
+  await start();
+  const ending = await reviewed(gm.state.id, "endCombat");
+  await gm.send(change({ recurringSaves: true }));
+  const before = await stored();
+  expect(pendingForTurn(rosterState(before))).toHaveLength(1);
+  await gm.send(ending);
+  expect(await stored()).toMatchObject({ phase: "ended", currentRound: before.currentRound,
+    currentTurn: before.currentTurn, effects: before.effects });
 });

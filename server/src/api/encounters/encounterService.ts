@@ -1,3 +1,4 @@
+import type { LifecycleAction } from "shared/domain/encounters/dnd5e/lifecycle.js";
 import { corePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { lockCampaignAndCurrentEncounter, readCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { notifyPcSheetCampaignChanged } from "src/api/pcSheets/pcSheetChanges.js";
@@ -15,7 +16,7 @@ import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import type { OpeningHpReview } from "shared/domain/encounters/dnd5e/openingHp.js";
 import type { CurrentEncounterDTO, PastEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { currentEncounterToDto, pastEncounterToDto } from "src/api/campaigns/campaignTransformer.js";
-import { releaseCurrentEncounter, listEndedEncounters, listEncounterSummaries } from "src/services/encounters/encounterSystems.js";
+import { listEndedEncounters, listEncounterSummaries } from "src/services/encounters/encounterSystems.js";
 
 export const ENCOUNTER_NOT_FOUND = "Encounter not found";
 
@@ -89,6 +90,20 @@ async function getOpeningHp(
   return review;
 }
 
+async function getLifecycleReview(
+  user: Pick<UserDB, "id" | "is_gm">, campaignId: number, id: number, action: LifecycleAction,
+) {
+  await campaignService.assertCampaignAccess(user, campaignId);
+  // Also orders a reconciliation read behind a command whose reply was lost.
+  const result = await encounterRequestQueue.enqueue(id, () => withReadSnapshot(corePool, async db => {
+    const campaign = await readCampaignAndCurrentEncounter(db, campaignId);
+    if (!campaign.active) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+    return dnd5eEncounterService.readLifecycle(db, campaignId, campaign, id, action);
+  }));
+  await campaignService.assertCampaignAccess(user, campaignId);
+  return result;
+}
+
 async function updateEncounter(
   id: number,
   data: encounterUpdateDataDB
@@ -113,16 +128,17 @@ async function updateEncounter(
  * Delete an encounter; returns its campaign. Deleting the campaign's current encounter clears the
  * selection through the cascade on `core.campaign_current_encounters`; any other one leaves it.
  */
-async function deleteEncounter(id: number): Promise<{ campaignId: number }> {
+async function deleteEncounter(id: number, confirmation: { campaignId: number; review: string }): Promise<{ campaignId: number }> {
   // Queued behind any request in progress, so a running engine cannot store state for a deleted row.
   return encounterRequestQueue.enqueue(id, async () => {
     const encounter = await encounterModel.getEncounterDetailsById(id);
     if (!encounter) throw new NotFoundError(`Encounter with ID ${id} not found`);
     const afterCommit = await withTransaction(corePool, async db => {
-      const { selected } = await lockCampaignAndCurrentEncounter(db, encounter.campaign_id);
-      const afterCommit = selected === id ? await releaseCurrentEncounter(db, id) : undefined;
+      const campaign = await lockCampaignAndCurrentEncounter(db, encounter.campaign_id);
+      if (!campaign.active || confirmation.campaignId !== encounter.campaign_id) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+      const publish = await dnd5eEncounterService.prepareDeletion(db, encounter.campaign_id, campaign, id, confirmation.review);
       if (!(await encounterModel.deleteEncounter(id, db))) throw new NotFoundError(`Encounter with ID ${id} not found`);
-      return afterCommit;
+      return publish;
     }, "READ COMMITTED");
 
     encounterEngineManager.discardEngine(id);
@@ -184,6 +200,7 @@ export default {
   getCampaignEncountersBySystem,
   getCampaignEncounterDetails,
   getOpeningHp,
+  getLifecycleReview,
   updateEncounter,
   deleteEncounter,
   getCurrentEncounter,

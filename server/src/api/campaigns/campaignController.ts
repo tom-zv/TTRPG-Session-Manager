@@ -194,7 +194,9 @@ async function addMember(req: Request, res: Response, next: NextFunction) {
 
 async function removeMember(req: Request, res: Response, next: NextFunction) {
   try {
-    await campaignService.removeMember(parseId(req.params.id, "campaign ID"), parseId(req.params.userId, "user ID"));
+    const id = parseId(req.params.id, "campaign ID");
+    await campaignService.removeMember(id, parseId(req.params.userId, "user ID"));
+    notifyCurrentEncounterChanged(id);
     res.status(204).end();
   } catch (error) { next(error); }
 }

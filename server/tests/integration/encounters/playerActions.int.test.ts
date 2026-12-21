@@ -1,3 +1,4 @@
+import { confirmation, reviewed } from "../../fixtures/lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { expect, test, vi } from "vitest";
 import type { Socket } from "socket.io-client";
@@ -10,6 +11,7 @@ import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
@@ -45,8 +47,9 @@ async function createEntity(agent: Agent, gm: Account, name: string, role: "pc" 
   return entity;
 }
 
-const send = (socket: Socket, encounterId: number, event: DnD5eEncounterEvent) =>
-  emitWithAck(socket, "encounter:request", { encounterId, requestId: randomUUID(), requestedEvents: [event] }) as Promise<Ack>;
+const send = (socket: Socket, encounterId: number, event: DnD5eEncounterEvent, baseVersion?: number) =>
+  emitWithAck(socket, "encounter:request", { encounterId, requestId: randomUUID(), requestedEvents: [event],
+    ...(baseVersion !== undefined && { baseVersion }) }) as Promise<Ack>;
 
 const join = (socket: Socket, encounterId: number) =>
   emitWithAck(socket, "encounter:join", { encounterId }) as Promise<EncounterJoinAck>;
@@ -91,7 +94,7 @@ async function runningAmbush() {
   expect(await join(observerSocket, ambush)).toMatchObject({ success: true });
   // Instance IDs follow the order of addition.
   const ids = { bram: 0, cora: 1, goblin: 2, lurker: 3 };
-  return { agent, gm, player, campaign, ambush, goblin, server, gmSocket, playerSocket, observerSocket, ids };
+  return { agent, gm, player, other, campaign, ambush, goblin, server, gmSocket, playerSocket, observerSocket, ids };
 }
 
 test("a player damages and heals other visible targets, runs only their own character, and is refused everything else", async () => {
@@ -360,7 +363,7 @@ test("a request sent from a board that another start has replaced changes nothin
 
   // Bridge ends and stays the selected board, read-only for players and the GM.
   expect(await join(playerSocket, bridge)).toMatchObject({ success: true });
-  expect(await send(gmOnBridge, bridge, phase("endCombat"))).toEqual({ success: true });
+  expect(await send(gmOnBridge, bridge, await reviewed(bridge, "endCombat"))).toEqual({ success: true });
   const final = await stored(bridge);
   expect(final.phase).toBe("ended");
   expect(await send(playerSocket, bridge, { type: "damage", values: { targetId: 0, amount: 1 } }))
@@ -384,12 +387,12 @@ test("history lists ended fights by phase only; players open them read-only; res
   await asToken(agent.put(`/api/dnd5e/encounters/${labelled}`), gm.token).send({ data: { status: "completed" } }).expect(200);
   expect(await historyOf(agent, player, campaign.id)).toEqual([]);
 
-  expect(await send(gmSocket, ambush, phase("endCombat"))).toEqual({ success: true });
+  expect(await send(gmSocket, ambush, await reviewed(ambush, "endCombat"))).toEqual({ success: true });
   const bridge = await createEncounter(gm, campaign.id, "Bridge");
   expect(await join(gmSocket, bridge)).toMatchObject({ success: true });
   expect(await send(gmSocket, bridge, add(goblin))).toEqual({ success: true });
   expect(await send(gmSocket, bridge, phase("startCombat"))).toEqual({ success: true });
-  expect(await send(gmSocket, bridge, phase("endCombat"))).toEqual({ success: true });
+  expect(await send(gmSocket, bridge, await reviewed(bridge, "endCombat"))).toEqual({ success: true });
   expect(await historyOf(agent, player, campaign.id)).toEqual([bridge, ambush]);
   await asToken(agent.get(`/api/campaigns/${campaign.id}/encounter-history`), outsider.token).expect(404);
   expect(await historyOf(agent, gm, elsewhere.id)).toEqual([]);
@@ -409,11 +412,11 @@ test("history lists ended fights by phase only; players open them read-only; res
 
   // Resetting a past fight (not current) returns it to prep, out of history, and the third stays current.
   expect(await join(gmSocket, ambush)).toMatchObject({ success: true });
-  expect(await send(gmSocket, ambush, phase("resetEncounter"))).toEqual({ success: true });
+  expect(await send(gmSocket, ambush, await reviewed(ambush, "resetEncounter"))).toEqual({ success: true });
   expect(await historyOf(agent, player, campaign.id)).toEqual([bridge]);
   const fresh = await server.connect("/encounter", player.token);
   expect(await join(fresh, ambush)).toMatchObject({ success: false, error: "Encounter not found" });
-  await asToken(agent.delete(`/api/dnd5e/encounters/${bridge}`), gm.token).expect(200);
+  await asToken(agent.delete(`/api/dnd5e/encounters/${bridge}`), gm.token).send(await confirmation(bridge, "deleteEncounter")).expect(200);
   expect(await historyOf(agent, player, campaign.id)).toEqual([]);
   expect((await asToken(agent.get(`/api/campaigns/${campaign.id}/current-encounter`), player.token).expect(200)).body)
     .toMatchObject({ encounter: { id: third } });
@@ -421,12 +424,13 @@ test("history lists ended fights by phase only; players open them read-only; res
 
 test("opening and unloading an older past fight, or refusing a late GM hit on it, preserves its snapshot and place", async () => {
   const { agent, gm, player, campaign, ambush, goblin, gmSocket, playerSocket, observerSocket, ids } = await runningAmbush();
-  expect(await send(gmSocket, ambush, phase("endCombat"))).toEqual({ success: true });
+  expect(await send(gmSocket, ambush, await reviewed(ambush, "endCombat"))).toEqual({ success: true });
   const bridge = await createEncounter(gm, campaign.id, "Bridge");
   expect(await join(gmSocket, bridge)).toMatchObject({ success: true });
-  for (const event of [add(goblin), phase("startCombat"), phase("endCombat")]) {
+  for (const event of [add(goblin), phase("startCombat")]) {
     expect(await send(gmSocket, bridge, event)).toEqual({ success: true });
   }
+  expect(await send(gmSocket, bridge, await reviewed(bridge, "endCombat"))).toEqual({ success: true });
   // Distinct ages avoid a wait for timestamp precision. The older snapshot needs load-time defaults.
   await dnd5ePool.execute(
     `UPDATE dnd5e.encounter_snapshots SET snapshot_at = ?, snapshot = JSON_REMOVE(snapshot, '$.settings') WHERE encounter_id = ?`,
@@ -502,4 +506,87 @@ test("A player settles a save on their own character and removes an effect from 
   expect(after.effects!.pending).toEqual([]);
   expect(after.effects!.applications.map(app => [app.snapshot.name, app.recipients.map(row => row.instanceId)]))
     .toEqual([["Hex", [ids.lurker]]]);
+});
+
+test("a manual reaction mark follows the board's authority, persists for a joiner, and only a member's own turn start refreshes it", async () => {
+  const { agent, gm, ambush, gmSocket, playerSocket, observerSocket, server, ids } = await runningAmbush();
+  const mark = (targetId: number, used = true): DnD5eEncounterEvent => ({ type: "setReactionUsed", values: { targetId, used } });
+  // A mark names the board version its sender saw. Anything older is refused.
+  const markNow = async (socket: Socket, target: number, used = true) =>
+    send(socket, ambush, mark(target, used), (await stored(ambush)).version);
+  const flags = async () => (await stored(ambush)).entityStates.map(member => member.reactionUsed);
+  const refusal = { success: false, error: "Not authorized to perform event: setReactionUsed" };
+
+  // A player marks and corrects their own character in one event. Nothing else about the board changes.
+  const seen = waitForEvent(gmSocket, "encounter:operation");
+  expect(await markNow(playerSocket, ids.bram)).toEqual({ success: true });
+  expect(((await seen)[0] as EncounterOperation).appliedEvents).toEqual([mark(ids.bram)]);
+  expect(await flags()).toEqual([true, false, false, false]);
+  const marked = await stored(ambush);
+  expect(await markNow(playerSocket, ids.bram, false)).toEqual({ success: true });
+  expect(await markNow(playerSocket, ids.bram)).toEqual({ success: true });
+  const again = await stored(ambush);
+  expect(again).toEqual({ ...marked, version: again.version });
+
+  // A teammate's character, an unrelated creature, a hidden character of their own, an observer and a malformed mark.
+  const before = await stored(ambush);
+  for (const [socket, target] of [[playerSocket, ids.cora], [playerSocket, ids.goblin], [playerSocket, ids.lurker], [observerSocket, ids.bram]] as const) {
+    expect(await markNow(socket, target)).toEqual(refusal);
+  }
+  expect(await send(playerSocket, ambush, { type: "setReactionUsed", values: { targetId: ids.bram, used: "yes" } } as never, (await stored(ambush)).version)).toMatchObject({ success: false });
+  expect(await stored(ambush)).toEqual(before);
+
+  // The GM corrects anyone's, including one the table cannot see.
+  for (const target of [ids.cora, ids.goblin, ids.lurker]) expect(await markNow(gmSocket, target)).toEqual({ success: true });
+  expect(await flags()).toEqual([true, true, true, true]);
+
+  // A joiner receives the persisted marks.
+  const joiner = await server.connect("/encounter", gm.token);
+  const joined = async () => {
+    const ack = await join(joiner, ambush);
+    if (!ack.success) throw new Error(ack.error);
+    return ack.encounterState as DnD5eEncounterState;
+  };
+  expect((await joined()).entityStates.map(member => member.reactionUsed)).toEqual([true, true, true, true]);
+
+  // Ending a turn refreshes only the members whose turn begins: Cora, then the goblin, then the lurker, then Bram.
+  const endTurn = async () => {
+    const board = await stored(ambush);
+    const templates = currentSlot(rosterState(board))!.memberIds.map(id => board.entityStates.find(member => member.instanceId === id)!.templateId);
+    const batch = (await asToken(agent.post("/api/dnd5e/entities/batch"), gm.token).send({ entityIds: templates }).expect(200)).body as { entities: DnD5eEntityDetails[] };
+    const controllers = templates.map(id => {
+      const details = batch.entities.find(entity => entity.templateId === id)!;
+      return { controllerUserIds: [...details.controllerUserIds ?? []].sort((a, b) => a - b), controllerRevision: details.controllerRevision ?? 0 };
+    });
+    return send(gmSocket, ambush, turnRequest(board, (await actionModel.currentRun(ambush, dnd5ePool))!.runId, controllers));
+  };
+  for (const expected of [[true, false, true, true], [true, false, false, true], [true, false, false, false], [false, false, false, false]]) {
+    expect(await endTurn()).toEqual({ success: true });
+    expect(await flags()).toEqual(expected);
+  }
+  // A mark sent before a turn began cannot spend the reaction that turn refreshed. A fresh one still can.
+  expect(await markNow(gmSocket, ids.cora)).toEqual({ success: true });
+  const staleVersion = (await stored(ambush)).version;
+  expect(await endTurn()).toEqual({ success: true });
+  const refreshed = await stored(ambush);
+  expect(refreshed.entityStates.find(member => member.instanceId === ids.cora)!.reactionUsed).toBeFalsy();
+  expect(await send(playerSocket, ambush, mark(ids.cora), staleVersion)).toMatchObject({ success: false });
+  expect(await send(gmSocket, ambush, mark(ids.cora), staleVersion)).toMatchObject({ success: false });
+  expect(await send(gmSocket, ambush, mark(ids.cora))).toMatchObject({ success: false });
+  expect(await stored(ambush)).toEqual(refreshed);
+  expect(await markNow(gmSocket, ids.cora)).toEqual({ success: true });
+  expect((await stored(ambush)).entityStates.find(member => member.instanceId === ids.cora)!.reactionUsed).toBe(true);
+  // The client replay of those turns agrees with the stored board.
+  expect(await joined()).toEqual(await stored(ambush));
+
+  // After End nobody marks anything.
+  expect(await send(gmSocket, ambush, await reviewed(ambush, "endCombat"))).toEqual({ success: true });
+  const final = await stored(ambush);
+  expect(final.entityStates.find(member => member.instanceId === ids.cora)!.reactionUsed).toBe(true);
+  for (const socket of [playerSocket, gmSocket]) {
+    expect(await send(socket, ambush, mark(ids.cora, false), final.version)).toMatchObject({ success: false });
+    expect(await send(socket, ambush, { type: "setCurrentHp", values: { targetId: ids.cora, hp: 1 } }, final.version))
+      .toMatchObject({ success: false });
+  }
+  expect(await stored(ambush)).toEqual(final);
 });

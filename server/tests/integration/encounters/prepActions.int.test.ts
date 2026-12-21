@@ -20,6 +20,7 @@ import { createCampaign, createGm, createPlayer } from "../../support/factories.
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { emitWithAck, startSocketServer, waitForEvent } from "../../support/socket.js";
+import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 
 const effect = (values: ApplicationIntent): DnD5eEncounterEvent => ({ type: "effect", values });
 const deploy = (memberIds: number[], timing: "normal" | "actNext" = "normal"): RosterRequest =>
@@ -371,4 +372,55 @@ test("Joining the next group preserves its insertion once and joining it after i
   expect([tail.currentRound, currentSlot(tail)?.initiative]).toEqual([1, -3]);
   await peer.waitForVersion(tail.version);
   expect(peer.state).toEqual(tail);
+});
+
+test("Start deals every blank turn after a negative total, keeps a deliberate tie order and records the rule for replay", async () => {
+  const { gm, guard, archer, prep, roster, start, stored } = await table();
+  const seen: EncounterOperation[] = [];
+  gm.socket.on("encounter:operation", (operation: EncounterOperation) => seen.push(operation));
+  await prep.add(gm.state.version, [
+    { templateId: guard },
+    { templateId: guard, initiative: -1 },
+    { templateId: archer, initiative: 0 },
+    { templateId: archer, initiative: 12 },
+    { templateId: guard, initiative: 12 },
+  ]);
+  // Instances 3 and 4 tie on 12. Put the later one first on purpose. The stored order stays sorted by
+  // the numeric total, where a blank counts as 0, so it cannot already place the blank after the −1.
+  await gm.send(roster({ type: "order", initiativeOrder: [4, 3, 0, 2, 1] }));
+  expect(rosterState(gm.state).initiativeOrder).toEqual([4, 3, 0, 2, 1]);
+  await start();
+  const board = await stored();
+  expect(board.phase).toBe("running");
+  // The entered 0 and −1 precede the blank, which would otherwise sort as a zero ahead of −1.
+  expect(board.initiativeOrder).toEqual([4, 3, 2, 1, 0]);
+  const recorded = seen.flatMap(operation => operation.appliedEvents).filter(event => event.type === "startCombat");
+  expect(recorded).toEqual([{ type: "startCombat", values: { blanksLast: true } }]);
+});
+
+test("after a blank-last Start a live insertion or tie swap keeps the blank last and the client replays the same board", async () => {
+  const { gm, guard, archer, prep, roster, start, stored, refuse } = await table();
+  await prep.add(gm.state.version, [
+    { templateId: guard },
+    { templateId: guard, initiative: -1 },
+    { templateId: archer, initiative: 10 },
+    { templateId: archer, initiative: 10 },
+  ]);
+  await start();
+  expect((await stored()).initiativeOrder).toEqual([2, 3, 1, 0]);
+  expect((await stored()).roster.blanksLast).toBe(true);
+  // A turn scored 5 joins between the tie and the negative total, not after it or the blank.
+  await prep.add(gm.state.version, [{ templateId: guard, initiative: 5 }]);
+  const inserted = await stored();
+  expect(inserted.initiativeOrder).toEqual([2, 3, 4, 1, 0]);
+  expect(inserted.roster.schedule.remaining).toEqual(["actor:3", "actor:4", "actor:1", "actor:0"]);
+  // Swapping the tie is accepted, and moving the blank ahead of −1 in the same order is not.
+  await refuse(gm, roster({ type: "order", initiativeOrder: [3, 2, 4, 0, 1] }));
+  await gm.send(roster({ type: "order", initiativeOrder: [3, 2, 4, 1, 0] }));
+  // Scoring the blank puts it among the entered totals, and clearing a total sends it behind them.
+  await gm.send(roster({ type: "initiative", instanceId: 0, initiative: -4 }));
+  await gm.send(roster({ type: "initiative", instanceId: 4, initiative: null }));
+  const live = await stored();
+  expect(live.initiativeOrder).toEqual([3, 2, 1, 0, 4]);
+  expect(gm.state).toEqual(live);
 });

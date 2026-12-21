@@ -473,7 +473,7 @@ describe("campaign-scoped prep", () => {
           encountersCompleted: 0,
           totalRounds: 0,
           includesRunning: false,
-          partyStats: [],
+          partyStats: [], combatants: [],
           enemySummary: { totalDamageDealt: 0, totalDamageTaken: 0, totalKilled: 0, topThreats: [] },
           encounterTimeline: [],
           attribution: { totalDamageEvents: 0, attributedDamageEvents: 0, environmentDamageEvents: 0, unattributedDamageEvents: 0, coveragePercent: 100 },

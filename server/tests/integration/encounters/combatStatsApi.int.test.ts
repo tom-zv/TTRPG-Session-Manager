@@ -58,11 +58,16 @@ function hit(encounterId: number, campaignId: number, overrides: Partial<InsertC
     target_entity_id: null,
     target_name: "Goblin",
     target_role: "creature",
+    target_side: "enemy",
+    target_group: null,
     source_kind: "combatant",
     source_instance_id: 0,
     source_entity_id: null,
     source_name: "Aria",
     source_role: "pc",
+    source_side: "party",
+    source_group: null,
+    actor: null,
     recorded_by_user_id: null,
     raw_amount: 7,
     effective_amount: 7,
@@ -78,8 +83,8 @@ function hit(encounterId: number, campaignId: number, overrides: Partial<InsertC
 /** The goblin hits Aria. */
 const goblinHit = (encounterId: number, campaignId: number, amount: number, overrides: Partial<InsertCombatEventRow> = {}) =>
   hit(encounterId, campaignId, {
-    target_instance_id: 0, target_name: "Aria", target_role: "pc",
-    source_instance_id: 1, source_name: "Goblin", source_role: "creature",
+    target_instance_id: 0, target_name: "Aria", target_role: "pc", target_side: "party",
+    source_instance_id: 1, source_name: "Goblin", source_role: "creature", source_side: "enemy",
     raw_amount: amount, effective_amount: amount,
     ...overrides,
   });
@@ -164,8 +169,8 @@ describe("encounter statistics", () => {
       expect.arrayContaining([[typo.id, true]]));
     expect(running.events).toHaveLength(3);
     expect(combatant(running, "Aria")).toMatchObject({ damageDealt: 7, damageTaken: 4, hitsLanded: 1 });
-    expect(running.partyTotals).toMatchObject({ damageDealt: 7, damageTaken: 4 });
-    expect(running.enemyTotals).toMatchObject({ damageDealt: 4, damageTaken: 7 });
+    expect(running.sideTotals.party).toMatchObject({ damageDealt: 7, damageTaken: 4 });
+    expect(running.sideTotals.enemy).toMatchObject({ damageDealt: 4, damageTaken: 7 });
     await statsOf(agent, player, encounterId).expect(403);
     await statsOf(agent, outsider, encounterId).expect(404);
 
@@ -251,33 +256,35 @@ describe("correcting combat events", () => {
   }
 
   const ariaDamage = async (agent: Agent, gm: Account, encounterId: number, name: string) =>
-    combatant((await statsOf(agent, gm, encounterId).expect(200)).body as EncounterCombatStats, name)?.damageDealt;
+    Object.fromEntries(((await statsOf(agent, gm, encounterId).expect(200)).body as EncounterCombatStats).combatants
+      .filter((row) => row.name === name && row.damageDealt).map((row) => [row.side, row.damageDealt]));
 
   test("a GM re-attributes an unknown hit and voids and restores a typo, and the totals follow", async () => {
     const { agent, gm, aria, encounterId, unattributed, typo } = await setupFight();
-    expect(await ariaDamage(agent, gm, encounterId, aria.name)).toBe(50);
+    expect(await ariaDamage(agent, gm, encounterId, aria.name)).toEqual({ party: 50 });
 
     const reattributed = (await patchEvent(agent, gm, encounterId, unattributed.id, {
       source: { kind: "combatant", instanceId: 0 },
     }).expect(200)).body as CombatEventRecord;
+    // Only the other hit recorded her as a PC, which does not say what she was at this one.
     expect(reattributed).toMatchObject({
       id: unattributed.id, sourceKind: "combatant", sourceInstanceId: 0,
-      sourceEntityId: aria.templateId, sourceName: aria.name, sourceRole: "pc", isVoided: false,
+      sourceEntityId: aria.templateId, sourceName: aria.name, sourceRole: null, isVoided: false,
     });
-    expect(await ariaDamage(agent, gm, encounterId, aria.name)).toBe(55);
+    expect(await ariaDamage(agent, gm, encounterId, aria.name)).toEqual({ party: 50, unknown: 5 });
 
     expect((await patchEvent(agent, gm, encounterId, typo.id, { isVoided: true }).expect(200)).body)
       .toMatchObject({ id: typo.id, isVoided: true });
-    expect(await ariaDamage(agent, gm, encounterId, aria.name)).toBe(5);
+    expect(await ariaDamage(agent, gm, encounterId, aria.name)).toEqual({ unknown: 5 });
     await patchEvent(agent, gm, encounterId, typo.id, { isVoided: false }).expect(200);
-    expect(await ariaDamage(agent, gm, encounterId, aria.name)).toBe(55);
+    expect(await ariaDamage(agent, gm, encounterId, aria.name)).toEqual({ party: 50, unknown: 5 });
 
     const environment = (await patchEvent(agent, gm, encounterId, typo.id, { source: { kind: "environment" } })
       .expect(200)).body as CombatEventRecord;
     expect(environment).toMatchObject({
       sourceKind: "environment", sourceInstanceId: null, sourceEntityId: null, sourceName: null, sourceRole: null,
     });
-    expect(await ariaDamage(agent, gm, encounterId, aria.name)).toBe(5);
+    expect(await ariaDamage(agent, gm, encounterId, aria.name)).toEqual({ unknown: 5 });
   });
 
   test("a correction waiting while the campaign is archived is refused and changes nothing", async () => {
@@ -334,8 +341,11 @@ describe("campaign statistics", () => {
     expect(stats).toMatchObject({ campaignId, encountersCompleted: 3, totalRounds: 9, includesRunning: false });
     expect(stats.partyStats).toHaveLength(1);
     expect(stats.partyStats[0]).toMatchObject({
-      key: `ent:${aria.templateId}`, damageDealt: 15, finishingBlows: 1, damageTaken: 3, timesDowned: 1, encountersParticipated: 2,
+      key: `party:ent:${aria.templateId}`, damageDealt: 15, finishingBlows: 1, damageTaken: 3, timesDowned: 1, encountersParticipated: 2,
     });
+    expect(stats.encounterTimeline.map(fight => [fight.phase, fight.endedAt, fight.runId,
+      fight.combatants.find(row => row.key === stats.partyStats[0].key)?.damageDealt]))
+      .toEqual([["ended", null, null, 6], ["ended", null, null, 9], ["ended", null, null, undefined]]);
     expect(stats.enemySummary).toMatchObject({ totalDamageDealt: 3, totalDamageTaken: 15, totalKilled: 1 });
     expect(stats.enemySummary.topThreats.map((row) => row.name)).toEqual(["Goblin"]);
     expect(stats.encounterTimeline.map((row) => [row.encounterId, row.partyDamageDealt, row.partyDamageTaken, row.partyDowns]))
@@ -346,6 +356,7 @@ describe("campaign statistics", () => {
     const withRunning = (await campaignStatsOf(agent, gm, campaignId, "?includeRunning=true").expect(200)).body as CampaignCombatStats;
     expect(withRunning).toMatchObject({ encountersCompleted: 3, totalRounds: 11, includesRunning: true });
     expect(withRunning.partyStats[0]).toMatchObject({ damageDealt: 115, encountersParticipated: 3 });
+    expect(withRunning.encounterTimeline.at(-1)).toMatchObject({ phase: "running", endedAt: null });
     expect(withRunning.encounterTimeline.map((row) => row.encounterId)).toEqual([first, second, quiet, running]);
     expect((await campaignStatsOf(agent, gm, campaignId).expect(200)).body).toMatchObject({ includesRunning: false, totalRounds: 9 });
 
@@ -360,13 +371,15 @@ describe("campaign statistics", () => {
     const later = await createEncounter(gm, campaignId, "Later");
     // Aria (0) fights the Lurker (1, added hidden and never revealed) and a goblin (2). In the later
     // fight instance 1 is a visible wolf: hiding is per encounter.
-    await setPhase(ambush, "ended", 2, [encounterEntity(0), encounterEntity(1, { hidden: true }), encounterEntity(2)]);
-    await setPhase(later, "ended", 1, [encounterEntity(0), encounterEntity(1)]);
+    const { templateId } = await createEntity(agent, gm, "Aria", "pc");
+    const aria = encounterEntity(0, { templateId, displayName: undefined });
+    await setPhase(ambush, "ended", 2, [aria, encounterEntity(1, { hidden: true, displayName: "Lurker" }), encounterEntity(2, { displayName: "Goblin" })]);
+    await setPhase(later, "ended", 1, [aria, encounterEntity(1, { displayName: "Wolf" })]);
     await combatEventsModel.insertEvents([
-      goblinHit(ambush, campaignId, 5, { source_name: "Lurker" }),
-      hit(ambush, campaignId, { target_name: "Lurker" }),
-      goblinHit(ambush, campaignId, 2, { source_instance_id: 2 }),
-      goblinHit(later, campaignId, 3, { source_name: "Wolf" }),
+      goblinHit(ambush, campaignId, 5, { source_name: "Lurker", target_entity_id: templateId }),
+      hit(ambush, campaignId, { target_name: "Lurker", source_entity_id: templateId }),
+      goblinHit(ambush, campaignId, 2, { source_instance_id: 2, target_entity_id: templateId }),
+      goblinHit(later, campaignId, 3, { source_name: "Wolf", target_entity_id: templateId }),
     ]);
 
     const seen = (await statsOf(agent, player, ambush).expect(200)).body as EncounterCombatStats;
@@ -398,19 +411,19 @@ describe("campaign statistics", () => {
     const asNpc = await createEncounter(gm, campaignId, "Before joining");
     const asPc = await createEncounter(gm, campaignId, "After joining");
     await combatEventsModel.insertEvents([
-      hit(asNpc, campaignId, { ...asAria, source_role: "npc" }),
+      hit(asNpc, campaignId, { ...asAria, source_role: "npc", source_side: "enemy" }),
       hit(asPc, campaignId, { ...asAria }),
     ]);
     await setPhase(asNpc, "ended");
     await setPhase(asPc, "ended");
 
     const stats = (await campaignStatsOf(agent, player, campaignId).expect(200)).body as CampaignCombatStats;
-    expect(stats.partyStats).toMatchObject([{ key: `ent:${aria.templateId}`, role: "pc", damageDealt: 7, encountersParticipated: 1 }]);
+    expect(stats.partyStats).toMatchObject([{ key: `party:ent:${aria.templateId}`, role: "pc", damageDealt: 7, encountersParticipated: 1 }]);
     expect(stats.encounterTimeline.map((row) => row.partyDamageDealt)).toEqual([0, 7]);
     const partyDamage = stats.partyStats.reduce((sum, row) => sum + row.damageDealt, 0);
     expect(partyDamage).toBe(stats.encounterTimeline.reduce((sum, row) => sum + row.partyDamageDealt, 0));
     expect(stats.enemySummary).toMatchObject({ totalDamageDealt: 7, totalDamageTaken: 14 });
-    expect(stats.enemySummary.topThreats).toMatchObject([{ key: `ent:${aria.templateId}`, role: "npc", damageDealt: 7 }]);
+    expect(stats.enemySummary.topThreats).toMatchObject([{ key: `enemy:ent:${aria.templateId}`, role: "npc", damageDealt: 7 }]);
   });
 
   test("a snapshot from before phases existed counts as running when a round was played", async () => {

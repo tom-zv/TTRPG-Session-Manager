@@ -75,7 +75,7 @@ export const EntityRowLiveActions: React.FC<EntityRowLiveActionsProps> = ({
       <LiveHpActionControl
         entityName={entityName}
         disabled={!canAdjustHp}
-        onTarget={targets?.selected.length
+        onTarget={targets
           ? (action, input, accepted) => targets.begin(action, entity.instanceId, input, targets.version, accepted)
           : undefined}
         onDamage={handleQuickDamage}

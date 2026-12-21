@@ -1,3 +1,4 @@
+import { reviewed } from "../../fixtures/lifecycle.js";
 import type { RowDataPacket } from "mysql2";
 import { expect, test, vi } from "vitest";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -140,20 +141,21 @@ test("a missing operation triggers a rejoin and the player resumes at the next v
 test("Reset ahead of a delayed player hit restores stored carry and rejects both the old turn and a first delivery after restart", async () => {
   const { gm, players: [player], encounterId, converged, turn } = await runningTable();
   const pc = gm.state.entityStates[0].templateId;
-  const reset = { type: "resetEncounter", values: {} } satisfies DnD5eEncounterEvent;
   const start = { type: "startCombat", values: {} } satisfies DnD5eEncounterEvent;
   // Seed a distinguishable carry. A direct reset must use neither maximum nor damaged live HP.
   await gm.send(damage(0, 9));
-  await gm.send({ type: "endCombat", values: {} });
-  await gm.send([reset, start]);
+  await gm.send(await reviewed(gm.state.id, "endCombat"));
+  await gm.send(await reviewed(gm.state.id, "resetEncounter"));
+  await gm.send(start);
   await gm.send(damage(0, 13));
-  await converged(5);
+  await converged(6);
   expect(player.state.entityStates[0].currentHp).toBe(78);
   const run = (await actionModel.currentRun(encounterId, dnd5ePool))!;
-  const request = (event: DnD5eEncounterEvent) => encounterRequest([event], { encounterId, baseVersion: 5 });
+  const request = (event: DnD5eEncounterEvent) => encounterRequest([event], { encounterId, baseVersion: 6 });
   const oldTurn = request(turn(run.runId));
   const lateHit = request(damage(0, 7));
 
+  const reset = await reviewed(encounterId, "resetEncounter");
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const held = encounterRequestQueue.enqueue(encounterId, () => gate);
@@ -172,7 +174,7 @@ test("Reset ahead of a delayed player hit restores stored carry and rejects both
     enqueue.mockRestore();
   }
 
-  await converged(6);
+  await converged(7);
   expect(player.state.phase).toBe("setup");
   expect(player.state.entityStates[0].currentHp).toBe(91);
   expect(await readPcCurrentHp(dnd5ePool, pc)).toBe(91);
@@ -183,11 +185,11 @@ test("Reset ahead of a delayed player hit restores stored carry and rejects both
   expect(rebound.binding).toEqual({ encounterId, instanceId: 0 });
   expect(await emitWithAck(player.socket, "encounter:request", oldTurn)).toMatchObject({ success: false });
   expect(await emitWithAck(player.socket, "encounter:request", lateHit)).toMatchObject({ success: false });
-  await converged(7);
+  await converged(8);
   expect(await readPcSheetRow(dnd5ePool, pc)).toEqual(rebound);
   const next = (await actionModel.currentRun(encounterId, dnd5ePool))!;
   expect(next.runId).not.toBe(run.runId);
-  expect(await actionModel.listAfter(next, 0, dnd5ePool)).toMatchObject([{ version: 7, kind: "startCombat" }]);
+  expect(await actionModel.listAfter(next, 0, dnd5ePool)).toMatchObject([{ version: 8, kind: "startCombat" }]);
   expect(await combatEventsModel.listByEncounterId(encounterId)).toEqual([]);
   expect(player.state.entityStates[0].currentHp).toBe(91);
 });

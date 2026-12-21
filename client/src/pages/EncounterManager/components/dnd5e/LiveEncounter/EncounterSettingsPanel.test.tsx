@@ -1,3 +1,4 @@
+import { useAuth } from "src/app/contexts/AuthContext.js";
 import { act, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -121,6 +122,63 @@ test.each([false, true])("a failed live save retains edits until confirmed, with
   expect(sent).toEqual([{ type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "hidden" } } } }]);
 });
 
+test("B06a-R3 · Apply that never left says so, and one that got no answer waits for a fresh read before it can be repeated", async () => {
+  const user = userEvent.setup();
+  const sent: unknown[] = [];
+  const rechecks: number[] = [];
+  let unknown = false;
+  const actions = { global: new DnD5eGlobalActions(async event => { sent.push(event); return false; }) };
+  const view = (syncs: number) => <EncounterSettingsPanel userId={2} campaignId={3} settings={applied} actions={actions}
+    canMutate unanswered={() => unknown} unsent={() => !unknown} syncs={syncs} recheck={() => { rechecks.push(syncs); }} />;
+  const { rerender } = renderWithProviders(view(1), { user: testUser({ id: 2 }) });
+  await user.click(await screen.findByRole("button", { name: "Encounter settings" }));
+  await user.click(button("Hidden"));
+  await user.click(button("Apply to encounter"));
+  // No connection: nothing was sent, it is no refusal and no guess about the board, and Apply is not held back.
+  await screen.findByText(/Not sent\. The connection was down\. Your edits are kept\./);
+  expect(rechecks).toEqual([]);
+  expect(button("Apply to encounter")).toBeEnabled();
+
+  unknown = true;
+  await user.click(button("Apply to encounter"));
+  await screen.findByText("No reply. Reading the board again…");
+  expect(rechecks).toEqual([1]);
+  expect(button("Apply to encounter")).toBeDisabled();
+  expect(button("Hidden")).toHaveAttribute("aria-pressed", "true");
+  rerender(view(2));
+  await screen.findByText(/It may have applied\. Check the board before applying again\./);
+  expect(button("Apply to encounter")).toBeEnabled();
+  expect(sent).toHaveLength(2);
+});
+
+test("P09-R1 · a failed read after an Apply with no answer keeps the edits, offers a read that sends nothing, and holds Apply until a read worked", async () => {
+  const user = userEvent.setup();
+  const sent: unknown[] = [];
+  const rechecks: number[] = [];
+  const actions = { global: new DnD5eGlobalActions(async event => { sent.push(event); return false; }) };
+  const view = (syncs: number, readFailed: boolean) => <EncounterSettingsPanel userId={2} campaignId={3} settings={applied} actions={actions}
+    canMutate unanswered={() => true} syncs={syncs} readFailed={readFailed} recheck={() => { rechecks.push(syncs); }} />;
+  const { rerender } = renderWithProviders(view(1, false), { user: testUser({ id: 2 }) });
+  await user.click(await screen.findByRole("button", { name: "Encounter settings" }));
+  await user.click(button("Hidden"));
+  await user.click(button("Apply to encounter"));
+  await screen.findByText("No reply. Reading the board again…");
+  expect(screen.queryByRole("button", { name: "Read the board again" })).toBeNull();
+
+  rerender(view(1, true));
+  await screen.findByText("No reply. The board could not be read. Your edits are kept.");
+  expect(button("Apply to encounter")).toBeDisabled();
+  await user.click(button("Read the board again"));
+  expect(rechecks).toEqual([1, 1]);
+  expect(sent).toHaveLength(1);
+
+  rerender(view(2, false));
+  await screen.findByText(/It may have applied\. Check the board before applying again\./);
+  expect(button("Apply to encounter")).toBeEnabled();
+  expect(button("Hidden")).toHaveAttribute("aria-pressed", "true");
+  expect(sent).toHaveLength(1);
+});
+
 test("a conflicting campaign edit keeps only the changed leaves and waits for a fresh revision and explicit retry", async () => {
   const writes: unknown[] = [];
   const original = { ...applied.automation, expiry: true };
@@ -157,6 +215,37 @@ test("a conflicting campaign edit keeps only the changed leaves and waits for a 
   await screen.findByText(/Saved for new encounters/);
   expect(writes).toEqual([edit, { ...edit, expectedRevision: 5 }]);
   expect(queryClient.getQueryData(CAMPAIGN_KEYS.automation(2, 3))).toEqual(result);
+});
+
+test("live Apply checks the opening session even before a storage event", async () => {
+  const send = vi.fn(async () => true);
+  const { user, gear } = await setup(send);
+  await user.click(gear);
+  await user.click(button("Hidden"));
+  localStorage.setItem("sessionToken", "second-tab");
+  await user.click(button("Apply to encounter"));
+  expect(await screen.findByText(/session changed/i)).toBeVisible();
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("restoring GM access does not reopen settings", async () => {
+  const user = userEvent.setup();
+  let refresh!: () => Promise<void>;
+  function Visit() {
+    const { login } = useAuth();
+    refresh = () => login({ username: "table", password: "test" });
+    return <EncounterSettingsPanel userId={2} campaignId={3} settings={applied} canMutate
+      actions={{ global: new DnD5eGlobalActions(async () => false) }} unanswered={() => false} />;
+  }
+  renderWithProviders(<Visit />, { user: testUser({ id: 2 }) });
+  await user.click(await screen.findByLabelText("Encounter settings"));
+  expect(panel()).toBeVisible();
+  for (const isGm of [false, true]) {
+    server.use(http.post("/api/auth/login", () => json({ user: testUser({ id: 2, isGm }), session: { token: "test-session-token" } })));
+    await act(refresh);
+    expect(panel()).toBeNull();
+  }
+  expect(button("Encounter settings")).toBeVisible();
 });
 
 test.each(["read", "late read", "write", "late write"] as const)("another tab cannot substitute its session during campaign %s", async phase => {

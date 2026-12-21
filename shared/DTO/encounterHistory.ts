@@ -1,3 +1,4 @@
+import type { CombatEventRecord } from "./combatStats.js";
 import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 
 export interface HistoryCursor {
@@ -21,6 +22,14 @@ export type HistoryRefusal = {
   blockerId?: string;
 };
 
+/** What happened to one recipient. */
+export interface HistoryResult {
+  instanceId: number;
+  name: string;
+  /** Null when the recipient was hit but every point was prevented. Correct credit by `event.id`. */
+  event: CombatEventRecord | null;
+}
+
 export interface HistorySummary {
   operationId: string;
   version: number;
@@ -30,6 +39,9 @@ export interface HistorySummary {
   source: "gm" | "player" | "system";
   summary: string;
   affected: { instanceId: number; name: string }[];
+  /** Same records as the statistics log, kept while the action is undone. Empty for a player who does
+   * not see every participant's HP exactly, and without results the GM excluded. */
+  results: HistoryResult[];
   isEffective: boolean;
   reversal: HistoryPreview["kind"] | null;
 }

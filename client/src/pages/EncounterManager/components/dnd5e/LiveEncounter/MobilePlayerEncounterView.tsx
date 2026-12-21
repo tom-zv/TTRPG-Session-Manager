@@ -18,7 +18,9 @@ import { useItemViewer } from "src/pages/Compendium/hooks/useItemViewer.js";
 import { useMountedViewerScope } from "src/pages/Compendium/hooks/useMountedViewerScope.js";
 import { useEscapeWithin } from "src/pages/EncounterManager/hooks/useEscapeWithin.js";
 import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
-import { MobileActions, MobileCard } from "../Shared/MobileActions.js";
+import { MobileActions, MobileCard, useDrawerViewport } from "../Shared/MobileActions.js";
+import { PlayerActions, isPlayerDraft } from "../Shared/PlayerActions/PlayerActions.js";
+import { PlayerActionNotice, PlayerActionNoticeProvider } from "../Shared/PlayerActions/PlayerActionNotice.js";
 import { useEffectPicker } from "../Shared/Effects/useEffectPicker.js";
 import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { Pending } from "./Console/Pending.js";
@@ -40,8 +42,7 @@ const nameOf = (entity: DnD5eEntity) => entity.displayName ?? entity.name;
 function TurnStrip({ controller }: ViewProps) {
   const {
     encounter, encounterEnded, hasDataError, isRunning, activeEntityName, headingRef, openQuickSheetPanel,
-    isWritable, sourceCombatants, sourceScope, actingAs, sourceOptions, sourceKey, setSourceOverride,
-    canEndTurn, handleNextTurn, nextTurnDisabled, retryTurn, actionSource, saves, nextMembers, nextEntityName,
+    sourceCombatants, canEndTurn, handleNextTurn, nextTurnDisabled, retryTurn, actionSource, saves, nextMembers, nextEntityName,
   } = controller;
   const actor = openQuickSheetPanel?.entity ?? (actionSource.kind === "combatant"
     ? sourceCombatants.find(member => member.instanceId === actionSource.instanceId) : undefined);
@@ -52,20 +53,18 @@ function TurnStrip({ controller }: ViewProps) {
     <header className={styles.strip}>
       <div className={styles.identity}>
         <h1 ref={headingRef} tabIndex={-1}>
-          {encounter?.name
-            || (encounterEnded ? "Encounter Deleted" : hasDataError ? "Error Loading Encounter" : "Loading Encounter...")}
+          {(controller.unavailable ? undefined : encounter?.name)
+            || (controller.unavailable && !hasDataError ? "Encounter unavailable" : encounterEnded ? "Encounter Deleted" : hasDataError ? "Error Loading Encounter" : "Loading Encounter...")}
         </h1>
-        {isRunning && actor && (
+        {controller.observer && <span role="status">Watching</span>}
+        {isRunning && actor && !controller.unavailable && (
           <div className={styles.badge}>
             <strong>{nameOf(actor)}</strong>
-            {controller.hpDisplayForEntity(actor) === "exact" && (
-              <span>HP {actor.currentHp}/{actor.maxHp} · Temp {actor.tempHp} · AC {actor.ac}</span>
-            )}
             {actor.isConcentrating && <span>Concentrating</span>}
           </div>
         )}
       </div>
-      {isRunning && encounter && (
+      {isRunning && encounter && !controller.unavailable && (
         <>
           <TurnDock
             currentRound={encounter.currentRound}
@@ -76,13 +75,6 @@ function TurnStrip({ controller }: ViewProps) {
             onNextTurn={canEndTurn ? handleNextTurn.request : undefined}
             retry={retryTurn}
             canMutate={false}
-            sourceSelector={!openQuickSheetPanel && isWritable && sourceCombatants.length > 1 ? {
-              scope: sourceScope,
-              label: actingAs ?? "Unattributed",
-              options: sourceOptions,
-              selectedKey: sourceKey,
-              onSelect: key => setSourceOverride(key === "auto" ? undefined : { scope: sourceScope, key }),
-            } : undefined}
           />
           {check ? (
             <details className={styles.pending} key={check.identity}>
@@ -105,28 +97,42 @@ function MobileBoard({ controller }: ViewProps) {
   // While the sheet owns Escape the board keeps its selection without registering shortcuts.
   const board = useEffectPicker({
     ...controller, hideHpActions: hideHpActions || controller.quickSheetShown || !sheetRoute.boardActive,
-    controlRevoked: hideHpActions,
+    controlRevoked: hideHpActions && !controller.checkingRun,
   });
   const rows = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const [detailId, setDetailId] = useState<number>();
+  // The keyboard can cover the bottom of the screen where Apply sits.
+  const draft = board.targets?.draft;
+  const hpDraft = isPlayerDraft(draft?.action);
+  const viewport = useDrawerViewport(detailId !== undefined || hpDraft);
   // The drawer follows the tapped combatant, not the board's selection, which moves with the turn.
-  const detail = visibleEntities.find(entity => entity.instanceId === detailId);
+  // An action opened by key belongs to the combatant it targets.
+  const detail = visibleEntities.find(entity => entity.instanceId === (detailId ?? (hpDraft ? draft.ids[0] : undefined)));
   const showDetail = detail !== undefined && sheetRoute.boardActive && !controller.quickSheetShown;
   if (detailId !== undefined && (!showDetail || isBootstrapping || hasDataError)) setDetailId(undefined);
+  const cancelDraft = board.targets?.cancel;
+  // An action being worked out belongs to its drawer. Without one it cannot be reached again.
+  useEffect(() => {
+    if (hpDraft && !showDetail) cancelDraft?.();
+  }, [hpDraft, draft?.pending, showDetail, cancelDraft]);
   if (encounterEnded) return null;
+  if (controller.unavailable) return <p role="alert">This encounter is no longer available to you. Checking your access…</p>;
   if (isHistory && phase !== undefined && phase !== "ended") return <p role="status">The GM reopened this encounter, so it is no longer a past fight.</p>;
   if (hasDataError) return <p role="alert">Failed to load encounter data.</p>;
   if ((isBootstrapping && !connectionLost) || !encounter || !actions) return <p role="status">Connecting to encounter…</p>;
 
+  // A tap only opens the combatant's drawer. Nothing is sent or inspected beyond what the player asks for.
   const inspect = (id: number) => {
     trigger.current = rows.current?.querySelector(`[data-entity-instance-id="${id}"]`) ?? null;
     handleSelectEntity(id);
-    if (board.targets?.members.some(m => m.instanceId === id)) {
-      trigger.current?.focus();
-      board.open(id);
-    } else setDetailId(id);
+    setDetailId(id);
   };
+  const closeDetail = () => {
+    if (hpDraft) board.targets?.cancel();
+    setDetailId(undefined);
+  };
+  const actionable = !!detail && !!board.targets?.members.some(m => m.instanceId === detail.instanceId);
   const selection = { selectedEntityId, isPinned: effectiveIsPinned, onTogglePin: handleTogglePin, onSelectEntity: inspect };
 
   return (
@@ -161,10 +167,19 @@ function MobileBoard({ controller }: ViewProps) {
           isOpen
           title={nameOf(detail)}
           className={styles.drawer}
+          style={viewport}
           returnFocusRef={trigger}
-          onClose={() => setDetailId(undefined)}
+          onClose={closeDetail}
         >
-          <MobileCard controller={controller} member={detail} />
+          <PlayerActions controller={controller} board={board} member={detail}
+            onAccepted={() => setDetailId(undefined)}
+            onEffect={id => {
+              trigger.current?.focus();
+              setDetailId(undefined);
+              board.open(id);
+            }} />
+          {actionable ? <details><summary>Stat block</summary><MobileCard controller={controller} member={detail} /></details>
+            : <MobileCard controller={controller} member={detail} />}
         </Dialog>
       )}
     </MobileActions>
@@ -190,6 +205,7 @@ function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, open
   const catalog = useCompendiumPcCatalog(scope);
   const binding = useQuickSheetBinding({
     userId: viewer.userId, isGm: false, campaignId, templateId: entity.templateId, boardEncounterId: encounterId,
+    admitted: controller.sheetAdmitted,
   });
   const close = sheetRoute.close;
   useEscapeWithin(root, close);
@@ -226,7 +242,7 @@ function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, open
       {binding.status === "ready" && notice && <div className={styles.notice}>{notice}</div>}
       <div className={styles.toolbar}>
         {openable.length > 1 && (
-          <select ref={select} aria-label="Character" value={entity.instanceId} onChange={event => sheetRoute.switchTo(Number(event.target.value))}>
+          <select ref={select} aria-label="Character" value={entity.instanceId} disabled={!controller.sheetAdmitted} onChange={event => sheetRoute.switchTo(Number(event.target.value))}>
             {openable.map((candidate, index) => (
               <option key={candidate.instanceId} value={candidate.instanceId}>{index + 1}. {nameOf(candidate)}</option>
             ))}
@@ -285,9 +301,15 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
     }
   }, [controller.isBootstrapping, quickSheet.openable]);
   const [activity, setActivity] = useState(false);
-  const showActivity = !encounterEnded && !controller.isBootstrapping && !controller.hasDataError &&
+  const showActivity = !encounterEnded && !controller.unavailable && !controller.isBootstrapping && !controller.hasDataError &&
     (controller.phase === "ended" || (controller.isRunning && !isHistory));
   if (activity && (!showActivity || !sheetRoute.boardActive)) setActivity(false);
+  // A send without an answer sends the player to Activity, where it shows whether it applied.
+  const [askedActivity, setAskedActivity] = useState(controller.activityRequest);
+  if (askedActivity !== controller.activityRequest) {
+    setAskedActivity(controller.activityRequest);
+    if (showActivity && sheetRoute.boardActive) setActivity(true);
+  }
   const review = controller.handleNextTurn.review ?? controller.saves.review;
   const reviewing = useRef(false);
   useEffect(() => {
@@ -303,8 +325,18 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
     sheetWasOpen.current = !!panel;
   });
 
+  // Nothing of the board, the actor, a recent result, a sheet or Activity outlives a refused admission.
+  if (controller.unavailable) {
+    return <div className={styles.workspace}>
+      <TurnStrip controller={controller} />
+      <p role="alert">This encounter is no longer available to you. Checking your access…</p>
+      {controller.reconnect && <Button onClick={controller.reconnect}>Reconnect</Button>}
+    </div>;
+  }
+
   return (
     <EncounterCampaignId.Provider value={campaignId}>
+     <PlayerActionNoticeProvider epoch={controller.syncs}>
       <div className={styles.workspace}>
         <TurnStrip controller={controller} />
         {review && <SaveGrid {...review} />}
@@ -317,16 +349,19 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
           </p>
         ) : lifecycleError && <p role="alert">Connection error: {lifecycleError}</p>}
         {commandError && <p role="alert">{commandError}</p>}
+        {controller.retiredNote && <p role="status">{controller.retiredNote}</p>}
+        {controller.checkingRun && <p role="status">Checking the current run…</p>}
         {encounterEnded && <p role="status">This encounter was deleted.</p>}
         {canViewStats && (
           <div className={styles.summary}>
-            <span role="status">Combat has ended.{isHistory && " This is a past fight. Nothing here can be changed."}</span>
-            <Button onClick={openStats} aria-keyshortcuts="s">View Combat Summary</Button>
+            <span role="status">Combat has ended. Final round {controller.encounter?.currentRound}.{isHistory && " This is a past fight. Nothing here can be changed."}</span>
+            <Button onClick={openStats} aria-keyshortcuts="s">Stats &amp; Log</Button>
           </div>
         )}
         <p role="status" aria-live="polite" className="visually-hidden">{deathAnnouncement}</p>
+        <PlayerActionNotice visible={visibleEntities} hpDisplayFor={controller.hpDisplayForEntity} scope={controller.boardScope} />
         <div ref={setBoardAreaElement} className={styles.board} hidden={!!panel}>
-          <MobileBoard key={controller.isWritable && controller.hideHpActions && !controller.isBootstrapping ? "observer" : "participant"}
+          <MobileBoard key={controller.observer ? "observer" : "participant"}
             controller={controller} />
         </div>
         {panel && viewer && <CombatSheet place={place} key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} wasOpen={sheetWasOpen} />}
@@ -338,6 +373,7 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
               ref={mySheetRef}
               aria-pressed={!!panel}
               aria-keyshortcuts="q"
+              disabled={!panel && !controller.sheetAdmitted}
               onClick={event => {
                 if (panel) return;
                 const remembered = quickSheet.openable.find(pc => pc.instanceId === place.current?.instanceId);
@@ -351,9 +387,10 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
           </nav>
         )}
         {canViewStats && statsEncounterId === encounterId && (
-          <EncounterStatsModal system={system} encounterId={encounterId} isGm={false} combatants={visibleEntities} onClose={() => setStatsEncounterId(null)} />
+          <EncounterStatsModal campaignId={campaignId} expectedRun={isHistory ? controller.run?.runId : undefined} system={system} encounterId={encounterId} isGm={false} combatants={visibleEntities} onClose={() => setStatsEncounterId(null)} />
         )}
       </div>
+     </PlayerActionNoticeProvider>
     </EncounterCampaignId.Provider>
   );
 }

@@ -1,3 +1,4 @@
+import { reviewed } from "../../fixtures/lifecycle.js";
 import { expect, test } from "vitest";
 import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
@@ -19,7 +20,6 @@ import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.j
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
 const start: DnD5eEncounterEvent = { type: "startCombat", values: {} };
-const reset: DnD5eEncounterEvent = { type: "resetEncounter", values: {} };
 const hidden = (targetId: number, value: boolean): DnD5eEncounterEvent => ({ type: "setHidden", values: { targetId, hidden: value } });
 const SHADOW = "In shadow";
 
@@ -203,6 +203,8 @@ test("a fully prevented hit is one empty operation, readable and reversible, tha
     expect((await t.activity(account)).entries[0]).toMatchObject({
       version: 3, summary: "No damage", isEffective: true, affected: [{ name: "Guard" }, { name: "Mira" }],
       correction: account === t.viewer ? null : { ok: true, preview: { kind: "undo" } },
+      // Neither recipient lost anything, so there is no result to credit or correct.
+      results: [{ instanceId: GUARD, event: null }, { instanceId: MIRA, event: null }],
     });
   }
   const effective = async () => (await t.journal()).filter(row => !row.reversal).map(row => row.isEffective);
@@ -296,7 +298,10 @@ test("a player needs their own combatant, every recipient in play and a visible 
   expect(await t.hp()).toEqual([40, 40, 32, 40, 40]);
   // A visible source can be named without being the player's to credit, as with an amount-only hit.
   expect((await t.journal()).at(-1)!.reviewedDamage!.command.source).toEqual({ instanceId: HOUND, templateId: t.templates.hound });
-  expect((await t.stats()).events).toMatchObject([{ sourceKind: "unknown", targetName: "Guard", rawAmount: 6 }]);
+  expect((await t.stats()).events).toMatchObject([{ sourceKind: "unknown", targetName: "Guard", rawAmount: 6, actor: { instanceId: HOUND } }]);
+  expect((await t.activity(t.member)).entries[0].results).toMatchObject([
+    { instanceId: GUARD, event: { sourceKind: "unknown", actor: null } }, { instanceId: SCOUT, event: null },
+  ]);
   await t.gm.send(removeEntity(HOUND));
   await t.refused(t.player, command, source);
 });
@@ -319,7 +324,8 @@ test("a hit belongs to one fight on the board its players are shown", async () =
   const stale = /^Combat changed/;
   await t.refused(t.gm, { ...command, encounterId: t.id + 1 }, stale);
   await t.refused(t.gm, { ...command, runId: null }, stale);
-  await t.gm.send([reset, start]);
+  await t.gm.send(await reviewed(t.gm.state.id, "resetEncounter"));
+  await t.gm.send(start);
   await t.refused(t.player, command, stale);
 
   // A fight from before runs were recorded starts its run with this hit.
@@ -335,7 +341,7 @@ test("a hit belongs to one fight on the board its players are shown", async () =
   const other = await t.board();
   await (await loadEncounterEngine(other)).dispatch(encounterRequest([addEntity(t.templates.scout), start], { encounterId: other }), t.host.user);
   await t.refused(t.player, latest, /no longer the campaign's current encounter/);
-  await t.gm.send({ type: "endCombat", values: {} });
+  await t.gm.send(await reviewed(t.gm.state.id, "endCombat"));
   await t.refused(t.gm, latest, /^Combat is not running/);
 });
 

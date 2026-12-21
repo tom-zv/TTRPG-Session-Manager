@@ -50,6 +50,8 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'restoreFromGrave', { hp: number }>
   | GlobalEventBase<'updateEncounterSettings', { patch: EncounterSettingsPatch }>
   | TargetedEventBase<'setDeathSaves', { successes: number; failures: number }>
+  /** The one-tap personal reaction mark. Only a true turn start (`nextTurn`) refreshes it. */
+  | TargetedEventBase<'setReactionUsed', { used: boolean }>
   | GlobalEventBase<'addEntity', { templateId: number, name: string, hp: number, currentHp?: number, hidden?: boolean }>
   | GlobalEventBase<'markSecondaryPc', { templateId: number }>
   // Request only. The server expands these before replay.
@@ -73,12 +75,14 @@ export type DnD5eEncounterEvent =
     }>
   | TargetedEventBase<'setHidden', { hidden: boolean }>
   | GlobalEventBase<'removeEntity', { instanceId: number }>
-  | GlobalEventBase<'startCombat', { openingHp?: OpeningHp }>
-  | GlobalEventBase<'endCombat', Record<string, never>>
+  | GlobalEventBase<'startCombat', { openingHp?: OpeningHp;
+    /** Set by the server on the recorded Start. Older records sort a blank like a zero. */
+    blanksLast?: true }>
+  | GlobalEventBase<'endCombat', { review?: string }>
   | GlobalEventBase<'advanceTurn', TurnAdvance>
   // Replay only, including operations recorded before turn guards.
   | GlobalEventBase<'nextTurn', Record<string, never>>
-  | GlobalEventBase<'resetEncounter', Record<string, never>>
+  | GlobalEventBase<'resetEncounter', { review?: string }>
   | TargetedEventBase<'damage', { source?: CombatEventSource; amount: number }>
   | TargetedEventBase<'heal', { source?: CombatEventSource; amount: number }>
   | TargetedEventBase<'setHp', { hp: number }>

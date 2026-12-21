@@ -93,6 +93,22 @@ async function getEncounterDetails(
   }
 }
 
+async function getLifecycleReview(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { action } = req.query;
+    if (req.params.system !== "dnd5e" ||
+        (action !== "endCombat" && action !== "resetEncounter" && action !== "deleteEncounter")) {
+      throw new ValidationError("Unsupported encounter action.");
+    }
+    res.json(await encounterService.getLifecycleReview(
+      (req as AuthRequest).userSession!.userDb, parseId(req.query.campaignId, "campaign ID"),
+      parseId(req.params.id, "encounter ID"), action,
+    ));
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function getOpeningHp(
   req: Request,
   res: Response,
@@ -236,11 +252,13 @@ async function deleteEncounter(
   const { id } = req.params;
 
   try {
-    if (!id) {
-      throw new ValidationError("Encounter ID is required");
+    const { review } = req.body ?? {};
+    if (req.params.system !== "dnd5e" || typeof review !== "string" || !/^[a-f0-9]{64}$/.test(review)) {
+      throw new ValidationError("Review the encounter before deleting it.");
     }
-    
-    const { campaignId } = await encounterService.deleteEncounter(Number(id));
+    const { campaignId } = await encounterService.deleteEncounter(parseId(id, "encounter ID"), {
+      campaignId: parseId(req.body.campaignId, "campaign ID"), review,
+    });
     notifyEncounterDeleted(Number(id), campaignId);
     res.status(200).json({ success: true });
     
@@ -254,6 +272,7 @@ export default {
   insertEncounter,
   getEncounterDetails,
   getOpeningHp,
+  getLifecycleReview,
   getDamagePreview,
   getAllEncounterSummaries,
   updateEncounter,

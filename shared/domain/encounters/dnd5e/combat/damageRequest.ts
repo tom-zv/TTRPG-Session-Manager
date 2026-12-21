@@ -52,8 +52,9 @@ function member(value: unknown): value is Member {
 
 function validSource({ source, actionSource, guardedDamageTargetId }: Fields): boolean {
   if (source === null) {
-    return guardedDamageTargetId === undefined && fields(actionSource, ["kind"])
-      && (actionSource.kind === "unknown" || actionSource.kind === "environment");
+    if (guardedDamageTargetId !== undefined) return false;
+    if (fields(actionSource, ["kind", "groupId"])) return actionSource.kind === "group" && id(actionSource.groupId);
+    return fields(actionSource, ["kind"]) && (actionSource.kind === "unknown" || actionSource.kind === "environment");
   }
   return member(source) && fields(actionSource, ["kind", "instanceId"]) && actionSource.kind === "combatant"
     && actionSource.instanceId === source.instanceId

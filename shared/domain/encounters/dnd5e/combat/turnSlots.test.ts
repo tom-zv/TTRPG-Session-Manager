@@ -166,3 +166,21 @@ test("A new member inherits a spent group's turn even after the group moves belo
   board = next(next(board));
   expect([board.currentRound, currentSlot(board)?.memberIds]).toEqual([2, [0, 3]]);
 });
+
+test("Only the members entering a turn refresh their reaction, a shared slot together, and a replay does the same", () => {
+  let board = encounter(20, 15, 15, 10);
+  board = applyRosterChange(board, { type: "group", memberIds: [1, 2], name: "Pair", rollerId: 1 })!;
+  board = normalizeRoster({ ...board, entityStates: board.entityStates.map(member => ({ ...member, reactionUsed: true })) });
+  const token = turnToken(board, "run")!;
+  const advanced = advanceTurn(board, "run", token)!;
+  expect(advanced.incoming.memberIds).toEqual([1, 2]);
+  // Nobody outside the incoming slot, including the one who just finished, refreshes early.
+  expect(advanced.state.entityStates.map(member => [member.instanceId, member.reactionUsed])).toEqual(
+    [[0, true], [1, false], [2, false], [3, true]]);
+  const replayed = structuredClone(board);
+  DnD5eEventProcessor.applyEvent(replayed, { type: "nextTurn", values: {} });
+  expect(replayed.entityStates.map(member => member.reactionUsed)).toEqual([true, false, false, true]);
+  // The member who acted keeps what they spent until their own next turn.
+  const later = next(normalizeRoster(advanced.state));
+  expect(later.entityStates.map(member => member.reactionUsed)).toEqual([true, false, false, false]);
+});

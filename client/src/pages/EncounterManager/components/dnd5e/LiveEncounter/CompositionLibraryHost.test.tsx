@@ -7,6 +7,7 @@ import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import { prepReads } from "src/test/msw/prepReads.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { LiveEncounter } from "./LiveEncounterView.js";
 
@@ -22,6 +23,7 @@ const view = (isGm = true) => <LiveEncounter system="dnd5e" campaignId={1} encou
 const button = (name: string | RegExp) => screen.findByRole("button", { name });
 
 beforeEach(() => {
+  server.use(...prepReads);
   installLayoutApis();
   server.use(
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{ id: 12, campaignId: 1, name: "Ford", system: "dnd5e" }] })),

@@ -43,6 +43,7 @@ export function useHistory({ userId, campaignId, encounterId }: HistoryScope, en
 
   return {
     first,
+    denied,
     refreshing: history.isRefetching,
     refresh: history.refetch,
     entries: changed || dropped || history.isError ? undefined : pages?.flatMap(page => page.entries),

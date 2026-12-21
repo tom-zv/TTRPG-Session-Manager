@@ -12,6 +12,7 @@ import { useEffectWrite } from "src/pages/Compendium/api/query/useEffectQueries.
 import { EffectIcon } from "src/pages/Compendium/components/effects/EffectEditor.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
+import { DraftRecovery, NOT_SENT_NOTICE } from "../DraftRecovery.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { CustomizeEffects } from "./CustomizeEffects.js";
 import { StatusBadges, titleCase } from "./StatusBadges.js";
@@ -118,15 +119,16 @@ export function StatusPicker({ board, targets }: Props) {
       {missing.length ? !viewer.isGm ? "Some targets are no longer available."
         : `No longer eligible: ${missing.map(id => "#" + id).join(", ")}`
         : draft.unconfirmed ? NO_ANSWER_NOTICE
+        : draft.unsent ? NOT_SENT_NOTICE
         : draft.failed ? "Action failed. Review before retrying."
         : unnamed ? "Board changed. Review before applying." : "Board changed. Review before setting exhaustion."}
-      <button type="button" onClick={() => {
+      {draft.unconfirmed && !missing.length ? <DraftRecovery targets={targets} /> : <button type="button" onClick={() => {
         if (editor.pick?.concentration === "replace") {
           setEditor({ ...editor, pick: { ...editor.pick, concentration: undefined } });
         }
         setExhaustionAsked(false);
         targets.review();
-      }}>{missing.length ? "Remove unavailable" : "Use current board"}</button>
+      }}>{missing.length ? "Remove unavailable" : "Use current board"}</button>}
     </div>}
     {tab === "Conditions" ? <><div className={styles.grid}>
       {STANDARD_CONDITIONS.map(code => {
@@ -146,7 +148,8 @@ export function StatusPicker({ board, targets }: Props) {
               else exhaust();
               return;
             }
-            if (warning.length || active.length) {
+            // A player's ordinary choice is reviewed and applied explicitly, as every other player action is.
+            if (warning.length || active.length || !viewer.isGm) {
               setEditor({ ...editor, tab: "Effects", quickName: undefined, pick: { custom, overrides: {} } });
               return;
             }

@@ -5,6 +5,7 @@ import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js
 import { usePrepTemplates } from "src/pages/EncounterManager/api/dnd5e/encounters/prepApi.js";
 import { Button } from "src/components/Button/Button.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
+import { groupedNames } from "./groupedNames.js";
 import styles from "./Prep.module.css";
 
 const exclusions = { ally: "Allies", neutral: "Neutral", reserveParty: "Reserve party",
@@ -18,7 +19,7 @@ export function Budget({ encounter, userId }: { encounter: DnD5eEncounter; userI
   const board = rosterState({ ...encounter, entityStates: encounter.entities });
   const { groups } = board.roster;
   const names = new Map(encounter.entities.map(m => [m.instanceId, memberLabel(m, true)]));
-  const labels = (ids: number[]) => ids.map(id => names.get(id)).join(", ");
+  const labels = (ids: number[]) => groupedNames(ids, names);
   const selected = new Set(board.entityStates.map(m => m.instanceId).filter(id => !omitted.includes(id)));
   const budget = estimateEncounterBudget(board.entityStates, new Map(data.map(t => [t.templateId, t])), groups, selected);
   const { partyIds, missingLevelIds, knownBudget, opening, waves, combined, excluded } = budget;
@@ -44,7 +45,7 @@ export function Budget({ encounter, userId }: { encounter: DnD5eEncounter; userI
     {Object.entries(excluded).map(([key, ids]) => ids.length > 0 &&
       <small key={key}>{exclusions[key as keyof typeof exclusions]} excluded · {labels(ids)}</small>)}
     {result("Whole fight", combined)}
-    <div aria-live="polite">{result("Selected", budget.selected)}</div>
+    <div aria-live="polite" className={styles.selected}>{result("Selected", budget.selected)}</div>
     <small>Include enemies in Selected only. Hidden enemies count. CR 0 may award 0 or 10 XP.</small>
     {result("Opening", opening)}
     {options(opening)}

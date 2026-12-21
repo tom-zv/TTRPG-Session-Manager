@@ -19,6 +19,27 @@ export function turnSlots(state: RosterState): TurnSlot[] {
   return [...slots];
 }
 
+/** Whether a turn's score was entered. A group answers for all its members. */
+export function slotEntered(state: RosterState, slot: TurnSlot): boolean {
+  const group = state.roster.groups.find(entry => slot.id === `group:${entry.id}`);
+  if (group) return group.initiativeEntered;
+  return state.entityStates.find(member => member.instanceId === slot.memberIds[0])?.initiativeEntered ?? false;
+}
+
+/** What the turn sorts by. After a blank-last Start a turn with no score sorts below every total. */
+export function slotRank(state: RosterState, slot: TurnSlot): number {
+  return state.roster.blanksLast && !slotEntered(state, slot) ? Number.NEGATIVE_INFINITY : slot.initiative;
+}
+
+/** Highest rank first. Equal ranks keep their order. */
+export function sortByRank(state: RosterState, slots: TurnSlot[]): TurnSlot[] {
+  return slots.sort((a, b) => {
+    const left = slotRank(state, a);
+    const right = slotRank(state, b);
+    return right > left ? 1 : right < left ? -1 : 0;
+  });
+}
+
 export function expandedOrder(slots: TurnSlot[]): number[] {
   return slots.flatMap(slot => slot.memberIds);
 }
@@ -108,10 +129,17 @@ export function replayTurn(state: RosterState) {
   return outgoing ? finishTurn(state, outgoing) : null;
 }
 
+/** The members entering a turn refresh their reaction, all of a shared slot together. Nobody else does. */
+function refreshReactions(state: RosterState, entering: readonly number[]) {
+  return state.entityStates.map(member => entering.includes(member.instanceId) && member.reactionUsed
+    ? { ...member, reactionUsed: false } : member);
+}
+
 function finishTurn(state: RosterState, outgoing: TurnSlot) {
   const next = successor(turnSlots(state), state.roster.schedule, outgoing);
   const after: RosterState = {
-    ...state, roster: { ...state.roster, schedule: next.schedule },
+    ...state, entityStates: refreshReactions(state, next.slot.memberIds),
+    roster: { ...state.roster, schedule: next.schedule },
     currentTurn: state.initiativeOrder.indexOf(next.slot.memberIds[0]),
     currentRound: state.currentRound + Number(next.wrap), turnGeneration: state.turnGeneration + 1,
   };
@@ -153,12 +181,10 @@ function reschedule(previous: TurnSchedule, previousSlots: TurnSlot[], slots: Tu
  * is loss of the entire active slot. A changed grant alone advances the guard, not the clock. */
 export function reconcileTurns(before: RosterState, draft: RosterState, insert?: number): RosterState {
   const previous = turnSlots(before);
-  const rolls = new Map(previous.flatMap(slot => slot.memberIds.map(id => [id, slot.initiative] as const)));
+  const rolls = new Map(previous.flatMap(slot => slot.memberIds.map(id => [id, slotRank(before, slot)] as const)));
   const slots = turnSlots(draft);
   // Retain saved order on edits and removals. Only insertions and changed rolls require sorting.
-  if (slots.some(slot => slot.memberIds.some(id => slot.initiative !== rolls.get(id)))) {
-    slots.sort((a, b) => b.initiative - a.initiative);
-  }
+  if (slots.some(slot => slot.memberIds.some(id => slotRank(draft, slot) !== rolls.get(id)))) sortByRank(draft, slots);
   const initiativeOrder = expandedOrder(slots);
   const outgoing = before.phase === "running"
     ? previous.find(slot => slot.memberIds.includes(before.initiativeOrder[before.currentTurn])) : undefined;

@@ -1,3 +1,4 @@
+import { LifecycleDialog } from "../dnd5e/Lifecycle/LifecycleDialog.js";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from "@tanstack/react-query";
 import type { EncounterComposition } from "shared/DTO/encounterLibrary.js";
@@ -210,14 +211,8 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
 
   /** The encounter the GM is being asked about; the answer acts on it only while it is still listed. */
   const [deleting, setDeleting] = useState<number | null>(null);
-  const deleteTarget = deleting !== null && encounters?.some((e) => e.id === deleting) ? deleting : null;
-  if (deleting !== null && deleteTarget === null) setDeleting(null);
-
-  const confirmDelete = () => {
-    if (deleteTarget === null) return;
-    deleteMutation.mutate({ id: deleteTarget, campaignId: campaign.id });
-    setDeleting(null);
-  };
+  const deleteTarget = isGm && isShown && !showStats && encounters?.find(e => e.id === deleting);
+  if (deleting !== null && !deleteTarget) setDeleting(null);
 
   /** Moves focus through the shown encounters, the pinned one first. */
   const moveFocus = (delta: 1 | -1) => {
@@ -473,15 +468,11 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
         />
       </Dialog>
 
-      <ConfirmDialog
-        isOpen={deleteTarget !== null}
-        title="Delete encounter?"
-        message="Delete this encounter? This cannot be undone."
-        confirmLabel="Delete"
-        danger
-        onConfirm={confirmDelete}
-        onCancel={() => setDeleting(null)}
-      />
+      {deleteTarget && <LifecycleDialog key={`${userId}/${campaign.id}/${deleteTarget.id}`}
+        name={deleteTarget.name} action="deleteEncounter" campaignId={campaign.id} encounterId={deleteTarget.id}
+        close={() => setDeleting(null)}
+        commit={async review => await deleteMutation.mutateAsync({ id: deleteTarget.id, campaignId: campaign.id, review })
+          ? "accepted" : "refused"} />}
     </div>
   );
 };

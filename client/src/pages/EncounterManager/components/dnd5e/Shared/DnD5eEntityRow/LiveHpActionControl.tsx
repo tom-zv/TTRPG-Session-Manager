@@ -14,13 +14,10 @@ type LiveHpActionControlProps = {
 
 export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => {
   const { entityName, disabled } = props;
-  const [input, setInput] = useState("5");
+  const [input, setInput] = useState(props.onTarget ? "" : "5");
   const [pending, setPending] = useState(false);
   const amount = parseAmount(input);
-  const isActionDisabled = disabled || pending || amount === null;
-
-  // Keep the opener focusable after the target bar clears a successful amount.
-  const keepFocus = props.onTarget !== undefined && !disabled && !input;
+  const isActionDisabled = disabled || pending || (amount === null && (!props.onTarget || !!input));
 
   async function apply(action: "damage" | "heal") {
     if (isActionDisabled) return;
@@ -31,6 +28,7 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => 
     }
     setPending(true);
     try {
+      if (amount === null) return;
       const send = action === "damage" ? props.onDamage : props.onHeal;
       if (await send(amount)) clear();
     } finally {
@@ -66,8 +64,7 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => 
           type="button"
           className={`${styles.hpActionButton} ${styles.damageButton}`}
           onClick={event => { event.stopPropagation(); void apply("damage"); }}
-          disabled={isActionDisabled && !keepFocus}
-          aria-disabled={keepFocus || undefined}
+          disabled={isActionDisabled}
           title={`Deal damage to ${entityName}`}
           aria-label={`Deal damage to ${entityName}`}
         >
@@ -77,8 +74,7 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => 
           type="button"
           className={`${styles.hpActionButton} ${styles.healButton}`}
           onClick={event => { event.stopPropagation(); void apply("heal"); }}
-          disabled={isActionDisabled && !keepFocus}
-          aria-disabled={keepFocus || undefined}
+          disabled={isActionDisabled}
           title={`Heal ${entityName}`}
           aria-label={`Heal ${entityName}`}
         >

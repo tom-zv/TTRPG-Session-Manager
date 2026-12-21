@@ -288,6 +288,21 @@ test("Replay carries explicit lasting effects while assigning the current round 
   expect(s.entityStates[0]).not.toHaveProperty("exhaustion");
 });
 
+test("A reaction mark sets and clears only its target, and only a turn start refreshes the member entering it.", () => {
+  const s = normalize(state(3));
+  s.entityStates.forEach(member => { member.initiative = 10 - member.instanceId; });
+  const board = normalize(s);
+  apply(board, { type: 'setReactionUsed', values: { targetId: 1, used: true } });
+  apply(board, { type: 'setReactionUsed', values: { targetId: 2, used: true } });
+  expect(board.entityStates.map(member => member.reactionUsed)).toEqual([false, true, true]);
+  apply(board, { type: 'setReactionUsed', values: { targetId: 2, used: false } });
+  expect(board.entityStates.map(member => member.reactionUsed)).toEqual([false, true, false]);
+  // Member 0 acts now. Advancing to member 1 refreshes only member 1.
+  apply(board, { type: 'nextTurn', values: {} });
+  expect(actor(board)).toBe(1);
+  expect(board.entityStates.map(member => member.reactionUsed)).toEqual([false, false, false]);
+});
+
 test("An event targeting a missing entity throws before changing the encounter.", () => {
   const events: { [K in EntityEvent['type']]: Extract<EntityEvent, { type: K }> } = {
     damage: { type: 'damage', values: { targetId: 99, amount: 1 } },
@@ -300,6 +315,7 @@ test("An event targeting a missing entity throws before changing the encounter."
     seedPcVitals: { type: 'seedPcVitals', values: { targetId: 99, carryRevision: 0 } },
     setHidden: { type: 'setHidden', values: { targetId: 99, hidden: true } },
     setDeathSaves: { type: 'setDeathSaves', values: { targetId: 99, successes: 1, failures: 1 } },
+    setReactionUsed: { type: 'setReactionUsed', values: { targetId: 99, used: true } },
     moveToGrave: { type: 'moveToGrave', values: { targetId: 99 } },
     restoreFromGrave: { type: 'restoreFromGrave', values: { targetId: 99, hp: 1 } },
   };

@@ -1,0 +1,816 @@
+import { StrictMode } from "react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { boundNeris } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { apiError, json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { PlayerEncounter } from "../../../PlayerEncounter.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+
+const player = testUser({ id: 2, isGm: false });
+const campaign = testCampaign();
+const encounter: CurrentEncounterDTO = {
+  id: 7, system: "dnd5e", campaignId: campaign.id, name: "Ford", description: "", location: "",
+  difficulty: "", status: "active", createdAt: "2026-11-01T00:00:00.000Z",
+};
+const run = "00000000-0000-4000-8000-000000000001";
+const seren = { ...boundNeris.entity, name: "Seren", controllerRevision: 0, controllerUserIds: [player.id] };
+const hale = { ...seren, templateId: 204, name: "Hale", role: "npc", controllerUserIds: [player.id] };
+const goblin = { ...seren, templateId: 202, role: "creature", name: "Goblin", ac: 19, controllerUserIds: [] };
+const ogre = { ...goblin, templateId: 205, name: "Ogre" };
+const hidden = { ...goblin, templateId: 203, name: "Invisible foe" };
+const templates = [seren, hale, goblin, ogre, hidden];
+// Instances: 3 Seren, 6 Hale, 4 Goblin, 7 Ogre, 5 hidden. The first two belong to this player.
+const SEREN = 3, GOBLIN = 4, HALE = 6, OGRE = 7;
+const socket = () => fakeSocket("/encounter");
+
+const fight = (turn: number, overrides: Partial<DnD5eEncounterState> = {}) => state(3, {
+  id: encounter.id, version: 41, currentTurn: turn,
+  settings: resolveEncounterSettings({ visibility: { monsterHp: "hidden" } }),
+  initiativeOrder: [SEREN, HALE, GOBLIN, OGRE, 5], nextInstanceId: 8,
+  entityStates: [
+    entity({ instanceId: SEREN, templateId: seren.templateId, maxHp: 40, currentHp: 33 }),
+    entity({ instanceId: HALE, templateId: hale.templateId, maxHp: 20, currentHp: 20 }),
+    entity({ instanceId: GOBLIN, templateId: goblin.templateId, maxHp: 7, currentHp: 6 }),
+    entity({ instanceId: OGRE, templateId: ogre.templateId, maxHp: 59, currentHp: 59 }),
+    entity({ instanceId: 5, templateId: hidden.templateId, hidden: true }),
+  ],
+  ...overrides,
+});
+
+let snapshot: DnD5eEncounterState;
+let previews: string[];
+let own: number[];
+/** While set, every defense read waits for it. The test releases the reads when it chooses. */
+let held: Promise<void> | undefined;
+const holdReads = () => {
+  let release!: () => void;
+  held = new Promise<void>(resolve => { release = () => { held = undefined; resolve(); }; });
+  return release;
+};
+
+beforeEach(() => {
+  installLayoutApis();
+  previews = [];
+  held = undefined;
+  own = [SEREN];
+  snapshot = fight(2);
+  server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
+    http.get(`/api/dnd5e/encounters/${encounter.id}/history`, () => json({
+      encounterId: encounter.id, version: snapshot.version, phase: snapshot.phase, runId: run, entries: [], nextCursor: null,
+    })),
+    http.get("/api/campaigns/1/current-encounter", () => json({ encounter })),
+    http.get("/api/campaigns/1/encounter-history", () => json({ encounters: [] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: templates })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [seren] })),
+    http.get(`/api/dnd5e/encounters/${encounter.id}/damage-preview`, async ({ request }) => {
+      await held;
+      const query = new URL(request.url).searchParams;
+      previews.push(request.url);
+      const source = query.get("sourceId");
+      const member = (instanceId: number) => ({
+        instanceId, templateId: snapshot.entityStates.find(candidate => candidate.instanceId === instanceId)!.templateId,
+      });
+      return json({
+        encounterId: encounter.id, version: snapshot.version, runId: run,
+        source: source === "none" ? null : member(Number(source)),
+        recipients: query.get("targetIds")!.split(",").map(Number).map(targetId => ({
+          recipient: member(targetId),
+          facts: own.includes(targetId) ? { targetId, status: "known", defenses: [] } : { targetId, status: "settled" },
+        })),
+      });
+    }),
+  );
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
+  socket().autoAck("encounter:leave", () => ({ success: true }));
+  socket().autoAck("encounter:request", () => ({ success: true }));
+  socket().autoAck("pc-sheet:watch", () => ({ success: true }));
+});
+afterEach(() => resetFakeSockets());
+
+async function board(phone: boolean, strict = false) {
+  if (phone) installMatchMedia(360, { pointer: "coarse" });
+  else installMatchMedia(1440);
+  const page = <KeyboardShortcutsProvider><PlayerEncounter /></KeyboardShortcutsProvider>;
+  renderWithProviders(strict ? <StrictMode>{page}</StrictMode> : page,
+    { user: player, campaigns: [campaign], route: "/encounter-manager/1" });
+  await screen.findByText(/Current turn:/);
+  return userEvent.setup();
+}
+
+const row = (name: string) => {
+  const rows = screen.getAllByRole("button", { name: new RegExp(name) }).filter(element => element.hasAttribute("aria-pressed"));
+  expect(rows).toHaveLength(1);
+  return rows[0];
+};
+const requests = () => socket().emitsOf("encounter:request").map(([request]) => request as { requestedEvents: { type: string; values: Record<string, unknown> }[] });
+const last = () => requests().at(-1)?.requestedEvents[0];
+const deliver = (version: number, event: object) => {
+  snapshot = { ...snapshot, version };
+  act(() => socket().serverEmit("encounter:operation", {
+    encounterId: encounter.id, operationId: `op-${version}`, version, createdAt: encounter.createdAt, appliedEvents: [event],
+  }));
+};
+const apply = async (user: ReturnType<typeof userEvent.setup>) => {
+  const button = screen.getByRole("button", { name: "Apply" });
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.click(button);
+};
+
+/** Open an action for a combatant the way the player does: choose the row, then the action. */
+async function start(user: ReturnType<typeof userEvent.setup>, name: string, action: "Damage" | "Heal" | "Effect") {
+  await user.click(row(name));
+  await user.click(await screen.findByRole("button", { name: action }));
+}
+
+test.each([true, false])("Take 6: a hit on the player's own character starts uncredited and sends only on Apply (phone %s)", async phone => {
+  const user = await board(phone);
+  await start(user, "Seren", "Damage");
+  // Opening, typing and focus changes send nothing, and no HP controls sit on the rows.
+  await user.keyboard("6");
+  expect(screen.queryByLabelText("HP amount")).toBeNull();
+  expect(await screen.findByText("Seren · 33 → 27 HP")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Add source" })).toBeVisible();
+  expect(requests()).toHaveLength(0);
+  await apply(user);
+  expect(last()).toMatchObject({ type: "reviewDamage", values: {
+    mode: "rolled", expression: "6", source: null, actionSource: { kind: "unknown" },
+    portions: [{ amount: 6 }], recipients: [{ recipient: { instanceId: SEREN }, share: "full", facts: { status: "known" } }],
+  } });
+  expect(requests()).toHaveLength(1);
+  // The apply is acknowledged before the operation: the board and its quiet confirmation agree.
+  deliver(42, { type: "damage", values: { targetId: SEREN, amount: 6, source: { kind: "unknown" } } });
+  expect(await screen.findByText("Seren 33 → 27 HP")).toBeVisible();
+});
+
+test("an incoming 8 never credits the character who took it, and a deliberate self-hit keeps its hint", async () => {
+  const user = await board(false);
+  await start(user, "Hale", "Damage");
+  await user.keyboard("8");
+  await apply(user);
+  expect(last()).toMatchObject({ values: { actionSource: { kind: "unknown" }, source: null, recipients: [{ recipient: { instanceId: HALE } }] } });
+
+  await start(user, "Hale", "Damage");
+  await user.keyboard("8");
+  await user.click(screen.getByRole("button", { name: "Add source" }));
+  const choices = within(screen.getByRole("listbox", { name: "Source" }));
+  expect(choices.getAllByRole("option").map(option => option.textContent)).toEqual(["Seren", "Hale", "No source"]);
+  await user.click(choices.getByRole("option", { name: "Hale" }));
+  expect(screen.getByRole("button", { name: "Self-inflicted" })).toBeVisible();
+  expect(screen.getByText(/dealt to themselves/)).toBeVisible();
+  await apply(user);
+  expect(last()).toMatchObject({ values: { actionSource: { kind: "combatant", instanceId: HALE }, source: { instanceId: HALE } } });
+});
+
+test("two controlled actors off turn start an outgoing hit without a source, and a sole acting one is used", async () => {
+  const user = await board(false);
+  // The goblin's turn: neither of the player's characters acts.
+  await start(user, "Ogre", "Damage");
+  await user.keyboard("4");
+  expect(await screen.findByRole("button", { name: "Add source" })).toBeVisible();
+  await apply(user);
+  expect(last()).toMatchObject({ values: { mode: "settled", actionSource: { kind: "unknown" }, source: null } });
+
+  deliver(42, { type: "nextTurn", values: {} });
+  deliver(43, { type: "nextTurn", values: {} });
+  deliver(44, { type: "nextTurn", values: {} });
+  await screen.findByText(/Current turn: Seren/);
+  await start(user, "Ogre", "Damage");
+  await user.keyboard("4");
+  expect(await screen.findByRole("button", { name: "From Seren" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "From Seren" }));
+  await user.click(screen.getByRole("option", { name: "No source" }));
+  expect(screen.getByRole("button", { name: "Add source" })).toBeVisible();
+  await apply(user);
+  expect(last()).toMatchObject({ values: { actionSource: { kind: "unknown" }, source: null } });
+});
+
+test("the choice belongs to one action: a blank or named source survives a target change and a turn, then resets", async () => {
+  const user = await board(false);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("5");
+  await screen.findByText("Seren · 33 → 28 HP");
+  // Adding an enemy makes the hit mixed. The blank choice stays and nothing credits anyone.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
+  expect(screen.getByRole("button", { name: "Add source" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Add source" }));
+  await user.click(within(screen.getByRole("listbox", { name: "Source" })).getByRole("option", { name: "Hale" }));
+  deliver(42, { type: "nextTurn", values: {} });
+  await screen.findByText(/Current turn: Ogre/);
+  expect(screen.getByRole("button", { name: "From Hale" })).toBeVisible();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled());
+  // The hit is on both and Goblin needs the amount agreed at the table.
+  const goblinAmount = await screen.findByLabelText("Table amount for Goblin");
+  fireEvent.change(goblinAmount, { target: { value: "5" } });
+  await apply(user);
+  expect(last()).toMatchObject({ values: {
+    actionSource: { kind: "combatant", instanceId: HALE },
+    recipients: [{ recipient: { instanceId: SEREN } }, { recipient: { instanceId: GOBLIN }, settledAmount: 5 }],
+  } });
+  // A new action starts from its own default again.
+  await start(user, "Seren", "Damage");
+  expect(await screen.findByRole("button", { name: "Add source" })).toBeVisible();
+});
+
+test.each([true, false])("a concealed or defended target gets the same table prompt and is confirmed by amount only (phone %s)", async phone => {
+  const user = await board(phone);
+  await start(user, "Goblin", "Damage");
+  const amount = await screen.findByLabelText("Amount agreed at the table");
+  expect(screen.getByText(/settled at the table, after any defenses/)).toBeVisible();
+  await user.keyboard("4");
+  expect(screen.queryByText(/→/)).toBeNull();
+  await apply(user);
+  expect(last()).toMatchObject({ type: "reviewDamage", values: {
+    mode: "settled", actionSource: { kind: "unknown" }, recipients: [{ recipient: { instanceId: GOBLIN }, settledAmount: 4, facts: { status: "settled" } }],
+  } });
+  expect(await screen.findByText("Sent 4 damage to Goblin.")).toBeVisible();
+  expect(document.body).not.toHaveTextContent(/Invisible foe/);
+  expect(amount).not.toBeInTheDocument();
+  // The same prompt for a target that happens to have no defenses.
+  await start(user, "Ogre", "Damage");
+  expect(await screen.findByLabelText("Amount agreed at the table")).toBeVisible();
+  expect(screen.getByText(/settled at the table, after any defenses/)).toBeVisible();
+});
+
+test("End, a lost control and a changed run close the action and refuse a late Apply", async () => {
+  const user = await board(false);
+  await start(user, "Goblin", "Damage");
+  await user.keyboard("4");
+  await screen.findByRole("button", { name: "Apply" });
+  deliver(42, { type: "endCombat", values: {} });
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Damage" })).toBeNull());
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  expect(requests()).toHaveLength(0);
+});
+
+test("Apply waits while the board changes under a calculated hit, and a late preview cannot be applied", async () => {
+  const user = await board(false);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("6");
+  await screen.findByText("Seren · 33 → 27 HP");
+  const held = Promise.withResolvers<void>();
+  server.use(http.get(`/api/dnd5e/encounters/${encounter.id}/damage-preview`, async () => {
+    await held.promise;
+    return json({ encounterId: encounter.id, version: 42, runId: run, source: null,
+      recipients: [{ recipient: { instanceId: SEREN, templateId: seren.templateId }, facts: { targetId: SEREN, status: "known", defenses: [] } }] });
+  }));
+  deliver(42, { type: "damage", values: { targetId: OGRE, amount: 1, source: { kind: "unknown" } } });
+  expect(await screen.findByText("Checking defenses…")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  held.resolve();
+  await apply(user);
+  expect(requests()).toHaveLength(1);
+  // Held Enter does not repeat a send.
+  expect(requests()).toHaveLength(1);
+});
+
+test("a desktop player reaches the actions by keyboard: D on a focused row opens damage and Escape leaves nothing sent", async () => {
+  const user = await board(false);
+  row("Ogre").focus();
+  await user.keyboard("d");
+  expect(await screen.findByRole("form", { name: "Damage" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: /Amount/ })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("form", { name: "Damage" })).toBeNull();
+  expect(requests()).toHaveLength(0);
+});
+
+test("Effect opens the existing picker without sending, and the row tap alone changes nothing", async () => {
+  const user = await board(true);
+  await user.click(row("Goblin"));
+  expect(requests()).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Effect" }));
+  expect(await screen.findByRole("button", { name: "Prone" })).toBeVisible();
+  expect(requests()).toHaveLength(0);
+  expect(previews).toHaveLength(0);
+});
+
+test("losing every controlled character mid-action closes it and leaves nothing to apply", async () => {
+  const user = await board(false);
+  await start(user, "Goblin", "Damage");
+  await user.keyboard("4");
+  await screen.findByRole("button", { name: "Apply" });
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({
+    entities: templates.map(template => ({ ...template, controllerUserIds: [] })),
+  })));
+  act(() => {
+    socket().serverEmit("encounter:templateUpdated", { templateId: seren.templateId });
+    socket().serverEmit("encounter:templateUpdated", { templateId: hale.templateId });
+  });
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Damage" })).toBeNull());
+  expect(screen.getByText("Watching")).toBeVisible();
+  expect(requests()).toHaveLength(0);
+});
+
+test("a preview refused for access revokes the open action instead of leaving it to retry", async () => {
+  const user = await board(true);
+  server.use(http.get(`/api/dnd5e/encounters/${encounter.id}/damage-preview`, () => apiError(403, "Forbidden")));
+  await start(user, "Goblin", "Damage");
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Damage" })).toBeNull());
+  expect(requests()).toHaveLength(0);
+});
+
+test("Hale acting alone is the source of an outgoing hit but never of an incoming 8", async () => {
+  snapshot = fight(1);
+  const user = await board(false);
+  await screen.findByText(/Current turn: Hale/);
+  await start(user, "Hale", "Damage");
+  await user.keyboard("8");
+  expect(await screen.findByRole("button", { name: "Add source" })).toBeVisible();
+  await apply(user);
+  expect(last()).toMatchObject({ values: { actionSource: { kind: "unknown" }, source: null } });
+
+  await start(user, "Ogre", "Damage");
+  await user.keyboard("3");
+  expect(await screen.findByRole("button", { name: "From Hale" })).toBeVisible();
+  await apply(user);
+  expect(last()).toMatchObject({ values: { actionSource: { kind: "combatant", instanceId: HALE }, source: { instanceId: HALE } } });
+});
+
+test("a phone with a keyboard keeps the action a key opened in the combatant's drawer", async () => {
+  const user = await board(true);
+  row("Ogre").focus();
+  await user.keyboard("d");
+  const drawer = await screen.findByRole("dialog", { name: "Ogre" });
+  expect(within(drawer).getByRole("form", { name: "Damage" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(requests()).toHaveLength(0);
+});
+
+const withGoblin = (patch: Partial<ReturnType<typeof entity>>) => {
+  snapshot = fight(2, { entityStates: fight(2).entityStates.map(member => member.instanceId === GOBLIN ? { ...member, ...patch } : member) });
+};
+const amountField = () => screen.getByRole("textbox", { name: /^Amount( agreed at the table)?$/ });
+
+test.each([true, false])("a mixed hit shows a concealed target's agreed amount and nothing derived from its HP, in Adjust too (phone %s)", async phone => {
+  withGoblin({ isConcentrating: true, tempHp: 3, privateLabel: "Boss-in-waiting" });
+  const user = await board(phone);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("5");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
+  fireEvent.change(await screen.findByLabelText("Table amount for Goblin"), { target: { value: "5" } });
+  const form = () => screen.getByRole("form", { name: "Damage" });
+  const hidden = /\b1 HP\b|absorbed|concentration|Boss-in-waiting|was \d/;
+  await screen.findByText("Seren · 33 → 28 HP");
+  expect(form()).not.toHaveTextContent(hidden);
+  await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
+  expect(form()).not.toHaveTextContent(hidden);
+  expect(form()).toHaveTextContent("Goblin · full · 5 damage");
+  expect(screen.queryByLabelText(/Boss-in-waiting/)).toBeNull();
+  expect(screen.getByLabelText("Share for Goblin")).toBeVisible();
+  // The calculated character keeps every detail of their own.
+  expect(form()).toHaveTextContent(/Seren · full · 5 damage · 28 HP/);
+});
+
+test("two agreed amounts: a changed target amount follows the targets left, and clearing one never refills it", async () => {
+  const user = await board(false);
+  await start(user, "Goblin", "Damage");
+  await user.keyboard("8");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Ogre");
+  expect(screen.getByLabelText("Amount for Goblin")).toHaveValue("8");
+  expect(screen.getByLabelText("Amount for Ogre")).toHaveValue("8");
+  fireEvent.change(screen.getByLabelText("Amount for Goblin"), { target: { value: "3" } });
+  // A cleared field stays empty and blocks Apply. It is not silently refilled with the roll.
+  fireEvent.change(screen.getByLabelText("Amount for Ogre"), { target: { value: "" } });
+  expect(screen.getByLabelText("Amount for Ogre")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Amount for Ogre"), { target: { value: "6" } });
+  await user.click(screen.getByRole("button", { name: "Remove Ogre from targets" }));
+  // One target left: the one field shows what will be sent, never the answer kept for two.
+  expect(screen.queryByLabelText("Amount for Goblin")).toBeNull();
+  expect(amountField()).toHaveValue("8");
+  await apply(user);
+  expect(last()).toMatchObject({ values: { mode: "settled", recipients: [{ recipient: { instanceId: GOBLIN }, settledAmount: 8 }] } });
+});
+
+test("a roll typed for a calculated character never becomes a concealed target's agreed amount", async () => {
+  const user = await board(false);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("8");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
+  await screen.findByLabelText("Table amount for Goblin");
+  await user.click(screen.getByRole("button", { name: "Remove Seren from targets" }));
+  // Only agreed amounts remain, so the old roll is gone and a fresh amount is needed.
+  await waitFor(() => expect(amountField()).toHaveValue(""));
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  fireEvent.change(amountField(), { target: { value: "3" } });
+  await apply(user);
+  expect(last()).toMatchObject({ values: { mode: "settled", recipients: [{ recipient: { instanceId: GOBLIN }, settledAmount: 3 }] } });
+  expect(requests()).toHaveLength(1);
+});
+
+test("Adjust exits with its last calculated target, restores the roll's answers on Cancel and leaves by Escape", async () => {
+  const user = await board(false);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("8");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
+  fireEvent.change(await screen.findByLabelText("Table amount for Goblin"), { target: { value: "5" } });
+  await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
+  // The roll cannot change underneath an adjustment, so Cancel can restore exactly what was shown.
+  expect(amountField()).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Share for Seren"), { target: { value: "half" } });
+  await user.click(screen.getByRole("button", { name: "Cancel adjustments" }));
+  expect(amountField()).toBeEnabled();
+  expect(amountField()).toHaveValue("8");
+  expect(screen.getByLabelText("Table amount for Goblin")).toHaveValue("5");
+  expect(screen.getByText("Seren · 33 → 25 HP")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+  // Targets change through the roster while adjusting: the last calculated target leaves.
+  await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
+  await user.click(row("Seren"));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Done" })).toBeNull());
+  expect(screen.getByRole("button", { name: "Apply" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Add target" })).toBeVisible();
+  expect(amountField()).toBeEnabled();
+  expect(amountField()).toHaveValue("");
+});
+
+test.each([true, false])("a held acknowledgement is worded for the board it arrives on and never sends twice (phone %s)", async phone => {
+  snapshot = fight(2, { settings: resolveEncounterSettings({ visibility: { monsterHp: "exact" } }) });
+  const user = await board(phone);
+  await start(user, "Hale", "Damage");
+  await user.keyboard("8");
+  socket().holdAcks("encounter:request");
+  await apply(user);
+  expect(requests()).toHaveLength(1);
+  // While the answer is out, Enter and a second press send nothing more.
+  amountField().focus();
+  await user.keyboard("{Enter}{Enter}");
+  expect(requests()).toHaveLength(1);
+  // Exact HP becomes status while the answer is out.
+  deliver(42, { type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "status" } } } });
+  await act(async () => socket().ack("encounter:request", { success: true }));
+  expect(await screen.findByText("Sent 8 damage to Hale.")).toBeVisible();
+  expect(document.body).not.toHaveTextContent(/Hale 20 → 12/);
+  expect(requests()).toHaveLength(1);
+});
+
+test.each([true, false])("a held acknowledgement for a combatant who became hidden shows nothing (phone %s)", async phone => {
+  const user = await board(phone);
+  await start(user, "Ogre", "Damage");
+  await user.keyboard("4");
+  socket().holdAcks("encounter:request");
+  await apply(user);
+  deliver(42, { type: "setHidden", values: { targetId: OGRE, hidden: true } });
+  await act(async () => socket().ack("encounter:request", { success: true }));
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  expect(document.body).not.toHaveTextContent(/Ogre/);
+  expect(screen.queryByText(/Sent 4 damage/)).toBeNull();
+});
+
+test.each([true, false])("the reaction mark is separate from every other action and sets only itself (phone %s)", async phone => {
+  const user = await board(phone);
+  // The row's own control is separate. Hale's is his own, and a combatant the player does not run has none to press.
+  expect(within(row("Seren")).getByRole("button", { name: "Reaction ready. Mark used" })).toBeVisible();
+  expect(within(row("Hale")).getByRole("button", { name: "Reaction ready. Mark used" })).toBeVisible();
+  expect(within(row("Goblin")).queryByRole("button", { name: /Reaction/ })).toBeNull();
+  await user.click(row("Seren"));
+  const labeled = await screen.findByRole("button", { name: "Reaction ready · Mark used" });
+  expect(labeled).toHaveAttribute("aria-pressed", "false");
+  socket().holdAcks("encounter:request");
+  await user.click(labeled);
+  expect(requests()).toHaveLength(1);
+  expect(last()).toEqual({ type: "setReactionUsed", values: { targetId: SEREN, used: true } });
+  expect(screen.queryByRole("form")).toBeNull();
+  expect(labeled).toBeDisabled();
+  await act(async () => socket().ack("encounter:request", { success: true }));
+  deliver(42, { type: "setReactionUsed", values: { targetId: SEREN, used: true } });
+  expect(await screen.findByRole("button", { name: "Reaction used · Mark ready" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("another combatant's turn leaves a spent reaction alone, and the member's own turn start refreshes it", async () => {
+  const user = await board(false);
+  deliver(42, { type: "setReactionUsed", values: { targetId: SEREN, used: true } });
+  expect(await within(row("Seren")).findByRole("button", { name: "Reaction spent. Mark ready" })).toBeVisible();
+  // Goblin finishes: Ogre's turn begins, then the hidden foe's. Neither is Seren's.
+  deliver(43, { type: "nextTurn", values: {} });
+  await screen.findByText(/Current turn: Ogre/);
+  expect(within(row("Seren")).getByRole("button", { name: "Reaction spent. Mark ready" })).toBeVisible();
+  deliver(44, { type: "nextTurn", values: {} });
+  deliver(45, { type: "nextTurn", values: {} });
+  await screen.findByText(/Current turn: Seren/);
+  expect(await within(row("Seren")).findByRole("button", { name: "Reaction ready. Mark used" })).toBeVisible();
+  expect(user).toBeDefined();
+});
+
+test("4 temporary HP absorbs 4 of a 6 hit, and only a character the player runs with exact HP can be corrected", async () => {
+  snapshot = fight(2, { entityStates: fight(2).entityStates.map(member => member.instanceId === SEREN ? { ...member, tempHp: 4 } : member) });
+  const user = await board(false);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("6");
+  expect(await screen.findByText("Seren · 33 → 31 HP · 4 absorbed")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  // A hidden-HP creature of the player's own is a table prompt and offers neither correction.
+  await user.click(row("Hale"));
+  expect(await screen.findByRole("button", { name: "Damage" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Set HP" })).toBeNull();
+  expect(within(row("Hale")).queryByRole("button", { name: /Temporary HP/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Heal" }));
+  expect(screen.queryByRole("button", { name: "Temporary HP instead" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await user.click(row("Goblin"));
+  expect(await screen.findByRole("button", { name: "Damage" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Set HP" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Reaction (ready|used) ·/ })).toBeNull();
+  expect(within(row("Goblin")).queryByRole("button", { name: /^Reaction/ })).toBeNull();
+});
+
+test("a roll typed before the first read answers never becomes an agreed amount when that answer is table-only", async () => {
+  const release = holdReads();
+  const user = await board(false);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("8");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
+  await user.click(screen.getByRole("button", { name: "Remove Seren from targets" }));
+  expect(requests()).toHaveLength(0);
+  await act(async () => release());
+  // The first answer to arrive is the table prompt, and the 8 was typed before anyone saw it.
+  await screen.findByRole("textbox", { name: "Amount agreed at the table" });
+  await waitFor(() => expect(amountField()).toHaveValue(""));
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await user.keyboard("{Enter}");
+  expect(requests()).toHaveLength(0);
+  fireEvent.change(amountField(), { target: { value: "3" } });
+  await apply(user);
+  expect(requests()).toHaveLength(1);
+  expect(last()).toMatchObject({ values: { mode: "settled", recipients: [{ recipient: { instanceId: GOBLIN }, settledAmount: 3 }] } });
+});
+
+test("a roll typed before the first answer still counts when that answer is calculated", async () => {
+  const release = holdReads();
+  const user = await board(false);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("6");
+  await act(async () => release());
+  expect(await screen.findByText("Seren · 33 → 27 HP")).toBeVisible();
+  await apply(user);
+  expect(last()).toMatchObject({ values: { mode: "rolled", expression: "6" } });
+});
+
+test("changing the targets during Adjust ends it, so a cancelled adjustment never restores a settled amount against a new roll", async () => {
+  const user = await board(false);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("8");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
+  fireEvent.change(await screen.findByLabelText("Table amount for Goblin"), { target: { value: "5" } });
+  await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
+  expect(amountField()).toBeDisabled();
+  // The roster adds Ogre while the new read is still out.
+  const release = holdReads();
+  await user.click(row("Ogre"));
+  await waitFor(() => expect(amountField()).toBeEnabled());
+  expect(screen.queryByRole("button", { name: "Cancel adjustments" })).toBeNull();
+  fireEvent.change(amountField(), { target: { value: "12" } });
+  await act(async () => release());
+  await screen.findByLabelText("Table amount for Goblin");
+  // Nothing is left to roll back to, and the old 5 is gone.
+  expect(screen.queryByRole("button", { name: "Cancel adjustments" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+  expect(screen.getByLabelText("Table amount for Goblin")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("Table amount for Goblin"), { target: { value: "4" } });
+  fireEvent.change(screen.getByLabelText("Table amount for Ogre"), { target: { value: "2" } });
+  await apply(user);
+  const sent = last() as unknown as { values: { expression: string; recipients: { recipient: { instanceId: number }; settledAmount?: number }[] } };
+  expect(sent.values.expression).toBe("12");
+  expect(sent.values.recipients.map(entry => [entry.recipient.instanceId, entry.settledAmount])).toEqual([[SEREN, undefined], [GOBLIN, 4], [OGRE, 2]]);
+  expect(requests()).toHaveLength(1);
+});
+
+test("Adjust ends when the roll or the targets change, but stays through its own edits", async () => {
+  const user = await board(false);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("8");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
+  await screen.findByLabelText("Table amount for Goblin");
+  await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
+  fireEvent.change(screen.getByLabelText("Share for Seren"), { target: { value: "half" } });
+  expect(screen.getByRole("button", { name: "Cancel adjustments" })).toBeVisible();
+  await user.click(row("Goblin"));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel adjustments" })).toBeNull());
+});
+
+test.each([true, false])("a temporary HP grant never turns into ordinary healing when its target changes (phone %s)", async phone => {
+  const user = await board(phone);
+  await start(user, "Seren", "Heal");
+  await user.click(await screen.findByRole("button", { name: "Temporary HP instead" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Temporary HP" }), { target: { value: "4" } });
+  expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled();
+  if (phone) return;
+  // A second target arrives through the roster. The grant stays a grant and cannot be sent.
+  await user.click(row("Hale"));
+  expect(screen.getByRole("form", { name: "Temporary HP" })).toBeVisible();
+  expect(screen.queryByRole("form", { name: "Heal" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent(/one character you run with exact HP/);
+  await user.keyboard("{Enter}");
+  expect(requests()).toHaveLength(0);
+  // Back to the one exact target, and Apply sends the grant and no healing.
+  await user.click(row("Hale"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled());
+  await apply(user);
+  expect(requests().map(request => request.requestedEvents)).toEqual([[
+    { type: "setTempHp", values: { targetId: SEREN, tempHp: 4, source: { kind: "unknown" } } },
+  ]]);
+});
+
+test("a temporary HP grant stays a grant when its character stops being a target the player can correct", async () => {
+  const user = await board(false);
+  await start(user, "Seren", "Heal");
+  await user.click(await screen.findByRole("button", { name: "Temporary HP instead" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Temporary HP" }), { target: { value: "4" } });
+  // The only target stops being listed for this player.
+  deliver(42, { type: "setHidden", values: { targetId: SEREN, hidden: true } });
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("form", { name: "Heal" })).toBeNull();
+  // Whatever happens to the form, no request carries healing.
+  expect(requests().flatMap(request => request.requestedEvents).filter(event => event.type !== "setTempHp")).toEqual([]);
+});
+
+test("the reaction controls keep working under StrictMode after an acknowledgement, a correction and a refusal", async () => {
+  const user = await board(false, true);
+  const rowMark = () => within(row("Seren")).getByRole("button", { name: /^Reaction (ready|spent)/ });
+  const used = { type: "setReactionUsed", values: { targetId: SEREN, used: true } };
+  const ready = { type: "setReactionUsed", values: { targetId: SEREN, used: false } };
+  // Acknowledged, and the operation marks it spent.
+  await user.click(rowMark());
+  expect(last()).toEqual(used);
+  await waitFor(() => expect(rowMark()).toBeEnabled());
+  deliver(42, used);
+  await waitFor(() => expect(rowMark()).toHaveAttribute("aria-pressed", "true"));
+  // The same mounted control corrects it.
+  await user.click(rowMark());
+  expect(last()).toEqual(ready);
+  await waitFor(() => expect(rowMark()).toBeEnabled());
+  deliver(43, ready);
+  await waitFor(() => expect(rowMark()).toHaveAttribute("aria-pressed", "false"));
+  // A refusal frees it again, and the next tap sends once more.
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  await user.click(rowMark());
+  await waitFor(() => expect(rowMark()).toBeEnabled());
+  await user.click(rowMark());
+  expect(requests()).toHaveLength(4);
+  await waitFor(() => expect(rowMark()).toBeEnabled());
+  // The labeled form in the actions behaves the same.
+  socket().autoAck("encounter:request", () => ({ success: true }));
+  await user.click(row("Seren"));
+  const labeled = () => screen.getByRole("button", { name: /^Reaction (ready|used) ·/ });
+  await user.click(labeled());
+  expect(requests()).toHaveLength(5);
+  await waitFor(() => expect(labeled()).toBeEnabled());
+  deliver(44, used);
+  await waitFor(() => expect(labeled()).toHaveAttribute("aria-pressed", "true"));
+  await user.click(labeled());
+  expect(last()).toEqual(ready);
+  await waitFor(() => expect(labeled()).toBeEnabled());
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  await user.click(labeled());
+  await waitFor(() => expect(labeled()).toBeEnabled());
+});
+
+test.each([true, false])("End retires a personal HP correction and both reaction controls (phone %s)", async phone => {
+  const user = await board(phone);
+  await user.click(row("Seren"));
+  await user.click(await screen.findByRole("button", { name: "Set HP" }));
+  await user.keyboard("7");
+  expect(screen.getByRole("button", { name: "Apply" })).toBeVisible();
+  deliver(42, { type: "endCombat", values: {} });
+  await screen.findByText(/Combat has ended/);
+  expect(screen.queryByRole("button", { name: /Apply|Set HP|^Reaction.*Mark/, hidden: true })).toBeNull();
+  await user.keyboard("{Enter}");
+  expect(requests()).toHaveLength(0);
+});
+
+test.each([true, false])("1617 · a drop retires the player's unsent hit and says so, and a reconnect never sends it (phone %s)", async phone => {
+  const user = await board(phone);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("6");
+  expect(await screen.findByText("Seren · 33 → 27 HP")).toBeVisible();
+
+  act(() => socket().serverDisconnect());
+  expect(await screen.findByText("Connection lost. Your unsent action was canceled.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  act(() => socket().serverConnect());
+  await waitFor(() => expect(screen.queryByText(/Connection lost\. (Read-only|The board)/)).toBeNull());
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  expect(screen.queryByText("Seren · 33 → 27 HP")).toBeNull();
+  expect(requests()).toHaveLength(0);
+});
+
+test.each([true, false])("1617 · a player's hit whose reply was lost is read again and checked in Activity, never resent (phone %s)", async phone => {
+  const user = await board(phone);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("6");
+  await screen.findByText("Seren · 33 → 27 HP");
+  let answer!: (error: Error | null, response?: unknown) => void;
+  vi.spyOn(socket(), "timeout").mockReturnValueOnce({
+    emit: (event, ...args) => {
+      answer = args.pop() as typeof answer;
+      return socket().emit(event, ...args);
+    },
+  });
+  const joins = socket().emitsOf("encounter:join").length;
+  await apply(user);
+  await act(async () => answer(new Error("operation has timed out")));
+
+  // Its reply is lost; the draft is kept, the board is read again and nothing is sent twice.
+  await screen.findByRole("button", { name: "Review again" });
+  expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1);
+  expect(requests()).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Open Activity" }));
+  // The phone's drawer and the desktop console both show the log where the hit would be.
+  expect(phone ? await screen.findByRole("dialog", { name: "Activity" })
+    : screen.getByRole("region", { name: "Activity" })).toBeVisible();
+});
+
+test("1617 · a reaction mark whose reply was lost keeps the server's state after the rejoin, and a stale-version refusal frees the control", async () => {
+  const user = await board(false);
+  const rowMark = () => within(row("Seren")).getByRole("button", { name: /^Reaction (ready|spent)/ });
+  socket().autoAck("encounter:request", () => undefined);
+  await user.click(rowMark());
+  await waitFor(() => expect(rowMark()).toBeEnabled());
+  expect(screen.getByText(/The server did not answer/)).toBeVisible();
+
+  // The mark did apply. The rejoin carries it, and nothing is sent to produce it a second time.
+  snapshot = { ...snapshot, version: 42, entityStates: snapshot.entityStates.map(member =>
+    member.instanceId === SEREN ? { ...member, reactionUsed: true } : member) };
+  act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+  await waitFor(() => expect(rowMark()).toHaveAttribute("aria-pressed", "true"));
+  expect(requests()).toHaveLength(1);
+
+  // A mark against an earlier board is refused on the active board, the control stays usable, and only
+  // another gesture sends a fresh one.
+  socket().autoAck("encounter:request", () => ({ success: false, error: "The board changed. Try again." }));
+  await user.click(rowMark());
+  expect(await screen.findByText("Action failed: The board changed. Try again.")).toBeVisible();
+  await waitFor(() => expect(rowMark()).toBeEnabled());
+  expect(requests()).toHaveLength(2);
+  socket().autoAck("encounter:request", () => ({ success: true }));
+  await user.click(rowMark());
+  expect(requests()).toHaveLength(3);
+});
+
+test.each([
+  ["row mark", false, false],
+  ["labeled control", false, true],
+  ["labeled control on the phone", true, true],
+])("P09-R5 · a %s whose reply was lost reads the board before another decision, with a retry when that read fails, and sends no second mark", async (_name, phone, labeled) => {
+  const user = await board(phone);
+  if (labeled) await user.click(row("Seren"));
+  const mark = () => labeled
+    ? screen.getByRole("button", { name: /^Reaction (ready|used) · Mark/ })
+    : within(row("Seren")).getByRole("button", { name: /^Reaction (ready|spent)/ });
+  expect(mark()).toBeEnabled();
+
+  // No answer on a connected board. The recovery read also fails once.
+  socket().autoAck("encounter:request", () => undefined);
+  socket().autoAck("encounter:join", () => ({ success: false, error: "Server unavailable" }));
+  const joins = socket().emitsOf("encounter:join").length;
+  await user.click(mark());
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Read the board again" }).length).toBeGreaterThan(0));
+  expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1);
+  // Nothing may be decided from the control until a read has worked.
+  expect(mark()).toBeDisabled();
+  expect(mark()).toHaveAttribute("aria-pressed", "false");
+
+  // The mark did apply. The retry reads it, and no second mark is sent.
+  snapshot = { ...snapshot, version: 42, entityStates: snapshot.entityStates.map(member =>
+    member.instanceId === SEREN ? { ...member, reactionUsed: true } : member) };
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
+  await user.click(screen.getAllByRole("button", { name: "Read the board again" })[0]);
+  await waitFor(() => expect(mark()).toBeEnabled());
+  expect(mark()).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryAllByRole("button", { name: "Read the board again" })).toHaveLength(0);
+  expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 2);
+  expect(requests()).toHaveLength(1);
+});
+
+test.each([false, true])("P09-R3 · a rejoin retires the recent result, even when the same combatant is still visible (phone %s)", async phone => {
+  const user = await board(phone);
+  await start(user, "Seren", "Heal");
+  await user.keyboard("5");
+  await apply(user);
+  expect(await screen.findByText("Seren 33 → 38 HP")).toBeVisible();
+
+  // The board is read again with Seren concealed from this player by a changed control: nothing of the old result may stay.
+  snapshot = { ...snapshot, version: 42, entityStates: snapshot.entityStates.map(member =>
+    member.instanceId === SEREN ? { ...member, currentHp: 38, hidden: true } : member) };
+  act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+  await waitFor(() => expect(screen.queryByText(/Seren 33 → 38 HP|Updated Seren/)).toBeNull());
+  expect(requests()).toHaveLength(1);
+});

@@ -86,6 +86,17 @@ const bless = { id: 42, revision: 3, origin: "personal", preset: { name: "Bless"
 const button = (name: string) => screen.getByRole("button", { name });
 const requests = () => socket().emitsOf("encounter:request");
 
+test("E opens the real effect picker for the focused name and returns focus on Escape", async () => {
+  const { user } = await board();
+  const name = button("Seren");
+  name.focus();
+  await user.keyboard("e");
+  expect(button("Remove Seren from targets")).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(name).toHaveFocus();
+  expect(requests()).toHaveLength(0);
+});
+
 test("Prone takes two clicks, then a reviewed Bless uses only the three draft recipients", async () => {
   const { user } = await board();
   const trigger = button("Conditions and effects for Seren");
@@ -151,9 +162,11 @@ test("a participating player sees neither immunity nor GM actions, even after re
   expect(screen.queryByLabelText("Member actions")).toBeNull();
   await user.click(button("Conditions & effects"));
   await user.click(button("Blinded"));
+  // A player's ordinary choice waits for the review and an explicit Apply.
+  expect(requests()).toHaveLength(0);
+  await user.click(button("Apply"));
   await screen.findByText(/Review before retrying/);
   expect(screen.queryByText(/immunity|submerged/i)).toBeNull();
-  expect(screen.getByText(/Blinded was not applied/)).toBeInTheDocument();
   expect(requests()).toHaveLength(1);
 });
 
@@ -337,6 +350,8 @@ test.each(["hide", "park"])("%s keeps unavailable player targets private until r
   expect(requests()).toHaveLength(0);
   await user.click(button("Remove unavailable"));
   await user.click(button("Prone"));
+  expect(requests()).toHaveLength(0);
+  await user.click(button("Apply"));
   expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ values: { targets: [{ instanceId: 7 }] } }] });
 });
 
@@ -483,11 +498,13 @@ test.each([[true, /No answer/], [false, /Action failed/]] as const)(
     socket().autoAck("encounter:request", () => lost ? undefined : { success: false, error: "Refused" });
     await user.click(button("Conditions and effects for Seren"));
     await user.click(button("Prone"));
-    await screen.findByText("Use current board");
+    await screen.findByText(lost ? "Review again" : "Use current board");
     expect(screen.getByLabelText("Effect targets")).toHaveTextContent(message);
     expect(!!screen.queryByText(/was not applied/)).toBe(!lost);
     expect(button("Prone")).toBeDisabled();
-    expect(button("Use current board")).toBeEnabled();
+    expect(button(lost ? "Review again" : "Use current board")).toBeEnabled();
+    // The board was read again, never sent again.
+    expect(requests()).toHaveLength(1);
   });
 
 const spell = { ...bless, preset: { name: "Ward", concentration: true } };

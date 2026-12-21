@@ -1,3 +1,4 @@
+import { fightId, previewHandler } from "../Shared/damagePreviewFixture.js";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
@@ -56,11 +57,12 @@ function board(snapshot = fight(), isGm = true, width = 1440) {
   installLayoutApis();
   installMatchMedia(width);
   server.use(
+    previewHandler(() => snapshot.version),
     http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, seren] })),
     http.get("/api/dnd5e/encounters/7/history", () => json({
-      encounterId: 7, version: snapshot.version, phase: "running", runId: "fight", entries: [], nextCursor: null,
+      encounterId: 7, version: snapshot.version, phase: "running", runId: fightId, entries: [], nextCursor: null,
     })),
   );
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
@@ -84,18 +86,30 @@ test("the GM pins #4, credits #8 against #7 and advances one whole slot with the
   const { user, queryClient } = board();
   await screen.findByText("Next: Seren");
   expect(screen.getByText("Current turn: Scouts")).toBeVisible();
-  expect(acting()).toHaveTextContent("Unattributed");
+  expect(acting()).toHaveTextContent("Scouts (group)");
   await user.keyboard("j");
   expect(inspector().getByText("Lookout 7")).toBeVisible();
   await user.keyboard("k");
   expect(inspector().getByText("Lookout 4")).toBeVisible();
   await user.keyboard("p");
+  await user.click(screen.getByRole("button", { name: "Tiles" }));
   await user.click(screen.getByRole("button", { name: /^Lookout 7 ·/ }));
+  expect(inspector().getByText("Lookout 7")).toBeVisible();
+  const reference = inspector().getByRole("button", { name: "Pinned · Lookout 4" });
+  reference.focus();
+  await user.keyboard("{Enter}");
+  expect(reference).toHaveAttribute("aria-pressed", "true");
+  await user.keyboard("j");
+  expect(inspector().getByText("Lookout 7")).toBeVisible();
+  expect(reference).toHaveFocus();
   const hit = () => screen.getByRole("button", { name: "Deal damage to Lookout 7" });
   const amount = () => within(screen.getByRole("group", { name: "Quick HP actions for Lookout 7" })).getByLabelText("HP amount");
   await user.click(hit());
-  expect(request()).toMatchObject({ requestedEvents: [{ type: "damage", values: {
-    targetId: 7, amount: 5, source: { kind: "unknown" },
+  await user.keyboard("5");
+  await waitFor(() => expect(screen.getByText("Apply")).toBeEnabled());
+  await user.click(screen.getByText("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "reviewDamage", values: {
+    recipients: [{ recipient: { instanceId: 7 } }], expression: "5", actionSource: { kind: "group", groupId: 1 },
   } }] });
   expect(amount()).toHaveValue("");
   await user.click(acting());
@@ -104,14 +118,16 @@ test("the GM pins #4, credits #8 against #7 and advances one whole slot with the
   await user.keyboard("3");
   expect(amount()).toHaveValue("3");
   await user.click(hit());
-  expect(request()).toMatchObject({ requestedEvents: [{ type: "damage", values: {
-    targetId: 7, amount: 3, source: { kind: "combatant", instanceId: 8 },
+  await waitFor(() => expect(screen.getByText("Apply")).toBeEnabled());
+  await user.click(screen.getByText("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "reviewDamage", values: {
+    recipients: [{ recipient: { instanceId: 7 } }], expression: "3", actionSource: { kind: "combatant", instanceId: 8 },
   } }] });
   act(() => queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
     { 100: { ...scout, controllerRevision: 5 }, 101: seren }));
   await user.keyboard("t");
   expect(request()).toMatchObject({ requestedEvents: [{ type: "advanceTurn", values: {
-    token: { runId: "fight", slotId: "group:1", turnGeneration: 10 },
+    token: { runId: fightId, slotId: "group:1", turnGeneration: 10 },
     controllers: Array(3).fill({ controllerRevision: 5, controllerUserIds: [2] }),
   } }] });
   deliver(1, { type: "nextTurn", values: {} });
@@ -131,16 +147,20 @@ test.each([1440, 390])("a player at %ipx follows the visible members and an anon
   expect(screen.queryByText(/Seren|Lookout|Scouts|Scout [4578]/)).toBeNull();
   expect(screen.queryByRole("button", { name: "End My Turn" })).toBeNull();
   expect(screen.getByRole("button", { name: /Scout 1/, pressed: true })).toBeVisible();
-  await user.click(acting());
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Scout 2" }));
-  await user.click(screen.getByRole("button", { name: "Heal Scout 1" }));
+  // Both visible members act together, so a heal starts without a source and nobody is guessed.
+  expect(screen.queryByRole("button", { name: /Acting as:/ })).toBeNull();
+  const scout1 = screen.getByRole("button", { name: /Scout 1/, pressed: true });
+  await user.click(scout1);
+  await user.click(await screen.findByRole("button", { name: "Heal" }));
+  await user.keyboard("5");
+  expect(screen.getByRole("button", { name: "Add source" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Apply" }));
   expect(request()).toMatchObject({ requestedEvents: [{ type: "heal", values: {
-    targetId: 7, source: { kind: "combatant", instanceId: 8 },
+    targetId: 7, amount: 5, source: { kind: "unknown" },
   } }] });
   deliver(1, { type: "nextTurn", values: {} });
   await screen.findByText("Current turn: Hidden combatant");
   expect(screen.getByText("Next: Scout 1, Scout 2")).toBeVisible();
-  expect(acting()).toHaveTextContent("Unattributed");
   deliver(2, { type: "setHidden", values: { targetId: 7, hidden: true } });
   await screen.findByText("Next: Scout");
   expect(screen.queryByText(/Scout \d/)).toBeNull();
@@ -155,8 +175,6 @@ test("the desktop player loses and regains the whole grant independently of sour
   await waitFor(() => expect(button()).toBeEnabled());
   await user.keyboard("jp");
   expect(inspector().getByText("Scout 2")).toBeVisible();
-  await user.click(acting());
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Scout 3" }));
   function control(controllerUserIds: number[], controllerRevision: number) {
     act(() => queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
       { 100: { ...scout, controllerRevision, controllerUserIds }, 101: seren }));
@@ -166,7 +184,7 @@ test("the desktop player loses and regains the whole grant independently of sour
   control([2], 5);
   await user.click(await screen.findByRole("button", { name: "End My Turn" }));
   expect(request()).toMatchObject({ requestedEvents: [{ type: "advanceTurn", values: {
-    token: { runId: "fight", slotId: "group:1", turnGeneration: 10 },
+    token: { runId: fightId, slotId: "group:1", turnGeneration: 10 },
     controllers: Array(3).fill({ controllerRevision: 5, controllerUserIds: [2] }),
   } }] });
 });
@@ -181,7 +199,7 @@ test("parking clears a pin and source through rejoin, while the grave retains in
   deliver(1, { type: "rosterChange", values: { type: "park", memberIds: [4] } });
   await waitFor(() => expect(inspector().getByText("Lookout 7")).toBeVisible());
   expect(inspector().getByRole("button", { name: /Pin entity:/ })).toBeVisible();
-  expect(acting()).toHaveTextContent("Unattributed");
+  expect(acting()).toHaveTextContent("Scouts (group)");
   await user.click(acting());
   expect(within(screen.getByRole("dialog")).queryByText(/Lookout [45]/)).toBeNull();
   await user.keyboard("{Escape}");
@@ -192,7 +210,7 @@ test("parking clears a pin and source through rejoin, while the grave retains in
   act(() => socket().serverConnect());
   await waitFor(() => expect(inspector().getByText("Lookout 4")).toBeVisible());
   expect(inspector().getByRole("button", { name: /Pin entity:/ })).toBeVisible();
-  expect(acting()).toHaveTextContent("Unattributed");
+  expect(acting()).toHaveTextContent("Scouts (group)");
   await user.keyboard("jp");
   expect(inspector().getByText("Lookout 7")).toBeVisible();
   deliver(3, { type: "moveToGrave", values: { targetId: 7 } });
@@ -245,7 +263,7 @@ test.each(["dock", "shortcut"])("the %s rejects a turn rendered before an insert
   if (input === "dock") await user.click(next());
   else await user.keyboard("t");
   expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ type: "advanceTurn", values: {
-    token: { runId: "fight", slotId: "group:1", turnGeneration: 10 },
+    token: { runId: fightId, slotId: "group:1", turnGeneration: 10 },
   } }] });
   deliver(2, { type: "nextTurn", values: {} });
   await screen.findByText(/Current turn: Lookout 5/);
@@ -269,7 +287,7 @@ test.each([403, 500])("a player can end their turn after a failed activity refre
   }
   await user.click(end()!);
   expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ type: "advanceTurn", values: {
-    token: { runId: "fight", slotId: "group:1", turnGeneration: 10 },
+    token: { runId: fightId, slotId: "group:1", turnGeneration: 10 },
   } }] });
 }, 10_000);
 
@@ -332,7 +350,7 @@ test.each([true, false])("a reconnect over a Reset and Start shows no activity o
   let fresh = false;
   server.use(http.get("/api/dnd5e/encounters/7/history", async () => {
     reads++;
-    if (!fresh) return json({ ...page, runId: "fight", entries: [hitRow("Old hit", 0, "Seren")] });
+    if (!fresh) return json({ ...page, runId: fightId, entries: [hitRow("Old hit", 0, "Seren")] });
     await held.promise;
     return json({ ...page, version: 6, runId: "second", entries: [] });
   }));
@@ -355,7 +373,7 @@ test("a live Reset and Start drop the old fight's activity for the GM before the
   let fresh = false;
   server.use(http.get("/api/dnd5e/encounters/7/history", async () => {
     if (fresh) await held.promise;
-    return json({ encounterId: 7, version: 0, phase: "running", nextCursor: null, runId: "fight", entries: [hitRow("Old hit", 0, "Seren")] });
+    return json({ encounterId: 7, version: 0, phase: "running", nextCursor: null, runId: fightId, entries: [hitRow("Old hit", 0, "Seren")] });
   }));
   await user.click(await screen.findByRole("button", { name: /^Activity/ }));
   await screen.findByText(/Old hit/);
@@ -373,11 +391,11 @@ test("hiding a combatant takes the rows naming it from a player while the next p
   let hidden = false;
   server.use(http.get("/api/dnd5e/encounters/7/history", async () => {
     if (hidden) await held.promise;
-    return json({ encounterId: 7, version: hidden ? 1 : 0, phase: "running", runId: "fight", nextCursor: null,
-      entries: hidden ? [] : [hitRow("Damage", 0, "Seren")] });
+    return json({ encounterId: 7, version: hidden ? 1 : 0, phase: "running", runId: fightId, nextCursor: null,
+      entries: hidden ? [] : [hitRow("Struck", 0, "Seren")] });
   }));
   await user.click(await screen.findByRole("button", { name: /^Activity/ }));
-  await screen.findByText(/Damage/);
+  await screen.findByText(/Struck/);
   hidden = true;
   deliver(1, { type: "setHidden", values: { targetId: 0, hidden: true } });
   await screen.findByText("Next: Hidden combatant");

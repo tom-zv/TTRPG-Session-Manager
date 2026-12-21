@@ -1,3 +1,4 @@
+import { confirmation } from "../../fixtures/lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import type { EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
@@ -168,7 +169,7 @@ test("Only the campaign's own remaining fights are listed, and only to those who
   const removed = await fight();
   const elsewhere = await createCampaign(gm.user);
   const foreign = await fight("Bridge Patrol", elsewhere.id);
-  await encounterService.deleteEncounter(removed.id);
+  await encounterService.deleteEncounter(removed.id, await confirmation(removed.id, "deleteEncounter"));
   expect(await runs()).toEqual([kept]);
   await read(player.token, elsewhere.id).expect(404);
   const other = (await read(gm.token, elsewhere.id).expect(200)).body as EncounterHistoryResponse;

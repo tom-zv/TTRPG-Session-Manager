@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -159,13 +159,12 @@ describe("encounter quick sheet", () => {
   test("one tap opens the player's sheet over the board, and Escape leaves the board exactly as it was", async () => {
     const user = userEvent.setup();
     await openPlayerBoard();
-    // Board state that the panel must not touch: a selected row, a typed amount, a chosen source.
+    // Board state that the panel must not touch: a selected row and an amount typed for it.
     await user.click(row("Goblin"));
     expect(row("Goblin")).toHaveAttribute("aria-pressed", "true");
-    fireEvent.change(within(row("Goblin")).getByLabelText("HP amount"), { target: { value: "7" } });
-    await user.click(page().getByRole("button", { name: "Acting as: Neris Voss" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Choose acting combatant" })).getByRole("button", { name: "Ember" }));
-    expect(page().getByRole("button", { name: "Acting as: Ember" })).toBeInTheDocument();
+    expect(within(row("Goblin")).queryByLabelText("HP amount")).toBeNull();
+    await user.click(page().getByRole("button", { name: "Heal" }));
+    await user.keyboard("7");
     const joins = socket().emitsOf("encounter:join").length;
     const leaves = socket().emitsOf("encounter:leave").length;
 
@@ -176,14 +175,12 @@ describe("encounter quick sheet", () => {
     expect(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use (pip 1)" })).toBeInTheDocument();
     await waitFor(() => expect(sheet.getByRole("heading", { name: "Neris Voss", level: 2 })).toHaveFocus());
     // The board stays mounted underneath.
-    expect(within(row("Goblin")).getByLabelText("HP amount")).toHaveValue("7");
     expect(page().getByText("Current turn: Goblin")).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
     expect(mySheet()).toHaveFocus();
-    expect(within(row("Goblin")).getByLabelText("HP amount")).toHaveValue("7");
-    expect(page().getByRole("button", { name: "Acting as: Ember" })).toBeInTheDocument();
+    expect(page().getByRole("textbox", { name: /Amount/ })).toHaveValue("7");
     expect(row("Goblin")).toHaveAttribute("aria-pressed", "true");
     expect(socket().emitsOf("encounter:join")).toHaveLength(joins);
     expect(socket().emitsOf("encounter:leave")).toHaveLength(leaves);
@@ -576,5 +573,188 @@ describe("encounter quick sheet: review fixes", () => {
       setViewportWidth(880);
       expect(dock().placement).toBe("sheet");
     });
+  });
+});
+
+describe.each([["desktop", 1440, false], ["phone", 390, true]] as const)("P09 recovery of the private sheet on the %s", (_host, width, phone) => {
+  const setup = async () => {
+    installMatchMedia(width, phone ? { pointer: "coarse" } : {});
+    const user = userEvent.setup();
+    await openPlayerBoard();
+    return user;
+  };
+  const opener = () => screen.getByRole("button", { name: /^My sheet$/i });
+  const sheetArea = () => phone ? screen.getByRole("region", { name: "My Sheet" }) : panel();
+  const sheetOpen = () => phone ? screen.queryByRole("region", { name: "My Sheet" }) !== null : queryPanel() !== null;
+  const spend = () => {
+    const uses = within(sheetArea()).queryByRole("region", { name: "Limited uses" });
+    return uses && within(uses).queryByRole("button", { name: "Spend one Magical Cunning use (pip 1)" });
+  };
+  const closeSheet = async (user: ReturnType<typeof userEvent.setup>) => {
+    if (phone) await user.click(screen.getByRole("button", { name: "Board" }));
+    else await user.keyboard("{Escape}");
+    await waitFor(() => expect(sheetOpen()).toBe(false));
+  };
+  /** Answers the join this test left pending, the way the server's reply would arrive. */
+  const answerJoin = (response: unknown) => act(() => {
+    const pending = socket().emitted.filter(entry => entry.event === "encounter:join").at(-1)!;
+    pending.ack!(response);
+  });
+
+  test("P09-R2 · a watch that answers does not admit the player: the open sheet stays readable but paused, nothing new opens, and nothing is spent until the board's own join is answered", async () => {
+    const user = await setup();
+    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+      commands.push(await request.json() as PcSheetCommand);
+      return json(spentNeris);
+    }));
+    await user.click(await screen.findByRole("button", { name: /^My sheet$/i }));
+    await within(sheetArea()).findByRole("button", { name: "Fire Bolt" });
+    await waitFor(() => expect(spend()).toBeEnabled());
+
+    // The socket reconnects. The sheet watch answers at once; the board's join is still waiting.
+    socket().holdAcks("encounter:join");
+    const reads = sheetReads.length;
+    act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+    await waitFor(() => expect(sheetReads.length).toBeGreaterThan(reads));
+    await waitFor(() => expect(socket().emitsOf("pc-sheet:watch").length).toBeGreaterThan(1));
+    expect(within(sheetArea()).getByRole("button", { name: "Fire Bolt" })).toBeVisible();
+    expect(await within(sheetArea()).findByText(/changes are paused/)).toBeVisible();
+    expect(spend() === null || (spend() as HTMLButtonElement).disabled).toBe(true);
+
+    // Leaving the sheet, a new opening waits for the board too, and reads nothing private.
+    await closeSheet(user);
+    expect(opener()).toBeDisabled();
+    const before = sheetReads.length;
+    await user.click(opener());
+    expect(sheetOpen()).toBe(false);
+    expect(sheetReads).toHaveLength(before);
+    expect(commands).toEqual([]);
+
+    // Once the board's own join is answered the player is admitted again.
+    answerJoin({ success: true, encounterState: structuredClone(joinState) });
+    await waitFor(() => expect(opener()).toBeEnabled());
+    await user.click(opener());
+    await within(sheetArea()).findByRole("button", { name: "Fire Bolt" });
+    await waitFor(() => expect(spend()).toBeEnabled());
+    expect(within(sheetArea()).queryByText(/changes are paused/)).toBeNull();
+  });
+
+  test("P09-R2 · Forward cannot create a sheet panel, watch or read while the board join is held; a reader open all along stays, and Forward works once admitted", async () => {
+    const user = await setup();
+    await user.click(await screen.findByRole("button", { name: /^My sheet$/i }));
+    await within(sheetArea()).findByRole("button", { name: "Fire Bolt" });
+    const sheetUrl = currentUrl();
+    await closeSheet(user);
+    expect(currentUrl()).not.toBe(sheetUrl);
+
+    // The connection drops and comes back; the board's join stays unanswered.
+    socket().holdAcks("encounter:join");
+    act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+    await waitFor(() => expect(opener()).toBeDisabled());
+    const reads = sheetReads.length;
+    const watches = socket().emitsOf("pc-sheet:watch").length;
+
+    await go(1);
+    expect(currentUrl()).toBe(sheetUrl);
+    expect(sheetOpen()).toBe(false);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    expect(sheetOpen()).toBe(false);
+    expect(sheetReads).toHaveLength(reads);
+    expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(watches);
+    expect(commands).toEqual([]);
+
+    // Admission opens the sheet the URL already names.
+    answerJoin({ success: true, encounterState: structuredClone(joinState) });
+    await waitFor(() => expect(sheetOpen()).toBe(true));
+    await within(sheetArea()).findByRole("button", { name: "Fire Bolt" });
+    await waitFor(() => expect(spend()).toBeEnabled());
+  });
+
+  test("P09-R2 · a reader open all along stays readable and paused through a drop and is not remounted", async () => {
+    const user = await setup();
+    await user.click(await screen.findByRole("button", { name: /^My sheet$/i }));
+    const fire = await within(sheetArea()).findByRole("button", { name: "Fire Bolt" });
+    socket().holdAcks("encounter:join");
+    act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+    expect(await within(sheetArea()).findByText(/changes are paused/)).toBeVisible();
+    expect(within(sheetArea()).getByRole("button", { name: "Fire Bolt" })).toBe(fire);
+    expect(spend() === null || (spend() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test("P09-R2 · a character switch is held back too until the board is admitted again", async () => {
+    myCharacters = [neris, bram];
+    joinState = fight([entity({ instanceId: 3, templateId: bram.templateId, maxHp: 30, currentHp: 30 })]);
+    const user = await setup();
+    await user.click(await screen.findByRole("button", { name: /^My sheet$/i }));
+    const switcher = () => within(sheetArea()).getByRole("combobox");
+    await waitFor(() => expect(switcher()).toBeEnabled());
+    socket().holdAcks("encounter:join");
+    act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+    await waitFor(() => expect(switcher()).toBeDisabled());
+    answerJoin({ success: true, encounterState: structuredClone(joinState) });
+    await waitFor(() => expect(switcher()).toBeEnabled());
+  });
+
+  const refuse = () => {
+    const gate = Promise.withResolvers<void>();
+    server.use(
+      http.get("/api/campaigns/:id/current-encounter", async () => { await gate.promise; return json({ encounter: ambush }); }),
+      http.get("/api/campaigns", async () => { await gate.promise; return json({ campaigns: [ashes] }); }),
+    );
+    return gate;
+  };
+  const recentResult = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(row("Neris"));
+    await user.click(screen.getByRole("button", { name: "Heal" }));
+    await user.keyboard("5");
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    const apply = screen.getByRole("button", { name: "Apply" });
+    await waitFor(() => expect(apply).toBeEnabled());
+    await user.click(apply);
+    expect(await screen.findByText("Neris Voss 33 → 38 HP")).toBeVisible();
+  };
+
+  /** The player's next action gets no answer, so the board is read again over a live connection. */
+  const loseNextAction = async (user: ReturnType<typeof userEvent.setup>) => {
+    await closeSheet(user);
+    await user.click(row("Neris"));
+    await user.click(screen.getByRole("button", { name: "Heal" }));
+    await user.keyboard("1");
+    socket().autoAck("encounter:request", () => undefined);
+    const apply = screen.getByRole("button", { name: "Apply" });
+    await waitFor(() => expect(apply).toBeEnabled());
+    await user.click(apply);
+  };
+  test.each(["a live reread after an action without an answer", "a transport reconnect"])("P09-R3 · %s that the server refuses hides the board, actor, recent result and open sheet until a fresh admission commits", async via => {
+    const user = await setup();
+    await user.click(await screen.findByRole("button", { name: /^My sheet$/i }));
+    await within(sheetArea()).findByRole("button", { name: "Fire Bolt" });
+    await closeSheet(user);
+    await recentResult(user);
+    await user.click(await screen.findByRole("button", { name: /^My sheet$/i }));
+    await within(sheetArea()).findByRole("button", { name: "Fire Bolt" });
+    const gate = refuse();
+    socket().autoAck("encounter:join", () => ({ success: false, error: "Encounter not found" }));
+
+    if (via === "a transport reconnect") act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+    else await loseNextAction(user);
+
+    expect(await screen.findByText("This encounter is no longer available to you. Checking your access…")).toBeVisible();
+    // The selection and campaign reads are held, so nothing yet says why: nothing of the old board may stay.
+    expect(sheetOpen()).toBe(false);
+    expect(screen.queryByText(/Neris/)).toBeNull();
+    expect(screen.queryByText(/33 → 38/)).toBeNull();
+    expect(screen.queryByText(/Goblin/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Heal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(My sheet|Activity)$/i })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // A later join that commits brings the board back, and the result is not revived with it.
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(joinState) }));
+    await user.click(await screen.findByRole("button", { name: "Reconnect" }));
+    await screen.findByText("Current turn: Goblin");
+    expect(screen.queryByText(/no longer available to you/)).toBeNull();
+    expect(screen.queryByText(/33 → 38/)).toBeNull();
+    gate.resolve();
   });
 });

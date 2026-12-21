@@ -1,5 +1,6 @@
 import type { CombatEventRecord, EncounterCombatStats, UpdateCombatEventRequest } from "shared/DTO/combatStats.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
+import { encounterError } from "../../encounterApi.js";
 import { requestJson } from "src/api/request.js";
 
 export function getEncounterStats(system: SystemType, encounterId: number, signal: AbortSignal) {
@@ -7,6 +8,7 @@ export function getEncounterStats(system: SystemType, encounterId: number, signa
     `/api/${system}/encounters/${encounterId}/stats`,
     "Failed to load encounter statistics.",
     { signal },
+    encounterError,
   );
 }
 

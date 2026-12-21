@@ -1,3 +1,4 @@
+import { confirmation } from "../../fixtures/lifecycle.js";
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
@@ -147,7 +148,7 @@ describe('the PC sheet table', () => {
     );
     expect(bound).toEqual([{ entity_id: lin.templateId, bound_instance_id: 2 }]);
 
-    await encounterService.deleteEncounter(encounterId);
+    await encounterService.deleteEncounter(encounterId, await confirmation(encounterId, "deleteEncounter"));
     expect(await sheetRow(lin.templateId)).toMatchObject({ bound_encounter_id: null, play_revision: 3 });
   });
 });

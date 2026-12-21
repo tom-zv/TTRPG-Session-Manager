@@ -239,8 +239,10 @@ test("an earlier request that times out during a refused save's refresh does not
   // Requests are answered by hand from here on.
   (socket as unknown as { responders: Map<string, unknown> }).responders.delete("encounter:request");
   const waiting = () => socket.emitted.filter(entry => entry.event === "encounter:request" && entry.ack);
-  await user.type(screen.getAllByLabelText("HP amount").at(-1)!, "1");
-  await user.click(button("Heal Scout 7"));
+  await user.dblClick(screen.getAllByRole("button", { name: /^Current HP:/ }).at(-1)!);
+  const hp = screen.getByRole("textbox", { name: "Current HP" });
+  await user.clear(hp);
+  await user.keyboard("9{Enter}");
   await waitFor(() => expect(waiting()).toHaveLength(1));
   const [earlier] = waiting();
   // The earlier request gets no answer while the refused save is refreshing the board.

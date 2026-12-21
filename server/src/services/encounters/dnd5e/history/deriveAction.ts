@@ -17,6 +17,7 @@ import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5
 import type { PreparedDamage } from "../damageRequest.js";
 import { effectDelta, isCombatRecordingEvent, isPlacement, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction } from "./actionRecord.js";
+import { publicNames } from "./publicNames.js";
 
 interface ActionContext {
   campaignId: number;
@@ -416,35 +417,6 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
   }
 }
 
-/** A name the GM chose, as opposed to an automatic copy number. Legacy saves can only
- * identify an exact match to the current template. */
-export function explicitName(member: DnD5eEntityState, templateName: string | undefined) {
-  const { displayName, displayNameSource, copyNumber } = member;
-  const automatic = displayNameSource === "automatic" ||
-    (displayNameSource === undefined && displayName === `${templateName} ${copyNumber}`);
-  return automatic ? undefined : displayName;
-}
-
-/** What the player board shows (useComposedDnD5eEncounter). Copies are numbered in instance
- * order among the visible ones, so a number never betrays a hidden or waiting copy. */
-export function publicNames(members: readonly DnD5eEntityState[],
-  profilesByTemplateId: ReadonlyMap<number, { name: string }>) {
-  const names = new Map<number, string>();
-  const copies = new Map<number, number[]>();
-  for (const member of [...members].sort((a, b) => a.instanceId - b.instanceId)) {
-    const { instanceId, templateId, displayName } = member;
-    const name = profilesByTemplateId.get(templateId)?.name ?? "Unknown";
-    const explicit = explicitName(member, name);
-    names.set(instanceId, explicit ?? name);
-    if (explicit !== undefined || displayName === undefined || member.hidden || member.inReserve) continue;
-    copies.set(templateId, [...copies.get(templateId) ?? [], instanceId]);
-  }
-  for (const ids of copies.values()) {
-    if (ids.length > 1) ids.forEach((id, index) => names.set(id, `${names.get(id)} ${index + 1}`));
-  }
-  return names;
-}
-
 /** Replay once, in canonical order, so the activity and statistics see the same intermediate state. */
 export function deriveAction(previous: DnD5eEncounterState, operation: EncounterOperation, context: ActionContext) {
   const state = structuredClone(previous);
@@ -459,12 +431,17 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
 
   function observe(entity: DnD5eEntityState | undefined) {
     if (!entity) return;
-    const { instanceId, templateId } = entity;
-    const profile = profilesByTemplateId.get(templateId);
+    const { instanceId } = entity;
     read.add(`entity:${instanceId}`);
     read.add(`hidden:${instanceId}`);
     read.add(`grave:${instanceId}`);
     read.add(`reserve:${instanceId}`);
+    involve(entity);
+  }
+  /** Affects who may see the action, not whether it can be undone. */
+  function involve(entity: DnD5eEntityState) {
+    const { instanceId, templateId } = entity;
+    const profile = profilesByTemplateId.get(templateId);
     const publicName = namesBefore.get(instanceId) ??
       publicNames(state.entityStates, profilesByTemplateId).get(instanceId) ?? "Unknown";
     participants.set(instanceId, {
@@ -529,15 +506,25 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     }
     if (event.type === "nextTurn" || event.type === "endCombat") observeTurn("end");
     let statsEvent = event;
+    let actorId = event.type === "damage" ? damage?.history.source?.instanceId : undefined;
     if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
       const { source } = event.values;
       if (source?.kind === "combatant") {
         const attacker = find(source.instanceId);
         observe(attacker);
+        actorId = source.instanceId;
         // Keep the causal reserve read even though a stale pick earns no credit.
         if (attacker?.inReserve) {
           statsEvent = structuredClone(event);
           statsEvent.values.source = { kind: "unknown" };
+        }
+      }
+      if (source?.kind === "group") {
+        // Any member may have acted. A hidden one keeps the action from players, as a named one does.
+        const memberIds = state.roster?.groups.find(group => group.id === source.groupId)?.memberIds;
+        for (const id of memberIds ?? []) {
+          const member = find(id);
+          if (member) involve(member);
         }
       }
       if (!recordedBy.isGm && event.type !== "setTempHp") {
@@ -556,6 +543,12 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     const before = { ...board, entityStates: board.entityStates.map(row => ({ ...row })) };
     const placement = isPlacement(event) && event.type !== "restoreFromGrave" && event.type !== "startCombat" ? before : undefined;
     DnD5eEventProcessor.applyEvent(state, event);
+    // A mark and a turn start both write the flag, so a later correction or refresh depends on the earlier one.
+    for (const row of state.entityStates) {
+      if (before.entityStates.find(old => old.instanceId === row.instanceId)?.reactionUsed !== row.reactionUsed) {
+        write.add(`reaction:${row.instanceId}`);
+      }
+    }
     if (before.phase === "running") observeEndings(event, before, rosterState(state), read);
     if (placement) {
       // Placement spends only scheduled boundaries, even when no clock survived
@@ -567,7 +560,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       }
     }
     if (beforeStep) combatEvents.push(...deriveCombatEventsFromStep(beforeStep, state, statsEvent, {
-      ...context, operationVersion: operation.version,
+      ...context, operationVersion: operation.version, actorId,
     }));
     if (event.type === "addEntity" || (event.type === "rosterChange" && event.values.type === "add")) {
       observe(state.entityStates.at(-1));
@@ -597,6 +590,11 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       write.add(`entity:${change.instanceId}`);
     }
   }
+  const present = new Set([...previous.entityStates, ...state.entityStates].map(entity => entity.templateId));
+  const templates = [...present].flatMap(id => {
+    const profile = profilesByTemplateId.get(id);
+    return profile ? [{ id, name: profile.name, role: profile.role }] : [];
+  });
   const start = operation.appliedEvents.some(event => event.type === "startCombat");
   const end = operation.appliedEvents.some(event => event.type === "endCombat");
   const action: Omit<NewAction, "runId" | "pcAuthority"> = {
@@ -604,6 +602,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     kind: start ? "startCombat" : end ? "endCombat" : damage ? "damage" : operation.appliedEvents[0].type,
     round: start ? 1 : previous.currentRound, turnIndex: start ? 0 : previous.currentTurn,
     visibility, participants: [...participants.values()], changes, readKeys: [...read], writeKeys: [...write],
+    ...(combatEvents.length && { templates }),
     ...(damage && { reviewedDamage: { command: damage.history, outcomes: damage.results } }),
   };
   return { action, combatEvents };

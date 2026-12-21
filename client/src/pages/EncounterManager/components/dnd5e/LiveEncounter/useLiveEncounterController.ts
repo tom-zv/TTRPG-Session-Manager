@@ -1,8 +1,13 @@
+import { creditAt } from "shared/domain/encounters/dnd5e/combat/credit.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ENCOUNTER_KEYS } from "../../../api/dnd5e/encounters/query/keys.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import { additionReceipt } from "../Shared/Prep/partyAdditions.js";
+import type { PartyRecord } from "../Shared/Prep/usePartyAdditions.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterDetails } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
@@ -25,6 +30,7 @@ import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.j
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { nextActorId } from "shared/domain/encounters/dnd5e/initiative.js";
 import { currentSlot, turnSlots, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import type { PlayerSelectionState } from "../../../api/dnd5e/encounters/query/useEncounterListState.js";
 import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
 import { UNCONFIRMED_ACTION } from "../../../hooks/useGenericLiveEncounter.js";
 import { useCombatTargets } from "../../../hooks/useCombatTargets.js";
@@ -42,6 +48,7 @@ import { useQuickSheetRoute } from "./QuickSheet/useQuickSheetRoute.js";
 import { useQuickSheetDock } from "./QuickSheet/useQuickSheetDock.js";
 
 export type LiveEncounterProps = {
+  selection?: PlayerSelectionState;
   includeParty?: boolean;
   onJoined?: () => void;
   system: SystemType;
@@ -59,7 +66,7 @@ export type LiveEncounterProps = {
    * On the current board a player acts by the table policy (`mayAdjustHp`, `mayRunEntity`); a
    * `history` board is read-only.
    */
-  playerBoard?: { details: DnD5eEncounterDetails; history?: boolean };
+  playerBoard?: { details: DnD5eEncounterDetails; history?: boolean; runId?: string | null };
 };
 
 // Player copies already carry their public ordinals from encounter composition.
@@ -69,15 +76,19 @@ export function useLiveEncounterController({
   system,
   campaignId,
   encounterId,
-  isGm,
+  isGm: gmVisit,
+  selection,
   gmDetails,
   includeParty,
   onJoined,
   onExit,
   playerBoard,
 }: LiveEncounterProps) {
-  const { currentUser } = useAuth();
-  const immunity = useImmunityFeedback(isGm && currentUser?.isGm && !playerBoard
+  const { currentUser, sessionToken } = useAuth();
+  const [visit, setVisit] = useState({ sessionToken, revision: 0 });
+  if (visit.sessionToken !== sessionToken) setVisit({ sessionToken, revision: visit.revision + 1 });
+  const isGm = !!(gmVisit && currentUser?.isGm && !playerBoard);
+  const immunity = useImmunityFeedback(isGm
     ? `${currentUser.id}/${campaignId}/${encounterId}` : undefined);
   // A queue drain can apply several operations before React displays the board.
   // Capture control at entry so a later reveal or grant cannot create a cue.
@@ -100,6 +111,28 @@ export function useLiveEncounterController({
       controlled.current.has(entity.instanceId) && isInPlay(entity)).map(entity => entity.instanceId);
     setCue(members.length ? { version: operation.version, generation, members } : undefined);
   }, []);
+  // A replacement snapshot can skip an entire Reset and Start. Do not revive
+  // an earlier action until history has identified the run of that snapshot.
+  const observedVersion = useRef<number | undefined>(undefined);
+  const [checkVersion, setCheckVersion] = useState<number>();
+  // The latest party addition this page asked for, read from the operation that request caused.
+  const [partyRecord, setPartyRecord] = useState<PartyRecord>();
+  const partyReceived = useRef(false);
+  const receiveOwn = useCallback((operation: EncounterOperation<DnD5eEncounterEvent>, requested: readonly DnD5eEncounterEvent[],
+    state: DnD5eEncounterState) => {
+    const receipt = additionReceipt(operation, requested, state);
+    if (!receipt) return;
+    partyReceived.current = true;
+    if (receipt.ids.length) setPartyRecord({ attribution: "exact", receipt });
+  }, []);
+  const receive = playerBoard && !playerBoard.history && !isGm ? observeTurn : immunity.receive;
+  const observeBoard = useCallback<NonNullable<typeof receive>>((state, operation) => {
+    if (!operation && observedVersion.current !== undefined && state.version !== observedVersion.current) {
+      setCheckVersion(state.phase === "running" ? state.version : undefined);
+    }
+    observedVersion.current = state.version;
+    receive?.(state, operation);
+  }, [receive]);
   const {
     encounter,
     isLoading,
@@ -112,11 +145,26 @@ export function useLiveEncounterController({
     reconnect,
     reconnectGaveUp,
     lastSendUnconfirmed,
+    lastSendUnsent,
+    syncs,
+    readFailed,
+    accessRefused,
     actions,
   } = useLiveEncounter(system, campaignId, encounterId, playerBoard?.details ?? gmDetails,
-    playerBoard && !playerBoard.history && !isGm ? observeTurn : immunity.receive);
+    observeBoard, receiveOwn);
   const isPlayerBoard = playerBoard !== undefined;
   const isHistory = playerBoard?.history === true;
+  // The Activity log shows what a send without an answer did. Each request brings it to the front.
+  const [activityRequest, setActivityRequest] = useState(0);
+  const showActivity = useCallback(() => setActivityRequest(count => count + 1), []);
+  // Work a dropped connection canceled, said once the board is back too.
+  const [retiredNote, setRetiredNote] = useState<string>();
+  const noteRetired = useCallback((text: string) => setRetiredNote(text), []);
+  useEffect(() => {
+    if (!retiredNote) return;
+    const timer = setTimeout(() => setRetiredNote(undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [retiredNote]);
 
   const phase = encounter?.phase;
   const isRunning = phase === "running";
@@ -131,9 +179,11 @@ export function useLiveEncounterController({
   const hasDataError = (isLifecycleReady && !isLoading && !encounter) || connectionFailed;
   // Everything interactive still waits for the session; only the views keep drawing a lost board.
   const isBootstrapping = isLoading || !isLifecycleReady || !actions;
-  const isWritable = !isHistory && isLifecycleReady && !encounterEnded;
-  // GM powers: membership, phases, turns, settings, the grave.
-  const canMutate = isGm && isWritable;
+  // A refused join is not a dropped connection, and not yet proof that the campaign was lost: the board, sheet
+  // and Activity stay hidden, whichever read met the refusal, until a later join commits the state again.
+  const unavailable = accessRefused && !isGm;
+  const connected = !!currentUser && !isHistory && isLifecycleReady && !encounterEnded && !unavailable;
+  const canReset = connected && isGm && (isRunning || phase === "ended");
   const viewer = useMemo(() => ({ userId: currentUser?.id, isGm }), [currentUser?.id, isGm]);
   const settings = encounter?.settings;
   const hpDisplayForEntity = useCallback(
@@ -146,6 +196,22 @@ export function useLiveEncounterController({
     [isGm, isRunning, viewer, hpDisplayForEntity]
   );
   const allEntities = encounter?.entities;
+  const participates = hasControlledCombatant(acting, allEntities ?? []);
+  const history = useHistory({ userId: viewer.userId ?? 0, campaignId, encounterId },
+    viewer.userId !== undefined && (isHistory ? boardReady && phase === "ended" && playerBoard.runId !== undefined
+      : isRunning && (isGm || participates)));
+  const run = history.first;
+  // A first history read identifies this visit. Only a replacement run expires its drafts.
+  const [knownRun, setKnownRun] = useState({ id: run?.runId, revision: 0 });
+  if (run && run.runId !== knownRun.id) {
+    setKnownRun({ id: run.runId, revision: knownRun.revision + Number(knownRun.id !== undefined) });
+  }
+  const checkingRun = checkVersion !== undefined && isRunning && !isHistory && (isGm || participates) && (!run || run.version < checkVersion);
+  if (checkVersion !== undefined && boardReady && !checkingRun) setCheckVersion(undefined);
+  const boardScope = `${currentUser?.id}/${campaignId}/${encounterId}/${isGm}/${isPlayerBoard}/${isHistory}/${encounterEnded}/${knownRun.revision}/${visit.revision}`;
+  const isWritable = connected && !checkingRun && (isGm || isPlayerBoard) && phase !== "ended";
+  // GM powers: membership, phases, turns, settings, the grave.
+  const canMutate = isGm && isWritable;
   // Initiative of one entity. Its HP editors also require exact HP visibility.
   const canControlEntity = useCallback(
     (entity: DnD5eEntity) => isWritable && !entity.inReserve && mayRunEntity(acting, entity),
@@ -157,14 +223,15 @@ export function useLiveEncounterController({
     [isWritable, acting, allEntities]
   );
   // A player who may not deal damage (an observer, or outside the fight) gets no HP controls at all.
-  const hideHpActions = isPlayerBoard && !(isWritable && isRunning && hasControlledCombatant(acting, allEntities ?? []));
+  const observer = isPlayerBoard && !isHistory && isRunning && boardReady && !participates && !unavailable;
+  const hideHpActions = checkingRun || phase === "ended" || isPlayerBoard && (!isWritable || !isRunning || !boardReady || observer);
   // Two openings can share the same board while an earlier add is awaiting acknowledgement.
-  const [picker, setPicker] = useState<{ board: NonNullable<typeof encounter> }>();
+  const [picker, setPicker] = useState<{ board: NonNullable<typeof encounter>; scope: string }>();
   // A reset can arrive directly or as a setup snapshot after a missed End.
-  if (picker && (phase === "ended" || (picker.board.phase === "running" && phase === "setup" && !isBootstrapping))) {
+  if (picker && (picker.scope !== boardScope || phase === "ended" || (picker.board.phase === "running" && phase === "setup" && !isBootstrapping))) {
     setPicker(undefined);
   }
-  const openPicker = () => { if (canMutate && encounter && phase !== "ended") setPicker({ board: encounter }); };
+  const openPicker = () => { if (canMutate && encounter) setPicker({ board: encounter, scope: boardScope }); };
   const closePicker = () => setPicker(current => current === picker ? undefined : current);
   // Everything below draws from this list, so a hidden entity never reaches a player's screen.
   const visibleEntities = useMemo(
@@ -172,10 +239,8 @@ export function useLiveEncounterController({
     [encounter?.entities, viewer]
   );
 
-  const [userSelectedEntityId, setUserSelectedEntityId] = useState<number | undefined>();
-  const [isPinned, setIsPinned] = useState(false);
-  const [peekAt, setPeekAt] = useState<string>();
-  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [pin, setPin] = useState<{ id: number; following: boolean }>();
+  const [peek, setPeek] = useState<{ id: number; scope: string }>();
 
   const orderedEntities = useOrderedEntities(
     visibleEntities,
@@ -215,25 +280,37 @@ export function useLiveEncounterController({
   }, [board, orderedEntities, isGm]);
   const activeEntity = active?.members[0];
   const activeTurnIndex = activeEntity && encounter ? encounter.initiativeOrder.indexOf(activeEntity.instanceId) : undefined;
-  const boardScope = `${currentUser?.id}/${campaignId}/${encounterId}/${isGm}/${isPlayerBoard}/${isHistory}/${encounterEnded}`;
-  const boardResolved = !!encounter && !isBootstrapping;
+  const boardResolved = !!encounter && !isBootstrapping && !checkingRun;
+  const [sidePanelElement, setSidePanelElement] = useState<HTMLDivElement | null>(null);
+  const [advancing, setAdvancing] = useState(false);
   const sourceScope = `${boardScope}:${phase}:${board?.currentRound}:${board?.turnGeneration}:${active?.slot.id}`;
   const [sourceOverride, setSourceOverride] = useState<{ scope: string; key: string }>();
   const sourceCombatants = orderedEntities.filter((entity) => canMutate || (isInPlay(entity) && acting.controls(entity)));
   // The representative, roller, inspector and inline target have no claim to credit.
   const eligible = new Set(sourceCombatants.map(entity => entity.instanceId));
   const activeSources = active?.members.filter(entity => eligible.has(entity.instanceId)) ?? [];
-  // Preserve the player's off-turn default unless it would pick between group members.
-  const fallback = !isGm && !activeSources.length ? sourceCombatants[0] : undefined;
+  // A player's off-turn default is the one character they run, never a pick among several.
+  const fallback = !isGm && !activeSources.length && sourceCombatants.length === 1 ? sourceCombatants[0] : undefined;
   const fallbackGroup = fallback && board?.roster.groups.find(group => group.memberIds.includes(fallback.instanceId));
   const ambiguous = activeSources.length > 1 ||
     (fallbackGroup && fallbackGroup.memberIds.some(id => id !== fallback.instanceId && eligible.has(id)));
   const autoCombatant = ambiguous ? undefined : activeSources[0] ?? fallback;
+  const profiles = new Map(allEntities?.map(entity => [entity.templateId, entity]));
+  const pools = canMutate && board ? board.roster.groups.flatMap((group): SourceOption[] => {
+    const source = { kind: "group", groupId: group.id } as const;
+    const credit = creditAt({ members: board.entityStates, groups: board.roster.groups }, source, profiles);
+    return credit?.group?.memberIds.some(id => eligible.has(id))
+      ? [{ key: `group-${group.id}`, label: `${group.name} (group)`, source }] : [];
+  }) : [];
+  const pool = activeSources.length > 1 && pools.find(option => option.source.kind === "group" &&
+    board?.roster.groups.some(group => option.key === `group-${group.id}` &&
+      activeSources.every(member => member.role !== "pc" && group.memberIds.includes(member.instanceId))));
   const autoSource: CombatEventSource = autoCombatant
     ? { kind: "combatant", instanceId: autoCombatant.instanceId }
-    : { kind: "unknown" };
+    : pool ? pool.source : { kind: "unknown" };
   const sourceOptions: SourceOption[] = [
-    { key: "auto", label: ambiguous ? "Automatic (no credit)" : isGm ? "Current Turn (Auto)" : "Automatic", source: autoSource },
+    { key: "auto", label: pool ? `Automatic (${pool.label})` : ambiguous ? "Automatic (no credit)" : isGm ? "Current Turn (Auto)" : "Automatic", source: autoSource },
+    ...pools,
     ...sourceCombatants.map((entity): SourceOption => ({
       key: String(entity.instanceId),
       label: memberName(entity),
@@ -256,7 +333,7 @@ export function useLiveEncounterController({
   const actingAs = sourceKey === "auto"
     ? autoCombatant
       ? `${memberName(autoCombatant)}${activeSources.includes(autoCombatant) ? " (Turn)" : ""}`
-      : "Unattributed"
+      : pool ? pool.label : "Unattributed"
     : selectedSource?.label;
 
   // Quick sheet (surfaces U7). A player's openable PCs need their authorized My Characters list; the
@@ -284,7 +361,7 @@ export function useLiveEncounterController({
     [myCharacters.data]
   );
   // A past, ended or deleted board offers no sheet; the URL is dropped without waiting for the board.
-  const boardClosed = isHistory || encounterEnded || phase === "ended";
+  const boardClosed = isHistory || encounterEnded || phase === "ended" || unavailable;
   const quickSheet = quickSheetEligibility({
     viewer,
     isGm,
@@ -297,9 +374,17 @@ export function useLiveEncounterController({
     const route = parseEncounterPath(pathname);
     return route?.campaignId === campaignId && route.encounterId === (isPlayerBoard && !isHistory ? null : encounterId);
   }, [campaignId, encounterId, isPlayerBoard, isHistory]);
-  const sheetRoute = useQuickSheetRoute(encounterId, isBoardPath);
+  const rawSheetRoute = useQuickSheetRoute(encounterId, isBoardPath);
   const eligibilityResolved = boardClosed || (!!encounter && !isBootstrapping
     && (isGm || !controlsVisiblePc || authorizedTemplateIds !== undefined));
+  // A connected socket or a watch that answered does not admit anyone to this board: its own join does, with
+  // the eligibility read after it. Until then no sheet opens or switches, and an open one only stays readable.
+  const sheetAdmitted = !boardClosed && isLifecycleReady && !!encounter && eligibilityResolved;
+  const sheetRoute = {
+    ...rawSheetRoute,
+    open: (instanceId: number) => { if (sheetAdmitted) rawSheetRoute.open(instanceId); },
+    switchTo: (instanceId: number) => { if (sheetAdmitted) rawSheetRoute.switchTo(instanceId); },
+  };
   useLayoutEffect(() => {
     controlled.current = isPlayerBoard && sheetRoute.boardActive && isWritable && isRunning && !isBootstrapping
       ? eligible : new Set();
@@ -311,16 +396,22 @@ export function useLiveEncounterController({
     : quickSheet.openable.find((entity) => entity.instanceId === sheetRoute.requestedId);
   const { foreign: foreignSheet, requestedId: requestedSheetId, close: closeSheet, discard: discardSheet } = sheetRoute;
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const partyQuery = useCampaignParty(campaignId, { enabled: isGm, refetchOnMount: true });
   const targetingEnabled = canMutate && !isPlayerBoard && boardResolved;
   const combatTargets = useCombatTargets({
+    gm: { campaignId, encounterId, runId: run?.runId, sidePanelElement, advancing, retryRun: history.retry,
+      partyRevision: partyQuery.dataUpdatedAt, automation: encounter?.settings.automation,
+      options: sourceOptions.slice(1), turnName: activeSources.map(memberName).join(", ") },
     scope: boardScope,
+    active: sheetRoute.boardActive,
+    turn: boardResolved ? board?.turnGeneration : undefined,
     phase: boardResolved ? phase : undefined,
     members: targetingEnabled ? orderedEntities.filter(canAdjustHpOf) : undefined,
     version: encounter?.version ?? 0,
     actions, actionSource,
     guardedDamageTargetId: canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined,
     heading: headingRef,
-    lastSendUnconfirmed,
+    lastSendUnconfirmed, lastSendUnsent, syncs, recheck: rejoin, readFailed, showActivity,
   });
   const targets = targetingEnabled ? combatTargets : undefined;
   const targeting = !!targets?.draft;
@@ -347,7 +438,10 @@ export function useLiveEncounterController({
   // instead of closing and reopening; it closes once the board is known again without it.
   const [heldQuickSheet, setHeldQuickSheet] = useState<{ entity: DnD5eEntity; openable: DnD5eEntity[] }>();
   let openQuickSheetPanel = heldQuickSheet;
-  if (quickSheetEntity) {
+  // A panel is created or switched only on fresh admission, whether by a click or by history (Forward, a
+  // pasted URL). One that stayed open for this same character through a drop stays, read-only.
+  const keepsOpenPanel = quickSheetEntity !== undefined && heldQuickSheet?.entity.instanceId === quickSheetEntity.instanceId;
+  if (quickSheetEntity && (sheetAdmitted || keepsOpenPanel)) {
     openQuickSheetPanel = { entity: quickSheetEntity, openable: quickSheet.openable };
     if (heldQuickSheet?.entity !== quickSheetEntity) setHeldQuickSheet(openQuickSheetPanel);
   } else if (eligibilityResolved || hasDataError || heldQuickSheet?.entity.instanceId !== requestedSheetId) {
@@ -356,7 +450,6 @@ export function useLiveEncounterController({
   }
   const quickSheetShown = openQuickSheetPanel !== undefined && currentUser !== undefined && currentUser !== null;
   const [boardAreaElement, setBoardAreaElement] = useState<HTMLDivElement | null>(null);
-  const [sidePanelElement, setSidePanelElement] = useState<HTMLDivElement | null>(null);
   const quickSheetDock = useQuickSheetDock(boardAreaElement, sidePanelElement, quickSheetShown);
   const quickSheetWasShown = useRef(false);
   // Focus returns to the opening trigger, else My sheet, else the encounter heading; only when the
@@ -376,27 +469,26 @@ export function useLiveEncounterController({
     else sheetRoute.open(instanceId);
   };
 
-  const canViewStats = !encounterEnded && (phase === "ended" || (isGm && isRunning));
+  const canViewStats = !encounterEnded && !unavailable && (phase === "ended" || (isGm && isRunning));
   const [statsEncounterId, setStatsEncounterId] = useState<number | null>(null);
   if (statsEncounterId !== null && (!canViewStats || statsEncounterId !== encounterId)) {
     setStatsEncounterId(null);
   }
   const openStats = () => setStatsEncounterId(encounterId);
 
-  // An index can move during one turn or repeat after an undo.
-  const isPeekValid = peekAt === sourceScope;
-  const pinnedEntityStillActive = selectableEntities.some((entity) => entity.instanceId === userSelectedEntityId);
-  const effectiveIsPinned = isPinned && pinnedEntityStillActive;
-  // Clear a lost selection before committing the render, so a later restoration
-  // cannot accidentally reactivate an old pin.
-  if (encounter && userSelectedEntityId !== undefined && !pinnedEntityStillActive) {
-    setIsPinned(false);
-    setUserSelectedEntityId(undefined);
-    setPeekAt(undefined);
-  }
-  const effectiveUserSelectedId = effectiveIsPinned
-    ? userSelectedEntityId
-    : (isPeekValid ? userSelectedEntityId : undefined);
+  // A reference and a temporary inspection have independent lifetimes.
+  const pinnedEntity = selectableEntities.find(entity => entity.instanceId === pin?.id);
+  if (boardResolved && pin && !pinnedEntity) setPin(undefined);
+  if (boardResolved && peek && (peek.scope !== sourceScope ||
+    !selectableEntities.some(entity => entity.instanceId === peek.id))) setPeek(undefined);
+  const inspecting = peek?.scope === sourceScope;
+  const effectiveIsPinned = !!pinnedEntity && !!pin?.following && !inspecting;
+  const effectiveUserSelectedId = inspecting ? peek.id : effectiveIsPinned ? pin?.id : undefined;
+  const followReference = (following: boolean) => {
+    if (targeting) return;
+    setPeek(undefined);
+    setPin(current => current && { ...current, following });
+  };
 
   const selectedEntityId = useEntitySelection(
     selectableEntities,
@@ -411,26 +503,13 @@ export function useLiveEncounterController({
 
   const handleSelectEntity = useCallback((entityId: number) => {
     if (targeting) return;
-    setUserSelectedEntityId(entityId);
-    if (!effectiveIsPinned) {
-      setIsPinned(false);
-      setPeekAt(sourceScope);
-    }
-  }, [effectiveIsPinned, sourceScope, targeting]);
+    setPeek({ id: entityId, scope: sourceScope });
+  }, [sourceScope, targeting]);
 
   const handleTogglePin = useCallback(() => {
-    if (targeting) return;
-    if (!effectiveIsPinned) {
-      // Pinning: lock the currently displayed entity across turns.
-      setUserSelectedEntityId(selectedEntityId);
-      setPeekAt(undefined);
-      setIsPinned(true);
-    } else {
-      // Unpinning: snap back to the active turn entity.
-      setUserSelectedEntityId(undefined);
-      setPeekAt(undefined);
-      setIsPinned(false);
-    }
+    if (targeting || selectedEntityId === undefined) return;
+    setPeek(undefined);
+    setPin(effectiveIsPinned ? undefined : { id: selectedEntityId, following: true });
   }, [effectiveIsPinned, selectedEntityId, targeting]);
   const turn = useMemo(() => {
     if (!isWritable || !encounter || !board) return null;
@@ -438,15 +517,17 @@ export function useLiveEncounterController({
     const access = turnAccess(board, viewer, id => profiles.get(id));
     return access?.eligible ? { state: board, controllers: access.controllers } : null;
   }, [board, encounter, isWritable, viewer]);
-  const canEndTurn = canMutate || !!turn;
-  const history = useHistory({ userId: viewer.userId ?? 0, campaignId, encounterId }, !!turn && viewer.userId !== undefined);
-  const run = history.first;
+  const retryRun = checkingRun && (history.failed || (!!run && !history.refreshing));
+  const canEndTurn = canMutate || !!turn || retryRun;
   const token = turn && run?.encounterId === encounterId && run.phase === "running"
     ? turnToken(turn.state, turnRunId(encounterId, run.runId)) : null;
-  const [advancing, setAdvancing] = useState(false);
-  const sendingTurn = useRef(false);
+  const sendingTurn = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    setAdvancing(false);
+    return () => { sendingTurn.current = null; };
+  }, [boardScope, phase]);
   // A failed refresh keeps the last known run. The server refuses the token if that run is over.
-  const nextTurnDisabled = !token || advancing;
+  const nextTurnDisabled = !token || advancing || checkingRun;
   const immunityWarning = isWritable && encounter && encounter.settings.automation.immunityWarnings !== false
     ? immunity.feedback(visibleEntities, encounter.version) : undefined;
   const deathAnnouncement = lastOperation?.appliedEvents.flatMap((event) => {
@@ -492,7 +573,8 @@ export function useLiveEncounterController({
     if (results.some(r => !eligible.some(({ prompt }) => prompt.id === r.pendingId && prompt.revision === r.revision))) {
       return "unsent";
     }
-    sendingTurn.current = true;
+    const request = Symbol();
+    sendingTurn.current = request;
     setAdvancing(true);
     try {
       let accepted: boolean;
@@ -509,14 +591,17 @@ export function useLiveEncounterController({
         if (!results.length) return "unsent";
         accepted = await actions.effects.apply(version, { type: "resolve", resolutions: results });
       }
+      if (sendingTurn.current !== request) return "unsent";
       if (accepted) return true;
       // Read this save's own outcome now: the rejoin can settle other requests that overwrite it.
       const unanswered = lastSendUnconfirmed();
       await rejoin();
       return unanswered ? "unanswered" : false;
     } finally {
-      sendingTurn.current = false;
-      setAdvancing(false);
+      if (sendingTurn.current === request) {
+        sendingTurn.current = null;
+        setAdvancing(false);
+      }
     }
   };
 
@@ -543,7 +628,6 @@ export function useLiveEncounterController({
 
   // The cached party is a preview. The command uses the current party and board on the server.
   const client = useQueryClient();
-  const partyQuery = useCampaignParty(campaignId, { enabled: isGm, refetchOnMount: true });
   const { data: party, error: partyError, isFetching: readingParty } = partyQuery;
   const [sendingParty, setSendingParty] = useState(false);
   const [partyFailed, setPartyFailed] = useState(false);
@@ -563,9 +647,12 @@ export function useLiveEncounterController({
     setSendingParty(true);
     setPartyFailed(false);
     setCheckingParty(false);
+    partyReceived.current = false;
     try {
       const added = await actions.global.addParty();
       if (!added) setPartyFailed(true);
+      // Accepted, but no operation of its own reached this page: the removal review cannot say which copies it added.
+      else if (!partyReceived.current) setPartyRecord({ attribution: "unknown", encounterId });
       // An acknowledgement can precede its operation when a version gap holds it back.
       // Reconcile before releasing the builder or offering a second party request.
       const state = client.getQueryData<{ encounterState: DnD5eEncounterState }>(ENCOUNTER_KEYS.state(encounterId));
@@ -598,10 +685,25 @@ export function useLiveEncounterController({
   else if (!party) addPartyTitle = "Loading the party…";
   else if (!party.length) addPartyTitle = "This campaign has no party yet. Add player characters to it on the Campaigns page.";
 
-  const handleResetEncounter = () => {
-    setConfirmingReset(false);
-    if (!canMutate || !encounter || !actions) return;
-    actions.global.resetEncounter();
+  // An End or Reset that got no answer stays on the board, in its own phase and run, until it is looked at.
+  // The timed error line is gone by then, and a changed version can close the dialog that asked.
+  const [unresolved, setUnresolved] = useState<{ action: "endCombat" | "resetEncounter"; scope: string; phase?: string; since: number }>();
+  const lifecycleUnresolved = unresolved?.scope === boardScope && unresolved.phase === phase ? unresolved.action : undefined;
+  // Whether the read that follows it came back. Until it has, nothing about the run is known.
+  const lifecycleRead = !lifecycleUnresolved || !unresolved ? undefined
+    : syncs > unresolved.since ? "done" as const : readFailed ? "failed" as const : "reading" as const;
+  const confirmLifecycle = async (action: "endCombat" | "resetEncounter", review: string) => {
+    if (!canReset || checkingRun || !actions || (action === "endCombat" && !isRunning)) return "refused" as const;
+    if (await actions.global.confirmLifecycle(action, review)) {
+      setUnresolved(undefined);
+      return "accepted" as const;
+    }
+    const unknown = lastSendUnconfirmed();
+    if (unknown) {
+      setUnresolved({ action, scope: boardScope, phase, since: syncs });
+      await rejoin();
+    }
+    return unknown ? "unknown" as const : "refused" as const;
   };
 
   const stepSelectedEntity = (delta: 1 | -1) => {
@@ -617,16 +719,6 @@ export function useLiveEncounterController({
     boardAreaElement
       ?.querySelector<HTMLElement>(`[data-entity-instance-id="${next.instanceId}"]`)
       ?.scrollIntoView({ block: "nearest" });
-  };
-
-  const focusSelectedHpInput = () => {
-    if (selectedEntityId === undefined) return false;
-    const input = boardAreaElement?.querySelector<HTMLInputElement>(
-      `[data-entity-instance-id="${selectedEntityId}"] input[aria-label="HP amount"]`,
-    );
-    if (!input || input.disabled) return false;
-    input.focus();
-    input.select();
   };
 
   const toggleQuickSheetByKey = () => {
@@ -650,7 +742,7 @@ export function useLiveEncounterController({
     id: `live-encounter-${encounterId}`,
     title: "Live Encounter",
     priority: 10,
-    enabled: sheetRoute.boardActive && !isBootstrapping && !hasDataError,
+    enabled: sheetRoute.boardActive && !encounterEnded && !isBootstrapping && !hasDataError,
     shortcuts: [
       ...(targets && (targeting || targets.selected.length)
         ? [{
@@ -658,7 +750,9 @@ export function useLiveEncounterController({
             bindings: [{ key: "Escape", allowInInput: targeting }],
             label: targeting ? "Cancel targeting" : "Clear selection",
             section: "view" as const,
-            action: targets.cancel,
+            action: (event: KeyboardEvent) => {
+              if (!event.repeat && !quickSheetShown && !(event.target instanceof Element && event.target.closest('[role="dialog"]'))) targets.dismiss();
+            },
           }]
         : []),
       ...(!targeting && canMutate && isRunning && !nextTurnDisabled
@@ -709,9 +803,7 @@ export function useLiveEncounterController({
               label: "Jump to active turn combatant",
               section: "view" as const,
               action: () => {
-                setUserSelectedEntityId(undefined);
-                setPeekAt(undefined);
-                setIsPinned(false);
+                followReference(false);
                 boardAreaElement
                   ?.querySelector<HTMLElement>(`[data-entity-instance-id="${activeEntity.instanceId}"]`)
                   ?.scrollIntoView({ block: "nearest" });
@@ -719,18 +811,7 @@ export function useLiveEncounterController({
             },
           ]
         : []),
-      ...(!targeting && isRunning && !hideHpActions && selectedEntity
-        ? [
-            {
-              id: "enc-focus-hp",
-              bindings: [{ key: "d" }],
-              label: "Quick damage / heal selected (Enter / Shift+Enter)",
-              section: "view" as const,
-              action: () => focusSelectedHpInput(),
-            },
-          ]
-        : []),
-      ...(!targeting && canMutate && phase !== "ended" && encounter && actions
+      ...(!targeting && canMutate && encounter && actions
         ? [
             {
               id: "enc-add-entity",
@@ -773,26 +854,28 @@ export function useLiveEncounterController({
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
     isBootstrapping, hasDataError, lifecycleError, connectionLost,
     // Automatic attempts ended, or the join after the last reconnect failed.
-    reconnect: connectionFailed || (connectionLost && (reconnectGaveUp || lifecycleError !== null)) ? reconnect : undefined,
+    reconnect: connectionFailed || unavailable || (connectionLost && (reconnectGaveUp || lifecycleError !== null)) ? reconnect : undefined,
     commandError: commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
-    lastSendUnconfirmed,
-    isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    targets, saves, board, lastOperation, feedbackTurnVersion, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities,
+    lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
+    boardAreaElement, boardScope, checkingRun, viewer, selection, run, runFailed: history.failed, runDenied: history.denied, canReset, advancing, isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
+    observer, targets, saves, board, lastOperation, feedbackTurnVersion, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities,
     activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
     deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
+    pinnedEntity, inspecting, followReference,
     handleSelectEntity, handleTogglePin, canEndTurn, nextTurnDisabled, handleNextTurn,
-    retryTurn: history.failed && turn && !token ? history.retry : undefined,
+    refreshRun: history.retry,
+    retryTurn: retryRun || (history.failed && turn && !token) ? history.retry : undefined,
     actionSource, autoCombatant, sourceCombatants, sourceScope, sourceOptions, sourceKey, actingAs, setSourceOverride,
-    quickSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
+    quickSheet, authorizedTemplateIds, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
     pickerBoard: picker?.board, openPicker, closePicker,
     partyFailed: partyFailed && missingPartyMembers.length > 0,
     retryPartySync: needsPartySync ? reconnect : undefined,
     retryPartyLookup: partyError ? () => void partyQuery.refetch() : undefined,
-    addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
-    confirmingReset, setConfirmingReset, handleResetEncounter,
+    addingParty, missingPartyMembers, addPartyTitle, handleAddParty, partyRecord,
+    confirmLifecycle, lifecycleUnresolved, lifecycleRead, readFailed, sheetAdmitted, dismissLifecycle: () => { if (lifecycleRead === "done") setUnresolved(undefined); },
     sideCardSheetable,
   };
 }

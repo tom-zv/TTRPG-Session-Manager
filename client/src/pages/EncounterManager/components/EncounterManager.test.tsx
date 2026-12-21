@@ -9,6 +9,7 @@ import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import { prepReads } from "src/test/msw/prepReads.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 
@@ -40,6 +41,7 @@ let answerCurrent: () => Response | Promise<Response>;
 let writes: string[];
 
 beforeEach(() => {
+  server.use(...prepReads);
   installLayoutApis();
   localStorage.setItem(`ttrpg.lastCampaign.${gm.id}`, String(ASHES));
   rows = [ford, mine, bridge];
@@ -98,6 +100,21 @@ const switchTo = (next: DnD5eEncounterSummary) => act(async () => {
   await new Promise(resolve => setTimeout(resolve, 50));
 });
 const open = (route = LIST) => renderWithProviders(<><AppRoutes /><RouterProbe /></>, { route, user: gm, sessionToken: "gm-token" });
+
+test("the GM shortcut follows confirmed changes without moving either board until opened", async () => {
+  const user = userEvent.setup();
+  open(`${LIST}/${bridge.id}`);
+  await screen.findByRole("link", { name: "Players see · Blackwater Ford" });
+  await switchTo(mine);
+  const shortcut = await page().findByRole("link", { name: "Players see · Copper Mine" });
+  expect(currentUrl()).toBe(`${LIST}/${bridge.id}`);
+  await user.click(shortcut);
+  await page().findByRole("heading", { name: mine.name });
+  expect(currentUrl()).toBe(`${LIST}/${mine.id}`);
+  expect(page().queryByRole("link", { name: /Players see/ })).toBeNull();
+  expect(writes).toEqual([]);
+  expect(fakeSocket("/encounter").emitsOf("encounter:request")).toHaveLength(0);
+});
 
 test("a GM opens another running fight, visits Notes and returns to the same search and row, with players left where they were", async () => {
   const user = userEvent.setup();
@@ -213,10 +230,18 @@ describe("a switch of what players see while the GM is on the pinned fight", () 
 
   test("leaves an open question about the original fight, which gets focus back on Cancel and the deletion on confirm", async () => {
     const user = userEvent.setup();
-    server.use(http.delete("/api/dnd5e/encounters/:id", () => json({ success: true })));
+    server.use(
+      http.get("/api/dnd5e/encounters/:id/lifecycle", () => json({
+        encounterId: ford.id, campaignId: ASHES, name: ford.name, phase: "running", action: "deleteEncounter",
+        selected, sheets: [], review: String(selected?.id),
+      })),
+      http.delete("/api/dnd5e/encounters/:id", async ({ request }) =>
+        (await request.json() as { review: string }).review === String(selected?.id)
+          ? json({ success: true }) : apiError(409, "Selection changed")),
+    );
     open();
     await user.click(await chooseDelete(user));
-    await screen.findByRole("dialog", { name: "Delete encounter?" });
+    await screen.findByRole("dialog", { name: /Delete encounter · Blackwater Ford/ });
     await switchTo(patrol);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(writes).toEqual([]);
@@ -224,9 +249,16 @@ describe("a switch of what players see while the GM is on the pinned fight", () 
 
     await switchTo(ford);
     await user.click(await chooseDelete(user));
+    await screen.findByText(/Players will wait/);
     await switchTo(patrol);
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(writes).toEqual([expect.stringMatching(`^DELETE .*/${ford.id}$`)]));
+    const question = within(screen.getByRole("dialog"));
+    await user.click(question.getByRole("button", { name: "Delete encounter" }));
+    expect(await question.findByText(/Consequences changed/)).toBeVisible();
+    expect(question.getByText(patrol.name)).toBeVisible();
+    expect(writes).toHaveLength(1);
+    await user.click(question.getByRole("button", { name: "Delete encounter" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(writes).toEqual(Array(2).fill(expect.stringMatching(`^DELETE .*/${ford.id}$`)));
   });
 });
 

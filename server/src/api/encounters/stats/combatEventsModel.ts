@@ -1,6 +1,8 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import type { PoolConnection } from "mysql2/promise";
+import type { CombatEventActor, CombatEventCredit, CombatEventGroup } from "shared/DTO/combatStats.js";
+import type { Affiliation } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 
 // Every statement names `dnd5e.combat_events` in full, so an executor from a transaction opened on
@@ -8,7 +10,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 
 type CombatEventDbType = "damage" | "heal" | "temp_hp" | "downed" | "killed" | "revived" | "death_save";
 type CombatEventDbRole = DnD5eEntityDetails["role"];
-type CombatEventDbSourceKind = "combatant" | "environment" | "unknown";
+type CombatEventDbSourceKind = "combatant" | "group" | "environment" | "unknown";
 type CombatEventDbDeathSaveOutcome = "success" | "failure";
 
 /** The source columns, written together: a re-attribution replaces all of them. */
@@ -18,6 +20,8 @@ export interface CombatEventSourceColumns {
   source_entity_id: number | null;
   source_name: string | null;
   source_role: CombatEventDbRole | null;
+  source_side: Affiliation | null;
+  source_group: CombatEventGroup | null;
 }
 
 /** One event to record. `id`, `is_voided` and `created_at` come from the table. */
@@ -32,6 +36,9 @@ export interface InsertCombatEventRow extends CombatEventSourceColumns {
   target_entity_id: number | null;
   target_name: string;
   target_role: CombatEventDbRole;
+  target_side: Affiliation | null;
+  target_group: CombatEventGroup | null;
+  actor: CombatEventActor | null;
   recorded_by_user_id: number | null;
   raw_amount: number;
   effective_amount: number;
@@ -44,6 +51,7 @@ export interface InsertCombatEventRow extends CombatEventSourceColumns {
 
 export interface CombatEventDbRow extends InsertCombatEventRow {
   id: number;
+  corrected_from: CombatEventCredit | null;
   is_voided: boolean;
   created_at: Date;
 }
@@ -59,6 +67,8 @@ interface CampaignCombatEventDbRow extends CombatEventDbRow {
 /** A GM correction: a new source, a void toggle, or both. */
 interface UpdateCombatEventDbPatch {
   source?: CombatEventSourceColumns;
+  /** Written with `source`. Null when the credit is the recorded one again. */
+  corrected_from?: CombatEventCredit | null;
   is_voided?: boolean;
 }
 
@@ -73,11 +83,16 @@ const INSERT_COLUMNS = [
   "target_entity_id",
   "target_name",
   "target_role",
+  "target_side",
+  "target_group",
   "source_kind",
   "source_instance_id",
   "source_entity_id",
   "source_name",
   "source_role",
+  "source_side",
+  "source_group",
+  "actor",
   "recorded_by_user_id",
   "raw_amount",
   "effective_amount",
@@ -88,7 +103,11 @@ const INSERT_COLUMNS = [
   "death_save_outcome",
 ] as const satisfies readonly (keyof InsertCombatEventRow)[];
 
-const SELECT_COLUMNS = ["id", ...INSERT_COLUMNS, "is_voided", "created_at"]
+const SOURCE_COLUMNS = [
+  "source_kind", "source_instance_id", "source_entity_id", "source_name", "source_role", "source_side", "source_group",
+] as const satisfies readonly (keyof CombatEventSourceColumns)[];
+
+const SELECT_COLUMNS = ["id", ...INSERT_COLUMNS, "corrected_from", "is_voided", "created_at"]
   .map((column) => `ce.${column}`)
   .join(", ");
 
@@ -113,12 +132,21 @@ const EFFECTIVE_OPERATION = `NOT EXISTS (
 )`;
 
 const toDbValue = (value: InsertCombatEventRow[(typeof INSERT_COLUMNS)[number]]) =>
-  typeof value === "boolean" ? (value ? 1 : 0) : value;
+  typeof value === "boolean" ? (value ? 1 : 0) : toJson(value);
+
+const toJson = <T extends string | number>(value: T | object | null) =>
+  value !== null && typeof value === "object" ? JSON.stringify(value) : value;
+
+const readJson = (value: unknown) => typeof value === "string" ? JSON.parse(value) as unknown : value;
 
 function toCombatEventRow(row: RowDataPacket): CombatEventDbRow {
   return {
     ...(row as CombatEventDbRow),
     id: Number(row.id),
+    target_group: readJson(row.target_group) as CombatEventGroup | null,
+    source_group: readJson(row.source_group) as CombatEventGroup | null,
+    actor: readJson(row.actor) as CombatEventActor | null,
+    corrected_from: readJson(row.corrected_from) as CombatEventCredit | null,
     caused_down: Boolean(row.caused_down),
     caused_kill: Boolean(row.caused_kill),
     is_voided: Boolean(row.is_voided),
@@ -155,6 +183,16 @@ async function listByEncounterId(
      WHERE ce.encounter_id = ? AND ${OWNED_BY_ENCOUNTER_CAMPAIGN}
        AND ${EFFECTIVE_OPERATION}${options.includeVoided ? "" : " AND ce.is_voided = 0"}
      ORDER BY ce.id ASC`,
+    [encounterId],
+  );
+  return rows.map(toCombatEventRow);
+}
+
+/** Every event of the encounter for its action history, voided and undone ones included, in recorded order. */
+async function listForHistory(encounterId: number, executor: SqlExecutor): Promise<CombatEventDbRow[]> {
+  const [rows] = await executor.execute<RowDataPacket[]>(
+    `SELECT ${SELECT_COLUMNS} FROM dnd5e.combat_events ce
+     WHERE ce.encounter_id = ? AND ${OWNED_BY_ENCOUNTER_CAMPAIGN} ORDER BY ce.id ASC`,
     [encounterId],
   );
   return rows.map(toCombatEventRow);
@@ -237,39 +275,6 @@ async function listCampaignStatsEncounters(
   }));
 }
 
-/** A combatant marked hidden in its encounter's stored state. */
-interface HiddenInstanceDbRow {
-  encounter_id: number;
-  instance_id: number;
-}
-
-/**
- * The combatants still hidden in the campaign's encounters counted by `listByCampaignId` with the
- * same options. A combatant with no hidden flag in an old snapshot is visible, as the state's
- * normalization reads it.
- */
-async function listHiddenInstances(
-  campaignId: number,
-  options: { includeRunning?: boolean } = {},
-  executor: SqlExecutor = dnd5ePool,
-): Promise<HiddenInstanceDbRow[]> {
-  const phases = options.includeRunning ? ["ended", "running"] : ["ended"];
-  const [rows] = await executor.execute<RowDataPacket[]>(
-    `SELECT es.encounter_id, jt.instance_id
-     FROM core.encounters e
-     JOIN dnd5e.encounter_snapshots es ON es.encounter_id = e.id
-     JOIN JSON_TABLE(es.snapshot, '$.entityStates[*]' COLUMNS (
-       instance_id INT PATH '$.instanceId',
-       hidden JSON PATH '$.hidden'
-     )) jt
-     WHERE e.campaign_id = ?
-       AND ${PHASE_SQL} IN (${phases.map(() => "?").join(", ")})
-       AND jt.hidden = CAST('true' AS JSON)`,
-    [campaignId, ...phases],
-  );
-  return rows.map((row) => ({ encounter_id: Number(row.encounter_id), instance_id: Number(row.instance_id) }));
-}
-
 /**
  * Runs reads on one connection that all see the same committed state, so a phase and the events
  * read beside it cannot come from either side of a concurrent reset, restart or correction.
@@ -317,9 +322,13 @@ async function updateEvent(
   const assignments: string[] = [];
   const values: (string | number | null)[] = [];
   if (patch.source) {
-    const { source_kind, source_instance_id, source_entity_id, source_name, source_role } = patch.source;
-    assignments.push("ce.source_kind = ?", "ce.source_instance_id = ?", "ce.source_entity_id = ?", "ce.source_name = ?", "ce.source_role = ?");
-    values.push(source_kind, source_instance_id, source_entity_id, source_name, source_role);
+    const source: CombatEventSourceColumns = patch.source;
+    for (const column of SOURCE_COLUMNS) {
+      assignments.push(`ce.${column} = ?`);
+      values.push(toJson(source[column]));
+    }
+    assignments.push("ce.corrected_from = ?");
+    values.push(toJson(patch.corrected_from ?? null));
   }
   if (patch.is_voided !== undefined) {
     assignments.push("ce.is_voided = ?");
@@ -339,9 +348,9 @@ export default {
   insertEvents,
   deleteByEncounterId,
   listByEncounterId,
+  listForHistory,
   listByCampaignId,
   listCampaignStatsEncounters,
-  listHiddenInstances,
   withConsistentRead,
   findByIdInEncounter,
   updateEvent,

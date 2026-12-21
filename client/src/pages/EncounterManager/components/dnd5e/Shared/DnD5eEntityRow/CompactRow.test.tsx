@@ -75,13 +75,3 @@ test("a dying NPC's pip changes saves without selecting the row", async () => {
   expect(transmit).toHaveBeenCalledWith(expect.objectContaining({ type: "setDeathSaves" }));
   expect(select).not.toHaveBeenCalled();
 });
-
-test.each(["status", "hidden"] as const)("a %s creature reveals only allowed feedback", async (display) => {
-  const { user } = mountRow({ ...bram, role: "creature", currentHp: 0, tempHp: 3 }, display);
-  expect(Boolean(screen.queryByText("Down"))).toBe(display === "status");
-  expect(screen.queryByText("AC")).toBeNull();
-  expect(screen.queryByText("Temp")).toBeNull();
-  expect(screen.queryByLabelText(/^Current HP/)).toBeNull();
-  await user.click(screen.getByLabelText("Deal damage to Bram"));
-  expect(await screen.findByText("Dealt 5 damage to Bram.")).toBeVisible();
-});

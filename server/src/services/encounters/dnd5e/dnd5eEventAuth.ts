@@ -71,6 +71,13 @@ const runsTarget = (context: DnD5eAuthContext, event: TargetedEvent): boolean =>
   }) : mayRunEntity(actor, target);
 };
 
+/** A reaction mark belongs to one member, never to the whole shared turn. It needs control, not exact HP. */
+const marksReaction = (context: DnD5eAuthContext, event: TargetedEvent): boolean => {
+  if (context.isGm) return true;
+  const target = findTarget(context, event);
+  return target !== undefined && mayRunEntity(actingContext(context), target);
+};
+
 /** Temporary HP and death saves: their own entities in play, with exact HP. */
 const setsHpValues = (context: DnD5eAuthContext, event: TargetedEvent): boolean => {
   if (context.isGm) return true;
@@ -202,6 +209,7 @@ const DND5E_EVENT_AUTH_RULES = {
   setTempHp: setsHpValues,
   setInitiative: runsTarget,
   setDeathSaves: setsHpValues,
+  setReactionUsed: marksReaction,
 } satisfies DnD5eEventAuthRuleMap;
 
 export function authorizeDnD5eEvent(context: DnD5eAuthContext, event: DnD5eEncounterEvent): void {

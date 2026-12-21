@@ -50,15 +50,6 @@
   border: 1px solid var(--encounter-border);
 }
 
-/* Outlined so the destructive reset reads apart from the neutral header actions. */
-.resetButton {
-  border-color: rgba(var(--danger-rgb), 0.55);
-}
-
-.resetButton:hover:not(:disabled) {
-  border-color: rgba(var(--danger-rgb), 0.8);
-}
-
 /* Sidebar card container — hosts the pin button absolutely positioned */
 .sidePanelCardContainer {
   position: relative;
@@ -108,11 +99,6 @@
 
 .pinButtonActive:hover {
   background: rgba(var(--encounter-selected-rgb), 0.2);
-}
-
-.resetConfirm {
-  align-self: center;
-  padding: 0.35rem 0.5rem;
 }
 
 .endedBanner {
@@ -226,4 +212,39 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-sm);
+}
+
+.players,
+.references button {
+  max-width: 18em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+}
+
+.players {
+  flex: 0 0 auto;
+  max-width: min(18em, 42%);
+}
+
+.references {
+  display: flex;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-xs);
+}
+
+.references button {
+  padding: var(--spacing-xs) var(--spacing-sm);
+}
+
+.references button[aria-pressed="true"] {
+  background: var(--bg-tertiary);
+  text-decoration: underline;
+}
+
+/* A player's actions for the chosen combatant sit above its card in the same pane. */
+.playerActions {
+  padding: var(--spacing-xs) var(--spacing-sm);
 }

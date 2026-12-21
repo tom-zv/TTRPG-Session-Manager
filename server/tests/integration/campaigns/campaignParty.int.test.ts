@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
+import { startSocketServer } from "../../support/socket.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 
 type Agent = ReturnType<typeof createHttpAgent>;
@@ -68,6 +69,7 @@ describe("campaign party", () => {
     expect((await party(brine.id)).map(member => member.name)).toEqual(["Aria"]);
 
     // Removing Bram's player from the roster keeps Bram in the party; his controller is no longer a member.
+    await startSocketServer();
     await asToken(http.delete(`/api/campaigns/${ashes.id}/members/${alice.user.id}`), gm.token).expect(204);
     expect(await party(ashes.id)).toEqual([
       { entityId: bram.templateId, name: "Bram", controllers: [{ userId: alice.user.id, username: alice.user.username, member: false }] },

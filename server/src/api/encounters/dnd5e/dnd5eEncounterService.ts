@@ -1,3 +1,6 @@
+import type { LifecycleAction } from "shared/domain/encounters/dnd5e/lifecycle.js";
+import { afterPcCommit } from "src/services/encounters/dnd5e/dnd5eEncounterEngine.js";
+import { lifecycleReview } from "src/services/encounters/dnd5e/lifecycle.js";
 import type { CampaignSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { OpeningHpReview } from "shared/domain/encounters/dnd5e/openingHp.js";
@@ -38,7 +41,31 @@ async function readOpeningHp(
   return PcEncounterAuthority.reviewOpeningHp(db, campaign, board);
 }
 
+type CampaignSelection = Awaited<ReturnType<typeof readCampaignAndCurrentEncounter>>;
+
+async function readLifecycle(
+  db: SqlExecutor, campaignId: number, campaign: CampaignSelection, id: number, action: LifecycleAction,
+) {
+  const board = await dnd5eEncounterSnapshotsModel.getSnapshot(id, db);
+  if (!board) throw new NotFoundError("Encounter not found");
+  const authority = await PcEncounterAuthority.previewLifecycle(db, campaign, board);
+  return lifecycleReview(db, campaignId, board, authority, action);
+}
+
+/** Check and carry with the very same locked sheet rows, before the encounter is deleted. */
+async function prepareDeletion(
+  db: SqlExecutor, campaignId: number, campaign: CampaignSelection, id: number, review: string,
+) {
+  const board = await dnd5eEncounterSnapshotsModel.getSnapshot(id, db);
+  if (!board) throw new NotFoundError("Encounter not found");
+  const authority = await PcEncounterAuthority.open(db, campaignId, campaign, board, [], false);
+  await lifecycleReview(db, campaignId, board, authority, "deleteEncounter", review);
+  if (campaign.selected === id) return afterPcCommit(await authority.releaseForDeletion(db, board));
+}
+
 export default {
+  readLifecycle,
+  prepareDeletion,
   readOpeningHp,
   createSnapshot,
 };

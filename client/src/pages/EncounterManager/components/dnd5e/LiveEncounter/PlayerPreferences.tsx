@@ -1,3 +1,4 @@
+import { useLocation } from "react-router-dom";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { resolveCombatFeedback, type CombatFeedback } from "shared/domain/users/preferences.js";
@@ -9,9 +10,10 @@ import type { LiveEncounterController } from "./useLiveEncounterController.js";
 
 export function PlayerPreferences({ controller }: { controller: LiveEncounterController }) {
   const { currentUser, sessionToken } = useAuth();
+  const picking = new URLSearchParams(useLocation().search).has("past");
   const { encounter, isPlayerBoard, isRunning, isWritable, isBootstrapping, sheetRoute,
     sourceCombatants, activeMembers, feedbackTurnVersion } = controller;
-  if (!currentUser || currentUser.isGm || !sessionToken || !isPlayerBoard || !isRunning || !isWritable ||
+  if (picking || !currentUser || currentUser.isGm || !sessionToken || !isPlayerBoard || !isRunning || !isWritable ||
     isBootstrapping || !sheetRoute.boardActive || !encounter || !sourceCombatants.length) return null;
 
   const session = preferenceSession(currentUser, sessionToken);

@@ -36,21 +36,15 @@ export class DnD5eGlobalActions {
     this.emitEvent({ type: "startCombat", values: {} });
   };
 
+  /** Plain Start with its outcome: false leaves the board in setup, or its outcome unknown. */
+  start = (): Promise<boolean> => this.sendEvent({ type: "startCombat", values: {} });
+
   /** False leaves the board in setup, or its outcome unknown. Review again instead of resending. */
   startWithOpeningHp = (openingHp: OpeningHp): Promise<boolean> =>
     this.sendEvent({ type: "startCombat", values: { openingHp } });
 
-  endCombat = (): void => {
-    this.emitEvent({ type: "endCombat", values: {} });
-  };
+  confirmLifecycle = (type: "endCombat" | "resetEncounter", review: string): Promise<boolean> =>
+    this.sendEvent({ type, values: { review } });
 
   nextTurn = (values: TurnAdvance): Promise<boolean> => this.sendEvent({ type: "advanceTurn", values });
-
-  resetEncounter = (): void => {
-    this.emitEvent({
-      type: "resetEncounter",
-      values: {},
-    });
-  };
-
 }

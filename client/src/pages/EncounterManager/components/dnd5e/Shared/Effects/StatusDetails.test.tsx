@@ -83,7 +83,9 @@ async function board(snapshot: ReturnType<typeof fight>, gm = true, autoAccept =
       user: testUser({ id: gm ? 1 : 2, isGm: gm }) },
   );
   await screen.findByLabelText("Conditions and effects for Seren");
-  return { user: userEvent.setup(), queryClient };
+  const user = userEvent.setup();
+  if (gm && screen.queryByRole("button", { name: "Tiles" })) await user.click(button("Tiles"));
+  return { user, queryClient };
 }
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -114,7 +116,7 @@ test("a pinned inspector leaves removal on the picked tile, for just one source 
   expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ type: "effect", values: {
     type: "remove", applicationId: 4, recipientId: 5, revision: 1,
   } }] });
-  expect(button(/^Unpin entity:/)).toBeInTheDocument();
+  expect(button("Pinned · Lookout 4")).toHaveAttribute("aria-pressed", "false");
 });
 
 test("a participant can suppress one condition without caster control or access to a private peer", async () => {

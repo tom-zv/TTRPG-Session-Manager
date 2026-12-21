@@ -200,6 +200,9 @@ export interface DnD5eEntityState {
   /** Missing until the GM decides. Read it through `publicIdentities`, which protects a public name without one. */
   publicIdentity?: PublicIdentityChoice;
   affiliation?: Affiliation;
+  /** Set once the GM moves the member to another side. Without it `enemy` may only be the default an add
+   * or an old save gives everyone outside the party. */
+  affiliationSource?: "explicit";
   /** Missing on legacy saves, where even a zero was an entered initiative. */
   initiativeEntered?: boolean;
   inReserve?: boolean;

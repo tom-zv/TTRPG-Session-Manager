@@ -213,8 +213,8 @@ test("Undo suppresses all hit rows and stale edits, redo preserves each GM corre
   await edit(typo.id, { source, isVoided: true }).expect(200);
   await edit(lethal.id, { source }).expect(200);
   const credited = await stats();
-  expect(credited.partyTotals.damageDealt).toBe(11);
-  expect(credited.enemyTotals.deaths).toBe(1);
+  expect(credited.sideTotals.party.damageDealt).toBe(11);
+  expect(credited.sideTotals.enemy.deaths).toBe(1);
 
   const undo = await f.preview("undo", hits);
   await expect(f.reverse(undo, f.gm.user, true)).rejects.toThrow("late failure");
@@ -223,18 +223,20 @@ test("Undo suppresses all hit rows and stale edits, redo preserves each GM corre
   expect((await f.stored()).entityStates[2]).toMatchObject({ currentHp: 10, tempHp: 2, inGrave: false });
   await edit(typo.id, { isVoided: false }).expect(404);
   await edit(lethal.id, { source: { kind: "environment" } }).expect(404);
-  expect(await stats()).toMatchObject({ events: [kept], partyTotals: { damageDealt: 1 }, enemyTotals: { deaths: 0 } });
+  expect(await stats()).toMatchObject({ events: [kept], sideTotals: { party: { damageDealt: 1 }, enemy: { deaths: 0 } } });
   expect(await campaign()).toMatchObject({ partyStats: [{ damageDealt: 1 }], enemySummary: { totalKilled: 0 } });
 
   await f.reverse(await f.preview("redo", hits));
   expect(await stats()).toEqual(credited);
   expect(await campaign()).toMatchObject({ partyStats: [{ damageDealt: 11 }], enemySummary: { totalKilled: 1 } });
   await edit(typo.id, { isVoided: false }).expect(200);
-  expect((await stats()).partyTotals.damageDealt).toBe(14);
+  expect((await stats()).sideTotals.party.damageDealt).toBe(14);
   await f.reverse(await f.preview("undo", hits));
   await f.apply({ type: "endCombat", values: {} });
   for (const account of [f.gm, f.player]) {
-    expect(await stats(account)).toMatchObject({ events: [kept], partyTotals: { damageDealt: 1 } });
+    // Only the GM is told who was named when the hit was sent.
+    const event = account === f.gm ? kept : { ...kept, actor: null };
+    expect(await stats(account)).toMatchObject({ events: [event], sideTotals: { party: { damageDealt: 1 } } });
     expect(await campaign(account)).toMatchObject({
       partyStats: [{ damageDealt: 1 }], encounterTimeline: [{ partyDamageDealt: 1 }],
       enemySummary: { totalDamageTaken: 1, totalKilled: 0 }, attribution: { totalDamageEvents: 1 },

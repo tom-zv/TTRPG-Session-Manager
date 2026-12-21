@@ -247,7 +247,7 @@ test("End, unlike a deletion, keeps the final roster on the GM's board", async (
   });
   expect(await screen.findByText(/Combat has ended/)).toBeInTheDocument();
   expect((await screen.findAllByText("Secret lookout")).length).toBeGreaterThan(0);
-  expect(screen.getByRole("button", { name: "reset" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Encounter" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "← Encounters" })).toBeInTheDocument();
 });
 
@@ -575,6 +575,67 @@ describe("releases this session did not apply", () => {
     expect([encounterReads, templateReads]).toEqual([reads.encounters, reads.templates]);
     expect([views.list, views.listed, views.detail]).toEqual([2, 30, 30]);
   });
+
+  test("a removal that got no answer after the board was left reads Bram again, since it may have applied, and sends nothing again", async () => {
+    const { views, socket, removal } = await removeBramThenClose();
+    const reads = { encounters: encounterReads, templates: templateReads };
+    stored[BRAM] = { ...stored[BRAM], hp: 40 };
+    joined = withoutBram();
+
+    await act(async () => {
+      socket.ack("encounter:request");
+      await removal;
+    });
+
+    await waitFor(() => expect([views.list, views.listed, views.detail]).toEqual([1, 40, 40]));
+    expect(encounterReads).toBeGreaterThan(reads.encounters);
+    expect(templateReads).toBeGreaterThan(reads.templates);
+    expect(socket.emitsOf("encounter:request")).toHaveLength(1);
+  });
+
+  async function removeBramWhileOpen() {
+    const board = renderClosableBoard();
+    await waitFor(() => expect(board.live().isLifecycleReady).toBe(true));
+    await waitFor(() => expect([board.views.list, board.views.listed, board.views.detail]).toEqual([2, 30, 30]));
+    let removal!: Promise<void>;
+    act(() => { removal = Promise.resolve(board.live().actions.global.removeEntity(0)).catch(() => {}); });
+    const socket = fakeSocket("/encounter");
+    await waitFor(() => expect(socket.emitsOf("encounter:request")).toHaveLength(1));
+    return { ...board, socket, removal };
+  }
+
+  test("P09-R4 · a removal whose connection dropped while the board was still open, and the GM left before any reconnect, reads Bram again", async () => {
+    const { views, socket, removal, close } = await removeBramWhileOpen();
+    const reads = { encounters: encounterReads, templates: templateReads };
+    // The server committed it: Bram's HP carried to his template. The reply never comes.
+    stored[BRAM] = { ...stored[BRAM], hp: 40 };
+    joined = withoutBram();
+
+    // The disconnect settles the request as unanswered while the hook is still current; no rejoin follows.
+    await act(async () => { socket.serverDisconnect(); socket.ack("encounter:request"); await removal; });
+    expect([views.listed, views.detail]).toEqual([30, 30]);
+    const joins = socket.emitsOf("encounter:join").length;
+
+    act(() => close());
+    await waitFor(() => expect([views.list, views.listed, views.detail]).toEqual([1, 40, 40]));
+    expect(encounterReads).toBeGreaterThan(reads.encounters);
+    expect(templateReads).toBeGreaterThan(reads.templates);
+    expect(socket.emitsOf("encounter:join")).toHaveLength(joins);
+    expect(socket.emitsOf("encounter:request")).toHaveLength(1);
+  });
+
+  test("P09-R4 · a removal refused while the board was open, then the GM leaves, reads nothing and writes nothing", async () => {
+    const { views, socket, removal, close } = await removeBramWhileOpen();
+    const reads = { encounters: encounterReads, templates: templateReads };
+    await act(async () => {
+      socket.ack("encounter:request", { success: false, error: "Not allowed" });
+      await removal;
+    });
+    act(() => close());
+    await waitFor(() => expect(socket.listenerCount("encounter:operation")).toBe(0));
+    expect([encounterReads, templateReads]).toEqual([reads.encounters, reads.templates]);
+    expect([views.list, views.listed, views.detail]).toEqual([2, 30, 30]);
+  });
 });
 
 test("running player activity follows commits, control changes and missed versions without reading statistics", async () => {
@@ -891,7 +952,8 @@ describe("one HP gesture for several recipients", () => {
       })))
     );
     await operate({ type: "rosterChange", values: { type: "park", memberIds: [0] } });
-    await waitFor(() => expect(result.current.actionSource).toEqual({ kind: "unknown" }));
+    // Parking the only PC leaves a pooled group of three copies of the same NPC.
+    await waitFor(() => expect(result.current.actionSource).toEqual({ kind: "group", groupId: 1 }));
     const parked = result.current.encounter!.entities.find(row => row.instanceId === 0)!;
     expect(parked).toMatchObject({ inReserve: true, pcCarryRevision: 1 });
     expect(result.current.canAdjustHpOf(parked)).toBe(false);

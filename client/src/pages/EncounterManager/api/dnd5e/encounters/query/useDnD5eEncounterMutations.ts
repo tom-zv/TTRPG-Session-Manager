@@ -2,9 +2,10 @@ import { useMutation, useQueryClient, type QueryFilters } from "@tanstack/react-
 import type { DnD5eEncounterDetails } from 'shared/domain/encounters/dnd5e/encounter.js';
 import type { CreatePayload } from 'src/pages/EncounterManager/types.js';
 import DnD5eEncounterApi from '../dnd5eEncounterApi.js';
-import { isCampaignStatsKey } from "src/api/query/keys.js";
+import { isCampaignStatsKey, isCampaignPartyKey, isEncounterHistoryKey } from "src/api/query/keys.js";
 import { refreshAllEntityTemplates } from "src/pages/EncounterManager/services/dnd5e/entityTemplateCache.js";
-import { refreshEncounterLists } from "src/api/query/useCampaignQueries.js";
+import { ENCOUNTER_KEYS } from "./keys.js";
+import { readAgain, refreshEncounterLists } from "src/api/query/useCampaignQueries.js";
 
 export function useCreateDnD5eEncounter() {
   const queryClient = useQueryClient();
@@ -22,14 +23,19 @@ export function useDeleteDnD5eEncounter() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ id }: { id: number; campaignId: number }) => DnD5eEncounterApi.deleteEncounter(id),
-    onSuccess: async (_, { campaignId }) => {
-      const stats: QueryFilters = { predicate: ({ queryKey }) => isCampaignStatsKey(queryKey, campaignId) };
-      await queryClient.cancelQueries(stats);
+    mutationFn: ({ id, campaignId, review }: { id: number; campaignId: number; review: string }) =>
+      DnD5eEncounterApi.deleteEncounter(id, campaignId, review),
+    // Reconcile a lost reply too. The list may already have lost the deleted row.
+    onSettled: async (deleted, _error, { id, campaignId }) => {
+      const affected: QueryFilters = { predicate: ({ queryKey }) =>
+        isCampaignStatsKey(queryKey, campaignId) || isEncounterHistoryKey(queryKey, campaignId) ||
+        (isCampaignPartyKey(queryKey) && queryKey[3] === campaignId) };
+      if (deleted) queryClient.removeQueries({ queryKey: ENCOUNTER_KEYS.stats(id) });
+      else void readAgain(queryClient, { queryKey: ENCOUNTER_KEYS.stats(id) });
       await Promise.all([
         // Deleting the selected encounter also leaves the players waiting.
         refreshEncounterLists(queryClient, campaignId),
-        queryClient.invalidateQueries(stats),
+        readAgain(queryClient, affected),
         // Deleting the selected board writes the HP its PCs carried to their characters.
         refreshAllEntityTemplates(queryClient),
       ]);

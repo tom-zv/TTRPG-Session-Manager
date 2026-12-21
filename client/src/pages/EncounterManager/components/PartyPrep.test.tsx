@@ -10,6 +10,7 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import { prepReads } from "src/test/msw/prepReads.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
@@ -60,6 +61,7 @@ type Request = { encounterId: number; requestId: string; requestedEvents: { type
 const requests = () => fakeSocket("/encounter").emitsOf("encounter:request").map(([request]) => request as Request);
 
 beforeEach(() => {
+  server.use(...prepReads);
   installLayoutApis();
   localStorage.setItem(`ttrpg.lastCampaign.${gm.id}`, String(ashes.id));
   server.use(
@@ -145,7 +147,7 @@ describe("Add party in GM prep", () => {
       });
       socket.ack("encounter:request", { success: true });
     });
-    expect(await encounterPage().findByRole("button", { name: /Initiative value Aria/ })).toBeInTheDocument();
+    expect(await encounterPage().findByRole("button", { name: "Aria" })).toBeInTheDocument();
     expect(addPartyButton()).toBeDisabled();
   });
 
@@ -237,18 +239,18 @@ describe("encounter list counts after prep", () => {
       socket.serverEmit("encounter:operation", operation(4, [{ type: "addEntity", values: { templateId: aria.templateId, name: "Aria", hp: 40 } }]));
       socket.ack("encounter:request", { success: true });
     });
-    expect(await encounterPage().findByRole("button", { name: /Initiative value Aria/ })).toBeInTheDocument();
+    expect(await encounterPage().findByRole("button", { name: "Aria" })).toBeInTheDocument();
     await user.click(encounterPage().getByRole("button", { name: "← Encounters" }));
     await waitFor(() => expect(entityCount()).toBe("3"));
 
     await user.click(encounterPage().getByRole("button", { name: `Open ${ambush.name}` }));
     expect(await encounterPage().findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
-    expect(await encounterPage().findByRole("button", { name: /Initiative value Goblin/ })).toBeInTheDocument();
+    expect(await encounterPage().findByRole("button", { name: "Goblin" })).toBeInTheDocument();
     copies = 1;
     await act(async () => {
       fakeSocket("/encounter").serverEmit("encounter:operation", operation(4, [{ type: "removeEntity", values: { instanceId: 1 } }]));
     });
-    await waitFor(() => expect(encounterPage().queryByRole("button", { name: /Initiative value Goblin/ })).not.toBeInTheDocument());
+    await waitFor(() => expect(encounterPage().queryByRole("button", { name: "Goblin" })).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "History back" }));
     await waitFor(() => expect(entityCount()).toBe("1"));
   });
@@ -280,6 +282,617 @@ describe("encounter list counts after prep", () => {
       socket.ack("encounter:request", { success: true });
     });
     await waitFor(() => expect(entityCount()).toBe("3"));
+  });
+});
+
+/** What the server records for one added party member: the copy, then its side. */
+const addedAs = (template: DnD5eEntityDetails, instanceId: number): EncounterOperation["appliedEvents"] => [
+  { type: "addEntity", values: { templateId: template.templateId, name: template.name, hp: template.hp } },
+  { type: "rosterChange", values: { type: "edit", instanceId, affiliation: "party" } },
+];
+
+describe("Remove added PCs", () => {
+  const socket = () => fakeSocket("/encounter");
+  const operation = (version: number, appliedEvents: EncounterOperation["appliedEvents"], causedByRequestId?: string) => act(async () => {
+    socket().serverEmit("encounter:operation", { encounterId: ambush.id, operationId: `op-${version}`, version,
+      createdAt: "2026-11-29T00:00:00.000Z", appliedEvents, ...(causedByRequestId ? { causedByRequestId } : {}) });
+  });
+  const open = async () => {
+    server.use(http.get("/api/campaigns/:id/party", () => json({ party: [member(bram), member(aria), member(cora)] })));
+    renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+    await waitFor(() => expect(addPartyButton()).toBeEnabled());
+  };
+  const dialogFor = (name: string) => within(screen.getByRole("dialog", { name }));
+
+  test("lists only the latest addition, flags an edited copy and leaves the earlier PC alone", async () => {
+    const user = userEvent.setup();
+    await open();
+    expect(screen.queryByRole("button", { name: "Remove added PCs" })).toBeNull();
+    await user.click(addPartyButton());
+    await operation(4, [...addedAs(aria, 2), ...addedAs(cora, 3)], requests()[0].requestId);
+    await act(async () => socket().ack("encounter:request", { success: true }));
+    // An unrelated roster change alone does not make the removal need a review.
+    await operation(5, [{ type: "setCurrentHp", values: { targetId: 1, hp: 3 } }]);
+    await user.click(await screen.findByRole("button", { name: "Remove added PCs" }));
+    let dialog = dialogFor("Remove added PCs");
+    expect(dialog.getByRole("checkbox", { name: /Aria/ })).toBeChecked();
+    expect(dialog.getByRole("checkbox", { name: /Cora/ })).toBeChecked();
+    expect(dialog.queryByRole("checkbox", { name: /Bram/ })).toBeNull();
+    expect(dialog.getByText("None of them has been edited.")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    // Editing one copy afterwards names it, and it is no longer chosen for removal.
+    await operation(6, [{ type: "setCurrentHp", values: { targetId: 3, hp: 9 } }]);
+    await user.click(screen.getByRole("button", { name: "Remove added PCs" }));
+    dialog = dialogFor("Remove added PCs");
+    expect(dialog.getByRole("checkbox", { name: /Aria/ })).toBeChecked();
+    expect(dialog.getByRole("checkbox", { name: /Cora/ })).not.toBeChecked();
+    expect(dialog.getByText(/Edited after adding: HP/)).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: /Remove 1 selected/ }));
+    expect(requests().slice(1).flatMap(request => request.requestedEvents)).toEqual([{ type: "removeEntity", values: { instanceId: 2 } }]);
+  });
+
+  test("another GM's earlier addition of Aria is never credited to this request, which only added Cora", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(addPartyButton());
+    // The other GM's operation lands first and is not this request's.
+    await operation(4, addedAs(aria, 2), "another-request");
+    await operation(5, addedAs(cora, 3), requests()[0].requestId);
+    await act(async () => socket().ack("encounter:request", { success: true }));
+    await user.click(await screen.findByRole("button", { name: "Remove added PCs" }));
+    const dialog = dialogFor("Remove added PCs");
+    expect(dialog.getByRole("checkbox", { name: /Cora/ })).toBeChecked();
+    expect(dialog.queryByRole("checkbox", { name: /Aria/ })).toBeNull();
+    await user.click(dialog.getByRole("button", { name: /Remove 1 selected/ }));
+    expect(requests().slice(1).flatMap(request => request.requestedEvents)).toEqual([{ type: "removeEntity", values: { instanceId: 3 } }]);
+  });
+
+  test("a refused request takes no credit for what another GM added meanwhile", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(addPartyButton());
+    await operation(4, addedAs(aria, 2), "another-request");
+    await act(async () => socket().ack("encounter:request", { success: false, error: "Combat state changed" }));
+    expect(await encounterPage().findByText(/Action failed/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove added PCs" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove PCs…" })).toBeNull();
+  });
+
+  test("an accepted request whose operation never arrived leaves every PC to an explicit choice", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(addPartyButton());
+    // A snapshot that already holds the addition replaces the operation.
+    const holding = prep();
+    holding.version = 4;
+    holding.entityStates.push(entity({ instanceId: 2, templateId: aria.templateId, affiliation: "party", maxHp: 40, currentHp: 40 }));
+    holding.initiativeOrder = [0, 1, 2];
+    holding.nextInstanceId = 3;
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: holding }));
+    await act(async () => socket().ack("encounter:request", { success: true }));
+    await user.click(await screen.findByRole("button", { name: "Remove PCs…" }));
+    const dialog = dialogFor("Choose PCs to remove");
+    expect(dialog.getAllByRole("checkbox").every(box => !(box as HTMLInputElement).checked)).toBe(true);
+    expect(dialog.getByRole("checkbox", { name: /Aria/ })).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: /Remove\s+selected/ })).toBeDisabled();
+  });
+});
+
+const dexTemplates = (...rows: [number, "pc" | "creature", number | null][]) => rows.map(([templateId, role, dexterity]) => ({
+  templateId, name: `T${templateId}`, role, source: "homebrew", hp: 10, partyMember: role === "pc", cr: role === "pc" ? null : "1/4",
+  hpFormula: null, dexterity, pcLevel: role === "pc" ? 4 : null,
+}));
+
+describe("opening initiative", () => {
+  const socket = () => fakeSocket("/encounter");
+  const apply = (version: number, change: Record<string, unknown>) => act(async () => {
+    socket().serverEmit("encounter:operation", { encounterId: ambush.id, operationId: `op-${version}`, version,
+      createdAt: "2026-11-29T00:00:00.000Z", appliedEvents: [{ type: "rosterChange", values: change }] });
+    socket().ack("encounter:request", { success: true });
+  });
+  const board = () => {
+    const state = prep();
+    state.entityStates = [
+      entity({ instanceId: 0, templateId: goblin.templateId, initiative: 0, initiativeEntered: false, affiliation: "enemy" }),
+      entity({ instanceId: 1, templateId: bram.templateId, initiative: 0, initiativeEntered: false, affiliation: "party" }),
+      entity({ instanceId: 2, templateId: cora.templateId, initiative: 0, initiativeEntered: false, affiliation: "party" }),
+    ];
+    state.initiativeOrder = [0, 1, 2];
+    state.nextInstanceId = 3;
+    return state;
+  };
+  const order = () => within(screen.getByRole("list", { name: "Round 1 order" })).getAllByRole("listitem")
+    .map(item => within(item).getByText(/^[A-Z]/, { selector: "strong" }).textContent);
+  const commands = () => requests().flatMap(request => request.requestedEvents.map(event => (event.values as { command?: unknown }).command));
+
+  test("a tied total takes its place by full DEX, and a deliberate reversal survives later scores and Use DEX resets it", async () => {
+    const user = userEvent.setup();
+    server.use(http.get("/api/dnd5e/encounters/prep", () => json({ campaignId: ashes.id, templates:
+      dexTemplates([103, "creature", 14], [100, "pc", 15], [102, "pc", 10]) })));
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: board() }));
+    renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+    await user.click(await screen.findByRole("button", { name: "Open initiative" }));
+    await user.type(screen.getByLabelText("Initiative for Goblin"), "12{Enter}");
+    await apply(4, { type: "initiative", instanceId: 0, initiative: 12 });
+    expect(commands()).toEqual([{ type: "initiative", instanceId: 0, initiative: 12 }]);
+    await user.click(screen.getByLabelText("Initiative for Bram"));
+    await user.type(screen.getByLabelText("Initiative for Bram"), "12{Enter}");
+    await apply(5, { type: "initiative", instanceId: 1, initiative: 12 });
+    // DEX 15 against 14: the higher score goes first although both have the same modifier.
+    await waitFor(() => expect(commands().at(-1)).toEqual({ type: "order", initiativeOrder: [1, 0, 2] }));
+    expect(requests().at(-1)?.requestedEvents[0].values).toMatchObject({ expectedVersion: 5 });
+    await apply(6, { type: "order", initiativeOrder: [1, 0, 2] });
+    expect(order()).toEqual(["Bram", "Goblin", "Cora"]);
+
+    await user.click(screen.getByRole("button", { name: "Move Bram later in the tie" }));
+    expect(commands().at(-1)).toEqual({ type: "order", initiativeOrder: [0, 1, 2] });
+    await apply(7, { type: "order", initiativeOrder: [0, 1, 2] });
+    expect(order()).toEqual(["Goblin", "Bram", "Cora"]);
+
+    // Another turn's score changes nothing about the deliberate tie order and sends no order of its own.
+    const before = commands().length;
+    await user.click(screen.getByLabelText("Initiative for Cora"));
+    await user.type(screen.getByLabelText("Initiative for Cora"), "5{Enter}");
+    await apply(8, { type: "initiative", instanceId: 2, initiative: 5 });
+    expect(commands().slice(before)).toEqual([{ type: "initiative", instanceId: 2, initiative: 5 }]);
+    expect(order()).toEqual(["Goblin", "Bram", "Cora"]);
+
+    await user.click(screen.getByRole("button", { name: "Use DEX" }));
+    expect(commands().at(-1)).toEqual({ type: "order", initiativeOrder: [1, 0, 2] });
+  });
+
+  test("a blank sorts after every entered score, even below zero and a negative total", async () => {
+    const user = userEvent.setup();
+    const state = board();
+    Object.assign(state.entityStates[1], { initiative: -1, initiativeEntered: true });
+    Object.assign(state.entityStates[2], { initiative: 0, initiativeEntered: true });
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: state }));
+    renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+    await user.click(await screen.findByRole("button", { name: "Open initiative" }));
+    expect(order()).toEqual(["Cora", "Bram", "Goblin"]);
+    expect(screen.getByLabelText("Initiative for Cora")).toHaveValue("0");
+    expect(screen.getByLabelText("Initiative for Goblin")).toHaveValue("");
+  });
+
+  const startButton = () => screen.getByRole("button", { name: "Start round 1" });
+  const withScores = (...scores: [number, number | null][]) => {
+    const state = board();
+    for (const [instanceId, score] of scores) Object.assign(state.entityStates[instanceId], { initiative: score ?? 0, initiativeEntered: score !== null });
+    return state;
+  };
+  const openInitiative = async (state = board()) => {
+    const user = userEvent.setup();
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: state }));
+    renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+    await user.click(await screen.findByRole("button", { name: "Open initiative" }));
+    return user;
+  };
+
+  test("a refused score stays typed, is sent again by Enter with the same text and holds Start until the board takes it", async () => {
+    const state = withScores([1, 8]);
+    const user = await openInitiative(state);
+    const bram = screen.getByLabelText("Initiative for Bram");
+    await user.clear(bram);
+    await user.type(bram, "12{Enter}");
+    expect(commands()).toEqual([{ type: "initiative", instanceId: 1, initiative: 12 }]);
+    await act(async () => socket().ack("encounter:request", { success: false, error: "Combat state changed" }));
+    // The field keeps what was typed, says so and holds Start, which would otherwise use the 8.
+    expect(bram).toHaveValue("12");
+    expect(bram).toHaveAttribute("aria-invalid", "true");
+    expect(startButton()).toBeDisabled();
+    expect(screen.getByText(/Initiative for Bram was not taken by the board/)).toBeInTheDocument();
+    // Leaving the field again does not send it on its own.
+    await user.click(bram);
+    await user.tab();
+    expect(commands()).toHaveLength(1);
+    // Clearing the field and typing the same total sends it, once, even though Enter then blurs the field.
+    await user.click(bram);
+    await user.clear(bram);
+    await user.type(bram, "12{Enter}");
+    expect(commands()).toHaveLength(2);
+    expect(commands()[1]).toEqual({ type: "initiative", instanceId: 1, initiative: 12 });
+    expect(startButton()).toBeDisabled();
+    await apply(4, { type: "initiative", instanceId: 1, initiative: 12 });
+    await waitFor(() => expect(screen.getByLabelText("Initiative for Bram")).not.toHaveAttribute("aria-invalid"));
+    expect(screen.getByLabelText("Initiative for Bram")).toHaveValue("12");
+    expect(screen.queryByText(/was not taken by the board/)).toBeNull();
+    expect(startButton()).toBeEnabled();
+  });
+
+  test("a signed decimal is a total, text that is not a number keeps focus, and nothing starts or rolls on the old score", async () => {
+    const user = await openInitiative();
+    const goblin = screen.getByLabelText("Initiative for Goblin");
+    const bram = screen.getByLabelText("Initiative for Bram");
+    await user.type(bram, "-2.5{Enter}");
+    expect(commands()).toEqual([{ type: "initiative", instanceId: 1, initiative: -2.5 }]);
+    await apply(4, { type: "initiative", instanceId: 1, initiative: -2.5 });
+    await user.type(goblin, "51{Enter}");
+    expect(commands().at(-1)).toEqual({ type: "initiative", instanceId: 0, initiative: 51 });
+    await apply(5, { type: "initiative", instanceId: 0, initiative: 51 });
+    const cora = screen.getByLabelText("Initiative for Cora");
+    expect(screen.getByRole("button", { name: "Roll missing NPCs" })).toBeDisabled();
+    await user.clear(bram);
+    await user.type(bram, "7x{Enter}");
+    // Not a number: nothing is sent, focus stays, and Start and Roll wait.
+    expect(commands()).toHaveLength(2);
+    expect(bram).toHaveFocus();
+    expect(bram).toHaveAttribute("aria-invalid", "true");
+    expect(startButton()).toBeDisabled();
+    await user.type(cora, "{Escape}");
+    await user.click(bram);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(startButton()).toBeEnabled());
+  });
+
+  test("Roll missing NPCs waits for an invalid or unsaved score", async () => {
+    const user = await openInitiative();
+    expect(screen.getByRole("button", { name: "Roll missing NPCs" })).toBeEnabled();
+    await user.type(screen.getByLabelText("Initiative for Bram"), "x");
+    expect(screen.getByRole("button", { name: "Roll missing NPCs" })).toBeDisabled();
+  });
+
+  test("Start with blanks cannot be confirmed while a correction awaits its operation", async () => {
+    const user = await openInitiative(withScores([1, 10]));
+    await user.click(startButton());
+    const ask = within(await screen.findByRole("alertdialog", { name: "Start with blank scores" }));
+    expect(ask.getByRole("button", { name: "Start with blanks" })).toBeEnabled();
+    await user.type(screen.getByLabelText("Initiative for Cora"), "4{Enter}");
+    expect(commands()).toHaveLength(1);
+    expect(ask.getByRole("button", { name: "Start with blanks" })).toBeDisabled();
+    expect(startButton()).toBeDisabled();
+    await apply(4, { type: "initiative", instanceId: 2, initiative: 4 });
+    // The scores changed, so the confirmation for the old ones is asked for again.
+    await waitFor(() => expect(screen.queryByRole("alertdialog", { name: "Start with blank scores" })).toBeNull());
+    expect(startButton()).toBeEnabled();
+  });
+
+  test("a tie keeps its stored order for equal Dexterity, and an unknown Dexterity keeps its place between two known ones", async () => {
+    server.use(http.get("/api/dnd5e/encounters/prep", () => json({ campaignId: ashes.id, templates:
+      dexTemplates([103, "creature", 15], [100, "pc", 15], [102, "pc", 15]) })));
+    const user = await openInitiative(withScores([1, 12]));
+    // Goblin and Bram both have DEX 15: Goblin, stored first, stays first.
+    await user.type(screen.getByLabelText("Initiative for Goblin"), "12{Enter}");
+    await apply(4, { type: "initiative", instanceId: 0, initiative: 12 });
+    await waitFor(() => expect(screen.getByLabelText("Initiative for Cora")).toBeInTheDocument());
+    expect(commands()).toEqual([{ type: "initiative", instanceId: 0, initiative: 12 }]);
+    expect(order().slice(0, 2)).toEqual(["Goblin", "Bram"]);
+  });
+
+  test("a known Dexterity passes the other known one without moving the unknown turn between them", async () => {
+    server.use(http.get("/api/dnd5e/encounters/prep", () => json({ campaignId: ashes.id, templates:
+      dexTemplates([103, "creature", 14], [100, "pc", null], [102, "pc", 15]) })));
+    const user = await openInitiative(withScores([0, 12], [1, 12]));
+    await user.type(screen.getByLabelText("Initiative for Cora"), "12{Enter}");
+    await apply(4, { type: "initiative", instanceId: 2, initiative: 12 });
+    await waitFor(() => expect(commands().at(-1)).toEqual({ type: "order", initiativeOrder: [2, 1, 0] }));
+    await apply(5, { type: "order", initiativeOrder: [2, 1, 0] });
+    expect(order()).toEqual(["Cora", "Bram", "Goblin"]);
+  });
+
+  test("a score that arrives from the builder or another GM is placed in its tie by Dexterity too", async () => {
+    server.use(http.get("/api/dnd5e/encounters/prep", () => json({ campaignId: ashes.id, templates:
+      dexTemplates([103, "creature", 14], [100, "pc", 15], [102, "pc", 10]) })));
+    await openInitiative(withScores([0, 12]));
+    // Bram arrives already scored 12, which no entry field sent. His DEX 15 beats the goblin's 14.
+    await act(async () => socket().serverEmit("encounter:operation", { encounterId: ambush.id, operationId: "op-4", version: 4,
+      createdAt: "2026-11-29T00:00:00.000Z", appliedEvents: [{ type: "rosterChange", values: { type: "initiative", instanceId: 1, initiative: 12 } }] }));
+    await waitFor(() => expect(commands().at(-1)).toEqual({ type: "order", initiativeOrder: [1, 0, 2] }));
+    // The turn that was already there when the board opened is not rearranged.
+    expect(commands()).toHaveLength(1);
+  });
+
+  describe("two turns with the same label", () => {
+    /** Two groups both named Guard, both scored, and a goblin with no score. */
+    const guards = () => {
+      const state = board();
+      state.entityStates = [0, 1, 2, 3].map(id => entity({ instanceId: id, templateId: goblin.templateId, initiative: 10 - id,
+        initiativeEntered: true, affiliation: "enemy" }));
+      state.entityStates.push(entity({ instanceId: 4, templateId: goblin.templateId, initiative: 0, initiativeEntered: false, affiliation: "enemy" }));
+      state.initiativeOrder = [0, 1, 2, 3, 4];
+      state.nextInstanceId = 5;
+      state.roster = { version: 1, nextGroupId: 3, lastCopyNumber: {}, schedule: { actNext: [], remaining: [] }, groups: [
+        { id: 1, name: "Guard", memberIds: [0, 1], rollerId: 1, initiative: 10, initiativeEntered: true },
+        { id: 2, name: "Guard", memberIds: [2, 3], rollerId: 3, initiative: 8, initiativeEntered: true },
+      ] };
+      return state;
+    };
+
+    test("clearing one invalid edit keeps Start and Roll held until the other is resolved", async () => {
+      const user = await openInitiative(guards());
+      const [first, second] = screen.getAllByLabelText("Initiative for Guard");
+      await user.type(first, "x");
+      await user.type(second, "y");
+      expect(startButton()).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Roll missing NPCs" })).toBeDisabled();
+      await user.keyboard("{Escape}");
+      expect(second).toHaveValue("8");
+      expect(first).toHaveAttribute("aria-invalid", "true");
+      expect(startButton()).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Roll missing NPCs" })).toBeDisabled();
+      await user.click(first);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      expect(screen.getByRole("button", { name: "Roll missing NPCs" })).toBeEnabled();
+      expect(commands()).toEqual([]);
+    });
+
+    test("Start with blanks stays held until the last of them is resolved", async () => {
+      const user = await openInitiative(guards());
+      await user.click(startButton());
+      const ask = within(await screen.findByRole("alertdialog", { name: "Start with blank scores" }));
+      const [first, second] = screen.getAllByLabelText("Initiative for Guard");
+      await user.type(first, "x");
+      await user.type(second, "y");
+      expect(ask.getByRole("button", { name: "Start with blanks" })).toBeDisabled();
+      await user.keyboard("{Escape}");
+      expect(ask.getByRole("button", { name: "Start with blanks" })).toBeDisabled();
+      await user.click(first);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(ask.getByRole("button", { name: "Start with blanks" })).toBeEnabled());
+    });
+  });
+
+  test("each eligible NPC turn can be rolled again on its own, including a group by its roller, and no turn with a PC can", async () => {
+    server.use(http.get("/api/dnd5e/encounters/prep", () => json({ campaignId: ashes.id, templates:
+      dexTemplates([103, "creature", 14], [100, "pc", 15], [102, "pc", 10]) })));
+    const state = withScores([0, 12]);
+    state.entityStates.push(entity({ instanceId: 3, templateId: goblin.templateId, initiative: 9, initiativeEntered: true, affiliation: "enemy" }));
+    state.entityStates.push(entity({ instanceId: 4, templateId: goblin.templateId, initiative: 9, initiativeEntered: true, affiliation: "enemy" }));
+    state.nextInstanceId = 5;
+    state.initiativeOrder = [0, 3, 4, 1, 2];
+    state.roster = { version: 1, nextGroupId: 2, lastCopyNumber: {}, schedule: { actNext: [], remaining: [] },
+      groups: [{ id: 1, name: "Pack", memberIds: [3, 4], rollerId: 4, initiative: 9, initiativeEntered: true }] };
+    const user = await openInitiative(state);
+    // PCs have no roll, and the Dexterity table has to be known first.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reroll initiative for Goblin" })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: /(Re)?roll initiative for (Bram|Cora)/i })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Reroll initiative for Goblin" }));
+    expect(commands()).toEqual([{ type: "initiative", instanceId: 0, initiative: null, roll: "reroll" }]);
+    await apply(4, { type: "initiative", instanceId: 0, initiative: 17 });
+    await user.click(screen.getByRole("button", { name: "Reroll initiative for Pack" }));
+    // The group's roll is the roller's, so the command names that member.
+    expect(commands().at(-1)).toEqual({ type: "initiative", instanceId: 4, initiative: null, roll: "reroll" });
+    // A blank NPC turn offers a first roll instead.
+    await apply(5, { type: "initiative", instanceId: 0, initiative: null });
+    expect(await screen.findByRole("button", { name: "Roll initiative for Goblin" })).toBeInTheDocument();
+  });
+});
+
+describe("Starting HP and Start", () => {
+  const socket = () => fakeSocket("/encounter");
+  const vitals = (currentHp: number, carryRevision: number, maxHp = 33) => ({ carryRevision, currentHp, maxHp, tempHp: 0, source: null });
+  let review: { version: number; party: { instanceId: number; reviewed: ReturnType<typeof vitals> }[]; unavailable: number[] };
+  let reads: number;
+  const scored = () => {
+    const state = prep();
+    state.entityStates = [
+      entity({ instanceId: 0, templateId: bram.templateId, initiative: 15, initiativeEntered: true, affiliation: "party", maxHp: 33, currentHp: 7 }),
+      entity({ instanceId: 1, templateId: cora.templateId, initiative: 12, initiativeEntered: true, affiliation: "party", maxHp: 28, currentHp: 20 }),
+      entity({ instanceId: 2, templateId: goblin.templateId, initiative: 9, initiativeEntered: true, affiliation: "enemy" }),
+    ];
+    state.initiativeOrder = [0, 1, 2];
+    state.nextInstanceId = 3;
+    return state;
+  };
+  const startRequests = () => requests().filter(request => request.requestedEvents[0].type === "startCombat");
+  beforeEach(() => {
+    reads = 0;
+    review = { version: 3, unavailable: [], party: [{ instanceId: 0, reviewed: vitals(7, 4) }, { instanceId: 1, reviewed: vitals(20, 9, 28) }] };
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: scored() }));
+    server.use(http.get("/api/dnd5e/encounters/301/opening-hp", () => { reads++; return json(structuredClone(review)); }));
+  });
+  const open = async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+    await user.click(await screen.findByRole("button", { name: "Open initiative" }));
+    return user;
+  };
+
+  test("names both boards, reads the party fresh on each open, and sends nothing until Start", async () => {
+    const ford = { ...ambush, id: 222, name: "Blackwater Ford", status: "active", phase: "running" };
+    server.use(
+      http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{ ...ambush, phase: "setup" }, ford] })),
+      http.get("/api/campaigns/:id/current-encounter", () => json({ encounter: ford })),
+    );
+    const user = await open();
+    expect(await screen.findByText(/Players see Blackwater Ford. Start round 1 switches them to Ambush at the ford/)).toBeInTheDocument();
+    expect(reads).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await screen.findByRole("button", { name: "Set all to full HP" });
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await waitFor(() => expect(reads).toBe(2));
+    expect(requests()).toEqual([]);
+  });
+
+  test("a refused Start keeps the choices, a changed sheet resets only its PC, and the retry sends the reviewed vitals", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await user.click(await screen.findByRole("button", { name: "Set all to full HP" }));
+    const cora = screen.getByLabelText("Starting HP for Cora");
+    await user.clear(cora);
+    await user.type(cora, "15");
+    await user.tab();
+    await user.click(screen.getByRole("button", { name: "Start round 1" }));
+    await waitFor(() => expect(startRequests()).toHaveLength(1));
+    expect(startRequests()[0].requestedEvents[0].values).toEqual({ openingHp: { expectedVersion: 3, wholeParty: true, choices: [
+      { instanceId: 0, hp: "full", reviewed: vitals(7, 4) }, { instanceId: 1, hp: 15, reviewed: vitals(20, 9, 28) },
+    ] } });
+    // Bram's sheet went 7 to 14 and back to 7: HP alone looks the same, the revision does not.
+    review = { ...review, party: [{ instanceId: 0, reviewed: vitals(7, 6) }, review.party[1]] };
+    await act(async () => socket().ack("encounter:request", { success: false, error: "Refused" }));
+    expect(await screen.findByText(/Start was refused/)).toBeInTheDocument();
+    expect(await screen.findByText(/Bram's sheet or fight changed. Choose again./)).toBeInTheDocument();
+    expect(screen.getByLabelText("Starting HP for Cora")).toHaveValue("15");
+    expect(screen.queryByRole("button", { name: "Undo starting HP for Bram" })).toBeNull();
+    // The player board only changes on success: nothing but the refused Start was ever sent.
+    expect(requests().map(request => request.requestedEvents[0].type)).toEqual(["startCombat"]);
+
+    await user.click(screen.getByRole("button", { name: "Full HP for Bram" }));
+    await user.click(screen.getByRole("button", { name: "Start round 1" }));
+    await waitFor(() => expect(startRequests()).toHaveLength(2));
+    expect(startRequests()[1].requestedEvents[0].values).toEqual({ openingHp: { expectedVersion: 3, choices: [
+      { instanceId: 1, hp: 15, reviewed: vitals(20, 9, 28) }, { instanceId: 0, hp: "full", reviewed: vitals(7, 6) },
+    ] } });
+  });
+
+  test("a choice made before a change on the sheet is never sent on the old vitals", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await user.click(await screen.findByRole("button", { name: "Full HP for Bram" }));
+    review = { ...review, party: [{ instanceId: 0, reviewed: vitals(14, 5) }, review.party[1]] };
+    await user.click(screen.getByRole("button", { name: "Start round 1" }));
+    expect(await screen.findByText(/Bram's sheet or fight changed/)).toBeInTheDocument();
+    expect(startRequests()).toHaveLength(0);
+  });
+
+  test("a lost reply waits for the board before another Start and a board still in setup allows it", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Start round 1" }));
+    await waitFor(() => expect(startRequests()).toHaveLength(1));
+    expect(startRequests()[0].requestedEvents[0].values).toEqual({});
+    await act(async () => socket().ack("encounter:request", { success: false, unconfirmed: true, error: "No answer" }));
+    expect(await screen.findByText(/The board is still in setup, so that Start did not apply/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start round 1" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Start round 1" }));
+    await waitFor(() => expect(startRequests()).toHaveLength(2));
+  });
+
+  /** Holds the next reads of the opening HP until `release` is called. */
+  const hold = () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    server.use(http.get("/api/dnd5e/encounters/301/opening-hp", async () => { reads++; await gate; return json(structuredClone(review)); }));
+    return release;
+  };
+
+  test("reopening Starting HP while Start is reading the vitals does not strand the Start", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await user.click(await screen.findByRole("button", { name: "Set all to full HP" }));
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    const release = hold();
+    await user.click(screen.getByRole("button", { name: "Start round 1" }));
+    // The panel's own read starts while Start's preflight is still outstanding.
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    // The choices stand still while Start decides what to send.
+    expect(await screen.findByRole("button", { name: "Full HP for Bram" })).toBeDisabled();
+    expect(screen.getByLabelText("Starting HP for Cora")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Set all to full HP" })).toBeDisabled();
+    release();
+    await waitFor(() => expect(startRequests()).toHaveLength(1));
+    expect(startRequests()[0].requestedEvents[0].values).toMatchObject({ openingHp: { wholeParty: true } });
+    await act(async () => socket().ack("encounter:request", { success: true }));
+    expect(screen.queryByText(/Reading the party/)).toBeNull();
+  });
+
+  test("a read that answers after a refused Start leaves the refusal and the next Start available", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await user.click(await screen.findByRole("button", { name: "Full HP for Bram" }));
+    await user.click(screen.getByRole("button", { name: "Start round 1" }));
+    await waitFor(() => expect(startRequests()).toHaveLength(1));
+    const release = hold();
+    await act(async () => socket().ack("encounter:request", { success: false, error: "Refused" }));
+    // The panel is read again while the refusal reads the board it was refused on.
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    release();
+    expect(await screen.findByText(/Start was refused/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start round 1" })).toBeEnabled());
+    expect(screen.queryByText(/Reading the party/)).toBeNull();
+  });
+
+  test("a party that changes under an open review is read again and keeps the choices that still hold", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await user.click(await screen.findByRole("button", { name: "Set all to full HP" }));
+    const before = reads;
+    // Cora leaves the party side, so the server's review no longer covers her.
+    review = { ...review, party: [review.party[0]] };
+    await act(async () => socket().serverEmit("encounter:operation", { encounterId: ambush.id, operationId: "op-4", version: 4,
+      createdAt: "2026-11-29T00:00:00.000Z", appliedEvents: [{ type: "rosterChange", values: { type: "edit", instanceId: 1, affiliation: "ally" } }] }));
+    await waitFor(() => expect(screen.queryByLabelText("Starting HP for Cora")).toBeNull());
+    expect(reads).toBeGreaterThan(before);
+    expect(screen.getByText(/The party changed. Review Set all to full HP again./)).toBeInTheDocument();
+    // Bram's choice still holds on his unchanged vitals and is now an individual one.
+    expect(screen.getByRole("button", { name: "Undo starting HP for Bram" })).toBeInTheDocument();
+  });
+
+  test("a superseded roster read neither erases a fresh choice nor posts a notice, and Start sends that choice", async () => {
+    const aria3 = vitals(30, 2, 40);
+    const rows = (...ids: number[]) => [
+      { instanceId: 0, reviewed: vitals(7, 4) }, { instanceId: 1, reviewed: vitals(20, 9, 28) }, { instanceId: 3, reviewed: aria3 },
+    ].filter(row => ids.includes(row.instanceId));
+    const board = scored();
+    Object.assign(board.entityStates[1], { affiliation: "ally" });
+    board.entityStates.push(entity({ instanceId: 3, templateId: aria.templateId, initiative: 5, initiativeEntered: true,
+      affiliation: "ally", maxHp: 40, currentHp: 30 }));
+    board.initiativeOrder = [0, 1, 2, 3];
+    board.nextInstanceId = 4;
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+    review = { version: 3, unavailable: [], party: rows(0) };
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    await screen.findByRole("button", { name: "Full HP for Bram" });
+    // Each roster read answers for the party it saw when it started, and only when the test lets it.
+    const pending: { release: () => void }[] = [];
+    server.use(http.get("/api/dnd5e/encounters/301/opening-hp", async () => {
+      const answer = structuredClone(review);
+      await new Promise<void>(resolve => pending.push({ release: resolve }));
+      return json(answer);
+    }));
+    const join = (version: number, instanceId: number) => act(async () => socket().serverEmit("encounter:operation", {
+      encounterId: ambush.id, operationId: `op-${version}`, version, createdAt: "2026-11-29T00:00:00.000Z",
+      appliedEvents: [{ type: "rosterChange", values: { type: "edit", instanceId, affiliation: "party" } }] }));
+    review = { ...review, party: rows(0, 1) };
+    await join(4, 1);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    review = { ...review, party: rows(0, 1, 3) };
+    await join(5, 3);
+    await waitFor(() => expect(pending).toHaveLength(2));
+    // The three-PC reply comes first and shows Aria. The panel chooses Full for her.
+    await act(async () => pending[1].release());
+    await user.click(await screen.findByRole("button", { name: "Full HP for Aria" }));
+    expect(await screen.findByRole("button", { name: "Undo starting HP for Aria" })).toBeInTheDocument();
+    // The older two-PC reply then arrives. It is out of date, so it changes nothing.
+    await act(async () => pending[0].release());
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(screen.getByRole("button", { name: "Undo starting HP for Aria" })).toBeInTheDocument();
+    expect(screen.queryByText(/sheet or fight changed|The party changed/)).toBeNull();
+    // Start reads for itself and sends the choice on the vitals that were reviewed.
+    server.use(http.get("/api/dnd5e/encounters/301/opening-hp", () => json(structuredClone(review))));
+    await user.click(screen.getByRole("button", { name: "Start round 1" }));
+    await waitFor(() => expect(startRequests()).toHaveLength(1));
+    expect(startRequests()[0].requestedEvents[0].values).toEqual({ openingHp: { expectedVersion: 3, choices: [
+      { instanceId: 3, hp: "full", reviewed: aria3 },
+    ] } });
+  });
+
+  test("a lost reply on a board that has left setup is never sent again", async () => {
+    server.use(http.get("/api/dnd5e/encounters/301/opening-hp", () => apiError(409, "The board has left setup")));
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Start round 1" }));
+    await waitFor(() => expect(startRequests()).toHaveLength(1));
+    await act(async () => socket().ack("encounter:request", { success: false, unconfirmed: true, error: "No answer" }));
+    expect(await screen.findByText(/Setup has ended on the board/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start round 1" })).toBeDisabled();
+    expect(startRequests()).toHaveLength(1);
+  });
+
+  test("starting at 0 HP asks first and an exact total above the maximum is refused", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    const bram = await screen.findByLabelText("Starting HP for Bram");
+    await user.clear(bram);
+    await user.type(bram, "40");
+    await user.tab();
+    expect(screen.queryByRole("button", { name: "Undo starting HP for Bram" })).toBeNull();
+    await user.clear(bram);
+    await user.type(bram, "0");
+    await user.tab();
+    await user.click(await screen.findByRole("button", { name: "Confirm Bram starts at 0 HP" }));
+    expect(await screen.findByRole("button", { name: "Undo starting HP for Bram" })).toBeInTheDocument();
   });
 });
 
@@ -337,17 +950,25 @@ test("after a template rename only automatic player names are renumbered on relo
   expect(document.body).not.toHaveTextContent(/Secret scout|Scout [1-5]/);
 });
 
-test("Start warns only for missing turns and filling NPCs leaves an entered zero alone", async () => {
+test("Start names missing turns once, and filling NPCs leaves an entered zero alone", async () => {
   const user = userEvent.setup();
   const encounterState = prep();
   Object.assign(encounterState.entityStates[0], { initiative: 0, initiativeEntered: true });
   Object.assign(encounterState.entityStates[1], { initiative: 0, initiativeEntered: false });
   fakeSocket("/encounter").autoAck("encounter:join", () => ({ success: true, encounterState }));
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
-  await user.click(await screen.findByRole("button", { name: "Start combat" }));
-  expect(screen.getByRole("dialog", { name: "Missing initiative" })).toBeInTheDocument();
-  await user.keyboard("{Escape}");
-  await user.click(screen.getByRole("button", { name: /Initiative · 1 missing/ }));
+  await user.click(await screen.findByRole("button", { name: "Open initiative" }));
+  // Opening initiative sends nothing, and an entered zero stays a score while the blank stays blank.
+  expect(requests()).toEqual([]);
+  expect(screen.getByLabelText("Initiative for Bram")).toHaveValue("0");
+  expect(screen.getByLabelText("Initiative for Goblin")).toHaveValue("");
+  await user.click(screen.getByRole("button", { name: "Start round 1" }));
+  const ask = screen.getByRole("alertdialog", { name: "Start with blank scores" });
+  expect(ask).toHaveTextContent(/1 opening turn has no score: Goblin/);
+  expect(requests()).toEqual([]);
+  await user.click(within(ask).getByRole("button", { name: "Edit scores" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.getByLabelText("Initiative for Goblin")).toHaveFocus();
   await user.click(screen.getByRole("button", { name: "Roll missing NPCs" }));
   expect(requests().map(request => request.requestedEvents)).toEqual([[{ type: "roster", values: {
     expectedVersion: 3, command: { type: "initiative", instanceId: 1, initiative: null, roll: "missing" },
@@ -357,7 +978,7 @@ test("Start warns only for missing turns and filling NPCs leaves an entered zero
 test("a rejected manual zero stays for review and blur does not send it again", async () => {
   const user = userEvent.setup();
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
-  await user.click(await screen.findByRole("button", { name: "Initiative" }));
+  await user.click(await screen.findByRole("button", { name: "Open initiative" }));
   const input = screen.getByLabelText("Initiative for Goblin");
   await user.clear(input);
   await user.type(input, "0{Enter}");
@@ -366,24 +987,52 @@ test("a rejected manual zero stays for review and blur does not send it again", 
   } }]);
   await act(async () => fakeSocket("/encounter").ack("encounter:request", { success: false, error: "Refused" }));
   await user.tab();
-  expect(input).toHaveValue(0);
+  expect(input).toHaveValue("0");
+  expect(screen.getAllByRole("alert").map(alert => alert.textContent)).toContain("Change refused. Check the board and enter it again.");
   expect(requests()).toHaveLength(1);
 });
 
-test.each(["{Enter}", "{Tab}"])("a new board version cancels the same initiative field before %s", async finish => {
+test.each(["{Enter}", "{Tab}"])("a changed score for the same turn cancels the draft before %s, and another turn does not", async finish => {
   const user = userEvent.setup();
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
-  await user.click(await screen.findByRole("button", { name: "Initiative" }));
+  await user.click(await screen.findByRole("button", { name: "Open initiative" }));
   const input = screen.getByLabelText("Initiative for Goblin");
   await user.clear(input);
   await user.type(input, "17");
-  act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
-    encounterId: ambush.id, operationId: "other-turn", version: 4, createdAt: "2026-11-29T00:00:00.000Z",
-    appliedEvents: [{ type: "rosterChange", values: { type: "initiative", instanceId: 0, initiative: 20 } }],
+  const operation = (version: number, instanceId: number, initiative: number) => act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
+    encounterId: ambush.id, operationId: `other-${version}`, version, createdAt: "2026-11-29T00:00:00.000Z",
+    appliedEvents: [{ type: "rosterChange", values: { type: "initiative", instanceId, initiative } }],
   }));
-  await waitFor(() => expect(screen.getByLabelText("Initiative for Goblin")).toHaveValue(20));
+  // Another turn changing leaves the unsent total where it is.
+  operation(4, 0, 12);
+  await waitFor(() => expect(screen.getByLabelText("Initiative for Bram")).toHaveValue("12"));
+  expect(input).toHaveValue("17");
+  // The same turn changing under it is a conflict: the draft goes and nothing is sent for it.
+  operation(5, 1, 5);
+  await waitFor(() => expect(screen.getByLabelText("Initiative for Goblin")).toHaveValue("5"));
   await user.keyboard(finish);
   expect(requests()).toEqual([]);
+});
+
+test("a typed total goes out on Enter against the current version and Enter moves on to the next blank turn", async () => {
+  const user = userEvent.setup();
+  const encounterState = prep();
+  encounterState.entityStates.forEach(member => Object.assign(member, { initiative: 0, initiativeEntered: false }));
+  fakeSocket("/encounter").autoAck("encounter:join", () => ({ success: true, encounterState }));
+  renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+  await user.click(await screen.findByRole("button", { name: "Open initiative" }));
+  const bram = screen.getByLabelText("Initiative for Bram");
+  const goblin = screen.getByLabelText("Initiative for Goblin");
+  await user.type(bram, "9{Enter}");
+  expect(requests()[0].requestedEvents).toEqual([{ type: "roster", values: {
+    expectedVersion: 3, command: { type: "initiative", instanceId: 0, initiative: 9 },
+  } }]);
+  expect(goblin).toHaveFocus();
+  // Text that is not a number is never sent.
+  await user.type(goblin, "7x{Enter}");
+  expect(goblin).toHaveAttribute("aria-invalid", "true");
+  expect(goblin).toHaveFocus();
+  expect(requests()).toHaveLength(1);
 });
 
 test("a late add success leaves a second same-version draft open for review and retry", async () => {
@@ -394,7 +1043,7 @@ test("a late add success leaves a second same-version draft open for review and 
   })));
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
   const open = async () => {
-    await user.click(await screen.findByRole("button", { name: "+ Add Entity" }));
+    await user.click(await screen.findByRole("button", { name: "+ Add combatants" }));
     const picker = within(await screen.findByRole("dialog", { name: "Add Entity to Encounter" }));
     await user.click(await picker.findByRole("button", { name: /Goblin/ }));
   };
@@ -433,10 +1082,11 @@ test("a reserve-only setup can roll missing NPCs without rolling an entered zero
     entity({ instanceId, templateId: goblin.templateId, inReserve: true, initiative: 0, initiativeEntered: instanceId === 1 })) };
   fakeSocket("/encounter").autoAck("encounter:join", () => ({ success: true, encounterState }));
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
-  expect(await screen.findByRole("button", { name: "Start combat" })).toBeDisabled();
-  const initiative = screen.getByRole("button", { name: "Initiative" });
+  const initiative = await screen.findByRole("button", { name: "Open initiative" });
   expect(initiative).toBeEnabled();
   await user.click(initiative);
+  // Nothing opens round 1, but the reserves can still hold scores.
+  expect(screen.getByRole("button", { name: "Start round 1" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: /in tie/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Roll missing NPCs" }));
   expect(requests()[0].requestedEvents).toEqual([{ type: "roster", values: {
@@ -452,12 +1102,12 @@ test("unentered reserves do not warn on Start or take part in active tie order",
   const socket = fakeSocket("/encounter");
   socket.autoAck("encounter:join", () => ({ success: true, encounterState }));
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
-  await user.click(await screen.findByRole("button", { name: "Initiative" }));
-  await user.click(screen.getByRole("button", { name: "Move Goblin earlier in tie" }));
+  await user.click(await screen.findByRole("button", { name: "Open initiative" }));
+  await user.click(screen.getByRole("button", { name: "Move Goblin earlier in the tie" }));
   expect(requests()[0].requestedEvents[0].values.command).toEqual({ type: "order", initiativeOrder: [1, 0] });
   await act(async () => socket.ack("encounter:request", { success: true }));
-  await user.keyboard("{Escape}");
-  await user.click(screen.getByRole("button", { name: "Start combat" }));
+  await user.click(screen.getByRole("button", { name: "Start round 1" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(requests()[1].requestedEvents).toEqual([{ type: "startCombat", values: {} }]);
 });
 
@@ -512,7 +1162,7 @@ describe("ordinary creation", () => {
     const { user } = await begin();
     await user.keyboard("{Enter}");
     await screen.findByText("Adding campaign party…");
-    await user.click(screen.getByRole("button", { name: "+ Add Entity" }));
+    await user.click(screen.getByRole("button", { name: "+ Add combatants" }));
     const search = await screen.findByLabelText("Search entities");
     await user.type(search, "gob");
     await user.click(await within(screen.getByRole("dialog")).findByRole("button", { name: /Goblin/ }));
@@ -595,4 +1245,26 @@ test("a reviewed Library receipt keeps the opening board empty for its version-z
   await act(async () => socket.ack("encounter:request", { success: true }));
   await waitFor(() => expect(addPartyButton()).toBeEnabled());
   expect(requests()).toHaveLength(1);
+});
+
+describe("Opening temporary HP for an NPC", () => {
+  test("the GM sets and clears it in prep with no source, and a player character has no field", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AppRoutes />, { route: `/encounter-manager/${ashes.id}/${ambush.id}`, user: gm, sessionToken: "gm-token" });
+    await waitFor(() => expect(addPartyButton()).toBeEnabled());
+    const socket = fakeSocket("/encounter");
+    const rowOf = (name: string) => within(encounterPage().getByText(name, { selector: "strong" }).closest<HTMLElement>("[data-roster-member]")!);
+    expect(rowOf("Bram").queryByRole("button", { name: /Temporary HP/ })).toBeNull();
+
+    await user.click(rowOf("Goblin").getByRole("button", { name: "Temporary HP: 0" }));
+    await user.keyboard("2{Enter}");
+    expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "setTempHp", values: { targetId: 1, tempHp: 2 } }]);
+    await act(async () => socket.ack("encounter:request", { success: true }));
+    await act(async () => socket.serverEmit("encounter:operation", { encounterId: ambush.id, operationId: "op-temp", version: 4,
+      createdAt: "2026-11-29T00:00:00.000Z", appliedEvents: [{ type: "setTempHp", values: { targetId: 1, tempHp: 2 } }] }));
+
+    await user.click(await rowOf("Goblin").findByRole("button", { name: "Temporary HP: 2" }));
+    await user.keyboard("0{Enter}");
+    expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "setTempHp", values: { targetId: 1, tempHp: 0 } }]);
+  });
 });

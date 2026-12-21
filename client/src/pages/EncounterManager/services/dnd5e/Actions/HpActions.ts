@@ -1,3 +1,4 @@
+import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 
@@ -8,6 +9,7 @@ type HpBatch = { actionSource: CombatEventSource } & (
   | { type: "damage"; amount: number; guardedDamageTargetId: number | undefined }
   | { type: "heal"; amount: number }
   | { type: "setTempHp"; tempHp: number; expectedVersion: number }
+  | { type: "setCurrentHp"; hp: number; expectedVersion: number }
 );
 
 export class DnD5eHpActions {
@@ -16,6 +18,10 @@ export class DnD5eHpActions {
     private sendBatch: (events: DnD5eEncounterEvent[], expectedVersion?: number) => Promise<boolean>,
   ) {}
 
+  reviewDamage(values: DamageRequest, version: number): Promise<boolean> {
+    return this.sendBatch([{ type: "reviewDamage", values }], version);
+  }
+
   /** Resolve credit per recipient. Only automatic GM damage to the acting member loses credit. */
   async applyBatch(targetIds: readonly number[], command: HpBatch): Promise<boolean> {
     if (!targetIds.length || targetIds.length > 500 || new Set(targetIds).size !== targetIds.length) return false;
@@ -23,11 +29,12 @@ export class DnD5eHpActions {
       if (command.type === "setTempHp") {
         return { type: command.type, values: { targetId, tempHp: command.tempHp, source: command.actionSource } };
       }
+      if (command.type === "setCurrentHp") return { type: command.type, values: { targetId, hp: command.hp } };
       const source: CombatEventSource = command.type === "damage" && targetId === command.guardedDamageTargetId
         ? { kind: "unknown" } : command.actionSource;
       return { type: command.type, values: { targetId, amount: command.amount, source } };
     });
-    return this.sendBatch(events, command.type === "setTempHp" ? command.expectedVersion : undefined);
+    return this.sendBatch(events, command.type === "setTempHp" || command.type === "setCurrentHp" ? command.expectedVersion : undefined);
   }
 
   private emitEvent(event: DnD5eEncounterEvent): void {
@@ -68,5 +75,10 @@ export class DnD5eHpActions {
       type: "setTempHp",
       values: { targetId: entityId, tempHp, source },
     });
+  }
+
+  /** Initial temporary HP while preparing. It names no source, and setup records no combat event. */
+  setPrepTempHp(entityId: number, tempHp: number): void {
+    this.emitEvent({ type: "setTempHp", values: { targetId: entityId, tempHp } });
   }
 }

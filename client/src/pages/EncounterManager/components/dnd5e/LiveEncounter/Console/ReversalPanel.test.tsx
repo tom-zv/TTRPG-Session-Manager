@@ -17,7 +17,7 @@ const preview = (kind: HistoryPreview["kind"], ...ids: string[]): HistoryPreview
 });
 const row = (operationId: string, version: number, summary: string): HistoryEntry => ({
   operationId, version, summary, source: "player", actorUserId: 1, round: 2, createdAt: "", isEffective: true,
-  affected: [], reversal: null, correction: { ok: true, preview: preview("undo", operationId) },
+  affected: [], results: [], reversal: null, correction: { ok: true, preview: preview("undo", operationId) },
 });
 const hit = { ...row("hit", 5, "Damage 8"), affected: [{ instanceId: 1, name: "Wolf" }] };
 const turn = row("turn", 6, "Turn advanced");

@@ -1,8 +1,11 @@
+import { reviewed } from "../../fixtures/lifecycle.js";
 import { afterEach, expect, test, vi } from "vitest";
 import type { RowDataPacket } from "mysql2";
-import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
+import type { CampaignCombatStats, EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
+import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
@@ -77,7 +80,7 @@ async function table() {
     server = await startSocketServer();
     return { gm: await join(host), member: await join() };
   }
-  return { gm, host, player, campaign, path, pc, guard, assign, send, history, stats, journal, rewind,
+  return { gm, host, player, campaign, path, pc, createEntity, joinParty, guard, assign, send, history, stats, journal, rewind,
     sheet, carry, join, roster, request, converged, restart };
 }
 
@@ -278,7 +281,7 @@ test("a failed batch, undo, missed End and reset agree on the PC's transferred H
   const observer = await join(host);
   observer.drop(7);
   await gm.send(damage(0, 3));
-  await gm.send({ type: "endCombat", values: {} });
+  await gm.send(await reviewed(gm.state.id, "endCombat"));
   await converged(member, 7);
   expect(await carry()).toBe(17);
   expect((await sheet()).binding).toBeNull();
@@ -310,7 +313,7 @@ test("a failed batch, undo, missed End and reset agree on the PC's transferred H
   ];
   for (const events of lateEdits) {
     expect(await submit(gm, request(...events)))
-      .toMatchObject({ success: false, error: expect.stringMatching(/Combat has ended/) });
+      .toMatchObject({ success: false, error: expect.stringMatching(events.length > 1 ? /separately/ : /Combat has ended/) });
   }
   expect(await submit(gm, request({ type: "effect", values: {
     type: "apply", source: "manual", targets: [{ instanceId: 0 }], preset: { name: "Late" },
@@ -321,7 +324,7 @@ test("a failed batch, undo, missed End and reset agree on the PC's transferred H
   await converged(member, 7);
   expect(await readFinal()).toEqual(final);
 
-  await gm.send({ type: "resetEncounter", values: {} });
+  await gm.send(await reviewed(gm.state.id, "resetEncounter"));
   await converged(member, 8);
   await observer.waitForVersion(8);
   expect(observer.joins).toEqual([5, 8]);
@@ -377,4 +380,88 @@ test("redo after restart preserves a skipped expiry even with automation enabled
   expect(resumed.member.state).toEqual({ ...skipped, version: 8, turnGeneration: resumed.member.state.turnGeneration });
   expect(resumed.gm.state).toEqual(resumed.member.state);
   expect(await snapshots.getSnapshot(opening.id)).toEqual(resumed.member.state);
+});
+
+test("A two-target hit whose accepted reply is lost is one action in every read, and an unattributed hit stays apart from it", async () => {
+  const { gm, host, player, campaign, path, createEntity, joinParty, assign, send, join, request, converged, journal, history, stats } = await table();
+  const MIRA = 0, SCOUT = 1, GUARD = 2;
+  const mira = (await createEntity("Mira", { role: "pc", hp: 24 })).templateId;
+  await joinParty(mira);
+  await assign(mira, [player.user.id]);
+  const scout = (await createEntity("Scout", { hp: 18 })).templateId;
+  const guard = (await createEntity("Guard", { hp: 36, resistances: [{ damageType: "fire" }] })).templateId;
+  await gm.send([addEntity(mira), addEntity(scout), addEntity(guard),
+    { type: "setTempHp", values: { targetId: GUARD, tempHp: 2 } }, start]);
+  const member = await join();
+
+  async function review(sourceId: number | "none", shares: Record<number, "full" | "half">, roll: object) {
+    const order = Object.keys(shares).map(Number);
+    const facts = (await send("get", `${path}/damage-preview?campaignId=${campaign.id}&sourceId=${sourceId}&targetIds=${order.join(",")}`)
+      .expect(200)).body as DamagePreview;
+    return request({ type: "reviewDamage", values: {
+      encounterId: facts.encounterId, runId: facts.runId, source: facts.source,
+      actionSource: facts.source ? { kind: "combatant", instanceId: facts.source.instanceId } : { kind: "unknown" }, ...roll,
+      recipients: facts.recipients.map(row => ({ ...row, share: shares[row.recipient.instanceId] })),
+    } as unknown as DamageRequest });
+  }
+  const campaignStats = async (token = host.token, query = "?includeRunning=true") =>
+    (await asToken(createHttpAgent().get(`/api/campaigns/${campaign.id}/stats${query}`), token).expect(200)).body as CampaignCombatStats;
+  const everyRead = async () => ({
+    board: await snapshots.getSnapshot(gm.state.id), journal: await journal(), activity: await history(),
+    stats: await stats(), campaign: await campaignStats(),
+  });
+
+  const roll = { mode: "rolled", expression: "5 + 9", portions: [{ amount: 5, damageType: "fire" }, { amount: 9, damageType: null }] };
+  const spell = await review(MIRA, { [SCOUT]: "full", [GUARD]: "half" }, roll);
+  // The hit commits, but neither its reply nor its broadcast reaches the sender.
+  gm.drop(2);
+  gm.socket.emit("encounter:request", spell, () => undefined);
+  await member.waitForVersion(2);
+  gm.socket.disconnect();
+  expect(gm.state.version).toBe(1);
+  await gm.reconnect();
+  await converged(member, 2);
+  expect(gm.applied).toEqual([1]);
+
+  const recovered = await everyRead();
+  expect(recovered.board!.entityStates).toMatchObject([{ currentHp: 24 }, { currentHp: 4 }, { currentHp: 33, tempHp: 0 }]);
+  expect(recovered.journal).toHaveLength(2);
+  expect(recovered.journal[1]).toMatchObject({ causedByRequestId: spell.requestId, isEffective: true });
+  const [action] = recovered.activity.entries;
+  expect(action).toMatchObject({ version: 2, summary: "Damage 14 / 5" });
+  // Fire 5 halves to 2 and resistance leaves 1. The other 9 halves to 4.
+  expect(action.results).toMatchObject([
+    { name: "Scout", event: { sourceName: "Mira", rawAmount: 14, effectiveAmount: 14, tempHpAbsorbed: 0, overkillAmount: 0 } },
+    { name: "Guard", event: { sourceName: "Mira", rawAmount: 5, effectiveAmount: 3, tempHpAbsorbed: 2, overkillAmount: 0 } },
+  ]);
+  expect(action.results.map(result => result.event)).toEqual(recovered.stats.events);
+  expect(recovered.stats.sideTotals.party).toMatchObject({ damageDealt: 17, damageTaken: 0 });
+  expect(recovered.campaign.partyStats).toMatchObject([{ name: "Mira", damageDealt: 17, hitsLanded: 2 }]);
+  // A player's Activity names the hit without the amounts their board hides, and has no statistics yet.
+  expect((await history(player.token)).entries[0]).toMatchObject({ operationId: action.operationId, summary: "Damage", results: [] });
+  await send("get", path + "/stats", undefined, player.token).expect(403);
+
+  // The guard's defenses changed after this one was reviewed.
+  const outdated = await review(MIRA, { [SCOUT]: "full", [GUARD]: "half" }, roll);
+  await send("put", `/entities/${guard}?campaignId=${campaign.id}`, { data: { resistances: [] } }).expect(200);
+  expect(await submit(gm, outdated)).toMatchObject({ success: false, error: expect.stringMatching(/^The hit changed/) });
+  await converged(member, 2);
+  expect(await everyRead()).toEqual(recovered);
+
+  expect(await submit(gm, await review("none", { [MIRA]: "full" }, { mode: "resolved", expression: "8", amount: 8 }))).toEqual({ success: true });
+  await converged(member, 3);
+  expect(gm.state.entityStates.map(row => row.currentHp)).toEqual([16, 4, 33]);
+  const mirasRow = { name: "Mira", damageDealt: 17, damageTaken: 8, healingDone: 0, healingReceived: 0 };
+  const live = await stats();
+  expect(live.combatants.find(row => row.name === "Mira")).toMatchObject(mirasRow);
+  expect(live.events.at(-1)).toMatchObject({ targetInstanceId: MIRA, sourceKind: "unknown", actor: null, effectiveAmount: 8 });
+  expect(live.attribution).toMatchObject({ totalDamageEvents: 3, attributedDamageEvents: 2, unattributedDamageEvents: 1 });
+  expect((await campaignStats()).partyStats).toMatchObject([mirasRow]);
+
+  await gm.send(await reviewed(gm.state.id, "endCombat"));
+  await converged(member, 4);
+  expect((await stats(player.token)).combatants.find(row => row.name === "Mira")).toMatchObject(mirasRow);
+  expect(await campaignStats(player.token, "")).toMatchObject({
+    partyStats: [mirasRow], enemySummary: { totalDamageTaken: 17, totalDamageDealt: 0 }, attribution: { unattributedDamageEvents: 1 },
+  });
 });

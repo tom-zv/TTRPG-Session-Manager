@@ -34,6 +34,10 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["portions that do not add up", event("reviewDamage", { ...reviewed, expression: "5 + 8" })],
     ["an unknown field beside the values", event("reviewDamage", reviewed, { note: "x" })],
   ] },
+  { type: "damage from a group", valid: event("damage", { targetId: 1, amount: 3, source: { kind: "group", groupId: 1 } }), invalid: [
+    ["a group source without a group", event("damage", { targetId: 1, amount: 3, source: { kind: "group" } })],
+    ["a group source that also names a member", event("damage", { targetId: 1, amount: 3, source: { kind: "group", groupId: 1, instanceId: 2 } })],
+  ] },
   { type: "heal", valid: event("heal", { targetId: 1, amount: 3, source: { kind: "environment" } }), invalid: [
     ["a negative target", event("heal", { targetId: -1, amount: 3 })],
     ["an environment source with an instance", event("heal", { targetId: 1, amount: 3, source: { kind: "environment", instanceId: 2 } })],
@@ -74,6 +78,11 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
   { type: "setDeathSaves", valid: event("setDeathSaves", { targetId: 1, successes: 3, failures: 0 }), invalid: [
     ["a fourth success", event("setDeathSaves", { targetId: 1, successes: 4, failures: 0 })],
     ["a negative failure", event("setDeathSaves", { targetId: 1, successes: 0, failures: -1 })],
+  ] },
+  { type: "setReactionUsed", valid: event("setReactionUsed", { targetId: 1, used: true }), invalid: [
+    ["a non-boolean flag", event("setReactionUsed", { targetId: 1, used: 1 })],
+    ["a missing flag", event("setReactionUsed", { targetId: 1 })],
+    ["an extra field", event("setReactionUsed", { targetId: 1, used: false, hp: 3 })],
   ] },
   { type: "setHidden", valid: event("setHidden", { targetId: 1, hidden: true }), invalid: [["a non-boolean flag", event("setHidden", { targetId: 1, hidden: "yes" })]] },
   { type: "setConditions", valid: event("setConditions", { targetId: 1, conditions: [condition], exhaustion: 2 }), invalid: [
@@ -124,6 +133,7 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
   ] },
   { type: "roster join", valid: roster({ type: "join", memberIds: [3], groupId: 1 }), invalid: [["no group", roster({ type: "join", memberIds: [3] })]] },
   { type: "roster editGroup", valid: roster({ type: "editGroup", groupId: 1, name: "Horde" }), invalid: [["nothing to change", roster({ type: "editGroup", groupId: 1 })]] },
+  { type: "roster editGroup credit", valid: roster({ type: "editGroup", groupId: 1, credit: null }), invalid: [["an unknown credit rule", roster({ type: "editGroup", groupId: 1, credit: "shared" })]] },
   { type: "roster split", valid: roster({ type: "split", memberIds: [1] }), invalid: [["a negative member", roster({ type: "split", memberIds: [-1] })]] },
   { type: "roster park", valid: roster({ type: "park", memberIds: [1] }), invalid: [["members that are not a list", roster({ type: "park", memberIds: 1 })]] },
   { type: "roster deploy", valid: roster({ type: "deploy", memberIds: [1], hidden: false, timing: "actNext" }), invalid: [

@@ -151,7 +151,14 @@ export function useEncounterHistory(campaignId: number) {
   const { currentUser, sessionToken } = useAuth();
   const userId = currentUser?.id;
   // The token authorizes this request and must stay out of the shared cache key.
-  const queryFn = ({ signal }: { signal: AbortSignal }) => getEncounterHistory(campaignId, sessionToken!, signal);
+  const queryFn = async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
+    try {
+      return await getEncounterHistory(campaignId, sessionToken!, signal);
+    } catch (error) {
+      followLostCampaign(client, userId, error, signal);
+      throw error;
+    }
+  };
   return useQuery({
     queryKey: CAMPAIGN_KEYS.encounterHistory(userId ?? 0, campaignId),
     queryFn,

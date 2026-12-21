@@ -146,3 +146,30 @@ test("a player's phone keeps the board and shows one line with Reconnect", async
   await waitFor(() => expect(screen.queryByText(/Connection lost/)).toBeNull());
   expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0);
 });
+
+test("1617 · a rejoin the server refuses hides the player's board and sheet, reads the selection again and offers Reconnect", async () => {
+  const user = userEvent.setup();
+  let selectionReads = 0;
+  server.use(http.get("/api/campaigns/1/current-encounter", () => { selectionReads += 1; return json({ encounter }); }));
+  renderWithProviders(
+    <KeyboardShortcutsProvider><PlayerEncounter /><RouterProbe /></KeyboardShortcutsProvider>,
+    { user: player, campaigns: [campaign], route: "/encounter-manager/1" },
+  );
+  await user.click(await screen.findByRole("button", { name: "My Sheet" }));
+  const reads = selectionReads;
+  socket().autoAck("encounter:join", () => ({ success: false, error: "Encounter not found" }));
+  act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+
+  // Neither the board nor the private sheet stays drawn once the server will not admit this player.
+  expect(await screen.findByText("This encounter is no longer available to you. Checking your access…")).toBeVisible();
+  await waitFor(() => expect(selectionReads).toBeGreaterThan(reads));
+  expect(screen.queryByText(/Goblin/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "My Sheet" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  // A transient refusal is not a loss: Reconnect joins again and the board returns.
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board() }));
+  await user.click(await screen.findByRole("button", { name: "Reconnect" }));
+  await waitFor(() => expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0));
+  expect(screen.queryByText(/no longer available to you/)).toBeNull();
+});

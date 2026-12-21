@@ -233,3 +233,20 @@ test("A player cannot make a hidden creature concentrate, whether it was free or
   // A visible caster may.
   expect(attempt(change => change(ward(1)), effects => edit(effects, concentration))).toBe(true);
 });
+
+test("A reaction mark needs control of that member in play, not exact HP, and never follows a shared turn", () => {
+  const mark = (targetId: number, used = true): DnD5eEncounterEvent => ({ type: "setReactionUsed", values: { targetId, used } });
+  expect(allowed(context(), mark(0))).toBe(true);
+  expect(allowed(context({ hpDisplay: () => "hidden" }), mark(0, false))).toBe(true);
+  // A visible teammate, a hidden, reserve or buried member and an unknown id grant nothing.
+  for (const id of [1, 2, 3, 4, 99]) expect(allowed(context(), mark(id))).toBe(false);
+  // Only the group member the player runs is theirs to mark.
+  const grouped = context({ controls: id => id === 0 });
+  grouped.state.roster = { ...grouped.state.roster!, groups: [{ id: 1, name: "Pair", memberIds: [0, 1], initiative: 0, initiativeEntered: false, rollerId: 0 }] };
+  expect(allowed(grouped, mark(0))).toBe(true);
+  expect(allowed(grouped, mark(1))).toBe(false);
+  const ended = context();
+  ended.state.phase = "ended";
+  expect(allowed(ended, mark(0))).toBe(false);
+  expect(allowed(context({ isGm: true, controls: () => true }), mark(1))).toBe(true);
+});

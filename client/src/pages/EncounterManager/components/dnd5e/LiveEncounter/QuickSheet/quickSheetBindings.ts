@@ -109,12 +109,17 @@ export type QuickSheetBinding = {
  * `live-vitals` is skipped while the sheet's live authority is this board, whose own stream already
  * drives the quick header.
  */
-export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boardEncounterId }: {
+export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boardEncounterId, admitted }: {
   userId: number;
   isGm: boolean;
   campaignId: number;
   templateId: number;
   boardEncounterId: number;
+  /**
+   * The board's own join and eligibility are current. A watch that answered says nothing about the board, so
+   * commands wait for both; reading the sheet that is already open does not.
+   */
+  admitted: boolean;
 }): QuickSheetBinding {
   const client = useQueryClient();
   const viewer = useMemo<ItemViewer & { campaignId: number }>(() => ({ userId, isGm, campaignId }), [userId, isGm, campaignId]);
@@ -123,8 +128,10 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
   const [watch, setWatch] = useState<WatchState>({ scope, admitted: false, ready: false, unavailable: false });
   const current: WatchState = watch.scope === scope ? watch : { scope, admitted: false, ready: false, unavailable: false };
   const boardRef = useRef(boardEncounterId);
+  const admittedRef = useRef(admitted);
   useEffect(() => {
     boardRef.current = boardEncounterId;
+    admittedRef.current = admitted;
   });
   // Refreshes this watch has started and not yet settled. 08 refuses a command while a refresh of the
   // scope runs, so a command waits for them rather than being refused (review 11-R2).
@@ -196,7 +203,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
 
   let adapter: PcSheetAdapter | undefined;
   if (data) {
-    const commands = current.ready ? data.context.capabilities.commands.filter(kind => QUICK_SHEET_COMMANDS.includes(kind)) : [];
+    const commands = current.ready && admitted ? data.context.capabilities.commands.filter(kind => QUICK_SHEET_COMMANDS.includes(kind)) : [];
     adapter = {
       sheet: data,
       context: { ...data.context, capabilities: { editBuild: false, liveActions: false, commands } },
@@ -209,7 +216,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
         while (refreshes.current.size > 0) await Promise.all(refreshes.current);
         await idle(client, key);
         // The watch may have dropped or been lost while waiting: the panel is paused, so don't send.
-        if (!live.current) return PAUSED;
+        if (!live.current || !admittedRef.current) return PAUSED;
         return runSheet(command);
       },
       saveBuild: async () => ({ kind: "failed", message: "Edit the character in the full sheet.", retryable: false }),
@@ -222,5 +229,5 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
     : data ? "ready"
       : current.error || sheet.isError ? "error"
         : "loading";
-  return { status, adapter, ready: current.ready, error: current.error ?? (sheet.isError ? sheet.error.message : undefined), retry };
+  return { status, adapter, ready: current.ready && admitted, error: current.error ?? (sheet.isError ? sheet.error.message : undefined), retry };
 }

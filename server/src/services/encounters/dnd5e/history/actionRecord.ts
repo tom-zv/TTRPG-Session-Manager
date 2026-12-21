@@ -18,6 +18,13 @@ export interface ActionParticipant {
   hidden: boolean;
 }
 
+/** A template as it was when the action was recorded. Later edits must not rewrite who acted. */
+export interface ActionTemplate {
+  id: number;
+  name: string;
+  role: DnD5eEntityDetails["role"];
+}
+
 /** Only touched fields. A missing instance on one side denotes addition or removal. */
 export type ActionChange = CombatChange;
 
@@ -59,6 +66,9 @@ export interface NewAction extends ActionRun, EncounterOperation {
   visibility: DnD5eEncounterState["settings"]["visibility"];
   participants: ActionParticipant[];
   changes: ActionChange[];
+  /** Everyone on the board, not only the participants, for a later correction of the combat events recorded
+   * with this action. Absent on other actions and on older records. */
+  templates?: ActionTemplate[];
   readKeys: string[];
   writeKeys: string[];
   pcAuthority: PcAuthorityFact[];

@@ -89,8 +89,9 @@ test("holding a row selects it once, suppresses the following click and leaves o
   expect(select("Archer")).toBeChecked();
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.click(target);
-  expect(screen.getByRole("dialog", { name: "Archer" })).toHaveTextContent("1 targets");
+  expect(within(screen.getByRole("dialog", { name: "Archer" })).getByRole("group", { name: "Actions for Archer" })).toBeVisible();
   await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(select("Archer")).toBeChecked();
   await user.keyboard("{Escape}");
   expect(select("Archer")).not.toBeChecked();
@@ -109,14 +110,15 @@ test("changing recipients preserves the actor, selection and focus without showi
   expect(screen.getByLabelText("Effect source")).toHaveDisplayValue("Seren");
   expect(document.body).not.toHaveTextContent(/Secret|Archer [123]|93|105|26|27|⚠/);
   await user.click(button("Prone"));
+  // Choosing only opens the review. Nothing goes out until the player applies it.
+  expect(socket().emitsOf("encounter:request")).toHaveLength(0);
+  await user.click(button("Apply"));
   await waitFor(() => expect(launch).toHaveFocus());
   expect(socket().emitsOf("encounter:request")).toMatchObject([[{
     requestedEvents: [{ type: "effect", values: { source: 0, targets: [{ instanceId: 1 }] } }],
   }]]);
   expect(select("Seren")).toBeChecked();
   expect(select("Archer")).toBeChecked();
-  await user.click(button(/Acting as/));
-  await user.click(button("Archer"));
   expect(document.body).not.toHaveTextContent(/Secret|93|105|26|27/);
   act(() => socket().serverEmit("encounter:operation", { encounterId: 7, operationId: "turn", version: 5,
     createdAt: details.createdAt, appliedEvents: [{ type: "nextTurn", values: {} }] }));
@@ -127,6 +129,7 @@ test("changing recipients preserves the actor, selection and focus without showi
 test("the picker drops stale private suggestions on a sheet signal and disconnect and rejects a revoked watch", async () => {
   const user = await board();
   await user.click(screen.getByRole("heading", { name: "Archer" }));
+  await user.click(button("Effect"));
   await user.click(button("Effects"));
   await screen.findByText("Suggested");
   const fresh = Promise.withResolvers<void>();
@@ -140,11 +143,15 @@ test("the picker drops stale private suggestions on a sheet signal and disconnec
   await screen.findByText("Suggested");
   act(() => socket().serverDisconnect());
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  // The unsent effect is retired with the drop and the player is told, so nothing private is left to come back.
+  expect(await screen.findByText("Connection lost. Your unsent action was canceled.")).toBeVisible();
   socket().autoAck("pc-sheet:watch", () => ({ success: false, unavailable: true, error: "Unavailable" }));
   act(() => socket().serverConnect());
-  await screen.findByText("Library");
+  await waitFor(() => expect(screen.queryByText("Connection lost. Read-only.")).toBeNull());
+  expect(screen.queryByText("Library")).toBeNull();
   expect(screen.queryByText("Suggested")).toBeNull();
   expect(screen.queryByRole("button", { name: "Customize for Seren" })).toBeNull();
+  expect(socket().emitsOf("encounter:request")).toHaveLength(0);
 });
 
 test("a failed personal save preserves the draft until the source loses control", async () => {

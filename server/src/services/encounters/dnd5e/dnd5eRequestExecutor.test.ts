@@ -386,7 +386,9 @@ test("Starting HP is refused for a player, a changed board, a later phase or a b
   await expect(engine.dispatch(encounterRequest([reset, unwrapped]), gm)).rejects.toThrow("Invalid DnD5e event");
   expectNoWrites(engine, before);
 
-  expect((await engine.dispatch(encounterRequest([startCombat]), gm)).appliedEvents).toEqual([startCombat]);
+  // The recorded Start tells replay to put blank scores after every entered one.
+  expect((await engine.dispatch(encounterRequest([startCombat]), gm)).appliedEvents)
+    .toEqual([{ type: "startCombat", values: { blanksLast: true } }]);
   expect(engine.snapshot()).toMatchObject({ phase: "running", entityStates: [{ currentHp: 7 }] });
   await expect(engine.dispatch(encounterRequest([start(5)]), gm)).rejects.toThrow("already started");
   await engine.dispatch(encounterRequest([endCombat]), gm);
@@ -483,7 +485,8 @@ test("Only a GM can change membership, phase, settings, graves, hidden state or 
 
     await expect(engine.dispatch(request, player)).rejects.toThrow(EncounterAuthorizationError);
     expectNoWrites(engine, before);
-    expect((await engine.dispatch(request, gm)).appliedEvents).toEqual([event]);
+    expect((await engine.dispatch(request, gm)).appliedEvents)
+      .toEqual([event.type === "startCombat" ? { type: "startCombat", values: { blanksLast: true } } : event]);
     expect(engine.snapshot()).toMatchObject(expected);
   }
 });
@@ -806,6 +809,17 @@ test("A replacement without a named concentration, as older clients send it, sti
     .rejects.toThrow("Review the current effect");
   expect(draft).toEqual(before);
   expect(await executor.applyRequest(encounterRequest([replace], { baseVersion: draft.version }), player)).toHaveLength(1);
+});
+
+test("A manual reaction mark needs the current board version and leaves the board alone otherwise", async () => {
+  const mark = { type: "setReactionUsed", values: { targetId: 0, used: true } } satisfies DnD5eEncounterEvent;
+  const { draft, executor } = restartedFight();
+  const before = structuredClone(draft);
+  for (const request of [encounterRequest([mark], { baseVersion: draft.version - 1 }), encounterRequest([mark])]) {
+    await expect(executor.applyRequest(request, gm)).rejects.toThrow("mark the reaction again");
+    expect(draft).toEqual(before);
+  }
+  expect(await executor.applyRequest(encounterRequest([mark], { baseVersion: draft.version }), gm)).toHaveLength(1);
 });
 
 test("A GM can replace a combatant's plain conditions during a fight", async () => {

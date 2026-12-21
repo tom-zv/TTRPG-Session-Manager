@@ -1,4 +1,8 @@
-import type { AttributionSummary, CombatantStatsRow, CombatEventRecord } from "shared/DTO/combatStats.js";
+import type {
+  AttributionSummary, CombatantStatsRow, CombatEventCredit, CombatEventGroup, CombatEventRecord, CombatEventSource, CombatSide, CombatSideTotals,
+} from "shared/DTO/combatStats.js";
+import { actorAt, creditAt, type CreditBoard, groupAt, isPooled, uncredited } from "./combat/credit.js";
+import { rosterState } from "./combat/rosterReplay.js";
 import type { DnD5eEncounterState } from "./encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState } from "./entity.js";
 import { isEntityEvent, type DnD5eEncounterEvent, type EntityEvent } from "./events/types.js";
@@ -12,6 +16,8 @@ interface CombatEventContext {
   operationVersion: number;
   recordedBy: EncounterViewer;
   profilesByTemplateId: ReadonlyMap<number, CombatEventProfile>;
+  /** The combatant named as the source, when the event itself withholds credit from it. */
+  actorId?: number;
 }
 
 export type DerivedCombatEvent = Omit<CombatEventRecord, "id" | "isVoided" | "createdAt">;
@@ -87,6 +93,40 @@ function deriveEffects(
   }
 }
 
+/** The credit columns of a record. A correction replaces all of them together. */
+export function sourceFields(credit: CombatEventCredit) {
+  return {
+    sourceKind: credit.kind, sourceInstanceId: credit.instanceId, sourceEntityId: credit.entityId,
+    sourceName: credit.name, sourceRole: credit.role, sourceSide: credit.side, sourceGroup: credit.group,
+  };
+}
+
+export function creditOf(event: ReturnType<typeof sourceFields>): CombatEventCredit {
+  return {
+    kind: event.sourceKind, instanceId: event.sourceInstanceId, entityId: event.sourceEntityId,
+    name: event.sourceName, role: event.sourceRole, side: event.sourceSide, group: event.sourceGroup,
+  };
+}
+
+/** A stale selection, or one the player does not control, loses credit without affecting the
+ * already authorized HP change. */
+function eligibleCredit(board: CreditBoard, source: CombatEventSource | undefined, context: CombatEventContext) {
+  const { recordedBy, profilesByTemplateId } = context;
+  const credit = source && creditAt(board, source, profilesByTemplateId);
+  if (!source || !credit) return uncredited("unknown");
+  if (source.kind === "environment" || source.kind === "unknown") return credit;
+  const ids = source.kind === "combatant" ? [source.instanceId] : credit.group!.memberIds;
+  const candidates = board.members.filter(member => ids.includes(member.instanceId));
+  const controlled = candidates.every(({ templateId }) => {
+    const profile = profilesByTemplateId.get(templateId);
+    return profile && controlsEntity(recordedBy, profile);
+  });
+  // Without a named member any of the group could have acted, so one of them has to be able to.
+  const available = candidates.some(member => recordedBy.isGm
+    ? source.kind === "combatant" || !member.inReserve : isInPlay(member));
+  return controlled && available ? credit : uncredited("unknown");
+}
+
 /** Derive rows for one applied event using the two snapshots around that reducer step. */
 export function deriveCombatEventsFromStep(
   beforeState: DnD5eEncounterState,
@@ -108,19 +148,11 @@ export function deriveCombatEventsFromStep(
   const source = event.type === "damage" || event.type === "heal" || event.type === "setTempHp"
     ? event.values.source
     : undefined;
-  const sourceEntity = source?.kind === "combatant"
-    ? beforeState.entityStates.find(entity => entity.instanceId === source.instanceId)
-    : undefined;
-  const sourceProfile = sourceEntity && context.profilesByTemplateId.get(sourceEntity.templateId);
-  // A stale selection loses credit without affecting the already authorized HP change.
-  const canCredit = sourceEntity && sourceProfile &&
-    (context.recordedBy.isGm || (isInPlay(sourceEntity) && controlsEntity(context.recordedBy, sourceProfile)));
-  const attributedSource = canCredit ? {
-    sourceInstanceId: sourceEntity.instanceId,
-    sourceEntityId: sourceEntity.templateId,
-    sourceName: sourceEntity.displayName ?? sourceProfile.name,
-    sourceRole: sourceProfile.role,
-  } : null;
+  const { entityStates: members, roster } = rosterState(beforeState);
+  const board = { members, groups: roster.groups };
+  const credit = eligibleCredit(board, source, context);
+  const actorId = context.actorId ?? (source?.kind === "combatant" ? source.instanceId : undefined);
+  const actor = actorId === undefined ? null : actorAt(board, actorId, context.profilesByTemplateId);
 
   return effects.map(effect => ({
     encounterId: beforeState.id,
@@ -133,11 +165,11 @@ export function deriveCombatEventsFromStep(
     targetEntityId: before.templateId,
     targetName: before.displayName ?? targetProfile.name,
     targetRole: targetProfile.role,
-    sourceKind: attributedSource ? "combatant" : source?.kind === "environment" ? "environment" : "unknown",
-    sourceInstanceId: attributedSource?.sourceInstanceId ?? null,
-    sourceEntityId: attributedSource?.sourceEntityId ?? null,
-    sourceName: attributedSource?.sourceName ?? null,
-    sourceRole: attributedSource?.sourceRole ?? null,
+    targetSide: actorAt(board, before.instanceId, context.profilesByTemplateId)!.side,
+    targetGroup: groupAt(board, before.instanceId, context.profilesByTemplateId),
+    ...sourceFields(credit),
+    actor,
+    correctedFrom: null,
     rawAmount: 0,
     effectiveAmount: 0,
     tempHpAbsorbed: 0,
@@ -149,128 +181,154 @@ export function deriveCombatEventsFromStep(
   }));
 }
 
-type CombatantIdentity = Pick<CombatantStatsRow, "instanceId" | "entityId" | "name" | "role">;
+type Identity = Pick<CombatantStatsRow, "instanceId" | "entityId" | "name" | "role"> & {
+  side: CombatEventRecord["targetSide"];
+  group: CombatEventGroup | null;
+};
 
-export interface AggregateCombatEventsOptions {
-  /**
-   * Credits only the source and target contributions whose recorded role passes, for one side of a
-   * fight. A character whose role changed between events keeps each contribution on the side it was
-   * recorded on, and participation counts only that side's encounters.
-   */
-  includeRole?: (role: CombatantStatsRow["role"]) => boolean;
-}
+/** A PC without a recorded side fights for the party. For anyone else that stays unknown. */
+const statSide = ({ role, side }: Pick<Identity, "role" | "side">): CombatSide => side ?? (role === "pc" ? "party" : "unknown");
 
-/** Encounter mode expects rows from one encounter. Campaign mode merges copies across encounters. */
+const emptyStats = () => ({
+  damageDealt: 0, overkillDamage: 0, biggestHit: 0, hitsLanded: 0, finishingBlows: 0,
+  damageTaken: 0, tempHpAbsorbed: 0, hitsTaken: 0,
+  healingDone: 0, overhealing: 0, healingReceived: 0, tempHpGranted: 0,
+  revivesGiven: 0, timesDowned: 0, deathSavesPassed: 0, deathSavesFailed: 0, deaths: 0,
+});
+
+/**
+ * Encounter mode expects rows from one encounter and shows a pooled group once, with its members inside.
+ * Campaign mode merges copies of one template across encounters. Without a template a shared name proves
+ * nothing, so each combatant of each encounter stays apart. In both, whoever changed side has a row on each side,
+ * holding what was recorded there.
+ */
 export function aggregateCombatEvents(
   events: readonly CombatEventRecord[],
   mode: "encounter" | "campaign",
-  options: AggregateCombatEventsOptions = {},
 ): CombatantStatsRow[] {
   const rows = new Map<string, CombatantStatsRow>();
+  const membersByKey = new Map<string, CombatantStatsRow>();
   const encountersByKey = new Map<string, Set<number>>();
 
-  function getRow(identity: CombatantIdentity, encounterId: number): CombatantStatsRow | undefined {
-    if (options.includeRole && !options.includeRole(identity.role)) return undefined;
-    const { instanceId, entityId, name } = identity;
-    const key = mode === "encounter" ? `inst:${instanceId}` : entityId === null ? `name:${name}` : `ent:${entityId}`;
-    let row = rows.get(key);
+  function open(index: Map<string, CombatantStatsRow>, id: string, side: CombatSide, identity: Pick<Identity, "instanceId" | "entityId" | "name" | "role">) {
+    const key = `${side}:${id}`;
+    let row = index.get(key);
     if (!row) {
-      row = {
-        ...identity,
-        key,
-        instanceId: mode === "encounter" ? instanceId : null,
-        damageDealt: 0,
-        overkillDamage: 0,
-        biggestHit: 0,
-        hitsLanded: 0,
-        finishingBlows: 0,
-        damageTaken: 0,
-        tempHpAbsorbed: 0,
-        hitsTaken: 0,
-        healingDone: 0,
-        overhealing: 0,
-        healingReceived: 0,
-        tempHpGranted: 0,
-        revivesGiven: 0,
-        timesDowned: 0,
-        deathSavesPassed: 0,
-        deathSavesFailed: 0,
-        deaths: 0,
-      };
-      rows.set(key, row);
-    }
-    if (mode === "campaign") {
-      const encounters = encountersByKey.get(key) ?? new Set<number>();
-      encounters.add(encounterId);
-      encountersByKey.set(key, encounters);
-      row.encountersParticipated = encounters.size;
+      const { instanceId, entityId, name, role } = identity;
+      row = { key, side, instanceId, entityId, name, role, ...emptyStats() };
+      index.set(key, row);
     }
     return row;
   }
 
+  /** Every row this contribution counts on: one, or a pooled group and the member inside it. */
+  function rowsFor(identity: Identity, encounterId: number): CombatantStatsRow[] {
+    const { instanceId, entityId, name, role, group } = identity;
+    const side = statSide(identity);
+    if (mode === "campaign") {
+      const unnamed = group && instanceId === null;
+      const id = entityId !== null ? `ent:${entityId}` : unnamed ? `group:${encounterId}:${group.id}` : `inst:${encounterId}:${instanceId}`;
+      const row = open(rows, id, side, { instanceId: null, entityId, name: (unnamed && group.publicName) || name, role });
+      const encounters = encountersByKey.get(row.key) ?? new Set<number>();
+      encounters.add(encounterId);
+      encountersByKey.set(row.key, encounters);
+      row.encountersParticipated = encounters.size;
+      return [row];
+    }
+    if (!isPooled(group, role)) return [open(rows, `inst:${instanceId}`, side, identity)];
+    const pool = open(rows, `group:${group.id}`, side, { instanceId: null, entityId: group.templateId, name: group.name, role });
+    if (pool.role !== role) pool.role = null;
+    pool.groupId = group.id;
+    pool.members ??= [];
+    const member = open(membersByKey, `group:${group.id}:${instanceId ?? "unknown"}`, side,
+      instanceId === null ? { ...identity, name: "Member unknown" } : identity);
+    if (!pool.members.includes(member)) {
+      // Keep the remainder last.
+      const last = pool.members.at(-1)?.instanceId === null ? pool.members.length - 1 : pool.members.length;
+      pool.members.splice(last, 0, member);
+    }
+    return [pool, member];
+  }
+
   for (const event of events) {
     if (event.isVoided) continue;
-
-    const target = getRow({
-      instanceId: event.targetInstanceId,
-      entityId: event.targetEntityId,
-      name: event.targetName,
-      role: event.targetRole,
+    const targets = rowsFor({
+      instanceId: event.targetInstanceId, entityId: event.targetEntityId, name: event.targetName,
+      role: event.targetRole, side: event.targetSide, group: event.targetGroup,
     }, event.encounterId);
-    const source = event.sourceKind === "combatant" && event.sourceInstanceId !== null &&
-      event.sourceName !== null && event.sourceRole !== null
-      ? getRow({
-        instanceId: event.sourceInstanceId,
-        entityId: event.sourceEntityId,
-        name: event.sourceName,
-        role: event.sourceRole,
-      }, event.encounterId)
-      : undefined;
-
-    switch (event.eventType) {
-      case "damage":
-        if (target) {
-          target.damageTaken += event.effectiveAmount;
-          target.tempHpAbsorbed += event.tempHpAbsorbed;
-          target.hitsTaken++;
-          if (event.causedDown) target.timesDowned++;
-          if (event.causedKill) target.deaths++;
-        }
-        if (source) {
-          source.damageDealt += event.effectiveAmount;
-          source.overkillDamage += event.overkillAmount;
-          source.biggestHit = Math.max(source.biggestHit, event.effectiveAmount);
-          source.hitsLanded++;
-          if (event.causedKill) source.finishingBlows++;
-        }
-        break;
-      case "heal":
-        if (target) target.healingReceived += event.effectiveAmount;
-        if (source) {
-          source.healingDone += event.effectiveAmount;
-          source.overhealing += event.overkillAmount;
-        }
-        break;
-      case "temp_hp":
-        if (source) source.tempHpGranted += event.effectiveAmount;
-        break;
-      case "revived":
-        if (source) source.revivesGiven++;
-        break;
-      case "downed":
-        if (target) target.timesDowned++;
-        break;
-      case "killed":
-        if (target) target.deaths++;
-        break;
-      case "death_save":
-        if (event.deathSaveOutcome === "success" && target) target.deathSavesPassed++;
-        if (event.deathSaveOutcome === "failure" && target) target.deathSavesFailed++;
-        break;
-    }
+    const credited = (event.sourceKind === "combatant" && event.sourceInstanceId !== null) ||
+      (event.sourceKind === "group" && event.sourceGroup !== null);
+    const sources = credited && event.sourceName !== null ? rowsFor({
+      instanceId: event.sourceInstanceId, entityId: event.sourceEntityId, name: event.sourceName,
+      role: event.sourceRole, side: event.sourceSide, group: event.sourceGroup,
+    }, event.encounterId) : [];
+    for (const target of targets) addReceived(target, event);
+    for (const source of sources) addDealt(source, event);
   }
 
   return [...rows.values()];
+}
+
+function addReceived(row: CombatantStatsRow, event: CombatEventRecord) {
+  switch (event.eventType) {
+    case "damage":
+      row.damageTaken += event.effectiveAmount;
+      row.tempHpAbsorbed += event.tempHpAbsorbed;
+      row.hitsTaken++;
+      if (event.causedDown) row.timesDowned++;
+      if (event.causedKill) row.deaths++;
+      break;
+    case "heal":
+      row.healingReceived += event.effectiveAmount;
+      break;
+    case "downed":
+      row.timesDowned++;
+      break;
+    case "killed":
+      row.deaths++;
+      break;
+    case "death_save":
+      if (event.deathSaveOutcome === "success") row.deathSavesPassed++;
+      if (event.deathSaveOutcome === "failure") row.deathSavesFailed++;
+      break;
+  }
+}
+
+function addDealt(row: CombatantStatsRow, event: CombatEventRecord) {
+  switch (event.eventType) {
+    case "damage":
+      row.damageDealt += event.effectiveAmount;
+      row.overkillDamage += event.overkillAmount;
+      row.biggestHit = Math.max(row.biggestHit, event.effectiveAmount);
+      row.hitsLanded++;
+      if (event.causedKill) row.finishingBlows++;
+      break;
+    case "heal":
+      row.healingDone += event.effectiveAmount;
+      row.overhealing += event.overkillAmount;
+      break;
+    case "temp_hp":
+      row.tempHpGranted += event.effectiveAmount;
+      break;
+    case "revived":
+      row.revivesGiven++;
+      break;
+  }
+}
+
+/** Sums top-level rows only, so a pooled group counts once. */
+export function sumBySide(rows: readonly CombatantStatsRow[]): Record<CombatSide, CombatSideTotals> {
+  const zero = (): CombatSideTotals => ({ damageDealt: 0, damageTaken: 0, healingDone: 0, timesDowned: 0, deaths: 0 });
+  const totals = { party: zero(), ally: zero(), neutral: zero(), enemy: zero(), unknown: zero() };
+  for (const { side, damageDealt, damageTaken, healingDone, timesDowned, deaths } of rows) {
+    const total = totals[side];
+    total.damageDealt += damageDealt;
+    total.damageTaken += damageTaken;
+    total.healingDone += healingDone;
+    total.timesDowned += timesDowned;
+    total.deaths += deaths;
+  }
+  return totals;
 }
 
 export function computeAttributionSummary(events: readonly CombatEventRecord[]): AttributionSummary {
@@ -280,7 +338,7 @@ export function computeAttributionSummary(events: readonly CombatEventRecord[]):
   for (const event of events) {
     if (event.isVoided || event.eventType !== "damage") continue;
     totalDamageEvents++;
-    if (event.sourceKind === "combatant") attributedDamageEvents++;
+    if (event.sourceKind === "combatant" || event.sourceKind === "group") attributedDamageEvents++;
     if (event.sourceKind === "environment") environmentDamageEvents++;
   }
   const covered = attributedDamageEvents + environmentDamageEvents;

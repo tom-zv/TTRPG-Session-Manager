@@ -26,6 +26,8 @@ router.get("/prep", requireGm, prepController.getPrep);
 // GET /encounters/:id/details?campaignId= - One encounter of that campaign (GM)
 router.get("/:id/details", requireGm, encounterController.getEncounterDetails);
 
+router.get("/:id/lifecycle", requireGm, encounterController.getLifecycleReview);
+
 // GET /encounters/:id/opening-hp?campaignId= - OpeningHpReview for the encounter's Start (GM).
 // 409 once combat has started.
 router.get("/:id/opening-hp", requireGm, encounterController.getOpeningHp);

@@ -20,6 +20,10 @@ type EntityHpStatsProps = {
   onCurrentHpChange: (value: number) => void;
   tempEditScope?: string;
   onTempHpChange?: (value: number, input: string) => void | Promise<boolean>;
+  /** Opens a player's reviewed editor for the temporary HP balance. */
+  onOpenTemp?: () => void;
+  /** Preparing: the GM sets an NPC's opening temporary HP. Setup records nothing for it. */
+  onPrepTempHpChange?: (value: number) => void;
 };
 
 export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
@@ -32,6 +36,8 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
   onCurrentHpChange,
   tempEditScope,
   onTempHpChange,
+  onOpenTemp,
+  onPrepTempHpChange,
 }) => {
   if (hpDisplay === "hidden") return null;
 
@@ -127,7 +133,17 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
           <span className={styles.statLabel}>Temp</span>
           {editTempHp ? (
             <TempHpField key={tempEditScope} value={entity.tempHp} onChange={editTempHp} />
+          ) : onOpenTemp ? (
+            <button type="button" className={`${styles.statValue} ${styles.inlineNumberDisplay} ${amountStyles.tempButton}`}
+              aria-label={`Temporary HP: ${entity.tempHp}. Edit`} onClick={onOpenTemp}>{entity.tempHp}</button>
           ) : <span className={styles.statValue}>{entity.tempHp}</span>}
+        </div>
+      )}
+
+      {mode === "edit" && canMutate && onPrepTempHpChange && (
+        <div className={`${styles.statItem} ${styles.statItemTempHp}`}>
+          <span className={styles.statLabel}>Temp</span>
+          <TempHpField value={entity.tempHp} onChange={onPrepTempHpChange} />
         </div>
       )}
 

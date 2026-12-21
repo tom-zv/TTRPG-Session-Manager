@@ -1,3 +1,4 @@
+import { reviewed } from "../../fixtures/lifecycle.js";
 import { expect, test } from "vitest";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { LibraryEffect } from "shared/DTO/effects/library.js";
@@ -178,11 +179,12 @@ test("Sheet refresh keeps staged and lasting blindness independent through Start
   await gm.send(effect({ type: "exhaustion", instanceId: 0, level: 6, confirmed: true }));
   expect((await stored()).entityStates[0]).toMatchObject({ exhaustion: 6, inGrave: false });
   await gm.send(effect({ type: "exhaustion", instanceId: 0, level: 3 }));
-  await gm.send([damage(0, 3), { type: "endCombat", values: {} }]);
+  await gm.send(damage(0, 3));
+  await gm.send(await reviewed(gm.state.id, "endCombat"));
   expect((await sheet()).vitals).toMatchObject({ currentHp: 7, exhaustion: 3, conditions: [blind] });
   expect((await stored()).effects).toEqual(running.effects);
   await refuse(gm, flash(0));
-  await gm.send({ type: "resetEncounter", values: {} });
+  await gm.send(await reviewed(gm.state.id, "resetEncounter"));
   const reset = await stored();
   expect(reset.effects).toMatchObject({ applications: [], fallenProne: [], pending: [], manualConcentration: [] });
   expect(reset.entityStates[0]).toMatchObject({ exhaustion: 3, conditions: [{ carry: blind }] });

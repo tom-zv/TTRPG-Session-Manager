@@ -1,0 +1,97 @@
+.choices,
+.buttons,
+.add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  align-items: center;
+}
+
+.choices button {
+  flex: 1 1 5rem;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) 0;
+  font-size: var(--fs-md);
+}
+
+.form :is(input, select) {
+  min-height: var(--control-h);
+  max-width: 100%;
+  padding: 4px 8px;
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.form fieldset {
+  min-width: 0;
+}
+
+.source {
+  position: relative;
+}
+
+.link {
+  min-height: var(--control-h-lg);
+  min-width: 2.75rem;
+  padding: 0;
+  color: var(--accent-text);
+  text-decoration: underline;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  margin-top: 2px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.options button {
+  min-height: var(--control-h-lg);
+  padding: 4px 8px;
+  color: var(--text-primary);
+  text-align: start;
+  background: none;
+  border: 0;
+}
+
+.options button[aria-selected="true"] {
+  background: var(--selected-bg);
+}
+
+.hint,
+.result {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.amount {
+  display: flex;
+  gap: var(--spacing-xs);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.notice {
+  margin: 0;
+  padding: var(--spacing-xs) var(--spacing-xs);
+  font-size: var(--fs-sm);
+  background: var(--bg-secondary);
+  border-block: 1px solid var(--border-color);
+}
+
+.notice:empty {
+  display: none;
+}

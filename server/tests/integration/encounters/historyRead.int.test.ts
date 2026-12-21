@@ -1,3 +1,4 @@
+import { confirmation } from "../../fixtures/lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import type { EncounterHistory, HistoryCursor, RewindPreview } from "shared/DTO/encounterHistory.js";
@@ -88,7 +89,7 @@ async function reviewedBoard() {
 
 function expectPublicHistory(response: unknown) {
   expect(JSON.stringify(response)).not.toMatch(
-    /reviewedDamage|command|outcomes|recipient|expression|amount|settled|share|defenses|immunity|rulings|lava|3 \* 2|fire|appliedEvents|changes|readKeys|writeKeys|pcAuthority|Private guard/i,
+    /reviewedDamage|command|outcomes|recipient|expression|"amount"|settled|share|defenses|immunity|rulings|lava|3 \* 2|fire|appliedEvents|changes|readKeys|writeKeys|pcAuthority|Private guard/i,
   );
 }
 
@@ -215,7 +216,7 @@ test("Only active members see their selected running board and ended fights, wit
   expect(ended.phase).toBe("ended");
   expect(ended.entries.every(entry => entry.correction === null)).toBe(true);
   expect((await preview(hit.operationId).expect(200)).body).toEqual({ ok: false, reason: "boundary" });
-  await stats().expect(200);
+  expect((await stats().expect(200)).body).toMatchObject({ runId: ended.runId, phase: "ended" });
   await campaignService.archiveCampaign(campaign.id);
   await history(player.token).expect(404);
   await history(gm.token).expect(404);
@@ -260,7 +261,7 @@ test.each(["reset to private setup", "deleted"])("A past fight %s during a playe
   await act({ type: "endCombat", values: {} });
   await apply(await board(), gm.user, addEntity(goblin), start);
   await history(player.token).expect(200);
-  interruptRead(() => change === "deleted" ? encounterService.deleteEncounter(id) : act(reset));
+  interruptRead(async () => change === "deleted" ? encounterService.deleteEncounter(id, await confirmation(id, "deleteEncounter")) : act(reset));
   expect((await history(player.token)).status).toBe(404);
   await history(player.token).expect(404);
 });

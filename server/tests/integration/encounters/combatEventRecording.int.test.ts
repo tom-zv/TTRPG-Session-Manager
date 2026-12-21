@@ -1,3 +1,4 @@
+import { reviewed } from "../../fixtures/lifecycle.js";
 import { afterEach, expect, test, vi } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -19,7 +20,6 @@ import { emitWithAck, startSocketServer } from "../../support/socket.js";
 afterEach(() => vi.restoreAllMocks());
 
 const start = { type: "startCombat", values: {} } satisfies DnD5eEncounterEvent;
-const reset = { type: "resetEncounter", values: {} } satisfies DnD5eEncounterEvent;
 
 async function setup() {
   const gm = await createGm();
@@ -74,19 +74,19 @@ test("Socket batches record ordered running steps and attribute an actor added i
     { type: "restoreFromGrave", values: { targetId: 0, hp: 3 } },
     setCurrentHp(5),
     { type: "heal", values: { targetId: 0, amount: 9 } },
-    { type: "endCombat", values: {} },
   ];
   const before = [await stored(), await logs(), await history()];
-  expect(await send(request([...steps, damage(0, 1)])))
-    .toMatchObject({ success: false, error: expect.stringMatching(/Combat has ended/) });
+  expect(await send(request([...steps, await reviewed(encounterId, "endCombat"), damage(0, 1)])))
+    .toMatchObject({ success: false, error: expect.stringMatching(/separately/) });
   expect([await stored(), await logs(), await history()]).toEqual(before);
   const batch = request(steps);
   expect(await send(batch)).toEqual({ success: true });
   expect(await send(batch)).toEqual({ success: true });
+  expect(await send(request([await reviewed(encounterId, "endCombat")]))).toEqual({ success: true });
   const snapshot = await stored();
-  expect(snapshot).toMatchObject({ phase: "ended", version: 3, entityStates: [{ currentHp: 9 }, { currentHp: 10 }, { currentHp: 10 }] });
+  expect(snapshot).toMatchObject({ phase: "ended", version: 4, entityStates: [{ currentHp: 9 }, { currentHp: 10 }, { currentHp: 10 }] });
   const common = {
-    encounter_id: encounterId, campaign_id: campaign.id, operation_version: snapshot!.version, round_num: 1,
+    encounter_id: encounterId, campaign_id: campaign.id, operation_version: 3, round_num: 1,
     target_instance_id: 0, target_entity_id: goblin.values.templateId, target_name: "Goblin", target_role: "creature",
     recorded_by_user_id: gm.user.id,
   };
@@ -101,8 +101,8 @@ test("Socket batches record ordered running steps and attribute an actor added i
     { ...common, event_type: "heal", source_kind: "unknown", raw_amount: 9, effective_amount: 4, overkill_amount: 5 },
   ]);
 
-  expect(await send(request([reset]))).toEqual({ success: true });
-  expect(await stored()).toMatchObject({ phase: "setup", version: 4 });
+  expect(await send(request([await reviewed(encounterId, "resetEncounter")]))).toEqual({ success: true });
+  expect(await stored()).toMatchObject({ phase: "setup", version: 5 });
   expect(await logs()).toEqual([]);
 });
 
@@ -139,7 +139,7 @@ test("A failed socket write rolls back the log and snapshot for both recording a
   expect(afterHit).toMatchObject({ version: 2, entityStates: [{ currentHp: 8 }] });
   expect(afterHitLog).toMatchObject([{ source_kind: "unknown", effective_amount: 2 }]);
 
-  const resetRequest = request([reset]);
+  const resetRequest = request([await reviewed(encounterId, "resetEncounter")]);
   vi.spyOn(currentEncounterModel, "clearIfCurrent").mockRejectedValueOnce(new Error("Selection write failed"));
   expect(await send(resetRequest)).toEqual({ success: false, error: "Selection write failed" });
   expect(await stored()).toEqual(afterHit);

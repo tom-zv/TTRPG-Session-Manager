@@ -21,9 +21,10 @@ const counter = (value: unknown): value is number => id(value) && value <= 3;
 function validSource({ source }: Record<string, unknown>): boolean {
   if (source === undefined) return true;
   if (!source || typeof source !== "object" || Array.isArray(source) || !Object.hasOwn(source, "kind")) return false;
-  const { kind, instanceId } = source as Record<string, unknown>;
+  const { kind, instanceId, groupId } = source as Record<string, unknown>;
   const fieldCount = Object.keys(source).length;
   if (kind === "combatant") return fieldCount === 2 && Object.hasOwn(source, "instanceId") && id(instanceId);
+  if (kind === "group") return fieldCount === 2 && rosterId(groupId);
   return fieldCount === 1 && (kind === "environment" || kind === "unknown");
 }
 
@@ -71,7 +72,7 @@ export function isOrdinaryRosterCommand(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const command = value as Record<string, unknown>;
   const { templateId, instanceId, hidden, inReserve, initiative, displayName, affiliation, privateLabel,
-    memberIds, groupId, name, rollerId, timing } = command;
+    memberIds, groupId, name, rollerId, timing, credit } = command;
   const keys = Object.keys(command);
   const only = (...allowed: string[]) => keys.every(key => key === "type" || allowed.includes(key));
   switch (command.type) {
@@ -91,8 +92,9 @@ export function isOrdinaryRosterCommand(value: unknown): boolean {
     case "join":
       return only("memberIds", "groupId") && rosterIds(memberIds) && rosterId(groupId);
     case "editGroup":
-      return only("groupId", "name", "rollerId", "memberIds") && rosterId(groupId) &&
-        (name !== undefined || rollerId !== undefined || memberIds !== undefined) &&
+      return only("groupId", "name", "rollerId", "memberIds", "credit") && rosterId(groupId) &&
+        [name, rollerId, memberIds, credit].some(field => field !== undefined) &&
+        (credit == null || credit === "pooled" || credit === "individual") &&
         (name === undefined || rosterLabel(name)) && (rollerId === undefined || rosterId(rollerId)) &&
         (memberIds === undefined || rosterIds(memberIds));
     case "split": case "park":
@@ -271,10 +273,12 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       return Object.keys(e).length === 2 && (Object.keys(values).length === 0 ||
         (Object.keys(values).length === 1 && validOpeningHp(values.openingHp)));
     case "endCombat":
-    case "resetEncounter": return true;
+    case "resetEncounter": return Object.keys(e).length === 2 && (Object.keys(values).length === 0 ||
+      (Object.keys(values).length === 1 && typeof values.review === "string" && /^[a-f0-9]{64}$/.test(values.review)));
     case "moveToGrave": return id(values.targetId);
     case "restoreFromGrave": return id(values.targetId) && hpAmount(values.hp);
     case "setDeathSaves": return id(values.targetId) && counter(values.successes) && counter(values.failures);
+    case "setReactionUsed": return Object.keys(values).length === 2 && id(values.targetId) && typeof values.used === "boolean";
     case "updateEncounterSettings":
       try { validateEncounterSettingsPatch(values.patch); return true; }
       catch { return false; }

@@ -1,10 +1,15 @@
-import { useContext, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import { useReviewedHit } from "./useReviewedHit.js";
+import type { DamageEdits } from "./damageDraft.js";
+import { DamageFields } from "./DamageFields.js";
+import { useState, useContext, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { AmountField } from "./AmountField.js";
 import { parseAmount } from "./amount.js";
 import { NO_ANSWER_NOTICE } from "../../../hooks/useGenericLiveEncounter.js";
+import { DraftRecovery, NOT_SENT_NOTICE } from "./DraftRecovery.js";
 import { EffectBoard } from "./Effects/useEffectPicker.js";
 import { StatusPicker } from "./Effects/StatusPicker.js";
 import styles from "./TargetBar.module.css";
@@ -32,7 +37,7 @@ function Shortcuts({ targets }: { targets: CombatTargets }) {
     { name: "Party + allies", members: members.filter(m => m.affiliation === "party" || m.affiliation === "ally") },
     { name: "Enemies", members: members.filter(m => m.affiliation === "enemy") },
     { name: "Same creature", members: members.filter(m => m.templateId === anchor?.templateId) },
-    { name: "All eligible", members },
+
   ];
   return (
     <select aria-label="Selection shortcuts" value="" disabled={targets.draft?.pending}
@@ -56,10 +61,53 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
   const { selected, draft } = targets;
   const board = useContext(EffectBoard);
   const gm = board?.viewer.isGm ?? true;
-  if (!selected.length && !draft) return null;
+  const panel = targets.gm?.sidePanelElement;
+  const editor = useRef<HTMLDivElement>(null);
+  const { nomination, held } = targets;
+  const effect = draft?.action === "effect" ? board?.editor : undefined;
+  const dismiss = () => targets.dismiss(effect);
+  useLayoutEffect(() => {
+    if (!targets.gm || !running) return;
+    function capture(event: MouseEvent) {
+      if (!(event.target instanceof Element)) return;
+      if (!panel?.closest("[data-gm-board]")?.contains(event.target)) return;
+      const row = event.target.closest<HTMLElement>("[data-roster-member]");
+      if (!draft && event.altKey && row) {
+        event.preventDefault();
+        event.stopPropagation();
+        targets.nominate(Number(row.dataset.rosterMember));
+      } else if (draft?.source && !editor.current?.contains(event.target) &&
+        !event.target.closest('[data-roster-member], [data-turn-group], [data-encounter-lifecycle], [role="dialog"], dialog')) {
+        event.preventDefault();
+        event.stopPropagation();
+        dismiss();
+      }
+    }
+    document.addEventListener("click", capture, true);
+    return () => document.removeEventListener("click", capture, true);
+  });
+  const form = board && draft?.action === "effect" ? <StatusPicker key={targets.scope} board={board} targets={targets} />
+    : draft && draft.action !== "effect" && draft.action !== "setCurrentHp" && gm ? <TargetEditor targets={targets} action={draft.action} /> : null;
+  const overlay = <div className={styles.overlay} ref={editor} onKeyDown={event => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      if (!event.repeat) dismiss();
+    }
+  }}>
+    {form}
+    {draft?.blocked && <p role="alert">Finish or cancel this action before setting another aside.</p>}
+    {held ? <span>On hold · {held.action} · {held.ids.length} targets</span>
+      : <button type="button" disabled={draft?.pending} onClick={() => targets.dismiss(effect, true)}>Set aside</button>}
+  </div>;
   return (
     <>
-      <div className={styles.bar} hidden={!!draft} role="group" aria-label="Board selection" onKeyDown={preventRepeatedEnter}>
+      {nomination && <button type="button" onClick={() => targets.nominate(undefined)}>Next source · {nomination.label} ×</button>}
+      {held && !draft && <button type="button" onClick={() => {
+        if (held.effect) board?.setEditor(held.effect);
+        targets.resume();
+      }}>Resume {held.action} · {held.ids.length} targets</button>}
+      {!selected.length && !draft && gm && running && <div className={styles.hint}>Ctrl / ⌘ or Space to select · Shift for range · Alt-click next source · D Damage · H Heal · E Effect</div>}
+      {selected.length > 0 && <div className={styles.bar} hidden={!!draft} role="group" aria-label="Board selection" onKeyDown={preventRepeatedEnter}>
         <strong>{selected.length} selected</strong>
         <Shortcuts targets={targets} />
         {gm && running && (["damage", "heal", "setTempHp"] as const).map(action =>
@@ -73,16 +121,15 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
           {(["group", "split", "hide", "reveal"] as const).map(action =>
             <option value={action} key={action}>{titles[action]}</option>)}
         </select>}
-        <button type="button" onClick={targets.cancel}>Clear</button>
-      </div>
-      {board && draft?.action === "effect" && <StatusPicker key={targets.scope} board={board} targets={targets} />}
-      {draft && draft.action !== "effect" && <TargetEditor targets={targets} action={draft.action} />}
+        <button type="button" title="Clear selection (Esc)" onClick={targets.cancel}>Clear</button>
+      </div>}
+      {panel && draft?.source ? createPortal(overlay, panel) : form}
     </>
   );
 }
 
 function TargetEditor({ targets, action }: { targets: CombatTargets; action: keyof typeof titles }) {
-  const { ids, missing, draft, members, actions, actionSource, guardedDamageTargetId } = targets;
+  const { ids, missing, draft, members, actions, actionSource } = targets;
   const field = useRef<HTMLInputElement>(null);
   const apply = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -91,6 +138,10 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
     field.current?.select();
   }, []);
 
+  const { gm, sourceOption } = targets;
+  const [search, setSearch] = useState<string>();
+  const { preview, hit, changed, facts } = useReviewedHit(targets);
+  const [before, setBefore] = useState<DamageEdits>();
   if (!draft || !actions) return null;
   const { input, roller } = draft;
   const hp = action === "damage" || action === "heal" || action === "setTempHp";
@@ -101,7 +152,9 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
   const limit = action === "hide" || action === "reveal" ? 100 : 500;
   const recipients = members.filter(member => ids.includes(member.instanceId));
   const rollerId = roller !== undefined && ids.includes(roller) ? roller : ids[0];
-  const invalid = review || invalidAmount || !ids.length || ids.length > limit || draft.pending
+  const invalid = !!before || changed.length > 0 || (action === "damage" && !hit?.request)
+    || (hp && !!gm && (!sourceOption || gm.advancing || search !== undefined))
+    || review || invalidAmount || !ids.length || ids.length > limit || draft.pending
     || (action === "group" && (!input.trim() || ids.length < 2));
 
   return (
@@ -111,7 +164,7 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
       const amount = parsed ?? 0;
       void targets.submit((memberIds, expectedVersion) => {
         switch (action) {
-          case "damage": return actions.hp.applyBatch(memberIds, { type: action, actionSource, amount, guardedDamageTargetId });
+          case "damage": return hit?.request ? actions.hp.reviewDamage(hit.request, targets.version) : Promise.resolve(false);
           case "heal": return actions.hp.applyBatch(memberIds, { type: action, actionSource, amount });
           case "setTempHp": return actions.hp.applyBatch(memberIds, { type: action, actionSource, tempHp: amount, expectedVersion });
           case "group": return actions.applyRosterBatch(expectedVersion, [{ type: action, memberIds, name: input.trim(), rollerId }]);
@@ -123,9 +176,42 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
       });
     }}>
       <strong aria-live="polite">{titles[action]} · {ids.length} targets</strong>
-      {hp && <AmountField aria-label="Target amount" ref={field} amount={parsed}
-        placeholder="Amount" value={input} onChange={event => targets.edit({ input: event.target.value })}
+      {hp && gm && !before && <>
+        <button type="button" disabled={draft.pending} onClick={() => setSearch("")}>Source · {sourceOption?.label ?? "Unavailable"}</button>
+        {!sourceOption && <span role="alert">Source unavailable. Choose another source.</span>}
+        {actionSource.kind === "unknown" && <span>Choose an attacker or leave unattributed.</span>}
+        {draft.turn !== undefined && draft.turn !== targets.turn && <span>Turn changed · {gm.turnName}. Keeping {sourceOption?.label}.</span>}
+        {search !== undefined && <div className={styles.lookup} onKeyDown={event => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            setSearch(undefined);
+            field.current?.focus();
+          }
+        }}>
+          <input aria-label="Search sources" placeholder="Find source…" autoFocus value={search} onChange={event => setSearch(event.target.value)} />
+          {gm.options.filter(option => option.label.toLowerCase().includes(search.toLowerCase())).map(option =>
+            <button type="button" key={option.key} onClick={() => {
+              targets.edit({ source: option.source, guard: undefined, damage: { ...draft.damage, answers: {} } });
+              setSearch(undefined);
+              field.current?.focus();
+            }}>{option.label}</button>)}
+        </div>}
+      </>}
+      {hp && !before && <AmountField aria-label="Target amount" ref={field} amount={parsed}
+        placeholder="Amount" value={input} onChange={event => targets.edit({ input: event.target.value, damage: { ...draft.damage, answers: {} } })}
         disabled={draft.pending} />}
+      {!!changed.length && <div role="alert">
+        Defenses changed · {recipients.filter(m => changed.includes(m.instanceId)).map(label).join(", ")}
+        <button type="button" onClick={() => targets.rememberFacts(facts)}>Use updated defenses</button>
+      </div>}
+      {hit && <DamageFields targets={targets} hit={hit} before={before} setBefore={setBefore} />}
+      {action === "damage" && sourceOption && !hit && !review && !!ids.length && <span role="status">
+        {(gm?.runId === undefined || preview.status === "failed" && preview.reason === "run") &&
+          <button type="button" onClick={gm?.retryRun}>Refresh combat</button>}
+        {preview.status === "failed" ? preview.error.message : "Checking defenses…"}
+        {(preview.status === "ready" || preview.status === "failed" && !["access", "session", "run"].includes(preview.reason)) &&
+          <button type="button" onClick={preview.refresh}>Refresh defenses</button>}
+      </span>}
       {action === "group" && <>
         <input aria-label="Group name" ref={field} placeholder="Group name" value={input} maxLength={PC_LIMITS.label}
           onChange={event => targets.edit({ input: event.target.value })} disabled={draft.pending} />
@@ -134,29 +220,34 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
           {recipients.map(member => <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
         </select>
       </>}
-      <Shortcuts targets={targets} />
-      <select aria-label="Add recipient" value="" disabled={draft.pending}
-        onChange={event => targets.toggle(Number(event.target.value))}>
-        <option value="" disabled>Add target…</option>
-        {members.filter(m => !ids.includes(m.instanceId)).map(member =>
-          <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
-      </select>
-      <button type="submit" ref={apply} disabled={invalid} className={styles.apply}>Apply</button>
-      <button type="button" disabled={draft.pending} onClick={targets.cancel}>Cancel</button>
-      {ids.length > limit && <span role="alert">Choose at most {limit} targets.</span>}
-      {action === "group" && ids.length < 2 && <span role="alert">Choose at least two members.</span>}
-      {review && !draft.pending && <>
-        <span role="alert">{missing.length ? `No longer eligible: ${missing.map(id => "#" + id).join(", ")}.`
-          : stale ? "Board changed. Review targets before applying."
-          : draft.unconfirmed ? NO_ANSWER_NOTICE : "Action failed. Review before retrying."}</span>
-        <button type="button" onClick={targets.review}>{missing.length ? "Remove unavailable" : "Use current board"}</button>
+      {(!before || !hit) && <>
+        <Shortcuts targets={targets} />
+        <select aria-label="Add recipient" value="" disabled={draft.pending}
+          onChange={event => targets.toggle(Number(event.target.value))}>
+          <option value="" disabled>Add target…</option>
+          {members.filter(m => !ids.includes(m.instanceId)).map(member =>
+            <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
+        </select>
+        <button type="submit" ref={apply} disabled={invalid} className={styles.apply}>
+          {draft.turn !== undefined && draft.turn !== targets.turn && sourceOption && hp ? `Apply as ${sourceOption.label}` : "Apply"}
+        </button>
+        <button type="button" disabled={draft.pending} onClick={targets.cancel}>Cancel</button>
+        {ids.length > limit && <span role="alert">Choose at most {limit} targets.</span>}
+        {action === "group" && ids.length < 2 && <span role="alert">Choose at least two members.</span>}
+        {review && !draft.pending && <>
+          <span role="alert">{draft.unconfirmed ? NO_ANSWER_NOTICE : draft.unsent ? NOT_SENT_NOTICE : missing.length ? `No longer eligible: ${missing.map(id => "#" + id).join(", ")}.`
+            : stale ? "Board changed. Review targets before applying."
+            : "Action failed. Review before retrying."}</span>
+          {draft.unconfirmed ? <DraftRecovery targets={targets} />
+            : <button type="button" onClick={targets.review}>{missing.length ? "Remove unavailable" : "Use current board"}</button>}
+        </>}
+        <div className={styles.recipients}>
+          {recipients.map(member => <button key={member.instanceId} type="button" disabled={draft.pending}
+            aria-label={`Remove ${label(member)} from targets`} onClick={() => targets.toggle(member.instanceId)}>
+            {label(member)}{action === "setTempHp" && ` (+${member.tempHp})`} ×
+          </button>)}
+        </div>
       </>}
-      <div className={styles.recipients}>
-        {recipients.map(member => <button key={member.instanceId} type="button" disabled={draft.pending}
-          aria-label={`Remove ${label(member)} from targets`} onClick={() => targets.toggle(member.instanceId)}>
-          {label(member)}{action === "setTempHp" && ` (+${member.tempHp})`} ×
-        </button>)}
-      </div>
     </form>
   );
 }

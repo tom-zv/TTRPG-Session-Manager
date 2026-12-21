@@ -1,3 +1,4 @@
+import { reviewed } from "../../fixtures/lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import type { Socket } from "socket.io-client";
@@ -73,7 +74,7 @@ test("an archived campaign is gone for its players on their next request or join
   const prepSocket = await server.connect("/encounter", gm.token);
   const annSocket = await server.connect("/encounter", ann.token);
   await prepareAndStart(gmSocket, ended, kraken);
-  expect(await send(gmSocket, ended, { type: "endCombat", values: {} })).toEqual({ success: true });
+  expect(await send(gmSocket, ended, await reviewed(ended, "endCombat"))).toEqual({ success: true });
   await prepareAndStart(gmSocket, current, kraken);
   await prepareAndStart(brineGm, inBrine, eel);
   // A GM board opened before the archive.

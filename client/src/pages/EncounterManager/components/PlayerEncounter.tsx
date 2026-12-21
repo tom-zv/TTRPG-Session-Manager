@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
-import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
+import type { CampaignDTO, PastEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { encounterPaths, parseEncounterPath } from "src/app/campaignSelection.js";
 import { CampaignChooser, CampaignUnavailable } from "src/components/CampaignChooser/CampaignChooser.js";
-import { useCurrentEncounter, useEncounterHistory } from "src/api/query/useCampaignQueries.js";
+import { isFreshRead, useCurrentEncounter, useEncounterHistory } from "src/api/query/useCampaignQueries.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { LiveEncounter } from "./dnd5e/LiveEncounter/LiveEncounterView.js";
 import { QUICK_SHEET_PARAM } from "./dnd5e/LiveEncounter/QuickSheet/useQuickSheetRoute.js";
@@ -33,18 +33,22 @@ export const PlayerEncounter: React.FC = () => {
   return <CampaignBoard key={selected.id} campaign={selected} pastEncounterId={route?.encounterId ?? null} active={route !== null} />;
 };
 
+const pastPath = (campaignId: number, fight: Pick<PastEncounterDTO, "id" | "runId">) =>
+  encounterPaths.encounter(campaignId, fight.id) + "?run=" + encodeURIComponent(fight.runId ?? "");
+
 const CampaignBoard: React.FC<{ campaign: CampaignDTO; pastEncounterId: number | null; active: boolean }> = ({
   campaign, pastEncounterId, active,
 }) => {
   const [statsOpen, setStatsOpen] = useState(false);
-  if (!active && statsOpen) setStatsOpen(false);
+  const location = useLocation();
+  if ((!active || !new URLSearchParams(location.search).has("past")) && statsOpen) setStatsOpen(false);
 
   return (
     <div className={styles.campaignBoard}>
       <PastFightsMenu campaign={campaign} viewingId={pastEncounterId} onOpenStats={() => setStatsOpen(true)} />
       {pastEncounterId === null
         ? <CurrentBoard campaign={campaign} />
-        : <PastBoard key={pastEncounterId} campaign={campaign} encounterId={pastEncounterId} />}
+        : <PastBoard key={pastEncounterId + ":" + new URLSearchParams(location.search).get("run")} campaign={campaign} encounterId={pastEncounterId} />}
       {active && statsOpen && (
         <Dialog isOpen title={`Campaign Statistics · ${campaign.name}`} onClose={() => setStatsOpen(false)} className={styles.statsDialog}>
           <CampaignStatsView campaignId={campaign.id} isGm={false} />
@@ -81,7 +85,7 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
     if (!active || active === document.body) waitingHeadingRef.current?.focus();
   }, [campaign.id, current.data, location.hash, location.pathname, location.search, location.state, navigate]);
 
-  if (current.isError && current.data === undefined) {
+  if (current.isError && (current.data === undefined || !current.isFetchedAfterMount)) {
     return (
       <section className="page-container" role="alert">
         <p>Could not load {campaign.name}&apos;s encounter: {current.error.message}</p>
@@ -89,7 +93,7 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
       </section>
     );
   }
-  if (current.data === undefined) return <div className="page-container">Loading {campaign.name}…</div>;
+  if (!current.isFetchedAfterMount || current.data === undefined) return <div className="page-container">Loading {campaign.name}…</div>;
   if (current.data === null) {
     return (
       <section className="page-container" aria-labelledby="player-encounter-heading">
@@ -100,6 +104,9 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   }
 
   const encounter = current.data;
+  // A refused recap identifies only the board to withhold. Selection still comes from the campaign.
+  if (new URLSearchParams(location.search).get("removed") === String(encounter.id)) return null;
+
   // Keyed by encounter: a new start replaces the session, so packets of the old board are dropped.
   return (
     <LiveEncounter
@@ -108,6 +115,7 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
       campaignId={campaign.id}
       encounterId={encounter.id}
       isGm={false}
+      selection={{ status: "selected", encounter, phase: null }}
       playerBoard={{ details: encounter }}
     />
   );
@@ -116,9 +124,11 @@ const CurrentBoard: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
 /** One past fight, read-only. Anything that is not (or no longer) in the campaign's history is refused. */
 const PastBoard: React.FC<{ campaign: CampaignDTO; encounterId: number }> = ({ campaign, encounterId }) => {
   const history = useEncounterHistory(campaign.id);
+  const location = useLocation();
+  const requested = new URLSearchParams(location.search).get("run");
   const encounter = history.data?.find((candidate) => candidate.id === encounterId);
 
-  if (history.isError && history.data === undefined) {
+  if (history.isError) {
     return (
       <section className="page-container" role="alert">
         <p>Could not load {campaign.name}&apos;s past fights: {history.error.message}</p>
@@ -126,13 +136,12 @@ const PastBoard: React.FC<{ campaign: CampaignDTO; encounterId: number }> = ({ c
       </section>
     );
   }
-  if (history.data === undefined) return <div className="page-container">Loading {campaign.name}…</div>;
-  if (!encounter) {
-    return (
-      <section className="page-container" role="status">
-        <p>This encounter is not one of {campaign.name}&apos;s past fights.</p>
-      </section>
-    );
+  if (!history.isFetchedAfterMount || !history.data) return <p role="status">Checking past fight…</p>;
+  if (!encounter || encounter.campaignId !== campaign.id || encounter.runId === undefined || (requested !== null && requested !== (encounter.runId ?? ""))) {
+    return <Navigate replace to={encounterPaths.campaign(campaign.id) + `?past=1&removed=${encounterId}`} />;
+  }
+  if (requested === null) {
+    return <Navigate replace to={pastPath(campaign.id, encounter)} />;
   }
   return (
     <LiveEncounter
@@ -140,7 +149,7 @@ const PastBoard: React.FC<{ campaign: CampaignDTO; encounterId: number }> = ({ c
       campaignId={campaign.id}
       encounterId={encounter.id}
       isGm={false}
-      playerBoard={{ details: encounter, history: true }}
+      playerBoard={{ details: encounter, history: true, runId: encounter.runId }}
     />
   );
 };
@@ -154,47 +163,68 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
   campaign, viewingId, onOpenStats,
 }) => {
   const history = useEncounterHistory(campaign.id);
-  const [open, setOpen] = useState(false);
+  const current = useCurrentEncounter(campaign.id);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const params = new URLSearchParams(location.search);
+  const open = params.has("past");
+  const replacement = current.data && params.get("removed") === String(current.data.id);
+  const [search, setSearch] = useState("");
+  const place = useRef({ id: 0, top: 0 });
+  const list = useRef<HTMLDivElement>(null);
   const listId = `past-fights-${campaign.id}`;
+  const rows = history.data?.filter(row => row.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const ready = isFreshRead(history) && history.isFetchedAfterMount;
+  const latest = ready && isFreshRead(current) && history.data?.[0]?.endedAt ? history.data[0] : undefined;
+  const toggle = () => {
+    if (open) {
+      params.delete("past");
+      // Closing the picker is not consent to enter a replacement.
+      if (isFreshRead(current) && !replacement) params.delete("removed");
+    } else {
+      params.set("past", "1");
+      void history.refetch();
+    }
+    navigate({ ...location, search: params.toString() }, { state: location.state, replace: open });
+  };
+  useLayoutEffect(() => {
+    if (!open || !ready || !list.current || list.current.contains(document.activeElement)) return;
+    const target = list.current.querySelector<HTMLElement>(`[data-fight="${place.current.id}"]`);
+    (target ?? list.current.querySelector("input"))?.focus({ preventScroll: true });
+    list.current.scrollTop = target ? place.current.top : 0;
+  }, [open, ready]);
 
   return (
     <nav className={styles.pastFights} aria-label={`${campaign.name} encounters`}>
-      {viewingId !== null && (
+      {viewingId !== null || replacement ? (
         <Link to={encounterPaths.campaign(campaign.id)} className={styles.backLink}>
-          ← Current<span className={styles.longLabel}> encounter</span>
+          ← {current.data ? "Current encounter" : "Back to Encounter"}
         </Link>
+      ) : current.data === null && latest && !open && (
+        <Link className={styles.backLink} to={pastPath(campaign.id, latest)}>Latest · {latest.name}</Link>
       )}
-      <button type="button" className={`btn btn-secondary btn-sm ${styles.toggle}`} onClick={onOpenStats}>
-        Campaign Stats
-      </button>
-      <button
-        type="button"
-        className={`btn btn-secondary btn-sm ${styles.toggle}`}
-        aria-expanded={open}
-        aria-controls={listId}
-        onClick={() => {
-          if (!open) void history.refetch();
-          setOpen(!open);
-        }}
-      >
-        Past fights
-      </button>
+      <button type="button" className={`btn btn-secondary btn-sm ${styles.toggle}`} aria-expanded={open}
+        aria-controls={listId} onClick={toggle}>Past fights</button>
       {open && (
-        <div id={listId} className={styles.list}>
-          {history.data === undefined ? (
-            <p>{history.isError ? `Could not load past fights: ${history.error.message}` : "Loading…"}</p>
-          ) : history.data.length === 0 ? (
+        <div id={listId} className={styles.list} ref={list}>
+          {params.has("removed") && <p role="status">This encounter is not one of {campaign.name}&apos;s past fights.</p>}
+          <button type="button" className="btn btn-secondary" onClick={onOpenStats}>Campaign Stats</button>
+          <input type="search" aria-label="Search past fights" placeholder="Search past fights" value={search}
+            onChange={event => setSearch(event.target.value)} />
+          {history.isError ? <div role="alert">Could not load past fights.
+            <button type="button" onClick={() => void history.refetch()}>Retry</button>
+          </div> : !ready ? <p role="status">Loading…</p> : !history.data?.length ? (
             <p>No fight in {campaign.name} has ended yet.</p>
-          ) : (
+          ) : !rows?.length ? <p>No matching fights.</p> : (
             <ul>
-              {history.data.map((encounter) => (
+              {rows.map(encounter => (
                 <li key={encounter.id}>
-                  <Link
-                    to={encounterPaths.encounter(campaign.id, encounter.id)}
+                  <Link data-fight={encounter.id} to={pastPath(campaign.id, encounter)}
                     aria-current={encounter.id === viewingId ? "page" : undefined}
-                    onClick={() => setOpen(false)}
-                  >
+                    onClick={() => { place.current = { id: encounter.id, top: list.current?.scrollTop ?? 0 }; }}>
                     {encounter.name}
+                    <small>#{encounter.id} {encounter.endedAt && <time dateTime={encounter.endedAt}>{new Date(encounter.endedAt).toLocaleDateString()}</time>}
+                      {isFreshRead(current) && current.data?.id === encounter.id && " · Current"}</small>
                   </Link>
                 </li>
               ))}

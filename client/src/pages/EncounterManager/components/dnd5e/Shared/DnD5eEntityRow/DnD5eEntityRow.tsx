@@ -11,6 +11,7 @@ import { EntityRowLiveActions } from "./EntityRowLiveActions.js";
 import { EntityRowSecondaryActions } from "./EntityRowSecondaryActions.js";
 import { DeathSaveTracker } from "./DeathSaveTracker.js";
 import { EntityVitalBadge } from "./EntityVitalBadge.js";
+import { ReactionMark } from "./ReactionMark.js";
 import { InlineConfirm } from "./InlineConfirm.js";
 import { RowSelectionMarker } from "./RowSelectionMarker.js";
 import { getVitalStatus, isAwaitingBurial } from "./vitalStatus.js";
@@ -33,6 +34,7 @@ type DnD5eEntityRowProps = {
   onRemove: (entityId: number) => void;
   /** GM powers: change membership, maximum HP, the grave and template options. */
   canMutate?: boolean;
+  gmView?: boolean;
   /** Run this entity. HP values and death saves additionally require exact HP. Defaults to `canMutate`. */
   canControl?: boolean;
   /** Damage or heal this entity. Defaults to `canControl`. */
@@ -59,6 +61,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   actions,
   onRemove,
   canMutate = true,
+  gmView = canMutate,
   canControl = canMutate,
   canAdjustHp = canControl,
   hpDisplay = "exact",
@@ -135,18 +138,30 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   const checked = targets?.ids.includes(entity.instanceId);
 
   const isLive = mode === "live";
-  const entityName = (canMutate && entity.privateLabel) || entity.displayName || entity.name;
+  const entityName = (gmView && entity.privateLabel) || entity.displayName || entity.name;
   const affiliation = entity.affiliation ?? entity.role;
   const vitalStatus = isLive && hpDisplay === "exact" ? getVitalStatus(entity) : null;
   const offerBurial = isAwaitingBurial(vitalStatus);
   const showDeathSaves = vitalStatus === "dying" || vitalStatus === "stable" || vitalStatus === "dead";
+  // A player is shown the mark of their own and of the party's characters. The GM sees and corrects every one.
+  const inPlay = !entity.inGrave && !entity.inReserve;
+  const showReaction = isLive && inPlay && (gmView || canControl || entity.role === "pc");
+  // With the board's targets the mark waits for a read after a lost reply; without them it is a plain send.
+  const markReaction = !readOnly && canControl && !!actions && mode === "live"
+    ? (used: boolean) => targets ? targets.mark(entity.instanceId, used) : actions.combat.setReactionUsed(entity.instanceId, used)
+    : undefined;
+  const marking = targets?.reaction;
+  const mayCorrect = !canMutate && canControl && hpDisplay === "exact" && isLive && !readOnly && !!targets &&
+    targets.members.some(member => member.instanceId === entity.instanceId);
+  const openTemp = mayCorrect && targets
+    ? () => targets.begin("setTempHp", entity.instanceId, String(entity.tempHp), targets.version, undefined, actionSource) : undefined;
   const secondaryActionsId = `entity-secondary-actions-${entity.instanceId}`;
 
 
   const rowClassName = [
     styles.entityRow,
     targets && targetStyles.row,
-    canMutate && styles.gmRow,
+    gmView && styles.gmRow,
     isActive && styles.active,
     isSelected && styles.selected,
     vitalStatus && styles.down,
@@ -157,10 +172,11 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
     <div
       ref={rowRef}
       className={rowClassName}
+      data-roster-member={entity.instanceId}
       data-entity-instance-id={entity.instanceId}
       data-checked={!targets?.draft && checked || undefined}
       data-targeted={targets?.draft && checked || undefined}
-      data-compact-row={canMutate || undefined}
+      data-compact-row={gmView || undefined}
       onClick={(e) => {
         if (isFromNestedControl(e)) return;
         // EditableField displays a focusable role="button" until editing starts.
@@ -181,7 +197,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
         }
       }}
     >
-      {targets && <TargetToggle member={entity} targets={targets} />}
+      {targets && (!canMutate || targets.draft) && <TargetToggle member={entity} targets={targets} />}
       <div inert={!!targets?.draft} className={styles.initiativeTab} aria-label="Initiative value">
         {canControl && actions ? (
           <EditableField
@@ -203,12 +219,16 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
       <div className={styles.entityRowTop}>
         <div className={styles.entityIdentity}>
-          {canMutate && (
+          {gmView && (
             <span className={styles.affiliation} title={affiliation} aria-hidden="true">
               {affiliation[0].toUpperCase()}
             </span>
           )}
-          <h3 className={styles.entityName} title={entityName}>{entityName}</h3>
+          <h3 className={styles.entityName} title={entityName}>
+            {canMutate && targets ? <button type="button" data-roster-target={entity.instanceId}
+              aria-keyshortcuts="ArrowUp ArrowDown Space Shift+Space Enter"
+              onClick={handleSelectRow}>{entityName}</button> : entityName}
+          </h3>
           {vitalStatus && <EntityVitalBadge status={vitalStatus} />}
           {entity.hidden && (
             <span className={styles.hiddenBadge} title="Players do not see this entity">
@@ -261,7 +281,9 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           entity={entity}
           mode={mode}
           canMutate={canMutate}
-          canControl={canControl}
+          // A player corrects HP through the reviewed editor, never by editing a number in the row.
+          canControl={canMutate ? canControl : false}
+          onOpenTemp={openTemp}
           hpDisplay={hpDisplay}
           onMaxHpChange={handleMaxHpChange}
           onCurrentHpChange={handleCurrentHpChange}
@@ -271,7 +293,10 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
         <StatusBadges member={entity} className={styles.entityConditions} />
 
-        {isLive && !readOnly && (
+        {showReaction && <ReactionMark used={!!entity.reactionUsed} onMark={markReaction} locked={!!marking}
+          recovery={marking?.id === entity.instanceId && marking.reading ? { reading: true, failed: marking.failed, retry: () => targets?.reread() } : undefined} />}
+
+        {isLive && !readOnly && gmView && (
           <EntityRowLiveActions
             targets={canMutate ? targets : undefined}
             entity={canMutate && entity.privateLabel ? { ...entity, displayName: entity.privateLabel } : entity}

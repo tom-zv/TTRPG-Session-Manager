@@ -32,12 +32,19 @@ type ConsoleProps = HistoryScope & {
   version?: number;
   confirm?: (preview: HistoryPreview) => Promise<boolean>;
   unanswered?: () => boolean;
+  /** Counts the requests to bring Activity to the front, as a send without an answer asks for. */
+  reveal?: number;
 };
 
-export function Console({ slots = {}, pendingCount, isGm = true, turnSlot, version, confirm, unanswered, ...scope }: ConsoleProps) {
+export function Console({ slots = {}, pendingCount, isGm = true, turnSlot, version, confirm, unanswered, reveal = 0, ...scope }: ConsoleProps) {
   const key = `ttrpg.console.${scope.userId}`;
   const [prefs, setPrefs] = useState(() => preferences(key));
   const { expanded, height, tab } = prefs;
+  const [revealed, setRevealed] = useState(reveal);
+  if (revealed !== reveal) {
+    setRevealed(reveal);
+    setPrefs({ ...prefs, expanded: true, tab: "Activity" });
+  }
   const available = tabs.filter(name => name === "Activity" || slots[name]);
   const active = available.includes(tab) ? tab : "Activity";
   if (active !== tab) setPrefs({ ...prefs, tab: active });

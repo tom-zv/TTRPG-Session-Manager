@@ -25,6 +25,7 @@ test("a JSON round trip preserves instance zero, legacy runs, deliberate credit 
     { ...base, mode: "settled", recipients: [table] },
     { ...rolled, source: null, actionSource: { kind: "unknown" } },
     { ...rolled, source: null, actionSource: { kind: "environment" } },
+    { ...rolled, source: null, actionSource: { kind: "group", groupId: 2 } },
   ];
   for (const command of commands) {
     const decoded: unknown = JSON.parse(JSON.stringify(command));
@@ -41,6 +42,8 @@ test("lost, contradictory or fabricated source and run fields cannot become an u
     { ...rolled, actionSource: undefined }, { ...rolled, source: null },
     { ...rolled, source: { ...source, templateId: 6 } }, { ...rolled, actionSource: { kind: "combatant", instanceId: 1 } },
     { ...rolled, guardedDamageTargetId: 1 }, { ...rolled, source: null, actionSource: { kind: "unknown", instanceId: 0 } },
+    { ...rolled, actionSource: { kind: "group", groupId: 2 } }, { ...rolled, source: null, actionSource: { kind: "group" } },
+    { ...rolled, source: null, actionSource: { kind: "group", groupId: 2 }, guardedDamageTargetId: 0 },
     { ...rolled, results: [] }, { ...rolled, source: { ...source, userId: 7 } },
   ]) expect(isDamageRequest(input)).toBe(false);
 });

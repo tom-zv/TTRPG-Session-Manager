@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
-import type { CombatEventRecord } from "shared/DTO/combatStats.js";
-import { aggregateCombatEvents, computeAttributionSummary, deriveCombatEventsFromStep } from "./combatEvents.js";
+import type { CombatEventRecord, CombatEventSource } from "shared/DTO/combatStats.js";
+import { rosterState } from "./combat/rosterReplay.js";
+import type { ResolvedRosterChange } from "./combat/rosterRequest.js";
+import type { Affiliation, TurnGroup } from "./combat/rosterTypes.js";
+import { aggregateCombatEvents, computeAttributionSummary, deriveCombatEventsFromStep, sumBySide } from "./combatEvents.js";
 import type { DnD5eEncounterState } from "./encounter.js";
 import { DnD5eEventProcessor } from "./events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "./events/types.js";
@@ -157,15 +160,15 @@ test("Encounter rollups count each down and death once and exclude voided rows",
   voided.isVoided = true;
   const stats = new Map(aggregateCombatEvents(rows, "encounter").map(row => [row.key, row]));
   expect(stats.size).toBe(4);
-  expect(stats.get("inst:0")).toMatchObject({
+  expect(stats.get("party:inst:0")).toMatchObject({
     damageDealt: 10, overkillDamage: 2, biggestHit: 10, hitsLanded: 1, finishingBlows: 1,
     healingDone: 10, overhealing: 4, tempHpGranted: 2, revivesGiven: 1, damageTaken: 1,
   });
-  expect(stats.get("inst:1")).toMatchObject({ damageTaken: 10, hitsTaken: 1, deaths: 1 });
-  expect(stats.get("inst:2")).toMatchObject({
+  expect(stats.get("enemy:inst:1")).toMatchObject({ damageTaken: 10, hitsTaken: 1, deaths: 1 });
+  expect(stats.get("enemy:inst:2")).toMatchObject({
     timesDowned: 2, deaths: 1, deathSavesPassed: 1, deathSavesFailed: 3, tempHpAbsorbed: 2, healingReceived: 10,
   });
-  expect(stats.get("inst:3")).toMatchObject({ deaths: 1 });
+  expect(stats.get("enemy:inst:3")).toMatchObject({ deaths: 1 });
   expect(computeAttributionSummary(rows)).toEqual({
     totalDamageEvents: 3, attributedDamageEvents: 1, environmentDamageEvents: 1,
     unattributedDamageEvents: 1, coveragePercent: 2 / 3 * 100,
@@ -173,7 +176,7 @@ test("Encounter rollups count each down and death once and exclude voided rows",
   expect(computeAttributionSummary([voided]).coveragePercent).toBe(100);
 });
 
-test("Campaign rollups merge copies, count each encounter once, and keep a name fallback for deleted templates", () => {
+test("Campaign rollups merge copies of a template once per encounter, and never join combatants by name alone", () => {
   const first = derive(state(2),
     { type: "damage", values: { targetId: 1, amount: 2, source: aria } },
     { type: "damage", values: { targetId: 1, amount: 3, source: aria } },
@@ -182,30 +185,119 @@ test("Campaign rollups merge copies, count each encounter once, and keep a name 
     id: 42,
     entityStates: [entity({ templateId: 101 }), entity({ instanceId: 1 })],
   }), { type: "damage", values: { targetId: 0, amount: 4, source: { kind: "combatant", instanceId: 1 } } });
-  const rows = [...first, ...second].map(row => ({ ...row, targetEntityId: null }));
-  expect(aggregateCombatEvents(rows, "campaign")).toMatchObject([
-    { key: "name:Goblin", instanceId: null, entityId: null, damageTaken: 9, encountersParticipated: 2 },
-    { key: "ent:100", instanceId: null, entityId: 100, damageDealt: 9, biggestHit: 4, encountersParticipated: 2 },
+  const aria100 = { key: "party:ent:100", instanceId: null, entityId: 100, damageDealt: 9, biggestHit: 4, encountersParticipated: 2 };
+  expect(aggregateCombatEvents([...first, ...second], "campaign")).toMatchObject([
+    { key: "enemy:ent:101", instanceId: null, damageTaken: 9, encountersParticipated: 2 }, aria100,
+  ]);
+  // From before sides were kept, with the templates gone: two goblins in one fight and one in another.
+  const legacy = [...first, { ...first[0], targetInstanceId: 5 }, ...second]
+    .map(row => ({ ...row, targetEntityId: null, targetSide: null, sourceSide: null }));
+  expect(aggregateCombatEvents(legacy, "campaign").filter(row => row.damageTaken)
+    .map(row => [row.side, row.name, row.damageTaken, row.encountersParticipated])).toEqual([
+    ["unknown", "Goblin", 5, 1], ["unknown", "Goblin", 2, 1], ["unknown", "Goblin", 4, 1],
   ]);
 });
 
-test("A role filter credits each contribution to the side its recorded role was on", () => {
-  const asNpc = derive(state(2, {
-    entityStates: [entity({ templateId: 103 }), entity({ instanceId: 1, templateId: 101 })],
-  }), { type: "damage", values: { targetId: 1, amount: 3, source: aria } });
-  const asPc = derive(state(2, { id: 43 }), { type: "damage", values: { targetId: 1, amount: 5, source: aria } });
-  // The same template (100) was an NPC in the first encounter and a player character in the second.
+test("An actor whose role or side changed keeps each contribution on the side recorded for it", () => {
+  const fight = (id: number, templateId: number, affiliation: Affiliation, amount: number) => derive(state(2, {
+    id, entityStates: [entity({ templateId, affiliation }), entity({ instanceId: 1, templateId: 101, affiliation: "enemy" })],
+  }), { type: "damage", values: { targetId: 1, amount, source: aria } });
+  const hale = (rows: CombatEventRecord[]) => rows.map(row => ({ ...row, sourceEntityId: 100, sourceName: "Hale" }));
   const rows = [
-    ...asNpc.map(row => ({ ...row, sourceEntityId: 100, sourceName: "Aria" })),
-    ...asPc,
+    ...hale(fight(41, 103, "ally", 3)), ...hale(fight(42, 103, "enemy", 4)), ...hale(fight(43, 103, "ally", 2)),
+    // An NPC once, a PC now. A PC outside the party is an enemy by default, which says nothing.
+    ...fight(44, 100, "enemy", 5),
+    // From before sides were kept. The role alone does not say who an NPC fought for.
+    ...hale(fight(45, 103, "ally", 6)).map(row => ({ ...row, sourceSide: null, targetSide: null })),
   ];
-  const party = aggregateCombatEvents(rows, "campaign", { includeRole: role => role === "pc" });
-  const enemies = aggregateCombatEvents(rows, "campaign", { includeRole: role => role !== "pc" });
+  const stats = aggregateCombatEvents(rows, "campaign");
+  expect(stats.filter(row => row.entityId === 100).map(row => [row.key, row.damageDealt, row.encountersParticipated])).toEqual([
+    ["ally:ent:100", 5, 2], ["enemy:ent:100", 4, 1], ["party:ent:100", 5, 1], ["unknown:ent:100", 6, 1],
+  ]);
+  expect(sumBySide(stats)).toMatchObject({
+    ally: { damageDealt: 5 }, enemy: { damageDealt: 4, damageTaken: 14 }, party: { damageDealt: 5 },
+    unknown: { damageDealt: 6, damageTaken: 6 }, neutral: { damageDealt: 0 },
+  });
+});
 
-  expect(party).toMatchObject([{ key: "ent:100", role: "pc", damageDealt: 5, encountersParticipated: 1 }]);
-  expect(party.some(row => row.damageTaken > 0)).toBe(false);
-  expect(new Map(enemies.map(row => [row.key, row]))).toEqual(new Map([
-    ["ent:100", expect.objectContaining({ role: "npc", damageDealt: 3, encountersParticipated: 1 })],
-    ["ent:101", expect.objectContaining({ damageTaken: 8, encountersParticipated: 2 })],
-  ]));
+// Aria 0, goblins 1 to 3, a bandit 4 and a guard 5.
+const patrol = (...groups: (Partial<TurnGroup> & Pick<TurnGroup, "id" | "memberIds">)[]) => rosterState(state(6, {
+  entityStates: [100, 101, 101, 101, 103, 102].map((templateId, instanceId) =>
+    entity({ instanceId, templateId, affiliation: templateId === 100 ? "party" : "enemy" })),
+  roster: {
+    version: 1, nextGroupId: 9, lastCopyNumber: {}, schedule: { actNext: [], remaining: [] },
+    groups: groups.map(group => ({ name: "Patrol", rollerId: group.memberIds[0], initiative: 0, initiativeEntered: true, ...group })),
+  },
+}));
+const hit = (targetId: number, amount: number, source?: CombatEventSource): DnD5eEncounterEvent =>
+  ({ type: "damage", values: { targetId, amount, source } });
+const by = (instanceId: number): CombatEventSource => ({ kind: "combatant", instanceId });
+
+test("Copies of one template pool their hits once, with known members and an undivided remainder", () => {
+  const rows = derive(patrol({ id: 1, memberIds: [1, 2, 3] }),
+    hit(0, 5, { kind: "group", groupId: 1 }), hit(0, 3, by(2)), hit(2, 4, aria), hit(0, 1, by(4)),
+  );
+  expect(rows[0]).toMatchObject({ sourceKind: "group", sourceInstanceId: null, sourceEntityId: 101, sourceName: "Patrol", sourceSide: "enemy", actor: null });
+  expect(rows[1]).toMatchObject({
+    sourceKind: "group", sourceInstanceId: 2, sourceName: "Goblin", actor: { instanceId: 2, side: "enemy" },
+    sourceGroup: { id: 1, templateId: 101, memberIds: [1, 2, 3], pooled: true },
+  });
+  const stats = aggregateCombatEvents(rows, "encounter");
+  expect(stats.map(row => [row.key, row.damageDealt, row.damageTaken])).toEqual([
+    ["party:inst:0", 4, 9], ["enemy:group:1", 8, 4], ["enemy:inst:4", 1, 0],
+  ]);
+  expect(stats[1]).toMatchObject({ groupId: 1, name: "Patrol", hitsLanded: 2, biggestHit: 5, members: [
+    { instanceId: 2, damageDealt: 3, damageTaken: 4 }, { instanceId: null, name: "Member unknown", damageDealt: 5 },
+  ] });
+  expect(sumBySide(stats).enemy).toMatchObject({ damageDealt: 9, damageTaken: 4 });
+  expect(computeAttributionSummary(rows)).toMatchObject({ attributedDamageEvents: 4, coveragePercent: 100 });
+  // Across fights the pool is its creature. Each hit still counts once.
+  expect(aggregateCombatEvents(rows, "campaign").find(row => row.entityId === 101)).toMatchObject({ name: "Goblin", damageDealt: 8 });
+});
+
+test("A mixed group keeps individual credit unless the GM pools it, and never swallows a PC", () => {
+  const source: CombatEventSource = { kind: "group", groupId: 1 };
+  const mixed = (credit?: TurnGroup["credit"]) => derive(patrol({ id: 1, memberIds: [0, 1, 4], credit }),
+    hit(5, 1, source), hit(5, 2, by(1)), hit(5, 3, by(0)));
+  expect(mixed().map(row => [row.sourceKind, row.sourceInstanceId])).toEqual([["unknown", null], ["combatant", 1], ["combatant", 0]]);
+  expect(mixed()[1].sourceGroup).toMatchObject({ id: 1, pooled: false, memberIds: [0, 1, 4] });
+  expect(mixed("pooled").map(row => [row.sourceKind, row.sourceInstanceId, row.sourceRole, row.sourceEntityId]))
+    .toEqual([["group", null, null, null], ["group", 1, "creature", 101], ["combatant", 0, "pc", 100]]);
+  expect(aggregateCombatEvents(mixed("pooled"), "encounter").filter(row => row.damageDealt)
+    .map(row => [row.key, row.role, row.damageDealt])).toEqual([["enemy:group:1", null, 3], ["party:inst:0", "pc", 3]]);
+  const alike = derive(patrol({ id: 1, memberIds: [1, 2], credit: "individual" }), hit(0, 1, source), hit(0, 2, by(1)));
+  expect(alike.map(row => row.sourceKind)).toEqual(["unknown", "combatant"]);
+});
+
+test("A shared name or initiative makes no pool, and two groups of one name stay apart", () => {
+  const rows = derive(patrol({ id: 1, memberIds: [1] }, { id: 2, memberIds: [2] }), hit(0, 1, by(1)), hit(0, 2, by(2)), hit(0, 3, by(3)));
+  expect(aggregateCombatEvents(rows, "encounter").map(row => [row.key, row.name, row.damageDealt])).toEqual([
+    ["party:inst:0", "Aria", 0], ["enemy:group:1", "Patrol", 1], ["enemy:group:2", "Patrol", 2], ["enemy:inst:3", "Goblin", 3],
+  ]);
+});
+
+test("Later renaming, splitting and leaving do not change what was recorded", () => {
+  const change = (values: ResolvedRosterChange): DnD5eEncounterEvent => ({ type: "rosterChange", values });
+  const rows = derive(patrol({ id: 1, memberIds: [1, 2, 3] }),
+    hit(0, 1, by(1)),
+    change({ type: "editGroup", groupId: 1, name: "Raiders" }), hit(0, 1, { kind: "group", groupId: 1 }),
+    change({ type: "split", memberIds: [1] }), hit(0, 1, by(1)),
+    { type: "removeEntity", values: { instanceId: 2 } }, hit(0, 1, by(3)),
+  );
+  expect(rows.map(row => [row.sourceKind, row.sourceGroup?.name, row.sourceGroup?.memberIds])).toEqual([
+    ["group", "Patrol", [1, 2, 3]], ["group", "Raiders", [1, 2, 3]], ["combatant", undefined, undefined], ["group", "Raiders", [3]],
+  ]);
+});
+
+test("A player needs control of every member to credit a group nobody named", () => {
+  const profiles = new Map([...context.profilesByTemplateId].map(([id, profile]) => [id, { ...profile, controllerUserIds: id === 101 ? [9] : [] }]));
+  const before = patrol({ id: 1, memberIds: [1, 2] }, { id: 2, memberIds: [4, 5], credit: "pooled" });
+  const after = structuredClone(before);
+  after.entityStates[0].currentHp -= 1;
+  const credit = (source: CombatEventSource) => deriveCombatEventsFromStep(before, after, hit(0, 1, source),
+    { ...context, profilesByTemplateId: profiles, recordedBy: { userId: 9, isGm: false } })[0];
+  expect(credit({ kind: "group", groupId: 1 })).toMatchObject({ sourceKind: "group" });
+  expect(credit({ kind: "group", groupId: 2 })).toMatchObject({ sourceKind: "unknown", sourceGroup: null });
+  // Named but not theirs: the attacker is known, the credit is not.
+  expect(credit(by(4))).toMatchObject({ sourceKind: "unknown", sourceName: null, actor: { instanceId: 4, name: "Bandit" } });
 });

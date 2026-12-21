@@ -1,3 +1,4 @@
+import type { LifecycleReview } from "shared/domain/encounters/dnd5e/lifecycle.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import type { readCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
@@ -150,11 +151,11 @@ function setBinding(pc: LockedPc, binding: PcSheetRow["binding"]) {
   pc.row.playRevision = advance(pc.row.playRevision);
 }
 
-function carry(pc: LockedPc, instance: DnD5eEntityState): void {
+function carry(pc: LockedPc, instance: DnD5eEntityState, now: number): void {
   const play = pc.row.play ?? initialPcPlayState();
   const next: PcPlayState = {
     ...play, tempHp: instance.tempHp ?? 0, exhaustion: instance.exhaustion ?? play.exhaustion,
-    conditions: lastingConditions(instance),
+    conditions: lastingConditions(instance, now),
   };
   const maxChanged = pc.maxHp !== instance.maxHp;
   const hpChanged = maxChanged || (pc.currentHp ?? pc.maxHp) !== instance.currentHp;
@@ -182,6 +183,7 @@ export interface PcEncounterChanges {
 }
 
 export class PcEncounterAuthority {
+  private readonly now = Date.now();
   private readonly transitions: Omit<PcAuthorityFact, "bindingGeneration">[] = [];
 
   /** Claim at Start, on addition or on first deployment. Parking never releases the binding.
@@ -271,6 +273,35 @@ export class PcEncounterAuthority {
     return authority;
   }
 
+  static previewLifecycle(db: SqlExecutor, campaign: CampaignSelection, board: DnD5eEncounterState) {
+    return PcEncounterAuthority.load(db, campaign, board, [], false, false);
+  }
+
+  lifecycleFacts(state: DnD5eEncounterState) {
+    const sheets: LifecycleReview["sheets"] = [];
+    const seeds = [];
+    for (const pc of this.pcs.values()) {
+      const play = pc.row.play ?? initialPcPlayState();
+      const stored = {
+        currentHp: Math.min(pc.maxHp, pc.currentHp ?? pc.maxHp), maxHp: pc.maxHp, tempHp: play.tempHp,
+        exhaustion: play.exhaustion, conditions: play.conditions.filter(c => !hasPcConditionExpired(c, this.now)),
+      };
+      seeds.push({ entityId: pc.entityId, stored, revision: pc.row.carryRevision });
+      const binding = pc.row.binding;
+      if (state.phase !== "running" || this.selection !== state.id || binding?.encounterId !== state.id) continue;
+      const member = state.entityStates.find(m => m.templateId === pc.entityId && m.instanceId === binding.instanceId);
+      if (!member) continue;
+      sheets.push({
+        entityId: pc.entityId, instanceId: member.instanceId, name: member.displayName ?? "", stored,
+        live: {
+          currentHp: member.currentHp, maxHp: member.maxHp, tempHp: member.tempHp ?? 0,
+          exhaustion: member.exhaustion ?? play.exhaustion, conditions: lastingConditions(member, this.now),
+        },
+      });
+    }
+    return { sheets, seeds };
+  }
+
   /** Carry from the exact bound copy, including damage earlier in the same request. */
   private release(state: DnD5eEncounterState, transfer: boolean, instanceId?: number): void {
     if (state.phase !== "running" || this.selection !== state.id) return;
@@ -287,7 +318,7 @@ export class PcEncounterAuthority {
         kind: state.id === this.boardId ? "release" : "replacement",
         entityId: pc.entityId, encounterId: state.id, instanceId: instance.instanceId,
       });
-      if (transfer) carry(pc, instance);
+      if (transfer) carry(pc, instance, this.now);
       setBinding(pc, null);
       pc.live = null;
     }
@@ -425,7 +456,7 @@ export class PcEncounterAuthority {
 
   private seed(pc: LockedPc, instance: DnD5eEntityState, refresh: boolean): Extract<DnD5eEncounterEvent, { type: "seedPcVitals" }> {
     const play = pc.row.play ?? initialPcPlayState();
-    const now = Date.now();
+    const now = this.now;
     return {
       type: "seedPcVitals",
       values: {
@@ -475,6 +506,11 @@ export class PcEncounterAuthority {
       }
     }
     return { sheetChanges, templateIds };
+  }
+
+  async releaseForDeletion(db: SqlExecutor, state: DnD5eEncounterState) {
+    this.release(state, true);
+    return this.persist(db);
   }
 
   /** The caller still holds the active campaign and selection locks, before delete/archive. */
