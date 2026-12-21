@@ -192,6 +192,9 @@ const DND5E_EVENT_AUTH_RULES = {
   advanceTurn: context => context.isGm || (context.mayEndTurn === true &&
     (!context.effect || mayChangeEffects(context, context.effect))),
 
+  // Only the actor. `prepareReviewedDamage` checks the source and every recipient, including those that take nothing.
+  reviewDamage: context => context.isGm || (context.state.phase === "running" &&
+    hasControlledCombatant(actingContext(context), context.state.entityStates)),
   damage: adjustsHp,
   heal: adjustsHp,
 

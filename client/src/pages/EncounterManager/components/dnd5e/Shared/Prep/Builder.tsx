@@ -30,6 +30,7 @@ interface Props {
   /** Whether the last request got no answer, which a refusal does not mean. */
   unanswered?: () => boolean;
   close: () => void;
+  settlingParty?: boolean;
   disabled: boolean;
 }
 
@@ -40,11 +41,13 @@ function recentIds(key: string): number[] {
   } catch { return []; }
 }
 
-export function Builder({ prep, campaignId, userId, encounter, add, unanswered, close, disabled }: Props) {
+export function Builder({ prep, campaignId, userId, encounter, add, unanswered, close, disabled, settlingParty = false }: Props) {
   const { data, error, refetch } = usePrepTemplates(campaignId, userId);
   const historyKey = `encounter.recent.${userId}.${campaignId}`;
   const [recent] = useState(() => recentIds(historyKey));
-  const [version, setVersion] = useState(encounter.version);
+  // Keep the search and picks, but bind them only once the opening roster is settled.
+  const [version, setVersion] = useState(settlingParty ? null : encounter.version);
+  if (version === null && !settlingParty && !disabled) setVersion(encounter.version);
   const [picked, setLines] = useState<Line[]>([]);
   // A refreshed template replaces the one a line was picked with; what the user entered stays.
   const lines = picked.map(line => {
@@ -69,7 +72,7 @@ export function Builder({ prep, campaignId, userId, encounter, add, unanswered, 
   const rollerIndex = roller ? copies.findIndex(copy => copy.key === roller) : 0;
   const canRoll = (destination === "new" ? copies.slice(rollerIndex, rollerIndex + 1) : copies)
     .every(({ line }) => line.template.role !== "pc" && line.template.dexterity !== null);
-  const stale = version !== encounter.version;
+  const stale = version !== null && version !== encounter.version;
   // A roll chosen earlier stays chosen after its template lost the formula.
   const unrollable = lines.some(line => line.hp === "roll" && rollPrepHp(line.template, () => 1) === null);
   const invalid = unrollable || !copies.length || copies.length > 100 || (joining && !target) ||
@@ -78,7 +81,7 @@ export function Builder({ prep, campaignId, userId, encounter, add, unanswered, 
     setLines(picked.map(entry => entry.id === line.id ? { ...entry, ...patch } : entry));
 
   async function submit() {
-    if (busy || disabled || stale || invalid) return;
+    if (busy || disabled || settlingParty || version === null || stale || invalid) return;
     const picks = copies.map(({ line, index }, i): PrepPick => {
       const labels = line.labels[index];
       const pick: PrepPick = {
@@ -105,7 +108,8 @@ export function Builder({ prep, campaignId, userId, encounter, add, unanswered, 
 
   return <>
     {prep && <BoardLibrary campaignId={campaignId} userId={userId} encounter={encounter} prep={prep}
-      disabled={disabled || busy} afterApply={close} />}
+      disabled={disabled || busy || settlingParty} afterApply={close} />}
+    {settlingParty && <p role="status">Adding campaign party… Search now and add when the roster is ready.</p>}
     {error && <p role="alert">{error.message}{data && <> <button type="button" className="btn btn-secondary" onClick={() => void refetch()}>Retry</button></>}</p>}
     {!data ? (error ? null : <p>Loading templates…</p>) :
     <form onSubmit={event => { event.preventDefault(); void submit(); }}>
@@ -192,7 +196,7 @@ export function Builder({ prep, campaignId, userId, encounter, add, unanswered, 
           Board changed · review current version
         </button>}
         <div className={styles.row}>
-          <button className="btn btn-primary" disabled={invalid || stale}>Add {copies.length} to encounter</button>
+          <button className="btn btn-primary" disabled={invalid || stale || settlingParty || version === null}>Add {copies.length} to encounter</button>
           <button className="btn btn-secondary" type="button" onClick={close}>Cancel</button>
         </div>
       </div>

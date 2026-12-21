@@ -57,12 +57,20 @@ test("Legacy first touch starts at the saved version and End freezes activity un
   const engine = await loadEncounterEngine(id);
   await engine.dispatch(encounterRequest([damage(0, 2)], { encounterId: id, baseVersion: 41 }), gm.user);
   await apply(id, end);
-  await apply(id, { type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "hidden" } } } });
+  const final = await snapshots.getSnapshot(id);
+  const settings: DnD5eEncounterEvent = { type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "hidden" } } } };
+  await expect(apply(id, settings)).rejects.toThrow(/Combat has ended/);
+  await expect(apply(id, reset, start, end, settings)).rejects.toThrow(/Combat has ended/);
+  expect((await loadEncounterEngine(id)).snapshot()).toEqual(final);
+  expect(await snapshots.getSnapshot(id)).toEqual(final);
   expect(await history(id)).toMatchObject([
     { ...turn, kind: "nextTurn", version: 42 }, { version: 43, kind: "damage" }, { version: 44, kind: "endCombat" },
   ]);
   await apply(id, reset);
   expect(await history(id)).toEqual([]);
+  await apply(id, settings, start);
+  expect(await snapshots.getSnapshot(id)).toMatchObject({ phase: "running", settings: { visibility: { monsterHp: "hidden" } } });
+  expect(await history(id)).toMatchObject([{ kind: "startCombat" }]);
 });
 
 test("After a combined Reset and Start, a reloaded engine rejects old batches but accepts deltas from Start", async () => {

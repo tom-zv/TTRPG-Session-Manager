@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import type { CampaignAutomation } from "shared/DTO/campaigns/types.js";
+import type { EncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
+import type { EncounterComposition } from "shared/DTO/encounterLibrary.js";
 import type { EffectSave } from "shared/DTO/effects/types.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -10,6 +11,7 @@ import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { dnd5ePool } from "src/db.js";
 import { addEntity, damage, encounterRequest, turnRequest } from "../../fixtures/encounters.js";
+import { createCompendium } from "../../support/compendium.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
@@ -17,7 +19,7 @@ import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
 const off = { expiry: false, recurringSaves: false, concentrationChecks: false,
   concentrationLoss: false, impliedConditions: false, immunityWarnings: false };
-const change = (automation: Partial<CampaignAutomation>): DnD5eEncounterEvent =>
+const change = (automation: NonNullable<EncounterSettingsPatch["automation"]>): DnD5eEncounterEvent =>
   ({ type: "updateEncounterSettings", values: { patch: { automation } } });
 const save: EffectSave = { ability: "wis", dc: { kind: "fixed", value: 14 },
   boundary: "end", anchor: "target", onSuccess: "endRecipient", onFailure: "continue" };
@@ -27,14 +29,14 @@ async function table() {
   const player = await createPlayer();
   const { id: campaignId } = await createCampaign(host.user, { members: [player.user] });
   const http = createHttpAgent();
-  const defaults = (expectedRevision: number, automation: Partial<CampaignAutomation>) =>
+  const defaults = (expectedRevision: number, patch: EncounterSettingsPatch) =>
     asToken(http.patch(`/api/campaigns/${campaignId}/automation`), host.token)
-      .send({ campaignId, expectedRevision, automation }).expect(200);
+      .send({ campaignId, expectedRevision, ...patch }).expect(200);
   const create = async () => encounterService.insertEncounter("dnd5e", {
     system_id: await encounterService.getSystemId("dnd5e"), campaign_id: campaignId, name: "Road", gm_notes: [],
   }, host.user);
   const preferences = (body: object) => asToken(http.patch("/api/users/me/preferences"), host.token).send(body);
-  await defaults(0, off);
+  await defaults(0, { automation: off });
   await preferences({ encounterDefaults: { dnd5e: { automation: { zeroHpTransfer: "auto" },
     visibility: { monsterHp: "hidden" } } } }).expect(200);
   const id = await create();
@@ -60,15 +62,63 @@ async function table() {
   return { gm, start, stored, turn, submit, create, defaults, preferences, player: () => join(player.token) };
 }
 
-test("new encounters combine two scopes, live overrides survive reset and a player cannot replace them", async () => {
+test("two GMs with opposite preferences get the same campaign settings on plain and Library creation", async () => {
+  const { gm, campaign: { id: campaignId }, createEntity, send } = await createCompendium();
+  const other = await createGm();
+  const http = createHttpAgent();
+  const personal = (token: string, zeroHpTransfer: string, monsterHp: string) =>
+    asToken(http.patch("/api/users/me/preferences"), token).send({
+      encounterDefaults: { dnd5e: { automation: { zeroHpTransfer }, visibility: { monsterHp } } },
+    }).expect(200);
+  await personal(gm.token, "manual", "exact");
+  await personal(other.token, "auto", "hidden");
+  const { templateId } = await createEntity("Scout");
+  const { id, revision } = (await send("post", `/encounters/library?campaignId=${campaignId}`, {
+    kind: "template", name: "Patrol",
+    members: [{ key: "a", templateId, templateName: "Scout", role: "creature" }],
+  }).expect(201)).body as EncounterComposition;
+  const server = await startSocketServer();
+  async function create(token: string, name: string) {
+    const response = await send("post", "/encounters", { campaignId, data: { name } }, token).expect(201);
+    return (response.body as { insertId: number }).insertId;
+  }
+  async function applyPatrol(token: string, encounterId: number) {
+    const board = await scriptedEncounterClient(await server.connect("/encounter", token), encounterId, "Patrol");
+    await board.send({ type: "roster", values: {
+      expectedVersion: 0, command: { type: "applyComposition", id, revision },
+    } });
+    const saved = await snapshots.getSnapshot(encounterId);
+    expect(saved?.entityStates).toHaveLength(1);
+    return saved?.settings;
+  }
+
+  // Library creation can resume after another GM changes defaults. The POST owns the snapshot.
+  const pending = await create(other.token, "Pending patrol");
+  const settings = { automation: { ...off, zeroHpTransfer: "auto" }, visibility: { monsterHp: "exact" } };
+  await asToken(http.patch(`/api/campaigns/${campaignId}/automation`), gm.token)
+    .send({ campaignId, expectedRevision: 0, ...settings }).expect(200);
+  expect(await applyPatrol(other.token, pending)).toEqual({
+    automation: { expiry: true, recurringSaves: true, concentrationChecks: true, concentrationLoss: true,
+      impliedConditions: true, immunityWarnings: true, zeroHpTransfer: "manual" },
+    visibility: { monsterHp: "status" },
+  });
+  for (const token of [gm.token, other.token]) {
+    const plain = await create(token, "Plain");
+    expect((await snapshots.getSnapshot(plain))?.settings).toEqual(settings);
+    const patrol = await create(token, "Patrol");
+    expect(await applyPatrol(token, patrol)).toEqual(settings);
+  }
+});
+
+test("six saved rules get Manual and Status, live overrides survive reset and a player cannot replace them", async () => {
   const { gm, defaults, preferences, create, stored, start, player, submit } = await table();
-  const settings = { automation: { ...off, zeroHpTransfer: "auto" }, visibility: { monsterHp: "hidden" } };
+  const settings = { automation: { ...off, zeroHpTransfer: "manual" }, visibility: { monsterHp: "status" } };
   expect((await stored()).settings).toEqual(settings);
-  await defaults(1, { expiry: true });
+  await defaults(1, { automation: { expiry: true, zeroHpTransfer: "auto" }, visibility: { monsterHp: "hidden" } });
   await preferences({ feedback: { sound: true }, encounterDefaults: { dnd5e: { visibility: { monsterHp: "exact" } } } }).expect(200);
   await preferences({ encounterDefaults: { dnd5e: { automation: { expiry: true } } } }).expect(400);
   expect((await snapshots.getSnapshot(await create()))?.settings).toEqual({
-    automation: { ...settings.automation, expiry: true }, visibility: { monsterHp: "exact" },
+    automation: { ...off, expiry: true, zeroHpTransfer: "auto" }, visibility: { monsterHp: "hidden" },
   });
   expect((await stored()).settings).toEqual(settings);
   await gm.send(change({ immunityWarnings: true }));
@@ -137,7 +187,7 @@ test("disabled boundaries pause clocks and recurring saves without losing overri
 test("an immune target stays eligible, implicit causes freeze on application and loss remains independently controllable", async () => {
   const { gm, start, stored, player, submit } = await table();
   await start();
-  await gm.send(change({ immunityWarnings: true }));
+  await gm.send(change({ immunityWarnings: true, zeroHpTransfer: "auto" }));
   await gm.send({ type: "effect", values: { type: "apply", source: 0, targets: [{ instanceId: 1 }],
     preset: { name: "Ward", concentration: true } } });
   const actor = await player();

@@ -1,14 +1,18 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { installLayoutApis } from "src/test/fakes/matchMedia.js";
+import { onlineManager } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDTO, CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import { CampaignSelectionProvider } from "src/app/contexts/CampaignSelectionContext.js";
-import { json } from "src/test/msw/handlers.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
-import { EncounterListView } from "src/pages/EncounterManager/components/EncounterListView/EncounterListView.js";
+import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
+import { EncounterListView, useEncounterListPlace } from "src/pages/EncounterManager/components/EncounterListView/EncounterListView.js";
 import { Home } from "./Home.js";
 
 const gm = testUser({ id: 1, username: "table-gm", isGm: true });
@@ -91,6 +95,7 @@ describe("GM home", () => {
   });
 
   test("deleting a completed encounter refreshes combat highlights on the mounted Home page", async () => {
+    installLayoutApis();
     let deleted = false;
     server.use(
       http.get("/api/campaigns/:id/stats", () => json({
@@ -103,17 +108,19 @@ describe("GM home", () => {
         return json({ success: true });
       }),
     );
+    const List = () => (
+      <EncounterListView campaign={ashes} place={useEncounterListPlace()}
+        list={{ summaries: { status: "ready", encounters: [{ ...ford, phase: "running" }] }, selection: { status: "waiting" }, retry: async () => {} }}
+        system="dnd5e" isGm showStats={false} setSystem={vi.fn()} onOpen={vi.fn()} />
+    );
     renderWithProviders(
-      <>
-        <Home />
-        <EncounterListView campaign={ashes} encounterSummaries={[{ ...ford, status: "completed" }]}
-          system="dnd5e" isGm showStats={false} setSystem={vi.fn()} onOpen={vi.fn()} />
-      </>,
+      <><Home /><List /></>,
       { route: "/", user: gm, campaigns: [ashes], sessionToken: "gm-token" },
     );
     const highlights = within(await screen.findByRole("region", { name: "Combat highlights" }));
     expect(await highlights.findByText("14")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: `More actions for ${ford.name}` }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete encounter…" }));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Delete encounter?" })).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(highlights.getAllByText("0")).toHaveLength(3));
   });
@@ -124,5 +131,64 @@ describe("GM home", () => {
     const links = await within(recent).findAllByRole("link", { name: /ford|crypt/ });
     expect(links.map((link) => link.getAttribute("href"))).toEqual(["/encounter-manager/11/102", "/encounter-manager/11/101"]);
     expect(within(recent).getByRole("link", { name: "All encounters" })).toHaveAttribute("href", "/encounter-manager/11");
+  });
+});
+
+describe("returning to Home", () => {
+  afterEach(() => onlineManager.setOnline(true));
+
+  const spotlight = () => within(screen.getByRole("region", { name: "Shown to players" }));
+  const pressR = () => act(async () => { fireEvent.keyDown(document.body, { key: "r" }); });
+
+  /** Reads `cached`, leaves for another section, and returns to a current encounter answered by `next`. */
+  async function returnTo(cached: CurrentEncounterDTO | null, next: () => Response | Promise<Response>, online = true) {
+    current = cached;
+    renderWithProviders(
+      <KeyboardShortcutsProvider>
+        <CampaignSelectionProvider userId={gm.id}><Home /></CampaignSelectionProvider>
+        <RouterProbe />
+      </KeyboardShortcutsProvider>,
+      { route: "/", user: gm, sessionToken: "gm-token" },
+    );
+    await screen.findByText(cached ? cached.name : /No encounter yet/, { selector: "section[aria-labelledby=home-current-encounter] *" });
+    await go("/notes");
+    server.use(http.get("/api/campaigns/:id/current-encounter", next));
+    act(() => onlineManager.setOnline(online));
+    await go("/");
+    await screen.findByRole("region", { name: "Shown to players" });
+  }
+  /** Neither the earlier answer nor its shortcut is offered. */
+  const expectUnconfirmed = async () => {
+    expect(spotlight().queryByText(shown.name)).not.toBeInTheDocument();
+    expect(spotlight().queryByText(/No encounter yet/)).not.toBeInTheDocument();
+    expect(spotlight().queryByRole("link")).not.toBeInTheDocument();
+    await pressR();
+    expect(currentUrl()).toBe("/");
+  };
+  const mine = { ...shown, id: 102, name: "Copper Mine" };
+
+  test.each([{ was: "a fight", cached: shown }, { was: "a wait", cached: null }])(
+    "$was from the last visit is not shown or opened by R until the new read answers", async ({ cached }) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      await returnTo(cached, async () => { await promise; return json({ encounter: mine }); });
+      await expectUnconfirmed();
+      resolve();
+      expect(await spotlight().findByText("Copper Mine")).toBeInTheDocument();
+      await pressR();
+      expect(currentUrl()).toBe("/encounter-manager/11/102");
+    });
+
+  test.each([{ was: "a fight", cached: shown }, { was: "a wait", cached: null }])(
+    "$was from the last visit stays unconfirmed while offline", async ({ cached }) => {
+      await returnTo(cached, () => json({ encounter: mine }), false);
+      await expectUnconfirmed();
+      act(() => onlineManager.setOnline(true));
+      expect(await spotlight().findByText("Copper Mine")).toBeInTheDocument();
+    });
+
+  test("after a failed read the alert stands alone and R does not open the earlier fight", async () => {
+    await returnTo(shown, () => apiError(500, "Database is down"));
+    expect(await spotlight().findByRole("alert")).toHaveTextContent("Could not load the current encounter.");
+    await expectUnconfirmed();
   });
 });

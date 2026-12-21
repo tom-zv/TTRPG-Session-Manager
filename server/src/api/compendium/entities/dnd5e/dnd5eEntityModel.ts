@@ -749,6 +749,27 @@ export async function getCombatProfiles(ids: number[], db: SqlExecutor = dnd5ePo
   }));
 }
 
+/** The stored damage rules of a template. A template without any has empty lists; a missing one has no entry. */
+export type EntityDamageRules = Required<Pick<DnD5eEntityDB, "role" | "resistances" | "immunities" | "vulnerabilities">>;
+
+/** Imported and custom stat blocks share these rows. Items are not part of them. */
+export async function getDamageRules(ids: number[], db: SqlExecutor): Promise<Map<number, EntityDamageRules>> {
+  if (!ids.length) return new Map();
+  const list = ids.map(() => "?").join(",");
+  const [entities] = await db.execute<RowDataPacket[]>(`SELECT id, role FROM dnd5e.entities WHERE id IN (${list})`, ids);
+  const rules = new Map(entities.map((row): [number, EntityDamageRules] =>
+    [row.id as number, { role: row.role as EntityDamageRules["role"], resistances: [], immunities: [], vulnerabilities: [] }]));
+  for (const kind of ["resistances", "immunities", "vulnerabilities"] as const) {
+    const [rows] = await db.execute<RowDataPacket[]>(
+      `SELECT entity_id, damage_type, condition_note FROM dnd5e.entity_${kind} WHERE entity_id IN (${list}) ORDER BY id`, ids,
+    );
+    for (const { entity_id, damage_type, condition_note } of rows) {
+      rules.get(entity_id as number)?.[kind].push({ damage_type, condition_note });
+    }
+  }
+  return rules;
+}
+
 /** Store the HP a player character leaves an encounter with. */
 export async function saveCarriedHp(entityId: number, maxHp: number, currentHp: number | null, transaction: SqlExecutor): Promise<void> {
   await transaction.execute(

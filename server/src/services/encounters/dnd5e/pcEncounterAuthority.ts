@@ -1,18 +1,20 @@
 import { ConflictError } from "src/api/HttpErrors.js";
-import type { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
+import type { readCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getSnapshot } from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
 import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { readRowsWithRules } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import {
-  lockCoreEntity, lockPcSheetRow, lockTemplateRole, lockTemplateVitals, readBoundCharacterIds, readLiveBoardCandidates, samePcJson, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
+  lockCoreEntity, lockPcSheetRow, lockTemplateRole, readBoundCharacterIds, readLiveBoardCandidates, readPcSheetRow, readTemplateVitals, samePcJson, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
 import type { PcCondition, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
-import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { openingPartyPcs } from "shared/domain/encounters/dnd5e/events/modules/global.js";
+import type { DnD5eEncounterEvent, OpeningHp } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { OpeningHpReview, OpeningVitals } from "shared/domain/encounters/dnd5e/openingHp.js";
 import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -90,6 +92,11 @@ export async function projectPcAuthority({ connection, entityId, viewer, row }: 
   };
 }
 
+type CampaignSelection = Awaited<ReturnType<typeof readCampaignAndCurrentEncounter>>;
+
+/** The running copy that holds each PC just before Start, by entity. */
+type PcSources = ReadonlyMap<number, PcSheetRow["binding"]>;
+
 interface LockedPc {
   entityId: number;
   original: PcSheetRow;
@@ -110,13 +117,14 @@ export async function lockTemplateAuthority(db: SqlExecutor, entityId: number): 
   return readLivePc(db, entityId, await lockPcSheetRow(db, entityId));
 }
 
-async function lockCharacters(db: SqlExecutor, ids: Iterable<number>): Promise<Map<number, LockedPc>> {
+/** Writers lock each character. A preview reads the same rows on its snapshot with `lock` off. */
+async function loadCharacters(db: SqlExecutor, ids: Iterable<number>, lock = true): Promise<Map<number, LockedPc>> {
   const pcs = new Map<number, LockedPc>();
   for (const entityId of [...new Set(ids)].sort((a, b) => a - b)) {
-    if (!await lockCoreEntity(db, entityId)) continue;
-    const template = await lockTemplateVitals(db, entityId);
+    if (lock && !await lockCoreEntity(db, entityId)) continue;
+    const template = await readTemplateVitals(db, entityId, lock);
     if (template?.role !== "pc") continue;
-    const row = await lockPcSheetRow(db, entityId);
+    const row = await readPcSheetRow(db, entityId, lock);
     pcs.set(entityId, {
       entityId, original: row, row: { ...row }, live: await readLivePc(db, entityId, row),
       maxHp: Number(template.hp), currentHp: template.current_hp, scores: template.ability_scores,
@@ -202,8 +210,45 @@ export class PcEncounterAuthority {
   ) {}
 
   static async open(
-    db: SqlExecutor, campaignId: number, campaign: Awaited<ReturnType<typeof lockCampaignAndCurrentEncounter>>,
+    db: SqlExecutor, campaignId: number, campaign: CampaignSelection,
     previous: DnD5eEncounterState, additions: Iterable<number>, mayStart: boolean,
+  ) {
+    const authority = await PcEncounterAuthority.load(db, campaign, previous, additions, mayStart, true);
+    if (!mayStart) return authority;
+    for (const pc of authority.pcs.values()) {
+      // An allowance can depend on equipment even though it only recharges on a long rest.
+      const pools = pc.row.build?.pools;
+      if (pools?.some(pool => pool.scaling?.kind === "formula" && pool.scaling.ability && (
+        pool.recovery.some(rule => rule.on === "initiative") ||
+        pools.some(target => target.recovery.some(rule =>
+          rule.on === "initiative" && rule.kind === "optional" && rule.allowance === pool.resourceKey))
+      ))) {
+        pc.items = await readRowsWithRules(db, pc.entityId, { isGm: true, campaignId });
+      }
+    }
+    return authority;
+  }
+
+  /**
+   * What the GM reviews before choosing starting HP. Runs the first steps of Start in memory on the
+   * caller's read snapshot, up to the claims, and stores nothing.
+   */
+  static async reviewOpeningHp(
+    db: SqlExecutor, campaign: CampaignSelection, board: DnD5eEncounterState,
+  ): Promise<OpeningHpReview> {
+    const authority = await PcEncounterAuthority.load(db, campaign, board, [], true, false);
+    const party = authority.openingVitals(board, authority.replaceSelection(board));
+    return {
+      version: board.version,
+      party: [...party].map(([{ instanceId }, reviewed]) => ({ instanceId, reviewed })),
+      unavailable: openingPartyPcs(board.entityStates, id => authority.pcs.has(id))
+        .filter(instance => !party.has(instance)).map(instance => instance.instanceId),
+    };
+  }
+
+  private static async load(
+    db: SqlExecutor, campaign: CampaignSelection, previous: DnD5eEncounterState, additions: Iterable<number>,
+    mayStart: boolean, lock: boolean,
   ) {
     const boardId = previous.id;
     const replaced = mayStart && campaign.selected !== null && campaign.selected !== boardId
@@ -213,20 +258,11 @@ export class PcEncounterAuthority {
     if (mayStart && campaign.selected !== null && campaign.selected !== boardId) {
       bound.push(...await readBoundCharacterIds(db, campaign.selected));
     }
-    const pcs = await lockCharacters(db, [...ids, ...additions, ...bound]);
+    const pcs = await loadCharacters(db, [...ids, ...additions, ...bound], lock);
     const authority = new PcEncounterAuthority(pcs, boardId, replaced, campaign.active, campaign.selected, campaign.selected);
     // Materialize the same legacy pair a consistent sheet read already projects. The old
     // persisted snapshot, rather than this request's draft, established that pair.
     for (const pc of pcs.values()) {
-      // An allowance can depend on equipment even though it only recharges on a long rest.
-      const pools = pc.row.build?.pools;
-      if (mayStart && pools?.some(pool => pool.scaling?.kind === "formula" && pool.scaling.ability && (
-        pool.recovery.some(rule => rule.on === "initiative") ||
-        pools.some(target => target.recovery.some(rule =>
-          rule.on === "initiative" && rule.kind === "optional" && rule.allowance === pool.resourceKey))
-      ))) {
-        pc.items = await readRowsWithRules(db, pc.entityId, { isGm: true, campaignId });
-      }
       if (pc.row.binding && !pc.live) setBinding(pc, null);
       if (!pc.row.binding && pc.live?.snapshot.id === boardId) {
         setBinding(pc, { encounterId: boardId, instanceId: pc.live.instance.instanceId });
@@ -267,11 +303,13 @@ export class PcEncounterAuthority {
     }
   }
 
-  after(state: DnD5eEncounterState, event: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
+  after(
+    state: DnD5eEncounterState, event: DnD5eEncounterEvent, nameOf?: (instance: DnD5eEntityState) => string,
+  ): DnD5eEncounterEvent[] {
     if (event.type === "startCombat") {
-      if (this.replaced && this.selection === this.replaced.id) this.release(this.replaced, true);
-      if (this.campaignActive) this.selection = state.id;
-      return state.entityStates.flatMap(instance => this.claim(state, instance));
+      const sources = this.replaceSelection(state);
+      const opening = this.resolveOpeningHp(state, event.values.openingHp, sources, nameOf);
+      return state.entityStates.flatMap(instance => this.claim(state, instance, false, opening.get(instance.instanceId)));
     }
     if (event.type === "resetEncounter") {
       return state.entityStates.flatMap(instance => {
@@ -292,7 +330,67 @@ export class PcEncounterAuthority {
     return claim.some(applied => applied.type === "seedPcVitals") ? claim : [this.seed(pc, instance, true), ...claim];
   }
 
-  private claim(state: DnD5eEncounterState, instance: DnD5eEntityState, added = false): DnD5eEncounterEvent[] {
+  /** Take the players' board from the fight being replaced, which carries its live vitals. Returns
+   * the copy each PC came from, which the release forgets. */
+  private replaceSelection(state: DnD5eEncounterState): PcSources {
+    const sources = new Map([...this.pcs.values()].map(pc => [pc.entityId, pc.row.binding ??
+      (pc.live && { encounterId: pc.live.snapshot.id, instanceId: pc.live.instance.instanceId })]));
+    if (this.replaced && this.selection === this.replaced.id) this.release(this.replaced, true);
+    if (this.campaignActive) this.selection = state.id;
+    return sources;
+  }
+
+  /** The party PCs this Start is about to claim, with the vitals each would open on. */
+  private openingVitals(state: DnD5eEncounterState, sources: PcSources): Map<DnD5eEntityState, OpeningVitals> {
+    const party = new Map<DnD5eEntityState, OpeningVitals>();
+    for (const instance of openingPartyPcs(state.entityStates, id => this.pcs.has(id))) {
+      const pc = this.pcs.get(instance.templateId);
+      if (!pc || this.selection !== state.id || state.secondaryPcIds?.includes(pc.entityId) || pc.row.binding || pc.live) continue;
+      const { currentHp, maxHp, tempHp } = this.startingSeed(pc, instance).values.vitals ?? instance;
+      party.set(instance, {
+        carryRevision: pc.original.carryRevision, currentHp, maxHp, tempHp: tempHp ?? 0,
+        source: sources.get(pc.entityId) ?? null,
+      });
+    }
+    return party;
+  }
+
+  /** Check every choice before the first claim, naming all that need another look. */
+  private resolveOpeningHp(
+    state: DnD5eEncounterState, openingHp: OpeningHp | undefined, sources: PcSources,
+    nameOf: (instance: DnD5eEntityState) => string = () => "a character",
+  ): Map<number, number> {
+    const opening = new Map<number, number>();
+    if (!openingHp) return opening;
+    // On the draft as earlier events in the request left it.
+    const party = this.openingVitals(state, sources);
+    const claimable = new Map([...party].map(([instance, vitals]) => [instance.instanceId, vitals]));
+    const stale: string[] = [];
+    for (const { instanceId, hp, reviewed } of openingHp.choices) {
+      const vitals = claimable.get(instanceId);
+      if (!vitals || !samePcJson(vitals, reviewed)) {
+        const member = state.entityStates.find(entry => entry.instanceId === instanceId);
+        stale.push(member ? nameOf(member) : "a character");
+      } else if (hp !== "keep") opening.set(instanceId, hp === "full" ? vitals.maxHp : hp);
+    }
+    if (openingHp.wholeParty) {
+      const listed = new Set(openingHp.choices.map(choice => choice.instanceId));
+      for (const instance of party.keys()) if (!listed.has(instance.instanceId)) stale.push(nameOf(instance));
+    }
+    if (stale.length) {
+      throw new ConflictError(`Starting HP changed for ${stale.join(", ")}. Review it before starting combat.`);
+    }
+    return opening;
+  }
+
+  /** Without vitals the board keeps the GM's setup edits. */
+  private startingSeed(pc: LockedPc, instance: DnD5eEntityState) {
+    return this.seed(pc, instance, instance.pcCarryRevision !== pc.row.carryRevision);
+  }
+
+  private claim(
+    state: DnD5eEncounterState, instance: DnD5eEntityState, added = false, openingHp?: number,
+  ): DnD5eEncounterEvent[] {
     const pc = this.pcs.get(instance.templateId);
     if (!pc || this.selection !== state.id || state.secondaryPcIds?.includes(pc.entityId) ||
         firstCopy(state, pc.entityId) !== instance) return [];
@@ -304,7 +402,14 @@ export class PcEncounterAuthority {
     }
     setBinding(pc, { encounterId: state.id, instanceId: instance.instanceId });
     this.transitions.push({ kind: "claim", entityId: pc.entityId, encounterId: state.id, instanceId: instance.instanceId });
-    const seed = this.seed(pc, instance, added || instance.pcCarryRevision !== pc.row.carryRevision);
+    const seed = added ? this.seed(pc, instance, true) : this.startingSeed(pc, instance);
+    if (openingHp !== undefined) {
+      const { maxHp, tempHp, exhaustion, conditions } = seed.values.vitals ?? instance;
+      seed.values.vitals = {
+        maxHp, currentHp: openingHp, tempHp, conditions: conditions ?? [],
+        ...(exhaustion !== undefined && { exhaustion }),
+      };
+    }
     if (!added && pc.row.build) {
       const before = pc.row.play ?? initialPcPlayState();
       const play = recoverPcInitiative(pc.row.build, before, pc.scores, pc.items);
@@ -376,7 +481,7 @@ export class PcEncounterAuthority {
   static async releaseCurrentEncounter(db: SqlExecutor, encounterId: number): Promise<PcEncounterChanges> {
     const state = await getSnapshot(encounterId, db);
     const bound = await readBoundCharacterIds(db, encounterId);
-    const pcs = await lockCharacters(db, [...(state?.entityStates.map(entity => entity.templateId) ?? []), ...bound]);
+    const pcs = await loadCharacters(db, [...(state?.entityStates.map(entity => entity.templateId) ?? []), ...bound]);
     const authority = new PcEncounterAuthority(pcs, encounterId, null, true, encounterId, encounterId);
     if (state) authority.release(state, true);
     for (const pc of pcs.values()) {

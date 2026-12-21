@@ -1,4 +1,5 @@
 import { changeEffects, reconcileEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { replayRosterChange, rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -11,6 +12,7 @@ import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/Event
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { addEntity, combatProfile, damage, encounterEntity, encounterState, removeEntity } from "../../../../../tests/fixtures/encounters.js";
 import type { ActionRecord, ActionReversal, PcAuthorityFact } from "./actionRecord.js";
+import { prepareDamageRequest, type PreparedDamage } from "../damageRequest.js";
 import { effectDelta, effectReplay, isPlacement } from "../dnd5eRequestExecutor.js";
 import { deriveAction } from "./deriveAction.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
@@ -31,10 +33,27 @@ function table() {
     viewer: { userId: 1, isGm: true, isCurrentMember: true }, profilesByTemplateId,
   };
   function record(...appliedEvents: DnD5eEncounterEvent[]) {
+    return journal(appliedEvents);
+  }
+  /** A reviewed hit of 14, by a combatant or uncredited, with a share for each recipient. */
+  function review(sourceId: number | null, shares: [number, "full" | "half" | "zero"][]) {
+    const member = (instanceId: number) => ({
+      instanceId, templateId: context.state.entityStates.find(row => row.instanceId === instanceId)!.templateId });
+    const source = sourceId === null
+      ? { source: null, actionSource: { kind: "unknown" as const } }
+      : { source: member(sourceId), actionSource: { kind: "combatant" as const, instanceId: sourceId } };
+    const recipients = shares.map(([targetId, share]) =>
+      ({ recipient: member(targetId), share, facts: { targetId, status: "known" as const, defenses: [] } }));
+    const command: DamageRequest = { encounterId: 12, runId: null, ...source, mode: "resolved", expression: "14", amount: 14, recipients };
+    const prepared = prepareDamageRequest(command, { encounterId: 12, runId: null, source: source.source, recipients });
+    if (!prepared) throw new Error("Refused");
+    return journal(prepared.hits.map(hit => damage(hit.targetId, hit.amount)), prepared);
+  }
+  function journal(appliedEvents: DnD5eEncounterEvent[], reviewed?: PreparedDamage) {
     const { state, runId, encounterId, viewer } = context;
     const { action } = deriveAction(state, {
       appliedEvents, version: state.version + 1, operationId: crypto.randomUUID(), encounterId, createdAt: new Date().toISOString(),
-    }, { recordedBy: viewer, profilesByTemplateId, campaignId: 1 });
+    }, { recordedBy: viewer, profilesByTemplateId, campaignId: 1, damage: reviewed });
     for (const event of appliedEvents) DnD5eEventProcessor.applyEvent(state, event);
     state.version++;
     const row: ActionRecord = { ...action, runId, pcAuthority: [], isEffective: true, lastReversalId: null };
@@ -70,7 +89,7 @@ function table() {
     });
     return plan.statistics;
   }
-  return { context, record, preview, commit, profilesByTemplateId };
+  return { context, record, review, preview, commit, profilesByTemplateId };
 }
 
 test("A lethal hit and its burial undo together under an unrelated Bless and redo exactly once", () => {
@@ -1175,4 +1194,140 @@ test("holds and concentrations that are not linked are corrected independently",
   change({ type: "endConcentration", instanceId: 0 });
   commit(preview("undo", removed));
   expect(names()).toEqual(["Focus", "Hold", "Second hold"]);
+});
+
+test("An earlier hit undoes beneath a fully prevented one, which is undone and redone without touching the board", () => {
+  const { context, record, review, preview, commit } = table();
+  const hit = record(damage(1, 3));
+  const prevented = review(0, [[1, "zero"]]);
+  expect(prevented).toMatchObject({ kind: "damage", appliedEvents: [], changes: [], writeKeys: [] });
+  commit(preview("undo", hit));
+  commit(preview("redo", hit));
+
+  const board = structuredClone(context.state);
+  const undo = preview("undo", prevented);
+  expect(undo.targets).toEqual([{ operationId: prevented.operationId, expectedLastReversalId: null }]);
+  commit(undo);
+  expect(context.state).toEqual({ ...board, version: board.version + 1 });
+  expect(planReversal(context, undo)).toMatchObject({ ok: false, reason: "stale" });
+  expect(previewReversal(context, "undo", prevented.operationId)).toMatchObject({ ok: false, reason: "stale" });
+  commit(preview("redo", prevented));
+  expect(context.state).toEqual({ ...board, version: board.version + 2 });
+});
+
+test("A rewind and its redo carry a prevented hit in order between hits that landed", () => {
+  const { context, record, review, preview, commit } = table();
+  const hit = record(damage(1, 3));
+  const prevented = review(null, [[0, "zero"], [1, "zero"]]);
+  const mixed = review(0, [[1, "half"], [0, "zero"]]);
+  const board = structuredClone(context.state);
+  expect(board.entityStates.map(row => row.currentHp)).toEqual([10, 0]);
+  const suffix = [hit, prevented, mixed].map(action => action.operationId);
+  const rewind = preview("rewind", hit);
+  expect(rewind.targets.map(target => target.operationId)).toEqual(suffix);
+  const rest = rewind.targets.filter(target => target.operationId !== prevented.operationId);
+  expect(planReversal(context, { ...rewind, targets: rest })).toMatchObject({ ok: false, reason: "stale" });
+  commit(rewind);
+  expect(context.state.entityStates.map(row => row.currentHp)).toEqual([10, 10]);
+  // Any member of the group brings back all of it.
+  const redo = preview("redo", prevented);
+  expect(redo.targets.map(target => target.operationId)).toEqual(suffix);
+  commit(redo);
+  expect(context.state).toEqual({ ...board, version: board.version + 2 });
+});
+
+test("A prevented hit still depends on the reveal of its recipient, in both directions", () => {
+  const { context, record, review, preview, commit } = table();
+  context.state.entityStates[1].hidden = true;
+  const reveal = record({ type: "setHidden", values: { targetId: 1, hidden: false } });
+  const prevented = review(0, [[1, "zero"]]);
+  expect(previewReversal(context, "undo", reveal.operationId)).toEqual({
+    ok: false, reason: "dependency", blockerId: prevented.operationId });
+  commit(preview("undo", prevented));
+  commit(preview("undo", reveal));
+  expect(previewReversal(context, "redo", prevented.operationId)).toEqual({
+    ok: false, reason: "dependency", blockerId: reveal.operationId });
+  commit(preview("redo", reveal));
+  commit(preview("redo", prevented));
+});
+
+test("An action without events stays a barrier unless its review prevented every recipient", () => {
+  const { context, record, review } = table();
+  const hit = record(damage(0, 1));
+  const empty = review(0, [[1, "zero"]]);
+  const undo = () => [hit, empty].map(action => previewReversal(context, "undo", action.operationId));
+  expect(undo().map(result => result.ok)).toEqual([true, true]);
+  const { reviewedDamage } = empty;
+  if (!reviewedDamage) throw new Error("Missing review");
+  const refused = { ok: false, reason: "boundary", blockerId: empty.operationId };
+  // A legacy record, one whose damage never reached the board, and one that names no outcome.
+  const unexplained: ActionRecord["reviewedDamage"][] = [
+    undefined, { ...reviewedDamage, outcomes: [{ targetId: 1, status: "damage", amount: 3 }] }, { ...reviewedDamage, outcomes: [] },
+  ];
+  for (const review of unexplained) {
+    empty.reviewedDamage = review;
+    expect(undo()).toEqual([refused, refused]);
+  }
+  empty.reviewedDamage = reviewedDamage;
+  const end = record({ type: "endCombat", values: {} });
+  context.state.phase = "running";
+  expect(undo()).toEqual([hit, empty].map(() => ({ ...refused, blockerId: end.operationId })));
+});
+
+test("A prevented hit on a PC cannot be reversed after its sheet binding is replaced", () => {
+  const { context, review, preview } = table();
+  const prevented = review(null, [[0, "zero"]]);
+  prevented.pcAuthority = [binding];
+  const undo = preview("undo", prevented);
+  context.bindings = [{ ...binding, encounterId: 20 }];
+  expect(planReversal(context, undo)).toEqual({ ok: false, reason: "handoff", blockerId: prevented.operationId });
+});
+
+type Table = ReturnType<typeof table>;
+const lost: [string, (game: Table) => void][] = [
+  ["control of the acting PC", game => void game.profilesByTemplateId.set(100, combatProfile(100))],
+  ["the prevented recipient to hiding", ({ context }) => { context.state.entityStates[2].hidden = true; }],
+  ["the prevented recipient to the reserve", ({ context }) => { context.state.entityStates[2].inReserve = true; }],
+  ["the prevented recipient to the grave", ({ context }) => { context.state.entityStates[2].inGrave = true; }],
+  ["the prevented recipient from the board", ({ context }) => { context.state.entityStates.splice(2, 1); }],
+  ["the prevented recipient to another template", ({ context }) => { context.state.entityStates[2].templateId = 101; }],
+  ["the attacker to hiding", ({ context }) => { context.state.entityStates[3].hidden = true; }],
+  ["the attacker from the board", ({ context }) => { context.state.entityStates.splice(3, 1); }],
+];
+test.each(lost)("A player who has lost %s cannot reverse a prevented or a mixed hit, the GM still can", (_, lose) => {
+  for (const kind of ["undo", "redo"] as const) {
+    for (const landed of [false, true]) {
+      const game = table();
+      const { context, review, preview, commit } = game;
+      const gm = context.viewer;
+      context.state = normalize(encounterState([0, 1, 2, 3].map(id => encounterEntity(id))));
+      context.viewer = player;
+      const hit = review(3, landed ? [[1, "half"], [2, "zero"]] : [[2, "zero"]]);
+      if (kind === "redo") commit(preview("undo", hit));
+      const offered = preview(kind, hit);
+      lose(game);
+      expect(previewReversal(context, kind, hit.operationId)).toEqual({ ok: false, reason: "forbidden" });
+      expect(planReversal(context, offered)).toEqual({ ok: false, reason: "forbidden" });
+      context.viewer = gm;
+      expect(previewReversal(context, kind, hit.operationId).ok).toBe(true);
+    }
+  }
+});
+
+test("Only its author may undo or redo a prevented hit, never rewind it, even after its attacker died", () => {
+  const { context, review, preview, commit, profilesByTemplateId } = table();
+  profilesByTemplateId.set(101, combatProfile(101, { controllerUserIds: [7, 8] }));
+  context.viewer = player;
+  const prevented = review(1, [[0, "zero"], [1, "zero"]]);
+  const other = review(1, [[0, "zero"]]);
+  commit(preview("undo", other));
+  commit(preview("redo", other));
+  expect(previewReversal(context, "rewind", other.operationId)).toEqual({ ok: false, reason: "forbidden" });
+  context.state.entityStates[1].inGrave = true;
+  // A dead attacker's hit stands corrected like any other. A dead recipient is out of the fight.
+  expect(previewReversal(context, "undo", other.operationId).ok).toBe(true);
+  expect(previewReversal(context, "undo", prevented.operationId)).toEqual({ ok: false, reason: "forbidden" });
+  context.state.entityStates[1].inGrave = false;
+  context.viewer = { ...player, userId: 8 };
+  expect(previewReversal(context, "undo", prevented.operationId)).toEqual({ ok: false, reason: "forbidden" });
 });

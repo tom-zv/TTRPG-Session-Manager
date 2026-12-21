@@ -1,8 +1,7 @@
 import type { EffectsState } from "./combat/effectsState.js";
 import type { Roster } from "./combat/rosterTypes.js";
-import { CoreEncounter } from "../coreEncounter.js";
+import type { BaseEncounterState, CoreEncounter, EncounterPhase } from "../coreEncounter.js";
 import type { EncounterSettings } from "./settings.js";
-import { BaseEncounterState } from "../coreEncounter.js";
 import { DnD5eEntitySummary, DnD5eEntity, DnD5eEntityState } from "./entity.js";
 
 /**
@@ -17,6 +16,8 @@ export interface DnD5eEncounterDetails extends CoreEncounter {
  * Encounter metadata with lightweight entity summaries
  */
 export interface DnD5eEncounterSummary extends DnD5eEncounterDetails {
+  /** Stored snapshot phase. Null or absent on older responses means unknown, even with a status label. */
+  phase?: EncounterPhase | null;
   encounterEntitySummaries?: DnD5eEntitySummary[]; //TODO; entity summaries arent implemented yet
 }
 

@@ -1,20 +1,40 @@
-.cancelButton {
-  margin-top: 1rem;
-  padding: 0.75rem 1.5rem;
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  border: none;
-  border-radius: var(--radius-md);
+.form, .form label {
+  display: grid;
+  gap: var(--spacing-sm);
+}
+
+.form {
+  overflow-wrap: anywhere;
+}
+
+.form small {
+  color: var(--text-secondary);
+}
+
+.form [role="alert"] {
+  color: var(--danger-text);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-md);
+}
+
+.form .party {
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  border: 1px solid var(--selected-border);
+  padding: var(--spacing-md);
   cursor: pointer;
-  font-size: var(--fs-base);
-  transition: background var(--transition-duration);
 }
 
-.cancelButton:hover:not(:disabled) {
-  background: var(--bg-hover);
+.party:has(:checked) {
+  background: var(--selected-bg);
 }
 
-.cancelButton:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.party small {
+  display: block;
+  margin-top: var(--spacing-xs);
 }

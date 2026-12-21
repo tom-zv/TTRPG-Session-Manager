@@ -1,8 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryFilters, type UseQueryResult } from "@tanstack/react-query";
 import type { CreateCampaignDTO, UpdateCampaignDTO } from "shared/DTO/campaigns/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import {
-  CampaignApiError,
   addCampaignMember,
   archiveCampaign,
   addCampaignPartyMember,
@@ -20,7 +19,45 @@ import {
   updateCampaign,
 } from "../campaignsApi.js";
 import { refreshAllEntityTemplates } from "src/pages/EncounterManager/services/dnd5e/entityTemplateCache.js";
+import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
 import { CAMPAIGN_KEYS } from "./keys.js";
+
+/**
+ * Reads the matching queries again after a change. A first read has no data yet, so invalidating
+ * alone would reuse it, although it may have read the state before the change: cancel it first.
+ */
+export async function readAgain(queryClient: QueryClient, filters: QueryFilters): Promise<void> {
+  await queryClient.cancelQueries(filters);
+  await queryClient.invalidateQueries(filters);
+}
+
+/** The last read succeeded and nothing newer is due, under way or waiting for the network. */
+export const isFreshRead = (query: UseQueryResult<unknown>): boolean =>
+  query.fetchStatus === "idle" && query.isSuccess && !query.isStale;
+
+/** One campaign's encounter list (GM) and what its players see, for each account that read them. */
+export function encounterListFilters(campaignId: number): QueryFilters {
+  const list = ENCOUNTER_KEYS.summaries();
+  return {
+    predicate: ({ queryKey }) =>
+      (queryKey[0] === CAMPAIGN_KEYS.all[0] && queryKey[2] === "currentEncounter" && queryKey[3] === campaignId)
+      || (list.every((part, index) => queryKey[index] === part) && queryKey[list.length + 1] === campaignId),
+  };
+}
+
+/** Reads both again. Resolves when both have answered or failed. */
+export function refreshEncounterLists(queryClient: QueryClient, campaignId: number): Promise<void> {
+  return readAgain(queryClient, encounterListFilters(campaignId));
+}
+
+/**
+ * After a 404 for the campaign itself (archived, or this player left its roster), reads the campaign
+ * list again, so the selection falls back as on the next load.
+ */
+export function followLostCampaign(queryClient: QueryClient, userId: number | undefined, error: unknown, signal: AbortSignal): void {
+  if (signal.aborted || userId === undefined || !(error instanceof Error && "status" in error && error.status === 404)) return;
+  void queryClient.invalidateQueries({ queryKey: CAMPAIGN_KEYS.list(userId), exact: true });
+}
 
 /** The campaigns this account can open. Read again on each mount: a GM may change a roster elsewhere. */
 export function useCampaigns() {
@@ -87,36 +124,38 @@ export function useCampaignParty(campaignId: number | null, options: { enabled?:
  * Keyed by account and campaign, so an answer for one campaign is never drawn for another.
  */
 export function useCurrentEncounter(campaignId: number | null) {
-  const userId = useAuth().currentUser?.id;
+  const { currentUser, sessionToken } = useAuth();
+  const userId = currentUser?.id;
+  // The token authorizes this request and must stay out of the shared cache key.
+  const queryFn = async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
+    try {
+      return await getCurrentEncounter(campaignId!, sessionToken!, signal);
+    } catch (error) {
+      followLostCampaign(client, userId, error, signal);
+      throw error;
+    }
+  };
   return useQuery({
     queryKey: CAMPAIGN_KEYS.currentEncounter(userId ?? 0, campaignId ?? 0),
-    queryFn: async ({ signal, client }) => {
-      try {
-        return await getCurrentEncounter(campaignId!, signal);
-      } catch (error) {
-        // The campaign was archived or this player left its roster: read the campaign list again,
-        // so the selection falls back as on the next load.
-        if (error instanceof CampaignApiError && error.status === 404 && userId !== undefined) {
-          void client.invalidateQueries({ queryKey: CAMPAIGN_KEYS.list(userId), exact: true });
-        }
-        throw error;
-      }
-    },
-    enabled: userId !== undefined && campaignId !== null,
+    queryFn,
+    enabled: userId !== undefined && sessionToken !== null && campaignId !== null,
     refetchOnMount: "always",
   });
 }
 
 /**
- * The campaign's past fights (ended combat), newest first. Read on every mount and invalidated by
+ * The campaign's past fights (ended combat), latest End first. Read on every mount and invalidated by
  * change signals and by phase changes on a board of this campaign.
  */
 export function useEncounterHistory(campaignId: number) {
-  const userId = useAuth().currentUser?.id;
+  const { currentUser, sessionToken } = useAuth();
+  const userId = currentUser?.id;
+  // The token authorizes this request and must stay out of the shared cache key.
+  const queryFn = ({ signal }: { signal: AbortSignal }) => getEncounterHistory(campaignId, sessionToken!, signal);
   return useQuery({
     queryKey: CAMPAIGN_KEYS.encounterHistory(userId ?? 0, campaignId),
-    queryFn: ({ signal }) => getEncounterHistory(campaignId, signal),
-    enabled: userId !== undefined,
+    queryFn,
+    enabled: userId !== undefined && sessionToken !== null,
     refetchOnMount: "always",
   });
 }
@@ -168,10 +207,8 @@ function useRefreshCampaignParty(campaignId: number) {
   const userId = useAuth().currentUser?.id;
   return async () => {
     if (userId === undefined) return;
-    const filter = { queryKey: CAMPAIGN_KEYS.party(userId, campaignId), exact: true };
     // A mutation response or a GET started before this write can contain older membership.
-    await queryClient.cancelQueries(filter);
-    await queryClient.invalidateQueries(filter);
+    await readAgain(queryClient, { queryKey: CAMPAIGN_KEYS.party(userId, campaignId), exact: true });
   };
 }
 

@@ -1,7 +1,9 @@
 import type { SqlExecutor } from "src/db.js";
 import type { EncounterPhase, SystemType } from "shared/domain/encounters/coreEncounter.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
+import type { EncounterSummaryDB } from "src/api/encounters/types.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
 import { DnD5eEncounterEngine } from "./dnd5e/dnd5eEncounterEngine.js";
 import type { IEncounterEngine } from "./encounterEngine.js";
 
@@ -12,14 +14,22 @@ export class EncounterNotFoundError extends Error {
   }
 }
 
+/** An encounter whose combat has ended. The run and End time are null when they were not recorded. */
+export interface EndedEncounter {
+  encounterId: number;
+  runId: string | null;
+  endedAt: string | null;
+}
+
 /** What the generic layers need from a game system. A new system is one entry here. */
 type EncounterSystem = {
   /** Builds an engine from the stored state, or returns null when the encounter has none. */
   loadEngine(encounterId: number, campaignId: number): Promise<IEncounterEngine | null>;
   /** The stored combat phase, or null without stored state. */
   readPhase(encounterId: number): Promise<EncounterPhase | null>;
-  /** A campaign's encounters of this system whose combat has ended, most recently changed first. */
-  listEndedEncounterIds(campaignId: number): Promise<number[]>;
+  listSummaries(campaignId: number, db: SqlExecutor): Promise<EncounterSummaryDB[]>;
+  /** A campaign's encounters of this system whose combat has ended, in any order. */
+  listEndedEncounters(campaignId: number, db: SqlExecutor): Promise<EndedEncounter[]>;
   /** Finalize system state in the transaction and optionally return work to run after commit. */
   releaseCurrentEncounter(db: SqlExecutor, encounterId: number): Promise<(() => void) | undefined>;
 };
@@ -32,7 +42,12 @@ const ENCOUNTER_SYSTEMS: Record<SystemType, EncounterSystem> = {
     },
     releaseCurrentEncounter: (db, encounterId) => DnD5eEncounterEngine.releaseCurrentEncounter(db, encounterId),
     readPhase: (encounterId) => dnd5eEncounterSnapshotsModel.getPhase(encounterId),
-    listEndedEncounterIds: (campaignId) => dnd5eEncounterSnapshotsModel.getEndedEncounterIds(campaignId),
+    listSummaries: (campaignId, db) => dnd5eEncounterSnapshotsModel.getCampaignSummaries(campaignId, db),
+    async listEndedEncounters(campaignId, db) {
+      const ids = await dnd5eEncounterSnapshotsModel.getEndedEncounterIds(campaignId, db);
+      const completions = new Map((await actionModel.listCompletions(ids, db)).map((run) => [run.encounterId, run]));
+      return ids.map((encounterId) => completions.get(encounterId) ?? { encounterId, runId: null, endedAt: null });
+    },
   },
 };
 
@@ -44,15 +59,29 @@ export async function loadEncounterEngine(encounterId: number): Promise<IEncount
   return engine;
 }
 
+export function listEncounterSummaries(system: SystemType, campaignId: number, db: SqlExecutor): Promise<EncounterSummaryDB[]> {
+  return ENCOUNTER_SYSTEMS[system].listSummaries(campaignId, db);
+}
+
 /** The stored combat phase of an encounter of any system, or null when it has none. */
 export async function readEncounterPhase(encounterId: number, system: SystemType): Promise<EncounterPhase | null> {
   return (await ENCOUNTER_SYSTEMS[system]?.readPhase(encounterId)) ?? null;
 }
 
-/** The campaign's encounters whose combat has ended (the stored phase decides), for every system. */
-export async function listEndedEncounterIds(campaignId: number): Promise<number[]> {
-  const perSystem = await Promise.all(Object.values(ENCOUNTER_SYSTEMS).map((system) => system.listEndedEncounterIds(campaignId)));
-  return perSystem.flat();
+/**
+ * The campaign's encounters whose combat has ended (the stored phase decides), for every system:
+ * latest End first, then those without an End time. Ties go to the newest encounter. Pass one read
+ * snapshot as `db`, so a phase is never paired with another run's End.
+ */
+export async function listEndedEncounters(campaignId: number, db: SqlExecutor): Promise<EndedEncounter[]> {
+  const ended: EndedEncounter[] = [];
+  for (const system of Object.values(ENCOUNTER_SYSTEMS)) ended.push(...await system.listEndedEncounters(campaignId, db));
+  return ended.sort((a, b) => {
+    if (a.endedAt === null || b.endedAt === null) {
+      return Number(a.endedAt === null) - Number(b.endedAt === null) || b.encounterId - a.encounterId;
+    }
+    return Date.parse(b.endedAt) - Date.parse(a.endedAt) || b.encounterId - a.encounterId;
+  });
 }
 
 export async function releaseCurrentEncounter(db: SqlExecutor, encounterId: number): Promise<(() => void) | undefined> {

@@ -116,14 +116,15 @@ test("one GM gear follows confirmed settings through setup updates and combat", 
   confirmExpiry(4, false);
   expect(screen.getByLabelText("Composition name")).toHaveValue("Patrol draft");
   await user.keyboard("{Escape}");
-  await user.click(gear());
+  const trigger = gear();
+  await user.click(trigger);
   expect(expiry()).not.toBeChecked();
   confirmExpiry(5, true);
-  expect(gear()).toHaveAttribute("aria-expanded", "true");
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
   expect(expiry()).toBeChecked();
   confirmExpiry(6, false);
   expect(expiry()).not.toBeChecked();
-  await user.click(gear());
+  await user.keyboard("{Escape}");
   act(() => socket().serverEmit("encounter:operation", {
     encounterId: 12, version: 7, operationId: "start", appliedEvents: [{ type: "startCombat", values: {} }],
   }));
@@ -133,4 +134,31 @@ test("one GM gear follows confirmed settings through setup updates and combat", 
   rerender(view(false));
   expect(screen.queryByRole("button", { name: "Encounter settings" })).toBeNull();
   expect(screen.queryByRole("dialog", { name: "Encounter settings" })).toBeNull();
+});
+
+test("Apply sends all eight edits to the open board and a late ack cannot reopen the GM dialog", async () => {
+  const user = userEvent.setup();
+  const { rerender } = renderWithProviders(view(), {
+    user: testUser(), campaigns: [testCampaign()], route: "/encounter-manager/1/12",
+  });
+  await user.click(await button("Encounter settings"));
+  for (const toggle of screen.getAllByRole("switch")) await user.click(toggle);
+  await user.click(await button("Hidden"));
+  expect(socket().emitsOf("encounter:request")).toHaveLength(0);
+  await user.click(await button("Apply to encounter"));
+  expect(socket().emitsOf("encounter:request")).toMatchObject([[{
+    encounterId: 12, baseVersion: 3,
+    requestedEvents: [{ type: "updateEncounterSettings", values: { patch: {
+      automation: { expiry: false, recurringSaves: false, concentrationChecks: false, concentrationLoss: false,
+        impliedConditions: false, immunityWarnings: false, zeroHpTransfer: "auto" },
+      visibility: { monsterHp: "hidden" },
+    } } }],
+  }]]);
+  rerender(view(false));
+  await act(async () => { socket().ack("encounter:request", { success: true }); });
+  expect(screen.queryByRole("dialog", { name: "Encounter settings" })).toBeNull();
+  rerender(view());
+  await user.click(await button("Encounter settings"));
+  expect(await button("Status")).toHaveAttribute("aria-pressed", "true");
+  expect(await button("Apply to encounter")).toBeDisabled();
 });

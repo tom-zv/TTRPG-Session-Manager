@@ -24,6 +24,21 @@ export const makeEntityStateful = (templateId: number, instanceId: number, hp: n
     conditions: [],
 });
 
+/** The PCs that can take a starting HP choice, once each: the copy Start would claim, if it opens
+ * in the fight on the party's side. Leaves out companions, reserves, graves and later copies. */
+export function openingPartyPcs<T extends Pick<DnD5eEntityState, "instanceId" | "templateId" | "inReserve" | "inGrave" | "affiliation">>(
+  members: readonly T[], isPc: (templateId: number) => boolean,
+): T[] {
+  const first = new Map<number, T>();
+  for (const member of members) {
+    const { templateId, instanceId, inReserve } = member;
+    if (inReserve || !isPc(templateId)) continue;
+    const earlier = first.get(templateId);
+    if (!earlier || instanceId < earlier.instanceId) first.set(templateId, member);
+  }
+  return [...first.values()].filter(member => !member.inGrave && member.affiliation === "party");
+}
+
 /** Clients can supply a plain snapshot when the destination is an Immer draft. */
 export function applyCombatRestore(
   state: DnD5eEncounterState, event: Extract<GlobalEvent, { type: "restoreCombat" }>, snapshot = state,

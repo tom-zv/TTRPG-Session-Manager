@@ -4,6 +4,7 @@ import type {
   CampaignPartyControllerDTO,
   CampaignPartyMemberDTO,
   CurrentEncounterDTO,
+  PastEncounterDTO,
 } from "shared/DTO/campaigns/types.js";
 import type { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB } from "src/api/campaigns/types.js";
 import { isPlainObject } from "shared/domain/encounters/settings.js";
@@ -56,4 +57,10 @@ export function currentEncounterToDto(encounter: EncounterDB): CurrentEncounterD
     status: encounter.status,
     createdAt: toIso(encounter.created_at),
   };
+}
+
+export function pastEncounterToDto(
+  encounter: EncounterDB, { runId, endedAt }: Pick<PastEncounterDTO, "runId" | "endedAt">,
+): PastEncounterDTO {
+  return { ...currentEncounterToDto(encounter), runId, endedAt };
 }

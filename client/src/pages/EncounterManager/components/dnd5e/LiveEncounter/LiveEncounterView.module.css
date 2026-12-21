@@ -13,6 +13,11 @@
   backdrop-filter: blur(8px);
 }
 
+.backToList {
+  flex: none;
+  color: var(--accent-text);
+}
+
 .panelsLocked {
   flex: 1;
   min-height: 0;
@@ -45,7 +50,7 @@
   border: 1px solid var(--encounter-border);
 }
 
-/* Outlined so the destructive reset reads apart from the ghost Exit button. */
+/* Outlined so the destructive reset reads apart from the neutral header actions. */
 .resetButton {
   border-color: rgba(var(--danger-rgb), 0.55);
 }

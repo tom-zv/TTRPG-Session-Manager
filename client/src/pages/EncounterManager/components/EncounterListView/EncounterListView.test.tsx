@@ -6,12 +6,18 @@ import { state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { BoardLibrary } from "../dnd5e/Shared/Prep/CompositionLibrary.js";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
+import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
-import EncounterListView from "./EncounterListView.js";
+import type { PlayerSelectionState, useEncounterListState } from "../../api/dnd5e/encounters/query/useEncounterListState.js";
+import { EncounterListView, useEncounterListPlace } from "./EncounterListView.js";
 
-beforeEach(() => sessionStorage.clear());
+beforeEach(() => {
+  sessionStorage.clear();
+  installLayoutApis();
+});
 
 const campaign: CampaignDTO = { id: 11, name: "Ashes", description: "", driveUrl: null, archived: false };
 const ambush: DnD5eEncounterSummary = {
@@ -19,12 +25,20 @@ const ambush: DnD5eEncounterSummary = {
   location: "", difficulty: "medium", createdAt: "2026-11-01T00:00:00.000Z", entityCount: 2,
 };
 
-const listView = (encounterSummaries: DnD5eEncounterSummary[]) => (
-  <EncounterListView
-    system="dnd5e" campaign={campaign} setSystem={vi.fn()} onOpen={vi.fn()}
-    encounterSummaries={encounterSummaries} isGm showStats={false}
-  />
-);
+type ListState = ReturnType<typeof useEncounterListState>;
+const listed = (encounters: DnD5eEncounterSummary[], selection: PlayerSelectionState = { status: "waiting" }): ListState =>
+  ({ summaries: { status: "ready", encounters }, selection, retry: async () => {} });
+
+/** The list with its own place, as CampaignPrep holds it. */
+function List({ list, onOpen = vi.fn(), userId }: { list: ListState; onOpen?: (id: number) => void; userId?: number }) {
+  return <EncounterListView system="dnd5e" campaign={campaign} setSystem={vi.fn()} onOpen={onOpen}
+    list={list} place={useEncounterListPlace()} userId={userId} isGm showStats={false} />;
+}
+
+const chooseDelete = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(screen.getByRole("button", { name: `More actions for ${ambush.name}` }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete encounter…" }));
+};
 
 const renderList = (encounterSummaries: DnD5eEncounterSummary[] = [ambush]) => {
   const deleted: string[] = [];
@@ -34,8 +48,8 @@ const renderList = (encounterSummaries: DnD5eEncounterSummary[] = [ambush]) => {
       return json({ success: true });
     }),
   );
-  const view = renderWithProviders(listView(encounterSummaries));
-  return { deleted, rerender: (next: DnD5eEncounterSummary[]) => view.rerender(listView(next)) };
+  const view = renderWithProviders(<List list={listed(encounterSummaries)} />);
+  return { deleted, rerender: (next: DnD5eEncounterSummary[]) => view.rerender(<List list={listed(next)} />) };
 };
 
 describe("deleting an encounter", () => {
@@ -43,7 +57,7 @@ describe("deleting an encounter", () => {
     const user = userEvent.setup();
     const { deleted } = renderList();
 
-    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await chooseDelete(user);
     const question = await screen.findByRole("dialog", { name: "Delete encounter?" });
     expect(question).toHaveTextContent("Delete this encounter? This cannot be undone.");
     expect(deleted).toEqual([]);
@@ -58,12 +72,12 @@ describe("deleting an encounter", () => {
     const user = userEvent.setup();
     const { deleted } = renderList();
 
-    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await chooseDelete(user);
     await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await chooseDelete(user);
     await screen.findByRole("dialog");
     await user.keyboard("{Escape}");
 
@@ -75,7 +89,7 @@ describe("deleting an encounter", () => {
     const user = userEvent.setup();
     const { deleted, rerender } = renderList();
 
-    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await chooseDelete(user);
     await screen.findByRole("dialog", { name: "Delete encounter?" });
 
     rerender([]);
@@ -83,6 +97,57 @@ describe("deleting an encounter", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(deleted).toEqual([]);
   });
+});
+
+const creationBody = (name: string) => ({
+  campaignId: campaign.id,
+  data: { name, system: "dnd5e", status: "planned", description: "", location: "",
+    gmNotes: { text: "", timestamp: expect.any(String) } },
+});
+
+test.each([400, 404])("after %i creation keeps the complete draft on local and server refusal and sends only the trimmed name with defaults", async status => {
+  const user = userEvent.setup();
+  const creates: unknown[] = [];
+  const reply = Promise.withResolvers<void>();
+  const onOpen = vi.fn();
+  server.use(http.get("/api/campaigns/11/party", () => json({ party: [] })));
+  server.use(http.post("/api/dnd5e/encounters", async ({ request }) => {
+    creates.push(await request.json());
+    await reply.promise;
+    if (creates.length > 1) return json({ insertId: 777 });
+    return HttpResponse.json({ message: "Campaign not found" }, { status });
+  }));
+  renderWithProviders(<List list={listed([])} userId={91} onOpen={onOpen} />, { user: testUser({ id: 91 }) });
+  await user.click(screen.getByRole("button", { name: "New Encounter" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "New encounter in Ashes" }));
+  const field = dialog.getByRole("textbox");
+  await waitFor(() => expect(field).toHaveFocus());
+  expect(field).toHaveValue("");
+  expect(dialog.getByText(/D&D 5e/i)).toBeVisible();
+  expect(dialog.getByText(/players.*Start/i)).toBeVisible();
+  await user.keyboard("   {Enter}");
+  expect(dialog.getByRole("alert")).toHaveTextContent(/name/i);
+  const name = "🦉".repeat(128);
+  await user.paste(name + "x");
+  await user.keyboard("{Enter}");
+  expect(field).toHaveValue("   " + name + "x");
+  expect(dialog.getByRole("alert")).toHaveTextContent(/128/);
+  expect(creates).toEqual([]);
+  await user.keyboard("{Backspace} {Enter}");
+  await waitFor(() => expect(creates).toHaveLength(1));
+  expect(dialog.getByText(/no party yet/)).toBeVisible();
+  expect(dialog.queryByRole("checkbox")).toBeNull();
+  await user.keyboard("{Enter}{Escape}");
+  expect(field).toHaveFocus();
+  reply.resolve();
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Campaign not found");
+  expect(field).toHaveValue("   " + name + " ");
+  expect(field).toHaveFocus();
+  expect(creates).toEqual([creationBody(name)]);
+  await user.clear(field);
+  await user.keyboard("Ford{Enter}");
+  await waitFor(() => expect(onOpen).toHaveBeenCalledWith(777, false));
+  expect(creates).toEqual([creationBody(name), creationBody("Ford")]);
 });
 
 function servePatrol() {
@@ -106,15 +171,26 @@ test("a lost creation response offers refreshed IDs even for identically named e
     }),
     http.get("/api/dnd5e/encounters/summaries", ({ request }) =>
       json({ encounters: new URL(request.url).searchParams.get("campaignId") === "11"
-        ? [301, 302].map(id => ({ ...ambush, name: "Patrol", id })) : [] })),
+        ? [301, 302].map(id => ({ ...ambush, name: "🦉".repeat(128), id })) : [] })),
   );
-  const view = () => <EncounterListView system="dnd5e" campaign={campaign} setSystem={vi.fn()} onOpen={onOpen}
-    userId={91} encounterSummaries={[]} isGm showStats={false} />;
+  const view = () => <List list={listed([])} onOpen={onOpen} userId={91} />;
   const { rerender } = renderWithProviders(view(), { user: testUser({ id: 91 }) });
   await user.click(screen.getByRole("button", { name: "Encounter library" }));
   await user.click(await screen.findByRole("button", { name: "Create encounter" }));
   const create = await screen.findByRole("button", { name: "Create and review setup" });
   await waitFor(() => expect(create).toBeEnabled());
+  const field = screen.getByRole("textbox", { name: "Encounter name" });
+  await user.clear(field);
+  await user.paste("  ");
+  expect(create).toBeDisabled();
+  await user.paste("x".repeat(129));
+  expect(field).toHaveValue("  " + "x".repeat(129));
+  expect(screen.getByRole("alert")).toHaveTextContent(/128/);
+  await user.keyboard("{Enter}");
+  expect(sessionStorage.getItem("pendingComposition.91.11")).toBeNull();
+  expect(creates).toEqual([]);
+  await user.clear(field);
+  await user.paste("  " + "🦉".repeat(128) + "  ");
   await user.click(create);
   await screen.findByRole("button", { name: /Check #301/ });
   expect(onOpen).not.toHaveBeenCalled();
@@ -125,7 +201,7 @@ test("a lost creation response offers refreshed IDs even for identically named e
   await user.click(screen.getByRole("button", { name: "Resume creation" }));
   await user.click(await screen.findByRole("button", { name: "Rejoin encounter #302" }));
   expect(onOpen.mock.calls).toEqual([[302], [302]]);
-  expect(creates).toEqual([{ campaignId: 11, data: expect.objectContaining({ name: "Patrol" }) }]);
+  expect(creates).toEqual([creationBody("🦉".repeat(128))]);
 });
 
 test.each(["completed", "replaced", "applying"])("a late response cannot change the receipt after remount (%s, same revision)", async outcome => {
@@ -137,8 +213,7 @@ test.each(["completed", "replaced", "applying"])("a late response cannot change 
   const applyComposition = vi.fn(() => application.promise);
   const stored = () => sessionStorage.getItem("pendingComposition.91.11");
   const button = (name: string | RegExp) => screen.findByRole("button", { name });
-  const list = <EncounterListView system="dnd5e" campaign={campaign} setSystem={vi.fn()} onOpen={onOpen}
-    userId={91} encounterSummaries={[]} isGm showStats={false} />;
+  const list = <List list={listed([])} onOpen={onOpen} userId={91} />;
   const board = <BoardLibrary campaignId={11} userId={91} disabled={false} prep={{ applyComposition }}
     encounter={{ ...ambush, ...state(0, { id: 301, phase: "setup" }), entities: [] }} />;
   let created = 0;
@@ -202,4 +277,175 @@ test.each(["completed", "replaced", "applying"])("a late response cannot change 
     post.resolve();
     application.resolve(true);
   }
+});
+
+describe("finding an encounter", () => {
+  const row = (id: number, name: string, overrides: Partial<DnD5eEncounterSummary> = {}): DnD5eEncounterSummary =>
+    ({ ...ambush, id, name, phase: "setup", createdAt: `2026-12-${id}T12:00:00.000Z`, ...overrides });
+  const bridge = row(19, "Bridge Patrol", { entityCount: 1 });
+  const vault = row(14, "The Lantern Vault", { location: "Abbey" });
+  const ford = row(12, "Blackwater Ford", { phase: "running" });
+  const mine = row(11, "Copper Mine", { phase: "running", description: "Below the abbey" });
+  const tower = row(10, "The Flooded Tower", { phase: "ended" });
+  const all = [mine, vault, tower, ford, bridge];
+  const sees = (summary: DnD5eEncounterSummary): PlayerSelectionState =>
+    ({ status: "selected", encounter: summary, summary, phase: summary.phase ?? null });
+  const pinned = () => within(screen.getByRole("region", { name: "Players see" }));
+  /** Each group's heading with the open controls shown under it. */
+  const groups = () => within(screen.getByRole("group", { name: "Encounters in Ashes" })).queryAllByRole("region").map(group => [
+    within(group).getByRole("heading").textContent,
+    ...within(group).queryAllByRole("button", { name: /^(Open|Prepare) / }).map(button => button.getAttribute("aria-label")),
+  ]);
+  const search = () => screen.getByRole("searchbox", { name: "Search encounters" });
+
+  test("preparation comes first, newest created first, with the fight players see pinned once and ended fights closed", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<List list={listed(all, sees(ford))} />);
+    expect(pinned().getByRole("heading", { name: "Blackwater Ford" })).toBeVisible();
+    expect(screen.queryByText(/difficulty/i)).toBeNull();
+    expect(pinned().getByText("Running")).toBeVisible();
+    expect(groups()).toEqual([
+      ["In prep2", "Prepare Bridge Patrol", "Prepare The Lantern Vault"],
+      ["Also running1", "Open Copper Mine"],
+      ["Ended1"],
+    ]);
+    expect(screen.getByRole("button", { name: "Prepare Bridge Patrol" })).toHaveAccessibleDescription(/1 combatant Created .*2026/);
+    await user.click(screen.getByRole("button", { name: /^Ended/ }));
+    expect(groups()[2]).toEqual(["Ended1", "Open The Flooded Tower"]);
+  });
+
+  test("a missing phase or count is not guessed from the status label", () => {
+    const old = row(9, "Old skirmish", { phase: null, status: "active", entityCount: undefined });
+    renderWithProviders(<List list={listed([old, mine])} />);
+    expect(groups()).toEqual([["Running1", "Open Copper Mine"], ["Phase unknown1", "Open Old skirmish"]]);
+    expect(screen.getByRole("button", { name: "Open Old skirmish" })).not.toHaveAccessibleDescription(/combatant/);
+  });
+
+  test("a search opens matching ended fights, looks in description and location, and closes them again when cleared", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<List list={listed(all, sees(ford))} />);
+    await user.type(search(), "tower");
+    expect(groups()).toEqual([["Ended1", "Open The Flooded Tower"]]);
+    await user.keyboard("{Escape}");
+    expect(groups().at(-1)).toEqual(["Ended1"]);
+    await user.type(search(), "abbey");
+    expect(groups()).toEqual([["In prep1", "Prepare The Lantern Vault"], ["Also running1", "Open Copper Mine"]]);
+  });
+
+  test("a search for the fight players see points to it above, also once it has ended", async () => {
+    const user = userEvent.setup();
+    const ended = { ...ford, phase: "ended" as const };
+    renderWithProviders(<List list={listed([ended, tower, mine], sees(ended))} />);
+    expect(pinned().getByText("Ended")).toBeVisible();
+    expect(groups()).toEqual([["Running1", "Open Copper Mine"], ["Other ended encounters1"]]);
+    await user.type(search(), "blackwater");
+    expect(screen.getByText("Find Blackwater Ford above under Players see.")).toBeVisible();
+    await user.type(search(), " nowhere");
+    expect(screen.getByText("No encounters match your filters.")).toBeVisible();
+    expect(pinned().getByRole("button", { name: "Open Blackwater Ford as GM" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(search()).toHaveFocus();
+    expect(search()).toHaveValue("");
+  });
+
+  test("an unconfirmed board or list never reads as a wait or an empty campaign, and Retry keeps focus in its part", async () => {
+    const user = userEvent.setup();
+    const retry = vi.fn(async () => {});
+    const show = (summaries: ListState["summaries"], selection: PlayerSelectionState) => <List list={{ summaries, selection, retry }} />;
+    const error = new Error("Database is down");
+    const { rerender } = renderWithProviders(show({ status: "pending" }, { status: "pending" }));
+    const neverAbsent = () => {
+      expect(screen.queryByText("Players are waiting")).toBeNull();
+      expect(screen.queryByText("No encounters yet")).toBeNull();
+    };
+    expect(screen.getByText("Loading encounters…")).toBeVisible();
+    neverAbsent();
+
+    // An empty list from before is not a fresh answer either.
+    rerender(show({ status: "error", error, encounters: [] }, { status: "error", error }));
+    neverAbsent();
+    expect(screen.getByText("Could not load the encounters.")).toBeVisible();
+    await user.click(pinned().getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+    rerender(show({ status: "pending", encounters: all }, { status: "pending" }));
+    expect(pinned().getByText(/Checking which encounter/)).toBeVisible();
+    expect(screen.getByRole("region", { name: "Players see" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Open Blackwater Ford" })).toBeVisible();
+
+    // Only the list failed: its last rows stay usable, and the selection has no known phase.
+    rerender(show({ status: "error", error, encounters: all }, { status: "selected", encounter: ford, phase: null }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/may be out of date/);
+    expect(pinned().getByText("Phase unknown")).toBeVisible();
+    rerender(show({ status: "ready", encounters: [] }, { status: "waiting" }));
+    expect(screen.getByText("Players are waiting")).toBeVisible();
+    expect(screen.getByText("No encounters yet")).toBeVisible();
+  });
+
+  test("lost access shows neither encounters nor a Retry that cannot help", () => {
+    const gone = { status: "unavailable" as const, reason: "access" as const, error: new Error("Campaign not found") };
+    renderWithProviders(<List list={{ ...listed([]), summaries: gone, selection: gone }} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Ashes is no longer available to you.");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByText("No encounters yet")).toBeNull();
+  });
+
+  test("J and K move through the shown encounters and Enter opens the focused one", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    renderWithProviders(<KeyboardShortcutsProvider><List list={listed(all, sees(ford))} onOpen={onOpen} /></KeyboardShortcutsProvider>);
+    await user.keyboard("j");
+    expect(screen.getByRole("button", { name: "Open Blackwater Ford as GM" })).toHaveFocus();
+    await user.keyboard("jjjjj");
+    expect(screen.getByRole("button", { name: "Open Copper Mine" })).toHaveFocus();
+    await user.keyboard("k{Enter}");
+    expect(onOpen.mock.calls).toEqual([[vault.id]]);
+  });
+
+  test("focus follows an encounter that moves into the pinned entry and lands on the heading when it is deleted", async () => {
+    const list = (state: ListState) => <List list={state} />;
+    const { rerender } = renderWithProviders(list(listed(all)));
+    act(() => screen.getByRole("button", { name: "Open Copper Mine" }).focus());
+    rerender(list(listed(all, sees(mine))));
+    expect(screen.getByRole("button", { name: "Open Copper Mine as GM" })).toHaveFocus();
+    rerender(list(listed([ford])));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  });
+});
+
+test.each(["select", "retry"])("lost ordinary reply requires fresh rows before %s", async choice => {
+  const user = userEvent.setup();
+  const onOpen = vi.fn();
+  const refresh = Promise.withResolvers<void>();
+  const posts: unknown[] = [];
+  server.use(
+    http.get("/api/campaigns/11/party", () => json({ party: [] })),
+    http.post("/api/dnd5e/encounters", async ({ request }) => {
+      posts.push(await request.json());
+      return posts.length === 1 ? HttpResponse.error() : json({ insertId: 303 });
+    }),
+    http.get("/api/dnd5e/encounters/summaries", async ({ request }) => {
+      await refresh.promise;
+      return json({ encounters: new URL(request.url).searchParams.get("campaignId") === "11"
+        ? [ambush, { ...ambush, id: 302 }] : [] });
+    }),
+  );
+  renderWithProviders(<List list={listed([])} userId={91} onOpen={onOpen} />, { user: testUser({ id: 91 }) });
+  await user.click(screen.getByRole("button", { name: "New Encounter" }));
+  await user.type(screen.getByLabelText("Encounter name"), ambush.name + "{Enter}");
+  const back = await screen.findByRole("button", { name: "Return to draft" });
+  expect(back).toBeDisabled();
+  refresh.resolve();
+  const row = await screen.findByRole("button", { name: /Open #302/ });
+  expect(screen.getByRole("button", { name: /Open #301/ })).toBeVisible();
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(posts).toHaveLength(1);
+  if (choice === "select") {
+    await user.click(row);
+  } else {
+    await user.click(back);
+    await screen.findByDisplayValue(ambush.name);
+    await user.click(screen.getByRole("button", { name: "Create & prepare" }));
+  }
+  await waitFor(() => expect(onOpen.mock.calls).toEqual(choice === "select" ? [[302]] : [[303, false]]));
+  expect(posts).toHaveLength(choice === "select" ? 1 : 2);
 });

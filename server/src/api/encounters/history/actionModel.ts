@@ -27,6 +27,36 @@ async function currentStartVersion(encounterId: number, db: SqlExecutor): Promis
   return rows[0]?.kind === "startCombat" ? rows[0].operation_version : null;
 }
 
+export interface RunCompletion extends ActionRun {
+  /** As recorded with the End action; null when this run has none. */
+  endedAt: string | null;
+}
+
+/** Each encounter's current run and its End. One request can hold several events (a Start and an
+ * End, say), so `kind` does not identify an End. Older records can also continue after it. */
+async function listCompletions(encounterIds: number[], db: SqlExecutor): Promise<RunCompletion[]> {
+  if (!encounterIds.length) return [];
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT r.encounter_id, r.run_id,
+            (SELECT JSON_UNQUOTE(JSON_EXTRACT(a.payload, '$.createdAt'))
+             FROM dnd5e.encounter_actions a
+             WHERE a.encounter_id = r.encounter_id AND a.run_id = r.run_id
+               AND JSON_CONTAINS(a.payload, '{"type":"endCombat"}', '$.appliedEvents')
+             ORDER BY a.operation_version DESC LIMIT 1) AS ended_at
+     FROM dnd5e.encounter_action_runs r
+     WHERE r.encounter_id IN (${encounterIds.map(() => "?").join(", ")})`,
+    encounterIds,
+  );
+  return rows.map(row => ({ encounterId: row.encounter_id, runId: row.run_id, endedAt: readIsoTime(row.ended_at) }));
+}
+
+/** Only the exact format the engine writes, so a damaged value reads as unknown. */
+function readIsoTime(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const time = new Date(value);
+  return !Number.isNaN(time.getTime()) && time.toISOString() === value ? value : null;
+}
+
 async function createRun(encounterId: number, transaction: SqlExecutor): Promise<ActionRun> {
   const runId = randomUUID();
   await transaction.execute(
@@ -149,4 +179,4 @@ async function canRestoreTemplates(
   return rows.length === ids.size;
 }
 
-export default { currentRun, currentStartVersion, ensureRun, resetRun, append, findAction, listPage, listAfter, canRestoreTemplates };
+export default { currentRun, currentStartVersion, listCompletions, ensureRun, resetRun, append, findAction, listPage, listAfter, canRestoreTemplates };

@@ -1,5 +1,6 @@
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { ResolvedSettings } from "shared/domain/encounters/settings.js";
+import type { CampaignSettings, EncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 import { DRIVE_URL_MAX_LENGTH } from "shared/domain/campaigns/driveLink.js";
 
 /**
@@ -30,7 +31,7 @@ export interface CampaignResponse {
   campaign: CampaignDTO;
 }
 
-/** Defaults for new D&D encounters, independent of personal visibility and grave settings. */
+/** Boolean rules used by the combat engine and the automation switches. */
 export const CAMPAIGN_AUTOMATION = {
   automation: {
     expiry: { type: "boolean", defaultValue: true, label: "Expiry", help: "End effects when their duration runs out." },
@@ -45,17 +46,15 @@ export const CAMPAIGN_AUTOMATION = {
 export type CampaignAutomation = ResolvedSettings<typeof CAMPAIGN_AUTOMATION>["automation"];
 
 /** GET and PATCH /api/campaigns/:id/automation (GM). */
-export interface CampaignAutomationDTO {
+export interface CampaignAutomationDTO extends CampaignSettings {
   campaignId: number;
   revision: number;
-  automation: CampaignAutomation;
 }
 
 /** Keep both the campaign and revision from the opening read. */
-export interface UpdateCampaignAutomationDTO {
+export interface UpdateCampaignAutomationDTO extends EncounterSettingsPatch {
   campaignId: number;
   expectedRevision: number;
-  automation: Partial<CampaignAutomation>;
 }
 
 /** `POST /api/campaigns` body (GM). */
@@ -130,12 +129,21 @@ export interface CurrentEncounterDTO {
   createdAt: string;
 }
 
+/** One ended fight. A Reset and new Start keep `id` but change `runId`, so compare both. */
+export interface PastEncounterDTO extends CurrentEncounterDTO {
+  /** The run that ended, as in the encounter's action history. Null when nothing was recorded. */
+  runId: string | null;
+  /** ISO time of that run's End, or null when it was not recorded. Never a creation or edit time. */
+  endedAt: string | null;
+}
+
 /**
  * `GET /api/campaigns/:id/encounter-history`: the campaign's encounters whose combat has ended (the
- * stored phase decides, not `status`), most recently changed first. Players open them read-only.
+ * stored phase decides, not `status`). Latest End first, then those without an End time; ties by
+ * newest `id`. Players open them read-only.
  */
 export interface EncounterHistoryResponse {
-  encounters: CurrentEncounterDTO[];
+  encounters: PastEncounterDTO[];
 }
 
 /** `GET /api/campaigns/:id/current-encounter`; `encounter` is null while the players wait. */

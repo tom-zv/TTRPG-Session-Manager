@@ -1,5 +1,6 @@
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
+import type { EncounterSummaryDB } from "../types.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { type EncounterPhase, isEncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
@@ -41,7 +42,7 @@ export async function getSnapshot(
   return normalizeDnD5eEncounterState(parsed);
 }
 
-/** A new encounter version advances history order. Cleanup can also normalize an old saved version. */
+/** `snapshot_at` follows the encounter version. Cleanup can also normalize an old saved version. */
 async function saveSnapshot(
   encounterId: number,
   snapshot: DnD5eEncounterState,
@@ -68,17 +69,29 @@ async function getPhase(encounterId: number): Promise<EncounterPhase | null> {
   return isEncounterPhase(phase) ? phase : null;
 }
 
-/**
- * A campaign's encounters whose combat has ended, by the stored phase (never the status label),
- * most recently changed first.
- */
-async function getEndedEncounterIds(campaignId: number): Promise<number[]> {
-  const [rows] = await dnd5ePool.execute<RowDataPacket[]>(
+/** Keep rows without a snapshot, including encounters still being created. */
+async function getCampaignSummaries(campaignId: number, db: SqlExecutor): Promise<EncounterSummaryDB[]> {
+  const [rows] = await db.execute<EncounterSummaryDB[] & RowDataPacket[]>(
+    `SELECT e.id, s.name AS \`system\`, e.campaign_id, e.name, e.description, e.status, e.location,
+        e.difficulty, e.gm_notes, e.created_at, JSON_UNQUOTE(JSON_EXTRACT(es.snapshot, '$.phase')) AS phase,
+        (SELECT COALESCE(SUM(ee.copies), 0) FROM core.encounter_entities ee WHERE ee.encounter_id = e.id) AS entity_count
+     FROM core.encounters e
+     JOIN core.systems s ON s.id = e.system_id
+     LEFT JOIN dnd5e.encounter_snapshots es ON es.encounter_id = e.id
+     WHERE e.campaign_id = ? AND s.name = 'dnd5e'
+     ORDER BY e.created_at DESC, e.id DESC`,
+    [campaignId]
+  );
+  return rows;
+}
+
+/** A campaign's encounters whose combat has ended, by the stored phase (never the status label). */
+async function getEndedEncounterIds(campaignId: number, db: SqlExecutor): Promise<number[]> {
+  const [rows] = await db.execute<RowDataPacket[]>(
     `SELECT s.encounter_id
      FROM dnd5e.encounter_snapshots s
      JOIN core.encounters e ON e.id = s.encounter_id
-     WHERE e.campaign_id = ? AND JSON_UNQUOTE(JSON_EXTRACT(s.snapshot, '$.phase')) = 'ended'
-     ORDER BY s.snapshot_at DESC, s.encounter_id DESC`,
+     WHERE e.campaign_id = ? AND JSON_UNQUOTE(JSON_EXTRACT(s.snapshot, '$.phase')) = 'ended'`,
     [campaignId]
   );
   return rows.map((row) => row.encounter_id as number);
@@ -89,5 +102,6 @@ export default {
   getSnapshot,
   saveSnapshot,
   getPhase,
+  getCampaignSummaries,
   getEndedEncounterIds,
 };

@@ -12,12 +12,13 @@ export interface HistoryAccess {
 }
 
 /**
- * What a history page depends on for access, without a lock a live commit would wait for. One
- * statement, so the phase and the selection are from the same moment. Null without the encounter.
+ * What a read of the board depends on for access, without a lock a live commit would wait for. One
+ * statement, so the phase, run and selection are from the same moment. Null without the encounter.
+ * `runId` is null until the fight records an action, as in one from before runs existed.
  */
 export async function readAccess(
   db: SqlExecutor, encounterId: number, userId: number,
-): Promise<HistoryAccess & { phase: EncounterPhase } | null> {
+): Promise<HistoryAccess & { phase: EncounterPhase; runId: string | null } | null> {
   const [rows] = await db.execute<RowDataPacket[]>(
     `SELECT c.archived_at IS NULL AS active,
             EXISTS (SELECT 1 FROM core.campaign_current_encounters s
@@ -25,7 +26,8 @@ export async function readAccess(
             EXISTS (SELECT 1 FROM core.campaign_members m
                     WHERE m.campaign_id = c.id AND m.user_id = ?) AS member,
             JSON_UNQUOTE(JSON_EXTRACT(b.snapshot, '$.phase')) AS phase,
-            JSON_EXTRACT(b.snapshot, '$.currentRound') > 0 AS fighting
+            JSON_EXTRACT(b.snapshot, '$.currentRound') > 0 AS fighting,
+            (SELECT r.run_id FROM dnd5e.encounter_action_runs r WHERE r.encounter_id = e.id) AS run_id
      FROM core.encounters e
      JOIN core.campaigns c ON c.id = e.campaign_id
      JOIN dnd5e.encounter_snapshots b ON b.encounter_id = e.id
@@ -39,6 +41,7 @@ export async function readAccess(
     active: Boolean(row.active), current: Boolean(row.current), member: Boolean(row.member),
     // Snapshots from before phases existed, as normalizeDnD5eEncounterState reads them.
     phase: isEncounterPhase(phase) ? phase : row.fighting ? "running" : "setup",
+    runId: row.run_id as string | null,
   };
 }
 

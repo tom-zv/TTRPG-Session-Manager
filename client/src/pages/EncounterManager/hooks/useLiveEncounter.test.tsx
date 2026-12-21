@@ -1,5 +1,6 @@
 import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import { act, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -7,7 +8,11 @@ import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encou
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterOperation, EncounterRequest } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
+import { installLayoutApis } from "src/test/fakes/matchMedia.js";
+import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
+import { Home } from "src/pages/Home/components/Home.js";
+import { EncounterManager } from "../components/EncounterManager.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
@@ -87,6 +92,164 @@ beforeEach(() => {
 });
 
 afterEach(() => resetFakeSockets());
+
+test("another GM can switch Home and delete the open fight while its name and notice stay until the GM returns to the list", async () => {
+  installLayoutApis();
+  const socket = fakeSocket("/encounter");
+  const path = `/encounter-manager/${CAMPAIGN_ID}`;
+  const mine = { ...board, id: 302, name: "Copper Mine" };
+  let selected = board;
+  // The campaign list has not caught up with the direct address yet.
+  let rows = [mine];
+  let deleted = false;
+  joined.entityStates[1].privateLabel = "Secret lookout";
+  server.use(
+    http.get("/api/dnd5e/encounters/301/details", () => deleted
+      ? apiError(404, "Encounter not found") : json({ encounterDetails: board })),
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: rows })),
+    http.get("/api/dnd5e/encounters/301/history", () => json({
+      encounterId: board.id, runId: "fight", version: joined.version, phase: "running", nextCursor: null, entries: [],
+    })),
+    http.get("/api/campaigns/11/current-encounter", () => json({ encounter: selected })),
+    http.get("/api/campaigns/11/members", () => json({ members: [] })),
+    http.get("/api/campaigns/11/stats", () => json({ partyStats: [], encounterTimeline: [] })),
+  );
+  const { unmount } = renderWithProviders(<><EncounterManager /><Home /><RouterProbe /></>, {
+    user: gm, campaigns: [testCampaign({ id: CAMPAIGN_ID })], route: `${path}/301`,
+  });
+  const heading = await screen.findByRole("heading", { name: board.name });
+  expect(screen.getAllByText("Secret lookout").length).toBeGreaterThan(0);
+  rows = [board, mine];
+  await go("/");
+  const home = within(await screen.findByRole("region", { name: "Shown to players" }));
+  expect(await home.findByRole("link", { name: "Resume" })).toHaveAttribute("href", `${path}/301`);
+
+  const signal = () => act(() => socket.serverEmit("campaign:currentEncounterChanged", { campaignId: CAMPAIGN_ID }));
+  selected = mine;
+  const renamed = "Ford at midnight";
+  rows = [{ ...board, name: renamed }, mine];
+  signal();
+  expect(await home.findByText(mine.name)).toBeInTheDocument();
+  expect(home.getByRole("link", { name: "Resume" })).toHaveAttribute("href", `${path}/302`);
+  await waitFor(() => expect(heading).toHaveTextContent(renamed));
+
+  deleted = true;
+  rows = [mine];
+  act(() => socket.serverEmit("encounter:end", { encounterId: board.id }));
+  signal();
+  const recent = within(screen.getByRole("region", { name: "Recent encounters" }));
+  await waitFor(() => expect(recent.queryByText(renamed)).toBeNull());
+  await go("/encounter-manager");
+  expect(screen.getByText(/This encounter was deleted/)).toBeInTheDocument();
+  expect(heading).toBeInTheDocument();
+  expect(heading).toHaveTextContent(renamed);
+  // Deletion left no roster to show, and nothing to wait for, edit or join again.
+  const deletedBoard = () => {
+    expect(screen.queryByText(/Connecting to encounter/)).toBeNull();
+    expect(screen.queryByText("Secret lookout")).toBeNull();
+    expect(screen.queryByRole("button", { name: /reset|settings|Stats|Add|End/i })).toBeNull();
+    expect(screen.getByText(/This encounter was deleted/)).toBeInTheDocument();
+  };
+  deletedBoard();
+  act(() => { socket.serverDisconnect(); socket.serverConnect(); });
+  deletedBoard();
+
+  selected = { ...mine, name: "Lower mine" };
+  rows = [selected];
+  await userEvent.click(screen.getByRole("button", { name: "← Encounters" }));
+  expect(currentUrl()).toBe(path);
+  expect(await screen.findByText("Lower mine")).toBeInTheDocument();
+  expect(screen.queryByText(renamed)).toBeNull();
+  await go(`${path}/301`);
+  expect(await screen.findByText(/not part of/)).toBeInTheDocument();
+  expect(socket.emitsOf("encounter:join")).toHaveLength(1);
+  // The one watch, sent again by the reconnect.
+  expect(socket.emitsOf("campaign:watch")).toEqual([[{ campaignId: CAMPAIGN_ID }], [{ campaignId: CAMPAIGN_ID }]]);
+  expect(socket.listenerCount("campaign:currentEncounterChanged")).toBe(1);
+  unmount();
+  expect(socket.emitsOf("campaign:unwatch")).toEqual([[{ campaignId: CAMPAIGN_ID }]]);
+});
+
+test("reconnecting the campaign socket keeps a deleted encounter in its final read-only view", async () => {
+  const { result } = await readyBoard();
+  const socket = fakeSocket("/encounter");
+  const joins = socket.emitsOf("encounter:join").length;
+  socket.autoAck("encounter:join", () => ({ success: false, error: "Encounter not found" }));
+  await act(async () => {
+    socket.serverEmit("encounter:end", { encounterId: board.id });
+    socket.serverDisconnect();
+    socket.serverConnect();
+  });
+  expect(result.current.live.encounterEnded).toBe(true);
+  expect(result.current.live.isLifecycleReady).toBe(false);
+  expect(result.current.live.encounter?.name).toBe(board.name);
+  expect(socket.emitsOf("encounter:join")).toHaveLength(joins);
+});
+
+test("a fight deleted behind Home before its first templates arrive keeps the validated name and does not load forever", async () => {
+  installLayoutApis();
+  const socket = fakeSocket("/encounter");
+  const path = `/encounter-manager/${CAMPAIGN_ID}`;
+  const templates = Promise.withResolvers<void>();
+  let deleted = false;
+  server.use(
+    http.post("/api/dnd5e/entities/batch", async () => {
+      templateReads += 1;
+      await templates.promise;
+      return json({ entities: Object.values(stored) });
+    }),
+    http.get("/api/dnd5e/encounters/301/details", () => deleted
+      ? apiError(404, "Encounter not found") : json({ encounterDetails: board })),
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: deleted ? [] : [board] })),
+    http.get("/api/campaigns/11/current-encounter", () => json({ encounter: null })),
+    http.get("/api/campaigns/11/members", () => json({ members: [] })),
+    http.get("/api/campaigns/11/stats", () => json({ partyStats: [], encounterTimeline: [] })),
+  );
+  renderWithProviders(<><EncounterManager /><Home /><RouterProbe /></>, {
+    user: gm, campaigns: [testCampaign({ id: CAMPAIGN_ID })], route: `${path}/301`,
+  });
+  await waitFor(() => expect(templateReads).toBe(1));
+  await go("/");
+  deleted = true;
+  act(() => {
+    socket.serverEmit("encounter:end", { encounterId: board.id });
+    socket.serverEmit("campaign:currentEncounterChanged", { campaignId: CAMPAIGN_ID });
+  });
+  await act(async () => templates.resolve());
+  act(() => { socket.serverDisconnect(); socket.serverConnect(); });
+  await go("/encounter-manager");
+
+  expect(await screen.findByText(/This encounter was deleted/)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: board.name })).toBeInTheDocument();
+  expect(screen.queryByText(/Loading Encounter|Connecting to encounter/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /reset|settings|Stats|Add|End|library/i })).toBeNull();
+  expect(socket.emitsOf("encounter:join")).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "← Encounters" }));
+  expect(currentUrl()).toBe(path);
+  await go(`${path}/301`);
+  expect(await screen.findByText(/not part of/)).toBeInTheDocument();
+  expect(socket.emitsOf("encounter:join")).toHaveLength(1);
+});
+
+test("End, unlike a deletion, keeps the final roster on the GM's board", async () => {
+  installLayoutApis();
+  joined = fight("ended");
+  joined.entityStates[1].privateLabel = "Secret lookout";
+  server.use(
+    http.get("/api/dnd5e/encounters/301/details", () => json({ encounterDetails: board })),
+    http.get("/api/dnd5e/encounters/301/history", () => json({
+      encounterId: board.id, runId: "fight", version: joined.version, phase: "ended", nextCursor: null, entries: [],
+    })),
+    http.get("/api/campaigns/11/current-encounter", () => json({ encounter: board })),
+  );
+  renderWithProviders(<EncounterManager />, {
+    user: gm, campaigns: [testCampaign({ id: CAMPAIGN_ID })], route: `/encounter-manager/${CAMPAIGN_ID}/301`,
+  });
+  expect(await screen.findByText(/Combat has ended/)).toBeInTheDocument();
+  expect((await screen.findAllByText("Secret lookout")).length).toBeGreaterThan(0);
+  expect(screen.getByRole("button", { name: "reset" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "← Encounters" })).toBeInTheDocument();
+});
 
 /** The board, the GM's entity list for the campaign and a PC's detail, as the screens read them. */
 function renderBoard(detailId = BRAM) {

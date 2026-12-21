@@ -1,6 +1,6 @@
 import { corePool, withTransaction } from "src/db.js";
-import { CAMPAIGN_AUTOMATION, type CampaignAutomationDTO, type UpdateCampaignAutomationDTO } from "shared/DTO/campaigns/types.js";
-import { resolveSettings } from "shared/domain/encounters/settings.js";
+import type { CampaignAutomationDTO, UpdateCampaignAutomationDTO } from "shared/DTO/campaigns/types.js";
+import { resolveCampaignSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { releaseCurrentEncounter } from "src/services/encounters/encounterSystems.js";
 import { notifyPcSheetCampaignChanged, notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import campaignModel from "./campaignModel.js";
@@ -45,8 +45,10 @@ async function assertCampaignAccess(user: Pick<UserDB, "id" | "is_gm">, campaign
   if (!allowed) throw new NotFoundError(CAMPAIGN_NOT_FOUND);
 }
 
-function automationDto(campaignId: number, revision: number, automation: Record<string, unknown>): CampaignAutomationDTO {
-  return { campaignId, revision, ...resolveSettings(CAMPAIGN_AUTOMATION, { automation }) };
+// The JSON column stores flat leaves alongside the original six booleans.
+function automationDto(campaignId: number, revision: number, stored: Record<string, unknown>): CampaignAutomationDTO {
+  const settings = resolveCampaignSettings({ automation: stored, visibility: { monsterHp: stored.monsterHp } });
+  return { campaignId, revision, ...settings };
 }
 
 async function getAutomation(campaignId: number): Promise<CampaignAutomationDTO> {
@@ -55,13 +57,13 @@ async function getAutomation(campaignId: number): Promise<CampaignAutomationDTO>
   return automationDto(campaignId, row.revision, row.automation);
 }
 
-async function updateAutomation({ campaignId, expectedRevision, automation }: UpdateCampaignAutomationDTO): Promise<CampaignAutomationDTO> {
+async function updateAutomation({ campaignId, expectedRevision, automation, visibility }: UpdateCampaignAutomationDTO): Promise<CampaignAutomationDTO> {
   return withTransaction(corePool, async db => {
     const current = await campaignModel.getAutomation(db, campaignId, true);
     if (!current) throw new NotFoundError(CAMPAIGN_NOT_FOUND);
     if (current.archived) throw new ConflictError(CAMPAIGN_ARCHIVED);
     if (current.revision !== expectedRevision) throw new ConflictError("Campaign automation changed. Reload and try again.");
-    const merged = { ...current.automation, ...automation };
+    const merged = { ...current.automation, ...automation, ...visibility };
     const revision = current.revision + 1;
     await campaignModel.saveAutomation(db, campaignId, revision, merged);
     return automationDto(campaignId, revision, merged);

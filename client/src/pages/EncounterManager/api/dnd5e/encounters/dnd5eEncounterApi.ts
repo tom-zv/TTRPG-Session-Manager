@@ -11,15 +11,16 @@ import type {
  */
 class DnD5eEncounterApi {
   /**
-   * Get encounter summaries (encounter details + entity summaries)
+   * Get encounter summaries (encounter details + entity summaries), as the session that opened the
+   * caller reads them.
    */
-  static async getEncounterSummaries(campaignId: number, signal?: AbortSignal): Promise<DnD5eEncounterSummary[]> {
-    return EncounterApi.getEncounterSummaries("dnd5e", campaignId, signal);
+  static async getEncounterSummaries(campaignId: number, sessionToken: string | null, signal?: AbortSignal): Promise<DnD5eEncounterSummary[]> {
+    return EncounterApi.getEncounterSummaries("dnd5e", campaignId, signal, sessionToken);
   }
 
   /** One encounter, read within the campaign it is opened from. */
-  static async getEncounterDetails(campaignId: number, id: number, signal?: AbortSignal): Promise<DnD5eEncounterDetails> {
-    return EncounterApi.getEncounterDetails("dnd5e", campaignId, id, signal);
+  static async getEncounterDetails(campaignId: number, id: number, sessionToken: string | null, signal?: AbortSignal): Promise<DnD5eEncounterDetails> {
+    return EncounterApi.getEncounterDetails("dnd5e", campaignId, id, signal, sessionToken);
   }
 
 

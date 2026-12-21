@@ -2,14 +2,31 @@ import { Request, Response, NextFunction } from "express";
 import { AuthRequest } from "src/middleware/userAuth.js";
 import { notifyEncounterDeleted } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import encounterService from "./encounterService.js";
+import damagePreviewService from "./dnd5e/damagePreviewService.js";
 import { ValidationError } from "../HttpErrors.js";
 import { parseId } from "src/api/requestParams.js";
+import { MAX_DAMAGE_RECIPIENTS } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { isSupportedSystem, SystemType } from "shared/domain/encounters/coreEncounter.js";
 import {
-  dnd5eEncounterDbToDomainDetails,
+  dnd5eEncounterDbToDomainSummary,
   dnd5eEncounterToInsertDb,
   dnd5eEncounterToUpdateDb,
 } from "src/api/encounters/dnd5e/dnd5eEncounterTransformer.js";
+
+function parseEncounterName(value: unknown): string {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (!name) {
+    throw new ValidationError("Encounter name must be a nonempty string.");
+  }
+  // VARCHAR(128) counts Unicode code points. Reject unpaired surrogates before UTF-8 conversion.
+  if (/[\uD800-\uDFFF]/u.test(name)) {
+    throw new ValidationError("Encounter name must be valid Unicode.");
+  }
+  if (Array.from(name).length > 128) {
+    throw new ValidationError("Encounter name must be at most 128 characters.");
+  }
+  return name;
+}
 
 async function insertEncounter(
   req: Request,
@@ -27,10 +44,7 @@ async function insertEncounter(
     }
     // The campaign is always explicit: the client sends the one it has selected.
     const campaignId = parseId(rawCampaignId, "campaign ID");
-    // Validate required fields
-    if (!data?.name) {
-      throw new ValidationError("Encounter name is required");
-    }
+    const name = parseEncounterName(data?.name);
 
     // Get the system_id from the database
     const systemId = await encounterService.getSystemId(system);
@@ -38,7 +52,7 @@ async function insertEncounter(
     let formattedData;
     switch (system) {
       case "dnd5e":
-        formattedData = dnd5eEncounterToInsertDb(data, systemId, campaignId);
+        formattedData = dnd5eEncounterToInsertDb({ ...data, name }, systemId, campaignId);
         break;
       default:
         throw new ValidationError("Unsupported system.");
@@ -79,6 +93,61 @@ async function getEncounterDetails(
   }
 }
 
+async function getOpeningHp(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    if (req.params.system !== "dnd5e") {
+      throw new ValidationError("Unsupported system.");
+    }
+    const encounterId = parseId(req.params.id, "encounter ID");
+    const campaignId = parseId(req.query.campaignId, "campaign ID");
+    res.status(200).json(await encounterService.getOpeningHp(
+      (req as AuthRequest).userSession!.userDb, campaignId, encounterId,
+    ));
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** Instance IDs start at 0, unlike database IDs. */
+function parseInstanceId(value: string, label: string): number {
+  const id = /^\d{1,15}$/.test(value) ? Number(value) : NaN;
+  if (Number.isNaN(id)) throw new ValidationError(`Invalid ${label}`);
+  return id;
+}
+
+async function getDamagePreview(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    if (req.params.system !== "dnd5e") {
+      throw new ValidationError("Unsupported system.");
+    }
+    const { campaignId, sourceId, targetIds } = req.query;
+    // The source is always stated, so a client that lost it cannot pass for one choosing none.
+    if (typeof sourceId !== "string") throw new ValidationError("Invalid source");
+    if (typeof targetIds !== "string") throw new ValidationError("Invalid targets");
+    const targets = targetIds.split(",").map(id => parseInstanceId(id, "targets"));
+    if (targets.length > MAX_DAMAGE_RECIPIENTS || new Set(targets).size !== targets.length) {
+      throw new ValidationError(`Choose up to ${MAX_DAMAGE_RECIPIENTS} distinct targets`);
+    }
+    res.status(200).json(await damagePreviewService.readDamagePreview({
+      user: (req as AuthRequest).userSession!.userDb,
+      campaignId: parseId(campaignId, "campaign ID"),
+      encounterId: parseId(req.params.id, "encounter ID"),
+      sourceId: sourceId === "none" ? null : parseInstanceId(sourceId, "source"),
+      targetIds: targets,
+    }));
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function getAllEncounterSummaries(
   req: Request,
   res: Response,
@@ -99,7 +168,7 @@ async function getAllEncounterSummaries(
     switch (system) {
       case "dnd5e": {
         const encounterRecords = await encounterService.getCampaignEncountersBySystem(user, campaignId, system);
-        encounterSummaries = encounterRecords.map((encounter) => dnd5eEncounterDbToDomainDetails(encounter));
+        encounterSummaries = encounterRecords.map(dnd5eEncounterDbToDomainSummary);
         break;
       }
       default:
@@ -143,7 +212,9 @@ async function updateEncounter(
     let formattedData;
     switch (system) {
       case "dnd5e":
-        formattedData = dnd5eEncounterToUpdateDb(data);
+        formattedData = dnd5eEncounterToUpdateDb(
+          data.name === undefined ? data : { ...data, name: parseEncounterName(data.name) }
+        );
         break;
       default:
         throw new ValidationError("Unsupported system.");
@@ -182,6 +253,8 @@ async function deleteEncounter(
 export default {
   insertEncounter,
   getEncounterDetails,
+  getOpeningHp,
+  getDamagePreview,
   getAllEncounterSummaries,
   updateEncounter,
   deleteEncounter,

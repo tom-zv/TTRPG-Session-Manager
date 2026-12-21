@@ -195,7 +195,7 @@ export async function storePcBuildRevision(connection: SqlExecutor, entityId: nu
 }
 
 /** Used in the GET snapshot and rechecked after locking a character for a write. */
-export async function hasSheetScope(connection: PoolConnection, entityId: number, viewer: PcSheetViewer): Promise<boolean> {
+export async function hasSheetScope(connection: SqlExecutor, entityId: number, viewer: PcSheetViewer): Promise<boolean> {
   const [rows] = viewer.isGm
     ? await connection.execute<RowDataPacket[]>(
       "SELECT c.id FROM core.campaigns c WHERE c.id = ? AND c.archived_at IS NULL", [viewer.campaignId])
@@ -280,10 +280,10 @@ interface TemplateVitals {
   ability_scores: DnD5eEntityDetails["abilityScores"];
 }
 
-/** Lock the template, including the scores for ability-based counter capacities. */
-export async function lockTemplateVitals(db: SqlExecutor, entityId: number): Promise<TemplateVitals | undefined> {
+/** The template's vitals, including the scores for ability-based counter capacities. */
+export async function readTemplateVitals(db: SqlExecutor, entityId: number, lock = false): Promise<TemplateVitals | undefined> {
   const [templates] = await db.execute<RowDataPacket[]>(
-    "SELECT role, hp, current_hp, ability_scores FROM dnd5e.entities WHERE id = ? FOR UPDATE", [entityId],
+    `SELECT role, hp, current_hp, ability_scores FROM dnd5e.entities WHERE id = ?${lock ? " FOR UPDATE" : ""}`, [entityId],
   );
   return templates[0] as TemplateVitals | undefined;
 }

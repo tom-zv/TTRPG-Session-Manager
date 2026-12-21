@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import type { RowDataPacket } from "mysql2";
 import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -9,12 +10,13 @@ import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js"
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { SocketAck } from "shared/sockets/types.js";
+import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
 import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { readPcCurrentHp, readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
-import { dnd5ePool, withTransaction } from "src/db.js";
+import { corePool, dnd5ePool, withTransaction } from "src/db.js";
 import { addEntity, damage, encounterRequest, removeEntity, turnRequest } from "../../fixtures/encounters.js";
 import { createCompendium } from "../../support/compendium.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
@@ -222,7 +224,7 @@ test.each(["middle", "last"])("at the %s slot only a refreshed shared turn can s
 });
 
 test("a failed batch, undo, missed End and reset agree on the PC's transferred HP and effective hits", async () => {
-  const { gm, host, player, pc, guard, join, path, journal, history, stats, request, converged, sheet, carry, restart } = await table();
+  const { gm, host, player, campaign, pc, guard, join, path, journal, history, stats, roster, request, converged, sheet, carry, restart } = await table();
   await gm.send([addEntity(pc), addEntity(guard), addEntity(guard),
     { type: "setHidden", values: { targetId: 2, hidden: true } },
     { type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } },
@@ -291,6 +293,33 @@ test("a failed batch, undo, missed End and reset agree on the PC's transferred H
     .send({ isVoided: true }).expect(200);
   expect((await stats()).events).toMatchObject([{ operationVersion: 4 }, { operationVersion: 6, isVoided: true }]);
   expect(await carry()).toBe(17);
+
+  const readFinal = async () => ({
+    journal: await journal(), history: await history(), stats: await stats(), sheet: await sheet(), carry: await carry(),
+    selected: await currentEncounterModel.getCurrentEncounterId(campaign.id),
+    members: (await corePool.execute<RowDataPacket[]>(
+      "SELECT entity_id, copies FROM core.encounter_entities WHERE encounter_id = ? ORDER BY entity_id", [gm.state.id]))[0],
+  });
+  const final = await readFinal();
+  expect(final.selected).toBe(gm.state.id);
+  const lateEdits: DnD5eEncounterEvent[][] = [
+    [damage(0, 5)], [{ type: "setInitiative", values: { targetId: 0, initiative: 20 } }],
+    [{ type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "manual" } } } }],
+    [addEntity(guard)], [{ type: "addParty", values: {} }], [removeEntity(1)], [roster({ type: "add", templateId: guard })],
+    [{ type: "resetEncounter", values: {} }, start, { type: "endCombat", values: {} }, damage(0, 5)],
+  ];
+  for (const events of lateEdits) {
+    expect(await submit(gm, request(...events)))
+      .toMatchObject({ success: false, error: expect.stringMatching(/Combat has ended/) });
+  }
+  expect(await submit(gm, request({ type: "effect", values: {
+    type: "apply", source: "manual", targets: [{ instanceId: 0 }], preset: { name: "Late" },
+  } }))).toMatchObject({ success: false });
+  // A repeated delivery of an accepted request is only acknowledged. A new reversal is refused.
+  expect(await submit(gm, oldUndo)).toEqual({ success: true });
+  expect(await submit(gm, request({ type: "history", values: undo.preview }))).toMatchObject({ success: false });
+  await converged(member, 7);
+  expect(await readFinal()).toEqual(final);
 
   await gm.send({ type: "resetEncounter", values: {} });
   await converged(member, 8);

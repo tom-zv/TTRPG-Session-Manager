@@ -16,9 +16,12 @@ export type EncounterDB = {
     difficulty: string,
     gm_notes: gm_note[],
     created_at: string,
-    /** Total entity copies in the encounter. Only selected by list queries. */
-    entity_count?: number | string,
 }
+
+export type EncounterSummaryDB = EncounterDB & {
+    entity_count: number | string;
+    phase: unknown;
+};
 
 export type EncounterInsertData = {
     system_id: number;
@@ -31,4 +34,4 @@ export type EncounterInsertData = {
 }; 
 
 /** Metadata a GM may change; the campaign and system are fixed at creation. */
-export type encounterUpdateDataDB = Partial<Omit<EncounterDB, 'id' | 'system' | 'campaign_id' | 'created_at' | 'entity_count'>>;
+export type encounterUpdateDataDB = Partial<Omit<EncounterDB, 'id' | 'system' | 'campaign_id' | 'created_at'>>;

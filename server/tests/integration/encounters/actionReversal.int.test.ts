@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import type { EncounterCombatStats, CampaignCombatStats } from "shared/DTO/combatStats.js";
+import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -76,7 +78,19 @@ async function setup() {
       return operationId;
     }, "READ COMMITTED");
   }
-  return { http, gm, player, campaign, board, id, combatant, apply, stored, history, preview, reverse };
+  const review = async (command: DamageRequest, user = gm.user) =>
+    (await loadEncounterEngine(id)).dispatch(encounterRequest([{ type: "reviewDamage", values: command }], { encounterId: id }), user);
+  /** The live request path. A preview only names the correction, the engine plans it again under its locks. */
+  const correct = async (expected: ReversalPreview, user = gm.user) =>
+    (await loadEncounterEngine(id)).dispatch(encounterRequest([{ type: "history", values: expected }], { encounterId: id }), user);
+  /** The correction Activity offers the GM. */
+  async function offered({ operationId }: EncounterOperation) {
+    const page = (await asToken(http.get(`/api/dnd5e/encounters/${id}/history`), gm.token).expect(200)).body as EncounterHistory;
+    const correction = page.entries.find(entry => entry.operationId === operationId)?.correction;
+    if (!correction?.ok) throw new Error(`Not offered: ${correction?.reason}`);
+    return correction.preview;
+  }
+  return { http, gm, player, campaign, board, id, combatant, apply, stored, history, preview, reverse, review, correct, offered };
 }
 
 test("Rewind and redo use the complete ordered suffix and roll back membership and history together", async () => {
@@ -295,4 +309,113 @@ test("A player cannot correct a fight that is no longer the campaign's current o
   // The GM is past that check. Only the released character stops them.
   await expect(f.reverse(undo)).rejects.toThrow("handoff");
   expect((await f.stored()).entityStates[1].currentHp).toBe(6);
+});
+
+test("A fully prevented hit leaves an earlier hit correctable, and is itself undone, redone and rewound without HP or statistics", async () => {
+  const f = await setup();
+  const [pc, wolf] = [await f.combatant("pc"), await f.combatant("creature")];
+  await f.apply(addEntity(pc), addEntity(wolf), addEntity(wolf), start);
+  const stats = async () => (await asToken(f.http.get(`/api/dnd5e/encounters/${f.id}/stats`), f.gm.token).expect(200)).body as EncounterCombatStats;
+  const hp = async () => (await f.stored()).entityStates.map(row => row.currentHp);
+  const effective = async (...operations: EncounterOperation[]) => {
+    const rows = await f.history();
+    return operations.map(({ operationId }) => rows.find(row => row.operationId === operationId)!.isEffective);
+  };
+  const source = { instanceId: 0, templateId: pc };
+  const base = {
+    encounterId: f.id, runId: (await f.history())[0].runId, source, actionSource: { kind: "combatant" as const, instanceId: 0 },
+  };
+  const target = (instanceId: number, share: "full" | "half" | "zero") => ({
+    recipient: { instanceId, templateId: instanceId ? wolf : pc }, share, facts: { targetId: instanceId, status: "known" as const, defenses: [] } });
+
+  const earlier = await f.apply(damage(1, 3));
+  const prevented = await f.review({ ...base, mode: "resolved", expression: "14", amount: 14, recipients: [target(0, "zero"), target(1, "zero")] });
+  const board = await f.stored();
+  const recorded = await stats();
+  expect(recorded.events).toMatchObject([{ effectiveAmount: 3 }]);
+
+  await f.correct(await f.offered(earlier));
+  expect(await hp()).toEqual([10, 10, 10]);
+  await f.correct(await f.offered(earlier));
+  const undo = await f.offered(prevented);
+  await f.correct(undo);
+  expect(await effective(earlier, prevented)).toEqual([true, false]);
+  expect(await f.stored()).toEqual({ ...board, version: board.version + 3 });
+  expect(await stats()).toEqual(recorded);
+  await expect(f.correct(undo)).rejects.toThrow("unavailable");
+  await f.correct(await f.offered(prevented));
+  expect(await effective(prevented)).toEqual([true]);
+
+  // Half of 14, beside one recipient the GM settles at 6, and one skipped.
+  const mixed = await f.review({ ...base, mode: "rolled", expression: "14", portions: [{ amount: 14, damageType: null }], recipients: [
+    target(1, "half"),
+    { ...target(2, "half"), finalAmount: 6 },
+    target(0, "zero"),
+  ] });
+  expect(await hp()).toEqual([10, 0, 4]);
+  const complete = await stats();
+  expect(complete.events.map(event => event.effectiveAmount)).toEqual([3, 7, 6]);
+  await f.correct(await f.offered(mixed));
+  expect(await hp()).toEqual([10, 7, 10]);
+  expect(await stats()).toEqual(recorded);
+  await f.correct(await f.offered(mixed));
+  expect(await hp()).toEqual([10, 0, 4]);
+
+  await f.correct(await f.preview("rewind", earlier, prevented, mixed));
+  expect(await effective(earlier, prevented, mixed)).toEqual([false, false, false]);
+  expect(await hp()).toEqual([10, 10, 10]);
+  expect((await stats()).events).toEqual([]);
+  // Redoing the prevented hit alone would split the rewound group.
+  await expect(f.correct(await f.preview("redo", prevented))).rejects.toThrow("unavailable");
+  await f.correct(await f.offered(prevented));
+  expect(await effective(earlier, prevented, mixed)).toEqual([true, true, true]);
+  expect(await hp()).toEqual([10, 0, 4]);
+  expect(await stats()).toEqual(complete);
+  const reviewed = (await f.history()).filter(row => row.reviewedDamage).map(row => row.reviewedDamage!.outcomes);
+  expect(reviewed).toEqual([
+    [{ targetId: 0, status: "zero" }, { targetId: 1, status: "zero" }],
+    [{ targetId: 1, status: "damage", amount: 7 }, { targetId: 2, status: "damage", amount: 6 }, { targetId: 0, status: "zero" }],
+  ]);
+});
+
+test("A player's prevented hit follows their current control, its recipients and its PC's sheet binding", async () => {
+  const f = await setup();
+  const [pc, wolf] = [await f.combatant("pc"), await f.combatant("creature")];
+  const control = (userIds: number[]) => asToken(f.http.put(`/api/dnd5e/entities/${pc}/controllers`), f.gm.token)
+    .send({ userIds }).expect(200);
+  await control([f.player.user.id]);
+  await f.apply(addEntity(pc), addEntity(wolf), start);
+  const hit = (instanceId: number, templateId: number, runId: string) => f.review({
+    encounterId: f.id, runId, source: null, actionSource: { kind: "unknown" }, mode: "settled",
+    recipients: [{ recipient: { instanceId, templateId }, facts: { targetId: instanceId, status: "settled" }, share: "full", settledAmount: 0 }],
+  }, f.player.user);
+  const { runId } = (await f.history())[0];
+  const onWolf = await hit(1, wolf, runId);
+  const onSelf = await hit(0, pc, runId);
+  const refused = async (kind: "undo" | "redo", operation: EncounterOperation, reason: string, user = f.player.user) => {
+    const before = [await f.stored(), await f.history()];
+    await expect(f.reverse(await f.preview(kind, operation), user)).rejects.toThrow(reason);
+    expect([await f.stored(), await f.history()]).toEqual(before);
+  };
+
+  await control([]);
+  await refused("undo", onWolf, "forbidden");
+  await control([f.player.user.id]);
+  await f.correct(await f.preview("undo", onWolf), f.player.user);
+  await control([]);
+  await refused("redo", onWolf, "forbidden");
+  await control([f.player.user.id]);
+  await f.correct(await f.preview("redo", onWolf), f.player.user);
+
+  await f.apply({ type: "setHidden", values: { targetId: 1, hidden: true } });
+  await refused("undo", onWolf, "forbidden");
+  await f.apply(removeEntity(1));
+  await refused("undo", onWolf, "forbidden");
+  await f.correct(await f.preview("undo", onWolf));
+  // Coming back would depend on a recipient the removal took away.
+  await refused("redo", onWolf, "dependency", f.gm.user);
+
+  await f.apply(removeEntity(0), addEntity(pc));
+  await refused("undo", onSelf, "handoff");
+  await refused("undo", onSelf, "handoff", f.gm.user);
 });

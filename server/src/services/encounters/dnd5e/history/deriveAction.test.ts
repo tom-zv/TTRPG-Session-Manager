@@ -1,13 +1,17 @@
+import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
+import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { replayRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { expect, test } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { combatProfile, damage, encounterEntity, encounterState, removeEntity } from "../../../../../tests/fixtures/encounters.js";
+import { prepareDamageRequest } from "../damageRequest.js";
 import { deriveAction } from "./deriveAction.js";
 
 function record(events: DnD5eEncounterEvent[], isGm = true,
-  state = normalize(encounterState([encounterEntity(0), encounterEntity(1, { displayName: "Old Merchant" })]))) {
+  state = normalize(encounterState([encounterEntity(0), encounterEntity(1, { displayName: "Old Merchant" })])),
+  reviewed?: NonNullable<ReturnType<typeof prepareDamageRequest>>) {
   return deriveAction(state, {
     encounterId: state.id, version: 1, operationId: crypto.randomUUID(), createdAt: new Date().toISOString(),
     appliedEvents: events,
@@ -16,8 +20,22 @@ function record(events: DnD5eEncounterEvent[], isGm = true,
     profilesByTemplateId: new Map([
       [100, combatProfile(100)], [101, combatProfile(101, { name: "Scout", role: "pc", controllerUserIds: [7] })],
     ]),
+    ...(reviewed && { damage: reviewed }),
   });
 }
+
+function prepare(command: DamageRequest) {
+  const current: Omit<DamagePreview, "version"> = {
+    encounterId: command.encounterId, runId: command.runId, source: command.source,
+    recipients: command.recipients.map(({ recipient, facts }) => ({ recipient, facts })),
+  };
+  const prepared = prepareDamageRequest(command, current);
+  if (!prepared) throw new Error("Refused");
+  return prepared;
+}
+const member = (instanceId: number, templateId = 100 + instanceId) => ({ instanceId, templateId });
+const known = (instanceId: number, defenses: { damageType: string; kind: "immunity" }[] = []) =>
+  ({ recipient: member(instanceId), facts: { targetId: instanceId, status: "known" as const, defenses } });
 
 test("A capped heal still depends on its target, but an unrelated hit can be reversed independently", () => {
   const { action, combatEvents } = record([{ type: "heal", values: { targetId: 0, amount: 3 } }]);
@@ -153,4 +171,56 @@ test("A turn reads a dead member's boundary only where its position is passed", 
   const passes = (turns: number) => record(Array.from({ length: turns }, () => next), true, board)
     .action.readKeys.includes("linkEdit:anchor:2");
   expect([1, 2].map(passes)).toEqual([false, true]);
+});
+
+test("A reviewed hit keeps its prevented hidden recipient and hidden source, and only positive amounts reach HP", () => {
+  const state = normalize(encounterState([
+    encounterEntity(0), encounterEntity(1), encounterEntity(2, { hidden: true }), encounterEntity(3, { inReserve: true }),
+    encounterEntity(4),
+  ]));
+  const command = {
+    encounterId: 12, runId: null, source: member(3), actionSource: { kind: "combatant", instanceId: 3 },
+    mode: "resolved", expression: "5 + 9", amount: 14,
+    recipients: [
+      { ...known(1), share: "half" },
+      { recipient: member(0), facts: { targetId: 0, status: "settled" }, share: "half", expression: "3 * 2", settledAmount: 6 },
+      { ...known(2), share: "zero" },
+    ],
+  } satisfies DamageRequest;
+  const prepared = prepare(command);
+  const events = prepared.hits.map(hit => damage(hit.targetId, hit.amount));
+  const { action, combatEvents } = record(events, true, state, prepared);
+  expect(action.reviewedDamage).toStrictEqual({ command, outcomes: [
+    { targetId: 1, status: "damage", amount: 7 }, { targetId: 0, status: "damage", amount: 6 }, { targetId: 2, status: "zero" },
+  ] });
+  expect(action.participants.map(row => [row.instanceId, row.hidden])).toEqual([[1, false], [0, false], [2, true], [3, true]]);
+  expect(action.readKeys).toEqual(expect.arrayContaining(["hidden:2", "entity:2", "reserve:3", "vitals:1", "vitals:0"]));
+  // The prevented recipient's HP was never read, so a later heal on it cannot block this hit's undo.
+  expect(action.readKeys).not.toContain("vitals:2");
+  expect(combatEvents.map(event => [event.targetInstanceId, event.rawAmount])).toEqual([[1, 7], [0, 6]]);
+  expect(action.changes).toEqual([
+    { scope: "entity", instanceId: 0, before: { currentHp: 10 }, after: { currentHp: 4 } },
+    { scope: "entity", instanceId: 1, before: { currentHp: 10 }, after: { currentHp: 3 } },
+  ]);
+  const amountOnly = record(events, true, state).action;
+  expect(amountOnly).not.toHaveProperty("reviewedDamage");
+  expect(amountOnly.participants.map(row => row.instanceId)).toEqual([1, 0]);
+});
+
+test("A player's fully prevented hit is one damage action with its authorizing PC but no HP change or statistics", () => {
+  const command = {
+    encounterId: 12, runId: null, source: null, actionSource: { kind: "unknown" }, mode: "rolled", expression: "8",
+    portions: [{ amount: 8, damageType: "fire" }],
+    recipients: [{ ...known(0, [{ damageType: "fire", kind: "immunity" }]), share: "full" }],
+  } satisfies DamageRequest;
+  const prepared = prepare(command);
+  expect(prepared.hits).toEqual([]);
+  const { action, combatEvents } = record([], false, undefined, prepared);
+  expect(action).toMatchObject({
+    kind: "damage", source: "player", appliedEvents: [], changes: [], writeKeys: [],
+    reviewedDamage: { command, outcomes: [{ targetId: 0, status: "zero" }] },
+  });
+  expect(action.participants.map(row => row.instanceId)).toEqual([0, 1]);
+  expect(action.readKeys).toEqual(expect.arrayContaining(["hidden:0", "hidden:1", "grave:1"]));
+  expect(combatEvents).toEqual([]);
 });

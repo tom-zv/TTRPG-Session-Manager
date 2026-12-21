@@ -1,6 +1,6 @@
 import { PlayerPreferences } from "./PlayerPreferences.js";
 import type React from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GiWarlockEye } from "react-icons/gi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { PrepOverview } from "../Shared/Prep/PrepOverview.js";
@@ -29,6 +29,7 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
 import Dialog from "src/components/Dialog/Dialog.js";
+import { hasOpenModalDialog } from "src/services/keyboard/shortcuts.js";
 import { Builder } from "../Shared/Prep/Builder.js";
 import { SetupLibrary } from "../Shared/Prep/CompositionLibrary.js";
 import { QuickSheetPanel } from "./QuickSheet/QuickSheetPanel.js";
@@ -39,7 +40,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = (props) => {
   if (controller.isPlayerBoard && typeof window.matchMedia === "function") {
     return <PlayerBoard controller={controller} />;
   }
-  return <DesktopEncounter controller={controller} />;
+  return <DesktopEncounter controller={controller} visitName={props.gmDetails?.name} />;
 };
 
 function PlayerBoard({ controller }: { controller: LiveEncounterController }) {
@@ -48,7 +49,39 @@ function PlayerBoard({ controller }: { controller: LiveEncounterController }) {
     : <DesktopEncounter controller={controller} />;
 }
 
-const DesktopEncounter = ({ controller }: { controller: LiveEncounterController }) => {
+/**
+ * Focus for the GM's board: its heading when it opens, after a visit to another section, and when a
+ * deletion removes the control that had focus.
+ */
+function useBoardFocus(
+  shown: boolean,
+  deleted: boolean,
+  shell: React.RefObject<HTMLElement | null>,
+  heading: React.RefObject<HTMLElement | null>,
+) {
+  const wasHidden = useRef(false);
+  useEffect(() => {
+    if (!shown) {
+      wasHidden.current = true;
+      return;
+    }
+    // The page stops being inert only after this commit.
+    const frame = requestAnimationFrame(() => {
+      const returned = wasHidden.current;
+      wasHidden.current = false;
+      const active = document.activeElement;
+      const lost = !active || active === document.body;
+      if (!hasOpenModalDialog() && (lost || (returned && !shell.current?.contains(active)))) heading.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [shown, deleted, shell, heading]);
+}
+
+const DesktopEncounter = ({ controller, visitName }: {
+  controller: LiveEncounterController;
+  /** The name the GM's visit was validated with. A deletion can come before there is a board to name. */
+  visitName?: string;
+}) => {
   const {
     system, campaignId, encounterId, isGm, onExit, currentUser,
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
@@ -62,13 +95,14 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
     pickerBoard, openPicker, closePicker,
-    addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
+    partyFailed, retryPartyLookup, retryPartySync, addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
     confirmingReset, setConfirmingReset, handleResetEncounter,
   } = controller;
   const sideCardSheetable = selectedEntity !== undefined && controller.sideCardSheetable;
 
   const saveReview = handleNextTurn.review ?? controller.saves.review;
   const gmBoard = isGm && !isPlayerBoard;
+  const name = encounter?.name || (encounterEnded ? visitName : undefined);
   const effectBoard = useEffectPicker(controller);
   const { targets } = effectBoard;
   const [turnSlot, setTurnSlot] = useState<HTMLSpanElement | null>(null);
@@ -100,16 +134,20 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
     </>
   );
 
+  const shellRef = useRef<HTMLDivElement>(null);
+  useBoardFocus(gmBoard && sheetRoute.boardActive, encounterEnded, shellRef, headingRef);
+
   return (
     <EncounterCampaignId.Provider value={campaignId}>
     <EffectBoard value={effectBoard}>
-    {phase !== "ended" && saveReview && <SaveGrid {...saveReview} />}
+    {phase !== "ended" && !encounterEnded && saveReview && <SaveGrid {...saveReview} />}
     <div className="page-container">
-      <div data-gm-board={gmBoard || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
+      <div ref={shellRef} data-gm-board={gmBoard || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>
           <div className={layoutStyles.encounterTitle}>
-            <h1 title={encounter?.name} ref={headingRef} tabIndex={-1}>
-              {encounter?.name ||
+            {onExit && <button type="button" className={`btn btn-ghost ${styles.backToList}`} onClick={onExit}>← Encounters</button>}
+            <h1 title={name} ref={headingRef} tabIndex={-1}>
+              {name ||
                 (hasDataError
                   ? "Error Loading Encounter"
                   : "Loading Encounter...")}
@@ -134,9 +172,9 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
             )}
             {isPlayerBoard && <PlayerPreferences controller={controller} />}
             {(!gmBoard || !isRunning) && statsButton}
-            {gmBoard && currentUser && encounter && actions && (
+            {gmBoard && currentUser && encounter && actions && !encounterEnded && (
               <EncounterSettingsPanel key={`settings/${currentUser.id}/${campaignId}/${encounterId}`}
-                alignStart={phase === "setup" && canMutate} userId={currentUser.id} campaignId={campaignId} settings={encounter.settings} actions={actions} canMutate={canMutate} />
+                unanswered={lastSendUnconfirmed} userId={currentUser.id} campaignId={campaignId} settings={encounter.settings} actions={actions} canMutate={canMutate && phase !== "ended"} />
             )}
             {canMutate && phase !== "ended" && encounter && actions && (
               <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={openPicker}>
@@ -147,25 +185,25 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={handleAddParty}
-                disabled={addingParty || missingPartyMembers.length === 0}
+                onClick={retryPartySync ?? retryPartyLookup ?? handleAddParty}
+                disabled={addingParty || (!retryPartySync && !retryPartyLookup && missingPartyMembers.length === 0)}
                 title={addPartyTitle}
               >
-                + Add party
+                {retryPartySync ? "Rejoin to check party" : retryPartyLookup ? "Retry party lookup" : "+ Add party"}
               </button>
             )}
 
             {gmBoard && currentUser && actions && !encounterEnded && !hasDataError && (!phase || phase === "setup") && (
               <SetupLibrary key={`library/${currentUser.id}/${campaignId}/${encounterId}`}
                 campaignId={campaignId} userId={currentUser.id} encounter={encounter}
-                prep={actions.prep} disabled={!canMutate || isBootstrapping} />
+                prep={actions.prep} disabled={addingParty || !canMutate || isBootstrapping} />
             )}
-            {gmBoard && canMutate && encounter && actions && currentUser && phase === "setup" && (
+            {gmBoard && canMutate && !addingParty && encounter && actions && currentUser && phase === "setup" && (
               <PrepOverview key={encounterId} encounter={encounter} userId={currentUser.id}
                 apply={(version, command) => actions.roster.apply(version, command)} unanswered={lastSendUnconfirmed} />
             )}
             {canMutate && encounter && actions && phase === "setup" && (
-              <InitiativeEditor encounter={encounter} actions={actions} disabled={isBootstrapping} unanswered={lastSendUnconfirmed} />
+              <InitiativeEditor encounter={encounter} actions={actions} disabled={addingParty || isBootstrapping} unanswered={lastSendUnconfirmed} />
             )}
             {canMutate && actions && isRunning && (
               <button
@@ -177,7 +215,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                 End combat
               </button>
             )}
-            {!phase || phase === "setup" || isPlayerBoard ? null : confirmingReset && canMutate ? (
+            {!phase || phase === "setup" || isPlayerBoard || encounterEnded ? null : confirmingReset && canMutate ? (
               <InlineConfirm
                 label="Reset encounter?"
                 confirmLabel="Confirm reset: return to setup, return everyone from the grave, and restore all HP"
@@ -203,7 +241,6 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                 reset
               </button>
             )}
-            {onExit && <button type="button" className="btn btn-secondary" onClick={onExit}>Exit encounter</button>}
           </div>
         </div>
 
@@ -212,12 +249,15 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
             <span>Connection lost. The board is read-only.</span>
             {reconnect && <button type="button" className="btn btn-secondary" onClick={reconnect}>Reconnect</button>}
           </p>
-        ) : lifecycleError && (
+        ) : lifecycleError && !encounterEnded && (
           <p role="alert" className={styles.liveMessageError}>
             Connection error: {lifecycleError}
           </p>
         )}
 
+        {addingParty && <p role="status">Adding campaign party…</p>}
+        {gmBoard && phase === "setup" && retryPartyLookup && <p role="alert">Could not load the party. Retry the lookup before adding PCs.</p>}
+        {partyFailed && !addingParty && phase === "setup" && <p role="alert">Party addition failed or was unconfirmed. Check the roster and use Add party for missing PCs.</p>}
         {commandError && (
           <p role="alert" className={styles.liveMessageError}>
             {commandError}
@@ -254,12 +294,18 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
         {/* Kept mounted so screen readers pick up each change; the grave itself is the visual cue. */}
         <p role="status" aria-live="polite" className="visually-hidden">{deathAnnouncement}</p>
 
-        {isHistory && phase !== undefined && phase !== "ended" ? null : (
+        {/* A deleted encounter has no board left to show or to wait for. */}
+        {encounterEnded || (isHistory && phase !== undefined && phase !== "ended") ? null : (
           <div ref={setBoardAreaElement} className={styles.boardArea}>
             {hasDataError ? (
               <div className={layoutStyles.encounterLoading}>
                 <p>Failed to load encounter data.</p>
+                {gmBoard && reconnect && <button type="button" className="btn btn-primary" onClick={reconnect}>
+                  Retry joining encounter #{encounterId}
+                </button>}
               </div>
+            ) : addingParty && encounter?.entities.length === 0 ? (
+              <div className={layoutStyles.encounterLoading}>Preparing the roster…</div>
             ) : isBootstrapping && !connectionLost ? (
               <div className={layoutStyles.encounterLoading}>
                 <p>Connecting to encounter...</p>
@@ -280,7 +326,7 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
                     <DnD5eEntityList
                       targets={targets}
                       key={encounterId}
-                      rosterVersion={gmBoard && canMutate ? encounter!.version : undefined}
+                      rosterVersion={gmBoard && canMutate && !addingParty ? encounter!.version : undefined}
                       groups={gmBoard ? encounter!.roster?.groups : undefined}
                       entities={visibleEntities}
                       initiativeOrder={encounter!.initiativeOrder}
@@ -434,9 +480,10 @@ const DesktopEncounter = ({ controller }: { controller: LiveEncounterController 
             onClose={() => setStatsEncounterId(null)}
           />
         )}
-        {phase !== "ended" && pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
+        {phase !== "ended" && !encounterEnded && pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
           <Dialog isOpen title="Add Entity to Encounter" onClose={closePicker}>
             <Builder prep={actions.prep} campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
+              settlingParty={addingParty || !!retryPartySync}
               disabled={!canMutate || isBootstrapping || !encounter} close={closePicker}
               add={(version, picks) => actions.prep.add(version, picks)} unanswered={lastSendUnconfirmed} />
           </Dialog>

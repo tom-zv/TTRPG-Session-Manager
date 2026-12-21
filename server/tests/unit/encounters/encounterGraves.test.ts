@@ -20,7 +20,6 @@ import userModel from "../../../src/api/users/userModel.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import campaignModel from "../../../src/api/campaigns/campaignModel.js";
 import currentEncounterModel from "../../../src/api/campaigns/currentEncounterModel.js";
-import encounterService from "src/api/encounters/encounterService.js";
 import snapshotModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterEngineManager from "../../../src/services/encounters/encounterEngineManager.js";
 import { EventEmitter } from "node:events";
@@ -78,18 +77,6 @@ test("malformed socket payloads are rejected through the acknowledgement, not by
   assert(acks.every((ack) => !ack.success));
   assert.equal(errors.length, 9);
   assert(errors.every((error) => error.code === EncounterErrorCode.INVALID_REQUEST));
-});
-
-test("new encounters copy DM defaults into independent snapshots", async () => {
-  vi.spyOn(userModel, "getPreferences").mockImplementation(async () => ({ encounterDefaults: { dnd5e: { automation: { zeroHpTransfer: "auto" } } } }));
-  vi.spyOn(campaignModel, "getCampaignById").mockImplementation(async (id) => ({ id, name: "Table", description: null, drive_url: null, archived_at: null, created_by: null, created_at: "" }));
-  vi.spyOn(campaignModel, "getAutomation").mockResolvedValue({ archived: false, revision: 2, automation: { expiry: false } });
-  vi.spyOn(encounterModel, "insertEncounter").mockImplementation(async () => 12);
-  let created: DnD5eEncounterState | undefined;
-  vi.spyOn(snapshotModel, "createEncounterSnapshot").mockImplementation(async (_id: number, snapshot: DnD5eEncounterState) => { created = structuredClone(snapshot); });
-  await encounterService.insertEncounter("dnd5e", { system_id: 1, campaign_id: 3, name: "Test" } as Parameters<typeof encounterService.insertEncounter>[1], gm);
-  assert.equal(created?.settings.automation.zeroHpTransfer, "auto");
-  assert.equal(created?.settings.automation.expiry, false);
 });
 
 test("entity settings PATCH only locks and updates the entity row, preserving unrelated JSON", async () => {

@@ -2,6 +2,7 @@ import type { EffectRules } from "shared/DTO/effects/types.js";
 import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
+import { isDamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
@@ -201,6 +202,24 @@ function validEffect(command: Record<string, unknown>) {
   }
 }
 
+function validOpeningHp(value: unknown) {
+  if (!record(value) || Object.keys(value).length !== (value.wholeParty === undefined ? 2 : 3) ||
+      (value.wholeParty !== undefined && value.wholeParty !== true) || !rosterId(value.expectedVersion) ||
+      !Array.isArray(value.choices) || !value.choices.length || value.choices.length > PC_LIMITS.entries) return false;
+  const seen = new Set<unknown>();
+  return value.choices.every((choice: unknown) => {
+    if (!record(choice) || Object.keys(choice).length !== 3 || !record(choice.reviewed)) return false;
+    const { instanceId, hp, reviewed } = choice;
+    const { carryRevision, currentHp, maxHp, tempHp, source } = reviewed;
+    if (!rosterId(instanceId) || seen.has(instanceId) || Object.keys(reviewed).length !== 5 || !rosterId(carryRevision) ||
+        !nonNegative(currentHp) || !nonNegative(maxHp) || !nonNegative(tempHp) ||
+        !(source === null || (record(source) && Object.keys(source).length === 2 &&
+          rosterId(source.encounterId) && rosterId(source.instanceId)))) return false;
+    seen.add(instanceId);
+    return hp === "full" || hp === "keep" || (hpAmount(hp) && hp <= maxHp);
+  });
+}
+
 function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
   if (!event || typeof event !== "object") return false;
   const e = event as Record<string, unknown>;
@@ -236,6 +255,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
         typeof defer === "boolean";
     }
     case "history": return Object.keys(e).length === 2 && validPreview(values);
+    case "reviewDamage": return Object.keys(e).length === 2 && isDamageRequest(values);
     case "addEntity":
       return id(values.templateId) && typeof values.name === "string" && values.name.trim().length > 0 &&
         nonNegative(values.hp) && values.hp > 0 && (values.hidden === undefined || typeof values.hidden === "boolean") &&
@@ -246,7 +266,10 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "setHidden": return id(values.targetId) && typeof values.hidden === "boolean";
     case "removeEntity": return id(values.instanceId);
     case "addParty": return Object.keys(values).length === 0;
+    // Anything besides the choices would otherwise start combat without them.
     case "startCombat":
+      return Object.keys(e).length === 2 && (Object.keys(values).length === 0 ||
+        (Object.keys(values).length === 1 && validOpeningHp(values.openingHp)));
     case "endCombat":
     case "resetEncounter": return true;
     case "moveToGrave": return id(values.targetId);

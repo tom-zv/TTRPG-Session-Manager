@@ -11,6 +11,11 @@ const token = { runId: uuid, turnGeneration: 1, slotId: "actor:0" };
 const advance = { token, controllers: [{ controllerUserIds: [], controllerRevision: 0 }], pendingIds: [], defer: false };
 const preview = { encounterId: 12, runId: uuid, version: 3, kind: "undo", anchorOperationId: uuid,
   targets: [{ operationId: uuid, expectedLastReversalId: null }] };
+const choice = { instanceId: 1, hp: 15, reviewed: { carryRevision: 4, currentHp: 18, maxHp: 26, tempHp: 3, source: null } };
+const opening = (choices: object[], extra: object = {}) => event("startCombat", { openingHp: { expectedVersion: 4, choices, ...extra } });
+const reviewed = { encounterId: 12, runId: null, source: null, actionSource: { kind: "unknown" }, mode: "rolled", expression: "5 + 9",
+  portions: [{ amount: 5, damageType: "fire" }, { amount: 9, damageType: null }],
+  recipients: [{ recipient: { instanceId: 1, templateId: 7 }, facts: { targetId: 1, status: "known", defenses: [] }, share: "full" }] };
 const condition = { name: "Poisoned", startedOnRound: null, duration: null };
 
 /** Each case pairs one accepted request with variants that differ from it in a single field,
@@ -24,9 +29,38 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["a string target", event("damage", { targetId: "1", amount: 3 })],
     ["a source with the wrong shape", event("damage", { targetId: 1, amount: 3, source: { kind: "combatant" } })],
   ] },
+  { type: "reviewDamage", valid: event("reviewDamage", reviewed), invalid: [
+    ["a blank type standing for confirmed Other", event("reviewDamage", { ...reviewed, portions: [reviewed.portions[0], { amount: 9, damageType: "" }] })],
+    ["portions that do not add up", event("reviewDamage", { ...reviewed, expression: "5 + 8" })],
+    ["an unknown field beside the values", event("reviewDamage", reviewed, { note: "x" })],
+  ] },
   { type: "heal", valid: event("heal", { targetId: 1, amount: 3, source: { kind: "environment" } }), invalid: [
     ["a negative target", event("heal", { targetId: -1, amount: 3 })],
     ["an environment source with an instance", event("heal", { targetId: 1, amount: 3, source: { kind: "environment", instanceId: 2 } })],
+  ] },
+  { type: "startCombat with starting HP", valid: opening([choice, { ...choice, instanceId: 2, hp: "full" },
+    { ...choice, instanceId: 3, hp: "keep", reviewed: { ...choice.reviewed, source: { encounterId: 9, instanceId: 0 } } }], { wholeParty: true }), invalid: [
+    ["choices without their wrapper", event("startCombat", { expectedVersion: 4, choices: [choice] })],
+    ["an unexpected field beside the choices", event("startCombat", { ...opening([choice]).values, version: 4 })],
+    ["an unexpected field alone", event("startCombat", { version: 4 })],
+    ["an undefined wrapper", event("startCombat", { openingHp: undefined })],
+    ["choices beside the values", event("startCombat", {}, { openingHp: opening([choice]).values })],
+    ["a whole-party flag other than true", opening([choice], { wholeParty: false })],
+    ["an unknown field inside", opening([choice], { party: true })],
+    ["no choices", opening([])],
+    ["a repeated PC", opening([choice, { ...choice, hp: "full" }])],
+    ["an amount above the reviewed maximum", opening([{ ...choice, hp: 27 }])],
+    ["a negative amount", opening([{ ...choice, hp: -1 }])],
+    ["a fractional amount", opening([{ ...choice, hp: 1.5 }])],
+    ["an unknown word", opening([{ ...choice, hp: "half" }])],
+    ["a missing review", opening([{ instanceId: 1, hp: 15 }])],
+    ["a review without its carry revision", opening([{ ...choice, reviewed: { ...choice.reviewed, carryRevision: undefined } }])],
+    ["a review without temporary HP", opening([{ ...choice, reviewed: { carryRevision: 4, currentHp: 18, maxHp: 26, source: null } }])],
+    ["a review without its source", opening([{ ...choice, reviewed: { carryRevision: 4, currentHp: 18, maxHp: 26, tempHp: 3 } }])],
+    ["a partial source", opening([{ ...choice, reviewed: { ...choice.reviewed, source: { encounterId: 9 } } }])],
+    ["a temporary HP change", opening([{ ...choice, tempHp: 3 }])],
+    ["a missing board version", event("startCombat", { openingHp: { choices: [choice] } })],
+    ["null", event("startCombat", { openingHp: null })],
   ] },
   { type: "setHp", valid: event("setHp", { targetId: 1, hp: 30 }), invalid: [["Infinity", event("setHp", { targetId: 1, hp: Infinity })]] },
   { type: "setCurrentHp", valid: event("setCurrentHp", { targetId: 1, hp: 0 }), invalid: [["a negative value", event("setCurrentHp", { targetId: 1, hp: -1 })]] },

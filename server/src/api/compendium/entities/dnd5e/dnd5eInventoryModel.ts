@@ -119,6 +119,7 @@ async function fetchCatalogLinks(
   lock: boolean,
   campaignId: number | null
 ): Promise<Map<number, CatalogLink>> {
+  // Bind the whole set once: a hit can exceed MySQL’s 65,535 placeholders, and chunks could see different rules.
   const unique = [...new Set(ids)];
   if (unique.length === 0) return new Map();
   const [rows] = await db.execute<RowDataPacket[]>(
@@ -128,11 +129,11 @@ async function fetchCatalogLinks(
             (i.deleted_at IS NOT NULL OR f.deleted_at IS NOT NULL) AS deleted
      FROM dnd5e.items i
      CROSS JOIN (SELECT CAST(? AS SIGNED) AS id) cs
+     JOIN JSON_TABLE(?, '$[*]' COLUMNS (id INT PATH '$')) linked ON linked.id = i.id
      LEFT JOIN dnd5e.items f ON f.id = i.family_id
      LEFT JOIN dnd5e.item_campaigns iv ON iv.item_id = i.id AND iv.campaign_id = cs.id
-     LEFT JOIN dnd5e.item_campaigns fv ON fv.item_id = f.id AND fv.campaign_id = cs.id
-     WHERE i.id IN (${unique.map(() => "?").join(", ")})${lock ? " FOR SHARE OF i, f" : ""}`,
-    [campaignId, ...unique]
+     LEFT JOIN dnd5e.item_campaigns fv ON fv.item_id = f.id AND fv.campaign_id = cs.id${lock ? " FOR SHARE OF i, f" : ""}`,
+    [campaignId, JSON.stringify(unique)]
   );
   return new Map(rows.map(row => [row.id as number, {
     id: row.id as number,
@@ -306,10 +307,28 @@ export async function attachItemRules(
 export async function readRowsWithRules(
   connection: SqlExecutor, entityId: number, viewer: InventoryViewer,
 ): Promise<DnD5eIdentifiedInventoryEntry[]> {
+  return (await readRowsWithRulesByEntity(connection, [entityId], viewer)).get(entityId) ?? [];
+}
+
+/**
+ * readRowsWithRules for several characters, keyed by entity ID (a missing entity has no key). One
+ * statement reads every linked catalog row, so an item two of them carry has the same rules for both
+ * even in a READ COMMITTED transaction. Takes no locks: the caller holds the entity rows or a read snapshot.
+ */
+export async function readRowsWithRulesByEntity(
+  connection: SqlExecutor, entityIds: readonly number[], viewer: InventoryViewer,
+): Promise<Map<number, DnD5eIdentifiedInventoryEntry[]>> {
+  if (entityIds.length === 0) return new Map();
   const [rows] = await connection.execute<RowDataPacket[]>(
-    "SELECT inventory, COALESCE(inventory_revision, 0) AS revision FROM dnd5e.entities WHERE id = ?", [entityId]
+    `SELECT id, inventory, COALESCE(inventory_revision, 0) AS revision
+     FROM dnd5e.entities WHERE id IN (${entityIds.map(() => "?").join(", ")})`, [...entityIds]
   );
-  return rows[0] ? attachItemRules(connection, readInventoryColumn(entityId, Number(rows[0].revision), rows[0].inventory), viewer) : [];
+  const carried = rows.map(row => {
+    const entityId = row.id as number;
+    return { entityId, items: readInventoryColumn(entityId, Number(row.revision), row.inventory) };
+  });
+  const links = await fetchCatalogLinks(connection, carried.flatMap(({ items }) => linkedIds(items)), false, campaignOf(viewer));
+  return new Map(carried.map(({ entityId, items }) => [entityId, withRules(items, links)]));
 }
 
 function toEntries(items: DnD5eIdentifiedInventoryItem[], links: Map<number, CatalogLink>, viewer: InventoryViewer): DnD5eIdentifiedInventoryEntry[] {

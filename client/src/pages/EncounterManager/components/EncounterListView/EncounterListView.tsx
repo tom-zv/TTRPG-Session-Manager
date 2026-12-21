@@ -1,22 +1,24 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from "@tanstack/react-query";
 import type { EncounterComposition } from "shared/DTO/encounterLibrary.js";
 import { Button } from "src/components/Button/Button.js";
 import { CompositionLibrary } from "../dnd5e/Shared/Prep/CompositionLibrary.js";
+import { usePendingCreation } from "../../api/dnd5e/encounters/query/usePendingCreation.js";
 import { usePendingComposition } from "../../api/dnd5e/encounters/libraryApi.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
 import { useDnD5eEncounterSummaries } from "../../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { useCreateDnD5eEncounter } from "../../api/dnd5e/encounters/query/useDnD5eEncounterMutations.js";
+import type { PlayerSelectionState, useEncounterListState } from "../../api/dnd5e/encounters/query/useEncounterListState.js";
 import { Link, useNavigate } from 'react-router-dom';
 import styles from './EncounterListView.module.css';
 import { useKeyboardShortcuts } from 'src/app/contexts/KeyboardShortcutsContext.js';
 import { KeyHint } from 'src/components/KeyboardShortcuts/KeyHint.js';
 import { useDeleteDnD5eEncounter} from '../../api/dnd5e/encounters/query/useDnD5eEncounterMutations.js';
-import 
-  {AnySystemEncounterSummary, isSupportedSystem, supportedSystems, SystemType} from 'shared/domain/encounters/coreEncounter.js';
+import { type EncounterPhase, isEncounterPhase, isSupportedSystem, supportedSystems, SystemType } from 'shared/domain/encounters/coreEncounter.js';
 import Dialog from 'src/components/Dialog/Dialog.js';
 import { ConfirmDialog } from 'src/components/ConfirmDialog/ConfirmDialog.js';
 import { GiCrossedSwords } from 'react-icons/gi';
+import { MdVisibility } from 'react-icons/md';
 import { CreateButton } from 'src/components/CreateButton/CreateButton.js';
 import { Badge, type BadgeTone } from 'src/components/Badge/Badge.js';
 import { EmptyState } from 'src/components/EmptyState/EmptyState.js';
@@ -24,29 +26,35 @@ import { PageHeader } from 'src/components/PageHeader/PageHeader.js';
 import CreateEncounterForm from '../dnd5e/EncounterEditor/CreateEncounter/CreateEncounterForm.js';
 import type { CampaignDTO } from 'shared/DTO/campaigns/types.js';
 import { encounterPaths } from 'src/app/campaignSelection.js';
+import { hasOpenModalDialog } from 'src/services/keyboard/shortcuts.js';
 import { CampaignStatsView } from '../Stats/CampaignStatsView.js';
-import { capitalize } from "src/utils/text.js";
+import { EncounterGroups, EncounterMenu, openFocus, type EncounterGroup } from './EncounterGroups.js';
 
-// const systemOptions = supportedSystems.map((value) => ({
-//   value,
-//   label: getSystemDisplayName(value),
-// }));
-
-const STATUS_TONE: Record<AnySystemEncounterSummary['status'], BadgeTone> = {
-  planned: 'neutral',
-  active: 'success',
-  completed: 'accent',
+const PHASES: Record<EncounterPhase, { label: string; tone: BadgeTone }> = {
+  setup: { label: 'In prep', tone: 'neutral' },
+  running: { label: 'Running', tone: 'success' },
+  ended: { label: 'Ended', tone: 'accent' },
 };
 
+type ListFilters = {
+  query: string;
+  phase: EncounterPhase | '';
+  /** The groups the GM keeps closed. */
+  closed: readonly EncounterGroup[];
+  /** The groups closed since the last filter change, or null without a filter. Every change opens the matches. */
+  filteredClosed: readonly EncounterGroup[] | null;
+};
 
-function formatDate(iso: string) {
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleDateString();
-  } catch {
-    return iso;
-  }
+const NO_FILTERS: ListFilters = { query: '', phase: '', closed: ['ended'], filteredClosed: null };
+
+/**
+ * The GM's place in one campaign's list: its filters, its open groups and the `data-list-focus` of
+ * the control that last had focus. The caller keeps it while a board replaces the list.
+ */
+export function useEncounterListPlace() {
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const focus = useRef<string | null>(null);
+  return { filters, setFilters, focus };
 }
 
 interface EncounterListViewProps {
@@ -56,52 +64,154 @@ interface EncounterListViewProps {
   setSystem: (sys: SystemType) => void;
   /** Open an encounter. What can be done there follows its phase and the user's role. */
   onOpen: (encounterId: number) => void;
-  encounterSummaries: AnySystemEncounterSummary[];
+  onCreated?: (id: number, includeParty: boolean) => void;
+  list: ReturnType<typeof useEncounterListState>;
+  place: ReturnType<typeof useEncounterListPlace>;
   isGm: boolean;
   showStats: boolean;
   isShown?: boolean;
+  /** A return to the section still waits for its reads, so what is listed can be from before it. */
+  isRefreshing?: boolean;
   userId?: number;
 }
 
-export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, campaign, setSystem, onOpen, encounterSummaries, isGm, showStats, isShown = true, userId }) => {
-  const navigate = useNavigate();
-  const [query, setQuery] = useState('');
-  const [status, setStatus] = useState<string>('');
-  const [difficulty, setDifficulty] = useState<string>('');
-  const [isCreateEncounterDialogOpen, setIsCreateEncounterDialogOpen] = useState(false);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const tableBodyRef = useRef<HTMLTableSectionElement>(null);
-  const encounters = useMemo(() => {
-    if (!encounterSummaries) return [];
-    const q = query.trim().toLowerCase();
-    return encounterSummaries.filter((e) => {
-      const matchesQuery =
-        !q || [e.name, e.description, e.location]
-          .filter(Boolean)
-          .some((v) => String(v).toLowerCase().includes(q));
-      const matchesStatus = !status || e.status === status;
-      const matchesDifficulty = !difficulty || (e.difficulty ?? '') === difficulty;
-      return matchesQuery && matchesStatus && matchesDifficulty;
+/**
+ * Keeps keyboard focus on the same control while refreshes move an encounter between the pinned
+ * entry and its group, and puts it back when the GM returns from a board or another section.
+ */
+function useListFocus(place: EncounterListViewProps['place'], isShown: boolean, settled: boolean) {
+  const { focus } = place;
+  const root = useRef<HTMLDivElement>(null);
+  // A list that replaces a board takes focus back, since the control that had it is gone.
+  const holding = useRef(focus.current !== null);
+  /** The control outside the list, such as a navigation link, whose focus a return still has to take. */
+  const returningFrom = useRef<HTMLElement | null>(null);
+  const restore = useRef(() => {});
+  // Not a layout effect: a closing dialog makes the page focusable again only in its effect cleanup.
+  useEffect(() => {
+    restore.current = () => {
+      const target = root.current?.querySelector<HTMLElement>(`[data-list-focus="${focus.current}"]`);
+      if (target && !target.closest('[hidden]')) target.focus();
+      else if (settled) {
+        holding.current = false;
+        const heading = root.current?.querySelector('h1');
+        if (heading) heading.tabIndex = -1;
+        heading?.focus();
+      }
+    };
+    const active = document.activeElement;
+    const lost = !active || active === document.body;
+    if (isShown && holding.current && (lost || active === returningFrom.current)) restore.current();
+  });
+
+  const wasShown = useRef(isShown);
+  useEffect(() => {
+    const returned = isShown && !wasShown.current;
+    wasShown.current = isShown;
+    if (!returned || focus.current === null) return;
+    // Focus that moves on by itself ends the return, also when it comes back to the same control.
+    const stop = () => {
+      if (!returningFrom.current || document.activeElement === returningFrom.current) return;
+      returningFrom.current.removeEventListener('blur', stop);
+      returningFrom.current = null;
+      holding.current = false;
+    };
+    // The page stops being inert only after this commit.
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (root.current?.contains(active) || hasOpenModalDialog()) return;
+      holding.current = true;
+      if (active instanceof HTMLElement && active !== document.body) {
+        returningFrom.current = active;
+        active.addEventListener('blur', stop);
+      }
+      // The reads can settle before this frame or after it. Whichever is last uses the heading.
+      restore.current();
     });
-  }, [encounterSummaries, query, status, difficulty]);
+    return () => {
+      cancelAnimationFrame(frame);
+      returningFrom.current?.removeEventListener('blur', stop);
+      returningFrom.current = null;
+    };
+  }, [focus, isShown]);
+
+  return {
+    ref: root,
+    onFocus: (event: React.FocusEvent<HTMLElement>) => {
+      // An open menu or dialog is a React child outside the list. Should it close without the
+      // control it came from, focus belongs to that encounter's successor.
+      if (!root.current?.contains(event.target)) {
+        holding.current = focus.current !== null;
+        return;
+      }
+      // A row's menu leads back to the row, which may move or go after a choice in it.
+      const control = event.target.closest<HTMLElement>('[data-list-focus]')
+        ?? event.target.closest('[data-list-item]')?.querySelector<HTMLElement>('[data-list-focus]') ?? null;
+      focus.current = control?.dataset.listFocus ?? null;
+      holding.current = control !== null;
+    },
+    // Not called for a control that React removes, so `holding` then still asks for its successor.
+    onBlur: () => { holding.current = false; },
+  };
+}
+
+export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, campaign, setSystem, onOpen, onCreated, list, place, isGm, showStats, isShown = true, isRefreshing = false, userId }) => {
+  const navigate = useNavigate();
+  const { summaries, selection, retry } = list;
+  const { filters, setFilters } = place;
+  const { query, phase } = filters;
+  const filtering = query.trim() !== '' || phase !== '';
+  const closed = filters.filteredClosed ?? filters.closed;
+  const setFilter = (change: Partial<Pick<ListFilters, 'query' | 'phase'>>) => setFilters(last => {
+    const next = { ...last, ...change };
+    return { ...next, filteredClosed: next.query.trim() || next.phase ? [] : null };
+  });
+  const toggleGroup = (group: EncounterGroup) => setFilters(last => {
+    const key = last.filteredClosed ? 'filteredClosed' : 'closed';
+    const groups = last[key] ?? [];
+    return { ...last, [key]: groups.includes(group) ? groups.filter(other => other !== group) : [...groups, group] };
+  });
+
+  const creation = usePendingCreation(userId ?? 0, campaign.id);
+  const createNameRef = useRef<HTMLInputElement>(null);
+  const [isCreateEncounterDialogOpen, setIsCreateEncounterDialogOpen] = useState(false);
+  if (isCreateEncounterDialogOpen && (!isShown || showStats)) setIsCreateEncounterDialogOpen(false);
+  const createTrigger = useRef<HTMLElement>(null);
+  function openCreation() {
+    const trigger = document.activeElement;
+    if (trigger instanceof HTMLElement) {
+      createTrigger.current = trigger;
+      trigger.blur();
+    }
+    setIsCreateEncounterDialogOpen(true);
+  }
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  // The campaign, the GM role or the session is gone, so there is nothing to retry or show.
+  const lost = summaries.status === 'unavailable' ? summaries : selection.status === 'unavailable' ? selection : null;
+  const encounters = summaries.status === 'unavailable' ? undefined : summaries.encounters;
+  const settled = !isRefreshing && summaries.status !== 'pending' && selection.status !== 'pending';
+  const listFocus = useListFocus(place, isShown, settled);
+
+  // Only a confirmed selection leaves its group. Until then every encounter stays reachable there.
+  const selectedId = selection.status === 'selected' ? selection.encounter.id : null;
+  const { others, selectedMatches } = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const matches = (encounters ?? []).filter(row =>
+      [row.name, row.description, row.location].some(text => text?.toLowerCase().includes(q))
+      && (!phase || row.phase === phase));
+    return {
+      others: matches.filter(row => row.id !== selectedId),
+      selectedMatches: matches.some(row => row.id === selectedId),
+    };
+  }, [encounters, query, phase, selectedId]);
 
   const deleteMutation = useDeleteDnD5eEncounter();
 
   /** The encounter the GM is being asked about; the answer acts on it only while it is still listed. */
   const [deleting, setDeleting] = useState<number | null>(null);
-  const deleteTarget = deleting !== null && encounterSummaries.some((e) => e.id === deleting) ? deleting : null;
+  const deleteTarget = deleting !== null && encounters?.some((e) => e.id === deleting) ? deleting : null;
   if (deleting !== null && deleteTarget === null) setDeleting(null);
-
-  const onDelete = (id: number) => {
-    switch (system) {
-      case 'dnd5e':
-        setDeleting(id);
-        break;
-      default:
-        console.warn(`Delete encounter not implemented for system: ${system}`);
-    }
-  };
 
   const confirmDelete = () => {
     if (deleteTarget === null) return;
@@ -109,20 +219,20 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
     setDeleting(null);
   };
 
-  const hasEncounters = encounterSummaries.length > 0;
-  const filtering = query.trim() !== '' || status !== '' || difficulty !== '';
-  const activeSelectedId = selectedId !== null && encounters.some((e) => e.id === selectedId) ? selectedId : null;
+  /** Moves focus through the shown encounters, the pinned one first. */
+  const moveFocus = (delta: 1 | -1) => {
+    const rows = [...listFocus.ref.current?.querySelectorAll<HTMLElement>('[data-list-open]') ?? []]
+      .filter(row => !row.closest('[hidden]'));
+    if (rows.length === 0) return false;
+    const current = rows.findIndex(row => row === document.activeElement);
+    const next = current === -1 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, current + delta));
+    rows[next].focus();
+  };
 
-  const moveSelection = (delta: 1 | -1) => {
-    if (encounters.length === 0) return false;
-    const currentIndex = activeSelectedId === null ? -1 : encounters.findIndex((e) => e.id === activeSelectedId);
-    const nextIndex = currentIndex === -1
-      ? (delta > 0 ? 0 : encounters.length - 1)
-      : Math.max(0, Math.min(encounters.length - 1, currentIndex + delta));
-    const next = encounters[nextIndex];
-    if (!next) return false;
-    setSelectedId(next.id);
-    tableBodyRef.current?.querySelector<HTMLElement>(`tr[data-encounter-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' });
+  // The Retry button goes away while it reads, so focus waits on the part it belongs to.
+  const retryFrom = (part: HTMLElement | null) => {
+    part?.focus();
+    void retry();
   };
 
   useKeyboardShortcuts({
@@ -174,35 +284,31 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
                     bindings: [{ key: 'n' }],
                     label: 'New encounter',
                     section: 'view' as const,
-                    action: () => {
-                      setIsCreateEncounterDialogOpen(true);
-                    },
+                    action: openCreation,
                   },
                 ]
               : []),
             {
               id: 'enc-next',
               bindings: [{ key: 'j' }],
-              label: 'Select next encounter',
+              label: 'Go to next encounter',
               section: 'view' as const,
-              action: () => moveSelection(1),
+              action: () => moveFocus(1),
             },
             {
               id: 'enc-prev',
               bindings: [{ key: 'k' }],
-              label: 'Select previous encounter',
+              label: 'Go to previous encounter',
               section: 'view' as const,
-              action: () => moveSelection(-1),
+              action: () => moveFocus(-1),
             },
             {
+              // The focused row is a button and answers Enter itself. Listed here for the shortcuts help.
               id: 'enc-open',
               bindings: [{ key: 'Enter' }],
-              label: 'Open selected encounter',
+              label: 'Open focused encounter',
               section: 'view' as const,
-              action: () => {
-                if (activeSelectedId === null) return false;
-                onOpen(activeSelectedId);
-              },
+              action: () => false,
             },
           ]
         : []),
@@ -218,8 +324,8 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
           <>
           {system === "dnd5e" && userId && <ListLibrary key={userId + "/" + campaign.id}
             userId={userId} campaignId={campaign.id} onOpen={onOpen} />}
-          <CreateButton onClick={() => setIsCreateEncounterDialogOpen(true)} title="New Encounter (n)" aria-keyshortcuts="n">
-            New Encounter
+          <CreateButton onClick={openCreation} title="New Encounter (n)" aria-keyshortcuts="n">
+            {creation.pending ? "Review new encounter" : "New Encounter"}
           </CreateButton>
           </>
         )}
@@ -235,7 +341,7 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
 
   if (showStats) {
     return (
-      <div className="page-container page-container--narrow">
+      <div className="page-container page-container--narrow" {...listFocus}>
         {header}
         <CampaignStatsView campaignId={campaign.id} isGm={isGm} />
       </div>
@@ -243,135 +349,124 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
   }
 
   return (
-    <div className="page-container page-container--narrow">
+    <div className="page-container page-container--narrow" {...listFocus}>
       {header}
-      <div className={styles.encounterToolbar} role="search" aria-label="Filter encounters">
-        <div className={styles.searchWrap}>
-          <input
-            ref={searchInputRef}
-            type="search"
-            className={styles.search}
-            aria-label="Search encounters"
-            placeholder="Search name, description, location…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                if (query) setQuery('');
-                else e.currentTarget.blur();
-              }
-            }}
-          />
-          {!query && <KeyHint keys={['/']} variant="inline" className={styles.searchHint} />}
-        </div>
-        <select
-          aria-label="Game system"
-          value={system}
-          onChange={(e) => {
-            const next = e.target.value;
-            if (isSupportedSystem(next)) {
-              setSystem(next);
-            } else {
-              console.warn(`Unsupported system selected: ${next}`);
-            }
-          }}
-        >
-          {supportedSystems.map((s) => (
-            <option key={s} value={s}>{s === 'dnd5e' ? 'D&D 5e' : s}</option>
-          ))}
-        </select>
-        <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">Any status</option>
-          <option value="planned">Planned</option>
-          <option value="active">Active</option>
-          <option value="completed">Completed</option>
-        </select>
-        <select aria-label="Difficulty" value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
-          <option value="">Any difficulty</option>
-          <option value="trivial">Trivial</option>
-          <option value="easy">Easy</option>
-          <option value="medium">Medium</option>
-          <option value="hard">Hard</option>
-          <option value="deadly">Deadly</option>
-        </select>
-      </div>
-
-      {!hasEncounters ? (
-        <EmptyState
-          icon={<GiCrossedSwords />}
-          title="No encounters yet"
-          action={isGm && (
-            <button type="button" className="btn btn-primary" onClick={() => setIsCreateEncounterDialogOpen(true)}>
-              Create an encounter
-            </button>
-          )}
-        >
-          <p>{isGm ? `Plan a fight for ${campaign.name}, then run it from here.` : 'The GM has not prepared any encounters yet.'}</p>
-        </EmptyState>
+      {lost ? (
+        <p role="alert" className={styles.notice}>
+          {lost.reason === 'session'
+            ? 'Your sign-in changed. Reload the page to see the encounters.'
+            : `${campaign.name} is no longer available to you.`}
+        </p>
       ) : (
-        <div className={styles.encounterTableContainer}>
-          <table className={styles.encounterTable}>
-            <caption className="visually-hidden">Encounters in {campaign.name}</caption>
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Status</th>
-                <th scope="col">Difficulty</th>
-                <th scope="col">Location</th>
-                <th scope="col" className={styles.textRight}>Entities</th>
-                <th scope="col">Created</th>
-                <th scope="col" className={styles.textRight}><span className="visually-hidden">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody ref={tableBodyRef}>
-              {encounters.map((enc) => (
-                <tr
-                  key={enc.id}
-                  data-encounter-id={enc.id}
-                  data-selected={enc.id === activeSelectedId || undefined}
-                  className={enc.id === activeSelectedId ? styles.selectedRow : undefined}
-                  onClick={() => setSelectedId(enc.id)}
-                >
-                  <td>
-                    <div className={styles.encounterName}>{enc.name}</div>
-                    {enc.description && (
-                      <div className={styles.encounterDescription}>
-                        {enc.description}
-                      </div>
-                    )}
-                  </td>
-                  <td><Badge tone={STATUS_TONE[enc.status]}>{capitalize(enc.status)}</Badge></td>
-                  <td className={styles.secondary}>{enc.difficulty ? capitalize(enc.difficulty) : '—'}</td>
-                  <td className={styles.secondary}>{enc.location || '—'}</td>
-                  <td className={`${styles.textRight} ${styles.numeric}`}>{enc.entityCount ?? 0}</td>
-                  <td className={`${styles.secondary} ${styles.numeric}`}>{formatDate(enc.createdAt)}</td>
-                  <td className={styles.encounterActions}>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpen(enc.id)}>Open</button>
-                    {isGm && (
-                      <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => onDelete(enc.id)} disabled={deleteMutation.isPending}>Delete</button>
-                    )}
-                  </td>
-                </tr>
+        <>
+          {selection.status !== 'unavailable' && (
+            <PlayersSee selection={selection} onOpen={onOpen} onRetry={retryFrom}
+              onDelete={setDeleting} deletePending={deleteMutation.isPending} />
+          )}
+
+          <div className={styles.encounterToolbar} role="search" aria-label="Filter encounters">
+            <div className={styles.searchWrap}>
+              <input
+                ref={searchInputRef}
+                type="search"
+                data-list-focus="search"
+                className={styles.search}
+                aria-label="Search encounters"
+                placeholder="Search name, description, location…"
+                value={query}
+                onChange={(e) => setFilter({ query: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    if (query) setFilter({ query: '' });
+                    else e.currentTarget.blur();
+                  }
+                }}
+              />
+              {!query && <KeyHint keys={['/']} variant="inline" className={styles.searchHint} />}
+            </div>
+            <select
+              aria-label="Game system"
+              value={system}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (isSupportedSystem(next)) {
+                  setSystem(next);
+                } else {
+                  console.warn(`Unsupported system selected: ${next}`);
+                }
+              }}
+            >
+              {supportedSystems.map((s) => (
+                <option key={s} value={s}>{s === 'dnd5e' ? 'D&D 5e' : s}</option>
               ))}
-              {encounters.length === 0 && (
-                <tr>
-                  <td colSpan={7} className={styles.encounterEmpty}>
-                    {filtering ? 'No encounters match your filters.' : 'No encounters.'}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+            </select>
+            <select aria-label="Phase" data-list-focus="phase" value={phase}
+              onChange={(e) => setFilter({ phase: isEncounterPhase(e.target.value) ? e.target.value : '' })}>
+              <option value="">All phases</option>
+              {Object.entries(PHASES).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </div>
+
+          <div ref={resultsRef} role="group" aria-label={`Encounters in ${campaign.name}`} tabIndex={-1} className={styles.results}>
+            {summaries.status === 'error' && (
+              <div role="alert" className={styles.notice}>
+                <span>{encounters?.length ? 'Could not refresh the encounters. This list may be out of date.' : 'Could not load the encounters.'}</span>
+                <Button size="sm" onClick={() => retryFrom(resultsRef.current)}>Retry</Button>
+              </div>
+            )}
+            {summaries.status === 'pending' && !encounters?.length && <p role="status" className={styles.encounterEmpty}>Loading encounters…</p>}
+            {summaries.status === 'ready' && summaries.encounters.length === 0 && (
+              <EmptyState
+                icon={<GiCrossedSwords />}
+                title="No encounters yet"
+                action={isGm && (
+                  <button type="button" className="btn btn-primary" onClick={openCreation}>
+                    Create an encounter
+                  </button>
+                )}
+              >
+                <p>{isGm ? `Plan a fight for ${campaign.name}, then run it from here.` : 'The GM has not prepared any encounters yet.'}</p>
+              </EmptyState>
+            )}
+            <EncounterGroups
+              encounters={others}
+              selectedPhase={selection.status === 'selected' ? selection.phase : null}
+              closed={closed}
+              onToggle={toggleGroup}
+              onOpen={onOpen}
+              onDelete={setDeleting}
+              deletePending={deleteMutation.isPending}
+            />
+            {filtering && others.length === 0 && encounters !== undefined && encounters.length > 0 && (
+              <div className={styles.encounterEmpty}>
+                <p role="status">
+                  {selectedMatches && selection.status === 'selected'
+                    ? `Find ${selection.encounter.name} above under Players see.`
+                    : 'No encounters match your filters.'}
+                </p>
+                <Button onClick={() => {
+                  setFilter({ query: '', phase: '' });
+                  searchInputRef.current?.focus();
+                }}>Clear filters</Button>
+              </div>
+            )}
+          </div>
+        </>
       )}
 
       <Dialog
-        isOpen={isCreateEncounterDialogOpen}
-        onClose={() => setIsCreateEncounterDialogOpen(false)}
+        isOpen={isShown && isCreateEncounterDialogOpen}
+        returnFocusRef={createTrigger}
+        initialFocusRef={createNameRef}
+        onClose={() => { if (!creation.isSubmitting()) setIsCreateEncounterDialogOpen(false); }}
         title={`New encounter in ${campaign.name}`}
       >
         <CreateEncounterForm
+          creation={creation}
+          onCreated={onCreated ?? onOpen}
+          onOpen={onOpen}
+          nameRef={createNameRef}
           system={system}
           campaignId={campaign.id}
           onCancel={() => setIsCreateEncounterDialogOpen(false)}
@@ -390,6 +485,48 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
     </div>
   );
 };
+
+interface PlayersSeeProps {
+  selection: Exclude<PlayerSelectionState, { status: 'unavailable' }>;
+  onOpen: (encounterId: number) => void;
+  onRetry: (part: HTMLElement | null) => void;
+  onDelete: (encounterId: number) => void;
+  deletePending: boolean;
+}
+
+/** What the campaign's players see, whatever the filters hide. Opening it as GM changes nobody's board. */
+function PlayersSee({ selection, onOpen, onRetry, onDelete, deletePending }: PlayersSeeProps) {
+  const ref = useRef<HTMLElement>(null);
+  const selected = selection.status === 'selected' ? selection : null;
+  return (
+    <section ref={ref} className={styles.playersSee} data-list-item data-status={selection.status} aria-label="Players see" tabIndex={-1}>
+      <div className={styles.playersSeeText}>
+        <p className={styles.eyebrow}><MdVisibility aria-hidden="true" /> {selected ? 'Players see' : 'Player board'}</p>
+        {selected ? (
+          <div className={styles.playersSeeName}>
+            <h2>{selected.encounter.name}</h2>
+            {selected.phase
+              ? <Badge tone={PHASES[selected.phase].tone}>{PHASES[selected.phase].label}</Badge>
+              : <Badge tone="neutral" appearance="outline">Phase unknown</Badge>}
+          </div>
+        ) : selection.status === 'error'
+          ? <p role="alert">Could not check which encounter players see.</p>
+          : <p role="status">{selection.status === 'waiting' ? 'Players are waiting' : 'Checking which encounter players see…'}</p>}
+      </div>
+      {selection.status === 'error' && <Button onClick={() => onRetry(ref.current)}>Retry</Button>}
+      {/* Keyed: focus or an open menu on one encounter must never carry over to its replacement. */}
+      {selected && (
+        <React.Fragment key={selected.encounter.id}>
+          <button type="button" className="btn btn-secondary" data-list-open data-list-focus={openFocus(selected.encounter.id)}
+            aria-label={`Open ${selected.encounter.name} as GM`} onClick={() => onOpen(selected.encounter.id)}>
+            Open as GM
+          </button>
+          {selected.summary && <EncounterMenu encounter={selected.summary} onDelete={onDelete} deletePending={deletePending} />}
+        </React.Fragment>
+      )}
+    </section>
+  );
+}
 
 export default EncounterListView;
 
@@ -415,7 +552,7 @@ function ListLibrary({ userId, campaignId, onOpen }: ListLibraryProps) {
     setChecking(false);
     try {
       const encounterId = await create.mutateAsync({ campaignId, encounter: {
-        name, system: "dnd5e", status: "planned", description: "", location: "", difficulty: "medium",
+        name, system: "dnd5e", status: "planned", description: "", location: "",
         gmNotes: { text: "", timestamp: new Date().toISOString() },
       } });
       if (!Number.isSafeInteger(encounterId) || encounterId < 1) throw new Error("Missing encounter ID");

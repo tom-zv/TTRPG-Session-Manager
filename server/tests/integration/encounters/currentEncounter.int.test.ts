@@ -155,6 +155,41 @@ test("a failed start leaves the encounter in setup and the campaign waiting, and
   expect(await currentOf(agent, player, campaign.id)).toMatchObject({ id: encounterId });
 });
 
+test("a Start with starting HP that cannot switch the players' board keeps the former one, and the same choice works on retry", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const player = await createPlayer();
+  const campaign = await createCampaign(gm.user, { members: [player.user] });
+  const former = await createEncounter(gm, campaign.id, "Blackwater Ford");
+  const next = await createEncounter(gm, campaign.id, "Bridge Patrol");
+  const { entity: mira } = (await asToken(agent.post("/api/dnd5e/entities"), gm.token)
+    .send({ data: { name: "Mira", role: "pc", hp: 24 }, placement: { campaignIds: null, hidden: false } })
+    .expect(201)).body as { entity: DnD5eEntityDetails };
+  const server = await startSocketServer();
+  const gmSocket = await server.connect("/encounter", gm.token);
+  await prepareAndStart(gmSocket, former, await createEntity(agent, gm));
+  expect(await join(gmSocket, next)).toMatchObject({ success: true });
+  for (const event of [
+    { type: "addEntity", values: { templateId: mira.templateId, name: mira.name, hp: mira.hp } },
+    { type: "roster", values: { expectedVersion: 1, command: { type: "edit", instanceId: 0, affiliation: "party" } } },
+    { type: "setCurrentHp", values: { targetId: 0, hp: 7 } },
+  ] satisfies DnD5eEncounterEvent[]) expect(await send(gmSocket, next, event)).toEqual({ success: true });
+  const setup = await dnd5eEncounterSnapshotsModel.getSnapshot(next);
+  const start: DnD5eEncounterEvent = { type: "startCombat", values: { openingHp: { expectedVersion: 3, choices: [
+    { instanceId: 0, hp: "full", reviewed: { carryRevision: setup!.entityStates[0].pcCarryRevision!, currentHp: 7, maxHp: 24, tempHp: 0, source: null } },
+  ] } } };
+
+  const failure = vi.spyOn(currentEncounterModel, "setCurrentEncounter").mockRejectedValueOnce(new Error("selection unavailable"));
+  expect(await send(gmSocket, next, start)).toEqual({ success: false, error: "selection unavailable" });
+  failure.mockRestore();
+  expect(await dnd5eEncounterSnapshotsModel.getSnapshot(next)).toEqual(setup);
+  expect(await currentOf(agent, player, campaign.id)).toMatchObject({ id: former });
+
+  expect(await send(gmSocket, next, start)).toEqual({ success: true });
+  expect(await dnd5eEncounterSnapshotsModel.getSnapshot(next)).toMatchObject({ phase: "running", entityStates: [{ currentHp: 24 }] });
+  expect(await currentOf(agent, player, campaign.id)).toMatchObject({ id: next });
+});
+
 test("joins and watches check campaign access, and a delayed join of an old board cannot replace a newer one", async () => {
   const agent = createHttpAgent();
   const gm = await createGm();

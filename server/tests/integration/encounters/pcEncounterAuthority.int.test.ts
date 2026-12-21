@@ -6,7 +6,7 @@ import type { Socket } from "socket.io-client";
 import type { PcClassId, PcCondition, PcManualPoolId, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { DnD5eEncounterEvent, OpeningHpChoice } from "shared/domain/encounters/dnd5e/events/types.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { EncounterSocketEvents, PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
@@ -20,6 +20,7 @@ import { setPcAuthorityReader } from "src/api/pcSheets/pcSheetAccess.js";
 import { setPcSheetListeners, type PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import { projectPcAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import { readPcCurrentHp, readPcSheetRow, storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
 import combatEventsModel from "src/api/encounters/stats/combatEventsModel.js";
 import { corePool, dnd5ePool, withTransaction } from "src/db.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
@@ -139,7 +140,9 @@ test("legacy authority reads and recovers the earliest current running copy and 
   await f.command({ kind: "rest", rest: { kind: "long", completed: true }, expected: before.revisions }).expect(409);
 
   expect(await emitWithAck(ended.socket, "encounter:join", { encounterId: ended.id })).toMatchObject({ success: true });
-  await ended.apply(hp(19));
+  const retained = await ended.stored();
+  expect(await ended.send(ended.request([hp(19)]))).toMatchObject({ success: false, error: expect.stringMatching(/Combat has ended/) });
+  expect(await ended.stored()).toEqual(retained);
   expect((await f.persistent()).binding).toBeNull();
   expect(await emitWithAck(first.socket, "encounter:join", { encounterId: first.id })).toMatchObject({ success: true });
   await first.apply(damage(3, 2));
@@ -766,6 +769,18 @@ test("ending combat carries the bound PC's HP when the status mirror fails, and 
   expect(await board.stored()).toEqual(ended);
   expect(await readPcCurrentHp(dnd5ePool, f.entityId)).toBe(13);
   expect((await encounterModel.getEncounterDetailsById(board.id))?.status).toBe("active");
+
+  const released = await f.persistent();
+  for (const late of [[damage(0, 5)], [removeEntity(0)], [addEntity(f.entityId)], [reset, start, end, hp(1)]]) {
+    expect(await board.send(board.request(late))).toMatchObject({ success: false, error: expect.stringMatching(/Combat has ended/) });
+  }
+  expect(await board.stored()).toEqual(ended);
+  expect(await f.persistent()).toEqual(released);
+  expect(await readPcCurrentHp(dnd5ePool, f.entityId)).toBe(13);
+  // The sheet is the character's own again, so its commands still work and leave the final board alone.
+  await f.command({ kind: "damage", amount: 2, expected: (await f.read()).revisions }).expect(200);
+  expect(await readPcCurrentHp(dnd5ePool, f.entityId)).toBe(11);
+  expect(await board.stored()).toEqual(ended);
 });
 
 test("authorized watchers outside the board receive data-free signals and reauthorize after reconnect and revocation", async () => {
@@ -904,4 +919,382 @@ test("The lowest deployed PC claims at Start even with an earlier reserve copy, 
   expect((await f.persistent()).binding).toEqual({ encounterId: board.id, instanceId: 1 });
   expect((await f.read()).vitals.currentHp).toBe(15);
   expect((await board.stored()).secondaryPcIds).toBeUndefined();
+});
+
+type Board = Awaited<ReturnType<Awaited<ReturnType<typeof fixture>>["board"]>>;
+
+/** Deploy PCs on the party's side, as the roster does for enrolled characters. */
+async function deployParty(board: Board, ...templateIds: number[]) {
+  const before = await board.stored();
+  await board.apply(...templateIds.flatMap((templateId, index): DnD5eEncounterEvent[] => [
+    { type: "roster", values: { expectedVersion: before.version, command: { type: "add", templateId } } },
+    { type: "roster", values: { expectedVersion: before.version, command: {
+      type: "edit", instanceId: before.nextInstanceId + index, affiliation: "party",
+    } } },
+  ]));
+}
+
+type ReviewedStart = Extract<DnD5eEncounterEvent, { type: "startCombat" }>;
+
+/** The staged vitals, the carry revision they came from and the fight that holds the PC right now. */
+async function review(board: Board, choices: Record<number, OpeningHpChoice["hp"]>, wholeParty?: true): Promise<ReviewedStart> {
+  const { version, entityStates } = await board.stored();
+  return { type: "startCombat", values: { openingHp: { expectedVersion: version, ...(wholeParty && { wholeParty }),
+    choices: await Promise.all(Object.entries(choices).map(async ([id, value]) => {
+      const { templateId, currentHp, maxHp, tempHp, pcCarryRevision } = entityStates.find(entity => entity.instanceId === Number(id))!;
+      const { binding } = await readPcSheetRow(dnd5ePool, templateId);
+      return { instanceId: Number(id), hp: value, reviewed: { currentHp, maxHp, tempHp, carryRevision: pcCarryRevision!, source: binding } };
+    })) } } };
+}
+
+async function openingParty() {
+  const f = await fixture();
+  const create = async (name: string, role: "pc" | "creature", maxHp: number) =>
+    ((await asToken(f.http.post("/api/dnd5e/entities"), f.gm.token)
+      .send({ data: { name, role, hp: maxHp }, placement: { campaignIds: null, hidden: false } }).expect(201))
+      .body as { entity: DnD5eEntityDetails }).entity.templateId;
+  const mira = await create("Mira", "pc", 24);
+  const wolf = await create("Wolf", "creature", 9);
+  const sheetHp = async (id: number, value: number, token = f.owner.token) => {
+    const path = `/api/dnd5e/entities/${id}/pc-sheet`;
+    const { revisions } = (await asToken(f.http.get(`${path}?campaignId=${f.home.id}`), token).expect(200)).body as PcSheet;
+    await asToken(f.http.post(`${path}/commands?campaignId=${f.home.id}`), token)
+      .send({ kind: "setHp", hp: value, expected: revisions }).expect(200);
+  };
+  await sheetHp(mira, 7, f.gm.token);
+  await sheetHp(f.entityId, 18);
+  await f.command({ kind: "setTempHp", hp: 3, expected: (await f.read()).revisions }).expect(200);
+  const selected = async () => (await asToken(f.http.get(`/api/campaigns/${f.home.id}/current-encounter`), f.gm.token)
+    .expect(200)).body.encounter?.id as number | undefined;
+  const sheets = async () => Promise.all([f.persistent(), readPcSheetRow(dnd5ePool, mira),
+    readPcCurrentHp(dnd5ePool, f.entityId), readPcCurrentHp(dnd5ePool, mira)]);
+  const former = await f.board("Blackwater Ford");
+  const board = await f.board("Bridge Patrol");
+  return { ...f, mira, wolf, sheetHp, selected, sheets, former, newBoard: f.board, board };
+}
+
+test("reviewed starting HP survives a changed sheet and a failed binding, then applies once without healing credit", async () => {
+  const f = await openingParty();
+  const { board, former } = f;
+  await former.apply(addEntity(f.wolf), start);
+  await deployParty(board, f.mira, f.entityId);
+
+  // Orin's sheet changes after the review, without moving the board version.
+  const stale = await review(board, { 0: "full", 1: 15 });
+  await f.sheetHp(f.entityId, 14);
+  const setup = await board.stored();
+  const sheets = await f.sheets();
+  expect(await board.send(board.request([stale]))).toEqual({
+    success: false, error: "Starting HP changed for Lin. Review it before starting combat.",
+  });
+  const unchanged = async () => {
+    expect(await board.stored()).toEqual(setup);
+    expect(await f.sheets()).toEqual(sheets);
+    expect(await f.selected()).toBe(former.id);
+    expect((await former.stored()).phase).toBe("running");
+    expect(await actionModel.currentRun(board.id, dnd5ePool)).toBeNull();
+  };
+  await unchanged();
+
+  // The staged board still shows 18. A read of the sheet supplies the carried 14 and its revision.
+  const { currentHp, maxHp, tempHp } = (await f.read()).vitals;
+  const fresh = structuredClone(stale);
+  fresh.values.openingHp!.choices[1].reviewed = {
+    currentHp, maxHp, tempHp, source: null, carryRevision: (await f.persistent()).carryRevision,
+  };
+  const request = board.request([fresh]);
+  await dnd5ePool.query(`CREATE TRIGGER fail_opening BEFORE UPDATE ON dnd5e.pc_sheets FOR EACH ROW
+    BEGIN IF NEW.bound_encounter_id IS NOT NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Test binding failure'; END IF; END`);
+  try {
+    expect(await board.send(request)).toEqual({ success: false, error: "Test binding failure" });
+  } finally {
+    await dnd5ePool.query("DROP TRIGGER IF EXISTS dnd5e.fail_opening");
+  }
+  await unchanged();
+
+  const operation = waitForEvent(board.socket, "encounter:operation");
+  expect(await board.send(request)).toEqual({ success: true });
+  const applied = (await operation)[0] as EncounterOperation;
+  const running = await board.stored();
+  expect(running).toMatchObject({ phase: "running", currentRound: 1, currentTurn: 0, entityStates: [
+    { templateId: f.mira, currentHp: 24, maxHp: 24, tempHp: 0 }, { templateId: f.entityId, currentHp: 15, maxHp: 20, tempHp: 3 },
+  ] });
+  expect(applied.appliedEvents.map(event => event.type)).toEqual(["startCombat", "seedPcVitals", "seedPcVitals"]);
+  expect(applied.appliedEvents[0]).toEqual(start);
+  expect(replay(setup, applied)).toEqual(running);
+  expect(await f.selected()).toBe(board.id);
+  // Opening the fight leaves the sheet's own HP alone until End.
+  expect((await f.sheets()).slice(2)).toEqual([14, 7]);
+
+  // A repeated delivery and a reloaded engine add nothing.
+  expect(await board.send(request)).toEqual({ success: true });
+  encounterEngineManager.discardEngine(board.id);
+  expect(await emitWithAck(board.socket, "encounter:join", { encounterId: board.id })).toMatchObject({ success: true });
+  expect(await board.stored()).toEqual(running);
+  expect(await combatEventsModel.listByEncounterId(board.id)).toEqual([]);
+  const run = await actionModel.currentRun(board.id, dnd5ePool);
+  const journal = await actionModel.listAfter(run!, 0, dnd5ePool);
+  expect(journal).toMatchObject([{ kind: "startCombat" }]);
+  expect(journal[0].pcAuthority.filter(fact => fact.kind === "claim")).toHaveLength(2);
+
+  // Ordinary healing still counts, End carries as usual and Reset does not repeat the choice.
+  await board.apply({ type: "heal", values: { targetId: 1, amount: 2 } }, end);
+  expect(await combatEventsModel.listByEncounterId(board.id)).toMatchObject([{ event_type: "heal", effective_amount: 2 }]);
+  expect((await f.sheets()).slice(2)).toEqual([17, 24]);
+  await f.sheetHp(f.mira, 5, f.gm.token);
+  await board.apply(reset, start);
+  expect((await board.stored()).entityStates.map(entity => entity.currentHp)).toEqual([5, 17]);
+});
+
+test("a Start waiting behind a sheet write refuses the reviewed HP it was sent with", async () => {
+  const f = await openingParty();
+  await deployParty(f.board, f.entityId);
+  const reviewed = await review(f.board, { 0: "full" });
+  const before = await f.read();
+  let reached!: () => void;
+  let release!: () => void;
+  const locked = new Promise<void>(resolve => { reached = resolve; });
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const restore = setPcAuthorityReader(async input => {
+    reached();
+    await hold;
+    return projectPcAuthority(input);
+  });
+  const write = f.command({ kind: "setHp", hp: 11, expected: before.revisions }).expect(200).then(response => response);
+  void write.catch(() => {});
+  try {
+    await Promise.race([locked, write]);
+    const starting = f.board.send(f.board.request([reviewed]));
+    void starting.catch(() => {});
+    await waitOnRow("core", "entities");
+    release();
+    await write;
+    expect(await starting).toMatchObject({ success: false, error: expect.stringContaining("Starting HP changed for Lin") });
+  } finally {
+    release();
+    restore();
+  }
+  expect((await f.board.stored()).phase).toBe("setup");
+  expect((await f.persistent()).binding).toBeNull();
+  expect((await f.read()).vitals.currentHp).toBe(11);
+  expect(await f.selected()).toBeUndefined();
+});
+
+test("replacing a fight reviews its live HP, while a PC claimed in another campaign refuses the choice", async () => {
+  const f = await openingParty();
+  const { former, board } = f;
+  await deployParty(former, f.entityId);
+  await former.apply(start);
+  await deployParty(board, f.entityId, f.mira);
+  const stale = await review(board, { 0: 15, 1: "full" });
+  await former.apply(damage(0, 9));
+  const live = await former.stored();
+  expect(live.entityStates[0]).toMatchObject({ currentHp: 12, tempHp: 0 });
+
+  expect(await board.send(board.request([stale]))).toMatchObject({ success: false, error: expect.stringContaining("Lin") });
+  expect(await former.stored()).toEqual(live);
+  expect((await f.persistent()).binding).toEqual({ encounterId: former.id, instanceId: 0 });
+  expect(await f.selected()).toBe(former.id);
+  const fresh = structuredClone(stale);
+  Object.assign(fresh.values.openingHp!.choices[0].reviewed, { currentHp: 12, tempHp: 0 });
+  await board.apply(fresh);
+  expect((await board.stored()).entityStates).toMatchObject([{ currentHp: 15, tempHp: 0 }, { currentHp: 24 }]);
+  expect(await former.stored()).toEqual(live);
+
+  // The other campaign's Start would only take a secondary copy.
+  const away = await f.newBoard("Across the sea", f.away.id);
+  await deployParty(away, f.entityId);
+  const secondary = await review(away, { 0: "full" });
+  expect(await away.send(away.request([secondary]))).toMatchObject({ success: false, error: expect.stringContaining("Lin") });
+  expect(await away.stored()).toMatchObject({ phase: "setup" });
+  await away.apply(start);
+  expect((await away.stored()).secondaryPcIds).toEqual([f.entityId]);
+});
+
+test("starting HP refuses later copies, companions, reserves and a changed roster before anything is claimed", async () => {
+  const f = await openingParty();
+  const { board } = f;
+  await deployParty(board, f.entityId, f.entityId, f.wolf, f.mira);
+  await board.apply({ type: "roster", values: {
+    expectedVersion: (await board.stored()).version, command: { type: "park", memberIds: [3] },
+  } });
+  const entityStates = (await board.stored()).entityStates;
+  const seeded = entityStates[0].pcCarryRevision!;
+  for (const id of [1, 2, 3, 99]) {
+    const source = entityStates.find(entity => entity.instanceId === id) ?? entityStates[0];
+    const event: DnD5eEncounterEvent = { type: "startCombat", values: { openingHp: {
+      expectedVersion: (await board.stored()).version, choices: [{ instanceId: id, hp: "full", reviewed: {
+        currentHp: source.currentHp, maxHp: source.maxHp, tempHp: source.tempHp, source: null,
+        carryRevision: source.pcCarryRevision ?? seeded,
+      } }],
+    } } };
+    expect(await board.send(board.request([event]))).toMatchObject({ success: false, error: expect.stringContaining("Starting HP changed") });
+  }
+  const reviewed = await review(board, { 0: "full" });
+  await board.apply(addEntity(f.wolf));
+  expect(await board.send(board.request([reviewed]))).toMatchObject({ success: false, error: expect.stringContaining("Review starting HP") });
+  expect((await f.persistent()).binding).toBeNull();
+  await board.apply(await review(board, { 0: "full" }));
+  // The later copy opens on its own vitals.
+  expect((await board.stored()).entityStates.map(entity => entity.currentHp)).toEqual([20, 18, 9, 7, 9]);
+});
+
+test("starting HP replaces only current HP on a prepared board and may cross zero either way", async () => {
+  const f = await openingParty();
+  const { board } = f;
+  await deployParty(board, f.entityId, f.mira);
+  await board.apply(hp(0), temporary(5), hp(9, 1), { type: "setConditions", values: { targetId: 0, exhaustion: 2,
+    conditions: [{ name: "Blinded", duration: null, startedOnRound: null }] } });
+  await board.apply({ type: "effect", values: {
+    type: "apply", source: 1, preset: { name: "Bless", concentration: true }, targets: [{ instanceId: 0 }],
+  } });
+  const before = await board.stored();
+  await board.apply(await review(board, { 0: 15, 1: 0 }));
+  const after = await board.stored();
+  expect(after.entityStates[0]).toEqual({ ...before.entityStates[0], currentHp: 15 });
+  // A caster who opens at 0 is not concentrating.
+  expect([before, after].map(state => state.effects?.applications.length)).toEqual([1, 0]);
+  expect(after.entityStates[1]).toMatchObject({ currentHp: 0, deathSaveSuccesses: 0, deathSaveFailures: 0 });
+  expect(await combatEventsModel.listByEncounterId(board.id)).toEqual([]);
+});
+
+test("the recovery offer follows the chosen starting HP, and automatic recovery still runs once", async () => {
+  const f = await stagedMonk();
+  await f.spend(f.uses, 3);
+  await f.board.apply(hp(7));
+  await f.board.apply({ type: "roster", values: { expectedVersion: (await f.board.stored()).version, command: {
+    type: "edit", instanceId: 0, affiliation: "party",
+  } } });
+  // Focus is full, so only missing HP earns the offer.
+  await f.board.apply(await review(f.board, { 0: "full" }));
+  expect(await f.read()).toMatchObject({ vitals: { currentHp: 20 }, play: { spent: { uses: 2 }, offers: [] } });
+  await f.board.apply(reset);
+  await f.board.apply(await review(f.board, { 0: 7 }));
+  const wounded = await f.read();
+  expect(wounded).toMatchObject({ vitals: { currentHp: 7 }, play: { spent: { uses: 1 } } });
+  expect(wounded.calculated.offers).toMatchObject([{ allowanceId: f.allowanceId, restores: 0 }]);
+});
+
+test("a reviewed Start waiting behind another fight's claim at the same HP refuses, and a fresh review replaces that fight", async () => {
+  const f = await openingParty();
+  const { former, board } = f;
+  await deployParty(former, f.mira);
+  await deployParty(board, f.mira);
+  const stale = await review(board, { 0: "full" });
+  expect(stale.values.openingHp!.choices[0].reviewed.source).toBeNull();
+  // The other Start holds the campaign and waits for the character, so the reviewed one queues behind it.
+  const waiting = await withTransaction(corePool, async db => {
+    await db.execute("SELECT id FROM core.entities WHERE id = ? FOR UPDATE", [f.mira]);
+    const claiming = former.send(former.request([start]));
+    void claiming.catch(() => {});
+    await waitOnRow("core", "entities");
+    const reviewed = board.send(board.request([stale]));
+    void reviewed.catch(() => {});
+    await waitOnRow("core", "campaigns");
+    return { claiming, reviewed };
+  });
+  expect(await waiting.claiming).toEqual({ success: true });
+  expect(await waiting.reviewed).toEqual({ success: false, error: "Starting HP changed for Mira. Review it before starting combat." });
+  const row = await readPcSheetRow(dnd5ePool, f.mira);
+  expect(row.binding).toEqual({ encounterId: former.id, instanceId: 0 });
+  expect(await f.selected()).toBe(former.id);
+  expect((await board.stored()).phase).toBe("setup");
+
+  await board.apply(await review(board, { 0: "full" }));
+  expect((await board.stored()).entityStates[0].currentHp).toBe(24);
+  expect((await readPcSheetRow(dnd5ePool, f.mira)).binding).toEqual({ encounterId: board.id, instanceId: 0 });
+  expect(await f.selected()).toBe(board.id);
+  expect(await readPcCurrentHp(dnd5ePool, f.mira)).toBe(7);
+});
+
+test("a hit absorbed by temporary HP in the fight being replaced refuses the reviewed Start until it is reviewed again", async () => {
+  const f = await openingParty();
+  const { former, board } = f;
+  await deployParty(former, f.entityId);
+  await former.apply(start);
+  await deployParty(board, f.entityId);
+  const stale = await review(board, { 0: "full" });
+  await former.apply(damage(0, 2));
+  const live = await former.stored();
+  expect(live.entityStates[0]).toMatchObject({ currentHp: 18, tempHp: 1 });
+  const sheets = await f.sheets();
+  expect(await board.send(board.request([stale]))).toMatchObject({ success: false, error: expect.stringContaining("Lin") });
+  expect(await f.sheets()).toEqual(sheets);
+  expect(await former.stored()).toEqual(live);
+  expect(await f.selected()).toBe(former.id);
+
+  const fresh = structuredClone(stale);
+  fresh.values.openingHp!.choices[0].reviewed.tempHp = 1;
+  await board.apply(fresh);
+  expect((await board.stored()).entityStates[0]).toMatchObject({ currentHp: 20, tempHp: 1 });
+});
+
+test("Set all to full waiting behind a release elsewhere refuses once another PC could be claimed, while an individual choice starts", async () => {
+  const f = await openingParty();
+  const { board } = f;
+  const away = await f.newBoard("Across the sea", f.away.id);
+  await deployParty(away, f.entityId);
+  await away.apply(start);
+  await deployParty(board, f.mira, f.entityId);
+  // Lin cannot be claimed yet, so the review covers Mira alone.
+  const all = await review(board, { 0: "full" }, true);
+  const waiting = await withTransaction(dnd5ePool, async db => {
+    await db.execute("SELECT encounter_id FROM dnd5e.encounter_snapshots WHERE encounter_id = ? FOR UPDATE", [away.id]);
+    const ending = away.send(away.request([end]));
+    void ending.catch(() => {});
+    await waitOnRow("dnd5e", "encounter_snapshots");
+    const starting = board.send(board.request([all]));
+    void starting.catch(() => {});
+    await waitOnRow("core", "entities");
+    return { ending, starting };
+  });
+  expect(await waiting.ending).toEqual({ success: true });
+  expect(await waiting.starting).toEqual({ success: false, error: "Starting HP changed for Lin. Review it before starting combat." });
+  expect(await board.stored()).toMatchObject({ phase: "setup", version: all.values.openingHp!.expectedVersion });
+  expect((await f.persistent()).binding).toBeNull();
+  expect((await readPcSheetRow(dnd5ePool, f.mira)).binding).toBeNull();
+  expect(await f.selected()).toBeUndefined();
+
+  // The same review of Mira alone is an individual edit. Lin keeps the ordinary carry.
+  await board.apply(await review(board, { 0: "full" }));
+  expect((await board.stored()).entityStates).toMatchObject([{ currentHp: 24 }, { currentHp: 18, tempHp: 3 }]);
+});
+
+test("Set all to full covers full, overridden and kept PCs, and refuses a party changed earlier in the same request", async () => {
+  const f = await openingParty();
+  const { board } = f;
+  await f.sheetHp(f.mira, 24, f.gm.token);
+  await deployParty(board, f.mira, f.entityId);
+  const { entity } = (await asToken(f.http.post("/api/dnd5e/entities"), f.gm.token)
+    .send({ data: { name: "Azra", role: "pc", hp: 18 }, placement: { campaignIds: null, hidden: false } }).expect(201))
+    .body as { entity: DnD5eEntityDetails };
+  await campaignService.addPartyMember(f.home.id, entity.templateId);
+  const setup = await board.stored();
+  const refused = async (events: DnD5eEncounterEvent[], name: string) => {
+    expect(await board.send(board.request(events))).toEqual({
+      success: false, error: `Starting HP changed for ${name}. Review it before starting combat.`,
+    });
+    expect(await board.stored()).toEqual(setup);
+    expect(await f.selected()).toBeUndefined();
+  };
+  // Mira is already full, but leaving her out hides a change to her.
+  await refused([await review(board, { 1: "full" }, true)], "Mira");
+  const all = await review(board, { 0: "full", 1: 15 }, true);
+  await refused([{ type: "addParty", values: {} }, all], "Azra");
+  await refused([removeEntity(1), all], "a character");
+  await refused([hp(9, 1), all], "Lin");
+
+  // An individual choice leaves the PC added in the same request on ordinary carry.
+  await board.apply({ type: "addParty", values: {} }, await review(board, { 1: 15 }));
+  expect((await board.stored()).entityStates.map(member => member.currentHp)).toEqual([24, 15, 18]);
+  // Reset and Start in one request review the restored vitals, with no fight holding the PCs.
+  await board.apply(damage(1, 4));
+  const running = await board.stored();
+  const again = await review(board, { 0: "full", 1: "keep", 2: 11 }, true);
+  for (const { reviewed } of again.values.openingHp!.choices) reviewed.source = null;
+  Object.assign(again.values.openingHp!.choices[1].reviewed, { currentHp: 18, tempHp: 3 });
+  await board.apply(reset, again);
+  expect((await board.stored()).entityStates.map(member => [member.currentHp, member.tempHp])).toEqual([[24, 0], [18, 3], [11, 0]]);
+  expect(running.version + 1).toBe((await board.stored()).version);
+  expect(await combatEventsModel.listByEncounterId(board.id)).toEqual([]);
 });

@@ -4,7 +4,7 @@ import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.
 import { turnGrantChanged } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
-import { controlsEntity, hpDisplayFor, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, hpDisplayFor, isVisibleTo, mayAdjustHp, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.js";
 import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
@@ -44,7 +44,15 @@ const reversible = new Set<DnD5eEncounterEvent["type"]>([
   "effectChange", "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
 ]);
 
+/** A reviewed hit that reached nobody. It records a decision and what that decision read, so
+ * reversing it moves only its place in history. Any other action without events is unexplained. */
+function fullyPrevented({ reviewedDamage, appliedEvents, changes, writeKeys }: ActionRecord) {
+  return !!reviewedDamage?.outcomes.length && reviewedDamage.outcomes.every(outcome => outcome.status === "zero") &&
+    !appliedEvents.length && !changes.length && !writeKeys.length;
+}
+
 function boundary(action: ActionRecord) {
+  if (fullyPrevented(action)) return false;
   return !action.appliedEvents.length || !action.writeKeys.length ||
     action.appliedEvents.some(event => !reversible.has(event.type)) ||
     action.changes.some(change => change.scope === "board" && ("phase" in change.before || "phase" in change.after));
@@ -76,6 +84,24 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
     const current = profile(id);
     return current ? hpDisplayFor(viewer, current, before.settings) : "hidden";
   };
+
+  if (action.reviewedDamage) {
+    // Recipients that took nothing have no event below, and an amount-only event cannot check its source.
+    const { source, recipients } = action.reviewedDamage.command;
+    const member = ({ instanceId, templateId }: typeof recipients[number]["recipient"]) =>
+      before.entityStates.find(row => row.instanceId === instanceId && row.templateId === templateId);
+    const attacker = source && member(source);
+    if (source && (!attacker || !isVisibleTo(viewer, attacker))) return false;
+    const actor = {
+      isGm: false, running: before.phase === "running",
+      controls: (row: { instanceId: number }) => controls(row.instanceId),
+      hpDisplay: (row: { instanceId: number }) => hpDisplay(row.instanceId),
+    };
+    for (const { recipient } of recipients) {
+      const target = member(recipient);
+      if (!target || !mayAdjustHp(actor, before.entityStates, target)) return false;
+    }
+  }
 
   // Check intentions against the would-be pre-action board with today's grants.
   // A generated burial belongs to its hit, never to a separate player command.

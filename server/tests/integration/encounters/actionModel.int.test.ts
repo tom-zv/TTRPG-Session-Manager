@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
+import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
+import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { corePool, dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import type { ActionRun, NewAction } from "src/services/encounters/dnd5e/history/actionRecord.js";
+import { prepareDamageRequest } from "src/services/encounters/dnd5e/damageRequest.js";
+import { deriveAction } from "src/services/encounters/dnd5e/history/deriveAction.js";
+import { combatProfile, damage, encounterEntity, encounterState } from "../../fixtures/encounters.js";
 import { createCampaign, createGm } from "../../support/factories.js";
 
 async function setup() {
@@ -153,4 +158,65 @@ test("a stale rewind target rolls back earlier links and an undo/redo cycle inva
     { ...undo, isEffective: true, lastReversalId: null },
     { ...redo, isEffective: true, lastReversalId: null },
   ]);
+});
+
+test("reviewed hits survive a fresh read beside a legacy one, prevented recipients included, outside the public operation", async () => {
+  const { actorUserId, encounter } = await setup();
+  const run = await start(await encounter("Ambush"));
+  const legacy = hit(run, actorUserId, 1);
+  await save(legacy);
+
+  const state = normalizeDnD5eEncounterState(encounterState(
+    [encounterEntity(0), encounterEntity(1), encounterEntity(2, { hidden: true })], { id: run.encounterId }));
+  const source = { instanceId: 0, templateId: 100 };
+  const base = { ...run, source, actionSource: { kind: "combatant" as const, instanceId: 0 } };
+  const fire = { damageType: "fire", kind: "immunity", conditionNote: "While in lava" } as const;
+  const pc = { recipient: source, facts: { targetId: 0, status: "known" as const, defenses: [] } };
+  const guard = { recipient: { instanceId: 1, templateId: 101 }, facts: { targetId: 1, status: "settled" as const },
+    share: "half" as const, expression: "3 * 2", settledAmount: 6 };
+  const demon = { recipient: { instanceId: 2, templateId: 102 }, facts: { targetId: 2, status: "known" as const, defenses: [fire] },
+    share: "full" as const };
+  const rulings = [{ damageType: "fire", outcome: "immunity" as const }];
+  const commands: { command: DamageRequest; amounts: (number | null)[] }[] = [
+    // Half floors each portion, and the agreed 6 already allows for its share.
+    { command: { ...base, mode: "rolled", expression: "5 + 9", portions: [{ amount: 5, damageType: "fire" }, { amount: 9, damageType: null }],
+      recipients: [{ ...pc, share: "half" }, guard, { ...demon, finalAmount: 0 }] }, amounts: [6, 6, null] },
+    { command: { ...base, mode: "resolved", expression: "14", amount: 14, recipients: [{ ...pc, share: "half" }, guard] }, amounts: [7, 6] },
+    { command: { ...base, mode: "rolled", expression: "2 * 4", portions: [{ amount: 8, damageType: "fire" }],
+      recipients: [{ ...demon, rulings }, { ...pc, share: "zero" }] }, amounts: [null, null] },
+  ];
+  const saved: NewAction[] = [];
+  for (const [index, { command }] of commands.entries()) {
+    const prepared = prepareDamageRequest(JSON.parse(JSON.stringify(command)), {
+      ...run, source, recipients: command.recipients.map(({ recipient, facts }) => ({ recipient, facts })),
+    });
+    if (!prepared) throw new Error("Refused");
+    const operation = {
+      encounterId: run.encounterId, version: index + 2, operationId: randomUUID(), createdAt: "2026-12-21T12:00:00.000Z",
+      appliedEvents: prepared.hits.map(({ targetId, amount }) => damage(targetId, amount)),
+    };
+    const sent = JSON.stringify(operation);
+    const { action, combatEvents } = deriveAction(state, operation, {
+      campaignId: 1, recordedBy: { userId: actorUserId, isGm: true }, damage: prepared,
+      profilesByTemplateId: new Map([100, 101, 102].map(id => [id, combatProfile(id)])),
+    });
+    expect(combatEvents).toHaveLength(prepared.hits.length);
+    // The room gets this operation. The roll, the defenses and the prevented recipient stay out of it.
+    expect(JSON.stringify(operation)).toBe(sent);
+    expect(JSON.stringify({ ...action, reviewedDamage: undefined })).not.toMatch(/lava|settled|expression|outcomes/);
+    saved.push({ ...action, ...run, pcAuthority: [] });
+    await save(saved[index]);
+  }
+
+  const [first, ...reviewed] = await withReadSnapshot(dnd5ePool, db => actionModel.listAfter(run, 0, db));
+  expect(first).toStrictEqual({ ...legacy, isEffective: true, lastReversalId: null });
+  expect(reviewed).toStrictEqual(saved.map(action => ({ ...action, isEffective: true, lastReversalId: null })));
+  expect(reviewed.map(action => action.reviewedDamage)).toStrictEqual(commands.map(({ command, amounts }) => ({
+    command, outcomes: amounts.map((amount, i) => {
+      const targetId = command.recipients[i].recipient.instanceId;
+      return amount === null ? { targetId, status: "zero" } : { targetId, status: "damage", amount };
+    }),
+  })));
+  expect(reviewed[2]).toMatchObject({ kind: "damage", appliedEvents: [], changes: [] });
+  expect(reviewed[2].participants).toContainEqual(expect.objectContaining({ instanceId: 2, hidden: true }));
 });

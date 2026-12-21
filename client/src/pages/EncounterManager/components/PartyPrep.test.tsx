@@ -191,7 +191,7 @@ describe("Add party in GM prep", () => {
     expect(party.getByRole("button", { name: /Remove Aria/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole("link", { name: "Encounter Manager" }));
-    await user.click(await encounterPage().findByRole("button", { name: "Open" }));
+    await user.click(await encounterPage().findByRole("button", { name: `Open ${ambush.name}` }));
     await waitFor(() => expect(addPartyButton()).toHaveAttribute("title", "Add Aria"));
   });
 
@@ -213,17 +213,13 @@ describe("encounter list counts after prep", () => {
     const navigate = useNavigate();
     return <button type="button" onClick={() => void navigate(-1)}>History back</button>;
   };
-  const entityCount = () => {
-    const table = within(encounterPage().getByRole("table"));
-    const column = table.getAllByRole("columnheader").findIndex(header => header.textContent === "Entities");
-    const row = table.getByRole("row", { name: /Ambush at the ford/ });
-    return within(row).getAllByRole("cell")[column].textContent;
-  };
+  const entityCount = () => /(\d+) combatant/.exec(
+    document.getElementById(encounterPage().getByRole("button", { name: `Open ${ambush.name}` }).getAttribute("aria-describedby")!)!.textContent)?.[1];
   const operation = (version: number, appliedEvents: EncounterOperation["appliedEvents"]): EncounterOperation => ({
     encounterId: ambush.id, operationId: `op-${version}`, version, createdAt: "2026-11-29T00:00:00.000Z", appliedEvents,
   });
 
-  test("copies added and removed without a phase change show in the count after Exit and after Back", async () => {
+  test("copies added and removed without a phase change show in the count after ← Encounters and after Back", async () => {
     const user = userEvent.setup();
     // The server's count of copies on the board.
     let copies = 2;
@@ -232,7 +228,7 @@ describe("encounter list counts after prep", () => {
     await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
     await waitFor(() => expect(entityCount()).toBe("2"));
 
-    await user.click(encounterPage().getByRole("button", { name: "Open" }));
+    await user.click(encounterPage().getByRole("button", { name: `Open ${ambush.name}` }));
     await waitFor(() => expect(addPartyButton()).toBeEnabled());
     await user.click(addPartyButton());
     copies = 3;
@@ -242,10 +238,10 @@ describe("encounter list counts after prep", () => {
       socket.ack("encounter:request", { success: true });
     });
     expect(await encounterPage().findByRole("button", { name: /Initiative value Aria/ })).toBeInTheDocument();
-    await user.click(encounterPage().getByRole("button", { name: "Exit encounter" }));
+    await user.click(encounterPage().getByRole("button", { name: "← Encounters" }));
     await waitFor(() => expect(entityCount()).toBe("3"));
 
-    await user.click(encounterPage().getByRole("button", { name: "Open" }));
+    await user.click(encounterPage().getByRole("button", { name: `Open ${ambush.name}` }));
     expect(await encounterPage().findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
     expect(await encounterPage().findByRole("button", { name: /Initiative value Goblin/ })).toBeInTheDocument();
     copies = 1;
@@ -263,7 +259,7 @@ describe("encounter list counts after prep", () => {
     server.use(http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{ ...ambush, entityCount: copies }] })));
     renderWithProviders(<><AppRoutes /><HistoryBack /></>, { route: `/encounter-manager/${ashes.id}`, user: gm, sessionToken: "gm-token" });
     await waitFor(() => expect(entityCount()).toBe("2"));
-    await user.click(encounterPage().getByRole("button", { name: "Open" }));
+    await user.click(encounterPage().getByRole("button", { name: `Open ${ambush.name}` }));
     await waitFor(() => expect(addPartyButton()).toBeEnabled());
 
     await user.click(addPartyButton());
@@ -463,4 +459,140 @@ test("unentered reserves do not warn on Start or take part in active tie order",
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Start combat" }));
   expect(requests()[1].requestedEvents).toEqual([{ type: "startCombat", values: {} }]);
+});
+
+describe("ordinary creation", () => {
+  beforeEach(() => sessionStorage.clear());
+
+  async function begin() {
+    const user = userEvent.setup();
+    const posts: unknown[] = [];
+    server.use(http.post("/api/dnd5e/encounters", async ({ request }) => {
+      posts.push(await request.json());
+      return json({ insertId: ambush.id }, 201);
+    }));
+    const view = renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11", user: gm });
+    await user.click(await screen.findByRole("button", { name: "New Encounter" }));
+    const name = screen.getByLabelText("Encounter name");
+    await waitFor(() => expect(name).toHaveFocus());
+    await user.type(name, ambush.name);
+    return { user, posts, view };
+  }
+
+  test("failed details and join retry the receipt, then a refusal retries just the missing PC", async () => {
+    let reads = 0;
+    server.use(http.get("/api/dnd5e/encounters/301/details", () =>
+      ++reads === 1 ? apiError(500, "Temporarily unavailable") : json({ encounterDetails: ambush })));
+    const socket = fakeSocket("/encounter");
+    let joins = 0;
+    socket.autoAck("encounter:join", () => ++joins === 1
+      ? { success: false, error: "Join failed" } : { success: true, encounterState: prep() });
+    const { user, posts } = await begin();
+    expect(await screen.findByRole("checkbox", { name: /Include campaign party.*2.*Aria, Bram/ })).toBeChecked();
+    await user.keyboard("{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    const retry = await screen.findByRole("button", { name: /Retry joining encounter #301/ });
+    expect(requests()).toEqual([]);
+    await user.click(retry);
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requests()[0]).toMatchObject({ encounterId: 301, requestedEvents: [{ type: "addParty" }] });
+    expect(addPartyButton()).toBeDisabled();
+    await act(async () => socket.ack("encounter:request", { success: false, error: "Refused" }));
+    expect(await screen.findByText(/Party addition failed/)).toBeVisible();
+    expect(addPartyButton()).toHaveAttribute("title", "Add Aria");
+    await user.click(addPartyButton());
+    expect(requests()[1].requestedEvents).toEqual([{ type: "addParty", values: {} }]);
+    expect(posts).toHaveLength(1);
+  });
+
+  test("search and picks survive the party operation and submit against its settled version", async () => {
+    server.use(http.get("/api/dnd5e/encounters/prep", () => json({
+      campaignId: ashes.id, templates: [{ ...goblin, partyMember: false, dexterity: 10, hpFormula: null }],
+    })));
+    const { user } = await begin();
+    await user.keyboard("{Enter}");
+    await screen.findByText("Adding campaign party…");
+    await user.click(screen.getByRole("button", { name: "+ Add Entity" }));
+    const search = await screen.findByLabelText("Search entities");
+    await user.type(search, "gob");
+    await user.click(await within(screen.getByRole("dialog")).findByRole("button", { name: /Goblin/ }));
+    const submit = screen.getByRole("button", { name: "Add 1 to encounter" });
+    expect(submit).toBeDisabled();
+    await act(async () => {
+      const socket = fakeSocket("/encounter");
+      socket.serverEmit("encounter:operation", {
+        encounterId: 301, operationId: "party", version: 4, createdAt: "2026-11-29T00:00:00.000Z",
+        appliedEvents: [{ type: "addEntity", values: { templateId: aria.templateId, name: "Aria", hp: 40 } }],
+      });
+      socket.ack("encounter:request", { success: true });
+    });
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(search).toHaveValue("gob");
+    await user.click(submit);
+    expect(requests()[1].requestedEvents[0].values.expectedVersion).toBe(4);
+  });
+
+  test("an early acknowledgement reconciles reserve and Grave copies before offering another add", async () => {
+    const socket = fakeSocket("/encounter");
+    const { user } = await begin();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    socket.autoAck("encounter:join", () => ({ success: true, encounterState: state(2, {
+      id: ambush.id, version: 4, phase: "setup", initiativeOrder: [],
+      entityStates: [
+        entity({ instanceId: 0, templateId: bram.templateId, inReserve: true }),
+        entity({ instanceId: 1, templateId: aria.templateId, inGrave: true }),
+      ],
+    }) }));
+    await act(async () => socket.ack("encounter:request", { success: true }));
+    await waitFor(() => expect(addPartyButton()).toHaveAttribute("title", "Every party member is already here."));
+    expect(addPartyButton()).toBeDisabled();
+    expect(requests()).toHaveLength(1);
+  });
+
+  test.each(["opt out", "reload", "lookup failure"])("%s leaves party addition explicit", async mode => {
+    let failed = mode === "lookup failure";
+    if (failed) server.use(http.get("/api/campaigns/11/party", () =>
+      failed ? apiError(500, "Unavailable") : json({ party: [member(aria)] })));
+    if (mode === "reload") server.use(http.get("/api/dnd5e/encounters/301/details",
+      () => apiError(500, "Unavailable"), { once: true }));
+    const { user, view, posts } = await begin();
+    if (mode === "opt out") await user.click(await screen.findByRole("checkbox", { name: /Include campaign party/ }));
+    if (failed) await screen.findByRole("button", { name: "Retry party lookup" });
+    await user.click(screen.getByRole("button", { name: "Create & prepare" }));
+    if (mode === "reload") {
+      await screen.findByText("Could not open this encounter.");
+      view.unmount();
+      renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11", user: gm });
+      await user.click(await screen.findByRole("button", { name: "Review new encounter" }));
+      await user.click(await screen.findByRole("button", { name: "Open encounter #301" }));
+    }
+    if (failed) {
+      const retry = await screen.findByRole("button", { name: "Retry party lookup" });
+      failed = false;
+      await user.click(retry);
+    }
+    await waitFor(() => expect(addPartyButton()).toBeEnabled());
+    expect(requests()).toEqual([]);
+    expect(posts).toHaveLength(1);
+  });
+});
+
+test("a reviewed Library receipt keeps the opening board empty for its version-zero composition", async () => {
+  sessionStorage.setItem("pendingComposition.1.11", JSON.stringify({ id: 42, revision: 3, encounterId: 301 }));
+  const socket = fakeSocket("/encounter");
+  socket.autoAck("encounter:join", () => ({
+    success: true, encounterState: state(0, { id: 301, phase: "setup", version: 0 }),
+  }));
+  const user = userEvent.setup();
+  renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm });
+  const apply = await screen.findByRole("button", { name: "Apply to empty encounter" });
+  await waitFor(() => expect(apply).toBeEnabled());
+  await user.click(apply);
+  expect(requests()).toMatchObject([{ requestedEvents: [{ type: "roster", values: {
+    expectedVersion: 0, command: { type: "applyComposition", id: 42, revision: 3 },
+  } }] }]);
+  await act(async () => socket.ack("encounter:request", { success: true }));
+  await waitFor(() => expect(addPartyButton()).toBeEnabled());
+  expect(requests()).toHaveLength(1);
 });

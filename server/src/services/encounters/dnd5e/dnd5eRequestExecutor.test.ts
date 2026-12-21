@@ -80,6 +80,19 @@ test("A repeated recipient invalidates a homogeneous HP request even when the am
   }
 });
 
+test("A reviewed hit shares its request with no other command, and nothing in that request applies.", async () => {
+  const engine = new RecordingEncounterEngine();
+  const before = engine.snapshot();
+  const review: DnD5eEncounterEvent = { type: "reviewDamage", values: {
+    encounterId: 12, runId: null, source: null, actionSource: { kind: "unknown" }, mode: "resolved", expression: "4", amount: 4,
+    recipients: [{ recipient: { instanceId: 1, templateId: 101 }, facts: { targetId: 1, status: "known", defenses: [] }, share: "full" }],
+  } };
+  for (const events of [[review, damage(0, 1)], [damage(0, 1), review], [review, review], [reset, review]]) {
+    await expect(engine.dispatch(encounterRequest(events), gm)).rejects.toThrow("separate request");
+    expectNoWrites(engine, before);
+  }
+});
+
 test("A stale heal delta can still reach all 500 distinct recipients.", async () => {
   const entities = Array.from({ length: 500 }, (_, id) => encounterEntity(id, { currentHp: 7 }));
   const engine = new RecordingEncounterEngine(encounterState(entities, { phase: "setup", version: 2 }));
@@ -357,8 +370,31 @@ test("Starting combat rejects an empty initiative, including when every member i
   }
 });
 
-test("Membership, HP and initiative edits remain available in setup, running and ended phases, and reset returns any phase to setup.", async () => {
-  for (const phase of ["setup", "running", "ended"] as const) {
+test("Starting HP is refused for a player, a changed board, a later phase or a board without locked characters, and plain Start still works.", async () => {
+  const start = (expectedVersion: number): DnD5eEncounterEvent => ({ type: "startCombat", values: { openingHp: {
+    expectedVersion, choices: [{ instanceId: 0, hp: "full", reviewed: { carryRevision: 0, currentHp: 7, maxHp: 10, tempHp: 0, source: null } }],
+  } } });
+  const engine = new RecordingEncounterEngine(encounterState([encounterEntity(0, { currentHp: 7, affiliation: "party" })], { phase: "setup", version: 4 }));
+  const before = engine.snapshot();
+  await expect(engine.dispatch(encounterRequest([start(4)]), player)).rejects.toBeInstanceOf(EncounterAuthorizationError);
+  await expect(engine.dispatch(encounterRequest([start(3)]), gm)).rejects.toThrow("Review starting HP");
+  await expect(engine.dispatch(encounterRequest([start(4)]), gm)).rejects.toThrow("locked characters");
+  // Losing the wrapper must not turn a reviewed Start into a plain one.
+  const { openingHp } = start(4).values as { openingHp: object };
+  const unwrapped = { type: "startCombat", values: openingHp } as DnD5eEncounterEvent;
+  await expect(engine.dispatch(encounterRequest([unwrapped]), gm)).rejects.toThrow("Invalid DnD5e event");
+  await expect(engine.dispatch(encounterRequest([reset, unwrapped]), gm)).rejects.toThrow("Invalid DnD5e event");
+  expectNoWrites(engine, before);
+
+  expect((await engine.dispatch(encounterRequest([startCombat]), gm)).appliedEvents).toEqual([startCombat]);
+  expect(engine.snapshot()).toMatchObject({ phase: "running", entityStates: [{ currentHp: 7 }] });
+  await expect(engine.dispatch(encounterRequest([start(5)]), gm)).rejects.toThrow("already started");
+  await engine.dispatch(encounterRequest([endCombat]), gm);
+  await expect(engine.dispatch(encounterRequest([start(6)]), gm)).rejects.toThrow("Combat has ended");
+});
+
+test("Membership, HP and initiative edits are available in setup and running phases, and reset returns either to setup.", async () => {
+  for (const phase of ["setup", "running"] as const) {
     const engine = new RecordingEncounterEngine(encounterState(undefined, { phase }));
     const events: DnD5eEncounterEvent[] = [
       removeEntity(1), addEntity(102), damage(0, 4), { type: "setInitiative", values: { targetId: 0, initiative: 22 } },
@@ -372,6 +408,50 @@ test("Membership, HP and initiative edits remain available in setup, running and
     expect((await engine.dispatch(encounterRequest([reset]), gm)).appliedEvents).toEqual([reset]);
     expect(engine.snapshot()).toMatchObject({ phase: "setup", currentRound: 0, currentTurn: 0, version: 2 });
   }
+});
+
+test("An ended fight refuses every GM edit, alone or in a batch, and Reset reopens setup for edits and a new Start.", async () => {
+  const initiative = { type: "setInitiative", values: { targetId: 0, initiative: 22 } } satisfies DnD5eEncounterEvent;
+  const roster = (command: RosterRequest): DnD5eEncounterEvent =>
+    ({ type: "roster", values: { expectedVersion: 7, command } });
+  const edits: DnD5eEncounterEvent[] = [
+    damage(0, 4), { type: "heal", values: { targetId: 0, amount: 1 } }, { type: "setTempHp", values: { targetId: 0, tempHp: 3 } },
+    { type: "setCurrentHp", values: { targetId: 0, hp: 3 } }, { type: "setHp", values: { targetId: 0, hp: 30 } },
+    initiative, enableAuto, { type: "setHidden", values: { targetId: 0, hidden: true } }, conditions,
+    addEntity(102), removeEntity(1), bury(1),
+    roster({ type: "initiative", instanceId: 0, initiative: 22 }), roster({ type: "park", memberIds: [1] }),
+  ];
+  const engine = new RecordingEncounterEngine(encounterState(undefined, { phase: "ended", version: 7 }));
+  const before = engine.snapshot();
+  for (const event of edits) {
+    await expect(engine.dispatch(encounterRequest([event]), gm)).rejects.toThrow("Combat has ended");
+    expectNoWrites(engine, before);
+  }
+  // Effects are resolved before the phase check and already have their own refusal.
+  const exhaustion = { type: "effect", values: { type: "exhaustion", instanceId: 0, level: 1 } } satisfies DnD5eEncounterEvent;
+  for (const event of [bless, exhaustion]) {
+    await expect(engine.dispatch(encounterRequest([event], { baseVersion: 7 }), gm)).rejects.toThrow(/unavailable/i);
+    expectNoWrites(engine, before);
+  }
+  await expect(engine.dispatch(encounterRequest([reset, startCombat, endCombat, damage(0, 4)]), gm)).rejects.toThrow("Combat has ended");
+  expectNoWrites(engine, before);
+
+  const running = new RecordingEncounterEngine();
+  const live = running.snapshot();
+  await expect(running.dispatch(encounterRequest([damage(0, 4), endCombat, initiative]), gm)).rejects.toThrow("Combat has ended");
+  expectNoWrites(running, live);
+
+  await engine.dispatch(encounterRequest([reset, addEntity(102), initiative, startCombat, damage(0, 4)]), gm);
+  expect(engine.snapshot()).toMatchObject({
+    phase: "running", version: 8, entityStates: [{ currentHp: 6, initiative: 22 }, {}, { templateId: 102 }],
+  });
+});
+
+test("An operation recorded after End by an older server still replays.", () => {
+  const board = normalizeDnD5eEncounterState(encounterState(undefined, { phase: "ended" }));
+  DnD5eEventProcessor.applyEvent(board, damage(0, 4));
+  DnD5eEventProcessor.applyEvent(board, enableAuto);
+  expect(board).toMatchObject({ phase: "ended", settings: auto, entityStates: [{ currentHp: 6 }, {}] });
 });
 
 test("Only a GM can change membership, phase, settings, graves, hidden state or maximum HP even when a player controls the target.", async () => {
@@ -467,6 +547,12 @@ test("Damage and healing are refused to an observer, for a hidden target, with o
       const before = engine.snapshot();
       await expect(engine.dispatch(encounterRequest([event]), user)).rejects.toThrow(EncounterAuthorizationError);
       expectNoWrites(engine, before);
+    }
+  }
+  // The same edits are the GM's to make, except on the final board, which is locked for everyone.
+  for (const { entities, owners, phase, targetId } of cases.filter(item => item.phase !== "ended")) {
+    for (const event of [damage(targetId, 2), heal(targetId)]) {
+      const engine = new RecordingEncounterEngine(encounterState(entities, { phase }), ownedBy(owners));
       expect((await engine.dispatch(encounterRequest([event]), gm)).appliedEvents).toEqual([event]);
     }
   }
@@ -722,11 +808,7 @@ test("A replacement without a named concentration, as older clients send it, sti
   expect(await executor.applyRequest(encounterRequest([replace], { baseVersion: draft.version }), player)).toHaveLength(1);
 });
 
-test("Conditions cannot be replaced once the fight has ended, even by the GM", async () => {
-  const engine = new RecordingEncounterEngine(encounterState(undefined, { phase: "ended" }));
-  const before = engine.snapshot();
-  await expect(engine.dispatch(encounterRequest([conditions]), gm)).rejects.toThrow("Use the individual effect or sheet controls");
-  expectNoWrites(engine, before);
+test("A GM can replace a combatant's plain conditions during a fight", async () => {
   expect((await new RecordingEncounterEngine().dispatch(encounterRequest([conditions]), gm)).appliedEvents).toEqual([conditions]);
 });
 

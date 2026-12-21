@@ -8,6 +8,7 @@ import fc from 'fast-check';
 import type { PcConditionId } from "shared/DTO/pcSheets/types.js";
 import { DnD5eEventProcessor } from './EventProcessor.js';
 import type { DnD5eEncounterEvent, EntityEvent } from './types.js';
+import { openingPartyPcs } from './modules/global.js';
 import { state, entity, damage, bury, add } from '../testSupport.js';
 
 const apply = DnD5eEventProcessor.applyEvent;
@@ -219,6 +220,18 @@ test("Starting prepared combat sorts initiative at round one and turn zero, and 
   apply(s, { type: 'nextTurn', values: {} });
   apply(s, { type: 'endCombat', values: {} });
   expect(s).toMatchObject({ phase: 'ended', currentTurn: 1, currentRound: 1 });
+});
+
+test("Starting HP offers each deployed party PC once, by the copy Start claims, and skips it entirely if that copy is buried or not on the party's side.", () => {
+  const members = [
+    entity({ instanceId: 5, templateId: 1, affiliation: 'party' }), entity({ instanceId: 3, templateId: 1, affiliation: 'party' }),
+    entity({ instanceId: 1, templateId: 1, affiliation: 'party', inReserve: true }),
+    entity({ instanceId: 6, templateId: 2, affiliation: 'party', inReserve: true }),
+    entity({ instanceId: 7, templateId: 3, affiliation: 'party', inGrave: true }), entity({ instanceId: 8, templateId: 3, affiliation: 'party' }),
+    entity({ instanceId: 9, templateId: 4, affiliation: 'ally' }),
+    entity({ instanceId: 10, templateId: 50, affiliation: 'party' }),
+  ];
+  expect(openingPartyPcs(members, id => id < 50).map(member => member.instanceId)).toEqual([3]);
 });
 
 test("Phase commands in the wrong phase leave the entire state unchanged.", () => {

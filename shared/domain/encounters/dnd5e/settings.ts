@@ -7,7 +7,7 @@ import {
   type SettingsPatch,
 } from "../settings.js";
 
-/** Personal defaults. Campaign rules never enter the user preference schema. */
+/** Also used to read and validate legacy personal defaults. */
 export const ENCOUNTER_SETTINGS = {
   automation: {
     zeroHpTransfer: {
@@ -56,6 +56,11 @@ const BOARD_SETTINGS = {
   ...ENCOUNTER_SETTINGS,
   automation: { ...ENCOUNTER_SETTINGS.automation, ...CAMPAIGN_AUTOMATION.automation },
 };
+
+/** Campaign reads fill every rule. Existing snapshots can still omit the six booleans. */
+export type CampaignSettings = ResolvedSettings<typeof BOARD_SETTINGS>;
+export const resolveCampaignSettings = (value?: unknown): CampaignSettings =>
+  resolveSettings(BOARD_SETTINGS, value);
 
 // Old snapshots omit the campaign leaves. Missing rules retain the original enabled behaviour.
 export type EncounterSettings = ResolvedSettings<typeof ENCOUNTER_SETTINGS> & { automation: Partial<CampaignAutomation> };

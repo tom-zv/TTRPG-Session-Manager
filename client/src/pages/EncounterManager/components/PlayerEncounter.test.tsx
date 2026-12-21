@@ -718,6 +718,28 @@ describe("player actions and history", () => {
     expect(await encounterPage().findByRole("heading", { name: "Bridge of bones" })).toBeInTheDocument();
   });
 
+  test("reopening Past fights after another tab signed in as someone else never shows that account's fights", async () => {
+    const user = userEvent.setup();
+    const tokens: (string | null)[] = [];
+    server.use(http.get("/api/campaigns/:id/encounter-history", ({ request }) => {
+      const token = request.headers.get("Authorization");
+      tokens.push(token);
+      return json({ encounters: [token === "Bearer player-token" ? ambush : bridge] });
+    }));
+    await openBoard();
+    const menu = () => encounterPage().getByRole("button", { name: "Past fights" });
+    await user.click(menu());
+    expect(await encounterPage().findByRole("link", { name: ambush.name })).toBeInTheDocument();
+    await user.click(menu());
+
+    localStorage.setItem("sessionToken", "other-token");
+    await user.click(menu());
+    await signal(ashes.id);
+    expect(encounterPage().getByRole("link", { name: ambush.name })).toBeInTheDocument();
+    expect(encounterPage().queryByRole("link", { name: bridge.name })).not.toBeInTheDocument();
+    expect(new Set(tokens)).toEqual(new Set(["Bearer player-token"]));
+  });
+
   test("a past fight that the GM reopens leaves history; an encounter outside history is refused", async () => {
     states[ambush.id] = fight(ambush.id, { phase: "ended" });
     history[ashes.id] = [ambush];

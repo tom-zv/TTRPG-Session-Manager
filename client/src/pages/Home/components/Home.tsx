@@ -5,7 +5,7 @@ import { GiCrossedSwords } from "react-icons/gi";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { encounterPaths } from "src/app/campaignSelection.js";
-import { useCampaignMembers, useCurrentEncounter } from "src/api/query/useCampaignQueries.js";
+import { isFreshRead, useCampaignMembers, useCurrentEncounter } from "src/api/query/useCampaignQueries.js";
 import { useDnD5eEncounterSummaries } from "src/pages/EncounterManager/api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { useCampaignStats } from "src/pages/EncounterManager/api/dnd5e/stats/hooks/useCampaignStats.js";
 import { Badge, type BadgeTone } from "src/components/Badge/Badge.js";
@@ -47,7 +47,8 @@ export const Home: React.FC = () => {
   return (
     <div className={`page-container page-container--narrow ${styles.home}`}>
       {selected ? (
-        <CampaignOverview campaign={selected} />
+        // Per campaign, so choosing another one and coming back reads again.
+        <CampaignOverview key={selected.id} campaign={selected} />
       ) : (
         <>
           <PageHeader title="Welcome back" subtitle="Pick a campaign to see its encounters and party here." />
@@ -83,6 +84,9 @@ export const Home: React.FC = () => {
 const CampaignOverview: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => {
   const navigate = useNavigate();
   const current = useCurrentEncounter(campaign.id);
+  // Null while the players wait. Undefined until this visit's read answers: an earlier answer, a wait
+  // included, is not what they see now.
+  const shown = isFreshRead(current) ? current.data : undefined;
   const summaries = useDnD5eEncounterSummaries(campaign.id);
   const members = useCampaignMembers(campaign.id);
   const recent = [...(summaries.data ?? [])]
@@ -93,16 +97,16 @@ const CampaignOverview: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => 
     id: "home-overview",
     title: "Home",
     priority: 10,
-    enabled: Boolean(current.data),
+    enabled: Boolean(shown),
     shortcuts: [
       {
         id: "home-resume-encounter",
         bindings: [{ key: "r" }],
-        label: current.data?.status === "active" ? "Resume current encounter" : "Open current encounter",
+        label: shown?.status === "active" ? "Resume current encounter" : "Open current encounter",
         section: "view",
         action: () => {
-          if (!current.data) return false;
-          navigate(encounterPaths.encounter(campaign.id, current.data.id));
+          if (!shown) return false;
+          navigate(encounterPaths.encounter(campaign.id, shown.id));
         },
       },
     ],
@@ -120,26 +124,26 @@ const CampaignOverview: React.FC<{ campaign: CampaignDTO }> = ({ campaign }) => 
       <div className={styles.grid}>
         <section className={`${styles.card} ${styles.spotlight}`} aria-labelledby="home-current-encounter">
           <h2 id="home-current-encounter" className={styles.cardTitle}>Shown to players</h2>
-          {current.isPending ? (
-            <span className={`skeleton ${styles.skeletonLine}`} />
-          ) : current.error ? (
+          {current.isError && current.fetchStatus === "idle" ? (
             <p className={styles.muted} role="alert">Could not load the current encounter.</p>
-          ) : current.data ? (
+          ) : shown === undefined ? (
+            <span className={`skeleton ${styles.skeletonLine}`} />
+          ) : shown ? (
             <div className={styles.spotlightBody}>
               <div className={styles.spotlightText}>
-                <span className={styles.spotlightName}>{current.data.name}</span>
+                <span className={styles.spotlightName}>{shown.name}</span>
                 <span className={styles.spotlightMeta}>
-                  <Badge tone={STATUS_TONE[current.data.status]}>{STATUS_LABEL[current.data.status]}</Badge>
-                  {current.data.location && <span>{current.data.location}</span>}
+                  <Badge tone={STATUS_TONE[shown.status]}>{STATUS_LABEL[shown.status]}</Badge>
+                  {shown.location && <span>{shown.location}</span>}
                 </span>
               </div>
               <Link
                 className="btn btn-primary"
-                to={encounterPaths.encounter(campaign.id, current.data.id)}
+                to={encounterPaths.encounter(campaign.id, shown.id)}
                 aria-keyshortcuts="r"
-                title={current.data.status === "active" ? "Resume encounter (r)" : "Open encounter (r)"}
+                title={shown.status === "active" ? "Resume encounter (r)" : "Open encounter (r)"}
               >
-                {current.data.status === "active" ? "Resume" : "Open"}
+                {shown.status === "active" ? "Resume" : "Open"}
               </Link>
             </div>
           ) : (

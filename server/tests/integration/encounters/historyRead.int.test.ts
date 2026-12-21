@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import type { EncounterHistory, HistoryCursor, RewindPreview } from "shared/DTO/encounterHistory.js";
+import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -59,8 +60,142 @@ async function setup() {
   const preview = (operationId: string, token = gm.token) =>
     asToken(agent.get(`${base(id)}/history/${operationId}/rewind-preview`), token);
   const stats = () => asToken(agent.get(`${base(id)}/stats`), player.token);
-  return { id, pc, goblin, gm, player, campaign, board, combatant, controllers, act, apply, history, page, preview, stats };
+  return { agent, id, pc, goblin, gm, player, campaign, board, combatant, controllers, act, apply, history, page, preview, stats };
 }
+
+async function reviewedBoard() {
+  const table = await setup();
+  const { id, campaign, combatant, act, apply, pc, goblin } = table;
+  const viewer = await createPlayer();
+  await campaignService.addMember(campaign.id, viewer.user.id);
+  // Tess's player may use her defenses only while she is in the party.
+  await campaignService.addPartyMember(campaign.id, pc);
+  const scout = await combatant("Scout", "creature");
+  await act(addEntity(scout), visibility("exact"), start);
+  const run = (await actionModel.currentRun(id, corePool))!;
+  const base = { ...run, source: null, actionSource: { kind: "unknown" } } as const;
+  const tess = { recipient: { instanceId: 0, templateId: pc },
+    facts: { targetId: 0, status: "known" as const, defenses: [] }, share: "half" as const };
+  const guard = { recipient: { instanceId: 1, templateId: goblin },
+    facts: { targetId: 1, status: "settled" }, share: "half", expression: "3 * 2", settledAmount: 6 } as const;
+  const zero = { recipient: { instanceId: 2, templateId: scout },
+    facts: { targetId: 2, status: "settled" }, share: "zero", settledAmount: 0 } as const;
+
+  const record = async (user: typeof viewer.user, command: DamageRequest) =>
+    (await apply(id, user, { type: "reviewDamage", values: command })).operationId;
+  return { ...table, viewer, base, tess, guard, zero, record };
+}
+
+function expectPublicHistory(response: unknown) {
+  expect(JSON.stringify(response)).not.toMatch(
+    /reviewedDamage|command|outcomes|recipient|expression|amount|settled|share|defenses|immunity|rulings|lava|3 \* 2|fire|appliedEvents|changes|readKeys|writeKeys|pcAuthority|Private guard/i,
+  );
+}
+
+test("Activity and GM rewind keep the reviewed amounts, Zero recipient and concentration consequence together", async () => {
+  const { id, act, gm, player, viewer, page, preview, base, tess, guard, zero, record } = await reviewedBoard();
+  const state = (await snapshots.getSnapshot(id))!;
+  state.entityStates[1].privateLabel = "Private guard";
+  await snapshots.saveSnapshot(id, state);
+  await act({ type: "effect", values: { type: "apply", source: 0, targets: [{ instanceId: 1 }],
+    preset: { name: "Ward", concentration: true } } });
+  const hit = await record(player.user, {
+    ...base, mode: "resolved", amount: 14, expression: "14", recipients: [tess, zero, guard],
+  });
+  for (const reader of [gm, player, viewer]) {
+    const response = await page(reader.token);
+    const entry = response.entries[0];
+    expect(entry.operationId).toBe(hit);
+    expect(entry.summary.match(/\d+/g)).toEqual(["7", "0", "6"]);
+    expect(entry.summary).toMatch(/damage.*effect/i);
+    expect(entry.affected.map(row => row.name)).toEqual(["Tess", "Scout", reader === gm ? "Private guard" : "Guard"]);
+    if (reader !== gm) expectPublicHistory(response);
+    expect(entry).toMatchObject({ correction: reader === viewer ? null : { ok: true, preview: { kind: "undo" } } });
+  }
+  const rewind = (await preview(hit).expect(200)).body as RewindPreview;
+  if (!rewind.ok) throw new Error(rewind.reason);
+  const { summary, affected } = (await page(gm.token)).entries[0];
+  expect(rewind.actions).toMatchObject([{ operationId: hit, summary, affected }]);
+  expect(JSON.stringify(rewind)).not.toMatch(/reviewedDamage|expression|settled|outcomes/);
+  await act(visibility("hidden"));
+  for (const reader of [player, viewer]) {
+    const response = await page(reader.token);
+    expect(response.entries.find(row => row.operationId === hit)?.summary).toMatch(/^Damage, Effects updated$/);
+    expectPublicHistory(response);
+  }
+});
+
+test("A fully prevented hit stays visible without a reason or witness, and revealing HP cannot expose earlier outcomes", async () => {
+  const { agent, campaign, goblin, act, gm, player, viewer, page, base, guard, zero, record } = await reviewedBoard();
+  await asToken(agent.put(`/api/dnd5e/entities/${goblin}?campaignId=${campaign.id}`), gm.token)
+    .send({ data: { immunities: [{ damageType: "fire", conditionNote: "While in lava" }] } }).expect(200);
+  await act(visibility("hidden"));
+  const hit = await record(player.user, { ...base, mode: "settled", recipients: [guard, zero] });
+  const prevented = await record(player.user, { ...base, mode: "settled", recipients: [zero] });
+  const immune = await record(gm.user, {
+    ...base, mode: "rolled", expression: "14", portions: [{ amount: 14, damageType: "fire" }],
+    recipients: [{ recipient: guard.recipient, share: "full", facts: { targetId: 1, status: "known",
+      defenses: [{ damageType: "fire", kind: "immunity", conditionNote: "While in lava" }] },
+      rulings: [{ damageType: "fire", outcome: "immunity" }] }],
+  });
+  const exact = await page(gm.token);
+  expect(exact.entries.slice(0, 2).map(row => row.operationId)).toEqual([immune, prevented]);
+  for (const row of exact.entries.slice(0, 2)) expect(row.summary).toMatch(/no damage|damage 0/i);
+  await act(visibility("exact"));
+  const visibleZero = await record(player.user, { ...base, mode: "settled", recipients: [zero] });
+  for (const reader of [player, viewer]) {
+    const response = await page(reader.token);
+    expectPublicHistory(response);
+    expect(response.entries[0]).toMatchObject({ operationId: visibleZero, summary: expect.stringMatching(/no damage|damage 0/i) });
+    const rows = response.entries.slice(1, 4);
+    expect(rows.map(row => row.operationId)).toEqual([immune, prevented, hit]);
+    expect(rows.map(row => row.affected.map(target => target.name))).toEqual([["Guard"], ["Scout"], ["Guard", "Scout"]]);
+    for (const row of rows) expect(row.summary).toBe("Damage");
+  }
+  await act({ type: "endCombat", values: {} });
+  for (const reader of [gm, player, viewer]) {
+    const ended = await page(reader.token);
+    expect(ended.entries.map(row => row.operationId)).toContain(prevented);
+    expect(ended.entries.every(row => row.correction === null)).toBe(true);
+    if (reader !== gm) expectPublicHistory(ended);
+  }
+});
+
+test("A hidden Zero recipient removes the entire hit before paging and conceals its dependency on a legacy hit", async () => {
+  const { id, act, apply, gm, player, viewer, page, base, guard, zero, record } = await reviewedBoard();
+  const legacy = await apply(id, player.user, damage(1, 4));
+  const hit = await record(player.user, { ...base, mode: "settled", recipients: [guard, zero] });
+  await act(hidden(2, true));
+  const later = await act(damage(0, 1));
+  const gmRows = (await page(gm.token)).entries;
+  expect(gmRows.find(row => row.operationId === legacy.operationId)?.correction)
+    .toEqual({ ok: false, reason: "dependency", blockerId: hit });
+  for (const reader of [player, viewer]) {
+    const first = await page(reader.token, 1);
+    const older = await page(reader.token, 1, first.nextCursor!);
+    expect(first.entries[0].operationId).toBe(later.operationId);
+    expect(older.entries[0]).toMatchObject({ operationId: legacy.operationId, summary: "Damage 4",
+      correction: reader === player ? { ok: false, reason: "unavailable" } : null });
+    const responses = [first, older, await page(reader.token)];
+    expectPublicHistory(responses);
+    expect(JSON.stringify(responses)).not.toContain(hit);
+    expect(JSON.stringify(responses)).not.toMatch(/Scout|blockerId/);
+  }
+  const hiddenAtHit = await record(gm.user, {
+    ...base, mode: "resolved", amount: 8, expression: "8",
+    recipients: [
+      { recipient: guard.recipient, facts: { targetId: 1, status: "known", defenses: [] }, share: "full" },
+      { recipient: zero.recipient, facts: { targetId: 2, status: "known", defenses: [] }, share: "zero" },
+    ],
+  });
+  await act(hidden(2, false));
+  for (const reader of [player, viewer]) {
+    const response = await page(reader.token);
+    expect(response.entries.map(row => row.operationId)).toContain(hit);
+    expect(JSON.stringify(response)).not.toContain(hiddenAtHit);
+    expectPublicHistory(response);
+  }
+});
 
 test("Only active members see their selected running board and ended fights, with stats still ended-only", async () => {
   const { gm, player, campaign, board, goblin, apply, act, history, page, stats, preview } = await setup();

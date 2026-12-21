@@ -2,6 +2,7 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { CombatChange } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import type { PreparedDamage } from "../damageRequest.js";
 
 export interface ActionRun {
   encounterId: number;
@@ -40,6 +41,13 @@ export interface ActionReversal {
   targets: ReversalTarget[];
 }
 
+/** One reviewed hit as entered and decided. The outcomes keep prevented recipients, which have no HP event.
+ * Private: the facts name defenses, and the inputs show amounts a viewer may not be allowed to see. */
+export interface ReviewedDamage {
+  command: PreparedDamage["history"];
+  outcomes: PreparedDamage["results"];
+}
+
 /** Server-only. appliedEvents includes generated consequences in canonical replay order. */
 export interface NewAction extends ActionRun, EncounterOperation {
   schemaVersion: 1;
@@ -55,6 +63,8 @@ export interface NewAction extends ActionRun, EncounterOperation {
   writeKeys: string[];
   pcAuthority: PcAuthorityFact[];
   reversal?: ActionReversal;
+  /** Absent on amount-only hits and every other action. */
+  reviewedDamage?: ReviewedDamage;
 }
 
 export interface ActionRecord extends NewAction {

@@ -184,11 +184,21 @@ export interface DnD5eCombatCondition {
   carry?: PcCondition;
 }
 
+/** The GM's recorded choice for one copy that has a public name. */
+export interface PublicIdentityChoice {
+  /** False only after a deliberate reveal, which may keep the nickname. */
+  disguised: boolean;
+  /** Catalog key of the art players see while disguised. Missing means the plain token. */
+  icon?: string;
+}
+
 export interface DnD5eEntityState {
   privateLabel?: string;
   copyNumber?: number;
   /** Missing on legacy labels whose origin was not recorded. */
   displayNameSource?: "automatic" | "explicit";
+  /** Missing until the GM decides. Read it through `publicIdentities`, which protects a public name without one. */
+  publicIdentity?: PublicIdentityChoice;
   affiliation?: Affiliation;
   /** Missing on legacy saves, where even a zero was an entered initiative. */
   initiativeEntered?: boolean;

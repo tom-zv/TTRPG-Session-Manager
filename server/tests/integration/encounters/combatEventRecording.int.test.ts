@@ -54,7 +54,7 @@ async function setup() {
 }
 
 test("Socket batches record ordered running steps and attribute an actor added in that batch", async () => {
-  const { gm, campaign, encounterId, createCombatant, request, send, stored, logs, run } = await setup();
+  const { gm, campaign, encounterId, createCombatant, request, send, stored, logs, run, history } = await setup();
   const goblin = await createCombatant("Goblin", "creature");
   const aria = await createCombatant("Aria", "pc");
   const setCurrentHp = (hp: number): DnD5eEncounterEvent => ({ type: "setCurrentHp", values: { targetId: 0, hp } });
@@ -67,7 +67,7 @@ test("Socket batches record ordered running steps and attribute an actor added i
   ]);
   expect(await send(opening)).toEqual({ success: true });
   expect(await send(request([turnRequest((await stored())!, (await run())!.runId)]))).toEqual({ success: true });
-  const batch = request([
+  const steps: DnD5eEncounterEvent[] = [
     aria,
     { type: "damage", values: { targetId: 0, amount: 14, source: { kind: "combatant", instanceId: 2 } } },
     { type: "moveToGrave", values: { targetId: 0 } },
@@ -75,12 +75,16 @@ test("Socket batches record ordered running steps and attribute an actor added i
     setCurrentHp(5),
     { type: "heal", values: { targetId: 0, amount: 9 } },
     { type: "endCombat", values: {} },
-    damage(0, 1),
-  ]);
+  ];
+  const before = [await stored(), await logs(), await history()];
+  expect(await send(request([...steps, damage(0, 1)])))
+    .toMatchObject({ success: false, error: expect.stringMatching(/Combat has ended/) });
+  expect([await stored(), await logs(), await history()]).toEqual(before);
+  const batch = request(steps);
   expect(await send(batch)).toEqual({ success: true });
   expect(await send(batch)).toEqual({ success: true });
   const snapshot = await stored();
-  expect(snapshot).toMatchObject({ phase: "ended", version: 3, entityStates: [{ currentHp: 8 }, { currentHp: 10 }, { currentHp: 10 }] });
+  expect(snapshot).toMatchObject({ phase: "ended", version: 3, entityStates: [{ currentHp: 9 }, { currentHp: 10 }, { currentHp: 10 }] });
   const common = {
     encounter_id: encounterId, campaign_id: campaign.id, operation_version: snapshot!.version, round_num: 1,
     target_instance_id: 0, target_entity_id: goblin.values.templateId, target_name: "Goblin", target_role: "creature",

@@ -189,12 +189,12 @@ test("an inline clear started before another temp grant cannot overwrite it", as
   await user.click(screen.getAllByRole("button", { name: "Temporary HP: 0" })[0]);
   const input = screen.getByRole("textbox", { name: "Temporary HP" });
   await user.clear(input);
-  await user.keyboard("0");
+  await user.keyboard("1/2");
   deliver(1, { type: "setTempHp", values: { targetId: 0, tempHp: 9 } });
   expect(input).toHaveFocus();
   await user.keyboard("{Enter}");
   await screen.findByText(/Board changed/);
-  expect(amount()).toHaveValue("0");
+  expect(amount()).toHaveValue("1/2");
   expect(requests()).toHaveLength(0);
 });
 
@@ -365,6 +365,10 @@ test("typing over the first five sends three once, then a refused heal retains t
   expect(field).toBeInTheDocument();
   expect(field).toHaveValue("");
   field.focus();
+  await user.keyboard("1/2{Shift>}{Enter}{/Shift}");
+  expect(field).toHaveAttribute("aria-invalid", "true");
+  expect(requests()).toHaveLength(1);
+  await user.clear(field);
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
   await user.keyboard("8/2{Shift>}{Enter}{/Shift}");
   expect(request()).toMatchObject({ requestedEvents: [{ type: "heal", values: { amount: 4 } }] });
@@ -379,7 +383,7 @@ test("a row expression reaches two targets once and invalid edits cannot send", 
   await user.keyboard("(14+9)/2{Enter}");
   expect(amount()).toHaveValue("(14+9)/2");
   await user.click(button("Remove Lookout 8 from targets"));
-  for (const invalid of ["1+", "1-2", "1/0", "2147483648"]) {
+  for (const invalid of ["1+", "1-2", "1/0", "1/2", "2147483648", "2147483647+1-1"]) {
     await user.clear(amount());
     await user.keyboard(invalid + "{Enter}");
     expect(button("Apply")).toBeDisabled();

@@ -1,3 +1,4 @@
+import { encounterNameError } from "src/pages/EncounterManager/encounterName.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { CompositionDefinition, CompositionMember, EncounterComposition, StartingEffect } from "shared/DTO/encounterLibrary.js";
@@ -8,6 +9,7 @@ import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { rollNpcInitiative, rollPrepHp } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { Button } from "src/components/Button/Button.js";
+import { readAgain } from "src/api/query/useCampaignQueries.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { useEffects } from "src/pages/Compendium/api/query/useEffectQueries.js";
@@ -52,7 +54,7 @@ export function BoardLibrary(props: Board) {
     try {
       if (await props.prep.applyComposition(0, { id: resume.id, revision: resume.revision })) {
         if (remember(null)) setOpen(false);
-        void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.summaries() });
+        void readAgain(client, { queryKey: ENCOUNTER_KEYS.campaignSummaries(props.userId, props.campaignId) });
       } else setFailed(true);
     } catch { setFailed(true); }
     finally { setBusy(false); }
@@ -118,7 +120,7 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
         setNotice("Unavailable or changed. Review the current library before use.");
       } else if (create) await create(row, name);
       else if (board && version !== undefined && await board.prep.applyComposition(version, { id: row.id, revision: row.revision })) {
-        void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.summaries() });
+        void readAgain(client, { queryKey: ENCOUNTER_KEYS.campaignSummaries(userId, campaignId) });
         close();
         board.afterApply?.();
       } else setNotice("Application unconfirmed. Check the roster and references before retrying.");
@@ -240,9 +242,12 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
   const drift = choices.some(({ current }, i) => !current || current.name !== members[i].templateName || current.role !== members[i].role)
     || effects.some(e => e.type === "preset" && !presets.data?.some(p => p.id === e.presetId && p.revision === e.revision));
 
+  const creating = mode === "use" && !board;
+  const nameError = creating ? encounterNameError(name) : "";
+
   async function submit() {
     setError("");
-    if (disabled || stale || loading || drift || invalidPolicy) return;
+    if (nameError || disabled || stale || loading || drift || invalidPolicy) return;
     if (!options.length || options.length > 100) return setError("Choose between 1 and 100 members.");
     const issue = validateEffects(effects, options, presets.data ?? []);
     if (issue) return setError(issue);
@@ -279,7 +284,9 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
     <fieldset className={styles.stack} disabled={disabled || board?.disabled}>
       <div className={styles.row}>
         {mode === "use" && board ? <strong>{name}</strong> : <label>{mode === "use" ? "Encounter name" : "Composition name"}
-          <input required maxLength={128} value={name} onChange={e => setName(e.target.value)} /></label>}
+          <input required maxLength={creating ? undefined : 128} value={name} onChange={e => setName(e.target.value)} /></label>}
+        {creating && <small>Players see this name when you press Start.</small>}
+        {nameError && <p role="alert">{nameError}</p>}
         {mode === "save" && <label>Save as<select value={kind} onChange={e => setKind(e.target.value === "template" ? "template" : "squad")}>
           <option value="template">Full encounter</option><option value="squad">Squad</option>
         </select></label>}
@@ -343,7 +350,7 @@ function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, a
       {stale && <Button onClick={() => setVersion(board?.encounter.version)}>Board changed · review current version</Button>}
       {drift && !loading && <p role="alert">Review changed references before continuing.</p>}
       {error && <p role="alert">{error}</p>}
-      <Button variant="primary" type="submit" disabled={!name.trim() || stale || drift || invalidPolicy || loading || !!prep.error || (usesPresets && !!presets.error)}>
+      <Button variant="primary" type="submit" disabled={!!nameError || !name.trim() || stale || drift || invalidPolicy || loading || !!prep.error || (usesPresets && !!presets.error)}>
         {mode === "use" ? board ? "Apply composition" : "Create and review setup"
           : mode === "duplicate" ? "Save duplicate" : fork ? "Save draft as a new copy" : "Save composition"}
       </Button>

@@ -3,6 +3,7 @@ import type { CampaignAutomationDTO, UpdateCampaignAutomationDTO } from "shared/
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import { getAutomation, saveAutomation } from "src/api/campaigns/campaignModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import userModel from "src/api/users/userModel.js";
 import { corePool } from "src/db.js";
@@ -18,8 +19,9 @@ const defaults = { dnd5e: { automation: { zeroHpTransfer: "auto" }, visibility: 
 const initial = (campaignId: number): CampaignAutomationDTO => ({
   campaignId, revision: 0, automation: {
     expiry: true, recurringSaves: true, concentrationChecks: true, concentrationLoss: true,
-    impliedConditions: true, immunityWarnings: true,
+    impliedConditions: true, immunityWarnings: true, zeroHpTransfer: "manual",
   },
+  visibility: { monsterHp: "status" },
 });
 
 test("only the signed-in player's feedback changes, and a mixed GM patch is refused in full", async () => {
@@ -77,7 +79,8 @@ test("campaign defaults require a GM, an active campaign and a valid patch bound
   await asToken(http.patch(path(other.id)), gm.token).send(edit).expect(400);
   for (const invalid of [{ expectedRevision: -1 }, { expectedRevision: "0" }, { expectedRevision: 1.5 },
     { campaignId: undefined }, { feedback: {} }, { automation: {} }, { automation: { expiry: 0 } },
-    { automation: { expiry: false, zeroHpTransfer: "auto" } }]) {
+    { automation: { zeroHpTransfer: true } }, { automation: { monsterHp: "exact" } },
+    { visibility: { monsterHp: "full" } }, { visibility: { zeroHpTransfer: "auto" } }, { revision: 1 }]) {
     await asToken(http.patch(path(id)), gm.token).send({ ...edit, ...invalid }).expect(400);
   }
   await asToken(http.get(path(other.id)), gm.token).expect(200, initial(other.id));
@@ -102,12 +105,35 @@ test("one GM wins the first save, a stale edit cannot overwrite it, and the next
   expect(race.map(r => r.status).sort()).toEqual([200, 409]);
   const winner = race.findIndex(r => r.status === 200);
   const first = { ...initial(id).automation, ...edits[winner] };
-  expect(race[winner].body).toEqual({ campaignId: id, revision: 1, automation: first });
+  expect(race[winner].body).toEqual({ ...initial(id), revision: 1, automation: first });
   await asToken(http.get(path(id)), other.token).expect(200, race[winner].body);
   const saved = await patch(other.token, 1, { immunityWarnings: false, concentrationLoss: false }).expect(200);
-  expect(saved.body).toEqual({ campaignId: id, revision: 2, automation: { ...first, immunityWarnings: false, concentrationLoss: false } });
+  expect(saved.body).toEqual({ ...initial(id), revision: 2, automation: { ...first, immunityWarnings: false, concentrationLoss: false } });
   await patch(gm.token, 1, { expiry: false }).expect(409);
   await asToken(http.get(path(id)), gm.token).expect(200, saved.body);
+});
+
+test("sparse and full campaign saves preserve legacy rules and unknown stored fields across revisions", async () => {
+  const http = createHttpAgent();
+  const gm = await createGm();
+  const { id } = await createCampaign(gm.user);
+  const stored = { expiry: false, recurringSaves: true, concentrationChecks: false, concentrationLoss: true,
+    impliedConditions: false, immunityWarnings: true, future: { enabled: false } };
+  await saveAutomation(corePool, id, 3, stored);
+  const automation = { ...initial(id).automation, expiry: false, concentrationChecks: false, impliedConditions: false };
+  await asToken(http.get(path(id)), gm.token).expect(200, { ...initial(id), revision: 3, automation });
+  const patch = (expectedRevision: number, settings: object) => asToken(http.patch(path(id)), gm.token)
+    .send({ campaignId: id, expectedRevision, ...settings });
+  const visibility = { monsterHp: "hidden" };
+  await patch(3, { visibility }).expect(200, { campaignId: id, revision: 4, automation, visibility });
+  await patch(3, { visibility: { monsterHp: "exact" } }).expect(409);
+  const rules = { automation: { ...automation, zeroHpTransfer: "auto" }, visibility };
+  await patch(4, { automation: { zeroHpTransfer: "auto" } }).expect(200, { campaignId: id, revision: 5, ...rules });
+  await patch(5, rules).expect(200, { campaignId: id, revision: 6, ...rules });
+  const latest = { ...rules.automation, recurringSaves: false };
+  await patch(6, { automation: { recurringSaves: false } }).expect(200);
+  await asToken(http.get(path(id)), gm.token).expect(200, { campaignId: id, revision: 7, automation: latest, visibility });
+  expect((await getAutomation(corePool, id))?.automation).toEqual({ ...stored, ...latest, ...visibility });
 });
 
 test("changing campaign automation keeps an existing hit and replays its original concentration check on redo", async () => {

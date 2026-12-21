@@ -10,6 +10,7 @@ import type {
   CurrentEncounterDTO,
   CurrentEncounterResponse,
   EncounterHistoryResponse,
+  PastEncounterDTO,
   UpdateCampaignDTO,
 } from "shared/DTO/campaigns/types.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
@@ -31,12 +32,42 @@ function request<T>(path: string, init: RequestInit, fallback: string): Promise<
   return requestJson<T>(`/api/campaigns${path}`, fallback, init, campaignError);
 }
 
-export function getCampaignAutomation(id: number, signal?: AbortSignal) {
-  return request<CampaignAutomationDTO>(`/${id}/automation`, { signal }, "Failed to load campaign defaults");
+/** Another sign-in replaced the session a request was made for. Repeating it here cannot help. */
+export class SessionChangedError extends Error {
+  constructor() {
+    super("Session changed. Reload the page.");
+    this.name = "SessionChangedError";
+  }
 }
 
-export function updateCampaignAutomation(input: UpdateCampaignAutomationDTO) {
-  return request<CampaignAutomationDTO>(`/${input.campaignId}/automation`,
+/**
+ * Runs `send` only for the session it was opened in. Another tab can replace the stored session, so
+ * nothing is sent once that session is gone, and an answer or a failure that arrives later is dropped.
+ */
+export async function inSession<T>(sessionToken: string | null, send: () => Promise<T>): Promise<T> {
+  const checkSession = () => {
+    if (localStorage.getItem("sessionToken") !== sessionToken) throw new SessionChangedError();
+  };
+  checkSession();
+  try {
+    return await send();
+  } finally {
+    checkSession();
+  }
+}
+
+function automationRequest(id: number, token: string, init: RequestInit, fallback: string) {
+  return inSession(token, () => request<CampaignAutomationDTO>(`/${id}/automation`, {
+    ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+  }, fallback));
+}
+
+export function getCampaignAutomation(id: number, token: string, signal?: AbortSignal) {
+  return automationRequest(id, token, { signal }, "Failed to load campaign defaults");
+}
+
+export function updateCampaignAutomation(input: UpdateCampaignAutomationDTO, token: string) {
+  return automationRequest(input.campaignId, token,
     { method: "PATCH", body: JSON.stringify(input) }, "Failed to save campaign defaults");
 }
 
@@ -98,14 +129,21 @@ export async function removeCampaignPartyMember(id: number, entityId: number): P
   await request<void>(`/${id}/party/${entityId}`, { method: "DELETE" }, "Failed to remove the character");
 }
 
-/** The campaign's current encounter, or null while its players wait. */
-export async function getCurrentEncounter(id: number, signal?: AbortSignal): Promise<CurrentEncounterDTO | null> {
-  return (await request<CurrentEncounterResponse>(`/${id}/current-encounter`, { signal }, "Failed to load the current encounter")).encounter;
+/** The campaign's current encounter as `sessionToken` reads it, or null while its players wait. */
+export async function getCurrentEncounter(id: number, sessionToken: string, signal?: AbortSignal): Promise<CurrentEncounterDTO | null> {
+  const { encounter } = await inSession(sessionToken, () => request<CurrentEncounterResponse>(`/${id}/current-encounter`,
+    { signal, headers: { Authorization: `Bearer ${sessionToken}` } }, "Failed to load the current encounter"));
+  return encounter;
 }
 
-/** The campaign's encounters whose combat has ended, most recently changed first. */
-export async function getEncounterHistory(id: number, signal?: AbortSignal): Promise<CurrentEncounterDTO[]> {
-  return (await request<EncounterHistoryResponse>(`/${id}/encounter-history`, { signal }, "Failed to load past encounters")).encounters;
+/**
+ * The campaign's encounters whose combat has ended, latest End first, as `sessionToken`
+ * reads them.
+ */
+export async function getEncounterHistory(id: number, sessionToken: string, signal?: AbortSignal): Promise<PastEncounterDTO[]> {
+  const { encounters } = await inSession(sessionToken, () => request<EncounterHistoryResponse>(`/${id}/encounter-history`,
+    { signal, headers: { Authorization: `Bearer ${sessionToken}` } }, "Failed to load past encounters"));
+  return encounters;
 }
 
 export function getCampaignStats(id: number, includeRunning: boolean, signal: AbortSignal) {

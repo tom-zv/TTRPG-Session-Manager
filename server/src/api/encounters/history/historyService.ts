@@ -89,9 +89,17 @@ async function lockBoard(scope: Scope) {
 function describe(action: ActionRecord, gm: boolean, exact: boolean): string | null {
   if (action.reversal) return { undo: "Undid action", redo: "Redid action", rewind: "Rewound actions" }[action.reversal.kind];
   const labels = new Set<string>();
+  const outcomes = action.reviewedDamage?.outcomes;
+  if (outcomes) {
+    if (!exact) labels.add("Damage");
+    else if (outcomes.every(result => result.status === "zero")) labels.add("No damage");
+    else labels.add(`Damage ${outcomes.map(result => result.status === "zero" ? 0 : result.amount).join(" / ")}`);
+  }
   for (const event of action.appliedEvents) {
     switch (event.type) {
-      case "damage": labels.add(exact ? `Damage ${event.values.amount}` : "Damage"); break;
+      case "damage":
+        if (!outcomes) labels.add(exact ? `Damage ${event.values.amount}` : "Damage");
+        break;
       case "heal": labels.add(exact ? `Healing ${event.values.amount}` : "Healing"); break;
       case "setTempHp": labels.add(exact ? `Temporary HP ${event.values.tempHp}` : "HP updated"); break;
       case "setCurrentHp": labels.add(exact ? `HP set to ${event.values.hp}` : "HP updated"); break;
@@ -169,8 +177,9 @@ function summaries(context: ReversalContext) {
     });
     const summary = describe(action, viewer.isGm, exact);
     if (!summary) continue;
+    // deriveAction records recipients first in outcome order, including Zero without an HP event.
     // A controller observed solely to authorize a hit is not a recipient.
-    const affected = new Set<number>();
+    const affected = new Set(action.reviewedDamage?.outcomes.map(result => result.targetId));
     for (const event of action.appliedEvents) {
       if (isEntityEvent(event)) affected.add(event.values.targetId);
       if (event.type === "removeEntity") affected.add(event.values.instanceId);

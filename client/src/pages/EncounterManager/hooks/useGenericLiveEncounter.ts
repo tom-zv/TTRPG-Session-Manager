@@ -18,7 +18,8 @@ import { EncounterError } from "shared/sockets/encounters/errors.js";
 import type { EncounterActions, TransmitBatch } from "../services/EncounterActions.js";
 import type { QueryKeyProvider } from "../services/LocalStateManager.js";
 import { LiveOperationQueue } from "../services/LiveOperationQueue.js";
-import { isCampaignStatsKey, isEncounterHistoryKey } from "src/api/query/keys.js";
+import { CAMPAIGN_KEYS, isCampaignStatsKey, isEncounterHistoryKey } from "src/api/query/keys.js";
+import { readAgain } from "src/api/query/useCampaignQueries.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 
 const COMMAND_ERROR_DISPLAY_MS = 6000;
@@ -61,11 +62,8 @@ export interface LiveEncounterConfig<
     stats?: (encounterId: number) => readonly unknown[];
     history?: (userId: number, campaignId: number, encounterId: number) => readonly unknown[];
   };
-  /**
-   * `details`: the encounter's metadata when the caller already has it (the player board gets it
-   * with the current encounter); otherwise it is read from the campaign's encounter list.
-   */
-  useComposedEncounter: (encounterId: number, campaignId: number, details?: EncounterDetailsbySystem<T>) => {
+  /** Both roles can supply metadata. Only the GM may see private labels. */
+  useComposedEncounter: (encounterId: number, campaignId: number, isGm: boolean, details?: EncounterDetailsbySystem<T>) => {
     encounter: TEncounter | null;
     isLoading: boolean;
   };
@@ -125,7 +123,7 @@ export function useGenericLiveEncounter<
     onLiveChange,
   } = config;
 
-  const { encounter, isLoading } = useComposedEncounter(encounterId, campaignId, details);
+  const { encounter, isLoading } = useComposedEncounter(encounterId, campaignId, isGm, details);
   // Connection problems (join failed, sync failed) stay until the session recovers.
   const [lifecycleError, setLifecycleError] = useState<string | null>(null);
   // A rejected action says nothing about the connection, so it is reported separately and fades.
@@ -241,6 +239,14 @@ export function useGenericLiveEncounter<
       void queryClient.cancelQueries({ queryKey: activityKey });
       void queryClient.invalidateQueries({ queryKey: activityKey });
     };
+    /** What the players see. Its details carry the status label, so an End changes it too. */
+    const refreshCurrent = () => {
+      if (userId !== undefined) void readAgain(queryClient, { queryKey: CAMPAIGN_KEYS.currentEncounter(userId, campaignId), exact: true });
+    };
+    const refreshLists = () => {
+      void readAgain(queryClient, { queryKey: queryKeys.summaries() });
+      refreshCurrent();
+    };
     // A replacement can hide a Reset and Start. The turn controls still need the run, so keep that.
     const dropActivityRows = () => {
       if (!activityKey) return;
@@ -273,7 +279,7 @@ export function useGenericLiveEncounter<
     const awaiting = new Map<string, SentRequest<TState, TEvent>>();
     const reconcileDetached = ({ before, events }: SentRequest<TState, TEvent>) => {
       // The list's counts and status, and the campaign's history (an End adds the fight).
-      void queryClient.invalidateQueries({ queryKey: queryKeys.summaries() });
+      refreshLists();
       void queryClient.invalidateQueries({ predicate: isHistoryKey });
       if (before?.phase === "running") invalidateStats(before.phase);
       // No session is left to report a failed refresh to.
@@ -294,13 +300,15 @@ export function useGenericLiveEncounter<
     };
     requestLedgerRef.current = ledger;
 
+    // Deletion is final for this visit, even if the shared socket reconnects or a join is in flight.
+    let deleted = false;
     /** Join (or re-join) the encounter's room; the acknowledgement carries the current state. */
     const joinEncounter = async (): Promise<TState | undefined> => {
       const socketService = socketServiceRef.current;
-      if (!socketService || !isCurrentSession()) return undefined;
+      if (!socketService || deleted || !isCurrentSession()) return undefined;
 
       const joinAck = await socketService.join<TState>(encounterId);
-      if (!isCurrentSession()) return undefined;
+      if (deleted || !isCurrentSession()) return undefined;
       if (!joinAck.success) throw new Error(joinAck.error);
       return joinAck.encounterState;
     };
@@ -334,6 +342,8 @@ export function useGenericLiveEncounter<
       invalidateStats(encounterState.phase);
       // Or operations that released PCs, which a later one may hide (a reset after a Start).
       if (before) reportRefresh(afterStateChange?.(queryClient, before, encounterState, overtaken));
+      // Or a phase or copy change that the lists show.
+      if (before && before.version !== encounterState.version) refreshLists();
     };
 
     const syncFromServer = async (): Promise<void> => {
@@ -359,10 +369,10 @@ export function useGenericLiveEncounter<
           reportRefresh(afterStateChange?.(queryClient, before, after));
           onLiveChange?.(after, operation);
         }
-        // The encounter list shows a status derived from the phase.
+        // The encounter list shows the phase, and a Start or Reset changes what players see.
         const phaseAfter = after?.phase;
         if (phaseAfter !== phaseBefore) {
-          void queryClient.invalidateQueries({ queryKey: queryKeys.summaries() });
+          refreshLists();
           // An End adds the fight to the campaign's history, a reset takes it out.
           void queryClient.invalidateQueries({ predicate: isHistoryKey });
         }
@@ -390,9 +400,12 @@ export function useGenericLiveEncounter<
 
     const handleEncounterEnd = (payload: EncounterRoomRequest) => {
       if (isCurrentSession() && payload.encounterId === encounterId) {
+        deleted = true;
         isLifecycleReadyRef.current = false;
         setIsLifecycleReady(false);
         setEncounterEnded(true);
+        // Also refresh the selection if the board notice arrives before the campaign signal.
+        refreshCurrent();
       }
     };
 
@@ -420,12 +433,12 @@ export function useGenericLiveEncounter<
     };
 
     const connectToEncounter = async () => {
-      if (!socketServiceRef.current || !isCurrentSession()) {
+      if (!socketServiceRef.current || deleted || !isCurrentSession()) {
         return;
       }
 
       const joining = connection;
-      const isCurrentJoin = () => isCurrentSession() && joining === connection;
+      const isCurrentJoin = () => !deleted && isCurrentSession() && joining === connection;
       try {
         setLifecycleError(null);
         // The reconnect that follows a lost answer must not hide that it was lost.

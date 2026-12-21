@@ -6,6 +6,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { add, bury, damage, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
+import { LiveOperationQueue } from "../LiveOperationQueue.js";
 import { DnD5eLocalStateManager } from "./DnD5eLocalStateManager.js";
 
 test("Cache replay includes earlier events in a batch and a stale schedule rejects the whole restore", () => {
@@ -38,6 +39,30 @@ test("Cache replay includes earlier events in a batch and a stale schedule rejec
   expect(query.getQueryData(key)).toMatchObject({ encounterState: {
     version: 2, entityStates: expect.arrayContaining([expect.objectContaining({ instanceId: 0, currentHp: 3, inGrave: false })]),
   } });
+  query.clear();
+});
+
+test("A fully prevented hit advances only the version, so the next hit follows without a gap", () => {
+  const query = new QueryClient();
+  const cache = new DnD5eLocalStateManager(query);
+  const board = normalize(state(2));
+  const key = ENCOUNTER_KEYS.state(board.id);
+  query.setQueryData(key, { encounterState: board });
+  const queue = new LiveOperationQueue<DnD5eEncounterEvent>({
+    getVersion: () => query.getQueryData<{ encounterState: typeof board }>(key)?.encounterState.version,
+    isReady: () => true,
+    apply: operation => cache.applyOperation(board.id, operation.appliedEvents, operation.version),
+    resync: () => Promise.reject(new Error("Unexpected resync")),
+    onError: error => { throw error; },
+  });
+  const operation = { encounterId: board.id, operationId: "", createdAt: "" };
+  // The later hit arrives first and waits for the empty operation.
+  queue.receive({ ...operation, version: 2, appliedEvents: [damage(0, 3)] });
+  expect(query.getQueryData(key)).toEqual({ encounterState: board });
+  queue.receive({ ...operation, version: 1, appliedEvents: [] });
+  const [first, second] = board.entityStates;
+  expect(query.getQueryData(key)).toEqual({ encounterState: { ...board, version: 2, entityStates: [{ ...first, currentHp: 7 }, second] } });
+  queue.dispose();
   query.clear();
 });
 

@@ -1,11 +1,11 @@
-import type { DnD5eEncounterEvent, TurnAdvance } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { DnD5eEncounterEvent, OpeningHp, TurnAdvance } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
 type SendEvent = (event: DnD5eEncounterEvent) => Promise<boolean>;
 
 export class DnD5eGlobalActions {
-  updateEncounterSettings = (patch: EncounterSettingsPatch): void => {
-    this.emitEvent({ type: "updateEncounterSettings", values: { patch } });
+  updateEncounterSettings = (patch: EncounterSettingsPatch): Promise<boolean> => {
+    return this.sendEvent({ type: "updateEncounterSettings", values: { patch } });
   };
   constructor(
     private readonly sendEvent: SendEvent,
@@ -35,6 +35,10 @@ export class DnD5eGlobalActions {
   startCombat = (): void => {
     this.emitEvent({ type: "startCombat", values: {} });
   };
+
+  /** False leaves the board in setup, or its outcome unknown. Review again instead of resending. */
+  startWithOpeningHp = (openingHp: OpeningHp): Promise<boolean> =>
+    this.sendEvent({ type: "startCombat", values: { openingHp } });
 
   endCombat = (): void => {
     this.emitEvent({ type: "endCombat", values: {} });

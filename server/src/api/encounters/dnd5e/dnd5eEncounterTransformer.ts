@@ -1,10 +1,12 @@
 import type {
   EncounterDB,
+  EncounterSummaryDB,
   encounterUpdateDataDB,
   gm_note,
   EncounterInsertData,
 } from "src/api/encounters/types.js";
-import type { DnD5eEncounter, DnD5eEncounterDetails } from "shared/domain/encounters/dnd5e/encounter.js";
+import { isEncounterPhase } from "shared/domain/encounters/coreEncounter.js";
+import type { DnD5eEncounter, DnD5eEncounterDetails, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 
 const EMPTY_GM_NOTE: gm_note = { text: "", timestamp: "" };
 
@@ -42,8 +44,15 @@ export function dnd5eEncounterDbToDomainDetails(
     difficulty: encounterDb.difficulty ?? "",
     gmNotes: normalizeGmNote(encounterDb.gm_notes),
     createdAt: encounterDb.created_at,
+  };
+}
+
+export function dnd5eEncounterDbToDomainSummary(row: EncounterSummaryDB): DnD5eEncounterSummary {
+  return {
+    ...dnd5eEncounterDbToDomainDetails(row),
     // SUM() arrives as a decimal string.
-    entityCount: encounterDb.entity_count === undefined ? undefined : Number(encounterDb.entity_count),
+    entityCount: Number(row.entity_count),
+    phase: isEncounterPhase(row.phase) ? row.phase : null,
   };
 }
 

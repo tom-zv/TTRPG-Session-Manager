@@ -358,13 +358,16 @@ test("a request sent from a board that another start has replaced changes nothin
   expect(await send(playerSocket, ambush, turn)).toMatchObject({ success: false, error: expect.stringMatching(/current encounter/) });
   expect(await stored(ambush)).toEqual(previous);
 
-  // Bridge ends and stays the board, read-only for players; the GM still edits it.
+  // Bridge ends and stays the selected board, read-only for players and the GM.
   expect(await join(playerSocket, bridge)).toMatchObject({ success: true });
   expect(await send(gmOnBridge, bridge, phase("endCombat"))).toEqual({ success: true });
+  const final = await stored(bridge);
+  expect(final.phase).toBe("ended");
   expect(await send(playerSocket, bridge, { type: "damage", values: { targetId: 0, amount: 1 } }))
     .toMatchObject({ success: false });
   expect(await send(gmOnBridge, bridge, { type: "damage", values: { targetId: 0, amount: 1 } }))
-    .toEqual({ success: true });
+    .toMatchObject({ success: false, error: expect.stringMatching(/Combat has ended/) });
+  expect(await stored(bridge)).toEqual(final);
   expect((await asToken(agent.get(`/api/campaigns/${campaign.id}/current-encounter`), gm.token).expect(200)).body)
     .toMatchObject({ encounter: { id: bridge } });
 });
@@ -416,7 +419,7 @@ test("history lists ended fights by phase only; players open them read-only; res
     .toMatchObject({ encounter: { id: third } });
 });
 
-test("opening and unloading an older past fight preserves its place until its snapshot changes", async () => {
+test("opening and unloading an older past fight, or refusing a late GM hit on it, preserves its snapshot and place", async () => {
   const { agent, gm, player, campaign, ambush, goblin, gmSocket, playerSocket, observerSocket, ids } = await runningAmbush();
   expect(await send(gmSocket, ambush, phase("endCombat"))).toEqual({ success: true });
   const bridge = await createEncounter(gm, campaign.id, "Bridge");
@@ -431,6 +434,7 @@ test("opening and unloading an older past fight preserves its place until its sn
   );
   await dnd5ePool.execute("UPDATE dnd5e.encounter_snapshots SET snapshot_at = ? WHERE encounter_id = ?", ["2020-01-02 00:00:00", bridge]);
   expect(await historyOf(agent, player, campaign.id)).toEqual([bridge, ambush]);
+  const final = await stored(ambush);
 
   await encounterEngineManager.discardEngine(ambush);
   expect(await join(playerSocket, ambush)).toMatchObject({ success: true, encounterState: { phase: "ended" } });
@@ -442,8 +446,18 @@ test("opening and unloading an older past fight preserves its place until its sn
 
   expect(await join(gmSocket, ambush)).toMatchObject({ success: true });
   expect(await send(gmSocket, ambush, { type: "damage", values: { targetId: ids.goblin, amount: 1 } }))
-    .toEqual({ success: true });
-  expect(await historyOf(agent, player, campaign.id)).toEqual([ambush, bridge]);
+    .toMatchObject({ success: false, error: expect.stringMatching(/Combat has ended/) });
+  // Unloading writes the engine's state, so a hit left in memory would surface here.
+  expect(await join(gmSocket, bridge)).toMatchObject({ success: true });
+  await encounterEngineManager.cleanupEngine(ambush, { onlyIfInactive: true });
+  expect(encounterEngineManager.hasEngine(ambush)).toBe(false);
+  expect(await historyOf(agent, player, campaign.id)).toEqual([bridge, ambush]);
+  expect((await stored(ambush)).entityStates).toEqual(final.entityStates);
+  expect(await join(gmSocket, ambush)).toMatchObject({ success: true, encounterState: {
+    phase: "ended", version: final.version, entityStates: final.entityStates,
+  } });
+  expect((await asToken(agent.get(`/api/campaigns/${campaign.id}/current-encounter`), gm.token).expect(200)).body)
+    .toMatchObject({ encounter: { id: bridge } });
 });
 
 test("A player settles a save on their own character and removes an effect from it while its source is hidden", async () => {

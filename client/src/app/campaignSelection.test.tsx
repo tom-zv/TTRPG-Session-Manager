@@ -51,6 +51,7 @@ const requestUser = (request: Request): User | undefined => {
 const notSignedIn = () => apiError(401, "Not signed in");
 
 beforeEach(() => {
+  sessionStorage.clear();
   campaignsByUser = { [gm.id]: [ashes, brine], [otherGm.id]: [ashes, brine], [player.id]: [brine] };
   summaryRequests = [];
   joinRequests = [];
@@ -335,9 +336,31 @@ describe("campaign-scoped prep", () => {
     expect(await page.findByText("Wreck of the Gull")).toBeInTheDocument();
   });
 
+  test("a late creation receipt stays with the original campaign without redirecting", async () => {
+    const user = userEvent.setup();
+    const reply = Promise.withResolvers<void>();
+    server.use(http.post("/api/dnd5e/encounters", async () => {
+      await reply.promise;
+      return json({ insertId: 777 }, 201);
+    }));
+    const { queryClient } = renderShell("/encounter-manager/11", gm);
+    await user.click(await (await encounterPage()).findByRole("button", { name: "New Encounter" }));
+    await user.type(screen.getByLabelText("Encounter name"), "Ford{Enter}");
+    await waitFor(() => expect(queryClient.isMutating()).toBe(1));
+    await go("/encounter-manager/12");
+    reply.resolve();
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(currentUrl()).toBe("/encounter-manager/12");
+    await go("/encounter-manager/11");
+    await user.click(await screen.findByRole("button", { name: "Review new encounter" }));
+    expect(await screen.findByRole("button", { name: "Open encounter #777" })).toBeEnabled();
+  });
+
   test("the create form sends the campaign it was opened for", async () => {
     const user = userEvent.setup();
     const created: unknown[] = [];
+    server.use(http.get("/api/dnd5e/encounters/202/details", () =>
+      json({ encounterDetails: encounter(202, brine.id, "Reef crossing") })));
     server.use(http.post("/api/dnd5e/encounters", async ({ request }) => {
       created.push(await request.json());
       return json({ insertId: 202 }, 201);
@@ -346,12 +369,13 @@ describe("campaign-scoped prep", () => {
 
     await user.click(await (await encounterPage()).findByRole("button", { name: "New Encounter" }));
     const dialog = screen.getByRole("dialog", { name: "New encounter in Brine" });
-    const name = within(dialog).getByLabelText(/Name/);
-    // The dialog takes focus on the next frame; typing before then loses keystrokes.
-    await waitFor(() => expect(dialog).toHaveFocus());
+    const name = within(dialog).getByRole("textbox", { name: "Encounter name" });
+    // Wait for the dialog to focus the name field before typing.
+    await waitFor(() => expect(name).toHaveFocus());
     await user.type(name, "Reef crossing");
-    await user.click(within(dialog).getByRole("button", { name: "Create Encounter" }));
+    await user.click(within(dialog).getByRole("button", { name: "Create & prepare" }));
 
+    expect(await screen.findByText("Live encounter 202 of campaign 12")).toBeVisible();
     await waitFor(() => expect(created).toEqual([
       { campaignId: brine.id, data: expect.objectContaining({ name: "Reef crossing" }) },
     ]));

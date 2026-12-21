@@ -14,10 +14,9 @@ import {
  * Compose DnD5e encounter from caches
  * Fetches and combines: encounter details, encounter state, and entity details + state
  *
- * `details`, when given, are used instead of the campaign's encounter list, which is then not read
- * (a player is never sent the campaign's prep list).
+ * The GM opens with validated details. Players receive only their current or historical board.
  */
-export function useComposedDnD5eEncounter(encounterId: number, campaignId: number, details?: DnD5eEncounterDetails) {
+export function useComposedDnD5eEncounter(encounterId: number, campaignId: number, isGm: boolean, details?: DnD5eEncounterDetails) {
   // The state is written by the encounter session; it is absent until the session has joined.
   const { data } = useDnD5eEncounterState(encounterId);
   const encounterState = data?.encounterState;
@@ -25,7 +24,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
     data: encounterSummaries,
     isError: summariesError,
     isLoading: summariesLoading,
-  } = useDnD5eEncounterSummaries(campaignId, { enabled: details === undefined });
+  } = useDnD5eEncounterSummaries(isGm && !details ? campaignId : null);
   
   // Extract entity IDs from state
   const entityIds = useMemo(() => {
@@ -47,10 +46,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
     enabled: !!encounterState && entityIds.length > 0
   });
   
-  // Get encounter details from summaries cache
-  const encounterDetails = useMemo(() => {
-    return details ?? encounterSummaries?.find(e => e.id === encounterId);
-  }, [details, encounterId, encounterSummaries]);
+  const encounterDetails = details ?? encounterSummaries?.find(row => row.id === encounterId);
   
   // Compose full encounter from caches 
   const encounter = useMemo(() => {
@@ -83,9 +79,9 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       } as DnD5eEntity;
     });
 
-    // Player boards supply details. Allocate public ordinals in instance order,
+    // Allocate public ordinals on player boards in instance order,
     // independent of initiative, without counting hidden or waiting copies.
-    if (details) {
+    if (!isGm) {
       const copies = new Map<number, DnD5eEntity[]>();
       for (const entity of entities) {
         delete entity.privateLabel;
@@ -113,12 +109,11 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       ...stateWithoutEntityStates,
       entities,
     } as DnD5eEncounter;
-  }, [details, encounterDetails, encounterState, entitiesLoading, entityIds.length, entityTemplatesById]);
+  }, [isGm, encounterDetails, encounterState, entitiesLoading, entityIds.length, entityTemplatesById]);
   
   return {
     encounter,
-    isLoading: summariesLoading ||
-      (!encounterDetails && !encounterSummaries && !summariesError) ||
+    isLoading: (!encounterDetails && (summariesLoading || (!encounterSummaries && !summariesError))) ||
       entitiesLoading ||
       (entityIds.length > 0 && !entityTemplatesById && !entityTemplatesError),
   };

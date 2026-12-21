@@ -18,6 +18,8 @@ import type { SqlExecutor } from "src/db.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { openComposition } from "src/api/encounters/library/libraryService.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
+import type { PreparedDamage } from "./damageRequest.js";
+import { prepareReviewedDamage } from "./prepareReviewedDamage.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
 import { prepareReversal } from "./history/commitReversal.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -180,6 +182,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     preparePcAuthority?: (ids: ReadonlySet<number>, mayStart: boolean) => Promise<PcEncounterAuthority>;
     pcAuthority?: PcEncounterAuthority;
     reversal?: Extract<Awaited<ReturnType<typeof prepareReversal>>, { ok: true }>;
+    /** The accepted review. Private: the operation carries only the damage it causes. */
+    reviewedDamage?: PreparedDamage;
+    private reviewer?: UserDB;
+    /** The encounter's own campaign, locked with the board. */
+    campaign?: { id: number; active: boolean };
     transaction?: SqlExecutor;
     actionStore?: Pick<typeof actionModel, "ensureRun" | "currentRun" | "resetRun" | "append">;
 
@@ -221,8 +228,17 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 throw new Error("Concentration changed. Choose again.");
             }
         }
+        const review = events.find(event => event.type === "reviewDamage");
+        if (review && events.length !== 1) throw new Error("Apply reviewed damage in a separate request");
         const advancing = events.find(event => event.type === "advanceTurn");
         if (advancing && events.length !== 1) throw new Error("Advance the turn in a separate request");
+        for (const event of events) {
+            if (event.type !== "startCombat" || !event.values.openingHp) continue;
+            if (!this.isGm) this.authorizeEvent(event, user);
+            if (event.values.openingHp.expectedVersion !== this.state.version) {
+                throw new Error("The encounter changed. Review starting HP before starting combat.");
+            }
+        }
         const history = events.find(event => event.type === "history");
         if (history) {
             if (events.length !== 1 || !this.transaction) throw new Error("History requires a separate request");
@@ -275,6 +291,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             }
             if (isEntityEvent(event)) instanceIds.add(event.values.targetId);
             if (event.type === "removeEntity") instanceIds.add(event.values.instanceId);
+            if (event.type === "reviewDamage") {
+                const { source, recipients } = event.values;
+                if (source) instanceIds.add(source.instanceId);
+                for (const { recipient } of recipients) instanceIds.add(recipient.instanceId);
+            }
             if (event.type === "damage" || event.type === "heal" || event.type === "setTempHp") {
                 const { source } = event.values;
                 if (source?.kind === "combatant") instanceIds.add(source.instanceId);
@@ -284,7 +305,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const linked = !!this.state.roster?.groups.length || !!this.state.effects?.applications.length;
         const needsRoster = !this.isGm || !!effect || roster.length > 0 || events.some(event =>
             event.type === "startCombat" || event.type === "endCombat" || event.type === "advanceTurn" ||
-            (linked && (event.type === "setInitiative" || event.type === "removeEntity" ||
+            (linked && (event.type === "reviewDamage" || event.type === "setInitiative" || event.type === "removeEntity" ||
                 event.type === "moveToGrave" || event.type === "restoreFromGrave" || hpEvents.has(event.type))));
         for (const entity of this.state.entityStates) {
             if (needsRoster || instanceIds.has(entity.instanceId)) templateIds.add(entity.templateId);
@@ -294,6 +315,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (references.size && !await this.canUseTemplates?.(references)) throw new Error("Unavailable roster template");
         const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
+        if (review) {
+            if (!this.transaction || !this.campaign) throw new Error("Reviewed damage requires a locked encounter");
+            this.authorizeEvent(review, user);
+            this.reviewer = user;
+            this.reviewedDamage = await prepareReviewedDamage(
+                this.transaction, this.state, { userId: user.id, isGm: this.isGm }, this.campaign, review.values);
+        }
         if (composition) {
             if (!this.transaction || !this.pcAuthority) throw new Error("Missing composition authority");
             const data = await composition.resolve();
@@ -446,6 +474,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             return [event];
         }
         if (requested.type === "addParty") return this.addParty();
+        if (requested.type === "reviewDamage") return this.applyReviewedDamage();
         if (requested.type === "roster" && this.prep) {
             // The base executor visits every intention. Consume the whole ordered
             // expansion once, including the seeds already issued by this authority.
@@ -475,8 +504,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const incoming = event.values.conditions.flatMap(c => c.carry ?? []);
             const actual = entity?.conditions?.flatMap(c => c.carry ?? []) ?? [];
             const effects = this.state.effects;
-            if (this.state.phase === "ended" ||
-                (event.values.exhaustion === PC_LIMITS.exhaustion && entity?.exhaustion !== PC_LIMITS.exhaustion) ||
+            if ((event.values.exhaustion === PC_LIMITS.exhaustion && entity?.exhaustion !== PC_LIMITS.exhaustion) ||
                 (incoming.length && !isDeepStrictEqual(incoming, actual)) ||
                 effects?.applications.some(app => app.recipients.some(r => r.instanceId === event.values.targetId)) ||
                 effects?.fallenProne.includes(event.values.targetId)) {
@@ -487,8 +515,17 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const before = isPlacement(event) ? { ...rosterState(this.state) } : undefined;
         this.pcAuthority?.before(this.state, event);
         this.applyEvent(event);
-        const applied = [event, ...this.applyAuthorityEvents(event)];
+        const generated = this.applyAuthorityEvents(event);
+        // Starting HP is resolved into the seeds, so the recorded Start stays the plain one.
+        const recorded: DnD5eEncounterEvent = event.type === "startCombat" ? { type: "startCombat", values: {} } : event;
+        const applied = [recorded, ...generated];
         if (before) this.reconcilePlacement(before, event, applied);
+        if (event.type === "startCombat") {
+            // Choosing 0 crosses it, which ends concentration as any other drop to 0 does.
+            for (const { instanceId, hp, reviewed } of event.values.openingHp?.choices ?? []) {
+                if (hp === 0 && reviewed.currentHp > 0) this.checkConcentration(instanceId, 0, true, applied);
+            }
+        }
         if (entity && hpEvents.has(event.type) && previousHp !== undefined && previousHp > 0 && entity.currentHp === 0 &&
             !entity.inGrave && this.state.settings.automation.zeroHpTransfer === "auto" &&
             profile && !usesDeathSaves(profile) && (profile.role === "npc" || profile.role === "creature")) {
@@ -504,6 +541,21 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 entity.currentHp === 0 || incapacitated, applied);
         }
         return applied;
+    }
+
+    /** A review that every recipient prevented still commits, as an operation without events. */
+    private applyReviewedDamage(): DnD5eEncounterEvent[] {
+        const { reviewedDamage, reviewer } = this;
+        if (!reviewedDamage || !reviewer) throw new Error("Missing reviewed damage");
+        const { actionSource, guardedDamageTargetId } = reviewedDamage.history;
+        return reviewedDamage.hits.flatMap(({ targetId, amount }) => {
+            const hit: DnD5eEncounterEvent = { type: "damage", values: {
+                targetId, amount, source: targetId === guardedDamageTargetId ? { kind: "unknown" } : actionSource,
+            } };
+            // As in an amount-only batch and its Undo, an earlier burial can end a player's part in the fight.
+            this.authorizeEvent(hit, reviewer);
+            return this.applyValidatedEvent(hit);
+        });
     }
 
     private concentrationToReplace(command: ApplicationIntent) {
@@ -600,14 +652,25 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     }
 
     private applyAuthorityEvents(event: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
-        const generated = this.pcAuthority?.after(this.state, event) ?? [];
+        if (event.type === "startCombat" && event.values.openingHp && !this.pcAuthority) {
+            throw new Error("Starting HP requires locked characters");
+        }
+        const generated = this.pcAuthority?.after(this.state, event, ({ templateId, displayName }) =>
+            displayName ?? this.profiles.get(templateId)?.name ?? "a character") ?? [];
         for (const applied of generated) this.applyEvent(applied);
         return generated;
     }
 
-    /** Turn flow only makes sense in the matching phase; everything else is allowed throughout. */
+    /**
+     * End locks the final board, so only Reset is accepted until the fight returns to setup. This
+     * reads the evolving draft: an End or Reset earlier in the same request already counts.
+     * Replaying recorded operations does not pass through here.
+     */
     private assertAllowedInPhase(event: DnD5eEncounterEvent): void {
         const { phase } = this.state;
+        if (phase === "ended" && event.type !== "resetEncounter") {
+            throw new Error("Combat has ended. Reset the encounter to change it.");
+        }
         if (event.type === "startCombat") {
             if (phase !== "setup") throw new Error("Combat has already started");
             if (this.state.initiativeOrder.length === 0) throw new Error("Add at least one entity before starting combat");

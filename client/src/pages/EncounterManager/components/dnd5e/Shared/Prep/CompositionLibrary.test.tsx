@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -7,7 +7,8 @@ import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders } from "src/test/render.js";
+import { renderWithProviders, testUser } from "src/test/render.js";
+import { useDnD5eEncounterSummaries } from "src/pages/EncounterManager/api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { BoardLibrary, CompositionLibrary } from "./CompositionLibrary.js";
 
 const api = "/api/dnd5e/encounters/library";
@@ -164,6 +165,45 @@ test("an application checks the current scope and revision again, then sends jus
   await user.click(await button("Apply composition"));
   await screen.findByText(/Application unconfirmed/);
   expect(props.prep.applyComposition.mock.calls).toEqual([[7, { id: 5, revision: 5 }]]);
+});
+
+test.each(["resume", "add"])("Library %s replaces a first list read that still has the old copy count", async mode => {
+  const user = userEvent.setup();
+  const first = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const encounter = mode === "resume" ? { ...board, version: 0, entities: [] } : board;
+  let copies = encounter.entities.length;
+  server.use(http.get("/api/dnd5e/encounters/summaries", async () => {
+    const entityCount = copies;
+    started.resolve();
+    if (entityCount === encounter.entities.length) await first.promise;
+    return json({ encounters: [{ id: board.id, entityCount }] });
+  }));
+  function Count() {
+    const list = useDnD5eEncounterSummaries(props.campaignId);
+    return <p>Copies: {list.data?.[0]?.entityCount}</p>;
+  }
+  if (mode === "resume") sessionStorage.setItem("pendingComposition.22.1", JSON.stringify({ id: 5, revision: 4, encounterId: board.id }));
+  const applyComposition = async () => {
+    copies = encounter.entities.length + 1;
+    return true;
+  };
+  renderWithProviders(<><Count /><BoardLibrary {...props} encounter={encounter} prep={{ applyComposition }} /></>,
+    { user: testUser({ id: props.userId }) });
+  await started.promise;
+  try {
+    if (mode === "add") {
+      await user.click(await button("Encounter library"));
+      await user.click(await button("Add to board"));
+    }
+    const apply = await button(mode === "resume" ? "Apply to empty encounter" : "Apply composition");
+    await waitFor(() => expect(apply).toBeEnabled());
+    await user.click(apply);
+    await screen.findByText(`Copies: ${encounter.entities.length + 1}`);
+  } finally {
+    await act(async () => first.resolve());
+  }
+  expect(screen.getByText(`Copies: ${encounter.entities.length + 1}`)).toBeInTheDocument();
 });
 
 test("a saved HP roll whose formula is no longer supported needs a replacement before creation", async () => {

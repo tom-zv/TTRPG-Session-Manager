@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { createGm, createPlayer } from "../../support/factories.js";
+import { startSocketServer } from "../../support/socket.js";
 
 type Agent = ReturnType<typeof createHttpAgent>;
 
@@ -72,6 +73,29 @@ test("a GM builds two rosters and each campaign lists only its own encounters", 
   expect(await listed(both.token)).toEqual([a]);
   await asToken(agent.get(`/api/campaigns/${b}/current-encounter`), both.token).expect(404);
   await asToken(agent.delete(`/api/campaigns/${b}/members/${both.user.id}`), gm.token).expect(404);
+});
+
+test("GM metadata edits leave the stored phase and the waiting campaign alone", async () => {
+  const agent = createHttpAgent();
+  const gm = await createGm();
+  const campaignId = await createCampaign(agent, gm.token, "Ashes");
+  const summaries = () => asToken(agent.get(`/api/dnd5e/encounters/summaries?campaignId=${campaignId}`), gm.token);
+  await summaries().expect(200, { encounters: [] });
+  const id = await createEncounter(agent, gm.token, campaignId, "Ambush");
+  const data = {
+    name: "Bridge Patrol", description: "At dawn", location: "Bridge", difficulty: "hard",
+    status: "completed", gmNotes: { text: "Hidden guards", timestamp: "" },
+  };
+  await asToken(agent.put(`/api/dnd5e/encounters/${id}`), gm.token).send({ data: { ...data, phase: "ended" } }).expect(200);
+  const direct = await asToken(agent.get(`/api/dnd5e/encounters/${id}/details?campaignId=${campaignId}`), gm.token).expect(200);
+  const details = { ...data, id, campaignId, system: "dnd5e", createdAt: expect.any(String) };
+  expect(direct.body.encounterDetails).toEqual(details);
+  expect((await summaries().expect(200)).body.encounters).toEqual([{ ...details, phase: "setup", entityCount: 0 }]);
+  await asToken(agent.get(`/api/campaigns/${campaignId}/current-encounter`), gm.token).expect(200, { encounter: null });
+
+  await startSocketServer(); // Archive broadcasts the selection change after committing.
+  await asToken(agent.post(`/api/campaigns/${campaignId}/archive`), gm.token).expect(200);
+  await summaries().expect(404);
 });
 
 test("creating an encounter needs an explicit, existing campaign", async () => {

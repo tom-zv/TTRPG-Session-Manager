@@ -12,6 +12,7 @@ const router = express.Router({ mergeParams: true });
 // another campaign answers 404 like a missing one. Changes, the summaries and the details are GM
 // only: they include unstarted encounters and GM notes. Players read encounters through
 // /api/campaigns/:id/current-encounter and /encounter-history, and the board through its socket.
+// The damage preview, activity and ended stats check a player's access themselves.
 router.use(userAuth());
 
 // POST /encounters - Insert a new encounter (body: { campaignId, data })
@@ -24,6 +25,16 @@ router.get("/prep", requireGm, prepController.getPrep);
 
 // GET /encounters/:id/details?campaignId= - One encounter of that campaign (GM)
 router.get("/:id/details", requireGm, encounterController.getEncounterDetails);
+
+// GET /encounters/:id/opening-hp?campaignId= - OpeningHpReview for the encounter's Start (GM).
+// 409 once combat has started.
+router.get("/:id/opening-hp", requireGm, encounterController.getOpeningHp);
+
+// GET /encounters/:id/damage-preview?campaignId=&sourceId=&targetIds= - DamagePreview for a hit on a
+// running fight: a GM on any board, a player with a combatant in play on their campaign's current
+// one. sourceId is an instance ID or "none"; targetIds are comma-separated. 409 once combat, the
+// source or a target is no longer available.
+router.get("/:id/damage-preview", encounterController.getDamagePreview);
 
 // Activity follows board access, including the selected running fight for players.
 router.get("/:encounterId/history", historyController.getHistory);

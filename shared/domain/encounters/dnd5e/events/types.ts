@@ -4,10 +4,12 @@ import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
 import type { RosterRequest, ResolvedRosterChange } from "../combat/rosterRequest.js";
 import type { TurnToken } from "../combat/rosterTypes.js";
+import type { DamageRequest } from "../combat/damageRequest.js";
 import type { CombatRestore } from "../combat/restore.js";
 import { DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterState } from "../encounter.js";
 import type { EncounterSettingsPatch } from "../settings.js";
+import type { OpeningVitals } from "../openingHp.js";
 
 export interface TurnAdvance {
   token: TurnToken;
@@ -16,6 +18,25 @@ export interface TurnAdvance {
   pendingIds: string[];
   defer: boolean;
   resolutions?: SaveResolution[];
+}
+
+/** One PC's starting HP and the vitals the GM reviewed when choosing it. */
+export interface OpeningHpChoice {
+  instanceId: number;
+  /** `full` is the maximum resolved at Start. An exact amount stays within the reviewed maximum.
+   * `keep` starts as reviewed, for a PC taken back out of a whole-party change. */
+  hp: number | "full" | "keep";
+  reviewed: OpeningVitals;
+}
+
+/** Request only. The server records the resolved amounts in `seedPcVitals`. */
+export interface OpeningHp {
+  /** Board version the choices were reviewed on, so a changed roster needs another look. */
+  expectedVersion: number;
+  /** Set all to full. `choices` then lists every party PC that Start would claim, including the
+   * ones already full or changed since, so a PC joining or leaving that set needs another look. */
+  wholeParty?: true;
+  choices: OpeningHpChoice[];
 }
 
 type GlobalEventBase<T extends string, V extends object> = { type: T; values: V };
@@ -35,6 +56,8 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'addParty', Record<string, never>>
   | GlobalEventBase<'effect', ApplicationIntent>
   | GlobalEventBase<'history', HistoryPreview>
+  // Request only. Its private answers stay on the server; the hits it causes replay as `damage`.
+  | GlobalEventBase<'reviewDamage', DamageRequest>
   | GlobalEventBase<'roster', { expectedVersion: number; command: RosterRequest }>
   // Replay only. Resolved applications include server-assigned identities and cascades.
   | GlobalEventBase<'effectChange', ApplicationReplay>
@@ -50,7 +73,7 @@ export type DnD5eEncounterEvent =
     }>
   | TargetedEventBase<'setHidden', { hidden: boolean }>
   | GlobalEventBase<'removeEntity', { instanceId: number }>
-  | GlobalEventBase<'startCombat', Record<string, never>>
+  | GlobalEventBase<'startCombat', { openingHp?: OpeningHp }>
   | GlobalEventBase<'endCombat', Record<string, never>>
   | GlobalEventBase<'advanceTurn', TurnAdvance>
   // Replay only, including operations recorded before turn guards.
@@ -64,7 +87,7 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
 export type EntityEvent = Extract<DnD5eEncounterEvent, { values: { targetId: number } }>;
-export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'addParty' | 'history' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
+export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'addParty' | 'history' | 'reviewDamage' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
 
 export function isEntityEvent(e: DnD5eEncounterEvent): e is EntityEvent {
   return 'targetId' in e.values;

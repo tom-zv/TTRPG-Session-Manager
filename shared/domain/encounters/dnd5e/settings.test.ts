@@ -1,5 +1,18 @@
 import { expect, test } from 'vitest';
-import { readEntitySettings, validateEncounterSettingsPatch, validateEntitySettingsPatch, resolveEncounterSettings, usesDeathSaves } from './settings.js';
+import { readEntitySettings, validateEncounterSettingsPatch, validateEntitySettingsPatch, resolveCampaignSettings, resolveEncounterSettings, usesDeathSaves } from './settings.js';
+
+test("campaign defaults fill every rule while old snapshots keep sparse automation", () => {
+  const partial = { automation: { expiry: false, zeroHpTransfer: "auto" }, visibility: { monsterHp: "bad" } };
+  const settings = resolveCampaignSettings(partial);
+  expect(settings).toEqual({
+    automation: { expiry: false, recurringSaves: true, concentrationChecks: true, concentrationLoss: true,
+      impliedConditions: true, immunityWarnings: true, zeroHpTransfer: "auto" },
+    visibility: { monsterHp: "status" },
+  });
+  expect(validateEncounterSettingsPatch(settings)).toEqual(settings);
+  expect(resolveEncounterSettings(partial)).toEqual({ automation: partial.automation, visibility: { monsterHp: "status" } });
+  expect(() => validateEncounterSettingsPatch({ automation: { monsterHp: "hidden" } })).toThrow();
+});
 
 test("Encounter and entity settings writes accept sparse supported values and reject unknown groups, keys, invalid enums, nonboolean values and malformed containers.", () => {
   for (const value of [{}, { automation: {} }, { visibility: {} }, { automation: { zeroHpTransfer: 'auto' } },

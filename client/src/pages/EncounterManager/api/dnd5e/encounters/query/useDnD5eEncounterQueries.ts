@@ -1,7 +1,8 @@
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import DnD5eEncounterApi from '../dnd5eEncounterApi.js';
 import { ENCOUNTER_KEYS } from './keys.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
+import { followLostCampaign } from 'src/api/query/useCampaignQueries.js';
 import { loadEntityTemplates } from '../../../../services/dnd5e/entityTemplateLoader.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { DnD5eEncounterState } from 'shared/domain/encounters/dnd5e/encounter.js';
@@ -13,11 +14,21 @@ export type EncounterEntityTemplatesById = Record<number, DnD5eEntityDetails>;
  * campaign, so a list read for one campaign is never drawn for another.
  */
 export function useDnD5eEncounterSummaries(campaignId: number | null, options?: { enabled?: boolean }) {
-  const userId = useAuth().currentUser?.id;
+  const { currentUser, sessionToken } = useAuth();
+  const userId = currentUser?.id;
+  // The token authorizes this request and must stay out of the shared cache key.
+  const queryFn = async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
+    try {
+      return await DnD5eEncounterApi.getEncounterSummaries(campaignId!, sessionToken, signal);
+    } catch (error) {
+      followLostCampaign(client, userId, error, signal);
+      throw error;
+    }
+  };
   return useQuery({
     queryKey: ENCOUNTER_KEYS.campaignSummaries(userId ?? 0, campaignId ?? 0),
-    queryFn: ({ signal }) => DnD5eEncounterApi.getEncounterSummaries(campaignId!, signal),
-    enabled: (options?.enabled ?? true) && campaignId !== null && userId !== undefined,
+    queryFn,
+    enabled: (options?.enabled ?? true) && campaignId !== null && userId !== undefined && sessionToken !== null,
     // An encounter's status changes while it is run, by this client or another one.
     refetchOnMount: "always",
   });
@@ -25,11 +36,15 @@ export function useDnD5eEncounterSummaries(campaignId: number | null, options?: 
 
 /** A direct read of one encounter, which fails when it is not part of `campaignId`. */
 export function useDnD5eEncounterDetails(campaignId: number, encounterId: number) {
-  const userId = useAuth().currentUser?.id;
+  const { currentUser, sessionToken } = useAuth();
+  const userId = currentUser?.id;
+  // As with summaries, authorize the opening session without putting its token in the key.
+  const queryFn = ({ signal }: { signal: AbortSignal }) =>
+    DnD5eEncounterApi.getEncounterDetails(campaignId, encounterId, sessionToken, signal);
   return useQuery({
     queryKey: ENCOUNTER_KEYS.details(userId ?? 0, campaignId, encounterId),
-    queryFn: ({ signal }) => DnD5eEncounterApi.getEncounterDetails(campaignId, encounterId, signal),
-    enabled: userId !== undefined,
+    queryFn,
+    enabled: userId !== undefined && sessionToken !== null,
     refetchOnMount: "always",
     // A 404 is the answer for an encounter of another campaign, not a transient failure.
     retry: false,

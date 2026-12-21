@@ -1,3 +1,4 @@
+import { inSession } from "src/api/campaignsApi.js";
 import { readFailure, requestJson } from "src/api/request.js";
 import type {
   SystemType,
@@ -27,18 +28,22 @@ async function encounterError(response: Response, fallback: string): Promise<Enc
 
 class EncounterApi {
   /**
-   * Get encounter summaries (encounter details + entity summaries)
+   * Get encounter summaries (encounter details + entity summaries), as `sessionToken` reads them.
+   * Without one, the session stored when the call is made.
    */
   static async getEncounterSummaries<T extends SystemType>(
     system: T,
     campaignId: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    sessionToken: string | null = localStorage.getItem("sessionToken"),
   ): Promise<EncounterSummaryBySystem<T>[]> {
-    const data = await requestJson<EncounterSummariesResponse>(
+    // The default headers read the stored token in the same step that `inSession` compares it.
+    const data = await inSession(sessionToken, () => requestJson<EncounterSummariesResponse>(
       `/api/${system}/encounters/summaries?campaignId=${campaignId}`,
       "Failed to fetch encounter summaries",
       { method: "GET", signal },
-    );
+      encounterError,
+    ));
     return data.encounters as EncounterSummaryBySystem<T>[];
   }
 
@@ -49,14 +54,15 @@ class EncounterApi {
     system: T,
     campaignId: number,
     id: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    sessionToken: string | null = localStorage.getItem("sessionToken"),
   ): Promise<EncounterDetailsbySystem<T>> {
-    const data = await requestJson<EncounterDetailsResponse>(
+    const data = await inSession(sessionToken, () => requestJson<EncounterDetailsResponse>(
       `/api/${system}/encounters/${id}/details?campaignId=${campaignId}`,
       "Failed to fetch encounter details",
       { method: "GET", signal },
       encounterError,
-    );
+    ));
     return data.encounterDetails as EncounterDetailsbySystem<T>;
   }
 
@@ -73,7 +79,9 @@ class EncounterApi {
       `/api/${system}/encounters`,
       "Failed to create encounter",
       { method: "POST", body: JSON.stringify({ campaignId, data: encounterData }) },
+      encounterError,
     );
+    if (!Number.isSafeInteger(data.insertId) || data.insertId <= 0) throw new Error("Missing encounter ID.");
     return data.insertId;
   }
 

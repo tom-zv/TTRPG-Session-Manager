@@ -113,7 +113,7 @@ test("A failed combat log insert rolls back snapshot and membership and allows e
 test("A batch records only running steps and retains zero-HP transitions from direct edits.", async () => {
   const engine = new RecordingEncounterEngine(encounterState(undefined, { phase: "setup" }), loadProfiles);
 
-  await engine.dispatch(encounterRequest([
+  const steps: DnD5eEncounterEvent[] = [
     damage(0, 2),
     { type: "startCombat", values: {} },
     { type: "setCurrentHp", values: { targetId: 0, hp: 0 } },
@@ -121,10 +121,15 @@ test("A batch records only running steps and retains zero-HP transitions from di
     { type: "setDeathSaves", values: { targetId: 0, successes: 1, failures: 3 } },
     { type: "setCurrentHp", values: { targetId: 0, hp: 4 } },
     endCombat,
-    damage(0, 2),
-  ]), gm);
+  ];
+  const before = engine.snapshot();
+  await expect(engine.dispatch(encounterRequest([...steps, damage(0, 2)]), gm)).rejects.toThrow("Combat has ended");
+  expect(engine.snapshot()).toEqual(before);
+  expect(engine.snapshots).toEqual([]);
+  expect(engine.combatEvents).toEqual([]);
 
-  expect(engine.snapshot().entityStates[0].currentHp).toBe(2);
+  await engine.dispatch(encounterRequest(steps), gm);
+  expect(engine.snapshot()).toMatchObject({ phase: "ended", version: 1, entityStates: [{ currentHp: 4 }, {}] });
   expect(engine.combatEvents.map(row => [row.event_type, row.death_save_outcome])).toEqual([
     ["downed", null], ["death_save", "success"], ["death_save", "failure"], ["death_save", "failure"],
     ["death_save", "failure"], ["killed", null], ["revived", null],

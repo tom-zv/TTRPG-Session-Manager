@@ -1,10 +1,8 @@
-import { corePool, withTransaction } from "src/db.js";
-import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
+import { corePool, withReadSnapshot, withTransaction } from "src/db.js";
+import { lockCampaignAndCurrentEncounter, readCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { notifyPcSheetCampaignChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import encounterModel from "./encounterModel.js";
-import userModel from "src/api/users/userModel.js";
-import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
-import { EncounterDB, encounterUpdateDataDB, EncounterInsertData } from "./types.js";
+import { EncounterDB, EncounterSummaryDB, encounterUpdateDataDB, EncounterInsertData } from "./types.js";
 import { dnd5eEncounterDbToDomainDetails } from "src/api/encounters/dnd5e/dnd5eEncounterTransformer.js";
 import { AnySystemEncounterDetails, SystemType } from "shared/domain/encounters/coreEncounter.js";
 import dnd5eEncounterService from "./dnd5e/dnd5eEncounterService.js";
@@ -14,32 +12,23 @@ import { NotFoundError } from "src/api/HttpErrors.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import type { UserDB } from "src/api/users/types.js";
 import currentEncounterModel from "src/api/campaigns/currentEncounterModel.js";
-import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
-import { currentEncounterToDto } from "src/api/campaigns/campaignTransformer.js";
-import { releaseCurrentEncounter, listEndedEncounterIds } from "src/services/encounters/encounterSystems.js";
+import type { OpeningHpReview } from "shared/domain/encounters/dnd5e/openingHp.js";
+import type { CurrentEncounterDTO, PastEncounterDTO } from "shared/DTO/campaigns/types.js";
+import { currentEncounterToDto, pastEncounterToDto } from "src/api/campaigns/campaignTransformer.js";
+import { releaseCurrentEncounter, listEndedEncounters, listEncounterSummaries } from "src/services/encounters/encounterSystems.js";
 
 export const ENCOUNTER_NOT_FOUND = "Encounter not found";
 
 /** Create an encounter in `data.campaign_id`, which must exist. */
 async function insertEncounter(system: SystemType, data: EncounterInsertData, creator: Pick<UserDB, "id" | "is_gm">): Promise<number> {
   await campaignService.assertCampaignAccess(creator, data.campaign_id);
-  const creatorId = creator.id;
-  const preferences = await userModel.getPreferences(creatorId);
-  const defaults = system === "dnd5e" ? await campaignService.getAutomation(data.campaign_id) : undefined;
+  if (system !== "dnd5e") throw new Error(`Unsupported system: ${system}`);
+
+  const defaults = await campaignService.getAutomation(data.campaign_id);
   const insertId = await encounterModel.insertEncounter(data);
+  if (!insertId) throw new Error("Failed to insert encounter");
 
-  if (!insertId) {
-    throw new Error("Failed to insert encounter");
-  }
-
-  switch (system) {
-    case 'dnd5e':
-      await dnd5eEncounterService.createSnapshot(insertId, resolveEncounterSettings(preferences.encounterDefaults?.dnd5e), defaults?.automation);
-      break;
-    default:
-      throw new Error(`Unsupported system: ${system}`);
-  }
-
+  await dnd5eEncounterService.createSnapshot(insertId, defaults);
   return insertId;
 }
 
@@ -48,9 +37,11 @@ async function getCampaignEncountersBySystem(
   user: Pick<UserDB, "id" | "is_gm">,
   campaignId: number,
   system: SystemType
-): Promise<EncounterDB[]> {
+): Promise<EncounterSummaryDB[]> {
   await campaignService.assertCampaignAccess(user, campaignId);
-  return encounterModel.getCampaignEncountersBySystem(campaignId, system);
+  const summaries = await listEncounterSummaries(system, campaignId, corePool);
+  await campaignService.assertCampaignAccess(user, campaignId);
+  return summaries;
 }
 
 /**
@@ -76,6 +67,26 @@ async function getCampaignEncounterDetails(
     default:
       throw new Error(`Unsupported system: ${encounterDb.system}`);
   }
+}
+
+/**
+ * The starting HP a GM reviews before Start, for an encounter in setup in the selected campaign.
+ * Reading claims nothing, so Start checks the reviewed values again under its locks.
+ */
+async function getOpeningHp(
+  user: Pick<UserDB, "id" | "is_gm">,
+  campaignId: number,
+  encounterId: number
+): Promise<OpeningHpReview> {
+  await campaignService.assertCampaignAccess(user, campaignId);
+  const review = await withReadSnapshot(corePool, async (db) => {
+    const encounter = await encounterModel.getEncounterDetailsById(encounterId, db);
+    if (!encounter || encounter.campaign_id !== campaignId) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+    return dnd5eEncounterService.readOpeningHp(db, encounterId, await readCampaignAndCurrentEncounter(db, campaignId));
+  });
+  // The snapshot cannot see a campaign archived while it was read.
+  await campaignService.assertCampaignAccess(user, campaignId);
+  return review;
 }
 
 async function updateEncounter(
@@ -129,25 +140,39 @@ async function getCurrentEncounter(
   campaignId: number
 ): Promise<CurrentEncounterDTO | null> {
   await campaignService.assertCampaignAccess(user, campaignId);
-  const encounterId = await currentEncounterModel.getCurrentEncounterId(campaignId);
-  if (encounterId === null) return null;
-  const encounterDb = await encounterModel.getEncounterDetailsById(encounterId);
-  return encounterDb ? currentEncounterToDto(encounterDb) : null;
+  // Replacing a board and deleting the old one between reads must never look like waiting.
+  const current = await withReadSnapshot(corePool, async (db) => {
+    const encounterId = await currentEncounterModel.getCurrentEncounterId(campaignId, db);
+    if (encounterId === null) return null;
+    const encounter = await encounterModel.getEncounterDetailsById(encounterId, db);
+    if (!encounter || encounter.campaign_id !== campaignId) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
+    return currentEncounterToDto(encounter);
+  });
+  await campaignService.assertCampaignAccess(user, campaignId);
+  return current;
 }
 
 /**
- * A campaign's history: its encounters whose combat has ended, by the stored phase, most recently
- * changed first. The status label cannot put prep here. GM notes are never part of it.
+ * A campaign's history: its encounters whose combat has ended, by the stored phase, latest End
+ * first. The status label cannot put prep here. GM notes are never part of it.
  */
 async function getEncounterHistory(
   user: Pick<UserDB, "id" | "is_gm">,
   campaignId: number
-): Promise<CurrentEncounterDTO[]> {
+): Promise<PastEncounterDTO[]> {
   await campaignService.assertCampaignAccess(user, campaignId);
-  const ids = await listEndedEncounterIds(campaignId);
-  const encounters = await Promise.all(ids.map((id) => encounterModel.getEncounterDetailsById(id)));
-  return encounters.flatMap((encounterDb) =>
-    encounterDb && encounterDb.campaign_id === campaignId ? [currentEncounterToDto(encounterDb)] : []);
+  const history = await withReadSnapshot(corePool, async (db) => {
+    const ended = await listEndedEncounters(campaignId, db);
+    const rows = await encounterModel.getEncounterDetailsByIds(ended.map(({ encounterId }) => encounterId), db);
+    const details = new Map(rows.map((row) => [row.id, row]));
+    return ended.flatMap((run) => {
+      const encounterDb = details.get(run.encounterId);
+      return encounterDb ? [pastEncounterToDto(encounterDb, run)] : [];
+    });
+  });
+  // The snapshot cannot see access that ended while it was read.
+  await campaignService.assertCampaignAccess(user, campaignId);
+  return history;
 }
 
 async function getSystemId(systemName: SystemType): Promise<number> {
@@ -158,6 +183,7 @@ export default {
   insertEncounter,
   getCampaignEncountersBySystem,
   getCampaignEncounterDetails,
+  getOpeningHp,
   updateEncounter,
   deleteEncounter,
   getCurrentEncounter,

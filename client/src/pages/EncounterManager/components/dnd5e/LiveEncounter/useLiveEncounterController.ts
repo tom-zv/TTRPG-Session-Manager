@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ENCOUNTER_KEYS } from "../../../api/dnd5e/encounters/query/keys.js";
+import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterDetails } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -39,11 +42,15 @@ import { useQuickSheetRoute } from "./QuickSheet/useQuickSheetRoute.js";
 import { useQuickSheetDock } from "./QuickSheet/useQuickSheetDock.js";
 
 export type LiveEncounterProps = {
+  includeParty?: boolean;
+  onJoined?: () => void;
   system: SystemType;
   /** The campaign the encounter was opened in; its details are read from that campaign. */
   campaignId: number;
   encounterId: number;
   isGm: boolean;
+  /** The GM's direct, campaign-validated read for this visit. */
+  gmDetails?: DnD5eEncounterDetails;
   /** Absent on the player board, which has no prep list to return to. */
   onExit?: () => void;
   /**
@@ -63,6 +70,9 @@ export function useLiveEncounterController({
   campaignId,
   encounterId,
   isGm,
+  gmDetails,
+  includeParty,
+  onJoined,
   onExit,
   playerBoard,
 }: LiveEncounterProps) {
@@ -103,7 +113,7 @@ export function useLiveEncounterController({
     reconnectGaveUp,
     lastSendUnconfirmed,
     actions,
-  } = useLiveEncounter(system, campaignId, encounterId, playerBoard?.details,
+  } = useLiveEncounter(system, campaignId, encounterId, playerBoard?.details ?? gmDetails,
     playerBoard && !playerBoard.history && !isGm ? observeTurn : immunity.receive);
   const isPlayerBoard = playerBoard !== undefined;
   const isHistory = playerBoard?.history === true;
@@ -532,22 +542,54 @@ export function useLiveEncounterController({
   };
 
   // The cached party is a preview. The command uses the current party and board on the server.
-  const { data: party, error: partyError } = useCampaignParty(campaignId, { enabled: isGm, refetchOnMount: true });
-  const [addingParty, setAddingParty] = useState(false);
+  const client = useQueryClient();
+  const partyQuery = useCampaignParty(campaignId, { enabled: isGm, refetchOnMount: true });
+  const { data: party, error: partyError, isFetching: readingParty } = partyQuery;
+  const [sendingParty, setSendingParty] = useState(false);
+  const [partyFailed, setPartyFailed] = useState(false);
+  const [partyVersion, setPartyVersion] = useState<number>();
+  const [checkingParty, setCheckingParty] = useState(false);
+  const needsPartySync = checkingParty && !!lifecycleError;
+  const addingParty = sendingParty || Boolean(includeParty && phase === "setup") ||
+    (partyVersion !== undefined && (!encounter || encounter.version < partyVersion));
+  const handledCreation = useRef(false);
   const missingPartyMembers = useMemo(() => {
     const present = new Set(encounter?.entities.map(entity => entity.templateId));
     return (party ?? []).filter(member => !present.has(member.entityId));
   }, [party, encounter?.entities]);
 
-  const handleAddParty = async () => {
-    if (!canMutate || !actions || addingParty || missingPartyMembers.length === 0) return;
-    setAddingParty(true);
+  const handleAddParty = useCallback(async () => {
+    if (!canMutate || !actions || sendingParty || partyError || missingPartyMembers.length === 0) return;
+    setSendingParty(true);
+    setPartyFailed(false);
+    setCheckingParty(false);
     try {
-      await actions.global.addParty();
+      const added = await actions.global.addParty();
+      if (!added) setPartyFailed(true);
+      // An acknowledgement can precede its operation when a version gap holds it back.
+      // Reconcile before releasing the builder or offering a second party request.
+      const state = client.getQueryData<{ encounterState: DnD5eEncounterState }>(ENCOUNTER_KEYS.state(encounterId));
+      const present = new Set(state?.encounterState.entityStates.map(entity => entity.templateId));
+      if (added ? missingPartyMembers.some(member => !present.has(member.entityId)) : lastSendUnconfirmed()) {
+        setCheckingParty(true);
+        await rejoin();
+      }
+      // Query observers may still be rendering the previous roster after the cache commit.
+      setPartyVersion(client.getQueryData<{ encounterState: DnD5eEncounterState }>(
+        ENCOUNTER_KEYS.state(encounterId))?.encounterState.version);
     } finally {
-      setAddingParty(false);
+      setSendingParty(false);
     }
-  };
+  }, [actions, canMutate, client, encounterId, lastSendUnconfirmed, missingPartyMembers, partyError, rejoin, sendingParty]);
+
+  useEffect(() => {
+    if (!boardReady || !onJoined || handledCreation.current) return;
+    const add = includeParty && phase === "setup" && canMutate;
+    if (add && readingParty) return;
+    handledCreation.current = true;
+    onJoined();
+    if (add) void handleAddParty();
+  }, [boardReady, canMutate, handleAddParty, includeParty, onJoined, phase, readingParty]);
 
   let addPartyTitle = "Every party member is already here.";
   if (addingParty) addPartyTitle = "Adding the party…";
@@ -731,7 +773,7 @@ export function useLiveEncounterController({
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
     isBootstrapping, hasDataError, lifecycleError, connectionLost,
     // Automatic attempts ended, or the join after the last reconnect failed.
-    reconnect: connectionLost && (reconnectGaveUp || lifecycleError !== null) ? reconnect : undefined,
+    reconnect: connectionFailed || (connectionLost && (reconnectGaveUp || lifecycleError !== null)) ? reconnect : undefined,
     commandError: commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
     lastSendUnconfirmed,
     isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
@@ -746,6 +788,9 @@ export function useLiveEncounterController({
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
     pickerBoard: picker?.board, openPicker, closePicker,
+    partyFailed: partyFailed && missingPartyMembers.length > 0,
+    retryPartySync: needsPartySync ? reconnect : undefined,
+    retryPartyLookup: partyError ? () => void partyQuery.refetch() : undefined,
     addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
     confirmingReset, setConfirmingReset, handleResetEncounter,
     sideCardSheetable,

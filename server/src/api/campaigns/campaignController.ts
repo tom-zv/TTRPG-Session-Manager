@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
-import { CAMPAIGN_AUTOMATION, CAMPAIGN_LIMITS, type CampaignAutomationDTO } from "shared/DTO/campaigns/types.js";
-import { validateSettingsPatch } from "shared/domain/encounters/settings.js";
+import { CAMPAIGN_LIMITS, type CampaignAutomationDTO } from "shared/DTO/campaigns/types.js";
+import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 import { driveFolderUrlProblem } from "shared/domain/campaigns/driveLink.js";
 import { notifyCurrentEncounterChanged } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import { AuthRequest } from "src/middleware/userAuth.js";
@@ -57,11 +57,11 @@ async function updateAutomation(req: Request, res: Response<CampaignAutomationDT
     if (typeof expectedRevision !== "number" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
       throw new ValidationError("Invalid automation revision");
     }
-    let automation;
-    try { automation = validateSettingsPatch(CAMPAIGN_AUTOMATION, patch).automation; }
+    let settings;
+    try { settings = validateEncounterSettingsPatch(patch); }
     catch (error) { throw new ValidationError((error as Error).message); }
-    if (!automation || !Object.keys(automation).length) throw new ValidationError("Nothing to update");
-    res.json(await campaignService.updateAutomation({ campaignId, expectedRevision, automation }));
+    if (!Object.values(settings).some(group => Object.keys(group).length)) throw new ValidationError("Nothing to update");
+    res.json(await campaignService.updateAutomation({ campaignId, expectedRevision, ...settings }));
   } catch (error) { next(error); }
 }
 
